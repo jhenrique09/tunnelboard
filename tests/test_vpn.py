@@ -109,6 +109,10 @@ class VpnHubTestCase(unittest.TestCase):
 
     def test_empty_configuration_generates_valid_json(self):
         settings = self.write_config(base_config())
+        self.assertEqual(
+            settings.install_path,
+            self.root.resolve() / "data/runtime/sing-box/config.json",
+        )
         warnings = vpn.generate(settings, skip_host_checks=True)
         generated = json.loads(
             (self.root / "generated/sing-box/config.json").read_text(encoding="utf-8")

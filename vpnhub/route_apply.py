@@ -12,6 +12,7 @@ from pathlib import Path
 
 from .core import (
     Settings,
+    command_deactivate,
     command_install,
     command_reload,
     generate,
@@ -41,12 +42,14 @@ class RouteApplyService:
         generator=generate,
         installer=command_install,
         reloader=command_reload,
+        deactivator=command_deactivate,
         verifier=None,
         activation_timeout: float = 10.0,
     ) -> None:
         self.generator = generator
         self.installer = installer
         self.reloader = reloader
+        self.deactivator = deactivator
         self.verifier = verifier or self._verify_activation
         self.activation_timeout = activation_timeout
 
@@ -83,17 +86,21 @@ class RouteApplyService:
             self.installer(settings)
             installed = True
             update("reloading_sing_box", "Reloading the native sing-box service")
-            self.reloader()
+            self.reloader(settings)
             update("verifying_routes", "Verifying the activated configuration")
             self.verifier(settings)
         except Exception as error:
             if installed:
                 self._restore(target, previous, previous_mode)
                 try:
-                    self.reloader()
+                    if previous is None:
+                        self.deactivator(settings)
+                    else:
+                        self.reloader(settings)
                 except Exception as rollback_error:
                     raise VpnHubError(
-                        f"route apply failed ({error}); rollback reload also failed: {rollback_error}"
+                        f"route apply failed ({error}); configuration rollback succeeded, "
+                        f"but service rollback failed: {rollback_error}"
                     ) from error
             raise
         return self.status(config_path)
@@ -101,7 +108,9 @@ class RouteApplyService:
     def _verify_activation(self, settings: Settings) -> None:
         generated = settings.source.parent / "generated" / "sing-box" / "config.json"
         if sha256_file(generated) != sha256_file(settings.install_path):
-            raise VpnHubError("installed sing-box configuration does not match the generated routes")
+            raise VpnHubError(
+                "installed sing-box configuration does not match the generated routes"
+            )
         host, port_text = settings.clash_api.rsplit(":", 1)
         deadline = time.monotonic() + self.activation_timeout
         while time.monotonic() < deadline:

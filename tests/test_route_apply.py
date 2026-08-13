@@ -41,7 +41,7 @@ class RouteApplyTestCase(unittest.TestCase):
             def installer(settings):
                 settings.install_path.write_bytes(b"new config")
 
-            def reloader():
+            def reloader(_settings):
                 nonlocal reloads
                 reloads += 1
                 if reloads == 1:
@@ -57,6 +57,33 @@ class RouteApplyTestCase(unittest.TestCase):
 
             self.assertEqual(target.read_bytes(), b"old config")
             self.assertEqual(reloads, 2)
+
+    def test_first_activation_failure_stops_service_after_removing_config(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            target = root / "installed/config.json"
+            target.parent.mkdir()
+            source = root / "clients.json"
+            source.write_text(json.dumps(config(target)), encoding="utf-8")
+            stopped = []
+
+            def installer(settings):
+                settings.install_path.write_bytes(b"new config")
+
+            def reloader(_settings):
+                raise VpnHubError("reload failed")
+
+            service = RouteApplyService(
+                generator=lambda _settings, skip_host_checks: None,
+                installer=installer,
+                reloader=reloader,
+                deactivator=lambda settings: stopped.append(settings.install_path),
+            )
+            with self.assertRaisesRegex(VpnHubError, "reload failed"):
+                service.apply(source)
+
+            self.assertFalse(target.exists())
+            self.assertEqual(stopped, [target])
 
 
 if __name__ == "__main__":

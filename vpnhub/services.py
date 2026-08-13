@@ -1,0 +1,252 @@
+"""Native service management for the pinned sing-box runtime."""
+
+from __future__ import annotations
+
+import os
+import platform
+import plistlib
+import subprocess
+import tempfile
+from pathlib import Path
+from typing import Callable, Protocol, Sequence
+
+from .errors import VpnHubError
+from .singbox import managed_binary_path
+
+
+MACOS_SERVICE_LABEL = "io.vpnhub.sing-box"
+LINUX_SERVICE_NAME = "vpnhub-sing-box.service"
+WINDOWS_SERVICE_NAME = "VPNHubSingBox"
+
+
+class ServiceSettings(Protocol):
+    source: Path
+    sing_box_version: str
+    install_path: Path
+
+
+Runner = Callable[[Sequence[str]], subprocess.CompletedProcess[str]]
+
+
+def _run(arguments: Sequence[str]) -> subprocess.CompletedProcess[str]:
+    try:
+        return subprocess.run(
+            list(arguments),
+            check=False,
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+    except OSError as error:
+        return subprocess.CompletedProcess(arguments, 127, stdout="", stderr=str(error))
+
+
+def _checked(runner: Runner, arguments: Sequence[str], action: str) -> None:
+    result = runner(arguments)
+    if result.returncode == 0:
+        return
+    detail = (result.stderr or result.stdout or "unknown service error").strip()
+    raise VpnHubError(f"{action} failed: {detail}")
+
+
+class NativeServiceManager(Protocol):
+    def restart(self) -> None: ...
+
+    def stop(self) -> None: ...
+
+    def state(self) -> str: ...
+
+
+class MacOSLaunchAgent:
+    def __init__(
+        self,
+        settings: ServiceSettings,
+        *,
+        runner: Runner = _run,
+        home: Path | None = None,
+        uid: int | None = None,
+    ) -> None:
+        self.settings = settings
+        self.runner = runner
+        self.home = (home or Path.home()).resolve()
+        self.uid = os.getuid() if uid is None else uid
+        self.label = MACOS_SERVICE_LABEL
+        self.domain = f"gui/{self.uid}"
+        self.target = f"{self.domain}/{self.label}"
+        self.plist_path = self.home / "Library/LaunchAgents" / f"{self.label}.plist"
+
+    def restart(self) -> None:
+        binary = managed_binary_path(
+            self.settings.source.parent, self.settings.sing_box_version
+        )
+        if not binary.is_file():
+            raise VpnHubError(
+                "the pinned sing-box binary is missing; run bootstrap.py install-sing-box"
+            )
+        if not self.settings.install_path.is_file():
+            raise VpnHubError(
+                f"sing-box configuration is not installed at {self.settings.install_path}"
+            )
+        changed = self._write_plist(binary)
+        loaded = self._is_loaded()
+        if loaded and changed:
+            _checked(
+                self.runner,
+                ["launchctl", "bootout", self.target],
+                "unloading the previous VPN Hub sing-box service",
+            )
+            loaded = False
+        if not loaded:
+            _checked(
+                self.runner,
+                ["launchctl", "bootstrap", self.domain, str(self.plist_path)],
+                "registering the VPN Hub sing-box service",
+            )
+        _checked(
+            self.runner,
+            ["launchctl", "kickstart", "-k", self.target],
+            "restarting the VPN Hub sing-box service",
+        )
+
+    def state(self) -> str:
+        if not self.plist_path.is_file():
+            return "not registered; reload will create the VPN Hub LaunchAgent"
+        if self._is_loaded():
+            return f"registered with launchd as {self.label}"
+        return f"LaunchAgent exists at {self.plist_path} but is not loaded"
+
+    def stop(self) -> None:
+        if not self._is_loaded():
+            return
+        _checked(
+            self.runner,
+            ["launchctl", "bootout", self.target],
+            "stopping the VPN Hub sing-box service",
+        )
+
+    def _is_loaded(self) -> bool:
+        return self.runner(["launchctl", "print", self.target]).returncode == 0
+
+    def _write_plist(self, binary: Path) -> bool:
+        runtime_directory = self.settings.source.parent / "data/runtime/sing-box"
+        log_directory = self.settings.source.parent / "data/logs"
+        runtime_directory.mkdir(parents=True, exist_ok=True)
+        log_directory.mkdir(parents=True, exist_ok=True)
+        document = {
+            "Label": self.label,
+            "ProgramArguments": [
+                str(binary.resolve()),
+                "run",
+                "--config",
+                str(self.settings.install_path.resolve()),
+                "--directory",
+                str(runtime_directory.resolve()),
+            ],
+            "WorkingDirectory": str(runtime_directory.resolve()),
+            "RunAtLoad": True,
+            "KeepAlive": {"SuccessfulExit": False},
+            "ThrottleInterval": 10,
+            "ProcessType": "Background",
+            "StandardOutPath": str((log_directory / "sing-box.log").resolve()),
+            "StandardErrorPath": str((log_directory / "sing-box.error.log").resolve()),
+        }
+        rendered = plistlib.dumps(document, sort_keys=False)
+        current = self.plist_path.read_bytes() if self.plist_path.is_file() else None
+        if current == rendered:
+            return False
+        self.plist_path.parent.mkdir(parents=True, exist_ok=True)
+        descriptor, temporary_name = tempfile.mkstemp(
+            prefix=f".{self.plist_path.name}.", dir=self.plist_path.parent
+        )
+        temporary = Path(temporary_name)
+        try:
+            with os.fdopen(descriptor, "wb") as stream:
+                stream.write(rendered)
+                stream.flush()
+                os.fsync(stream.fileno())
+            temporary.chmod(0o600)
+            os.replace(temporary, self.plist_path)
+        finally:
+            temporary.unlink(missing_ok=True)
+        return True
+
+
+class LinuxSystemdService:
+    def __init__(self, settings: ServiceSettings, *, runner: Runner = _run) -> None:
+        self.settings = settings
+        self.runner = runner
+
+    def restart(self) -> None:
+        present = self.runner(["systemctl", "cat", LINUX_SERVICE_NAME])
+        if present.returncode != 0:
+            raise VpnHubError(
+                f"managed systemd unit {LINUX_SERVICE_NAME} is not installed; "
+                "Linux service provisioning is not available in this POC yet"
+            )
+        _checked(
+            self.runner,
+            ["systemctl", "restart", LINUX_SERVICE_NAME],
+            "restarting the VPN Hub sing-box systemd service",
+        )
+
+    def state(self) -> str:
+        result = self.runner(["systemctl", "is-active", LINUX_SERVICE_NAME])
+        if result.returncode == 0:
+            return result.stdout.strip() or "active"
+        return "not provisioned"
+
+    def stop(self) -> None:
+        _checked(
+            self.runner,
+            ["systemctl", "stop", LINUX_SERVICE_NAME],
+            "stopping the VPN Hub sing-box systemd service",
+        )
+
+
+class WindowsService:
+    def __init__(self, settings: ServiceSettings, *, runner: Runner = _run) -> None:
+        self.settings = settings
+        self.runner = runner
+
+    def restart(self) -> None:
+        present = self.runner(["sc.exe", "query", WINDOWS_SERVICE_NAME])
+        if present.returncode != 0:
+            raise VpnHubError(
+                f"managed Windows service {WINDOWS_SERVICE_NAME} is not installed; "
+                "Windows service provisioning requires a dedicated service wrapper"
+            )
+        self.runner(["sc.exe", "stop", WINDOWS_SERVICE_NAME])
+        _checked(
+            self.runner,
+            ["sc.exe", "start", WINDOWS_SERVICE_NAME],
+            "restarting the VPN Hub sing-box Windows service",
+        )
+
+    def state(self) -> str:
+        result = self.runner(["sc.exe", "query", WINDOWS_SERVICE_NAME])
+        if result.returncode == 0:
+            return "registered with Windows Service Control Manager"
+        return "not provisioned"
+
+    def stop(self) -> None:
+        _checked(
+            self.runner,
+            ["sc.exe", "stop", WINDOWS_SERVICE_NAME],
+            "stopping the VPN Hub sing-box Windows service",
+        )
+
+
+def native_service_manager(
+    settings: ServiceSettings,
+    *,
+    system: str | None = None,
+    runner: Runner = _run,
+) -> NativeServiceManager:
+    selected = system or platform.system()
+    if selected == "Darwin":
+        return MacOSLaunchAgent(settings, runner=runner)
+    if selected == "Linux":
+        return LinuxSystemdService(settings, runner=runner)
+    if selected == "Windows":
+        return WindowsService(settings, runner=runner)
+    raise VpnHubError(f"unsupported native service platform: {selected}")

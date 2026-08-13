@@ -61,7 +61,10 @@ def command_install(options: argparse.Namespace) -> int:
         return 1
     result = install_configured_sing_box(options.config)
     print(f"Installed sing-box {settings.sing_box_version} at {result.binary}")
-    print("The native service was not provisioned or restarted.")
+    print(
+        "The native service was not started. On macOS, the first explicit reload "
+        "or route apply provisions the VPN Hub LaunchAgent."
+    )
     return 0
 
 

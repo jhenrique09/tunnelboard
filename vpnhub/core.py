@@ -27,6 +27,7 @@ from urllib.parse import urlparse
 
 from .errors import VpnHubError
 from .runtime import RuntimeAdapter, resolve_runtime
+from .services import native_service_manager
 from .singbox import find_sing_box_binary
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -129,15 +130,9 @@ def require_string(value: Any, label: str) -> str:
     return value.strip()
 
 
-def default_install_path() -> Path:
-    system = platform.system()
-    if system == "Darwin":
-        prefix = Path("/opt/homebrew") if Path("/opt/homebrew").exists() else Path("/usr/local")
-        return prefix / "etc/sing-box/config.json"
-    if system == "Windows":
-        program_data = Path(os.environ.get("ProgramData", r"C:\ProgramData"))
-        return program_data / "sing-box/config.json"
-    return Path("/etc/sing-box/config.json")
+def default_install_path(project_root: Path = ROOT) -> Path:
+    """Keep the managed configuration alongside the pinned local runtime."""
+    return project_root.resolve() / "data/runtime/sing-box/config.json"
 
 
 def normalized_domain(value: Any, label: str) -> str:
@@ -228,7 +223,7 @@ def load_settings(config_path: Path) -> Settings:
     install_path = (
         Path(require_string(install_value, "sing_box.install_path")).expanduser()
         if install_value is not None
-        else default_install_path()
+        else default_install_path(source.parent)
     )
     if not install_path.is_absolute():
         raise VpnHubError("sing_box.install_path must be absolute when provided")
@@ -1075,17 +1070,12 @@ def command_install(settings: Settings) -> None:
     print("Configuration installed. Run reload explicitly to activate it.")
 
 
-def command_reload() -> None:
-    system = platform.system()
-    if system == "Darwin":
-        run_process(["brew", "services", "restart", "sing-box"])
-    elif system == "Linux":
-        run_process(["systemctl", "restart", "sing-box"])
-    elif system == "Windows":
-        run_process(["sc.exe", "stop", "sing-box"], check=False)
-        run_process(["sc.exe", "start", "sing-box"])
-    else:
-        raise VpnHubError(f"unsupported platform for reload: {system}")
+def command_reload(settings: Settings) -> None:
+    native_service_manager(settings).restart()
+
+
+def command_deactivate(settings: Settings) -> None:
+    native_service_manager(settings).stop()
 
 
 def socket_reachable(host: str, port: int, timeout: float = 1.0) -> bool:
@@ -1117,26 +1107,11 @@ def container_state(client: Client, runtime: RuntimeAdapter | None = None) -> st
     return f"{status}, health={health}" if health else status
 
 
-def sing_box_service_state() -> str:
-    system = platform.system()
+def sing_box_service_state(settings: Settings) -> str:
     try:
-        if system == "Darwin":
-            result = run_process(["brew", "services", "list"], capture=True, check=False)
-            for line in result.stdout.splitlines():
-                if line.split(maxsplit=1)[:1] == ["sing-box"]:
-                    return line.strip()
-            return "not registered with Homebrew services"
-        if system == "Linux":
-            result = run_process(
-                ["systemctl", "is-active", "sing-box"], capture=True, check=False
-            )
-            return result.stdout.strip() or "unknown"
-        if system == "Windows":
-            result = run_process(["sc.exe", "query", "sing-box"], capture=True, check=False)
-            return " ".join(line.strip() for line in result.stdout.splitlines() if "STATE" in line) or "unknown"
+        return native_service_manager(settings).state()
     except VpnHubError as error:
         return str(error)
-    return "unsupported platform"
 
 
 def tun_interface_state() -> str:
@@ -1163,7 +1138,7 @@ def command_status(settings: Settings) -> None:
         config_state = "generated and installed configurations match"
     else:
         config_state = "generated and installed configurations differ"
-    print(f"sing-box service: {sing_box_service_state()}")
+    print(f"sing-box service: {sing_box_service_state(settings)}")
     print(f"TUN interface vpnhub0: {tun_interface_state()}")
     print(f"Configuration: {config_state}")
     try:
@@ -1460,7 +1435,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
         elif options.command == "install":
             command_install(settings)
         elif options.command == "reload":
-            command_reload()
+            command_reload(settings)
         elif options.command == "status":
             command_status(settings)
         elif options.command == "shell":

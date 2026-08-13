@@ -243,21 +243,24 @@ Nunca use `git add -f` para incluir perfis, credenciais, chaves ou artefatos ger
 
 - Docker com Compose v2, containers Linux, `NET_ADMIN` e `/dev/net/tun`;
 - Python 3.10 ou superior;
-- sing-box na versão exata configurada e disponível no `PATH`;
-- acesso administrativo para o provisionamento inicial do serviço sing-box e para
-  instalar sua configuração.
+- sing-box na versão exata configurada, instalado pelo bootstrap no armazenamento
+  local do projeto.
 
-O serviço nativo precisa ser preparado uma única vez conforme a plataforma:
+O ciclo de vida nativo varia conforme a plataforma:
 
-- macOS: instalar o sing-box e registrá-lo com Homebrew services;
-- Linux: instalar o sing-box e registrar uma unit systemd chamada `sing-box`;
-- Windows: instalar o sing-box como serviço chamado `sing-box`.
+- macOS: o primeiro apply ou reload explícito registra o LaunchAgent de usuário
+  `io.vpnhub.sing-box`, sem Homebrew e sem elevação automática;
+- Linux: esta POC reconhece uma unit previamente provisionada chamada
+  `vpnhub-sing-box.service`;
+- Windows: esta POC reconhece um serviço previamente provisionado chamado
+  `VPNHubSingBox`, que deverá usar um wrapper adequado.
 
-O projeto não instala Docker, Podman ou OrbStack, não cria serviços do sistema e não
-executa elevação de privilégio automaticamente. O `bootstrap.py` pode instalar
-somente a versão fixada do binário sing-box no armazenamento local do projeto,
-mediante comando e confirmação explícitos. Provisionamento de serviço, `install` da
-configuração e `reload` continuam sendo operações separadas.
+O projeto não instala Docker, Podman ou OrbStack e não executa elevação de privilégio
+automaticamente. O `bootstrap.py` pode instalar somente a versão fixada do binário
+sing-box no armazenamento local do projeto, mediante comando e confirmação
+explícitos. A instalação do binário continua separada do apply/reload; apenas no
+macOS esse apply/reload explícito também provisiona o LaunchAgent pertencente ao
+VPN Hub.
 
 ## Interface web da POC
 
@@ -419,15 +422,12 @@ sem introduzir uma dependência de YAML.
 | `sing_box.public_dns` | Endpoint DNS-over-HTTPS usado fora dos domínios dos clientes. |
 | `sing_box.clash_api` | Endereço loopback do controller usado para inspeção local. |
 | `sing_box.block_quic` | Bloqueia UDP/443 para que navegadores retornem ao TCP, suportado pelo caminho SOCKS. |
-| `sing_box.install_path` | Caminho absoluto opcional para sobrescrever o destino nativo da configuração. |
+| `sing_box.install_path` | Caminho absoluto opcional para sobrescrever o destino local gerenciado da configuração. |
 | `gluetun.image` | Imagem com tag explícita. A tag `latest` é rejeitada. |
 
-Destinos padrão da instalação:
-
-- Apple Silicon com Homebrew: `/opt/homebrew/etc/sing-box/config.json`;
-- demais instalações Homebrew no macOS: `/usr/local/etc/sing-box/config.json`;
-- Linux: `/etc/sing-box/config.json`;
-- Windows: `%ProgramData%\sing-box\config.json`.
+Por padrão, todas as plataformas usam
+`data/runtime/sing-box/config.json`, dentro do projeto e fora do Git. O caminho
+pode ser sobrescrito explicitamente, mas isso normalmente deixa de ser necessário.
 
 ### Campos de cada cliente
 
@@ -611,11 +611,21 @@ serviço sing-box permanece ativo.
 ### `install` e `reload`
 
 `install` verifica o manifesto e o SHA-256 do arquivo gerado antes de copiá-lo
-atomicamente ao destino da plataforma. A operação pode exigir privilégio
-administrativo e não reinicia o serviço.
+atomicamente ao armazenamento local gerenciado. A operação não reinicia o serviço.
 
-`reload` reinicia explicitamente o serviço `sing-box` usando Homebrew services,
-systemd ou Windows Service Control.
+No macOS, `reload` cria ou atualiza explicitamente o LaunchAgent
+`io.vpnhub.sing-box` em `~/Library/LaunchAgents/`, apontando para o binário fixado e
+a configuração mantidos em `data/runtime/`, e então reinicia esse serviço com
+`launchctl`. A instalação do sing-box por Homebrew não é necessária. Saída e erros
+do processo ficam em `data/logs/sing-box.log` e
+`data/logs/sing-box.error.log`.
+
+Linux e Windows usam a mesma fronteira interna de gerenciamento. Nesta POC, o
+backend Linux reinicia uma unit já provisionada chamada
+`vpnhub-sing-box.service`; o backend Windows reinicia um serviço já provisionado
+chamado `VPNHubSingBox`. O provisionamento privilegiado dessas duas plataformas
+ainda não é feito automaticamente e resulta em instrução explícita, sem recorrer a
+um serviço `sing-box` instalado por terceiros.
 
 ### `status`
 
