@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 from vpnhub.prerequisites import check_prerequisites, json_report
 from vpnhub.runtime import RuntimeAdapter
+from vpnhub.services import NativeServiceInspection
 
 
 BASE_CONFIG = {
@@ -46,6 +47,26 @@ class RecordingRunner:
 
 
 class PrerequisiteTestCase(unittest.TestCase):
+    def setUp(self):
+        class ReadyService:
+            @staticmethod
+            def inspect():
+                return NativeServiceInspection(
+                    "ready",
+                    "VPN Hub native service is ready",
+                    None,
+                    {"kind": "test"},
+                )
+
+        self.service_patcher = patch(
+            "vpnhub.prerequisites.native_service_manager",
+            return_value=ReadyService(),
+        )
+        self.service_patcher.start()
+
+    def tearDown(self):
+        self.service_patcher.stop()
+
     def make_project(self, temporary):
         root = Path(temporary)
         (root / "clients").mkdir()
@@ -73,6 +94,7 @@ class PrerequisiteTestCase(unittest.TestCase):
                 )
         checks = {check.id: check for check in report.checks}
         self.assertNotIn("container_capabilities", checks)
+        self.assertEqual(checks["sing_box_service"].status, "ready")
         self.assertTrue(report.ready)
         self.assertFalse(any("run" in call for call in runner.calls))
         self.assertTrue(json.loads(json_report(report))["ready"])

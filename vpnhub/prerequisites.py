@@ -22,6 +22,7 @@ from .core import (
 )
 from .errors import VpnHubError
 from .runtime import RuntimeAdapter, resolve_runtime
+from .services import native_service_manager
 from .singbox import find_sing_box_binary
 
 
@@ -276,6 +277,37 @@ def check_prerequisites(
                 details={"binary": binary},
             )
         )
+
+    if settings:
+        try:
+            service = native_service_manager(
+                settings,
+                system=system,
+                runner=runner,
+            ).inspect()
+            checks.append(
+                CheckResult(
+                    "sing_box_service",
+                    "incompatible" if service.status == "stopped" else service.status,
+                    True,
+                    service.message,
+                    service.remediation,
+                    details={
+                        **service.details,
+                        "config": str(settings.install_path),
+                    },
+                )
+            )
+        except VpnHubError as error:
+            checks.append(
+                CheckResult(
+                    "sing_box_service",
+                    "incompatible",
+                    True,
+                    str(error),
+                    "Use a supported native service platform.",
+                )
+            )
 
     if settings:
         host, port_text = settings.clash_api.rsplit(":", 1)

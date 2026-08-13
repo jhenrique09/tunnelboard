@@ -106,6 +106,7 @@ class NativeServiceTestCase(unittest.TestCase):
         self.assertFalse(
             any("brew" in argument for call in runner.calls for argument in call)
         )
+        self.assertEqual(manager.inspect().status, "ready")
 
     def test_macos_unchanged_loaded_agent_is_only_restarted(self):
         runner = RecordingRunner(loaded=False)
@@ -144,6 +145,20 @@ class NativeServiceTestCase(unittest.TestCase):
         )
         with self.assertRaisesRegex(VpnHubError, "install-sing-box"):
             manager.restart()
+
+    def test_macos_missing_launch_agent_is_reported_as_actionable(self):
+        manager = MacOSLaunchAgent(
+            self.settings,
+            runner=RecordingRunner(),
+            home=self.home,
+            uid=501,
+        )
+
+        inspection = manager.inspect()
+
+        self.assertEqual(inspection.status, "missing")
+        self.assertIn("not configured", inspection.message)
+        self.assertEqual(inspection.details["name"], MACOS_SERVICE_LABEL)
 
     def test_factory_uses_platform_specific_backend(self):
         runner = RecordingRunner()

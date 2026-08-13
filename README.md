@@ -274,6 +274,8 @@ Funcionalidades disponíveis nesta fase:
 - diagnóstico de pré-requisitos com Docker, OrbStack e Podman;
 - instalação assíncrona e explícita da versão fixada do sing-box no armazenamento
   local, com verificação de checksum, versão e configuração;
+- painel unificado **Sing-box Service**, com estado do binário, serviço nativo,
+  configuração gerenciada e próxima ação necessária;
 - assistente para importar um perfil OpenVPN, arquivos externos referenciados e
   credenciais opcionais;
 - armazenamento local de perfil e `.env`, com permissões restritas;
@@ -294,9 +296,10 @@ Funcionalidades disponíveis nesta fase:
 O importador recebe um único `.ovpn` e até 32 arquivos auxiliares referenciados por
 nome relativo, como CA, certificado e chave. O bundle completo é limitado a 10 MiB,
 usa nomes de arquivo seguros e permanece somente no armazenamento local ignorado
-pelo Git. A aplicação no serviço nativo é uma ação separada porque pode exigir
-permissão administrativa; se ela falhar, o cadastro local permanece pendente e a
-última configuração instalada é restaurada.
+pelo Git. A aplicação no serviço nativo é uma ação separada. No macOS ela registra
+um LaunchAgent do usuário sem pedir privilégio administrativo; Linux e Windows
+podem exigir provisionamento privilegiado externo. Se a ativação falhar, o cadastro
+local permanece pendente e a última configuração instalada é restaurada.
 
 ## Início rápido
 

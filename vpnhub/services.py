@@ -7,8 +7,9 @@ import platform
 import plistlib
 import subprocess
 import tempfile
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Protocol, Sequence
+from typing import Callable, Literal, Protocol, Sequence
 
 from .errors import VpnHubError
 from .singbox import managed_binary_path
@@ -17,6 +18,14 @@ from .singbox import managed_binary_path
 MACOS_SERVICE_LABEL = "io.vpnhub.sing-box"
 LINUX_SERVICE_NAME = "vpnhub-sing-box.service"
 WINDOWS_SERVICE_NAME = "VPNHubSingBox"
+
+
+@dataclass(frozen=True)
+class NativeServiceInspection:
+    status: Literal["ready", "missing", "stopped"]
+    message: str
+    remediation: str | None
+    details: dict[str, str]
 
 
 class ServiceSettings(Protocol):
@@ -55,6 +64,8 @@ class NativeServiceManager(Protocol):
     def stop(self) -> None: ...
 
     def state(self) -> str: ...
+
+    def inspect(self) -> NativeServiceInspection: ...
 
 
 class MacOSLaunchAgent:
@@ -109,11 +120,41 @@ class MacOSLaunchAgent:
         )
 
     def state(self) -> str:
+        return self.inspect().message
+
+    def inspect(self) -> NativeServiceInspection:
         if not self.plist_path.is_file():
-            return "not registered; reload will create the VPN Hub LaunchAgent"
+            return NativeServiceInspection(
+                "missing",
+                "The VPN Hub LaunchAgent is not configured",
+                "Set up the routing service to register it for this user.",
+                {
+                    "kind": "launch_agent",
+                    "name": self.label,
+                    "path": str(self.plist_path),
+                },
+            )
         if self._is_loaded():
-            return f"registered with launchd as {self.label}"
-        return f"LaunchAgent exists at {self.plist_path} but is not loaded"
+            return NativeServiceInspection(
+                "ready",
+                f"LaunchAgent {self.label} is registered with launchd",
+                None,
+                {
+                    "kind": "launch_agent",
+                    "name": self.label,
+                    "path": str(self.plist_path),
+                },
+            )
+        return NativeServiceInspection(
+            "stopped",
+            "The VPN Hub LaunchAgent exists but is not loaded",
+            "Set up the routing service again to load it.",
+            {
+                "kind": "launch_agent",
+                "name": self.label,
+                "path": str(self.plist_path),
+            },
+        )
 
     def stop(self) -> None:
         if not self._is_loaded():
@@ -190,10 +231,31 @@ class LinuxSystemdService:
         )
 
     def state(self) -> str:
-        result = self.runner(["systemctl", "is-active", LINUX_SERVICE_NAME])
-        if result.returncode == 0:
-            return result.stdout.strip() or "active"
-        return "not provisioned"
+        return self.inspect().message
+
+    def inspect(self) -> NativeServiceInspection:
+        active = self.runner(["systemctl", "is-active", LINUX_SERVICE_NAME])
+        if active.returncode == 0:
+            return NativeServiceInspection(
+                "ready",
+                f"systemd unit {LINUX_SERVICE_NAME} is active",
+                None,
+                {"kind": "systemd", "name": LINUX_SERVICE_NAME},
+            )
+        present = self.runner(["systemctl", "cat", LINUX_SERVICE_NAME])
+        if present.returncode == 0:
+            return NativeServiceInspection(
+                "stopped",
+                f"systemd unit {LINUX_SERVICE_NAME} is installed but inactive",
+                f"Start {LINUX_SERVICE_NAME} with the required privileges.",
+                {"kind": "systemd", "name": LINUX_SERVICE_NAME},
+            )
+        return NativeServiceInspection(
+            "missing",
+            f"systemd unit {LINUX_SERVICE_NAME} is not provisioned",
+            "Provision the VPN Hub systemd unit before activating routes.",
+            {"kind": "systemd", "name": LINUX_SERVICE_NAME},
+        )
 
     def stop(self) -> None:
         _checked(
@@ -223,10 +285,31 @@ class WindowsService:
         )
 
     def state(self) -> str:
+        return self.inspect().message
+
+    def inspect(self) -> NativeServiceInspection:
         result = self.runner(["sc.exe", "query", WINDOWS_SERVICE_NAME])
-        if result.returncode == 0:
-            return "registered with Windows Service Control Manager"
-        return "not provisioned"
+        details = {"kind": "windows_service", "name": WINDOWS_SERVICE_NAME}
+        if result.returncode != 0:
+            return NativeServiceInspection(
+                "missing",
+                f"Windows service {WINDOWS_SERVICE_NAME} is not provisioned",
+                "Provision the VPN Hub Windows service with a service wrapper.",
+                details,
+            )
+        if "RUNNING" in result.stdout.upper():
+            return NativeServiceInspection(
+                "ready",
+                f"Windows service {WINDOWS_SERVICE_NAME} is running",
+                None,
+                details,
+            )
+        return NativeServiceInspection(
+            "stopped",
+            f"Windows service {WINDOWS_SERVICE_NAME} is installed but stopped",
+            f"Start the {WINDOWS_SERVICE_NAME} service.",
+            details,
+        )
 
     def stop(self) -> None:
         _checked(

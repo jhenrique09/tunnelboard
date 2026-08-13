@@ -6,15 +6,26 @@
     report,
     busy,
     oncheck,
-    oninstall
+    oninstall,
+    onsetup
   }: {
     report: PrerequisiteReport;
     busy: boolean;
     oncheck: (deep: boolean) => void;
     oninstall: (version: string) => void;
+    onsetup: () => void;
   } = $props();
 
-  const singBox = $derived(report.checks.find((check) => check.id === 'sing_box_binary'));
+  const singBoxBinary = $derived(report.checks.find((check) => check.id === 'sing_box_binary'));
+  const singBoxService = $derived(report.checks.find((check) => check.id === 'sing_box_service'));
+  const regularChecks = $derived(
+    report.checks.filter((check) => !['sing_box_binary', 'sing_box_service'].includes(check.id))
+  );
+  const singBoxStatus = $derived(
+    singBoxBinary?.status !== 'ready'
+      ? (singBoxBinary?.status ?? 'missing')
+      : (singBoxService?.status ?? 'missing')
+  );
 </script>
 
 <section class="prerequisites" aria-labelledby="prerequisite-title">
@@ -25,18 +36,55 @@
       <p>{report.platform} · {report.architecture}</p>
     </div>
     <div class="actions">
-      {#if singBox && singBox.status !== 'ready' && singBox.expected_version}
-        <button class="button install" disabled={busy} onclick={() => oninstall(singBox.expected_version ?? '')}>
-          Install sing-box {singBox.expected_version}
-        </button>
-      {/if}
       <button class="button secondary" disabled={busy} onclick={() => oncheck(false)}>Check again</button>
       <button class="button" disabled={busy} onclick={() => oncheck(true)}>Run deep probe</button>
     </div>
   </div>
 
+  <article class="sing-box-service">
+    <div class="service-copy">
+      <StatusBadge status={singBoxStatus} label={singBoxStatus === 'ready' ? 'ready' : 'action needed'} />
+      <h3>Sing-box service</h3>
+      <p>Native host routing managed by VPN Hub.</p>
+    </div>
+    <div class="service-facts">
+      <div>
+        <small>Binary</small>
+        <strong>
+          {singBoxBinary?.status === 'ready' && singBoxBinary.detected_version
+            ? `Version ${singBoxBinary.detected_version} installed`
+            : (singBoxBinary?.message ?? 'Not checked')}
+        </strong>
+      </div>
+      <div>
+        <small>Native service</small>
+        <strong>{singBoxService?.message ?? 'Not checked'}</strong>
+      </div>
+      {#if singBoxService?.details.config}
+        <div>
+          <small>Configuration</small>
+          <strong>{String(singBoxService.details.config)}</strong>
+        </div>
+      {/if}
+    </div>
+    <div class="service-action">
+      {#if singBoxBinary && singBoxBinary.status !== 'ready' && singBoxBinary.expected_version}
+        <button class="button install" disabled={busy} onclick={() => oninstall(singBoxBinary.expected_version ?? '')}>
+          Install sing-box {singBoxBinary.expected_version}
+        </button>
+      {:else if singBoxService && singBoxService.status !== 'ready' && report.platform === 'Darwin'}
+        <button class="button install" disabled={busy} onclick={onsetup}>
+          Set up routing service
+        </button>
+        <small>Creates a user LaunchAgent. No administrator permission required.</small>
+      {:else if singBoxService?.remediation && singBoxService.status !== 'ready'}
+        <small>{singBoxService.remediation}</small>
+      {/if}
+    </div>
+  </article>
+
   <div class="check-grid">
-    {#each report.checks as check (check.id)}
+    {#each regularChecks as check (check.id)}
       <article>
         <StatusBadge status={check.status} />
         <h3>{check.id.replaceAll('_', ' ')}</h3>
@@ -54,7 +102,16 @@
   .section-heading { display: flex; align-items: end; justify-content: space-between; gap: 1rem; }
   .section-heading p:not(.eyebrow) { margin: 0.4rem 0 0; color: var(--muted); }
   .actions { display: flex; gap: 0.65rem; flex-wrap: wrap; }
-  .actions .install { border-color: var(--blue); color: #03101c; background: var(--blue); }
+  .install { border-color: var(--blue); color: #03101c; background: var(--blue); }
+  .sing-box-service { min-height: 0; display: grid; grid-template-columns: 0.8fr 2fr auto; gap: 1.5rem; align-items: center; border: 1px solid var(--line); padding: 1.25rem; background: rgba(11, 19, 27, 0.8); }
+  .service-copy h3 { margin-top: 0.75rem; font-size: 1.05rem; text-transform: none; }
+  .service-copy p { color: var(--muted); }
+  .service-facts { display: grid; gap: 0.75rem; }
+  .service-facts div { display: grid; gap: 0.25rem; }
+  .service-facts small { margin: 0; color: var(--muted); text-transform: uppercase; letter-spacing: 0.08em; }
+  .service-facts strong { font-size: 0.8rem; line-height: 1.4; overflow-wrap: anywhere; }
+  .service-action { display: grid; justify-items: end; gap: 0.6rem; max-width: 18rem; }
+  .service-action small { margin: 0; text-align: right; }
   .check-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border: 1px solid var(--line); }
   article { min-height: 9.5rem; padding: 1.1rem; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); background: rgba(11, 19, 27, 0.6); }
   article:nth-child(3n) { border-right: 0; }
@@ -62,6 +119,9 @@
   article p { margin: 0; color: var(--text); font-size: 0.82rem; line-height: 1.45; }
   small { display: block; margin-top: 0.65rem; color: var(--muted); line-height: 1.4; }
   @media (max-width: 850px) {
+    .sing-box-service { grid-template-columns: 1fr; align-items: start; }
+    .service-action { justify-items: start; max-width: none; }
+    .service-action small { text-align: left; }
     .check-grid { grid-template-columns: 1fr; }
     article, article:nth-child(3n) { border-right: 0; }
     .section-heading { align-items: start; flex-direction: column; }

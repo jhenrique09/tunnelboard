@@ -24,6 +24,9 @@
   let failure = $state('');
   let failureTitle = $state('Something went wrong');
   let refreshingVpns = false;
+  const singBoxServiceReady = $derived(
+    prerequisites?.checks.find((check) => check.id === 'sing_box_service')?.status === 'ready'
+  );
 
   const actionFailureTitles = {
     start: 'VPN start failed',
@@ -99,7 +102,7 @@
 
   async function applyRoutes() {
     if (!window.confirm(
-      'Validate, install and reload the native sing-box configuration now? Administrator permission may be required.'
+      'Activate pending routes and restart the VPN Hub routing service now?'
     )) return;
     failure = '';
     try {
@@ -108,6 +111,27 @@
       activeOperation = null;
       failureTitle = 'Route activation failed';
       failure = reason instanceof Error ? reason.message : 'Could not apply routes.';
+    }
+  }
+
+  async function setupSingBoxService() {
+    if (!window.confirm(
+      'Generate the current routing configuration and create the VPN Hub user LaunchAgent? No administrator permission is required.'
+    )) return;
+    checking = true;
+    failure = '';
+    try {
+      await waitForOperation(
+        await client.applyRoutes(),
+        'sing-box service setup failed'
+      );
+      prerequisites = await client.prerequisites();
+    } catch (reason) {
+      activeOperation = null;
+      failureTitle = 'sing-box service setup failed';
+      failure = reason instanceof Error ? reason.message : 'Could not set up the sing-box service.';
+    } finally {
+      checking = false;
     }
   }
 
@@ -282,7 +306,7 @@
             </div>
             <div class="route-actions">
               <p>Destination ownership is exclusive across VPNs.</p>
-              {#if vpns.some((vpn) => vpn.routes_pending_apply)}
+              {#if vpns.some((vpn) => vpn.routes_pending_apply) && singBoxServiceReady}
                 <button class="button apply" disabled={activeOperation !== null} onclick={applyRoutes}>Apply pending routes</button>
               {/if}
             </div>
@@ -323,6 +347,7 @@
               busy={checking || activeOperation !== null}
               oncheck={check}
               oninstall={installSingBox}
+              onsetup={setupSingBoxService}
             />
           </div>
         {/if}
