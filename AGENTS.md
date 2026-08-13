@@ -18,13 +18,13 @@ This file defines the working rules for automated contributors in this repositor
   from the versioned `clients.example.json` template.
 - Keep the CLI compatible with Python 3 and the standard library only.
 - Provide a loopback-only FastAPI application for local administration.
-- Provide a SvelteKit static SPA as the required POC user interface.
+- Provide a SvelteKit static SPA as the required local user interface.
 - Keep the frontend transport compatible with a future Tauri desktop shell.
 
 FortiClient, openfortivpn, WireGuard, MFA automation, remote administration, and
 dynamic route discovery are future work. Record ideas for them in
 `FUTURE_FEATURES.md`; do not add partial implementations outside the approved web
-POC plan.
+interface plan.
 
 ## Architecture invariants
 

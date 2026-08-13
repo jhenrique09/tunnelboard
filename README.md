@@ -247,16 +247,16 @@ Nunca use `git add -f` para incluir perfis, credenciais, chaves ou artefatos ger
 - sing-box na versão exata configurada, instalado pelo bootstrap no armazenamento
   local do projeto;
 - no macOS, Apple Command Line Tools para fornecer o Python de sistema protegido
-  usado pelo helper da POC, sem executar o `.venv` como root.
+  usado pelo helper privilegiado, sem executar o `.venv` como root.
 
 O ciclo de vida nativo varia conforme a plataforma:
 
 - macOS: o setup explícito instala o helper restrito `io.vpnhub.helper` como
   LaunchDaemon após a confirmação administrativa do sistema; o helper executa
   somente o sing-box e as operações de roteamento permitidas;
-- Linux: esta POC reconhece uma unit previamente provisionada chamada
+- Linux: o VPN Hub reconhece uma unit previamente provisionada chamada
   `vpnhub-sing-box.service`;
-- Windows: esta POC reconhece um serviço previamente provisionado chamado
+- Windows: o VPN Hub reconhece um serviço previamente provisionado chamado
   `VPNHubSingBox`, que deverá usar um wrapper adequado.
 
 O projeto não instala Docker, Podman ou OrbStack. O `bootstrap.py` pode instalar
@@ -271,9 +271,9 @@ a senha administrativa. O prompt é apresentado pelo próprio macOS; depois da
 aprovação, o helper aceita somente `status`, aplicação de configuração validada,
 parada e leitura limitada de logs por um socket Unix restrito ao usuário instalador.
 
-## Interface web da POC
+## Interface web
 
-A interface Svelte é um requisito central desta POC. Ela roda sem login, mas fica
+A interface Svelte é um requisito central do projeto. Ela roda sem login, mas fica
 restrita ao loopback e aplica validação de `Host`, `Origin`/`Referer` e nonce CSRF em
 toda mutação. O build estático e a API FastAPI são servidos na mesma origem; nenhuma
 dependência visual é carregada da internet em produção.
@@ -372,7 +372,7 @@ No macOS, o helper pode ser instalado separadamente, sem ativar rotas:
 python3 bootstrap.py install-routing-helper
 ```
 
-A alternativa recomendada para a POC é usar **Set up routing service** na UI, que
+A alternativa recomendada é usar **Set up routing service** na UI, que
 explica o motivo da autorização e executa instalação e primeira ativação como uma
 única operação explícita.
 
@@ -716,7 +716,7 @@ responde com outra versão, o estado é `outdated` — mostra as duas versões e
 vira **Update routing helper**. Silêncio total continua sendo `missing` ou `failed`,
 que é outro problema.
 
-Linux e Windows usam a mesma fronteira interna de gerenciamento. Nesta POC, o
+Linux e Windows usam a mesma fronteira interna de gerenciamento. Hoje, o
 backend Linux reinicia uma unit já provisionada chamada
 `vpnhub-sing-box.service`; o backend Windows reinicia um serviço já provisionado
 chamado `VPNHubSingBox`. O provisionamento privilegiado dessas duas plataformas

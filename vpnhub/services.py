@@ -282,7 +282,7 @@ class LinuxSystemdService:
         if present.returncode != 0:
             raise VpnHubError(
                 f"managed systemd unit {LINUX_SERVICE_NAME} is not installed; "
-                "Linux service provisioning is not available in this POC yet"
+                "Linux service provisioning is not automated yet"
             )
         _checked(
             self.runner,
