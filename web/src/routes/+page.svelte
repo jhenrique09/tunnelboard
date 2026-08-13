@@ -18,7 +18,16 @@
   let checking = $state(false);
   let activeOperation = $state<OperationRecord | null>(null);
   let failure = $state('');
+  let failureTitle = $state('Something went wrong');
   let refreshingVpns = false;
+
+  const actionFailureTitles = {
+    start: 'VPN start failed',
+    stop: 'VPN stop failed',
+    restart: 'VPN restart failed',
+    test: 'VPN connection test failed',
+    'remove-container': 'Container removal failed'
+  } as const;
 
   async function load() {
     loading = true;
@@ -30,6 +39,7 @@
         client.vpns()
       ]);
     } catch (reason) {
+      failureTitle = 'Local API unavailable';
       failure = reason instanceof Error ? reason.message : 'Could not reach the local VPN Hub API.';
     } finally {
       loading = false;
@@ -42,6 +52,7 @@
     try {
       vpns = await client.vpns();
     } catch (reason) {
+      failureTitle = 'VPN status refresh failed';
       failure = reason instanceof Error ? reason.message : 'Could not refresh VPN status.';
     } finally {
       refreshingVpns = false;
@@ -54,6 +65,7 @@
     try {
       prerequisites = await client.checkPrerequisites(deep);
     } catch (reason) {
+      failureTitle = 'Prerequisite check failed';
       failure = reason instanceof Error ? reason.message : 'Prerequisite check failed.';
     } finally {
       checking = false;
@@ -67,10 +79,14 @@
     checking = true;
     failure = '';
     try {
-      await waitForOperation(await client.installSingBox(version));
+      await waitForOperation(
+        await client.installSingBox(version),
+        'sing-box installation failed'
+      );
       prerequisites = await client.prerequisites();
     } catch (reason) {
       activeOperation = null;
+      failureTitle = 'sing-box installation failed';
       failure = reason instanceof Error ? reason.message : 'Could not install sing-box.';
     } finally {
       checking = false;
@@ -83,9 +99,10 @@
     )) return;
     failure = '';
     try {
-      await waitForOperation(await client.applyRoutes());
+      await waitForOperation(await client.applyRoutes(), 'Route activation failed');
     } catch (reason) {
       activeOperation = null;
+      failureTitle = 'Route activation failed';
       failure = reason instanceof Error ? reason.message : 'Could not apply routes.';
     }
   }
@@ -100,7 +117,10 @@
     await load();
   }
 
-  async function waitForOperation(operation: OperationRecord) {
+  async function waitForOperation(
+    operation: OperationRecord,
+    operationFailureTitle = 'Operation failed'
+  ) {
     activeOperation = operation;
     for (;;) {
       activeOperation = await client.operation(operation.id);
@@ -110,6 +130,7 @@
         return;
       }
       if (activeOperation.status === 'failed') {
+        failureTitle = operationFailureTitle;
         failure = activeOperation.error ?? 'Container operation failed.';
         activeOperation = null;
         return;
@@ -127,9 +148,13 @@
     )) return;
     failure = '';
     try {
-      await waitForOperation(await client.lifecycle(vpn.id, action));
+      await waitForOperation(
+        await client.lifecycle(vpn.id, action),
+        actionFailureTitles[action]
+      );
     } catch (reason) {
       activeOperation = null;
+      failureTitle = actionFailureTitles[action];
       failure = reason instanceof Error ? reason.message : 'Container operation failed.';
     }
   }
@@ -141,6 +166,7 @@
       await client.removeRoute(vpn.id, route);
       await refreshVpns();
     } catch (reason) {
+      failureTitle = 'Route removal failed';
       failure = reason instanceof Error ? reason.message : 'Could not remove this route.';
     }
   }
@@ -150,9 +176,10 @@
     try {
       const operation = await client.removeVpn(vpn.id, confirmation);
       vpnToRemove = null;
-      await waitForOperation(operation);
+      await waitForOperation(operation, 'VPN removal failed');
     } catch (reason) {
       activeOperation = null;
+      failureTitle = 'VPN removal failed';
       failure = reason instanceof Error ? reason.message : 'Could not remove this VPN.';
     }
   }
@@ -202,7 +229,7 @@
     <div class="content">
       {#if failure}
         <div class="banner" role="alert">
-          <div><strong>Local API unavailable</strong><p>{failure}</p></div>
+          <div><strong>{failureTitle}</strong><p>{failure}</p></div>
           <button class="button secondary" onclick={load}>Try again</button>
         </div>
       {/if}

@@ -321,8 +321,24 @@ def create_app(
                 update("testing_connection", "Waiting for health and local SOCKS")
                 wait_ready_or_stop(settings, selected)
             elif action == "test":
+                started_for_test = not containers.is_running(settings, selected)
+                if started_for_test:
+                    update("starting_container", f"Starting {client_name} before testing")
+                    containers.start(settings, selected)
                 update("testing_connection", "Checking container health and local SOCKS")
-                containers.wait_ready(settings, selected, timeout=15)
+                try:
+                    containers.wait_ready(
+                        settings,
+                        selected,
+                        timeout=90 if started_for_test else 15,
+                    )
+                except Exception:
+                    if started_for_test:
+                        try:
+                            containers.stop(settings, selected)
+                        except Exception:
+                            pass
+                    raise
             elif action == "remove_container":
                 update("removing_container", f"Removing the {client_name} container")
                 containers.remove(settings, selected)

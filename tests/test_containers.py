@@ -127,6 +127,23 @@ class ContainerServiceTestCase(unittest.TestCase):
             with self.assertRaisesRegex(VpnHubError, "after 3 retries"):
                 service.wait_ready(settings, client, timeout=1, interval=0)
 
+    def test_is_running_uses_container_state(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            settings, client = self.make_settings(temporary)
+            runner = RecordingRunner(
+                [
+                    subprocess.CompletedProcess(
+                        [], 0, json.dumps({"Running": True}), ""
+                    ),
+                    subprocess.CompletedProcess([], 1, "", "not found"),
+                ]
+            )
+            runtime = RuntimeAdapter("docker", "docker", "docker-engine")
+            service = ContainerService(runner, lambda _preference: runtime)
+
+            self.assertTrue(service.is_running(settings, client))
+            self.assertFalse(service.is_running(settings, client))
+
     def test_inspect_maps_safe_state_without_full_container_metadata(self):
         with tempfile.TemporaryDirectory() as temporary:
             settings, client = self.make_settings(temporary)

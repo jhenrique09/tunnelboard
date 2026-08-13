@@ -248,11 +248,13 @@ class FakeContainerService:
     def __init__(self):
         self.calls = []
         self.wait_error = None
+        self.running = False
 
     def start(self, _settings, client):
         self.calls.append(("start", client.name))
+        self.running = True
 
-    def wait_ready(self, _settings, client):
+    def wait_ready(self, _settings, client, **_kwargs):
         self.calls.append(("wait_ready", client.name))
         if self.wait_error is not None:
             raise self.wait_error
@@ -272,12 +274,19 @@ class FakeContainerService:
 
     def stop(self, _settings, client):
         self.calls.append(("stop", client.name))
+        self.running = False
 
     def restart(self, _settings, client):
         self.calls.append(("restart", client.name))
+        self.running = True
 
     def remove(self, _settings, client):
         self.calls.append(("remove", client.name))
+        self.running = False
+
+    def is_running(self, _settings, client):
+        self.calls.append(("is_running", client.name))
+        return self.running
 
 
 class OnboardingApiTestCase(unittest.IsolatedAsyncioTestCase):
@@ -421,6 +430,87 @@ class OnboardingApiTestCase(unittest.IsolatedAsyncioTestCase):
             await asyncio.sleep(0.01)
         self.assertEqual(stopped.json()["status"], "succeeded")
         self.assertIn(("stop", "alpha"), self.containers.calls)
+
+    async def test_connection_test_starts_a_stopped_container_first(self):
+        create = await self.client.post(
+            "/api/v1/vpns",
+            data={"name": "alpha", "username": "", "password": ""},
+            files={"profile": ("alpha.ovpn", b"client\nremote 203.0.113.10 1194\n")},
+            headers=self.headers,
+        )
+        create_id = create.json()["operation"]["id"]
+        for _ in range(100):
+            created = await self.client.get(f"/api/v1/operations/{create_id}")
+            if created.json()["status"] == "succeeded":
+                break
+            await asyncio.sleep(0.01)
+
+        stopped = await self.client.post(
+            "/api/v1/vpns/alpha/stop", headers=self.headers
+        )
+        stopped_id = stopped.json()["operation"]["id"]
+        for _ in range(100):
+            stop_operation = await self.client.get(
+                f"/api/v1/operations/{stopped_id}"
+            )
+            if stop_operation.json()["status"] == "succeeded":
+                break
+            await asyncio.sleep(0.01)
+
+        self.containers.calls.clear()
+        response = await self.client.post(
+            "/api/v1/vpns/alpha/test", headers=self.headers
+        )
+        operation_id = response.json()["operation"]["id"]
+        for _ in range(100):
+            tested = await self.client.get(f"/api/v1/operations/{operation_id}")
+            if tested.json()["status"] in {"succeeded", "failed"}:
+                break
+            await asyncio.sleep(0.01)
+
+        self.assertEqual(tested.json()["status"], "succeeded")
+        self.assertEqual(
+            self.containers.calls,
+            [("is_running", "alpha"), ("start", "alpha"), ("wait_ready", "alpha")],
+        )
+
+    async def test_failed_connection_test_stops_a_container_started_for_the_test(self):
+        create = await self.client.post(
+            "/api/v1/vpns",
+            data={"name": "alpha", "username": "", "password": ""},
+            files={"profile": ("alpha.ovpn", b"client\nremote 203.0.113.10 1194\n")},
+            headers=self.headers,
+        )
+        create_id = create.json()["operation"]["id"]
+        for _ in range(100):
+            created = await self.client.get(f"/api/v1/operations/{create_id}")
+            if created.json()["status"] == "succeeded":
+                break
+            await asyncio.sleep(0.01)
+        self.containers.running = False
+        self.containers.wait_error = RuntimeError("SOCKS5 unavailable")
+        self.containers.calls.clear()
+
+        response = await self.client.post(
+            "/api/v1/vpns/alpha/test", headers=self.headers
+        )
+        operation_id = response.json()["operation"]["id"]
+        for _ in range(100):
+            tested = await self.client.get(f"/api/v1/operations/{operation_id}")
+            if tested.json()["status"] in {"succeeded", "failed"}:
+                break
+            await asyncio.sleep(0.01)
+
+        self.assertEqual(tested.json()["status"], "failed")
+        self.assertEqual(
+            self.containers.calls,
+            [
+                ("is_running", "alpha"),
+                ("start", "alpha"),
+                ("wait_ready", "alpha"),
+                ("stop", "alpha"),
+            ],
+        )
 
     async def test_remove_vpn_requires_name_confirmation_and_removes_local_state(self):
         create = await self.client.post(

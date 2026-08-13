@@ -144,9 +144,21 @@ class ContainerService:
                     )
             time.sleep(interval)
         raise VpnHubError(
-            f"container did not expose SOCKS on 127.0.0.1:{client.socks_port} "
-            f"within {timeout:.0f} seconds"
+            f"VPN container is running, but its SOCKS5 proxy did not become "
+            f"reachable on 127.0.0.1:{client.socks_port} within {timeout:.0f} "
+            f"seconds"
         )
+
+    def is_running(self, settings: Settings, client: Client) -> bool:
+        runtime = self.runtime_resolver(settings.container_runtime)
+        result = self.runner(runtime.inspect_command(f"vpnhub-{client.name}"))
+        if result.returncode != 0:
+            return False
+        try:
+            state = json.loads(result.stdout)
+        except json.JSONDecodeError:
+            return False
+        return state.get("Running") is True
 
     def remove(self, settings: Settings, client: Client) -> None:
         runtime = self.runtime_resolver(settings.container_runtime)
