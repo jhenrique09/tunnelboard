@@ -15,6 +15,7 @@
   let step = $state(1);
   let name = $state('');
   let profile = $state<File | null>(null);
+  let supportFiles = $state<File[]>([]);
   let username = $state('');
   let password = $state('');
   let operation = $state<OperationRecord | null>(null);
@@ -27,6 +28,11 @@
   function chooseProfile(event: Event) {
     const input = event.currentTarget as HTMLInputElement;
     profile = input.files?.[0] ?? null;
+  }
+
+  function chooseSupportFiles(event: Event) {
+    const input = event.currentTarget as HTMLInputElement;
+    supportFiles = Array.from(input.files ?? []);
   }
 
   function close() {
@@ -56,7 +62,13 @@
     submitting = true;
     error = '';
     try {
-      operation = await client.createVpn({ name, profile, username, password });
+      operation = await client.createVpn({
+        name,
+        profile,
+        supportFiles,
+        username,
+        password
+      });
       step = 4;
       await waitForOperation(operation.id);
     } catch (reason) {
@@ -101,8 +113,14 @@
         <label class="file-field">
           OpenVPN profile
           <input type="file" accept=".ovpn,application/x-openvpn-profile" onchange={chooseProfile} />
-          <span>{profile?.name ?? 'Choose one .ovpn file'}</span>
-          <small>Maximum 10 MiB. Profiles with external certificate/key references are rejected in this POC.</small>
+          <span class="picker">{profile?.name ?? 'Choose one .ovpn file'}</span>
+          <small>The complete bundle can use up to 10 MiB.</small>
+        </label>
+        <label class="file-field support-files">
+          Referenced certificates and keys <em>(optional)</em>
+          <input type="file" multiple onchange={chooseSupportFiles} />
+          <span class="picker">{supportFiles.length ? `${supportFiles.length} support file${supportFiles.length === 1 ? '' : 's'} selected` : 'Add CA, certificate or key files'}</span>
+          <small>Select the files referenced by relative name in the profile. Up to 32 support files.</small>
         </label>
         <div class="credential-grid">
           <label>
@@ -120,6 +138,7 @@
           <div><span>Protocol</span><strong>OpenVPN</strong></div>
           <div><span>Identifier</span><strong>{name}</strong></div>
           <div><span>Profile</span><strong>{profile?.name}</strong></div>
+          <div><span>Support files</span><strong>{supportFiles.length || 'None'}</strong></div>
           <div><span>Credentials</span><strong>{username ? 'Stored locally' : 'Certificate only'}</strong></div>
         </div>
         <div class="notice">
@@ -178,12 +197,14 @@
   .intro p { margin: 0.3rem 0 0; color: var(--muted); font-size: 0.78rem; }
   .protocol { display: grid; place-items: center; width: 3.3rem; height: 3.3rem; border: 1px solid var(--mint); color: var(--mint); font-size: 0.65rem; font-weight: 850; }
   .file-field input { position: absolute; width: 1px; height: 1px; opacity: 0; }
-  .file-field > span { display: grid; min-height: 6rem; place-items: center; border: 1px dashed var(--line-strong); color: var(--blue); background: rgba(89, 169, 255, 0.04); cursor: pointer; }
+  .file-field em { color: #60727e; font-style: normal; font-weight: 400; }
+  .file-field > .picker { display: grid; min-height: 6rem; place-items: center; border: 1px dashed var(--line-strong); color: var(--blue); background: rgba(89, 169, 255, 0.04); cursor: pointer; }
+  .support-files > .picker { min-height: 3.6rem; }
   .credential-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0.8rem; }
   .review { display: grid; grid-template-columns: 1fr 1fr; border: 1px solid var(--line); }
   .review div { padding: 1rem; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); }
   .review div:nth-child(2n) { border-right: 0; }
-  .review div:nth-child(n+3) { border-bottom: 0; }
+  .review div:nth-child(n+5) { border-bottom: 0; }
   .review span, .review strong { display: block; }
   .review span { color: var(--muted); font-size: 0.68rem; }
   .review strong { margin-top: 0.35rem; font-size: 0.86rem; overflow-wrap: anywhere; }

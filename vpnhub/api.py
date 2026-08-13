@@ -14,7 +14,14 @@ from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.staticfiles import StaticFiles
 
-from .clients import ClientFileStore, ClientImport, ClientService, MAX_PROFILE_BYTES
+from .clients import (
+    MAX_BUNDLE_BYTES,
+    MAX_PROFILE_BYTES,
+    MAX_SUPPORT_FILES,
+    ClientFileStore,
+    ClientImport,
+    ClientService,
+)
 from .containers import ContainerService
 from .core import DEFAULT_CONFIG, ROOT, load_settings
 from .errors import RouteConflictError, VpnHubError
@@ -340,11 +347,36 @@ def create_app(
         username: str = Form(default="", max_length=1024),
         password: str = Form(default="", max_length=4096),
         profile: UploadFile = File(),
+        support_files: list[UploadFile] | None = File(default=None),
     ):
         filename = profile.filename or ""
         content = await profile.read(MAX_PROFILE_BYTES + 1)
         await profile.close()
-        imported = ClientImport(name, filename, content, username, password)
+        uploads = support_files or []
+        if len(uploads) > MAX_SUPPORT_FILES:
+            for upload in uploads:
+                await upload.close()
+            raise VpnHubError(
+                f"an OpenVPN bundle can contain at most {MAX_SUPPORT_FILES} support files"
+            )
+        bundle: list[tuple[str, bytes]] = []
+        total_bytes = len(content)
+        for upload in uploads:
+            remaining = MAX_BUNDLE_BYTES - total_bytes
+            support_content = await upload.read(max(0, remaining) + 1)
+            await upload.close()
+            total_bytes += len(support_content)
+            bundle.append((upload.filename or "", support_content))
+        if total_bytes > MAX_BUNDLE_BYTES:
+            raise VpnHubError("the complete OpenVPN bundle must not exceed 10 MiB")
+        imported = ClientImport(
+            name,
+            filename,
+            content,
+            username,
+            password,
+            tuple(bundle),
+        )
 
         def work(update):
             update("validating", "Validating local OpenVPN profile")

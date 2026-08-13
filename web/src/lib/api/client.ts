@@ -80,12 +80,16 @@ export class VpnHubClient {
   async createVpn(input: {
     name: string;
     profile: File;
+    supportFiles?: File[];
     username?: string;
     password?: string;
   }): Promise<OperationRecord> {
     const form = new FormData();
     form.set('name', input.name);
     form.set('profile', input.profile);
+    for (const file of input.supportFiles ?? []) {
+      form.append('support_files', file);
+    }
     form.set('username', input.username ?? '');
     form.set('password', input.password ?? '');
     const result = await this.transport.send<{ operation: OperationRecord }>('/api/v1/vpns', {

@@ -267,6 +267,35 @@ class OnboardingApiTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(vpns.json()["items"][0]["credentials_configured"])
         self.assertEqual(vpns.json()["items"][0]["status"], "connected")
 
+    async def test_create_openvpn_accepts_external_bundle_files(self):
+        response = await self.client.post(
+            "/api/v1/vpns",
+            data={"name": "bundle", "username": "", "password": ""},
+            files=[
+                (
+                    "profile",
+                    (
+                        "bundle.ovpn",
+                        b"client\nremote 203.0.113.10 1194\nca corp-ca.pem\n",
+                    ),
+                ),
+                ("support_files", ("corp-ca.pem", b"certificate authority")),
+            ],
+            headers=self.headers,
+        )
+        self.assertEqual(response.status_code, 202)
+        operation_id = response.json()["operation"]["id"]
+        for _ in range(100):
+            operation = await self.client.get(f"/api/v1/operations/{operation_id}")
+            if operation.json()["status"] in {"succeeded", "failed"}:
+                break
+            await asyncio.sleep(0.01)
+        self.assertEqual(operation.json()["status"], "succeeded")
+        self.assertEqual(
+            (Path(self.temporary.name) / "clients/bundle/corp-ca.pem").read_bytes(),
+            b"certificate authority",
+        )
+
     async def test_container_lifecycle_action_is_asynchronous(self):
         create = await self.client.post(
             "/api/v1/vpns",

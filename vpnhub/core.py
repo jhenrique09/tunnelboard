@@ -549,7 +549,13 @@ def copy_client_bundle(client: Client, project_root: Path, destination: Path) ->
     return warnings
 
 
-def normalize_openvpn_profile(source_profile: Path, output_profile: Path, source_root: Path) -> list[str]:
+def normalize_openvpn_profile(
+    source_profile: Path,
+    output_profile: Path,
+    source_root: Path,
+    *,
+    rewrite_paths: bool = True,
+) -> list[str]:
     try:
         original = source_profile.read_text(encoding="utf-8-sig")
     except UnicodeDecodeError as error:
@@ -604,8 +610,9 @@ def normalize_openvpn_profile(source_profile: Path, output_profile: Path, source
                 raise VpnHubError(
                     f"{source_profile}:{line_number} references missing file {parts[1]!r}"
                 )
-            parts[1] = f"/vpnhub/{referenced.as_posix()}"
-            raw_line = " ".join(shlex.quote(part) for part in parts)
+            if rewrite_paths:
+                parts[1] = f"/vpnhub/{referenced.as_posix()}"
+                raw_line = " ".join(shlex.quote(part) for part in parts)
         output_lines.append(raw_line)
 
     if remote_count == 0:

@@ -23,6 +23,8 @@ from .storage import ConfigDocument, ConfigRepository
 
 
 MAX_PROFILE_BYTES = 10 * 1024 * 1024
+MAX_BUNDLE_BYTES = 10 * 1024 * 1024
+MAX_SUPPORT_FILES = 32
 
 
 @dataclass(frozen=True)
@@ -32,6 +34,21 @@ class ClientImport:
     profile: bytes
     username: str = ""
     password: str = ""
+    support_files: tuple[tuple[str, bytes], ...] = ()
+
+
+def _safe_bundle_filename(filename: str) -> str:
+    if (
+        not filename
+        or len(filename) > 255
+        or "\x00" in filename
+        or "/" in filename
+        or "\\" in filename
+        or Path(filename).name != filename
+        or filename.startswith(".")
+    ):
+        raise VpnHubError(f"bundle filename must be a safe base name: {filename!r}")
+    return filename
 
 
 def _dotenv_value(value: str, label: str) -> str:
@@ -62,24 +79,49 @@ class ClientFileStore:
                 "client name must start with a lowercase letter and contain only "
                 "lowercase letters, digits, and hyphens"
             )
-        if Path(imported.profile_filename).suffix.lower() != ".ovpn":
+        profile_filename = _safe_bundle_filename(imported.profile_filename)
+        if Path(profile_filename).suffix.lower() != ".ovpn":
             raise VpnHubError("the imported profile must use the .ovpn extension")
         if not imported.profile or len(imported.profile) > MAX_PROFILE_BYTES:
             raise VpnHubError("the OpenVPN profile must be between 1 byte and 10 MiB")
         if bool(imported.username) != bool(imported.password):
             raise VpnHubError("username and password must both be provided or both be empty")
+        if len(imported.support_files) > MAX_SUPPORT_FILES:
+            raise VpnHubError(f"an OpenVPN bundle can contain at most {MAX_SUPPORT_FILES} files")
+        filenames = {profile_filename.casefold()}
+        total_bytes = len(imported.profile)
+        validated_support: list[tuple[str, bytes]] = []
+        for filename, content in imported.support_files:
+            safe_name = _safe_bundle_filename(filename)
+            folded = safe_name.casefold()
+            if folded in filenames or folded == f"{imported.name}.ovpn".casefold():
+                raise VpnHubError(f"duplicate bundle filename: {safe_name}")
+            if not content:
+                raise VpnHubError(f"bundle file cannot be empty: {safe_name}")
+            filenames.add(folded)
+            total_bytes += len(content)
+            validated_support.append((safe_name, content))
+        if total_bytes > MAX_BUNDLE_BYTES:
+            raise VpnHubError("the complete OpenVPN bundle must not exceed 10 MiB")
         self.staging_root.mkdir(parents=True, exist_ok=True)
         staging = Path(
             tempfile.mkdtemp(prefix=f"{imported.name}-", dir=self.staging_root)
         )
         staging.chmod(0o700)
         try:
-            uploaded = staging / "uploaded.ovpn"
+            uploaded = staging / profile_filename
             uploaded.write_bytes(imported.profile)
             uploaded.chmod(0o600)
+            for filename, content in validated_support:
+                support_file = staging / filename
+                support_file.write_bytes(content)
+                support_file.chmod(0o600)
             output = staging / f"{imported.name}.ovpn"
-            normalize_openvpn_profile(uploaded, output, staging)
-            uploaded.unlink()
+            normalize_openvpn_profile(
+                uploaded, output, staging, rewrite_paths=False
+            )
+            if uploaded != output:
+                uploaded.unlink()
             output.chmod(0o600)
             if imported.username:
                 credentials = staging / ".env"

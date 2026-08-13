@@ -258,18 +258,21 @@ dependência visual é carregada da internet em produção.
 Funcionalidades disponíveis nesta fase:
 
 - diagnóstico de pré-requisitos com Docker, OrbStack e Podman;
-- assistente para importar um perfil OpenVPN e credenciais opcionais;
+- assistente para importar um perfil OpenVPN, arquivos externos referenciados e
+  credenciais opcionais;
 - armazenamento local de perfil e `.env`, com permissões restritas;
 - criação assíncrona, início do container e teste de health/SOCKS;
 - dashboard com polling, status, uptimes, health, reinícios e último erro;
-- start, stop, restart, teste e exclusão somente do container;
+- start, stop, restart, teste, exclusão somente do container e remoção completa da
+  VPN com confirmação digitada;
 - cadastro, prévia, transferência e remoção de rotas por domínio, IP ou CIDR;
 - indicação explícita do cliente proprietário quando existe conflito.
 
-O importador atual recebe um único `.ovpn`. Certificados e chaves inline funcionam;
-perfis que referenciam arquivos externos são recusados até o assistente aceitar o
-bundle completo. A exclusão completa do cadastro e a aplicação/reload transacional
-das rotas no serviço sing-box ainda estão em desenvolvimento.
+O importador recebe um único `.ovpn` e até 32 arquivos auxiliares referenciados por
+nome relativo, como CA, certificado e chave. O bundle completo é limitado a 10 MiB,
+usa nomes de arquivo seguros e permanece somente no armazenamento local ignorado
+pelo Git. A aplicação/reload transacional das rotas no serviço sing-box ainda está
+em desenvolvimento.
 
 ### Preparação do ambiente
 

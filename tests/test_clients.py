@@ -68,7 +68,7 @@ class ClientServiceTestCase(unittest.TestCase):
             self.assertEqual(document["clients"][0]["subnets"], [])
             self.assertTrue((root / "generated/clients/alpha/compose.yaml").is_file())
 
-    def test_profile_with_external_reference_is_rejected(self):
+    def test_profile_with_missing_external_reference_is_rejected(self):
         profile = PROFILE + b"ca missing-ca.pem\n"
         with tempfile.TemporaryDirectory() as temporary:
             root, config, service = self.make_service(temporary)
@@ -77,6 +77,62 @@ class ClientServiceTestCase(unittest.TestCase):
                 service.create(ClientImport("alpha", "alpha.ovpn", profile))
             self.assertEqual(config.read_bytes(), before)
             self.assertFalse((root / "clients/alpha").exists())
+
+    def test_external_certificate_bundle_is_stored_and_generated(self):
+        profile = PROFILE + b"ca corp-ca.pem\ncert client.crt\nkey client.key\n"
+        support_files = (
+            ("corp-ca.pem", b"certificate authority"),
+            ("client.crt", b"client certificate"),
+            ("client.key", b"private key"),
+        )
+        with tempfile.TemporaryDirectory() as temporary:
+            root, _config, service = self.make_service(temporary)
+            service.create(
+                ClientImport(
+                    "alpha",
+                    "company.ovpn",
+                    profile,
+                    support_files=support_files,
+                )
+            )
+
+            stored = root / "clients/alpha"
+            local_profile = (stored / "alpha.ovpn").read_text(encoding="utf-8")
+            self.assertIn("ca corp-ca.pem", local_profile)
+            self.assertEqual((stored / "client.key").read_bytes(), b"private key")
+            self.assertEqual(stat.S_IMODE((stored / "client.key").stat().st_mode), 0o600)
+            normalized = (
+                root / "generated/clients/alpha/config/alpha.ovpn"
+            ).read_text(encoding="utf-8")
+            self.assertIn("ca /vpnhub/corp-ca.pem", normalized)
+            self.assertIn("cert /vpnhub/client.crt", normalized)
+            self.assertIn("key /vpnhub/client.key", normalized)
+            self.assertTrue(
+                (root / "generated/clients/alpha/config/client.key").is_file()
+            )
+
+    def test_external_bundle_rejects_unsafe_and_duplicate_names(self):
+        profile = PROFILE + b"ca ca.pem\n"
+        with tempfile.TemporaryDirectory() as temporary:
+            _root, _config, service = self.make_service(temporary)
+            with self.assertRaisesRegex(VpnHubError, "safe base name"):
+                service.create(
+                    ClientImport(
+                        "alpha",
+                        "alpha.ovpn",
+                        profile,
+                        support_files=(("../ca.pem", b"ca"),),
+                    )
+                )
+            with self.assertRaisesRegex(VpnHubError, "duplicate bundle filename"):
+                service.create(
+                    ClientImport(
+                        "alpha",
+                        "alpha.ovpn",
+                        profile,
+                        support_files=(("ca.pem", b"one"), ("CA.PEM", b"two")),
+                    )
+                )
 
     def test_generation_failure_rolls_back_files_and_configuration(self):
         def fail_generation(_settings, skip_host_checks):

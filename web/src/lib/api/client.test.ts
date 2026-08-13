@@ -44,11 +44,13 @@ describe('VpnHubClient', () => {
     const operation = await client.createVpn({
       name: 'alpha',
       profile: new File(['client\nremote 203.0.113.10 1194\n'], 'alpha.ovpn'),
+      supportFiles: [new File(['certificate'], 'ca.pem')],
       username: 'alice',
       password: 'secret'
     });
     expect(operation.id).toBe('operation-1');
     expect(transport.calls[0].init?.body).toBeInstanceOf(FormData);
+    expect((transport.calls[0].init?.body as FormData).getAll('support_files')).toHaveLength(1);
   });
 
   it('maps lifecycle actions to explicit API operations', async () => {
