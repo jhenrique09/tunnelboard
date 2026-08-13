@@ -623,7 +623,7 @@ ameaças.
 - CIDRs sobrepostos são rejeitados em vez de desambiguados por processo ou porta.
 - Não existe fluxo interativo de SAML, callback de navegador ou OTP.
 - O monitoramento é acionado por comandos, sem watchdog em segundo plano.
-- Interface web e descoberta assistida de rotas por DNS ainda estão no backlog.
+- A descoberta assistida de rotas por DNS ainda está no backlog.
 
 ## Direção futura
 
