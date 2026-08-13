@@ -1,0 +1,244 @@
+"""Loopback-only HTTP API for the VPN Hub web application."""
+
+from __future__ import annotations
+
+import secrets
+from pathlib import Path
+from typing import Callable, Literal
+from urllib.parse import urlparse
+
+from fastapi import FastAPI, Query, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse, Response
+from pydantic import BaseModel, ConfigDict, Field
+
+from .core import DEFAULT_CONFIG, load_settings
+from .errors import RouteConflictError, VpnHubError
+from .prerequisites import PrerequisiteReport, check_prerequisites
+from .routes import RouteService, client_routes
+from .storage import ConfigRepository
+
+
+API_VERSION = "v1"
+MAX_REQUEST_BYTES = 12 * 1024 * 1024
+MUTATING_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1"}
+SECURITY_HEADERS = {
+    "Content-Security-Policy": (
+        "default-src 'self'; base-uri 'none'; frame-ancestors 'none'; "
+        "form-action 'self'; object-src 'none'"
+    ),
+    "Referrer-Policy": "no-referrer",
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+}
+
+
+class RouteRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["domain", "ip", "network"]
+    value: str = Field(min_length=1, max_length=253)
+    end: str | None = Field(default=None, min_length=1, max_length=45)
+    transfer: bool = False
+
+
+class PrerequisiteRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    runtime: Literal["auto", "docker", "podman"] = "auto"
+    deep: bool = False
+    confirm_ephemeral_container: bool = False
+
+
+PrerequisiteChecker = Callable[..., PrerequisiteReport]
+
+
+def _host_name(host_header: str) -> str | None:
+    try:
+        parsed = urlparse(f"//{host_header}")
+        return parsed.hostname
+    except ValueError:
+        return None
+
+
+def _origin_is_loopback(origin: str | None) -> bool:
+    if not origin:
+        return False
+    try:
+        parsed = urlparse(origin)
+    except ValueError:
+        return False
+    return parsed.scheme in {"http", "https"} and parsed.hostname in LOOPBACK_HOSTS
+
+
+def _request_origin(request: Request) -> str | None:
+    origin = request.headers.get("origin")
+    if origin:
+        return origin
+    referer = request.headers.get("referer")
+    if not referer:
+        return None
+    parsed = urlparse(referer)
+    if not parsed.scheme or not parsed.netloc:
+        return None
+    return f"{parsed.scheme}://{parsed.netloc}"
+
+
+def _error(status: int, code: str, message: str) -> JSONResponse:
+    return JSONResponse(status_code=status, content={"code": code, "message": message})
+
+
+def _secure(response: Response) -> Response:
+    for name, value in SECURITY_HEADERS.items():
+        response.headers[name] = value
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+def create_app(
+    config_path: Path = DEFAULT_CONFIG,
+    *,
+    csrf_token: str | None = None,
+    prerequisite_checker: PrerequisiteChecker = check_prerequisites,
+) -> FastAPI:
+    repository = ConfigRepository(config_path)
+    routes = RouteService(repository)
+    token = csrf_token or secrets.token_urlsafe(32)
+    app = FastAPI(
+        title="VPN Hub local API",
+        version="0.1.0",
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
+    )
+    app.state.csrf_token = token
+
+    @app.middleware("http")
+    async def local_security(request: Request, call_next):
+        host = _host_name(request.headers.get("host", ""))
+        if host not in LOOPBACK_HOSTS:
+            return _secure(_error(400, "invalid_host", "Host must resolve to loopback"))
+        length = request.headers.get("content-length")
+        if length:
+            try:
+                if int(length) > MAX_REQUEST_BYTES:
+                    return _secure(
+                        _error(413, "request_too_large", "Request body is too large")
+                    )
+            except ValueError:
+                return _secure(
+                    _error(400, "invalid_content_length", "Invalid Content-Length")
+                )
+        if request.method in MUTATING_METHODS:
+            if not _origin_is_loopback(_request_origin(request)):
+                return _secure(
+                    _error(403, "invalid_origin", "A loopback Origin is required")
+                )
+            supplied = request.headers.get("x-vpnhub-csrf")
+            if not supplied or not secrets.compare_digest(supplied, token):
+                return _secure(
+                    _error(403, "invalid_csrf", "A valid CSRF token is required")
+                )
+        response = await call_next(request)
+        return _secure(response)
+
+    @app.exception_handler(RouteConflictError)
+    async def route_conflict_handler(_request: Request, error: RouteConflictError):
+        return JSONResponse(status_code=409, content=error.to_dict())
+
+    @app.exception_handler(VpnHubError)
+    async def vpn_hub_error_handler(_request: Request, error: VpnHubError):
+        return _error(400, "invalid_request", str(error))
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_error_handler(_request: Request, error: RequestValidationError):
+        return JSONResponse(
+            status_code=422,
+            content={"code": "validation_error", "errors": error.errors()},
+        )
+
+    @app.get(f"/api/{API_VERSION}/system")
+    def system_info():
+        return {
+            "api_version": API_VERSION,
+            "authentication": "none",
+            "bind_address": "127.0.0.1",
+            "csrf_token": token,
+            "supported_vpn_types": ["openvpn"],
+        }
+
+    @app.get(f"/api/{API_VERSION}/prerequisites")
+    def prerequisites():
+        return prerequisite_checker(config_path).to_dict()
+
+    @app.post(f"/api/{API_VERSION}/prerequisites/check")
+    def run_prerequisite_check(payload: PrerequisiteRequest):
+        if payload.deep and not payload.confirm_ephemeral_container:
+            raise VpnHubError(
+                "confirm_ephemeral_container must be true for a deep runtime probe"
+            )
+        return prerequisite_checker(
+            config_path,
+            runtime_preference=payload.runtime,
+            deep=payload.deep,
+            allow_deep_mutation=payload.confirm_ephemeral_container,
+        ).to_dict()
+
+    @app.get(f"/api/{API_VERSION}/vpns")
+    def list_vpns():
+        settings = load_settings(config_path)
+        return {
+            "items": [
+                {
+                    "id": client.name,
+                    "name": client.name,
+                    "type": "openvpn",
+                    "socks_port": client.socks_port,
+                    "credentials_configured": (
+                        config_path.resolve().parent / "clients" / client.name / ".env"
+                    ).is_file(),
+                    "status": "unknown",
+                    "routes": [route.__dict__ for route in client_routes(client)],
+                }
+                for client in settings.clients
+            ]
+        }
+
+    @app.get(f"/api/{API_VERSION}/vpns/{{client}}/routes")
+    def list_routes(client: str):
+        settings = load_settings(config_path)
+        selected = next((item for item in settings.clients if item.name == client), None)
+        if selected is None:
+            raise VpnHubError(f"unknown client: {client}")
+        return {"items": [route.__dict__ for route in client_routes(selected)]}
+
+    @app.post(f"/api/{API_VERSION}/vpns/{{client}}/routes/preview")
+    def preview_route(client: str, payload: RouteRequest):
+        preview = routes.preview(client, payload.kind, payload.value, payload.end)
+        return {
+            "routes": [route.__dict__ for route in preview.routes],
+            "conflicts": list(preview.conflicts),
+        }
+
+    @app.post(f"/api/{API_VERSION}/vpns/{{client}}/routes")
+    def add_route(client: str, payload: RouteRequest):
+        added = routes.add(
+            client,
+            payload.kind,
+            payload.value,
+            payload.end,
+            transfer=payload.transfer,
+        )
+        return {"routes": [route.__dict__ for route in added], "pending_apply": True}
+
+    @app.delete(f"/api/{API_VERSION}/vpns/{{client}}/routes")
+    def remove_route(
+        client: str,
+        kind: Literal["domain", "ip", "network"] = Query(),
+        value: str = Query(min_length=1, max_length=253),
+    ):
+        removed = routes.remove(client, kind, value)
+        return {"route": removed.__dict__, "pending_apply": True}
+
+    return app

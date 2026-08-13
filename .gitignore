@@ -27,6 +27,8 @@ credentials
 credentials.*
 
 # Python and editor artifacts
+.venv/
+*.egg-info/
 __pycache__/
 *.py[cod]
 .DS_Store

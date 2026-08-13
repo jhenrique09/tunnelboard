@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=80,<81"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "vpnhub-local"
+version = "0.1.0"
+description = "Local OpenVPN route hub with a loopback-only web interface"
+requires-python = ">=3.10"
+dependencies = [
+  "fastapi==0.139.2",
+  "python-multipart==0.0.32",
+  "uvicorn==0.51.0",
+]
+
+[project.optional-dependencies]
+dev = ["httpx==0.28.1"]
+
+[project.scripts]
+vpnhub-web = "vpnhub.web:main"
+
+[tool.setuptools]
+packages = ["vpnhub"]
