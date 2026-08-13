@@ -20,4 +20,4 @@ $env_file_block
       FIREWALL_INPUT_PORTS: "1080"
     volumes:
       - ./config:/vpnhub:ro
-    restart: unless-stopped
+    restart: "on-failure:3"

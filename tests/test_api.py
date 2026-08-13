@@ -247,12 +247,15 @@ class ApiTestCase(unittest.IsolatedAsyncioTestCase):
 class FakeContainerService:
     def __init__(self):
         self.calls = []
+        self.wait_error = None
 
     def start(self, _settings, client):
         self.calls.append(("start", client.name))
 
     def wait_ready(self, _settings, client):
         self.calls.append(("wait_ready", client.name))
+        if self.wait_error is not None:
+            raise self.wait_error
         return {"Status": "running", "Health": {"Status": "healthy"}}
 
     def inspect_all(self, settings):
@@ -365,6 +368,32 @@ class OnboardingApiTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             (Path(self.temporary.name) / "clients/bundle/corp-ca.pem").read_bytes(),
             b"certificate authority",
+        )
+
+    async def test_failed_onboarding_stops_the_container(self):
+        self.containers.wait_error = RuntimeError("OpenVPN failed")
+        response = await self.client.post(
+            "/api/v1/vpns",
+            data={"name": "broken", "username": "", "password": ""},
+            files={
+                "profile": (
+                    "broken.ovpn",
+                    b"client\nremote 203.0.113.10 1194\n",
+                )
+            },
+            headers=self.headers,
+        )
+        operation_id = response.json()["operation"]["id"]
+        for _ in range(100):
+            operation = await self.client.get(f"/api/v1/operations/{operation_id}")
+            if operation.json()["status"] in {"succeeded", "failed"}:
+                break
+            await asyncio.sleep(0.01)
+
+        self.assertEqual(operation.json()["status"], "failed")
+        self.assertEqual(
+            self.containers.calls,
+            [("start", "broken"), ("wait_ready", "broken"), ("stop", "broken")],
         )
 
     async def test_container_lifecycle_action_is_asynchronous(self):

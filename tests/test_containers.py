@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 from vpnhub.containers import ContainerService
 from vpnhub.core import load_settings
+from vpnhub.errors import VpnHubError
 from vpnhub.runtime import RuntimeAdapter
 
 
@@ -105,6 +106,22 @@ class ContainerServiceTestCase(unittest.TestCase):
             with patch("vpnhub.containers.socket_reachable", return_value=True):
                 result = service.wait_ready(settings, client, timeout=1, interval=0)
             self.assertEqual(result["Health"]["Status"], "healthy")
+
+    def test_wait_ready_fails_after_bounded_restart_attempts(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            settings, client = self.make_settings(temporary)
+            state = json.dumps({"Status": "restarting", "Running": True})
+            runner = RecordingRunner(
+                [
+                    subprocess.CompletedProcess([], 0, state, ""),
+                    subprocess.CompletedProcess([], 0, "3\n", ""),
+                ]
+            )
+            runtime = RuntimeAdapter("docker", "docker", "docker-engine")
+            service = ContainerService(runner, lambda _preference: runtime)
+
+            with self.assertRaisesRegex(VpnHubError, "after 3 retries"):
+                service.wait_ready(settings, client, timeout=1, interval=0)
 
     def test_inspect_maps_safe_state_without_full_container_metadata(self):
         with tempfile.TemporaryDirectory() as temporary:

@@ -293,6 +293,16 @@ def create_app(
             raise VpnHubError(f"unknown client: {client_name}")
         return settings, selected
 
+    def wait_ready_or_stop(settings, client):
+        try:
+            return containers.wait_ready(settings, client)
+        except Exception:
+            try:
+                containers.stop(settings, client)
+            except Exception:
+                pass
+            raise
+
     def lifecycle_operation(client_name: str, action: str):
         settings, selected = selected_client(client_name)
 
@@ -301,7 +311,7 @@ def create_app(
                 update("starting_container", f"Starting {client_name}")
                 containers.start(settings, selected)
                 update("testing_connection", "Waiting for health and local SOCKS")
-                containers.wait_ready(settings, selected)
+                wait_ready_or_stop(settings, selected)
             elif action == "stop":
                 update("stopping_container", f"Stopping {client_name}")
                 containers.stop(settings, selected)
@@ -309,7 +319,7 @@ def create_app(
                 update("restarting_container", f"Restarting {client_name}")
                 containers.restart(settings, selected)
                 update("testing_connection", "Waiting for health and local SOCKS")
-                containers.wait_ready(settings, selected)
+                wait_ready_or_stop(settings, selected)
             elif action == "test":
                 update("testing_connection", "Checking container health and local SOCKS")
                 containers.wait_ready(settings, selected, timeout=15)
@@ -418,7 +428,7 @@ def create_app(
             update("starting_container", "Starting the isolated OpenVPN container")
             containers.start(settings, client)
             update("testing_connection", "Waiting for container health and local SOCKS")
-            containers.wait_ready(settings, client)
+            wait_ready_or_stop(settings, client)
             return {
                 "client": client.name,
                 "socks_port": client.socks_port,

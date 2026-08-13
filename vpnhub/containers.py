@@ -117,6 +117,23 @@ class ContainerService:
                     "127.0.0.1", client.socks_port
                 ):
                     return last_state
+                if last_state.get("Status") == "restarting":
+                    restart_result = self.runner(
+                        runtime.restart_count_command(f"vpnhub-{client.name}")
+                    )
+                    try:
+                        restart_count = (
+                            int(restart_result.stdout.strip())
+                            if restart_result.returncode == 0
+                            else 0
+                        )
+                    except ValueError:
+                        restart_count = 0
+                    if restart_count >= 3:
+                        raise VpnHubError(
+                            f"container kept restarting and did not become ready "
+                            f"after {restart_count} retries"
+                        )
                 if last_state.get("Status") in {"exited", "dead"}:
                     raise VpnHubError(
                         f"container stopped before becoming ready: {last_state.get('Status')}"

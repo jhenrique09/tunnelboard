@@ -104,6 +104,7 @@ class VpnHubTestCase(unittest.TestCase):
         self.assertIn('OPENVPN_CUSTOM_CONFIG: /vpnhub/acme.ovpn', compose)
         self.assertIn('../../../clients/acme/.env', compose)
         self.assertNotIn('FIREWALL_OUTBOUND_SUBNETS', compose)
+        self.assertIn('restart: "on-failure:3"', compose)
 
         generated = json.loads(
             (self.root / "generated/sing-box/config.json").read_text(encoding="utf-8")
