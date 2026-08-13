@@ -13,8 +13,8 @@ Na prática, o operador continua abrindo navegador, cliente SQL, IDE e outras
 ferramentas normalmente. Não é necessário configurar proxy em cada aplicação nem
 conectar e desconectar VPNs manualmente a cada troca de contexto.
 
-> O escopo atual suporta somente OpenVPN. Evoluções como interface web,
-> monitoramento contínuo, FortiClient, MFA e descoberta dinâmica de rotas estão em
+> O escopo atual suporta somente OpenVPN. Evoluções como monitoramento contínuo,
+> FortiClient, MFA e descoberta dinâmica de rotas estão em
 > [`FUTURE_FEATURES.md`](FUTURE_FEATURES.md). O estado da implementação está em
 > [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md).
 
@@ -66,7 +66,6 @@ domínios e CIDRs declarados para um cliente são enviados à VPN correspondente
 
 - FortiClient ou openfortivpn;
 - WireGuard como protocolo de conexão dos clientes;
-- interface gráfica ou painel web;
 - injeção de OTP, SAML ou callbacks de navegador;
 - monitoramento em segundo plano e recuperação automática;
 - resolução automática de sobreposição por processo, usuário ou porta;
@@ -264,6 +263,7 @@ Funcionalidades disponíveis nesta fase:
   credenciais opcionais;
 - armazenamento local de perfil e `.env`, com permissões restritas;
 - criação assíncrona, início do container e teste de health/SOCKS;
+- resolução do domínio do endpoint OpenVPN antes de cada início ou reinício;
 - dashboard com polling, status, uptimes, health, reinícios e último erro;
 - start, stop, restart, teste, exclusão somente do container e remoção completa da
   VPN com confirmação digitada;
@@ -447,7 +447,20 @@ Durante a geração, o bundle do cliente é copiado para a área ignorada e o pe
   `tls-crypt` e diretivas equivalentes;
 - converte referências relativas para caminhos absolutos em `/vpnhub/...`;
 - rejeita caminhos absolutos locais e travessia com `..`;
-- avisa quando existem múltiplas diretivas `remote`.
+- avisa quando existem múltiplas diretivas `remote`;
+- preserva o hostname de `remote` no `.ovpn` local original.
+
+Antes de cada `start` ou `restart`, a API e o CLI consultam o resolvedor DNS do host
+para a primeira diretiva `remote` e substituem somente o hostname da cópia efêmera
+em `generated/` por um endereço IP. Essa cópia é trocada atomicamente e permanece
+fora do Git. O perfil original continua sendo a fonte durável, portanto uma mudança
+de DNS é incorporada no próximo início ou reinício, sem gravar permanentemente um
+IP que pode expirar. Uma conexão que já está ativa continuará no endpoint atual até
+ser reconectada.
+
+Se o domínio não puder ser resolvido, o container não é iniciado e o último perfil
+gerado válido não é substituído. Isso fornece um erro acionável antes do Gluetun sem
+alterar o `.ovpn`, certificados ou credenciais locais.
 
 O Gluetun reescreve configurações OpenVPN customizadas durante a inicialização, por
 isso os arquivos referenciados precisam ter caminhos absolutos dentro do container.
@@ -457,7 +470,9 @@ e as [opções OpenVPN](https://github.com/qdm12/gluetun-wiki/blob/main/setup/op
 
 O bundle gerado é montado como `/vpnhub:ro`, mantendo o diretório interno
 `/gluetun` gravável. `FIREWALL_INPUT_PORTS=1080` libera apenas o proxy na interface
-padrão do container.
+padrão do container. A política Compose é `restart: "on-failure:3"`: falhas são
+tentadas novamente de forma limitada, e a API interrompe o container se ele não
+ficar pronto. Não há loop infinito de reinicialização.
 
 `FIREWALL_OUTBOUND_SUBNETS` não é usado para as redes internas. Essa opção pode
 criar uma rota pela interface padrão do container, contornando justamente o túnel
