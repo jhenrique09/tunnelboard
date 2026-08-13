@@ -89,6 +89,9 @@ class NativeServiceTestCase(unittest.TestCase):
         self.temporary.cleanup()
 
     def test_native_service_logs_are_bounded_and_report_the_latest_error(self):
+        # Pin the platform: on macOS a helper running on the developer machine
+        # would answer with the real service log instead of this fixture.
+        self.enterContext(patch("vpnhub.services.platform.system", return_value="Linux"))
         log_directory = self.root / "data/logs"
         log_directory.mkdir(parents=True)
         (log_directory / "sing-box.log").write_text(
@@ -102,6 +105,7 @@ class NativeServiceTestCase(unittest.TestCase):
         self.assertEqual(logs.last_error, "FATAL newest failure")
 
     def test_native_service_logs_do_not_call_healthy_output_an_error(self):
+        self.enterContext(patch("vpnhub.services.platform.system", return_value="Linux"))
         log_directory = self.root / "data/logs"
         log_directory.mkdir(parents=True)
         (log_directory / "sing-box.log").write_text(

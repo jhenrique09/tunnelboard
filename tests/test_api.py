@@ -3,6 +3,7 @@ import asyncio
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from httpx import ASGITransport, AsyncClient
 
@@ -336,6 +337,7 @@ class ApiTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.route_apply.calls, [self.config])
 
     async def test_native_service_logs_are_read_locally_with_a_bounded_tail(self):
+        self.enterContext(patch("vpnhub.services.platform.system", return_value="Linux"))
         log_directory = Path(self.temporary.name) / "data/logs"
         log_directory.mkdir(parents=True, exist_ok=True)
         (log_directory / "sing-box.log").write_text(

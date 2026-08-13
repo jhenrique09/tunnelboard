@@ -118,6 +118,7 @@ class RouteApplyTestCase(unittest.TestCase):
             self.assertEqual(reloads, 1)
 
     def test_activation_timeout_includes_the_latest_native_service_error(self):
+        self.enterContext(patch("vpnhub.services.platform.system", return_value="Linux"))
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             target = root / "installed/config.json"
