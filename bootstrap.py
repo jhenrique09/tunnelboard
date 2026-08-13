@@ -4,21 +4,13 @@
 from __future__ import annotations
 
 import argparse
-import json
-import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
-from vpnhub.core import (
-    DEFAULT_CONFIG,
-    build_sing_box_config,
-    load_settings,
-    parse_sing_box_version,
-)
+from vpnhub.core import DEFAULT_CONFIG, load_settings
 from vpnhub.errors import VpnHubError
+from vpnhub.installation import install_configured_sing_box
 from vpnhub.prerequisites import check_prerequisites, human_report, json_report
-from vpnhub.singbox import install_sing_box
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -62,57 +54,12 @@ def command_check(options: argparse.Namespace) -> int:
 
 def command_install(options: argparse.Namespace) -> int:
     settings = load_settings(options.config)
-    project_root = options.config.resolve().parent
     if not options.yes and not confirm(
         f"Download and install sing-box {settings.sing_box_version} into local VPN Hub storage?"
     ):
         print("Installation cancelled.")
         return 1
-    with tempfile.TemporaryDirectory(prefix="vpnhub-sing-box-check-") as temporary:
-        config_path = Path(temporary) / "config.json"
-        config_path.write_text(
-            json.dumps(build_sing_box_config(settings), indent=2) + "\n",
-            encoding="utf-8",
-        )
-
-        def verify(candidate: Path) -> None:
-            version = subprocess.run(
-                [str(candidate), "version"],
-                check=False,
-                text=True,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-            )
-            detected = (
-                parse_sing_box_version(version.stdout)
-                if version.returncode == 0
-                else None
-            )
-            if detected != settings.sing_box_version:
-                raise VpnHubError(
-                    "downloaded sing-box failed version verification: expected "
-                    f"{settings.sing_box_version}, got {detected}"
-                )
-            check = subprocess.run(
-                [str(candidate), "check", "-c", str(config_path)],
-                check=False,
-                text=True,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-            )
-            if check.returncode != 0:
-                detail = (
-                    check.stderr or check.stdout or "configuration check failed"
-                ).strip()
-                raise VpnHubError(
-                    f"downloaded sing-box rejected the generated config: {detail}"
-                )
-
-        result = install_sing_box(
-            project_root,
-            settings.sing_box_version,
-            verifier=verify,
-        )
+    result = install_configured_sing_box(options.config)
     print(f"Installed sing-box {settings.sing_box_version} at {result.binary}")
     print("The native service was not provisioned or restarted.")
     return 0

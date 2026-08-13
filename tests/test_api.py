@@ -11,6 +11,7 @@ from vpnhub.clients import ClientFileStore, ClientService
 from vpnhub.containers import ContainerObservation
 from vpnhub.operations import OperationExecutor, OperationStore
 from vpnhub.prerequisites import CheckResult, PrerequisiteReport
+from vpnhub.singbox import InstallationResult
 from vpnhub.storage import ConfigRepository
 
 
@@ -70,11 +71,23 @@ class ApiTestCase(unittest.IsolatedAsyncioTestCase):
             OperationStore(Path(self.temporary.name) / "data/vpnhub.sqlite3"),
             max_workers=1,
         )
+        self.install_calls = []
+
+        def install_sing_box(config_path):
+            self.install_calls.append(config_path)
+            return InstallationResult(
+                "1.13.12",
+                Path(self.temporary.name) / "data/runtime/sing-box",
+                "sing-box-test.tar.gz",
+                "a" * 64,
+            )
+
         self.app = create_app(
             self.config,
             csrf_token="test-csrf-token",
             prerequisite_checker=prerequisite_report,
             operation_executor=self.executor,
+            sing_box_installer=install_sing_box,
         )
         self.client = AsyncClient(
             transport=ASGITransport(app=self.app),
@@ -171,6 +184,31 @@ class ApiTestCase(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(response.status_code, 400)
         self.assertIn("confirm_ephemeral_container", response.json()["message"])
+
+    async def test_sing_box_install_requires_pinned_version_confirmation(self):
+        rejected = await self.client.post(
+            "/api/v1/prerequisites/install-sing-box",
+            json={"confirm_version": "1.0.0"},
+            headers=self.mutable_headers,
+        )
+        self.assertEqual(rejected.status_code, 400)
+        self.assertEqual(self.install_calls, [])
+
+        response = await self.client.post(
+            "/api/v1/prerequisites/install-sing-box",
+            json={"confirm_version": "1.13.12"},
+            headers=self.mutable_headers,
+        )
+        self.assertEqual(response.status_code, 202)
+        operation_id = response.json()["operation"]["id"]
+        for _ in range(100):
+            operation = await self.client.get(f"/api/v1/operations/{operation_id}")
+            if operation.json()["status"] in {"succeeded", "failed"}:
+                break
+            await asyncio.sleep(0.01)
+        self.assertEqual(operation.json()["status"], "succeeded")
+        self.assertEqual(operation.json()["result"]["version"], "1.13.12")
+        self.assertEqual(self.install_calls, [self.config])
 
 
 class FakeContainerService:

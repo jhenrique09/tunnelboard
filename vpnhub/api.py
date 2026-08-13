@@ -25,6 +25,7 @@ from .clients import (
 from .containers import ContainerService
 from .core import DEFAULT_CONFIG, ROOT, load_settings
 from .errors import RouteConflictError, VpnHubError
+from .installation import install_configured_sing_box
 from .prerequisites import PrerequisiteReport, check_prerequisites
 from .operations import OperationExecutor, OperationStore
 from .monitoring import VpnStateStore
@@ -68,6 +69,12 @@ class RemoveVpnRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     confirm_name: str = Field(min_length=1, max_length=63)
+
+
+class InstallSingBoxRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    confirm_version: str = Field(min_length=1, max_length=32)
 
 
 PrerequisiteChecker = Callable[..., PrerequisiteReport]
@@ -128,6 +135,7 @@ def create_app(
     container_service: ContainerService | None = None,
     operation_executor: OperationExecutor | None = None,
     state_store: VpnStateStore | None = None,
+    sing_box_installer=install_configured_sing_box,
 ) -> FastAPI:
     repository = ConfigRepository(config_path)
     routes = RouteService(repository)
@@ -229,6 +237,26 @@ def create_app(
             deep=payload.deep,
             allow_deep_mutation=payload.confirm_ephemeral_container,
         ).to_dict()
+
+    @app.post(
+        f"/api/{API_VERSION}/prerequisites/install-sing-box",
+        status_code=status.HTTP_202_ACCEPTED,
+    )
+    def install_local_sing_box(payload: InstallSingBoxRequest):
+        settings = load_settings(config_path)
+        if payload.confirm_version != settings.sing_box_version:
+            raise VpnHubError("confirm_version must exactly match the configured version")
+
+        def work(update):
+            update("downloading", f"Downloading sing-box {settings.sing_box_version}")
+            result = sing_box_installer(config_path)
+            return {
+                "version": result.version,
+                "asset": result.asset,
+                "sha256": result.sha256,
+            }
+
+        return {"operation": executor.submit("install_sing_box", work).to_dict()}
 
     @app.get(f"/api/{API_VERSION}/vpns")
     def list_vpns():

@@ -55,6 +55,23 @@
     }
   }
 
+  async function installSingBox(version: string) {
+    if (!window.confirm(
+      `Download sing-box ${version} from the official GitHub release and install it in local VPN Hub storage? No system service will be changed.`
+    )) return;
+    checking = true;
+    failure = '';
+    try {
+      await waitForOperation(await client.installSingBox(version));
+      prerequisites = await client.prerequisites();
+    } catch (reason) {
+      activeOperation = null;
+      failure = reason instanceof Error ? reason.message : 'Could not install sing-box.';
+    } finally {
+      checking = false;
+    }
+  }
+
   async function routeSaved() {
     selectedVpn = null;
     vpns = await client.vpns();
@@ -223,7 +240,12 @@
 
         {#if prerequisites}
           <div id="prerequisites">
-            <PrerequisitePanel report={prerequisites} busy={checking} oncheck={check} />
+            <PrerequisitePanel
+              report={prerequisites}
+              busy={checking || activeOperation !== null}
+              oncheck={check}
+              oninstall={installSingBox}
+            />
           </div>
         {/if}
       {/if}

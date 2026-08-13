@@ -258,6 +258,8 @@ dependência visual é carregada da internet em produção.
 Funcionalidades disponíveis nesta fase:
 
 - diagnóstico de pré-requisitos com Docker, OrbStack e Podman;
+- instalação assíncrona e explícita da versão fixada do sing-box no armazenamento
+  local, com verificação de checksum, versão e configuração;
 - assistente para importar um perfil OpenVPN, arquivos externos referenciados e
   credenciais opcionais;
 - armazenamento local de perfil e `.env`, com permissões restritas;

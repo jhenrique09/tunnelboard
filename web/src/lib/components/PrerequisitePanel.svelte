@@ -5,8 +5,16 @@
   let {
     report,
     busy,
-    oncheck
-  }: { report: PrerequisiteReport; busy: boolean; oncheck: (deep: boolean) => void } = $props();
+    oncheck,
+    oninstall
+  }: {
+    report: PrerequisiteReport;
+    busy: boolean;
+    oncheck: (deep: boolean) => void;
+    oninstall: (version: string) => void;
+  } = $props();
+
+  const singBox = $derived(report.checks.find((check) => check.id === 'sing_box_binary'));
 </script>
 
 <section class="prerequisites" aria-labelledby="prerequisite-title">
@@ -17,6 +25,11 @@
       <p>{report.platform} · {report.architecture}</p>
     </div>
     <div class="actions">
+      {#if singBox && singBox.status !== 'ready' && singBox.expected_version}
+        <button class="button install" disabled={busy} onclick={() => oninstall(singBox.expected_version ?? '')}>
+          Install sing-box {singBox.expected_version}
+        </button>
+      {/if}
       <button class="button secondary" disabled={busy} onclick={() => oncheck(false)}>Check again</button>
       <button class="button" disabled={busy} onclick={() => oncheck(true)}>Run deep probe</button>
     </div>
@@ -41,6 +54,7 @@
   .section-heading { display: flex; align-items: end; justify-content: space-between; gap: 1rem; }
   .section-heading p:not(.eyebrow) { margin: 0.4rem 0 0; color: var(--muted); }
   .actions { display: flex; gap: 0.65rem; flex-wrap: wrap; }
+  .actions .install { border-color: var(--blue); color: #03101c; background: var(--blue); }
   .check-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border: 1px solid var(--line); }
   article { min-height: 9.5rem; padding: 1.1rem; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); background: rgba(11, 19, 27, 0.6); }
   article:nth-child(3n) { border-right: 0; }

@@ -72,6 +72,14 @@ export class VpnHubClient {
     });
   }
 
+  async installSingBox(version: string): Promise<OperationRecord> {
+    const result = await this.transport.send<{ operation: OperationRecord }>(
+      '/api/v1/prerequisites/install-sing-box',
+      { method: 'POST', body: JSON.stringify({ confirm_version: version }) }
+    );
+    return result.operation;
+  }
+
   async vpns(): Promise<VpnSummary[]> {
     const result = await this.transport.send<{ items: VpnSummary[] }>('/api/v1/vpns');
     return result.items;
