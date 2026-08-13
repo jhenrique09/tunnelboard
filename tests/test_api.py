@@ -293,6 +293,48 @@ class OnboardingApiTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(stopped.json()["status"], "succeeded")
         self.assertIn(("stop", "alpha"), self.containers.calls)
 
+    async def test_remove_vpn_requires_name_confirmation_and_removes_local_state(self):
+        create = await self.client.post(
+            "/api/v1/vpns",
+            data={"name": "alpha", "username": "", "password": ""},
+            files={"profile": ("alpha.ovpn", b"client\nremote 203.0.113.10 1194\n")},
+            headers=self.headers,
+        )
+        create_id = create.json()["operation"]["id"]
+        for _ in range(100):
+            created = await self.client.get(f"/api/v1/operations/{create_id}")
+            if created.json()["status"] == "succeeded":
+                break
+            await asyncio.sleep(0.01)
+
+        rejected = await self.client.request(
+            "DELETE",
+            "/api/v1/vpns/alpha",
+            json={"confirm_name": "not-alpha"},
+            headers=self.headers,
+        )
+        self.assertEqual(rejected.status_code, 400)
+        self.assertTrue((Path(self.temporary.name) / "clients/alpha").is_dir())
+
+        response = await self.client.request(
+            "DELETE",
+            "/api/v1/vpns/alpha",
+            json={"confirm_name": "alpha"},
+            headers=self.headers,
+        )
+        self.assertEqual(response.status_code, 202)
+        operation_id = response.json()["operation"]["id"]
+        for _ in range(100):
+            removed = await self.client.get(f"/api/v1/operations/{operation_id}")
+            if removed.json()["status"] in {"succeeded", "failed"}:
+                break
+            await asyncio.sleep(0.01)
+        self.assertEqual(removed.json()["status"], "succeeded")
+        self.assertEqual(removed.json()["result"]["client"], "alpha")
+        self.assertIn(("remove", "alpha"), self.containers.calls)
+        self.assertFalse((Path(self.temporary.name) / "clients/alpha").exists())
+        self.assertEqual((await self.client.get("/api/v1/vpns")).json()["items"], [])
+
 
 if __name__ == "__main__":
     unittest.main()

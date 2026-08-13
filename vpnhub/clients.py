@@ -54,6 +54,7 @@ class ClientFileStore:
         self.project_root = project_root.resolve()
         self.clients_root = self.project_root / "clients"
         self.staging_root = self.project_root / "data" / "staging"
+        self.trash_root = self.project_root / "data" / "trash"
 
     def stage(self, imported: ClientImport) -> Path:
         if not CLIENT_NAME_RE.fullmatch(imported.name):
@@ -106,6 +107,33 @@ class ClientFileStore:
         if staging.parent.resolve() != self.staging_root.resolve():
             raise VpnHubError("refusing to discard an unexpected staging directory")
         shutil.rmtree(staging, ignore_errors=True)
+
+    def quarantine(self, name: str) -> Path | None:
+        target = self.clients_root / name
+        if target.is_symlink():
+            raise VpnHubError(f"refusing to remove symlinked client directory: {name}")
+        if not target.exists():
+            return None
+        if target.parent.resolve() != self.clients_root.resolve() or not target.is_dir():
+            raise VpnHubError(f"refusing to remove an unexpected client path: {name}")
+        self.trash_root.mkdir(parents=True, exist_ok=True)
+        quarantine = Path(tempfile.mkdtemp(prefix=f"{name}-", dir=self.trash_root))
+        quarantine.rmdir()
+        os.replace(target, quarantine)
+        return quarantine
+
+    def restore(self, name: str, quarantine: Path) -> None:
+        target = self.clients_root / name
+        if quarantine.parent.resolve() != self.trash_root.resolve():
+            raise VpnHubError("refusing to restore an unexpected quarantine directory")
+        if target.exists() or target.is_symlink():
+            raise VpnHubError(f"cannot restore client directory because it exists: {name}")
+        os.replace(quarantine, target)
+
+    def purge(self, quarantine: Path) -> None:
+        if quarantine.parent.resolve() != self.trash_root.resolve():
+            raise VpnHubError("refusing to purge an unexpected quarantine directory")
+        shutil.rmtree(quarantine)
 
 
 class ClientService:
@@ -164,3 +192,33 @@ class ClientService:
             self.repository.replace(original)
             raise
         return selected, warnings
+
+    def remove(self, name: str) -> tuple[Client, list[str]]:
+        with self._lock:
+            original = self.repository.read()
+            parsed = parse_clients(original.get("clients", []))
+            selected = next((client for client in parsed if client.name == name), None)
+            if selected is None:
+                raise VpnHubError(f"unknown client: {name}")
+
+            candidate = json.loads(json.dumps(original))
+            candidate["clients"] = [
+                item
+                for item in candidate["clients"]
+                if not (isinstance(item, dict) and item.get("name") == name)
+            ]
+            parse_clients(candidate["clients"])
+            quarantine = self.files.quarantine(name)
+            try:
+                self.repository.replace(candidate)
+                warnings = self.generator(
+                    load_settings(self.repository.path), skip_host_checks=True
+                )
+            except Exception:
+                self.repository.replace(original)
+                if quarantine is not None and quarantine.exists():
+                    self.files.restore(name, quarantine)
+                raise
+            if quarantine is not None:
+                self.files.purge(quarantine)
+            return selected, warnings

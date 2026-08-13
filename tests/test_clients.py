@@ -101,6 +101,54 @@ class ClientServiceTestCase(unittest.TestCase):
                     ClientImport("alpha", "alpha.ovpn", PROFILE, "alice", "bad\nvalue")
                 )
 
+    def test_remove_deletes_registration_files_and_generated_runtime(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root, config, service = self.make_service(temporary)
+            service.create(ClientImport("alpha", "alpha.ovpn", PROFILE))
+
+            removed, warnings = service.remove("alpha")
+
+            self.assertEqual(removed.name, "alpha")
+            self.assertEqual(warnings, [])
+            self.assertEqual(json.loads(config.read_text())["clients"], [])
+            self.assertFalse((root / "clients/alpha").exists())
+            self.assertFalse((root / "generated/clients/alpha").exists())
+
+    def test_remove_rolls_back_registration_and_files_when_generation_fails(self):
+        calls = 0
+
+        def fail_second_generation(settings, skip_host_checks):
+            nonlocal calls
+            calls += 1
+            if calls == 2:
+                raise VpnHubError("generation failed")
+            from vpnhub.core import generate
+
+            return generate(settings, skip_host_checks=skip_host_checks)
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root, config, service = self.make_service(temporary, fail_second_generation)
+            service.create(ClientImport("alpha", "alpha.ovpn", PROFILE))
+            before = config.read_bytes()
+
+            with self.assertRaisesRegex(VpnHubError, "generation failed"):
+                service.remove("alpha")
+
+            self.assertEqual(config.read_bytes(), before)
+            self.assertTrue((root / "clients/alpha/alpha.ovpn").is_file())
+            self.assertTrue((root / "generated/clients/alpha/compose.yaml").is_file())
+
+    def test_remove_rejects_unknown_client_without_touching_files(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root, config, service = self.make_service(temporary)
+            before = config.read_bytes()
+
+            with self.assertRaisesRegex(VpnHubError, "unknown client"):
+                service.remove("missing")
+
+            self.assertEqual(config.read_bytes(), before)
+            self.assertFalse((root / "data/trash").exists())
+
 
 if __name__ == "__main__":
     unittest.main()

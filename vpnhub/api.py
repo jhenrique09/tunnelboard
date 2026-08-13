@@ -57,6 +57,12 @@ class PrerequisiteRequest(BaseModel):
     confirm_ephemeral_container: bool = False
 
 
+class RemoveVpnRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    confirm_name: str = Field(min_length=1, max_length=63)
+
+
 PrerequisiteChecker = Callable[..., PrerequisiteReport]
 
 
@@ -308,6 +314,25 @@ def create_app(
     )
     def remove_vpn_container(client: str):
         return lifecycle_operation(client, "remove_container")
+
+    @app.delete(
+        f"/api/{API_VERSION}/vpns/{{client}}",
+        status_code=status.HTTP_202_ACCEPTED,
+    )
+    def remove_vpn(client: str, payload: RemoveVpnRequest):
+        settings, selected = selected_client(client)
+        if payload.confirm_name != client:
+            raise VpnHubError("confirm_name must exactly match the client name")
+
+        def work(update):
+            update("removing_container", f"Removing the {client} container")
+            containers.remove(settings, selected)
+            update("removing_registration", "Removing local profile, credentials and routes")
+            removed, warnings = clients.remove(client)
+            states.delete(client)
+            return {"client": removed.name, "warnings": warnings}
+
+        return {"operation": executor.submit("remove_vpn", work).to_dict()}
 
     @app.post(f"/api/{API_VERSION}/vpns", status_code=status.HTTP_202_ACCEPTED)
     async def create_vpn(

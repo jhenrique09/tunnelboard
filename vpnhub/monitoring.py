@@ -138,3 +138,8 @@ class VpnStateStore:
             error=row["error"],
             updated_at=row["updated_at"],
         )
+
+    def delete(self, client: str) -> None:
+        with closing(self._connect()) as connection:
+            with connection:
+                connection.execute("DELETE FROM vpn_state WHERE client = ?", (client,))
