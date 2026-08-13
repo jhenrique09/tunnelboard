@@ -1,0 +1,124 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from vpnhub.core import load_settings
+from vpnhub.errors import RouteConflictError, VpnHubError
+from vpnhub.routes import RouteService, normalize_routes
+from vpnhub.storage import ConfigRepository
+
+
+def configuration(clients):
+    return {
+        "sing_box": {
+            "version": "1.13.12",
+            "tun_address": "172.19.0.1/30",
+            "tun_mtu": 1500,
+            "public_dns": "https://1.1.1.1/dns-query",
+            "clash_api": "127.0.0.1:9090",
+            "block_quic": True,
+        },
+        "gluetun": {"image": "qmcgaw/gluetun:v3.41.3"},
+        "container_runtime": "auto",
+        "clients": clients,
+    }
+
+
+def client(name, index, domains=None, subnets=None):
+    return {
+        "name": name,
+        "index": index,
+        "type": "openvpn",
+        "config": f"{name}.ovpn",
+        "domains": domains or [],
+        "internal_dns": "10.0.0.53" if domains else None,
+        "subnets": subnets or [],
+        "test_hosts": [],
+        "databases": [],
+    }
+
+
+class RouteServiceTestCase(unittest.TestCase):
+    def make_service(self, temporary, clients):
+        path = Path(temporary) / "clients.json"
+        path.write_text(json.dumps(configuration(clients)), encoding="utf-8")
+        return path, RouteService(ConfigRepository(path))
+
+    def test_client_without_routes_is_valid_for_onboarding(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path, _service = self.make_service(temporary, [client("new-vpn", 1)])
+            settings = load_settings(path)
+            self.assertEqual(settings.clients[0].domains, ())
+            self.assertEqual(settings.clients[0].subnets, ())
+
+    def test_ip_and_range_are_normalized(self):
+        self.assertEqual(normalize_routes("ip", "10.0.0.7")[0].value, "10.0.0.7/32")
+        summarized = normalize_routes("network", "10.0.0.1", "10.0.0.6")
+        self.assertEqual(
+            [route.value for route in summarized],
+            ["10.0.0.1/32", "10.0.0.2/31", "10.0.0.4/31", "10.0.0.6/32"],
+        )
+        with self.assertRaisesRegex(VpnHubError, "host bits"):
+            normalize_routes("network", "10.0.0.1/24")
+
+    def test_preview_shows_domain_owner(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            _path, service = self.make_service(
+                temporary,
+                [client("alpha", 1, domains=["corp.example"]), client("beta", 2)],
+            )
+            preview = service.preview("beta", "domain", "*.apps.corp.example")
+            self.assertEqual(preview.routes[0].value, "apps.corp.example")
+            self.assertEqual(preview.conflicts[0]["owner"], "alpha")
+            self.assertEqual(preview.conflicts[0]["existing"], "corp.example")
+
+    def test_overlapping_ip_is_rejected_without_mutation(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path, service = self.make_service(
+                temporary,
+                [client("alpha", 1, subnets=["10.0.0.0/24"]), client("beta", 2)],
+            )
+            before = path.read_bytes()
+            with self.assertRaises(RouteConflictError) as raised:
+                service.add("beta", "ip", "10.0.0.8")
+            self.assertEqual(raised.exception.owner, "alpha")
+            self.assertEqual(path.read_bytes(), before)
+
+    def test_explicit_transfer_splits_the_previous_network(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path, service = self.make_service(
+                temporary,
+                [client("alpha", 1, subnets=["10.0.0.0/24"]), client("beta", 2)],
+            )
+            service.add("beta", "network", "10.0.0.0/25", transfer=True)
+            document = json.loads(path.read_text(encoding="utf-8"))
+            alpha = document["clients"][0]
+            beta = document["clients"][1]
+            self.assertEqual(alpha["subnets"], ["10.0.0.128/25"])
+            self.assertEqual(beta["subnets"], ["10.0.0.0/25"])
+
+    def test_remove_requires_exact_ownership(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path, service = self.make_service(
+                temporary, [client("alpha", 1, subnets=["10.0.0.7/32"])]
+            )
+            service.remove("alpha", "ip", "10.0.0.7")
+            document = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(document["clients"][0]["subnets"], [])
+            with self.assertRaisesRegex(VpnHubError, "not owned"):
+                service.remove("alpha", "ip", "10.0.0.7")
+
+    def test_invalid_atomic_replacement_preserves_source(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path, _service = self.make_service(temporary, [client("alpha", 1)])
+            repository = ConfigRepository(path)
+            before = path.read_bytes()
+            invalid = configuration([client("alpha", 1), client("alpha", 2)])
+            with self.assertRaisesRegex(VpnHubError, "duplicate client"):
+                repository.replace(invalid)
+            self.assertEqual(path.read_bytes(), before)
+
+
+if __name__ == "__main__":
+    unittest.main()

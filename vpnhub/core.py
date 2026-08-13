@@ -356,8 +356,6 @@ def parse_clients(items: list[Any]) -> tuple[Client, ...]:
                     f"{label}.databases host {database.host} is not covered by this client's subnets"
                 )
 
-        if not domains and not subnets and not databases and not test_hosts:
-            raise VpnHubError(f"{label} must configure at least one domain, subnet, or database")
         clients.append(
             Client(
                 name=name,

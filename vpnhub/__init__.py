@@ -13,9 +13,11 @@ from .core import (
     validate_domain_overlap,
 )
 from .runtime import RuntimeAdapter, resolve_runtime
+from .storage import ConfigRepository
 
 __all__ = [
     "Client",
+    "ConfigRepository",
     "DatabaseTarget",
     "Settings",
     "RuntimeAdapter",
