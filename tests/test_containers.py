@@ -162,7 +162,12 @@ class ContainerServiceTestCase(unittest.TestCase):
             runtime = RuntimeAdapter("docker", "docker", "docker-engine")
             service = ContainerService(runner, lambda _preference: runtime)
 
-            with self.assertRaisesRegex(VpnHubError, "after 3 retries"):
+            # Without this the probe dials 127.0.0.1:1081 for real, and a container
+            # already listening there makes wait_ready succeed instead of retrying.
+            with (
+                patch("vpnhub.containers.socks5_reachable", return_value=False),
+                self.assertRaisesRegex(VpnHubError, "after 3 retries"),
+            ):
                 service.wait_ready(settings, client, timeout=1, interval=0)
 
     def test_is_running_uses_container_state(self):
