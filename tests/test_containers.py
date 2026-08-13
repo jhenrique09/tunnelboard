@@ -1,0 +1,88 @@
+import json
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from vpnhub.containers import ContainerService
+from vpnhub.core import load_settings
+from vpnhub.runtime import RuntimeAdapter
+
+
+class RecordingRunner:
+    def __init__(self, responses=None):
+        self.calls = []
+        self.responses = list(responses or [])
+
+    def __call__(self, arguments):
+        self.calls.append(list(arguments))
+        if self.responses:
+            return self.responses.pop(0)
+        return subprocess.CompletedProcess(arguments, 0, "", "")
+
+
+class ContainerServiceTestCase(unittest.TestCase):
+    def make_settings(self, temporary):
+        root = Path(temporary)
+        config = {
+            "sing_box": {
+                "version": "1.13.12",
+                "tun_address": "172.19.0.1/30",
+                "tun_mtu": 1500,
+                "public_dns": "https://1.1.1.1/dns-query",
+                "clash_api": "127.0.0.1:9090",
+                "block_quic": True,
+            },
+            "gluetun": {"image": "qmcgaw/gluetun:v3.41.3"},
+            "container_runtime": "auto",
+            "clients": [
+                {
+                    "name": "alpha",
+                    "index": 1,
+                    "type": "openvpn",
+                    "config": "alpha.ovpn",
+                    "domains": [],
+                    "internal_dns": None,
+                    "subnets": [],
+                    "test_hosts": [],
+                    "databases": [],
+                }
+            ],
+        }
+        path = root / "clients.json"
+        path.write_text(json.dumps(config), encoding="utf-8")
+        compose = root / "generated/clients/alpha/compose.yaml"
+        compose.parent.mkdir(parents=True)
+        compose.write_text("services: {}\n", encoding="utf-8")
+        settings = load_settings(path)
+        return settings, settings.clients[0]
+
+    def test_start_uses_runtime_compose_command(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            settings, client = self.make_settings(temporary)
+            runner = RecordingRunner()
+            runtime = RuntimeAdapter("podman", "/opt/podman", "podman")
+            service = ContainerService(runner, lambda _preference: runtime)
+            service.start(settings, client)
+            self.assertEqual(runner.calls[0][0], "/opt/podman")
+            self.assertEqual(
+                runner.calls[0][-3:], ["up", "--detach", "--remove-orphans"]
+            )
+
+    def test_wait_ready_requires_healthy_container_and_socks(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            settings, client = self.make_settings(temporary)
+            state = json.dumps(
+                {"Status": "running", "Running": True, "Health": {"Status": "healthy"}}
+            )
+            runner = RecordingRunner([subprocess.CompletedProcess([], 0, state, "")])
+            runtime = RuntimeAdapter("docker", "docker", "docker-engine")
+            service = ContainerService(runner, lambda _preference: runtime)
+            with patch("vpnhub.containers.socket_reachable", return_value=True):
+                result = service.wait_ready(settings, client, timeout=1, interval=0)
+            self.assertEqual(result["Health"]["Status"], "healthy")
+
+
+if __name__ == "__main__":
+    unittest.main()

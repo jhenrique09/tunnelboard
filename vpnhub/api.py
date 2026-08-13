@@ -3,18 +3,22 @@
 from __future__ import annotations
 
 import secrets
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Callable, Literal
 from urllib.parse import urlparse
 
-from fastapi import FastAPI, Query, Request
+from fastapi import FastAPI, File, Form, Query, Request, UploadFile, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 
+from .clients import ClientFileStore, ClientImport, ClientService, MAX_PROFILE_BYTES
+from .containers import ContainerService
 from .core import DEFAULT_CONFIG, load_settings
 from .errors import RouteConflictError, VpnHubError
 from .prerequisites import PrerequisiteReport, check_prerequisites
+from .operations import OperationExecutor, OperationStore
 from .routes import RouteService, client_routes
 from .storage import ConfigRepository
 
@@ -101,16 +105,36 @@ def create_app(
     *,
     csrf_token: str | None = None,
     prerequisite_checker: PrerequisiteChecker = check_prerequisites,
+    client_service: ClientService | None = None,
+    container_service: ContainerService | None = None,
+    operation_executor: OperationExecutor | None = None,
 ) -> FastAPI:
     repository = ConfigRepository(config_path)
     routes = RouteService(repository)
     token = csrf_token or secrets.token_urlsafe(32)
+    project_root = config_path.resolve().parent
+    clients = client_service or ClientService(
+        repository, ClientFileStore(project_root)
+    )
+    containers = container_service or ContainerService()
+    owns_executor = operation_executor is None
+    executor = operation_executor or OperationExecutor(
+        OperationStore(project_root / "data" / "vpnhub.sqlite3")
+    )
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        yield
+        if owns_executor:
+            executor.shutdown()
+
     app = FastAPI(
         title="VPN Hub local API",
         version="0.1.0",
         docs_url=None,
         redoc_url=None,
         openapi_url=None,
+        lifespan=lifespan,
     )
     app.state.csrf_token = token
 
@@ -205,6 +229,35 @@ def create_app(
             ]
         }
 
+    @app.post(f"/api/{API_VERSION}/vpns", status_code=status.HTTP_202_ACCEPTED)
+    async def create_vpn(
+        name: str = Form(min_length=1, max_length=63),
+        username: str = Form(default="", max_length=1024),
+        password: str = Form(default="", max_length=4096),
+        profile: UploadFile = File(),
+    ):
+        filename = profile.filename or ""
+        content = await profile.read(MAX_PROFILE_BYTES + 1)
+        await profile.close()
+        imported = ClientImport(name, filename, content, username, password)
+
+        def work(update):
+            update("validating", "Validating local OpenVPN profile")
+            client, warnings = clients.create(imported)
+            settings = load_settings(config_path)
+            update("starting_container", "Starting the isolated OpenVPN container")
+            containers.start(settings, client)
+            update("testing_connection", "Waiting for container health and local SOCKS")
+            containers.wait_ready(settings, client)
+            return {
+                "client": client.name,
+                "socks_port": client.socks_port,
+                "warnings": warnings,
+            }
+
+        operation = executor.submit("create_vpn", work)
+        return {"operation": operation.to_dict()}
+
     @app.get(f"/api/{API_VERSION}/vpns/{{client}}/routes")
     def list_routes(client: str):
         settings = load_settings(config_path)
@@ -240,5 +293,9 @@ def create_app(
     ):
         removed = routes.remove(client, kind, value)
         return {"route": removed.__dict__, "pending_apply": True}
+
+    @app.get(f"/api/{API_VERSION}/operations/{{operation_id}}")
+    def get_operation(operation_id: str):
+        return executor.store.get(operation_id).to_dict()
 
     return app

@@ -1,0 +1,166 @@
+"""Transactional local OpenVPN client onboarding."""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import tempfile
+import threading
+from dataclasses import dataclass
+from pathlib import Path
+
+from .core import (
+    CLIENT_NAME_RE,
+    Client,
+    generate,
+    load_settings,
+    normalize_openvpn_profile,
+    parse_clients,
+)
+from .errors import VpnHubError
+from .storage import ConfigDocument, ConfigRepository
+
+
+MAX_PROFILE_BYTES = 10 * 1024 * 1024
+
+
+@dataclass(frozen=True)
+class ClientImport:
+    name: str
+    profile_filename: str
+    profile: bytes
+    username: str = ""
+    password: str = ""
+
+
+def _dotenv_value(value: str, label: str) -> str:
+    if "\x00" in value or "\n" in value or "\r" in value:
+        raise VpnHubError(f"{label} cannot contain line breaks or NUL bytes")
+    return json.dumps(value, ensure_ascii=False)
+
+
+def next_client_index(document: ConfigDocument) -> int:
+    clients = parse_clients(document.get("clients", []))
+    used = {client.index for client in clients}
+    for index in range(1, 64001):
+        if index not in used and 1080 + index <= 65535:
+            return index
+    raise VpnHubError("no client index is available")
+
+
+class ClientFileStore:
+    def __init__(self, project_root: Path) -> None:
+        self.project_root = project_root.resolve()
+        self.clients_root = self.project_root / "clients"
+        self.staging_root = self.project_root / "data" / "staging"
+
+    def stage(self, imported: ClientImport) -> Path:
+        if not CLIENT_NAME_RE.fullmatch(imported.name):
+            raise VpnHubError(
+                "client name must start with a lowercase letter and contain only "
+                "lowercase letters, digits, and hyphens"
+            )
+        if Path(imported.profile_filename).suffix.lower() != ".ovpn":
+            raise VpnHubError("the imported profile must use the .ovpn extension")
+        if not imported.profile or len(imported.profile) > MAX_PROFILE_BYTES:
+            raise VpnHubError("the OpenVPN profile must be between 1 byte and 10 MiB")
+        if bool(imported.username) != bool(imported.password):
+            raise VpnHubError("username and password must both be provided or both be empty")
+        self.staging_root.mkdir(parents=True, exist_ok=True)
+        staging = Path(
+            tempfile.mkdtemp(prefix=f"{imported.name}-", dir=self.staging_root)
+        )
+        staging.chmod(0o700)
+        try:
+            uploaded = staging / "uploaded.ovpn"
+            uploaded.write_bytes(imported.profile)
+            uploaded.chmod(0o600)
+            output = staging / f"{imported.name}.ovpn"
+            normalize_openvpn_profile(uploaded, output, staging)
+            uploaded.unlink()
+            output.chmod(0o600)
+            if imported.username:
+                credentials = staging / ".env"
+                credentials.write_text(
+                    f"OPENVPN_USER={_dotenv_value(imported.username, 'username')}\n"
+                    f"OPENVPN_PASSWORD={_dotenv_value(imported.password, 'password')}\n",
+                    encoding="utf-8",
+                    newline="\n",
+                )
+                credentials.chmod(0o600)
+            return staging
+        except Exception:
+            shutil.rmtree(staging, ignore_errors=True)
+            raise
+
+    def commit(self, name: str, staging: Path) -> Path:
+        target = self.clients_root / name
+        if target.exists():
+            raise VpnHubError(f"client directory already exists: {name}")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        os.replace(staging, target)
+        return target
+
+    def discard(self, staging: Path) -> None:
+        if staging.parent.resolve() != self.staging_root.resolve():
+            raise VpnHubError("refusing to discard an unexpected staging directory")
+        shutil.rmtree(staging, ignore_errors=True)
+
+
+class ClientService:
+    def __init__(
+        self,
+        repository: ConfigRepository,
+        files: ClientFileStore,
+        generator=generate,
+    ) -> None:
+        self.repository = repository
+        self.files = files
+        self.generator = generator
+        self._lock = threading.Lock()
+
+    def create(self, imported: ClientImport) -> tuple[Client, list[str]]:
+        with self._lock:
+            return self._create_locked(imported)
+
+    def _create_locked(self, imported: ClientImport) -> tuple[Client, list[str]]:
+        original = self.repository.read()
+        clients = original.get("clients")
+        if not isinstance(clients, list):
+            raise VpnHubError("clients must be a JSON array")
+        if any(isinstance(item, dict) and item.get("name") == imported.name for item in clients):
+            raise VpnHubError(f"client already exists: {imported.name}")
+        index = next_client_index(original)
+        entry = {
+            "name": imported.name,
+            "index": index,
+            "type": "openvpn",
+            "config": f"{imported.name}.ovpn",
+            "domains": [],
+            "internal_dns": None,
+            "subnets": [],
+            "test_hosts": [],
+            "databases": [],
+        }
+        candidate = json.loads(json.dumps(original))
+        candidate_clients = candidate["clients"]
+        candidate_clients.append(entry)
+        parsed = parse_clients(candidate_clients)
+        selected = next(client for client in parsed if client.name == imported.name)
+        staging = self.files.stage(imported)
+        committed: Path | None = None
+        try:
+            committed = self.files.commit(imported.name, staging)
+            self.repository.replace(candidate)
+            warnings = self.generator(
+                load_settings(self.repository.path), skip_host_checks=True
+            )
+        except Exception:
+            if committed:
+                shutil.rmtree(committed, ignore_errors=True)
+            elif staging.exists():
+                self.files.discard(staging)
+            self.repository.replace(original)
+            raise
+        return selected, warnings

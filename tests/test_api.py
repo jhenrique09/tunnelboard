@@ -1,4 +1,5 @@
 import json
+import asyncio
 import tempfile
 import unittest
 from pathlib import Path
@@ -6,7 +7,10 @@ from pathlib import Path
 from httpx import ASGITransport, AsyncClient
 
 from vpnhub.api import create_app
+from vpnhub.clients import ClientFileStore, ClientService
+from vpnhub.operations import OperationExecutor, OperationStore
 from vpnhub.prerequisites import CheckResult, PrerequisiteReport
+from vpnhub.storage import ConfigRepository
 
 
 def configuration():
@@ -61,10 +65,15 @@ class ApiTestCase(unittest.IsolatedAsyncioTestCase):
         self.temporary = tempfile.TemporaryDirectory()
         self.config = Path(self.temporary.name) / "clients.json"
         self.config.write_text(json.dumps(configuration()), encoding="utf-8")
+        self.executor = OperationExecutor(
+            OperationStore(Path(self.temporary.name) / "data/vpnhub.sqlite3"),
+            max_workers=1,
+        )
         self.app = create_app(
             self.config,
             csrf_token="test-csrf-token",
             prerequisite_checker=prerequisite_report,
+            operation_executor=self.executor,
         )
         self.client = AsyncClient(
             transport=ASGITransport(app=self.app),
@@ -77,6 +86,7 @@ class ApiTestCase(unittest.IsolatedAsyncioTestCase):
 
     async def asyncTearDown(self):
         await self.client.aclose()
+        self.executor.shutdown()
         self.temporary.cleanup()
 
     async def test_system_is_local_and_returns_security_headers(self):
@@ -152,6 +162,79 @@ class ApiTestCase(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(response.status_code, 400)
         self.assertIn("confirm_ephemeral_container", response.json()["message"])
+
+
+class FakeContainerService:
+    def __init__(self):
+        self.calls = []
+
+    def start(self, _settings, client):
+        self.calls.append(("start", client.name))
+
+    def wait_ready(self, _settings, client):
+        self.calls.append(("wait_ready", client.name))
+        return {"Status": "running", "Health": {"Status": "healthy"}}
+
+
+class OnboardingApiTestCase(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        root = Path(self.temporary.name)
+        (root / "clients").mkdir()
+        self.config = root / "clients.json"
+        empty = configuration()
+        empty["clients"] = []
+        self.config.write_text(json.dumps(empty), encoding="utf-8")
+        self.containers = FakeContainerService()
+        self.executor = OperationExecutor(
+            OperationStore(root / "data/vpnhub.sqlite3"), max_workers=1
+        )
+        app = create_app(
+            self.config,
+            csrf_token="test-csrf-token",
+            prerequisite_checker=prerequisite_report,
+            client_service=ClientService(
+                ConfigRepository(self.config), ClientFileStore(root)
+            ),
+            container_service=self.containers,
+            operation_executor=self.executor,
+        )
+        self.client = AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://127.0.0.1:8844"
+        )
+        self.headers = {
+            "Origin": "http://127.0.0.1:8844",
+            "X-VPNHub-CSRF": "test-csrf-token",
+        }
+
+    async def asyncTearDown(self):
+        await self.client.aclose()
+        self.executor.shutdown()
+        self.temporary.cleanup()
+
+    async def test_create_openvpn_runs_as_an_operation_without_returning_secrets(self):
+        response = await self.client.post(
+            "/api/v1/vpns",
+            data={"name": "alpha", "username": "alice", "password": "secret"},
+            files={"profile": ("company.ovpn", b"client\nremote 203.0.113.10 1194\nauth-user-pass\n")},
+            headers=self.headers,
+        )
+        self.assertEqual(response.status_code, 202)
+        self.assertNotIn("secret", response.text)
+        operation_id = response.json()["operation"]["id"]
+        for _ in range(100):
+            operation = await self.client.get(f"/api/v1/operations/{operation_id}")
+            if operation.json()["status"] in {"succeeded", "failed"}:
+                break
+            await asyncio.sleep(0.01)
+        self.assertEqual(operation.json()["status"], "succeeded")
+        self.assertEqual(operation.json()["result"]["client"], "alpha")
+        self.assertNotIn("secret", operation.text)
+        self.assertEqual(
+            self.containers.calls, [("start", "alpha"), ("wait_ready", "alpha")]
+        )
+        vpns = await self.client.get("/api/v1/vpns")
+        self.assertTrue(vpns.json()["items"][0]["credentials_configured"])
 
 
 if __name__ == "__main__":

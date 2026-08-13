@@ -1,0 +1,106 @@
+import json
+import stat
+import tempfile
+import unittest
+from pathlib import Path
+
+from vpnhub.clients import ClientFileStore, ClientImport, ClientService
+from vpnhub.errors import VpnHubError
+from vpnhub.storage import ConfigRepository
+
+
+BASE_CONFIG = {
+    "sing_box": {
+        "version": "1.13.12",
+        "tun_address": "172.19.0.1/30",
+        "tun_mtu": 1500,
+        "public_dns": "https://1.1.1.1/dns-query",
+        "clash_api": "127.0.0.1:9090",
+        "block_quic": True,
+    },
+    "gluetun": {"image": "qmcgaw/gluetun:v3.41.3"},
+    "container_runtime": "auto",
+    "clients": [],
+}
+
+PROFILE = b"""client
+dev tun
+proto udp
+remote 203.0.113.10 1194
+auth-user-pass
+<ca>
+test certificate data
+</ca>
+"""
+
+
+class ClientServiceTestCase(unittest.TestCase):
+    def make_service(self, temporary, generator=None):
+        root = Path(temporary)
+        (root / "clients").mkdir()
+        config = root / "clients.json"
+        config.write_text(json.dumps(BASE_CONFIG), encoding="utf-8")
+        arguments = {}
+        if generator:
+            arguments["generator"] = generator
+        return root, config, ClientService(
+            ConfigRepository(config), ClientFileStore(root), **arguments
+        )
+
+    def test_create_persists_profile_credentials_and_empty_routes(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root, config, service = self.make_service(temporary)
+            client, warnings = service.create(
+                ClientImport("alpha", "company.ovpn", PROFILE, "alice", "secret value")
+            )
+            self.assertEqual(client.name, "alpha")
+            self.assertEqual(client.index, 1)
+            self.assertEqual(client.domains, ())
+            self.assertEqual(client.subnets, ())
+            self.assertEqual(warnings, [])
+            profile = root / "clients/alpha/alpha.ovpn"
+            credentials = root / "clients/alpha/.env"
+            self.assertTrue(profile.is_file())
+            self.assertNotIn("secret value", profile.read_text(encoding="utf-8"))
+            self.assertIn('OPENVPN_PASSWORD="secret value"', credentials.read_text())
+            self.assertEqual(stat.S_IMODE(credentials.stat().st_mode), 0o600)
+            document = json.loads(config.read_text(encoding="utf-8"))
+            self.assertEqual(document["clients"][0]["subnets"], [])
+            self.assertTrue((root / "generated/clients/alpha/compose.yaml").is_file())
+
+    def test_profile_with_external_reference_is_rejected(self):
+        profile = PROFILE + b"ca missing-ca.pem\n"
+        with tempfile.TemporaryDirectory() as temporary:
+            root, config, service = self.make_service(temporary)
+            before = config.read_bytes()
+            with self.assertRaisesRegex(VpnHubError, "missing file"):
+                service.create(ClientImport("alpha", "alpha.ovpn", profile))
+            self.assertEqual(config.read_bytes(), before)
+            self.assertFalse((root / "clients/alpha").exists())
+
+    def test_generation_failure_rolls_back_files_and_configuration(self):
+        def fail_generation(_settings, skip_host_checks):
+            self.assertTrue(skip_host_checks)
+            raise VpnHubError("generation failed")
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root, config, service = self.make_service(temporary, fail_generation)
+            before = config.read_bytes()
+            with self.assertRaisesRegex(VpnHubError, "generation failed"):
+                service.create(ClientImport("alpha", "alpha.ovpn", PROFILE))
+            self.assertEqual(json.loads(config.read_bytes()), json.loads(before))
+            self.assertFalse((root / "clients/alpha").exists())
+
+    def test_credentials_must_be_complete_and_single_line(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            _root, _config, service = self.make_service(temporary)
+            with self.assertRaisesRegex(VpnHubError, "both be provided"):
+                service.create(ClientImport("alpha", "alpha.ovpn", PROFILE, "alice", ""))
+            with self.assertRaisesRegex(VpnHubError, "line breaks"):
+                service.create(
+                    ClientImport("alpha", "alpha.ovpn", PROFILE, "alice", "bad\nvalue")
+                )
+
+
+if __name__ == "__main__":
+    unittest.main()
