@@ -279,6 +279,16 @@ pelo Git. A aplicação no serviço nativo é uma ação separada porque pode ex
 permissão administrativa; se ela falhar, o cadastro local permanece pendente e a
 última configuração instalada é restaurada.
 
+## Início rápido
+
+O guia [QUICK_START.md](QUICK_START.md) contém a preparação completa para macOS,
+Linux e Windows, além dos dois modos de execução:
+
+- modo integrado, com FastAPI servindo API e build Svelte em
+  `http://127.0.0.1:8844/`;
+- desenvolvimento local, com reload do FastAPI e Vite/HMR em
+  `http://127.0.0.1:5173/`.
+
 ### Preparação do ambiente
 
 ```bash
@@ -320,14 +330,20 @@ Depois do build, um único processo serve API e SPA em `127.0.0.1`:
 Abra `http://127.0.0.1:8844/`. O servidor não oferece opção para escutar na LAN.
 
 Durante desenvolvimento, o Vite pode rodar separadamente com proxy local para a
-API:
+API. Use dois terminais:
 
 ```bash
-.venv/bin/vpnhub-web --port 8844
+# Terminal 1: API com reload ao alterar arquivos Python
+.venv/bin/uvicorn vpnhub.api:create_app --factory --host 127.0.0.1 --port 8844 --reload
+
+# Terminal 2: Svelte com watcher e hot module replacement
 npm --prefix web run dev
 ```
 
-Nesse modo, abra `http://127.0.0.1:5173/`.
+Nesse modo, abra `http://127.0.0.1:5173/`. O Vite encaminha `/api` para a porta
+`8844`. Após um restart do backend, atualize a página para receber o novo token CSRF
+mantido em memória. `npm test`, `npm run check` e `npm run build` executam uma vez e
+encerram; apenas `npm run dev` permanece ativo como watcher do frontend.
 
 ## Configuração
 
