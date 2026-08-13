@@ -3,6 +3,7 @@
   import { VpnHubClient } from '$lib/api/client';
   import type { PrerequisiteReport, VpnSummary } from '$lib/api/types';
   import PrerequisitePanel from '$lib/components/PrerequisitePanel.svelte';
+  import OpenVpnWizard from '$lib/components/OpenVpnWizard.svelte';
   import RouteDialog from '$lib/components/RouteDialog.svelte';
   import VpnCard from '$lib/components/VpnCard.svelte';
 
@@ -10,6 +11,7 @@
   let prerequisites = $state<PrerequisiteReport | null>(null);
   let vpns = $state<VpnSummary[]>([]);
   let selectedVpn = $state<VpnSummary | null>(null);
+  let showWizard = $state(false);
   let loading = $state(true);
   let checking = $state(false);
   let failure = $state('');
@@ -47,6 +49,11 @@
     vpns = await client.vpns();
   }
 
+  async function vpnCreated() {
+    showWizard = false;
+    await load();
+  }
+
   onMount(load);
 </script>
 
@@ -78,7 +85,7 @@
         <p class="eyebrow">OpenVPN control plane</p>
         <h1>Connections</h1>
       </div>
-      <button class="button" disabled title="VPN creation arrives in the next API operation">
+      <button class="button" onclick={() => (showWizard = true)}>
         <span>+</span> Add OpenVPN
       </button>
     </header>
@@ -123,8 +130,8 @@
               <div class="empty-mark">↗</div>
               <h3>No OpenVPN connections yet</h3>
               <p>The import assistant will keep profiles and credentials on this machine.</p>
-              <button class="button" disabled>Add your first OpenVPN</button>
-              <small>Creation flow is the next implementation checkpoint.</small>
+              <button class="button" onclick={() => (showWizard = true)}>Add your first OpenVPN</button>
+              <small>Profiles and credentials stay under the local project directory.</small>
             </div>
           {/if}
         </section>
@@ -141,4 +148,8 @@
 
 {#if selectedVpn}
   <RouteDialog vpn={selectedVpn} {client} onclose={() => (selectedVpn = null)} onsaved={routeSaved} />
+{/if}
+
+{#if showWizard}
+  <OpenVpnWizard {client} onclose={() => (showWizard = false)} oncreated={vpnCreated} />
 {/if}

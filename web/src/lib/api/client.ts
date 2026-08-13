@@ -1,6 +1,7 @@
 import type {
   ApiErrorBody,
   PrerequisiteReport,
+  OperationRecord,
   RouteConflict,
   RouteInput,
   RouteValue,
@@ -27,7 +28,8 @@ export class HttpTransport implements Transport {
   async send<T>(path: string, init: RequestInit = {}): Promise<T> {
     const method = (init.method ?? 'GET').toUpperCase();
     const headers = new Headers(init.headers);
-    if (init.body && !headers.has('Content-Type')) {
+    const isFormData = typeof FormData !== 'undefined' && init.body instanceof FormData;
+    if (init.body && !isFormData && !headers.has('Content-Type')) {
       headers.set('Content-Type', 'application/json');
     }
     if (!['GET', 'HEAD', 'OPTIONS'].includes(method)) {
@@ -73,6 +75,28 @@ export class VpnHubClient {
   async vpns(): Promise<VpnSummary[]> {
     const result = await this.transport.send<{ items: VpnSummary[] }>('/api/v1/vpns');
     return result.items;
+  }
+
+  async createVpn(input: {
+    name: string;
+    profile: File;
+    username?: string;
+    password?: string;
+  }): Promise<OperationRecord> {
+    const form = new FormData();
+    form.set('name', input.name);
+    form.set('profile', input.profile);
+    form.set('username', input.username ?? '');
+    form.set('password', input.password ?? '');
+    const result = await this.transport.send<{ operation: OperationRecord }>('/api/v1/vpns', {
+      method: 'POST',
+      body: form
+    });
+    return result.operation;
+  }
+
+  operation(id: string): Promise<OperationRecord> {
+    return this.transport.send(`/api/v1/operations/${encodeURIComponent(id)}`);
   }
 
   previewRoute(client: string, route: RouteInput) {

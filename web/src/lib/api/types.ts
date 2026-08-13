@@ -64,3 +64,15 @@ export interface ApiErrorBody {
   existing?: string;
   requested?: string;
 }
+
+export interface OperationRecord {
+  id: string;
+  kind: string;
+  status: 'queued' | 'running' | 'succeeded' | 'failed';
+  step: string;
+  message: string;
+  result: Record<string, unknown> | null;
+  error: string | null;
+  created_at: string;
+  updated_at: string;
+}

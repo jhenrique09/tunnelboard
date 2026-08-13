@@ -9,6 +9,9 @@ class RecordingTransport implements Transport {
     if (path.endsWith('/routes/preview')) {
       return { routes: [], conflicts: [] } as T;
     }
+    if (path === '/api/v1/vpns' && init?.method === 'POST') {
+      return { operation: { id: 'operation-1' } } as T;
+    }
     return { items: [] } as T;
   }
 }
@@ -27,5 +30,18 @@ describe('VpnHubClient', () => {
     const client = new VpnHubClient(transport);
     await client.removeRoute('alpha', { kind: 'network', value: '10.0.0.0/24' });
     expect(transport.calls[0].path).toContain('value=10.0.0.0%2F24');
+  });
+
+  it('sends OpenVPN onboarding as local multipart data', async () => {
+    const transport = new RecordingTransport();
+    const client = new VpnHubClient(transport);
+    const operation = await client.createVpn({
+      name: 'alpha',
+      profile: new File(['client\nremote 203.0.113.10 1194\n'], 'alpha.ovpn'),
+      username: 'alice',
+      password: 'secret'
+    });
+    expect(operation.id).toBe('operation-1');
+    expect(transport.calls[0].init?.body).toBeInstanceOf(FormData);
   });
 });
