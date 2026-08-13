@@ -14,7 +14,8 @@ This file defines the working rules for automated contributors in this repositor
 - Run each tunnel in an isolated Gluetun container.
 - Expose one SOCKS5 endpoint per client on host loopback.
 - Run sing-box natively on the host in TUN mode.
-- Generate all runtime artifacts from `clients.json`.
+- Generate all runtime artifacts from the local, ignored `clients.json` created
+  from the versioned `clients.example.json` template.
 - Keep the CLI compatible with Python 3 and the standard library only.
 - Provide a loopback-only FastAPI application for local administration.
 - Provide a SvelteKit static SPA as the required POC user interface.
@@ -27,7 +28,8 @@ POC plan.
 
 ## Architecture invariants
 
-- Pin sing-box to the stable version documented in `README.md` and `clients.json`.
+- Pin sing-box to the stable version documented in `README.md` and
+  `clients.example.json`.
 - Pin the Gluetun image to an explicit release tag.
 - Publish SOCKS5 ports on `127.0.0.1` only.
 - Run the pinned SOCKS5 sidecar in the matching Gluetun network namespace so it
@@ -95,7 +97,8 @@ explicit command from the operator.
 
 ## Documentation
 
-- Keep examples consistent with the implementation and with `clients.json`.
+- Keep examples consistent with the implementation and with
+  `clients.example.json`.
 - Prefer official upstream documentation for version-sensitive behavior.
 - When changing a generated field, update the README, templates, tests, and example
   configuration together.

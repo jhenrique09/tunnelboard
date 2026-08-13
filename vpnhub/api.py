@@ -23,7 +23,7 @@ from .clients import (
     ClientService,
 )
 from .containers import DEFAULT_LOG_TAIL, MAX_LOG_TAIL, ContainerService
-from .core import DEFAULT_CONFIG, ROOT, load_settings
+from .core import DEFAULT_CONFIG, ROOT, ensure_local_config, load_settings
 from .errors import RouteConflictError, VpnHubError
 from .installation import install_configured_sing_box
 from .prerequisites import PrerequisiteReport, check_prerequisites
@@ -145,6 +145,7 @@ def create_app(
     sing_box_installer=install_configured_sing_box,
     route_apply_service: RouteApplyService | None = None,
 ) -> FastAPI:
+    ensure_local_config(config_path)
     repository = ConfigRepository(config_path)
     routes = RouteService(repository)
     route_apply = route_apply_service or RouteApplyService()

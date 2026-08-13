@@ -2,6 +2,9 @@
 generated/
 data/
 
+# Local configuration created from clients.example.json on first use
+/clients.json
+
 # Client-provided VPN profiles. OVPN files can contain inline certificates,
 # private keys, and other sensitive material.
 *.ovpn

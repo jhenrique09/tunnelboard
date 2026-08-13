@@ -32,6 +32,7 @@ from .singbox import find_sing_box_binary
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_CONFIG = ROOT / "clients.json"
+DEFAULT_CONFIG_TEMPLATE = ROOT / "clients.example.json"
 TEMPLATES_DIR = ROOT / "templates"
 SUPPORTED_SING_BOX_VERSION = "1.13.12"
 DEFAULT_GLUETUN_IMAGE = "qmcgaw/gluetun:v3.41.3"
@@ -178,7 +179,52 @@ def parse_host_port(value: Any, label: str) -> str:
     return raw
 
 
+def ensure_local_config(
+    config_path: Path,
+    template_path: Path | None = None,
+) -> bool:
+    """Create the default local configuration without replacing existing state."""
+    target = config_path.resolve()
+    if target.is_file():
+        return False
+    if template_path is None:
+        if target != DEFAULT_CONFIG.resolve():
+            return False
+        template = DEFAULT_CONFIG_TEMPLATE.resolve()
+    else:
+        template = template_path.resolve()
+    try:
+        content = template.read_text(encoding="utf-8")
+        document = json.loads(content)
+    except FileNotFoundError as error:
+        raise VpnHubError(f"configuration template not found: {template}") from error
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise VpnHubError(
+            f"invalid JSON in configuration template {template}: {error}"
+        ) from error
+    if not isinstance(document, dict):
+        raise VpnHubError("configuration template must be a JSON object")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        descriptor = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        return False
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8", newline="\n") as stream:
+            stream.write(content)
+            if not content.endswith("\n"):
+                stream.write("\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.chmod(target, 0o600)
+    except Exception:
+        target.unlink(missing_ok=True)
+        raise
+    return True
+
+
 def load_settings(config_path: Path) -> Settings:
+    ensure_local_config(config_path)
     source = config_path.resolve()
     try:
         data = json.loads(source.read_text(encoding="utf-8"))

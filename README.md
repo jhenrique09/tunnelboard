@@ -191,7 +191,8 @@ vpnhub/
 ├── FUTURE_FEATURES.md
 ├── TUNNEL_DRIVER_ARCHITECTURE.md
 ├── README.md
-├── clients.json                 # single source of truth
+├── clients.example.json         # safe, versioned configuration template
+├── clients.json                 # local source of truth, ignored by Git
 ├── vpn.py                       # cross-platform operator CLI
 ├── templates/
 │   ├── client-compose.yaml.tmpl
@@ -228,7 +229,7 @@ clients/
 
 Um `.ovpn` pode conter certificados, chaves privadas e outros dados sensíveis em
 blocos inline. Por isso, o diretório completo de cada cliente é tratado como local e
-ignorado pelo Git, assim como `generated/`.
+ignorado pelo Git, assim como `clients.json` e `generated/`.
 
 Quando a VPN exige usuário e senha, o `.env` pode ter:
 
@@ -382,9 +383,12 @@ encerram; apenas `npm run dev` permanece ativo como watcher do frontend.
 
 ## Configuração
 
-O arquivo [`clients.json`](clients.json) é a única fonte editável de configuração.
-JSON foi escolhido para que o CLI possa usar somente a biblioteca padrão do Python,
-sem introduzir uma dependência de YAML.
+O arquivo local `clients.json` é a única fonte editável de configuração e está
+ignorado pelo Git. No primeiro uso do bootstrap, da API ou do CLI, ele é criado com
+permissão `0600` a partir do template seguro e versionado
+[`clients.example.json`](clients.example.json). Um arquivo local existente nunca é
+sobrescrito por essa inicialização. JSON foi escolhido para que o CLI possa usar
+somente a biblioteca padrão do Python, sem introduzir uma dependência de YAML.
 
 ```json
 {

@@ -7,7 +7,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from vpnhub.core import DEFAULT_CONFIG, load_settings
+from vpnhub.core import DEFAULT_CONFIG, ensure_local_config, load_settings
 from vpnhub.errors import VpnHubError
 from vpnhub.installation import install_configured_sing_box
 from vpnhub.prerequisites import check_prerequisites, human_report, json_report
@@ -71,6 +71,7 @@ def command_install(options: argparse.Namespace) -> int:
 def main(arguments: list[str] | None = None) -> int:
     options = build_parser().parse_args(arguments)
     try:
+        ensure_local_config(options.config)
         if options.command == "check":
             return command_check(options)
         if options.command == "install-sing-box":

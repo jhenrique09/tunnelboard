@@ -107,6 +107,55 @@ class VpnHubTestCase(unittest.TestCase):
                 "OPENVPN_USER=test\nOPENVPN_PASSWORD=test\n", encoding="utf-8"
             )
 
+    def test_local_configuration_is_initialized_from_the_versioned_template(self):
+        template = self.root / "clients.example.json"
+        template.write_text(json.dumps(base_config()), encoding="utf-8")
+
+        created = vpn.ensure_local_config(self.config_path, template)
+
+        self.assertTrue(created)
+        self.assertEqual(
+            json.loads(self.config_path.read_text(encoding="utf-8")), base_config()
+        )
+        self.assertEqual(self.config_path.stat().st_mode & 0o777, 0o600)
+
+    def test_default_configuration_is_initialized_implicitly(self):
+        template = self.root / "clients.example.json"
+        template.write_text(json.dumps(base_config()), encoding="utf-8")
+        with (
+            patch("vpnhub.core.DEFAULT_CONFIG", self.config_path),
+            patch("vpnhub.core.DEFAULT_CONFIG_TEMPLATE", template),
+        ):
+            settings = vpn.load_settings(self.config_path)
+
+        self.assertEqual(settings.clients, ())
+        self.assertTrue(self.config_path.is_file())
+
+    def test_versioned_configuration_template_is_valid_and_empty(self):
+        template = Path(__file__).resolve().parents[1] / "clients.example.json"
+
+        settings = vpn.load_settings(template)
+
+        self.assertEqual(settings.clients, ())
+        self.assertEqual(settings.sing_box_version, "1.13.12")
+
+    def test_local_configuration_initialization_never_overwrites_existing_state(self):
+        existing = base_config([valid_client()])
+        self.config_path.write_text(json.dumps(existing), encoding="utf-8")
+        template = self.root / "clients.example.json"
+        template.write_text(json.dumps(base_config()), encoding="utf-8")
+
+        created = vpn.ensure_local_config(self.config_path, template)
+
+        self.assertFalse(created)
+        self.assertEqual(
+            json.loads(self.config_path.read_text(encoding="utf-8")), existing
+        )
+
+    def test_missing_custom_configuration_is_not_initialized_implicitly(self):
+        with self.assertRaisesRegex(vpn.VpnHubError, "configuration file not found"):
+            vpn.load_settings(self.config_path)
+
     def test_empty_configuration_generates_valid_json(self):
         settings = self.write_config(base_config())
         self.assertEqual(
