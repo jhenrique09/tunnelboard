@@ -491,7 +491,10 @@ O healthcheck público padrão do Gluetun não é adequado para VPNs corporativa
 split-tunnel: destinos como Cloudflare ou GitHub podem continuar fora das rotas
 recebidas da VPN e ser corretamente bloqueados pelo kill switch. Por isso, o
 auto-restart baseado nesses destinos fica desativado e o Compose verifica localmente
-se `tun0` está ativa; a API exige também que o SOCKS5 esteja acessível. Isso não
+se `tun0` está ativa; a API exige também que o SOCKS5 esteja acessível. A sonda
+conclui um handshake SOCKS5 e abre uma conexão curta com o serviço de controle
+local do Gluetun, em vez de apenas abrir e fechar a porta TCP. Isso evita falsos
+erros `Failed to get version byte: EOF` nos logs do proxy. Isso não
 desativa o firewall nem o kill switch.
 
 A política Compose dos dois serviços é `restart: "on-failure:3"`: falhas de processo

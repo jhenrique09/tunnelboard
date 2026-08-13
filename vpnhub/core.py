@@ -38,6 +38,8 @@ SOCKS5_IMAGE = (
     "serjs/go-socks5-proxy:v0.0.4@"
     "sha256:6828ddb2a6a93dec85209b69cd3842bd80094f7dd52f35ee1dd0f9e9165e2188"
 )
+SOCKS5_PROBE_TARGET_HOST = "127.0.0.1"
+SOCKS5_PROBE_TARGET_PORT = 8000
 CLIENT_NAME_RE = re.compile(r"^[a-z][a-z0-9-]{0,62}$")
 IMAGE_RE = re.compile(r"^[a-z0-9][a-z0-9./_-]*:[A-Za-z0-9][A-Za-z0-9_.-]*$")
 DOMAIN_RE = re.compile(
@@ -1077,7 +1079,7 @@ def command_status(settings: Settings) -> None:
     except VpnHubError:
         runtime = None
     for client in settings.clients:
-        reachable = socket_reachable("127.0.0.1", client.socks_port)
+        reachable = socks5_reachable("127.0.0.1", client.socks_port)
         print(
             f"{client.name}: container={container_state(client, runtime)}; "
             f"SOCKS 127.0.0.1:{client.socks_port}="
@@ -1105,9 +1107,16 @@ def recv_exact(stream: socket.socket, length: int) -> bytes:
     return bytes(chunks)
 
 
-def socks5_connect(proxy_port: int, target_host: str, target_port: int, timeout: float = 5.0) -> socket.socket:
+def socks5_connect(
+    proxy_port: int,
+    target_host: str,
+    target_port: int,
+    timeout: float = 5.0,
+    *,
+    proxy_host: str = "127.0.0.1",
+) -> socket.socket:
     try:
-        stream = socket.create_connection(("127.0.0.1", proxy_port), timeout=timeout)
+        stream = socket.create_connection((proxy_host, proxy_port), timeout=timeout)
         stream.settimeout(timeout)
         stream.sendall(b"\x05\x01\x00")
         if recv_exact(stream, 2) != b"\x05\x00":
@@ -1140,6 +1149,20 @@ def socks5_connect(proxy_port: int, target_host: str, target_port: int, timeout:
         if "stream" in locals():
             stream.close()
         raise
+
+
+def socks5_reachable(host: str, port: int, timeout: float = 1.0) -> bool:
+    try:
+        with socks5_connect(
+            port,
+            SOCKS5_PROBE_TARGET_HOST,
+            SOCKS5_PROBE_TARGET_PORT,
+            timeout,
+            proxy_host=host,
+        ):
+            return True
+    except (OSError, VpnHubError):
+        return False
 
 
 def encode_dns_query(name: str, query_type: int) -> tuple[int, bytes]:
@@ -1230,7 +1253,7 @@ def dns_query_via_socks(client: Client, hostname: str, query_type: int) -> tuple
 
 def command_test(settings: Settings, name: str) -> None:
     client = selected_clients(settings, [name])[0]
-    if not socket_reachable("127.0.0.1", client.socks_port):
+    if not socks5_reachable("127.0.0.1", client.socks_port):
         raise VpnHubError(
             f"SOCKS5 proxy for {client.name} is unreachable at 127.0.0.1:{client.socks_port}"
         )

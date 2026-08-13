@@ -9,6 +9,32 @@ from unittest.mock import patch
 import vpn
 
 
+class Socks5ProbeSocket:
+    def __init__(self, responses):
+        self.responses = list(responses)
+        self.sent = []
+        self.timeout = None
+        self.closed = False
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, _exception_type, _exception, _traceback):
+        self.close()
+
+    def settimeout(self, timeout):
+        self.timeout = timeout
+
+    def sendall(self, data):
+        self.sent.append(data)
+
+    def recv(self, _length):
+        return self.responses.pop(0) if self.responses else b""
+
+    def close(self):
+        self.closed = True
+
+
 def base_config(clients=None):
     return {
         "sing_box": {
@@ -273,6 +299,37 @@ class VpnHubTestCase(unittest.TestCase):
                 vpn.resolve_openvpn_remote("vpn.example.com"),
                 ("192.0.2.10", "2001:db8::10"),
             )
+
+    def test_socks5_probe_completes_a_valid_connection(self):
+        stream = Socks5ProbeSocket(
+            [
+                b"\x05\x00",
+                b"\x05\x00\x00\x01",
+                b"\x7f\x00\x00\x01",
+                b"\x1f\x40",
+            ]
+        )
+        with patch(
+            "vpnhub.core.socket.create_connection", return_value=stream
+        ) as connect:
+            self.assertTrue(vpn.socks5_reachable("127.0.0.2", 1081, timeout=0.25))
+
+        connect.assert_called_once_with(("127.0.0.2", 1081), timeout=0.25)
+        self.assertEqual(stream.timeout, 0.25)
+        self.assertEqual(
+            stream.sent,
+            [
+                b"\x05\x01\x00",
+                b"\x05\x01\x00\x01\x7f\x00\x00\x01\x1f\x40",
+            ],
+        )
+        self.assertTrue(stream.closed)
+
+    def test_socks5_probe_rejects_an_invalid_handshake(self):
+        stream = Socks5ProbeSocket([b"\x05\xff"])
+        with patch("vpnhub.core.socket.create_connection", return_value=stream):
+            self.assertFalse(vpn.socks5_reachable("127.0.0.1", 1081))
+        self.assertTrue(stream.closed)
 
     def test_version_output_parser(self):
         self.assertEqual(

@@ -107,7 +107,7 @@ class ContainerServiceTestCase(unittest.TestCase):
             runner = RecordingRunner([subprocess.CompletedProcess([], 0, state, "")])
             runtime = RuntimeAdapter("docker", "docker", "docker-engine")
             service = ContainerService(runner, lambda _preference: runtime)
-            with patch("vpnhub.containers.socket_reachable", return_value=True):
+            with patch("vpnhub.containers.socks5_reachable", return_value=True):
                 result = service.wait_ready(settings, client, timeout=1, interval=0)
             self.assertEqual(result["Health"]["Status"], "healthy")
 
@@ -163,7 +163,7 @@ class ContainerServiceTestCase(unittest.TestCase):
             )
             runtime = RuntimeAdapter("docker", "docker", "docker-engine")
             service = ContainerService(runner, lambda _preference: runtime)
-            with patch("vpnhub.containers.socket_reachable", return_value=True):
+            with patch("vpnhub.containers.socks5_reachable", return_value=True):
                 observation = service.inspect(settings, client)
             self.assertEqual(observation.status, "connected")
             self.assertEqual(observation.restart_count, 3)

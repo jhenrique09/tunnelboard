@@ -14,7 +14,7 @@ from .core import (
     Settings,
     compose_path,
     prepare_openvpn_runtime_profile,
-    socket_reachable,
+    socks5_reachable,
 )
 from .errors import VpnHubError
 from .runtime import RuntimeAdapter, resolve_runtime
@@ -117,7 +117,7 @@ class ContainerService:
                 health = last_state.get("Health")
                 health_status = health.get("Status") if isinstance(health, dict) else None
                 running = last_state.get("Running") is True
-                if running and health_status in {None, "healthy"} and socket_reachable(
+                if running and health_status in {None, "healthy"} and socks5_reachable(
                     "127.0.0.1", client.socks_port
                 ):
                     return last_state
@@ -192,7 +192,7 @@ class ContainerService:
         health_value = state.get("Health")
         health = health_value.get("Status") if isinstance(health_value, dict) else None
         running = state.get("Running") is True
-        socks = running and socket_reachable("127.0.0.1", client.socks_port)
+        socks = running and socks5_reachable("127.0.0.1", client.socks_port)
         raw_status = state.get("Status")
         if running and health in {None, "healthy"} and socks:
             status = "connected"
