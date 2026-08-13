@@ -44,7 +44,7 @@ export interface RouteConflict {
 export interface VpnSummary {
   id: string;
   name: string;
-  type: 'openvpn';
+  type: string;
   socks_port: number;
   credentials_configured: boolean;
   status: 'connected' | 'connecting' | 'degraded' | 'failed' | 'stopped' | 'unknown';

@@ -29,7 +29,7 @@
     <div class="body">
       <div class="warning" id="remove-vpn-description">
         <strong>This cannot be undone.</strong>
-        <p>The container, local OpenVPN profile, credentials and every owned route will be removed.</p>
+        <p>The container, local profile, credentials and every owned route will be removed.</p>
       </div>
       <label>
         Type <code>{vpn.name}</code> to confirm

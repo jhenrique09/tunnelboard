@@ -4,7 +4,7 @@
   import type { OperationRecord, PrerequisiteReport, VpnSummary } from '$lib/api/types';
   import PrerequisitePanel from '$lib/components/PrerequisitePanel.svelte';
   import ComposeLogsDialog from '$lib/components/ComposeLogsDialog.svelte';
-  import OpenVpnWizard from '$lib/components/OpenVpnWizard.svelte';
+  import ConnectionWizard from '$lib/components/ConnectionWizard.svelte';
   import RouteDialog from '$lib/components/RouteDialog.svelte';
   import RemoveVpnDialog from '$lib/components/RemoveVpnDialog.svelte';
   import ServiceLogsDialog from '$lib/components/ServiceLogsDialog.svelte';
@@ -20,6 +20,7 @@
   let logReason = $state('');
   let showServiceLogs = $state(false);
   let showWizard = $state(false);
+  let supportedTypes = $state<string[]>(['openvpn']);
   let loading = $state(true);
   let checking = $state(false);
   let activeOperation = $state<OperationRecord | null>(null);
@@ -46,7 +47,7 @@
     loading = true;
     failure = '';
     try {
-      await client.system();
+      supportedTypes = (await client.system()).supported_vpn_types;
       [prerequisites, vpns] = await Promise.all([
         client.prerequisites(),
         client.vpns()
@@ -296,7 +297,7 @@
 
 <svelte:head>
   <title>VPN Hub · Local control plane</title>
-  <meta name="description" content="Local OpenVPN routing and observability dashboard" />
+  <meta name="description" content="Local VPN routing and observability dashboard" />
 </svelte:head>
 
 <div class="shell">
@@ -319,11 +320,11 @@
   <main id="dashboard">
     <header class="topbar">
       <div>
-        <p class="eyebrow">OpenVPN control plane</p>
+        <p class="eyebrow">Local control plane</p>
         <h1>Connections</h1>
       </div>
       <button class="button" onclick={() => (showWizard = true)}>
-        <span>+</span> Add OpenVPN
+        <span>+</span> Add connection
       </button>
     </header>
 
@@ -401,9 +402,9 @@
           {:else}
             <div class="empty-state">
               <div class="empty-mark">↗</div>
-              <h3>No OpenVPN connections yet</h3>
-              <p>The import assistant will keep profiles and credentials on this machine.</p>
-              <button class="button" onclick={() => (showWizard = true)}>Add your first OpenVPN</button>
+              <h3>No connections yet</h3>
+              <p>Importing a connection keeps profiles and credentials on this machine.</p>
+              <button class="button" onclick={() => (showWizard = true)}>Add your first connection</button>
               <small>Profiles and credentials stay under the local project directory.</small>
             </div>
           {/if}
@@ -481,5 +482,5 @@
 </style>
 
 {#if showWizard}
-  <OpenVpnWizard {client} onclose={() => (showWizard = false)} oncreated={vpnCreated} />
+  <ConnectionWizard {client} {supportedTypes} onclose={() => (showWizard = false)} oncreated={vpnCreated} />
 {/if}

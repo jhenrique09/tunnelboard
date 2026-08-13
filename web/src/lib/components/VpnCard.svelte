@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { VpnSummary } from '$lib/api/types';
+  import { typeLabel } from '$lib/vpnTypes';
   import StatusBadge from './StatusBadge.svelte';
 
   let {
@@ -35,7 +36,7 @@
     <div class="mark">{vpn.name.slice(0, 2).toUpperCase()}</div>
     <div>
       <h3>{vpn.name}</h3>
-      <p>OpenVPN · SOCKS 127.0.0.1:{vpn.socks_port}</p>
+      <p>{typeLabel(vpn.type)} · SOCKS 127.0.0.1:{vpn.socks_port}</p>
     </div>
     <div class="card-status">
       {#if vpn.routes_pending_apply}<span class="pending">Pending apply</span>{/if}

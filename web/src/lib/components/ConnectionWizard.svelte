@@ -2,19 +2,28 @@
   import { onDestroy } from 'svelte';
   import { VpnHubClient } from '$lib/api/client';
   import type { OperationRecord } from '$lib/api/types';
+  import { profileAccept, typeLabel } from '$lib/vpnTypes';
   import ComposeLogsDialog from './ComposeLogsDialog.svelte';
 
   let {
     client,
+    supportedTypes = ['openvpn'],
     onclose,
     oncreated
   }: {
     client: VpnHubClient;
+    supportedTypes?: string[];
     onclose: () => void;
     oncreated: () => void;
   } = $props();
 
   let step = $state(1);
+  // supportedTypes arrives from the API after the first render, so the effective
+  // type follows it until the operator picks one that the backend still offers.
+  let chosenType = $state('');
+  const vpnType = $derived(
+    supportedTypes.includes(chosenType) ? chosenType : (supportedTypes[0] ?? 'openvpn')
+  );
   let name = $state('');
   let profile = $state<File | null>(null);
   let supportFiles = $state<File[]>([]);
@@ -98,13 +107,13 @@
   <div class="wizard" role="dialog" aria-modal="true" aria-labelledby="wizard-title">
     <header>
       <div>
-        <p class="eyebrow">Local connection assistant</p>
-        <h2 id="wizard-title">Add OpenVPN</h2>
+        <p class="eyebrow">Local connection setup</p>
+        <h2 id="wizard-title">Add connection</h2>
       </div>
-      <button class="icon-button" aria-label="Close OpenVPN assistant" disabled={submitting} onclick={close}>×</button>
+      <button class="icon-button" aria-label="Close connection setup" disabled={submitting} onclick={close}>×</button>
     </header>
 
-    <ol aria-label="Assistant progress">
+    <ol aria-label="Setup progress">
       <li class:active={step >= 1}><span>1</span> Identify</li>
       <li class:active={step >= 2}><span>2</span> Import</li>
       <li class:active={step >= 3}><span>3</span> Review</li>
@@ -113,10 +122,23 @@
 
     <section>
       {#if step === 1}
-        <div class="intro">
-          <span class="protocol">OVPN</span>
-          <div><strong>OpenVPN</strong><p>The only VPN protocol supported in this POC.</p></div>
-        </div>
+        <label>
+          Connection type
+          <select
+            value={vpnType}
+            disabled={supportedTypes.length < 2}
+            onchange={(event) => (chosenType = event.currentTarget.value)}
+          >
+            {#each supportedTypes as value (value)}
+              <option {value}>{typeLabel(value)}</option>
+            {/each}
+          </select>
+          <small>
+            {supportedTypes.length < 2
+              ? `${typeLabel(vpnType)} is the only type this build can run. More are planned.`
+              : 'Each type brings its own profile format and tunnel driver.'}
+          </small>
+        </label>
         <label>
           Connection identifier
           <input bind:value={name} autocomplete="off" placeholder="company-vpn" />
@@ -125,9 +147,9 @@
         {#if name && !validName}<p class="error">Use a safe identifier such as company-vpn.</p>{/if}
       {:else if step === 2}
         <label class="file-field">
-          OpenVPN profile
-          <input type="file" accept=".ovpn,application/x-openvpn-profile" onchange={chooseProfile} />
-          <span class="picker">{profile?.name ?? 'Choose one .ovpn file'}</span>
+          {typeLabel(vpnType)} profile
+          <input type="file" accept={profileAccept(vpnType)} onchange={chooseProfile} />
+          <span class="picker">{profile?.name ?? 'Choose one profile file'}</span>
           <small>The complete bundle can use up to 10 MiB.</small>
         </label>
         <label class="file-field support-files">
@@ -149,7 +171,7 @@
         {#if !validCredentials}<p class="error">Provide both username and password, or leave both empty.</p>{/if}
       {:else if step === 3}
         <div class="review">
-          <div><span>Protocol</span><strong>OpenVPN</strong></div>
+          <div><span>Type</span><strong>{typeLabel(vpnType)}</strong></div>
           <div><span>Identifier</span><strong>{name}</strong></div>
           <div><span>Profile</span><strong>{profile?.name}</strong></div>
           <div><span>Support files</span><strong>{supportFiles.length || 'None'}</strong></div>
@@ -216,9 +238,6 @@
   label { display: grid; gap: 0.5rem; color: var(--muted); font-size: 0.76rem; font-weight: 750; }
   label > span { font-weight: 400; }
   label small { color: #60727e; font-weight: 400; line-height: 1.45; }
-  .intro { display: flex; align-items: center; gap: 1rem; padding: 1rem; border: 1px solid rgba(73, 229, 180, 0.3); background: rgba(73, 229, 180, 0.04); }
-  .intro p { margin: 0.3rem 0 0; color: var(--muted); font-size: 0.78rem; }
-  .protocol { display: grid; place-items: center; width: 3.3rem; height: 3.3rem; border: 1px solid var(--mint); color: var(--mint); font-size: 0.65rem; font-weight: 850; }
   .file-field input { position: absolute; width: 1px; height: 1px; opacity: 0; }
   .file-field em { color: #60727e; font-style: normal; font-weight: 400; }
   .file-field > .picker { display: grid; min-height: 6rem; place-items: center; border: 1px dashed var(--line-strong); color: var(--blue); background: rgba(89, 169, 255, 0.04); cursor: pointer; }
