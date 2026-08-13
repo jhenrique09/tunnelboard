@@ -476,8 +476,8 @@ pode ser sobrescrito explicitamente, mas isso normalmente deixa de ser necessár
 |---|---|
 | `name` | Identificador em letras minúsculas usado em caminhos, tags, projetos e containers. |
 | `index` | Inteiro positivo e único. A porta SOCKS local é `1080 + index`. |
-| `type` | Deve ser `openvpn` na versão atual. |
-| `config` | Caminho seguro para o `.ovpn`, relativo a `clients/<name>/`. |
+| `type` | Tipo de túnel. Hoje `openvpn` é o único valor aceito; a lista vem de `SUPPORTED_VPN_TYPES`. |
+| `config` | Caminho seguro para o perfil, relativo a `clients/<name>/`. A extensão exigida vem do `type`. |
 | `domains` | Raízes de domínio pertencentes ao cliente. Um prefixo `*.` é aceito e normalizado. |
 | `internal_dns` | IP do DNS interno. Obrigatório quando há destinos por domínio. |
 | `subnets` | CIDRs reais usados exclusivamente para destinos acessados por IP. |
@@ -522,6 +522,23 @@ diretório (Docker, minikube) carregam conteúdo diferente e nunca são removido
 Redes iguais ou sobrepostas não podem ser diferenciadas quando a aplicação acessa
 somente o IP. Nessa situação, o projeto falha explicitamente em vez de escolher uma
 VPN de forma silenciosa.
+
+### Adicionar um novo tipo de túnel
+
+O tipo de conexão é um dado do cliente, não um literal espalhado pelo código. Para
+que a aplicação passe a aceitar outro tipo, o ponto de entrada é
+`VPN_TYPE_PROFILE_SUFFIX` em `vpnhub/core.py`: cada entrada associa um tipo à
+extensão do perfil que ele exige, e `SUPPORTED_VPN_TYPES` deriva dela.
+
+A partir desse registro, o resto se ajusta sozinho: a validação passa a aceitar o
+tipo, `GET /api/v1/system` o publica em `supported_vpn_types`, e o combobox de
+**Add connection** passa a oferecê-lo. Um tipo desconhecido pela interface ainda
+aparece e pode ser escolhido — só exibe o identificador cru até receber um rótulo em
+`web/src/lib/vpnTypes.ts`.
+
+O que não é automático é o driver: um tipo novo precisa de um runtime que entregue o
+mesmo contrato de SOCKS5 em loopback usado hoje pelo Gluetun. Essa é a proposta
+descrita em [`TUNNEL_DRIVER_ARCHITECTURE.md`](TUNNEL_DRIVER_ARCHITECTURE.md).
 
 ## Tratamento dos perfis OpenVPN
 
