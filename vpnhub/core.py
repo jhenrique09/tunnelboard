@@ -1,0 +1,1270 @@
+#!/usr/bin/env python3
+"""Core domain and CLI operations for the OpenVPN-only VPN Hub."""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import ipaddress
+import json
+import os
+import platform
+import re
+import secrets
+import shlex
+import shutil
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+from dataclasses import dataclass
+from pathlib import Path, PurePosixPath
+from string import Template
+from typing import Any, Sequence
+from urllib.parse import urlparse
+
+
+ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_CONFIG = ROOT / "clients.json"
+TEMPLATES_DIR = ROOT / "templates"
+SUPPORTED_SING_BOX_VERSION = "1.13.12"
+DEFAULT_GLUETUN_IMAGE = "qmcgaw/gluetun:v3.41.3"
+CLIENT_NAME_RE = re.compile(r"^[a-z][a-z0-9-]{0,62}$")
+IMAGE_RE = re.compile(r"^[a-z0-9][a-z0-9./_-]*:[A-Za-z0-9][A-Za-z0-9_.-]*$")
+DOMAIN_RE = re.compile(
+    r"^(?=.{1,253}\.?$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+"
+    r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.?$"
+)
+OPENVPN_PATH_DIRECTIVES = {
+    "auth-user-pass",
+    "ca",
+    "cert",
+    "crl-verify",
+    "dh",
+    "key",
+    "pkcs12",
+    "secret",
+    "tls-auth",
+    "tls-crypt",
+    "tls-crypt-v2",
+}
+
+
+class VpnHubError(RuntimeError):
+    """An expected configuration or runtime error."""
+
+
+@dataclass(frozen=True)
+class DatabaseTarget:
+    name: str
+    kind: str
+    host: str
+    port: int
+
+
+@dataclass(frozen=True)
+class Client:
+    name: str
+    index: int
+    config: str
+    domains: tuple[str, ...]
+    internal_dns: str | None
+    subnets: tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...]
+    test_hosts: tuple[str, ...]
+    databases: tuple[DatabaseTarget, ...]
+
+    @property
+    def socks_port(self) -> int:
+        return 1080 + self.index
+
+    @property
+    def tag(self) -> str:
+        return f"vpn-{self.name}"
+
+
+@dataclass(frozen=True)
+class Settings:
+    source: Path
+    sing_box_version: str
+    tun_address: ipaddress.IPv4Interface | ipaddress.IPv6Interface
+    tun_mtu: int
+    public_dns: str
+    clash_api: str
+    block_quic: bool
+    gluetun_image: str
+    install_path: Path
+    clients: tuple[Client, ...]
+
+
+def require_object(value: Any, label: str) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        raise VpnHubError(f"{label} must be a JSON object")
+    return value
+
+
+def require_list(value: Any, label: str) -> list[Any]:
+    if not isinstance(value, list):
+        raise VpnHubError(f"{label} must be a JSON array")
+    return value
+
+
+def require_string(value: Any, label: str) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise VpnHubError(f"{label} must be a non-empty string")
+    return value.strip()
+
+
+def default_install_path() -> Path:
+    system = platform.system()
+    if system == "Darwin":
+        prefix = Path("/opt/homebrew") if Path("/opt/homebrew").exists() else Path("/usr/local")
+        return prefix / "etc/sing-box/config.json"
+    if system == "Windows":
+        program_data = Path(os.environ.get("ProgramData", r"C:\ProgramData"))
+        return program_data / "sing-box/config.json"
+    return Path("/etc/sing-box/config.json")
+
+
+def normalized_domain(value: Any, label: str) -> str:
+    domain = require_string(value, label).lower().rstrip(".")
+    if domain.startswith("*."):
+        domain = domain[2:]
+    if not DOMAIN_RE.fullmatch(domain):
+        raise VpnHubError(f"{label} is not a valid domain: {value!r}")
+    return domain
+
+
+def validate_relative_path(value: Any, label: str) -> str:
+    raw = require_string(value, label)
+    if "\\" in raw:
+        raise VpnHubError(f"{label} must use portable forward slashes")
+    path = PurePosixPath(raw)
+    if path.is_absolute() or ".." in path.parts or path.name in {"", ".", ".."}:
+        raise VpnHubError(f"{label} must be a safe path relative to its client directory")
+    return path.as_posix()
+
+
+def parse_public_dns(value: Any) -> str:
+    url = require_string(value, "sing_box.public_dns")
+    parsed = urlparse(url)
+    if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
+        raise VpnHubError("sing_box.public_dns must be an HTTPS URL without credentials")
+    if parsed.query or parsed.fragment:
+        raise VpnHubError("sing_box.public_dns must not contain a query or fragment")
+    return url
+
+
+def parse_host_port(value: Any, label: str) -> str:
+    raw = require_string(value, label)
+    host, separator, port_text = raw.rpartition(":")
+    if not separator or host not in {"127.0.0.1", "localhost"}:
+        raise VpnHubError(f"{label} must bind to 127.0.0.1 or localhost")
+    try:
+        port = int(port_text)
+    except ValueError as error:
+        raise VpnHubError(f"{label} has an invalid port") from error
+    if not 1 <= port <= 65535:
+        raise VpnHubError(f"{label} port must be between 1 and 65535")
+    return raw
+
+
+def load_settings(config_path: Path) -> Settings:
+    source = config_path.resolve()
+    try:
+        data = json.loads(source.read_text(encoding="utf-8"))
+    except FileNotFoundError as error:
+        raise VpnHubError(f"configuration file not found: {source}") from error
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise VpnHubError(f"invalid JSON in {source}: {error}") from error
+
+    root = require_object(data, "configuration")
+    sing_box = require_object(root.get("sing_box"), "sing_box")
+    version = require_string(sing_box.get("version"), "sing_box.version")
+    if version != SUPPORTED_SING_BOX_VERSION:
+        raise VpnHubError(
+            f"sing_box.version must be {SUPPORTED_SING_BOX_VERSION}; got {version}"
+        )
+    try:
+        tun_address = ipaddress.ip_interface(
+            require_string(sing_box.get("tun_address"), "sing_box.tun_address")
+        )
+    except ValueError as error:
+        raise VpnHubError(f"invalid sing_box.tun_address: {error}") from error
+    tun_mtu = sing_box.get("tun_mtu", 1500)
+    if not isinstance(tun_mtu, int) or not 576 <= tun_mtu <= 9000:
+        raise VpnHubError("sing_box.tun_mtu must be an integer between 576 and 9000")
+    public_dns = parse_public_dns(sing_box.get("public_dns"))
+    clash_api = parse_host_port(sing_box.get("clash_api"), "sing_box.clash_api")
+    block_quic = sing_box.get("block_quic", True)
+    if not isinstance(block_quic, bool):
+        raise VpnHubError("sing_box.block_quic must be true or false")
+
+    gluetun = require_object(root.get("gluetun", {}), "gluetun")
+    gluetun_image = require_string(
+        gluetun.get("image", DEFAULT_GLUETUN_IMAGE), "gluetun.image"
+    )
+    if not IMAGE_RE.fullmatch(gluetun_image) or gluetun_image.endswith(":latest"):
+        raise VpnHubError("gluetun.image must use an explicit, non-latest tag")
+
+    install_value = sing_box.get("install_path")
+    install_path = (
+        Path(require_string(install_value, "sing_box.install_path")).expanduser()
+        if install_value is not None
+        else default_install_path()
+    )
+    if not install_path.is_absolute():
+        raise VpnHubError("sing_box.install_path must be absolute when provided")
+
+    clients = parse_clients(require_list(root.get("clients"), "clients"))
+    return Settings(
+        source=source,
+        sing_box_version=version,
+        tun_address=tun_address,
+        tun_mtu=tun_mtu,
+        public_dns=public_dns,
+        clash_api=clash_api,
+        block_quic=block_quic,
+        gluetun_image=gluetun_image,
+        install_path=install_path,
+        clients=clients,
+    )
+
+
+def parse_clients(items: list[Any]) -> tuple[Client, ...]:
+    clients: list[Client] = []
+    names: set[str] = set()
+    indices: set[int] = set()
+    ports: set[int] = set()
+    domain_owners: dict[str, str] = {}
+
+    for position, raw_item in enumerate(items):
+        label = f"clients[{position}]"
+        item = require_object(raw_item, label)
+        enabled = item.get("enabled", True)
+        if not isinstance(enabled, bool):
+            raise VpnHubError(f"{label}.enabled must be true or false")
+        if not enabled:
+            continue
+        name = require_string(item.get("name"), f"{label}.name")
+        if not CLIENT_NAME_RE.fullmatch(name):
+            raise VpnHubError(
+                f"{label}.name must start with a lowercase letter and contain only "
+                "lowercase letters, digits, and hyphens"
+            )
+        if name in names:
+            raise VpnHubError(f"duplicate client name: {name}")
+        names.add(name)
+
+        index = item.get("index")
+        if not isinstance(index, int) or isinstance(index, bool) or not 1 <= index <= 64000:
+            raise VpnHubError(f"{label}.index must be an integer between 1 and 64000")
+        if index in indices:
+            raise VpnHubError(f"duplicate client index: {index}")
+        indices.add(index)
+        socks_port = 1080 + index
+        if socks_port > 65535 or socks_port in ports:
+            raise VpnHubError(f"invalid or duplicate SOCKS port derived for client {name}")
+        ports.add(socks_port)
+
+        vpn_type = require_string(item.get("type", "openvpn"), f"{label}.type")
+        if vpn_type != "openvpn":
+            raise VpnHubError(f"{label}.type must be openvpn in the current release")
+        config = validate_relative_path(item.get("config"), f"{label}.config")
+        if PurePosixPath(config).suffix.lower() != ".ovpn":
+            raise VpnHubError(f"{label}.config must point to an .ovpn file")
+
+        domains = tuple(
+            normalized_domain(value, f"{label}.domains[{offset}]")
+            for offset, value in enumerate(require_list(item.get("domains", []), f"{label}.domains"))
+        )
+        if len(domains) != len(set(domains)):
+            raise VpnHubError(f"{label}.domains contains duplicates")
+        for domain in domains:
+            previous = domain_owners.get(domain)
+            if previous:
+                raise VpnHubError(f"domain {domain} is assigned to both {previous} and {name}")
+            domain_owners[domain] = name
+
+        dns_value = item.get("internal_dns")
+        if domains and dns_value is None:
+            raise VpnHubError(f"{label}.internal_dns is required when domains are configured")
+        internal_dns: str | None = None
+        if dns_value is not None:
+            try:
+                internal_dns = str(ipaddress.ip_address(require_string(dns_value, f"{label}.internal_dns")))
+            except ValueError as error:
+                raise VpnHubError(f"invalid {label}.internal_dns: {error}") from error
+
+        subnet_values = require_list(item.get("subnets", []), f"{label}.subnets")
+        subnets: list[ipaddress.IPv4Network | ipaddress.IPv6Network] = []
+        for offset, value in enumerate(subnet_values):
+            try:
+                subnet = ipaddress.ip_network(require_string(value, f"{label}.subnets[{offset}]"), strict=True)
+            except ValueError as error:
+                raise VpnHubError(f"invalid {label}.subnets[{offset}]: {error}") from error
+            if subnet in subnets:
+                raise VpnHubError(f"{label}.subnets contains duplicate {subnet}")
+            subnets.append(subnet)
+
+        database_items = require_list(item.get("databases", []), f"{label}.databases")
+        databases: list[DatabaseTarget] = []
+        database_names: set[str] = set()
+        for offset, raw_database in enumerate(database_items):
+            database_label = f"{label}.databases[{offset}]"
+            database = require_object(raw_database, database_label)
+            database_name = require_string(database.get("name"), f"{database_label}.name")
+            if not CLIENT_NAME_RE.fullmatch(database_name) or database_name in database_names:
+                raise VpnHubError(f"{database_label}.name is invalid or duplicated")
+            database_names.add(database_name)
+            kind = require_string(database.get("type"), f"{database_label}.type")
+            host = require_string(database.get("host"), f"{database_label}.host")
+            try:
+                ipaddress.ip_address(host)
+            except ValueError:
+                normalized_domain(host, f"{database_label}.host")
+                host = host.lower().rstrip(".")
+            port = database.get("port")
+            if not isinstance(port, int) or isinstance(port, bool) or not 1 <= port <= 65535:
+                raise VpnHubError(f"{database_label}.port must be between 1 and 65535")
+            databases.append(DatabaseTarget(database_name, kind, host, port))
+
+        test_hosts = tuple(
+            normalized_domain(value, f"{label}.test_hosts[{offset}]")
+            for offset, value in enumerate(
+                require_list(item.get("test_hosts", []), f"{label}.test_hosts")
+            )
+        )
+        if len(test_hosts) != len(set(test_hosts)):
+            raise VpnHubError(f"{label}.test_hosts contains duplicates")
+
+        if (test_hosts or any(not is_ip_address(database.host) for database in databases)) and not internal_dns:
+            raise VpnHubError(
+                f"{label}.internal_dns is required for database hostnames"
+            )
+        for database in databases:
+            if not is_ip_address(database.host):
+                continue
+            address = ipaddress.ip_address(database.host)
+            if not any(address in subnet for subnet in subnets if subnet.version == address.version):
+                raise VpnHubError(
+                    f"{label}.databases host {database.host} is not covered by this client's subnets"
+                )
+
+        if not domains and not subnets and not databases and not test_hosts:
+            raise VpnHubError(f"{label} must configure at least one domain, subnet, or database")
+        clients.append(
+            Client(
+                name=name,
+                index=index,
+                config=config,
+                domains=domains,
+                internal_dns=internal_dns,
+                subnets=tuple(subnets),
+                test_hosts=test_hosts,
+                databases=tuple(databases),
+            )
+        )
+
+    validate_domain_overlap(clients)
+    validate_cidr_overlap(clients)
+    return tuple(sorted(clients, key=lambda client: client.index))
+
+
+def is_ip_address(value: str) -> bool:
+    try:
+        ipaddress.ip_address(value)
+        return True
+    except ValueError:
+        return False
+
+
+def validate_domain_overlap(clients: Sequence[Client]) -> None:
+    entries = [
+        (client.name, domain)
+        for client in clients
+        for domain in client_routing_domains(client)
+    ]
+    for offset, (left_name, left) in enumerate(entries):
+        for right_name, right in entries[offset + 1 :]:
+            if left_name == right_name:
+                continue
+            if left == right or left.endswith(f".{right}") or right.endswith(f".{left}"):
+                raise VpnHubError(
+                    f"ambiguous domain overlap: {left_name} {left} conflicts with "
+                    f"{right_name} {right}"
+                )
+
+
+def validate_cidr_overlap(clients: Sequence[Client]) -> None:
+    entries = [
+        (client.name, subnet)
+        for client in clients
+        for subnet in client.subnets
+    ]
+    for offset, (left_name, left) in enumerate(entries):
+        for right_name, right in entries[offset + 1 :]:
+            if left_name == right_name or left.version != right.version:
+                continue
+            if left.overlaps(right):
+                raise VpnHubError(
+                    f"ambiguous CIDR overlap: {left_name} {left} overlaps "
+                    f"{right_name} {right}"
+                )
+
+
+def json_fragment(value: Any) -> str:
+    return json.dumps(value, indent=2, sort_keys=False)
+
+
+def client_routing_domains(client: Client) -> tuple[str, ...]:
+    domains = set(client.domains) | set(client.test_hosts)
+    for database in client.databases:
+        try:
+            ipaddress.ip_address(database.host)
+        except ValueError:
+            domains.add(database.host)
+    return tuple(sorted(domains))
+
+
+def build_public_dns_server(url: str) -> dict[str, Any]:
+    parsed = urlparse(url)
+    return {
+        "type": "https",
+        "tag": "dns-public",
+        "server": parsed.hostname,
+        "server_port": parsed.port or 443,
+        "path": parsed.path or "/dns-query",
+        "detour": "direct",
+    }
+
+
+def build_sing_box_config(settings: Settings) -> dict[str, Any]:
+    dns_servers: list[dict[str, Any]] = [build_public_dns_server(settings.public_dns)]
+    dns_rules: list[dict[str, Any]] = []
+    outbounds: list[dict[str, Any]] = [{"type": "direct", "tag": "direct"}]
+    route_rules: list[dict[str, Any]] = [
+        {"action": "sniff"},
+        {"protocol": "dns", "action": "hijack-dns"},
+    ]
+    if settings.block_quic:
+        route_rules.append(
+            {"network": "udp", "port": 443, "action": "reject", "method": "drop"}
+        )
+
+    for client in settings.clients:
+        domains = client_routing_domains(client)
+        outbounds.append(
+            {
+                "type": "socks",
+                "tag": client.tag,
+                "server": "127.0.0.1",
+                "server_port": client.socks_port,
+                "version": "5",
+                "network": "tcp",
+            }
+        )
+        if domains:
+            if not client.internal_dns:
+                raise VpnHubError(
+                    f"client {client.name} needs internal_dns for its domain targets"
+                )
+            dns_tag = f"dns-{client.name}"
+            dns_servers.append(
+                {
+                    "type": "tcp",
+                    "tag": dns_tag,
+                    "server": client.internal_dns,
+                    "server_port": 53,
+                    "detour": client.tag,
+                }
+            )
+            domain_rule = {
+                "domain": list(domains),
+                "domain_suffix": [f".{domain}" for domain in domains],
+            }
+            dns_rules.append(
+                {**domain_rule, "action": "route", "server": dns_tag}
+            )
+            route_rules.append(
+                {**domain_rule, "action": "route", "outbound": client.tag}
+            )
+        if client.subnets:
+            route_rules.append(
+                {
+                    "ip_cidr": [str(subnet) for subnet in client.subnets],
+                    "action": "route",
+                    "outbound": client.tag,
+                }
+            )
+
+    dns_rules.append({"action": "route", "server": "dns-public"})
+    route_rules.append(
+        {"ip_is_private": True, "action": "route", "outbound": "direct"}
+    )
+
+    template = Template((TEMPLATES_DIR / "sing-box.json.tmpl").read_text(encoding="utf-8"))
+    rendered = template.substitute(
+        dns_servers=json_fragment(dns_servers),
+        dns_rules=json_fragment(dns_rules),
+        tun_address=json.dumps(str(settings.tun_address)),
+        tun_mtu=str(settings.tun_mtu),
+        outbounds=json_fragment(outbounds),
+        route_rules=json_fragment(route_rules),
+        clash_api=json.dumps(settings.clash_api),
+    )
+    try:
+        return json.loads(rendered)
+    except json.JSONDecodeError as error:
+        raise VpnHubError(f"the sing-box template produced invalid JSON: {error}") from error
+
+
+def copy_client_bundle(client: Client, project_root: Path, destination: Path) -> list[str]:
+    source = project_root / "clients" / client.name
+    profile = source / client.config
+    if not source.is_dir():
+        raise VpnHubError(f"client directory not found: {source}")
+    if not profile.is_file():
+        raise VpnHubError(f"OpenVPN profile not found: {profile}")
+
+    destination.mkdir(parents=True, exist_ok=True)
+    for entry in sorted(source.rglob("*")):
+        relative = entry.relative_to(source)
+        if entry.is_symlink():
+            raise VpnHubError(f"symbolic links are not allowed in client bundles: {entry}")
+        if entry.is_dir():
+            continue
+        if entry.name == ".env" or entry.name.startswith(".env."):
+            continue
+        if any(part.startswith(".") for part in relative.parts):
+            continue
+        output = destination / relative
+        output.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(entry, output)
+
+    warnings = normalize_openvpn_profile(profile, destination / client.config, source)
+    return warnings
+
+
+def normalize_openvpn_profile(source_profile: Path, output_profile: Path, source_root: Path) -> list[str]:
+    try:
+        original = source_profile.read_text(encoding="utf-8-sig")
+    except UnicodeDecodeError as error:
+        raise VpnHubError(f"OpenVPN profile must be UTF-8 text: {source_profile}") from error
+
+    output_lines: list[str] = []
+    warnings: list[str] = []
+    inline_block: str | None = None
+    remote_count = 0
+    for line_number, raw_line in enumerate(original.splitlines(), start=1):
+        stripped = raw_line.strip()
+        if stripped.startswith("<") and not stripped.startswith("</") and stripped.endswith(">"):
+            inline_block = stripped[1:-1].strip().lower()
+            output_lines.append(raw_line)
+            continue
+        if stripped.startswith("</") and stripped.endswith(">"):
+            inline_block = None
+            output_lines.append(raw_line)
+            continue
+        if inline_block or not stripped or stripped.startswith(('#', ';')):
+            output_lines.append(raw_line)
+            continue
+        try:
+            parts = shlex.split(raw_line, comments=False, posix=True)
+        except ValueError as error:
+            raise VpnHubError(
+                f"cannot parse {source_profile}:{line_number}: {error}"
+            ) from error
+        if not parts:
+            output_lines.append(raw_line)
+            continue
+        directive = parts[0].lower()
+        if directive == "remote":
+            remote_count += 1
+            if len(parts) >= 2:
+                try:
+                    ipaddress.ip_address(parts[1])
+                except ValueError:
+                    warnings.append(
+                        f"{source_profile.name}:{line_number} uses remote hostname "
+                        f"{parts[1]!r}; Gluetun may require a pre-resolved IP"
+                    )
+        if directive in OPENVPN_PATH_DIRECTIVES and len(parts) >= 2:
+            referenced = Path(parts[1])
+            if referenced.is_absolute() or ".." in referenced.parts:
+                raise VpnHubError(
+                    f"{source_profile}:{line_number} references non-portable path {parts[1]!r}; "
+                    "place the file under the client directory and use a relative path"
+                )
+            referenced_source = source_root / referenced
+            if not referenced_source.is_file():
+                raise VpnHubError(
+                    f"{source_profile}:{line_number} references missing file {parts[1]!r}"
+                )
+            parts[1] = f"/vpnhub/{referenced.as_posix()}"
+            raw_line = " ".join(shlex.quote(part) for part in parts)
+        output_lines.append(raw_line)
+
+    if remote_count == 0:
+        raise VpnHubError(f"OpenVPN profile has no remote directive: {source_profile}")
+    if remote_count > 1:
+        warnings.append(
+            f"{source_profile.name} contains {remote_count} remote directives; "
+            "Gluetun currently uses only the first one"
+        )
+    output_profile.parent.mkdir(parents=True, exist_ok=True)
+    output_profile.write_text("\n".join(output_lines) + "\n", encoding="utf-8", newline="\n")
+    return warnings
+
+
+def render_compose(client: Client, settings: Settings, has_env_file: bool) -> str:
+    env_file_block = ""
+    if has_env_file:
+        env_file_block = (
+            "    env_file:\n"
+            f"      - ../../../clients/{client.name}/.env"
+        )
+    template = Template((TEMPLATES_DIR / "client-compose.yaml.tmpl").read_text(encoding="utf-8"))
+    return template.substitute(
+        client_name=client.name,
+        gluetun_image=settings.gluetun_image,
+        socks_port=str(client.socks_port),
+        env_file_block=env_file_block,
+        openvpn_config=client.config,
+    ).rstrip() + "\n"
+
+
+def generate(settings: Settings, skip_host_checks: bool = False) -> list[str]:
+    project_root = settings.source.parent
+    target = project_root / "generated"
+    warnings: list[str] = []
+    staging = Path(tempfile.mkdtemp(prefix=".vpnhub-generated-", dir=project_root))
+    try:
+        sing_box_dir = staging / "sing-box"
+        sing_box_dir.mkdir(parents=True)
+        sing_box_config = build_sing_box_config(settings)
+        sing_box_path = sing_box_dir / "config.json"
+        sing_box_path.write_text(
+            json.dumps(sing_box_config, indent=2, ensure_ascii=False) + "\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+
+        for client in settings.clients:
+            client_output = staging / "clients" / client.name
+            warnings.extend(
+                copy_client_bundle(client, project_root, client_output / "config")
+            )
+            has_env_file = (project_root / "clients" / client.name / ".env").is_file()
+            (client_output / "compose.yaml").write_text(
+                render_compose(client, settings, has_env_file),
+                encoding="utf-8",
+                newline="\n",
+            )
+
+        if not skip_host_checks:
+            validate_host(settings, sing_box_path)
+        manifest = {
+            "schema_version": 1,
+            "source": settings.source.name,
+            "source_sha256": sha256_file(settings.source),
+            "sing_box_version": settings.sing_box_version,
+            "gluetun_image": settings.gluetun_image,
+            "host_checks_passed": not skip_host_checks,
+            "clients": [client.name for client in settings.clients],
+            "sing_box_config_sha256": sha256_file(sing_box_path),
+        }
+        (staging / "manifest.json").write_text(
+            json.dumps(manifest, indent=2) + "\n", encoding="utf-8", newline="\n"
+        )
+        replace_generated_directory(staging, target, project_root)
+    except Exception:
+        if staging.exists():
+            shutil.rmtree(staging)
+        raise
+    return warnings
+
+
+def replace_generated_directory(staging: Path, target: Path, project_root: Path) -> None:
+    expected = (project_root / "generated").resolve()
+    if target.resolve() != expected or target.parent.resolve() != project_root.resolve():
+        raise VpnHubError("refusing to replace an unexpected generated directory")
+    if target.exists():
+        if target.is_symlink() or not target.is_dir():
+            raise VpnHubError(f"refusing to replace unsafe generated path: {target}")
+        shutil.rmtree(target)
+    os.replace(staging, target)
+
+
+def parse_sing_box_version(output: str) -> str:
+    match = re.search(r"\bversion\s+([0-9]+\.[0-9]+\.[0-9]+(?:[-+][^\s]+)?)", output, re.I)
+    if not match:
+        raise VpnHubError("could not parse sing-box version output")
+    return match.group(1)
+
+
+def validate_host(settings: Settings, generated_config: Path) -> None:
+    binary = shutil.which("sing-box")
+    if not binary:
+        raise VpnHubError(
+            "sing-box is not available on PATH; install the pinned version or use "
+            "--skip-host-checks for offline generation only"
+        )
+    version_result = run_process([binary, "version"], capture=True)
+    actual = parse_sing_box_version(version_result.stdout)
+    if actual != settings.sing_box_version:
+        raise VpnHubError(
+            f"sing-box {settings.sing_box_version} is required; found {actual}"
+        )
+    validate_tun_collision(settings.tun_address.network)
+    run_process([binary, "check", "-c", str(generated_config)], capture=True)
+
+
+def local_interface_networks() -> tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...]:
+    system = platform.system()
+    networks: list[ipaddress.IPv4Network | ipaddress.IPv6Network] = []
+    if system == "Linux" and shutil.which("ip"):
+        result = run_process(["ip", "-j", "address", "show"], capture=True)
+        for interface in json.loads(result.stdout):
+            if interface.get("ifname") == "vpnhub0":
+                continue
+            for address in interface.get("addr_info", []):
+                local = address.get("local")
+                prefix = address.get("prefixlen")
+                if local is not None and prefix is not None:
+                    networks.append(ipaddress.ip_interface(f"{local}/{prefix}").network)
+    elif system == "Darwin" and shutil.which("ifconfig"):
+        result = run_process(["ifconfig"], capture=True)
+        interface = ""
+        for line in result.stdout.splitlines():
+            if line and not line[0].isspace() and ":" in line:
+                interface = line.split(":", 1)[0]
+            if interface == "vpnhub0":
+                continue
+            match = re.search(r"\binet\s+(\d+(?:\.\d+){3})\s+netmask\s+(0x[0-9a-f]+)", line, re.I)
+            if match:
+                prefix = bin(int(match.group(2), 16)).count("1")
+                networks.append(ipaddress.ip_interface(f"{match.group(1)}/{prefix}").network)
+            match6 = re.search(r"\binet6\s+([^%\s]+)(?:%\S+)?\s+prefixlen\s+(\d+)", line)
+            if match6:
+                networks.append(ipaddress.ip_interface(f"{match6.group(1)}/{match6.group(2)}").network)
+    return tuple(networks)
+
+
+def validate_tun_collision(
+    tun_network: ipaddress.IPv4Network | ipaddress.IPv6Network,
+) -> None:
+    for network in local_interface_networks():
+        if network.version == tun_network.version and network.overlaps(tun_network):
+            raise VpnHubError(
+                f"sing_box.tun_address network {tun_network} overlaps local network {network}"
+            )
+
+
+def run_process(
+    arguments: Sequence[str], *, capture: bool = False, check: bool = True
+) -> subprocess.CompletedProcess[str]:
+    try:
+        return subprocess.run(
+            list(arguments),
+            check=check,
+            text=True,
+            stdout=subprocess.PIPE if capture else None,
+            stderr=subprocess.PIPE if capture else None,
+        )
+    except FileNotFoundError as error:
+        raise VpnHubError(f"required command not found: {arguments[0]}") from error
+    except subprocess.CalledProcessError as error:
+        detail = (error.stderr or error.stdout or "").strip()
+        message = f"command failed ({error.returncode}): {' '.join(arguments)}"
+        if detail:
+            message += f"\n{detail}"
+        raise VpnHubError(message) from error
+
+
+def selected_clients(settings: Settings, names: Sequence[str]) -> tuple[Client, ...]:
+    if not names:
+        return settings.clients
+    by_name = {client.name: client for client in settings.clients}
+    unknown = sorted(set(names) - by_name.keys())
+    if unknown:
+        raise VpnHubError(f"unknown client(s): {', '.join(unknown)}")
+    return tuple(by_name[name] for name in names)
+
+
+def compose_path(settings: Settings, client: Client) -> Path:
+    return settings.source.parent / "generated" / "clients" / client.name / "compose.yaml"
+
+
+def run_compose(settings: Settings, client: Client, action: str) -> None:
+    compose = compose_path(settings, client)
+    if not compose.is_file():
+        raise VpnHubError(f"generated Compose file not found: {compose}; run gen first")
+    arguments = [
+        "docker",
+        "compose",
+        "--project-name",
+        f"vpnhub-{client.name}",
+        "--file",
+        str(compose),
+    ]
+    if action == "up":
+        arguments.extend(["up", "--detach", "--remove-orphans"])
+    elif action == "down":
+        arguments.extend(["down", "--remove-orphans"])
+    else:
+        raise VpnHubError(f"unsupported Compose action: {action}")
+    run_process(arguments)
+
+
+def command_gen(settings: Settings, skip_host_checks: bool) -> None:
+    warnings = generate(settings, skip_host_checks=skip_host_checks)
+    print(f"Generated runtime files in {settings.source.parent / 'generated'}")
+    if skip_host_checks:
+        print("Host checks were skipped; the result is not approved for installation.")
+    for warning in warnings:
+        print(f"Warning: {warning}", file=sys.stderr)
+
+
+def command_up(settings: Settings, names: Sequence[str]) -> None:
+    clients = selected_clients(settings, names)
+    warnings = generate(settings, skip_host_checks=False)
+    for warning in warnings:
+        print(f"Warning: {warning}", file=sys.stderr)
+    for client in clients:
+        print(f"Starting {client.name}...")
+        run_compose(settings, client, "up")
+
+
+def command_down(settings: Settings, names: Sequence[str]) -> None:
+    for client in selected_clients(settings, names):
+        print(f"Stopping {client.name}...")
+        run_compose(settings, client, "down")
+
+
+def sha256_file(path: Path) -> str | None:
+    if not path.is_file():
+        return None
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def command_install(settings: Settings) -> None:
+    source = settings.source.parent / "generated" / "sing-box" / "config.json"
+    manifest_path = settings.source.parent / "generated" / "manifest.json"
+    if not source.is_file():
+        raise VpnHubError(f"generated config not found: {source}; run gen first")
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (FileNotFoundError, json.JSONDecodeError) as error:
+        raise VpnHubError("generated manifest is missing or invalid; run gen again") from error
+    if manifest.get("host_checks_passed") is not True:
+        raise VpnHubError(
+            "the generated configuration skipped host checks and cannot be installed; "
+            "run gen without --skip-host-checks"
+        )
+    if manifest.get("sing_box_config_sha256") != sha256_file(source):
+        raise VpnHubError("generated config does not match its manifest; run gen again")
+    if manifest.get("source_sha256") != sha256_file(settings.source):
+        raise VpnHubError("clients.json changed after generation; run gen again")
+    target = settings.install_path
+    print(f"Installing sing-box configuration to {target}")
+    temporary = target.with_name(f".{target.name}.vpnhub-{os.getpid()}")
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, temporary)
+        os.replace(temporary, target)
+    except PermissionError as error:
+        temporary.unlink(missing_ok=True)
+        raise VpnHubError(
+            f"permission denied while installing {target}; rerun this explicit command "
+            "with administrator privileges"
+        ) from error
+    print("Configuration installed. Run reload explicitly to activate it.")
+
+
+def command_reload() -> None:
+    system = platform.system()
+    if system == "Darwin":
+        run_process(["brew", "services", "restart", "sing-box"])
+    elif system == "Linux":
+        run_process(["systemctl", "restart", "sing-box"])
+    elif system == "Windows":
+        run_process(["sc.exe", "stop", "sing-box"], check=False)
+        run_process(["sc.exe", "start", "sing-box"])
+    else:
+        raise VpnHubError(f"unsupported platform for reload: {system}")
+
+
+def socket_reachable(host: str, port: int, timeout: float = 1.0) -> bool:
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+def container_state(client: Client) -> str:
+    try:
+        result = run_process(
+            ["docker", "inspect", "--format", "{{json .State}}", f"vpnhub-{client.name}"],
+            capture=True,
+            check=False,
+        )
+    except VpnHubError as error:
+        return str(error)
+    if result.returncode != 0:
+        return "not created"
+    try:
+        state = json.loads(result.stdout)
+    except json.JSONDecodeError:
+        return "unknown"
+    status = state.get("Status", "unknown")
+    health = state.get("Health", {}).get("Status")
+    return f"{status}, health={health}" if health else status
+
+
+def sing_box_service_state() -> str:
+    system = platform.system()
+    try:
+        if system == "Darwin":
+            result = run_process(["brew", "services", "list"], capture=True, check=False)
+            for line in result.stdout.splitlines():
+                if line.split(maxsplit=1)[:1] == ["sing-box"]:
+                    return line.strip()
+            return "not registered with Homebrew services"
+        if system == "Linux":
+            result = run_process(
+                ["systemctl", "is-active", "sing-box"], capture=True, check=False
+            )
+            return result.stdout.strip() or "unknown"
+        if system == "Windows":
+            result = run_process(["sc.exe", "query", "sing-box"], capture=True, check=False)
+            return " ".join(line.strip() for line in result.stdout.splitlines() if "STATE" in line) or "unknown"
+    except VpnHubError as error:
+        return str(error)
+    return "unsupported platform"
+
+
+def tun_interface_state() -> str:
+    system = platform.system()
+    if system in {"Darwin", "Linux"}:
+        command = ["ifconfig", "vpnhub0"] if shutil.which("ifconfig") else ["ip", "link", "show", "vpnhub0"]
+        try:
+            result = run_process(command, capture=True, check=False)
+        except VpnHubError:
+            return "inspection command unavailable"
+        return "present" if result.returncode == 0 else "absent"
+    return "not inspected"
+
+
+def command_status(settings: Settings) -> None:
+    generated = settings.source.parent / "generated" / "sing-box" / "config.json"
+    generated_hash = sha256_file(generated)
+    installed_hash = sha256_file(settings.install_path)
+    if not generated_hash:
+        config_state = "generated configuration is missing"
+    elif not installed_hash:
+        config_state = f"not installed at {settings.install_path}"
+    elif generated_hash == installed_hash:
+        config_state = "generated and installed configurations match"
+    else:
+        config_state = "generated and installed configurations differ"
+    print(f"sing-box service: {sing_box_service_state()}")
+    print(f"TUN interface vpnhub0: {tun_interface_state()}")
+    print(f"Configuration: {config_state}")
+    for client in settings.clients:
+        reachable = socket_reachable("127.0.0.1", client.socks_port)
+        print(
+            f"{client.name}: container={container_state(client)}; "
+            f"SOCKS 127.0.0.1:{client.socks_port}="
+            f"{'reachable' if reachable else 'unreachable'}"
+        )
+
+
+def command_shell(settings: Settings, name: str) -> None:
+    client = selected_clients(settings, [name])[0]
+    arguments = ["docker", "exec"]
+    if sys.stdin.isatty() and sys.stdout.isatty():
+        arguments.append("-it")
+    arguments.extend([f"vpnhub-{client.name}", "/bin/sh"])
+    run_process(arguments)
+
+
+def recv_exact(stream: socket.socket, length: int) -> bytes:
+    chunks = bytearray()
+    while len(chunks) < length:
+        chunk = stream.recv(length - len(chunks))
+        if not chunk:
+            raise VpnHubError("connection closed before the expected response arrived")
+        chunks.extend(chunk)
+    return bytes(chunks)
+
+
+def socks5_connect(proxy_port: int, target_host: str, target_port: int, timeout: float = 5.0) -> socket.socket:
+    try:
+        stream = socket.create_connection(("127.0.0.1", proxy_port), timeout=timeout)
+        stream.settimeout(timeout)
+        stream.sendall(b"\x05\x01\x00")
+        if recv_exact(stream, 2) != b"\x05\x00":
+            raise VpnHubError("SOCKS5 proxy rejected unauthenticated access")
+        try:
+            address = ipaddress.ip_address(target_host)
+        except ValueError:
+            encoded = target_host.encode("idna")
+            if len(encoded) > 255:
+                raise VpnHubError(f"SOCKS5 target hostname is too long: {target_host}")
+            destination = b"\x03" + bytes([len(encoded)]) + encoded
+        else:
+            destination = (b"\x01" if address.version == 4 else b"\x04") + address.packed
+        stream.sendall(b"\x05\x01\x00" + destination + struct.pack("!H", target_port))
+        header = recv_exact(stream, 4)
+        if header[0] != 5 or header[1] != 0:
+            raise VpnHubError(f"SOCKS5 connection failed with reply code {header[1]}")
+        address_type = header[3]
+        if address_type == 1:
+            recv_exact(stream, 4)
+        elif address_type == 4:
+            recv_exact(stream, 16)
+        elif address_type == 3:
+            recv_exact(stream, recv_exact(stream, 1)[0])
+        else:
+            raise VpnHubError(f"SOCKS5 proxy returned invalid address type {address_type}")
+        recv_exact(stream, 2)
+        return stream
+    except Exception:
+        if "stream" in locals():
+            stream.close()
+        raise
+
+
+def encode_dns_query(name: str, query_type: int) -> tuple[int, bytes]:
+    transaction_id = secrets.randbelow(65536)
+    labels = name.rstrip(".").encode("idna").split(b".")
+    question = b"".join(bytes([len(label)]) + label for label in labels) + b"\x00"
+    message = struct.pack("!HHHHHH", transaction_id, 0x0100, 1, 0, 0, 0)
+    message += question + struct.pack("!HH", query_type, 1)
+    return transaction_id, message
+
+
+def decode_dns_name(message: bytes, offset: int, depth: int = 0) -> tuple[str, int]:
+    if depth > 20:
+        raise VpnHubError("DNS compression pointer loop")
+    labels: list[str] = []
+    original_end: int | None = None
+    while True:
+        if offset >= len(message):
+            raise VpnHubError("truncated DNS name")
+        length = message[offset]
+        if length == 0:
+            offset += 1
+            break
+        if length & 0xC0 == 0xC0:
+            if offset + 1 >= len(message):
+                raise VpnHubError("truncated DNS compression pointer")
+            pointer = ((length & 0x3F) << 8) | message[offset + 1]
+            if original_end is None:
+                original_end = offset + 2
+            suffix, _ = decode_dns_name(message, pointer, depth + 1)
+            labels.append(suffix)
+            offset += 2
+            break
+        offset += 1
+        if offset + length > len(message):
+            raise VpnHubError("truncated DNS label")
+        labels.append(message[offset : offset + length].decode("idna"))
+        offset += length
+    return ".".join(part for part in labels if part), original_end or offset
+
+
+def parse_dns_response(message: bytes, expected_id: int) -> tuple[list[str], list[str]]:
+    if len(message) < 12:
+        raise VpnHubError("truncated DNS response")
+    transaction_id, flags, questions, answers, _, _ = struct.unpack("!HHHHHH", message[:12])
+    if transaction_id != expected_id:
+        raise VpnHubError("DNS response transaction ID mismatch")
+    response_code = flags & 0xF
+    if response_code != 0:
+        raise VpnHubError(f"DNS server returned response code {response_code}")
+    offset = 12
+    for _ in range(questions):
+        _, offset = decode_dns_name(message, offset)
+        offset += 4
+    addresses: list[str] = []
+    aliases: list[str] = []
+    for _ in range(answers):
+        _, offset = decode_dns_name(message, offset)
+        if offset + 10 > len(message):
+            raise VpnHubError("truncated DNS answer")
+        record_type, record_class, _, data_length = struct.unpack("!HHIH", message[offset : offset + 10])
+        offset += 10
+        data_offset = offset
+        data = message[offset : offset + data_length]
+        offset += data_length
+        if record_class != 1:
+            continue
+        if record_type == 1 and len(data) == 4:
+            addresses.append(str(ipaddress.IPv4Address(data)))
+        elif record_type == 28 and len(data) == 16:
+            addresses.append(str(ipaddress.IPv6Address(data)))
+        elif record_type == 5:
+            alias, _ = decode_dns_name(message, data_offset)
+            aliases.append(alias)
+    return addresses, aliases
+
+
+def dns_query_via_socks(client: Client, hostname: str, query_type: int) -> tuple[list[str], list[str]]:
+    if not client.internal_dns:
+        raise VpnHubError(f"client {client.name} has no internal DNS server")
+    transaction_id, query = encode_dns_query(hostname, query_type)
+    with socks5_connect(client.socks_port, client.internal_dns, 53) as stream:
+        stream.sendall(struct.pack("!H", len(query)) + query)
+        response_length = struct.unpack("!H", recv_exact(stream, 2))[0]
+        response = recv_exact(stream, response_length)
+    return parse_dns_response(response, transaction_id)
+
+
+def command_test(settings: Settings, name: str) -> None:
+    client = selected_clients(settings, [name])[0]
+    if not socket_reachable("127.0.0.1", client.socks_port):
+        raise VpnHubError(
+            f"SOCKS5 proxy for {client.name} is unreachable at 127.0.0.1:{client.socks_port}"
+        )
+    print(f"SOCKS5 proxy: reachable at 127.0.0.1:{client.socks_port}")
+    failures: list[str] = []
+    database_hosts = {database.host for database in client.databases}
+    for hostname in client.test_hosts:
+        if hostname in database_hosts:
+            continue
+        addresses: list[str] = []
+        aliases: list[str] = []
+        for query_type in (1, 28):
+            try:
+                found, found_aliases = dns_query_via_socks(client, hostname, query_type)
+                addresses.extend(found)
+                aliases.extend(found_aliases)
+            except VpnHubError as error:
+                failures.append(f"{hostname} DNS: {error}")
+        addresses = list(dict.fromkeys(addresses))
+        aliases = list(dict.fromkeys(aliases))
+        print(
+            f"{hostname}: internal DNS returned "
+            f"{', '.join(addresses) if addresses else 'no addresses'}"
+            + (f"; CNAME {', '.join(aliases)}" if aliases else "")
+        )
+        if not addresses:
+            failures.append(f"{hostname}: internal DNS returned no A or AAAA address")
+    for database in client.databases:
+        addresses: list[str]
+        if is_ip_address(database.host):
+            addresses = [database.host]
+        else:
+            addresses = []
+            aliases: list[str] = []
+            for query_type in (1, 28):
+                try:
+                    found, found_aliases = dns_query_via_socks(client, database.host, query_type)
+                    addresses.extend(found)
+                    aliases.extend(found_aliases)
+                except VpnHubError as error:
+                    failures.append(f"{database.name} DNS: {error}")
+            addresses = list(dict.fromkeys(addresses))
+            aliases = list(dict.fromkeys(aliases))
+            print(
+                f"{database.name}: internal DNS returned "
+                f"{', '.join(addresses) if addresses else 'no addresses'}"
+                + (f"; CNAME {', '.join(aliases)}" if aliases else "")
+            )
+        connected = False
+        for address in addresses:
+            try:
+                started = time.monotonic()
+                with socks5_connect(client.socks_port, address, database.port):
+                    elapsed_ms = (time.monotonic() - started) * 1000
+                print(
+                    f"{database.name}: TCP {address}:{database.port} reachable "
+                    f"through {client.name} ({elapsed_ms:.0f} ms)"
+                )
+                connected = True
+                break
+            except (OSError, VpnHubError) as error:
+                failures.append(f"{database.name} TCP {address}:{database.port}: {error}")
+        if not connected and not addresses:
+            failures.append(f"{database.name}: no address available for TCP test")
+    if failures:
+        raise VpnHubError("connectivity test failed:\n- " + "\n- ".join(failures))
+    print(f"All configured tests passed for {client.name}.")
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description="Generate and operate the OpenVPN-only local VPN hub."
+    )
+    parser.add_argument(
+        "--config",
+        type=Path,
+        default=DEFAULT_CONFIG,
+        help=f"source configuration (default: {DEFAULT_CONFIG})",
+    )
+    subparsers = parser.add_subparsers(dest="command", required=True)
+
+    gen_parser = subparsers.add_parser("gen", help="generate runtime files")
+    gen_parser.add_argument(
+        "--skip-host-checks",
+        action="store_true",
+        help="skip sing-box version, syntax, and local TUN collision checks",
+    )
+    for name, help_text in (("up", "start client containers"), ("down", "stop client containers")):
+        command_parser = subparsers.add_parser(name, help=help_text)
+        command_parser.add_argument("clients", nargs="*", metavar="CLIENT")
+    subparsers.add_parser("install", help="install the generated sing-box config")
+    subparsers.add_parser("reload", help="restart the native sing-box service")
+    subparsers.add_parser("status", help="show host and client state")
+    shell_parser = subparsers.add_parser("shell", help="open a client container shell")
+    shell_parser.add_argument("client")
+    test_parser = subparsers.add_parser("test", help="test a client's DNS and TCP targets")
+    test_parser.add_argument("client")
+    return parser
+
+
+def main(arguments: Sequence[str] | None = None) -> int:
+    parser = build_parser()
+    options = parser.parse_args(arguments)
+    try:
+        settings = load_settings(options.config)
+        if options.command == "gen":
+            command_gen(settings, options.skip_host_checks)
+        elif options.command == "up":
+            command_up(settings, options.clients)
+        elif options.command == "down":
+            command_down(settings, options.clients)
+        elif options.command == "install":
+            command_install(settings)
+        elif options.command == "reload":
+            command_reload()
+        elif options.command == "status":
+            command_status(settings)
+        elif options.command == "shell":
+            command_shell(settings, options.client)
+        elif options.command == "test":
+            command_test(settings, options.client)
+        else:
+            parser.error(f"unknown command: {options.command}")
+    except VpnHubError as error:
+        print(f"Error: {error}", file=sys.stderr)
+        return 1
+    except OSError as error:
+        print(f"Error: {error}", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        print("Interrupted.", file=sys.stderr)
+        return 130
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
