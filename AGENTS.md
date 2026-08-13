@@ -16,10 +16,14 @@ This file defines the working rules for automated contributors in this repositor
 - Run sing-box natively on the host in TUN mode.
 - Generate all runtime artifacts from `clients.json`.
 - Keep the CLI compatible with Python 3 and the standard library only.
+- Provide a loopback-only FastAPI application for local administration.
+- Provide a SvelteKit static SPA as the required POC user interface.
+- Keep the frontend transport compatible with a future Tauri desktop shell.
 
-FortiClient, openfortivpn, WireGuard, web administration, monitoring daemons, MFA
-automation, and dynamic route discovery are future work. Record ideas for them in
-`FUTURE_FEATURES.md`; do not add partial implementations to the current runtime.
+FortiClient, openfortivpn, WireGuard, MFA automation, remote administration, and
+dynamic route discovery are future work. Record ideas for them in
+`FUTURE_FEATURES.md`; do not add partial implementations outside the approved web
+POC plan.
 
 ## Architecture invariants
 
@@ -61,8 +65,10 @@ automation, and dynamic route discovery are future work. Record ideas for them i
 3. Run `python3 -m unittest discover -s tests -v`.
 4. Run `python3 -m py_compile vpn.py`.
 5. Run `python3 vpn.py gen --skip-host-checks` for offline generation validation.
-6. Inspect `git status --short` and ensure no sensitive file is tracked.
-7. Create an atomic Git commit for the completed operation.
+6. When frontend files change, run the Svelte type, unit, and production build
+   checks defined in `web/package.json`.
+7. Inspect `git status --short` and ensure no sensitive file is tracked.
+8. Create an atomic Git commit for the completed operation.
 
 Automated validation must not start a VPN container, install system files, restart
 services, alter host routes, or create a TUN interface. Those operations require an
