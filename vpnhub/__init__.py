@@ -12,16 +12,19 @@ from .core import (
     validate_cidr_overlap,
     validate_domain_overlap,
 )
+from .runtime import RuntimeAdapter, resolve_runtime
 
 __all__ = [
     "Client",
     "DatabaseTarget",
     "Settings",
+    "RuntimeAdapter",
     "VpnHubError",
     "build_sing_box_config",
     "generate",
     "load_settings",
     "parse_clients",
+    "resolve_runtime",
     "validate_cidr_overlap",
     "validate_domain_overlap",
 ]

@@ -10,5 +10,6 @@
   "gluetun": {
     "image": "qmcgaw/gluetun:v3.41.3"
   },
+  "container_runtime": "auto",
   "clients": []
 }

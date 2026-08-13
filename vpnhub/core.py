@@ -25,6 +25,8 @@ from string import Template
 from typing import Any, Sequence
 from urllib.parse import urlparse
 
+from .errors import VpnHubError
+from .runtime import RuntimeAdapter, resolve_runtime
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_CONFIG = ROOT / "clients.json"
@@ -50,10 +52,6 @@ OPENVPN_PATH_DIRECTIVES = {
     "tls-crypt",
     "tls-crypt-v2",
 }
-
-
-class VpnHubError(RuntimeError):
-    """An expected configuration or runtime error."""
 
 
 @dataclass(frozen=True)
@@ -94,6 +92,7 @@ class Settings:
     clash_api: str
     block_quic: bool
     gluetun_image: str
+    container_runtime: str
     install_path: Path
     clients: tuple[Client, ...]
 
@@ -207,6 +206,9 @@ def load_settings(config_path: Path) -> Settings:
     )
     if not IMAGE_RE.fullmatch(gluetun_image) or gluetun_image.endswith(":latest"):
         raise VpnHubError("gluetun.image must use an explicit, non-latest tag")
+    container_runtime = root.get("container_runtime", "auto")
+    if container_runtime not in {"auto", "docker", "podman"}:
+        raise VpnHubError("container_runtime must be auto, docker, or podman")
 
     install_value = sing_box.get("install_path")
     install_path = (
@@ -227,6 +229,7 @@ def load_settings(config_path: Path) -> Settings:
         clash_api=clash_api,
         block_quic=block_quic,
         gluetun_image=gluetun_image,
+        container_runtime=container_runtime,
         install_path=install_path,
         clients=clients,
     )
@@ -797,18 +800,17 @@ def compose_path(settings: Settings, client: Client) -> Path:
     return settings.source.parent / "generated" / "clients" / client.name / "compose.yaml"
 
 
+def settings_runtime(settings: Settings) -> RuntimeAdapter:
+    return resolve_runtime(settings.container_runtime)
+
+
 def run_compose(settings: Settings, client: Client, action: str) -> None:
     compose = compose_path(settings, client)
     if not compose.is_file():
         raise VpnHubError(f"generated Compose file not found: {compose}; run gen first")
-    arguments = [
-        "docker",
-        "compose",
-        "--project-name",
-        f"vpnhub-{client.name}",
-        "--file",
-        str(compose),
-    ]
+    arguments = settings_runtime(settings).compose_command(
+        f"vpnhub-{client.name}", compose
+    )
     if action == "up":
         arguments.extend(["up", "--detach", "--remove-orphans"])
     elif action == "down":
@@ -908,10 +910,11 @@ def socket_reachable(host: str, port: int, timeout: float = 1.0) -> bool:
         return False
 
 
-def container_state(client: Client) -> str:
+def container_state(client: Client, runtime: RuntimeAdapter | None = None) -> str:
     try:
+        runtime = runtime or resolve_runtime("auto")
         result = run_process(
-            ["docker", "inspect", "--format", "{{json .State}}", f"vpnhub-{client.name}"],
+            runtime.inspect_command(f"vpnhub-{client.name}"),
             capture=True,
             check=False,
         )
@@ -977,10 +980,14 @@ def command_status(settings: Settings) -> None:
     print(f"sing-box service: {sing_box_service_state()}")
     print(f"TUN interface vpnhub0: {tun_interface_state()}")
     print(f"Configuration: {config_state}")
+    try:
+        runtime = settings_runtime(settings)
+    except VpnHubError:
+        runtime = None
     for client in settings.clients:
         reachable = socket_reachable("127.0.0.1", client.socks_port)
         print(
-            f"{client.name}: container={container_state(client)}; "
+            f"{client.name}: container={container_state(client, runtime)}; "
             f"SOCKS 127.0.0.1:{client.socks_port}="
             f"{'reachable' if reachable else 'unreachable'}"
         )
@@ -988,10 +995,11 @@ def command_status(settings: Settings) -> None:
 
 def command_shell(settings: Settings, name: str) -> None:
     client = selected_clients(settings, [name])[0]
-    arguments = ["docker", "exec"]
-    if sys.stdin.isatty() and sys.stdout.isatty():
-        arguments.append("-it")
-    arguments.extend([f"vpnhub-{client.name}", "/bin/sh"])
+    arguments = settings_runtime(settings).exec_command(
+        f"vpnhub-{client.name}",
+        ["/bin/sh"],
+        sys.stdin.isatty() and sys.stdout.isatty(),
+    )
     run_process(arguments)
 
 

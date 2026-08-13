@@ -1,0 +1,107 @@
+import json
+import subprocess
+import unittest
+from pathlib import Path
+
+from vpnhub.errors import VpnHubError
+from vpnhub.runtime import RuntimeAdapter, inspect_docker, inspect_podman
+
+
+class FakeRunner:
+    def __init__(self, responses):
+        self.responses = responses
+        self.calls = []
+
+    def __call__(self, arguments):
+        key = tuple(arguments[1:])
+        self.calls.append(tuple(arguments))
+        return self.responses.get(
+            key,
+            subprocess.CompletedProcess(arguments, 1, stdout="", stderr="unexpected command"),
+        )
+
+
+def response(arguments, stdout="", returncode=0, stderr=""):
+    return subprocess.CompletedProcess(arguments, returncode, stdout=stdout, stderr=stderr)
+
+
+class RuntimeAdapterTestCase(unittest.TestCase):
+    def test_docker_discovery_identifies_orbstack(self):
+        runner = FakeRunner(
+            {
+                ("version", "--format", "{{json .}}"): response(
+                    [],
+                    json.dumps(
+                        {
+                            "Client": {"Version": "28.0.0"},
+                            "Server": {"Version": "28.0.0"},
+                        }
+                    ),
+                ),
+                ("info", "--format", "{{json .}}"): response(
+                    [], json.dumps({"Name": "orbstack", "OperatingSystem": "OrbStack"})
+                ),
+                ("compose", "version", "--short"): response([], "2.35.0\n"),
+                ("context", "show"): response([], "orbstack\n"),
+            }
+        )
+        adapter = inspect_docker("/usr/local/bin/docker", runner)
+        self.assertEqual(adapter.kind, "docker")
+        self.assertEqual(adapter.provider, "orbstack")
+        self.assertEqual(adapter.client_version, "28.0.0")
+        self.assertEqual(adapter.compose_version, "2.35.0")
+
+    def test_docker_discovery_requires_compose(self):
+        runner = FakeRunner(
+            {
+                ("version", "--format", "{{json .}}"): response(
+                    [], json.dumps({"Client": {}, "Server": {}})
+                ),
+                ("info", "--format", "{{json .}}"): response([], "{}"),
+                ("compose", "version", "--short"): response(
+                    [], returncode=1, stderr="compose missing"
+                ),
+            }
+        )
+        with self.assertRaisesRegex(VpnHubError, "compose missing"):
+            inspect_docker("docker", runner)
+
+    def test_podman_discovery_requires_external_compose_provider(self):
+        runner = FakeRunner(
+            {
+                ("info", "--format", "json"): response([], json.dumps({"host": {}})),
+                ("version", "--format", "json"): response(
+                    [], json.dumps({"Version": "5.6.2"})
+                ),
+                ("compose", "version"): response(
+                    [], returncode=1, stderr="no compose provider"
+                ),
+            }
+        )
+        with self.assertRaisesRegex(VpnHubError, "no compose provider"):
+            inspect_podman("podman", runner)
+
+    def test_runtime_commands_use_selected_executable(self):
+        adapter = RuntimeAdapter("podman", "/opt/bin/podman", "podman")
+        compose = adapter.compose_command("vpnhub-acme", Path("compose.yaml"))
+        self.assertEqual(compose[:4], ["/opt/bin/podman", "compose", "--project-name", "vpnhub-acme"])
+        self.assertEqual(
+            adapter.inspect_command("vpnhub-acme"),
+            ["/opt/bin/podman", "inspect", "--format", "{{json .State}}", "vpnhub-acme"],
+        )
+        self.assertEqual(
+            adapter.exec_command("vpnhub-acme", ["/bin/sh"], True),
+            ["/opt/bin/podman", "exec", "-it", "vpnhub-acme", "/bin/sh"],
+        )
+
+    def test_deep_probe_is_scoped_and_not_privileged(self):
+        adapter = RuntimeAdapter("docker", "docker", "docker-engine")
+        command = adapter.deep_probe_command("vpnhub-prereq-123")
+        self.assertIn("--rm", command)
+        self.assertIn("NET_ADMIN", command)
+        self.assertIn("/dev/net/tun:/dev/net/tun", command)
+        self.assertNotIn("--privileged", command)
+
+
+if __name__ == "__main__":
+    unittest.main()
