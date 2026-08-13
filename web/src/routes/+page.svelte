@@ -18,6 +18,7 @@
   let checking = $state(false);
   let activeOperation = $state<OperationRecord | null>(null);
   let failure = $state('');
+  let refreshingVpns = false;
 
   async function load() {
     loading = true;
@@ -36,10 +37,14 @@
   }
 
   async function refreshVpns() {
+    if (refreshingVpns) return;
+    refreshingVpns = true;
     try {
       vpns = await client.vpns();
     } catch (reason) {
       failure = reason instanceof Error ? reason.message : 'Could not refresh VPN status.';
+    } finally {
+      refreshingVpns = false;
     }
   }
 
@@ -154,7 +159,9 @@
 
   onMount(() => {
     void load();
-    const polling = window.setInterval(() => void refreshVpns(), 3000);
+    const polling = window.setInterval(() => {
+      if (!showWizard && activeOperation === null) void refreshVpns();
+    }, 3000);
     return () => window.clearInterval(polling);
   });
 </script>
@@ -289,6 +296,9 @@
   .operation-banner > span { width: 1.15rem; height: 1.15rem; flex: 0 0 auto; border: 2px solid var(--line); border-top-color: var(--mint); border-radius: 50%; animation: spin 0.8s linear infinite; }
   .operation-banner strong { font-size: 0.76rem; }
   .operation-banner p { margin: 0.2rem 0 0; color: var(--muted); font-size: 0.68rem; text-transform: capitalize; }
+  @media (prefers-reduced-motion: reduce) {
+    .operation-banner > span { animation: none; }
+  }
   .route-actions { display: flex; align-items: end; flex-direction: column; gap: 0.65rem; }
   .route-actions p { max-width: 24rem; margin: 0; color: var(--muted); font-size: 0.76rem; text-align: right; }
   .route-actions .apply { min-height: 2.2rem; padding: 0.45rem 0.7rem; border-color: var(--amber); color: #180f02; background: var(--amber); }

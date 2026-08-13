@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onDestroy } from 'svelte';
   import { VpnHubClient } from '$lib/api/client';
   import type { OperationRecord } from '$lib/api/types';
 
@@ -21,6 +22,11 @@
   let operation = $state<OperationRecord | null>(null);
   let error = $state('');
   let submitting = $state(false);
+  let active = true;
+
+  onDestroy(() => {
+    active = false;
+  });
 
   const validName = $derived(/^[a-z][a-z0-9-]{0,62}$/.test(name));
   const validCredentials = $derived((username.length === 0) === (password.length === 0));
@@ -41,8 +47,10 @@
   }
 
   async function waitForOperation(id: string) {
-    for (;;) {
-      operation = await client.operation(id);
+    while (active) {
+      const nextOperation = await client.operation(id);
+      if (!active) return;
+      operation = nextOperation;
       if (operation.status === 'succeeded') {
         password = '';
         oncreated();
@@ -53,7 +61,7 @@
         password = '';
         return;
       }
-      await new Promise((resolve) => setTimeout(resolve, 700));
+      await new Promise((resolve) => setTimeout(resolve, 1200));
     }
   }
 
@@ -178,7 +186,7 @@
 </div>
 
 <style>
-  .scrim { position: fixed; inset: 0; z-index: 30; display: grid; place-items: center; padding: 1rem; background: rgba(2, 7, 12, 0.86); backdrop-filter: blur(10px); }
+  .scrim { position: fixed; inset: 0; z-index: 30; display: grid; place-items: center; padding: 1rem; background: rgba(2, 7, 12, 0.94); }
   .wizard { width: min(42rem, 100%); border: 1px solid var(--line-strong); background: var(--panel); box-shadow: 0 1.5rem 6rem rgba(0, 0, 0, 0.55); }
   header, footer { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 1.2rem 1.35rem; }
   header { border-bottom: 1px solid var(--line); }
@@ -217,6 +225,9 @@
   .failed .spinner { border-color: var(--coral); animation: none; }
   .error { margin: -0.5rem 0 0; color: var(--coral); font-size: 0.76rem; }
   .error-box { margin: 0; padding: 0.8rem; border: 1px solid rgba(255, 111, 114, 0.3); background: rgba(255, 111, 114, 0.06); }
+  @media (prefers-reduced-motion: reduce) {
+    .spinner { animation: none; }
+  }
   @media (max-width: 600px) {
     .scrim { align-items: end; padding: 0; }
     .wizard { max-height: 96vh; overflow: auto; }
