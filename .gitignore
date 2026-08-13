@@ -29,6 +29,9 @@ credentials.*
 # Python and editor artifacts
 .venv/
 *.egg-info/
+web/node_modules/
+web/.svelte-kit/
+web/build/
 __pycache__/
 *.py[cod]
 .DS_Store

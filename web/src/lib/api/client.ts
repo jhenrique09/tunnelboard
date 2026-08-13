@@ -1,0 +1,99 @@
+import type {
+  ApiErrorBody,
+  PrerequisiteReport,
+  RouteConflict,
+  RouteInput,
+  RouteValue,
+  SystemInfo,
+  VpnSummary
+} from './types';
+
+export interface Transport {
+  send<T>(path: string, init?: RequestInit): Promise<T>;
+}
+
+export class ApiError extends Error {
+  constructor(
+    public readonly status: number,
+    public readonly body: ApiErrorBody
+  ) {
+    super(body.message ?? body.code);
+  }
+}
+
+export class HttpTransport implements Transport {
+  private csrfToken: string | null = null;
+
+  async send<T>(path: string, init: RequestInit = {}): Promise<T> {
+    const method = (init.method ?? 'GET').toUpperCase();
+    const headers = new Headers(init.headers);
+    if (init.body && !headers.has('Content-Type')) {
+      headers.set('Content-Type', 'application/json');
+    }
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(method)) {
+      if (!this.csrfToken) {
+        await this.system();
+      }
+      headers.set('X-VPNHub-CSRF', this.csrfToken ?? '');
+    }
+    const response = await fetch(path, { ...init, method, headers });
+    const body = (await response.json()) as T | ApiErrorBody;
+    if (!response.ok) {
+      throw new ApiError(response.status, body as ApiErrorBody);
+    }
+    return body as T;
+  }
+
+  async system(): Promise<SystemInfo> {
+    const system = await this.send<SystemInfo>('/api/v1/system');
+    this.csrfToken = system.csrf_token;
+    return system;
+  }
+}
+
+export class VpnHubClient {
+  constructor(private readonly transport: Transport = new HttpTransport()) {}
+
+  system(): Promise<SystemInfo> {
+    if (this.transport instanceof HttpTransport) return this.transport.system();
+    return this.transport.send('/api/v1/system');
+  }
+
+  prerequisites(): Promise<PrerequisiteReport> {
+    return this.transport.send('/api/v1/prerequisites');
+  }
+
+  checkPrerequisites(deep = false): Promise<PrerequisiteReport> {
+    return this.transport.send('/api/v1/prerequisites/check', {
+      method: 'POST',
+      body: JSON.stringify({ deep, confirm_ephemeral_container: deep })
+    });
+  }
+
+  async vpns(): Promise<VpnSummary[]> {
+    const result = await this.transport.send<{ items: VpnSummary[] }>('/api/v1/vpns');
+    return result.items;
+  }
+
+  previewRoute(client: string, route: RouteInput) {
+    return this.transport.send<{ routes: RouteValue[]; conflicts: RouteConflict[] }>(
+      `/api/v1/vpns/${encodeURIComponent(client)}/routes/preview`,
+      { method: 'POST', body: JSON.stringify(route) }
+    );
+  }
+
+  addRoute(client: string, route: RouteInput) {
+    return this.transport.send<{ routes: RouteValue[]; pending_apply: boolean }>(
+      `/api/v1/vpns/${encodeURIComponent(client)}/routes`,
+      { method: 'POST', body: JSON.stringify(route) }
+    );
+  }
+
+  removeRoute(client: string, route: RouteValue) {
+    const params = new URLSearchParams({ kind: route.kind, value: route.value });
+    return this.transport.send<{ route: RouteValue; pending_apply: boolean }>(
+      `/api/v1/vpns/${encodeURIComponent(client)}/routes?${params}`,
+      { method: 'DELETE' }
+    );
+  }
+}
