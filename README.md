@@ -16,7 +16,9 @@ conectar e desconectar VPNs manualmente a cada troca de contexto.
 > O escopo atual suporta somente OpenVPN. Evoluções como monitoramento contínuo,
 > FortiClient, MFA e descoberta dinâmica de rotas estão em
 > [`FUTURE_FEATURES.md`](FUTURE_FEATURES.md). O estado da implementação está em
-> [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md).
+> [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md). A proposta para suportar
+> múltiplos runtimes está em
+> [`TUNNEL_DRIVER_ARCHITECTURE.md`](TUNNEL_DRIVER_ARCHITECTURE.md).
 
 ## Por que este projeto nasceu
 
@@ -178,6 +180,7 @@ vpnhub/
 ├── AGENTS.md
 ├── IMPLEMENTATION_PLAN.md
 ├── FUTURE_FEATURES.md
+├── TUNNEL_DRIVER_ARCHITECTURE.md
 ├── README.md
 ├── clients.json                 # single source of truth
 ├── vpn.py                       # cross-platform operator CLI
