@@ -13,6 +13,7 @@ from vpnhub.services import (
     LinuxSystemdService,
     MacOSLaunchAgent,
     WindowsService,
+    clear_native_service_logs,
     native_service_logs,
     native_service_manager,
 )
@@ -136,6 +137,39 @@ class NativeServiceTestCase(unittest.TestCase):
                 ],
             ],
         )
+
+    def test_macos_restart_clears_logs_from_the_previous_run(self):
+        log_directory = self.root / "data/logs"
+        log_directory.mkdir(parents=True)
+        stdout = log_directory / "sing-box.log"
+        stderr = log_directory / "sing-box.error.log"
+        stdout.write_text("old output\n", encoding="utf-8")
+        stderr.write_text("old failure\n", encoding="utf-8")
+        manager = MacOSLaunchAgent(
+            self.settings,
+            runner=RecordingRunner(),
+            home=self.home,
+            uid=501,
+        )
+
+        manager.restart()
+
+        self.assertEqual(stdout.read_text(encoding="utf-8"), "")
+        self.assertEqual(stderr.read_text(encoding="utf-8"), "")
+        self.assertEqual(stdout.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(stderr.stat().st_mode & 0o777, 0o600)
+
+    def test_log_cleanup_rejects_symlinks(self):
+        log_directory = self.root / "data/logs"
+        log_directory.mkdir(parents=True)
+        target = self.root / "outside.log"
+        target.write_text("keep me\n", encoding="utf-8")
+        (log_directory / "sing-box.log").symlink_to(target)
+
+        with self.assertRaisesRegex(VpnHubError, "symlinked service log"):
+            clear_native_service_logs(self.settings)
+
+        self.assertEqual(target.read_text(encoding="utf-8"), "keep me\n")
 
     def test_native_service_logs_are_bounded_and_report_the_latest_error(self):
         log_directory = self.root / "data/logs"

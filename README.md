@@ -640,9 +640,12 @@ No macOS, `reload` cria ou atualiza explicitamente o LaunchAgent
 a configuração mantidos em `data/runtime/`, e então reinicia esse serviço com
 `launchctl`. A instalação do sing-box por Homebrew não é necessária. Saída e erros
 do processo ficam em `data/logs/sing-box.log` e
-`data/logs/sing-box.error.log`. A interface oferece **View service logs** no card
-**Sing-box Service** e mostra o último erro diretamente quando o serviço está
-**Stopped** ou **Failed**.
+`data/logs/sing-box.error.log`. Cada ativação ou reinício explícito pelo VPN Hub
+limpa esses dois arquivos antes de iniciar o novo processo, de modo que a interface
+mostre somente os logs da tentativa atual. Reinícios automáticos do `launchd` por
+falha não apagam os logs da mesma tentativa. A interface oferece **View service
+logs** no card **Sing-box Service** e mostra o último erro diretamente quando o
+serviço está **Stopped** ou **Failed**.
 
 Linux e Windows usam a mesma fronteira interna de gerenciamento. Nesta POC, o
 backend Linux reinicia uma unit já provisionada chamada

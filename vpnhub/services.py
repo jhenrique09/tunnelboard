@@ -96,6 +96,34 @@ def native_service_logs(
     return NativeServiceLogs(tail, stdout, stderr, last_error)
 
 
+def clear_native_service_logs(settings: ServiceSettings) -> None:
+    log_directory = settings.source.parent / "data/logs"
+    if log_directory.is_symlink():
+        raise VpnHubError(
+            f"refusing to use symlinked service log directory: {log_directory}"
+        )
+    log_directory.mkdir(parents=True, exist_ok=True)
+    if not log_directory.is_dir():
+        raise VpnHubError(f"service log path is not a directory: {log_directory}")
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
+    if hasattr(os, "O_NOFOLLOW"):
+        flags |= os.O_NOFOLLOW
+    for filename in ("sing-box.log", "sing-box.error.log"):
+        path = log_directory / filename
+        if path.is_symlink():
+            raise VpnHubError(f"refusing to clear symlinked service log: {path}")
+        if path.exists() and not path.is_file():
+            raise VpnHubError(f"service log path is not a file: {path}")
+        try:
+            descriptor = os.open(path, flags, 0o600)
+        except OSError as error:
+            raise VpnHubError(f"could not clear service log {path}: {error}") from error
+        try:
+            os.fchmod(descriptor, 0o600)
+        finally:
+            os.close(descriptor)
+
+
 def _run(arguments: Sequence[str]) -> subprocess.CompletedProcess[str]:
     try:
         return subprocess.run(
@@ -166,6 +194,7 @@ class MacOSLaunchAgent:
                 "unloading the previous VPN Hub sing-box service",
             )
             loaded = False
+        clear_native_service_logs(self.settings)
         if not loaded:
             _checked(
                 self.runner,
