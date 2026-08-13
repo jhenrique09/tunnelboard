@@ -648,7 +648,7 @@ def normalize_openvpn_profile(
 
 
 def resolve_openvpn_remote(hostname: str) -> tuple[str, ...]:
-    """Resolve an OpenVPN endpoint using the host resolver, preserving its order."""
+    """Resolve an OpenVPN endpoint, preferring broadly supported IPv4 addresses."""
     try:
         results = socket.getaddrinfo(hostname, None, type=socket.SOCK_STREAM)
     except socket.gaierror as error:
@@ -663,7 +663,9 @@ def resolve_openvpn_remote(hostname: str) -> tuple[str, ...]:
             addresses.append(address)
     if not addresses:
         raise VpnHubError(f"could not resolve OpenVPN remote hostname {hostname!r}")
-    return tuple(addresses)
+    return tuple(
+        sorted(addresses, key=lambda address: ipaddress.ip_address(address).version)
+    )
 
 
 def prepare_openvpn_runtime_profile(

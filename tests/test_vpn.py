@@ -4,6 +4,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import vpn
 
@@ -254,6 +255,17 @@ class VpnHubTestCase(unittest.TestCase):
                 settings, settings.clients[0], lambda _hostname: ()
             )
         self.assertEqual(generated.read_text(encoding="utf-8"), previous)
+
+    def test_openvpn_endpoint_resolution_prefers_ipv4(self):
+        answers = [
+            (None, None, None, None, ("2001:db8::10", 0, 0, 0)),
+            (None, None, None, None, ("192.0.2.10", 0)),
+        ]
+        with patch("vpnhub.core.socket.getaddrinfo", return_value=answers):
+            self.assertEqual(
+                vpn.resolve_openvpn_remote("vpn.example.com"),
+                ("192.0.2.10", "2001:db8::10"),
+            )
 
     def test_version_output_parser(self):
         self.assertEqual(
