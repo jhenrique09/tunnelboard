@@ -242,8 +242,84 @@ O serviço nativo precisa ser preparado uma única vez conforme a plataforma:
 - Linux: instalar o sing-box e registrar uma unit systemd chamada `sing-box`;
 - Windows: instalar o sing-box como serviço chamado `sing-box`.
 
-O CLI não instala software, não cria serviços e não executa elevação de privilégio
-automaticamente. `install` e `reload` são operações separadas e explícitas.
+O projeto não instala Docker, Podman ou OrbStack, não cria serviços do sistema e não
+executa elevação de privilégio automaticamente. O `bootstrap.py` pode instalar
+somente a versão fixada do binário sing-box no armazenamento local do projeto,
+mediante comando e confirmação explícitos. Provisionamento de serviço, `install` da
+configuração e `reload` continuam sendo operações separadas.
+
+## Interface web da POC
+
+A interface Svelte é um requisito central desta POC. Ela roda sem login, mas fica
+restrita ao loopback e aplica validação de `Host`, `Origin`/`Referer` e nonce CSRF em
+toda mutação. O build estático e a API FastAPI são servidos na mesma origem; nenhuma
+dependência visual é carregada da internet em produção.
+
+Funcionalidades disponíveis nesta fase:
+
+- diagnóstico de pré-requisitos com Docker, OrbStack e Podman;
+- assistente para importar um perfil OpenVPN e credenciais opcionais;
+- armazenamento local de perfil e `.env`, com permissões restritas;
+- criação assíncrona, início do container e teste de health/SOCKS;
+- dashboard com polling, status, uptimes, health, reinícios e último erro;
+- start, stop, restart, teste e exclusão somente do container;
+- cadastro, prévia, transferência e remoção de rotas por domínio, IP ou CIDR;
+- indicação explícita do cliente proprietário quando existe conflito.
+
+O importador atual recebe um único `.ovpn`. Certificados e chaves inline funcionam;
+perfis que referenciam arquivos externos são recusados até o assistente aceitar o
+bundle completo. A exclusão completa do cadastro e a aplicação/reload transacional
+das rotas no serviço sing-box ainda estão em desenvolvimento.
+
+### Preparação do ambiente
+
+```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install -e '.[dev]'
+npm --prefix web ci
+npm --prefix web run build
+```
+
+O diagnóstico padrão é somente leitura:
+
+```bash
+python3 bootstrap.py check
+python3 bootstrap.py check --json
+```
+
+A sonda profunda cria e remove um container Alpine efêmero. Ela exige aprovação
+explícita e valida `NET_ADMIN` e `/dev/net/tun`:
+
+```bash
+python3 bootstrap.py check --deep --yes
+```
+
+Para instalar apenas o binário sing-box fixado no diretório local ignorado pelo
+Git, com validação de tamanho, SHA-256 publicado, versão e configuração:
+
+```bash
+python3 bootstrap.py install-sing-box --yes
+```
+
+### Executar a interface
+
+Depois do build, um único processo serve API e SPA em `127.0.0.1`:
+
+```bash
+.venv/bin/vpnhub-web --port 8844
+```
+
+Abra `http://127.0.0.1:8844/`. O servidor não oferece opção para escutar na LAN.
+
+Durante desenvolvimento, o Vite pode rodar separadamente com proxy local para a
+API:
+
+```bash
+.venv/bin/vpnhub-web --port 8844
+npm --prefix web run dev
+```
+
+Nesse modo, abra `http://127.0.0.1:5173/`.
 
 ## Configuração
 

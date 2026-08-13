@@ -12,10 +12,11 @@ from fastapi import FastAPI, File, Form, Query, Request, UploadFile, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
+from starlette.staticfiles import StaticFiles
 
 from .clients import ClientFileStore, ClientImport, ClientService, MAX_PROFILE_BYTES
 from .containers import ContainerService
-from .core import DEFAULT_CONFIG, load_settings
+from .core import DEFAULT_CONFIG, ROOT, load_settings
 from .errors import RouteConflictError, VpnHubError
 from .prerequisites import PrerequisiteReport, check_prerequisites
 from .operations import OperationExecutor, OperationStore
@@ -96,6 +97,10 @@ def _error(status: int, code: str, message: str) -> JSONResponse:
 
 def _secure(response: Response) -> Response:
     for name, value in SECURITY_HEADERS.items():
+        if name == "Content-Security-Policy" and response.headers.get(
+            "content-type", ""
+        ).startswith("text/html"):
+            continue
         response.headers[name] = value
     response.headers["Cache-Control"] = "no-store"
     return response
@@ -372,5 +377,9 @@ def create_app(
     @app.get(f"/api/{API_VERSION}/operations/{{operation_id}}")
     def get_operation(operation_id: str):
         return executor.store.get(operation_id).to_dict()
+
+    static_directory = ROOT / "web" / "build"
+    if static_directory.is_dir():
+        app.mount("/", StaticFiles(directory=static_directory, html=True), name="web")
 
     return app

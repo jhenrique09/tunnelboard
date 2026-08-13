@@ -97,6 +97,14 @@ class ApiTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.headers["x-frame-options"], "DENY")
         self.assertEqual(response.headers["cache-control"], "no-store")
 
+    async def test_static_frontend_uses_hashed_csp_without_conflicting_header(self):
+        response = await self.client.get("/")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('http-equiv="content-security-policy"', response.text.lower())
+        self.assertIn("sha256-", response.text)
+        self.assertNotIn("content-security-policy", response.headers)
+        self.assertEqual(response.headers["x-frame-options"], "DENY")
+
     async def test_non_loopback_host_is_rejected(self):
         response = await self.client.get(
             "/api/v1/system", headers={"Host": "vpnhub.attacker.example"}
