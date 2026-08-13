@@ -93,6 +93,20 @@ class RuntimeAdapterTestCase(unittest.TestCase):
             adapter.exec_command("vpnhub-acme", ["/bin/sh"], True),
             ["/opt/bin/podman", "exec", "-it", "vpnhub-acme", "/bin/sh"],
         )
+        self.assertEqual(
+            adapter.published_port_command("vpnhub-acme", 1080),
+            ["/opt/bin/podman", "port", "vpnhub-acme", "1080/tcp"],
+        )
+        self.assertEqual(
+            adapter.container_labels_command("vpnhub-acme"),
+            [
+                "/opt/bin/podman",
+                "inspect",
+                "--format",
+                "{{json .Config.Labels}}",
+                "vpnhub-acme",
+            ],
+        )
 
     def test_deep_probe_is_scoped_and_not_privileged(self):
         adapter = RuntimeAdapter("docker", "docker", "docker-engine")

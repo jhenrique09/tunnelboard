@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import platform
+import re
 import shutil
 import socket
 import subprocess
@@ -89,6 +90,38 @@ def _port_available(host: str, port: int) -> bool:
             return True
         except OSError:
             return False
+
+
+def _container_publishes_port(
+    runtime: RuntimeAdapter,
+    container: str,
+    host_port: int,
+    runner: CommandRunner,
+) -> bool:
+    expected_project = container
+    labels_result = runner(runtime.container_labels_command(container))
+    if labels_result.returncode != 0:
+        return False
+    try:
+        labels = json.loads(labels_result.stdout)
+    except json.JSONDecodeError:
+        return False
+    if not isinstance(labels, dict) or not any(
+        labels.get(key) == expected_project
+        for key in (
+            "com.docker.compose.project",
+            "io.podman.compose.project",
+        )
+    ):
+        return False
+    result = runner(runtime.published_port_command(container, 1080))
+    if result.returncode != 0:
+        return False
+    return any(
+        match and int(match.group(1)) == host_port
+        for line in result.stdout.splitlines()
+        if (match := re.search(r":(\d+)\s*$", line))
+    )
 
 
 def _runtime_metadata(runtime: RuntimeAdapter) -> dict[str, object]:
@@ -288,12 +321,22 @@ def check_prerequisites(
             checks.append(
                 CheckResult(
                     "sing_box_service",
-                    "incompatible" if service.status == "stopped" else service.status,
+                    (
+                        "incompatible"
+                        if service.status in {"stopped", "failed"}
+                        else service.status
+                    ),
                     True,
                     service.message,
                     service.remediation,
                     details={
                         **service.details,
+                        "service_state": {
+                            "ready": "running",
+                            "missing": "not_configured",
+                            "stopped": "stopped",
+                            "failed": "failed",
+                        }[service.status],
                         "config": str(settings.install_path),
                     },
                 )
@@ -306,21 +349,53 @@ def check_prerequisites(
                     True,
                     str(error),
                     "Use a supported native service platform.",
+                    details={"service_state": "failed"},
                 )
             )
 
     if settings:
         host, port_text = settings.clash_api.rsplit(":", 1)
-        ports = [("clash_api", host, int(port_text))]
-        ports.extend((f"socks_{client.name}", "127.0.0.1", client.socks_port) for client in settings.clients)
-        unavailable = [f"{name}={host}:{port}" for name, host, port in ports if not _port_available(host, port)]
+        ports = [("clash_api", host, int(port_text), None)]
+        ports.extend(
+            (
+                f"socks_{client.name}",
+                "127.0.0.1",
+                client.socks_port,
+                f"vpnhub-{client.name}",
+            )
+            for client in settings.clients
+        )
+        unavailable: list[str] = []
+        managed: list[str] = []
+        for name, port_host, port, container in ports:
+            binding = f"{name}={port_host}:{port}"
+            if _port_available(port_host, port):
+                continue
+            if (
+                runtime is not None
+                and container is not None
+                and _container_publishes_port(runtime, container, port, runner)
+            ):
+                managed.append(binding)
+            else:
+                unavailable.append(binding)
         checks.append(
             CheckResult(
                 "local_ports",
                 "ready" if not unavailable else "incompatible",
                 True,
-                "Required loopback ports are available" if not unavailable else "Ports already in use: " + ", ".join(unavailable),
+                (
+                    "Required loopback ports are available"
+                    if not managed and not unavailable
+                    else "VPN Hub already owns: " + ", ".join(managed)
+                    if not unavailable
+                    else "Ports already in use: " + ", ".join(unavailable)
+                ),
                 None if not unavailable else "Stop the conflicting process or change the configured port/index.",
+                details={
+                    "managed_bindings": managed,
+                    "conflicts": unavailable,
+                },
             )
         )
         overlaps = []

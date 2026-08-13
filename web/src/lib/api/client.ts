@@ -89,6 +89,14 @@ export class VpnHubClient {
     return result.operation;
   }
 
+  async setupRoutingService(): Promise<OperationRecord> {
+    const result = await this.transport.send<{ operation: OperationRecord }>(
+      '/api/v1/routing-service/setup',
+      { method: 'POST' }
+    );
+    return result.operation;
+  }
+
   async vpns(): Promise<VpnSummary[]> {
     const result = await this.transport.send<{ items: VpnSummary[] }>('/api/v1/vpns');
     return result.items;

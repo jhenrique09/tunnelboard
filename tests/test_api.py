@@ -320,6 +320,21 @@ class ApiTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(operation.json()["result"]["pending"])
         self.assertEqual(self.route_apply.calls, [self.config])
 
+    async def test_routing_service_setup_has_a_dedicated_operation(self):
+        response = await self.client.post(
+            "/api/v1/routing-service/setup", headers=self.mutable_headers
+        )
+        self.assertEqual(response.status_code, 202)
+        operation_id = response.json()["operation"]["id"]
+        for _ in range(100):
+            operation = await self.client.get(f"/api/v1/operations/{operation_id}")
+            if operation.json()["status"] in {"succeeded", "failed"}:
+                break
+            await asyncio.sleep(0.01)
+        self.assertEqual(operation.json()["status"], "succeeded")
+        self.assertEqual(operation.json()["kind"], "setup_routing_service")
+        self.assertEqual(self.route_apply.calls, [self.config])
+
 
 class FakeContainerService:
     def __init__(self):

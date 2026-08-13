@@ -18,8 +18,9 @@ from vpnhub.services import (
 
 
 class RecordingRunner:
-    def __init__(self, loaded=False):
+    def __init__(self, loaded=False, launch_output=""):
         self.loaded = loaded
+        self.launch_output = launch_output
         self.calls = []
 
     def __call__(self, arguments):
@@ -27,7 +28,7 @@ class RecordingRunner:
         self.calls.append(arguments)
         if arguments[:2] == ["launchctl", "print"]:
             return subprocess.CompletedProcess(
-                arguments, 0 if self.loaded else 113, "", ""
+                arguments, 0 if self.loaded else 113, self.launch_output, ""
             )
         if arguments[:2] == ["launchctl", "bootstrap"]:
             self.loaded = True
@@ -159,6 +160,38 @@ class NativeServiceTestCase(unittest.TestCase):
         self.assertEqual(inspection.status, "missing")
         self.assertIn("not configured", inspection.message)
         self.assertEqual(inspection.details["name"], MACOS_SERVICE_LABEL)
+
+    def test_macos_failed_launch_agent_is_reported_separately(self):
+        runner = RecordingRunner()
+        manager = MacOSLaunchAgent(
+            self.settings,
+            runner=runner,
+            home=self.home,
+            uid=501,
+        )
+        manager.restart()
+        runner.launch_output = "state = exited\nlast exit code = 1\n"
+
+        inspection = manager.inspect()
+
+        self.assertEqual(inspection.status, "failed")
+        self.assertIn("exited with code 1", inspection.message)
+
+    def test_macos_loaded_but_inactive_launch_agent_is_stopped(self):
+        runner = RecordingRunner()
+        manager = MacOSLaunchAgent(
+            self.settings,
+            runner=runner,
+            home=self.home,
+            uid=501,
+        )
+        manager.restart()
+        runner.launch_output = "state = not running\nlast exit code = 0\n"
+
+        inspection = manager.inspect()
+
+        self.assertEqual(inspection.status, "stopped")
+        self.assertIn("not running", inspection.message)
 
     def test_factory_uses_platform_specific_backend(self):
         runner = RecordingRunner()

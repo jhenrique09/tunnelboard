@@ -21,10 +21,32 @@
   const regularChecks = $derived(
     report.checks.filter((check) => !['sing_box_binary', 'sing_box_service'].includes(check.id))
   );
-  const singBoxStatus = $derived(
-    singBoxBinary?.status !== 'ready'
-      ? (singBoxBinary?.status ?? 'missing')
-      : (singBoxService?.status ?? 'missing')
+  const serviceState = $derived.by(() => {
+    const reported = singBoxService?.details.service_state;
+    if (reported === 'running' || reported === 'not_configured' || reported === 'stopped' || reported === 'failed') {
+      return reported;
+    }
+    if (singBoxService?.status === 'ready') return 'running';
+    if (singBoxService?.status === 'incompatible') return 'failed';
+    return 'not_configured';
+  });
+  const serviceBadgeStatus = $derived(
+    serviceState === 'running'
+      ? 'ready'
+      : serviceState === 'stopped'
+        ? 'warning'
+        : serviceState === 'failed'
+          ? 'failed'
+          : 'missing'
+  );
+  const serviceLabel = $derived(
+    serviceState === 'running'
+      ? 'Running'
+      : serviceState === 'stopped'
+        ? 'Stopped'
+        : serviceState === 'failed'
+          ? 'Failed'
+          : 'Not configured'
   );
 </script>
 
@@ -43,8 +65,8 @@
 
   <article class="sing-box-service">
     <div class="service-copy">
-      <StatusBadge status={singBoxStatus} label={singBoxStatus === 'ready' ? 'ready' : 'action needed'} />
-      <h3>Sing-box service</h3>
+      <StatusBadge status={serviceBadgeStatus} label={serviceLabel} />
+      <h3>Sing-box Service</h3>
       <p>Native host routing managed by VPN Hub.</p>
     </div>
     <div class="service-facts">
@@ -72,13 +94,17 @@
         <button class="button install" disabled={busy} onclick={() => oninstall(singBoxBinary.expected_version ?? '')}>
           Install sing-box {singBoxBinary.expected_version}
         </button>
-      {:else if singBoxService && singBoxService.status !== 'ready' && report.platform === 'Darwin'}
+      {:else if singBoxBinary?.status === 'ready' && serviceState !== 'running' && report.platform === 'Darwin'}
+        <span class="next-step">Next step</span>
         <button class="button install" disabled={busy} onclick={onsetup}>
           Set up routing service
         </button>
-        <small>Creates a user LaunchAgent. No administrator permission required.</small>
-      {:else if singBoxService?.remediation && singBoxService.status !== 'ready'}
+        <small>Creates a user LaunchAgent on macOS. No administrator permission required.</small>
+      {:else if singBoxBinary?.status === 'ready' && singBoxService?.remediation && serviceState !== 'running'}
+        <span class="next-step">Next step</span>
         <small>{singBoxService.remediation}</small>
+      {:else if serviceState === 'running'}
+        <small class="active-copy">The native routing service is active.</small>
       {/if}
     </div>
   </article>
@@ -112,6 +138,8 @@
   .service-facts strong { font-size: 0.8rem; line-height: 1.4; overflow-wrap: anywhere; }
   .service-action { display: grid; justify-items: end; gap: 0.6rem; max-width: 18rem; }
   .service-action small { margin: 0; text-align: right; }
+  .next-step { color: var(--amber); font-size: 0.62rem; font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase; }
+  .active-copy { color: var(--mint); }
   .check-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border: 1px solid var(--line); }
   article { min-height: 9.5rem; padding: 1.1rem; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); background: rgba(11, 19, 27, 0.6); }
   article:nth-child(3n) { border-right: 0; }

@@ -27,6 +27,10 @@
   const singBoxServiceReady = $derived(
     prerequisites?.checks.find((check) => check.id === 'sing_box_service')?.status === 'ready'
   );
+  const singBoxBinaryReady = $derived(
+    prerequisites?.checks.find((check) => check.id === 'sing_box_binary')?.status === 'ready'
+  );
+  const hasPendingRoutes = $derived(vpns.some((vpn) => vpn.routes_pending_apply));
 
   const actionFailureTitles = {
     start: 'VPN start failed',
@@ -122,7 +126,7 @@
     failure = '';
     try {
       await waitForOperation(
-        await client.applyRoutes(),
+        await client.setupRoutingService(),
         'sing-box service setup failed'
       );
       prerequisites = await client.prerequisites();
@@ -295,8 +299,21 @@
             </div>
             <div class="route-actions">
               <p>Destination ownership is exclusive across VPNs.</p>
-              {#if vpns.some((vpn) => vpn.routes_pending_apply) && singBoxServiceReady}
-                <button class="button apply" disabled={activeOperation !== null} onclick={applyRoutes}>Apply pending routes</button>
+              {#if hasPendingRoutes}
+                <button
+                  class="button apply"
+                  disabled={activeOperation !== null || !singBoxServiceReady}
+                  title={!singBoxServiceReady ? 'The Sing-box Service must be running before routes can be applied.' : undefined}
+                  onclick={applyRoutes}
+                >Apply pending routes</button>
+                {#if !singBoxServiceReady}
+                  <small class="route-recommendation">
+                    {singBoxBinaryReady
+                      ? 'Set up or start the Sing-box Service before applying routes.'
+                      : 'Install sing-box, then set up the routing service before applying routes.'}
+                    <a href="#prerequisites">Open service setup</a>
+                  </small>
+                {/if}
               {/if}
             </div>
           </div>
@@ -388,8 +405,10 @@
   }
   .route-actions { display: flex; align-items: end; flex-direction: column; gap: 0.65rem; }
   .route-actions p { max-width: 24rem; margin: 0; color: var(--muted); font-size: 0.76rem; text-align: right; }
+  .route-recommendation { max-width: 27rem; color: var(--amber); font-size: 0.7rem; line-height: 1.4; text-align: right; }
+  .route-recommendation a { display: block; margin-top: 0.2rem; color: var(--blue); }
   .route-actions .apply { min-height: 2.2rem; padding: 0.45rem 0.7rem; border-color: var(--amber); color: #180f02; background: var(--amber); }
-  @media (max-width: 760px) { .route-actions { align-items: start; } .route-actions p { text-align: left; } }
+  @media (max-width: 760px) { .route-actions { align-items: start; } .route-actions p, .route-recommendation { text-align: left; } }
 </style>
 
 {#if showWizard}

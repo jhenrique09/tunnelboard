@@ -275,7 +275,11 @@ Funcionalidades disponíveis nesta fase:
 - instalação assíncrona e explícita da versão fixada do sing-box no armazenamento
   local, com verificação de checksum, versão e configuração;
 - painel unificado **Sing-box Service**, com estado do binário, serviço nativo,
-  configuração gerenciada e próxima ação necessária;
+  configuração gerenciada, estados **Not configured**, **Stopped**, **Running** e
+  **Failed**, além da próxima ação necessária;
+- setup explícito do serviço de roteamento, separado da aplicação de rotas; no
+  macOS, a interface informa que será criado um LaunchAgent do usuário sem exigir
+  permissão administrativa;
 - assistente para importar um perfil OpenVPN, arquivos externos referenciados e
   credenciais opcionais;
 - armazenamento local de perfil e `.env`, com permissões restritas;
@@ -293,7 +297,11 @@ Funcionalidades disponíveis nesta fase:
   de adição, edição e remoção;
 - indicação explícita do cliente proprietário quando existe conflito.
 - estado visível de rotas pendentes e aplicação explícita com geração, validação,
-  instalação, reload, verificação de TUN/API local e rollback em caso de falha.
+  instalação, reload, verificação de TUN/API local e rollback em caso de falha; a
+  ação permanece visível, porém desabilitada com orientação quando o serviço
+  sing-box não está ativo;
+- diagnóstico de portas capaz de reconhecer bindings SOCKS5 publicados pelos
+  próprios projetos Compose do VPN Hub, sem tratá-los como conflitos externos.
 
 O importador recebe um único `.ovpn` e até 32 arquivos auxiliares referenciados por
 nome relativo, como CA, certificado e chave. O bundle completo é limitado a 10 MiB,

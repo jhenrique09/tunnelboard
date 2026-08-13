@@ -74,6 +74,27 @@ class PrerequisiteTestCase(unittest.TestCase):
         config.write_text(json.dumps(BASE_CONFIG), encoding="utf-8")
         return config
 
+    def make_project_with_client(self, temporary):
+        root = Path(temporary)
+        (root / "clients").mkdir()
+        document = json.loads(json.dumps(BASE_CONFIG))
+        document["clients"] = [
+            {
+                "name": "alpha",
+                "index": 1,
+                "type": "openvpn",
+                "config": "alpha.ovpn",
+                "domains": [],
+                "internal_dns": None,
+                "subnets": [],
+                "test_hosts": [],
+                "databases": [],
+            }
+        ]
+        config = root / "clients.json"
+        config.write_text(json.dumps(document), encoding="utf-8")
+        return config
+
     def test_default_check_is_read_only_and_omits_the_optional_deep_probe(self):
         runtime = RuntimeAdapter("docker", "docker", "orbstack", "28", "28", "2")
         runner = RecordingRunner()
@@ -95,6 +116,9 @@ class PrerequisiteTestCase(unittest.TestCase):
         checks = {check.id: check for check in report.checks}
         self.assertNotIn("container_capabilities", checks)
         self.assertEqual(checks["sing_box_service"].status, "ready")
+        self.assertEqual(
+            checks["sing_box_service"].details["service_state"], "running"
+        )
         self.assertTrue(report.ready)
         self.assertFalse(any("run" in call for call in runner.calls))
         self.assertTrue(json.loads(json_report(report))["ready"])
@@ -193,6 +217,78 @@ class PrerequisiteTestCase(unittest.TestCase):
         checks = {check.id: check for check in report.checks}
         self.assertEqual(checks["container_capabilities"].status, "incompatible")
         self.assertTrue(any(call[1:3] == ["rm", "--force"] for call in runner.calls))
+
+    def test_port_published_by_vpnhub_container_is_not_a_conflict(self):
+        runtime = RuntimeAdapter("docker", "docker", "orbstack", "28", "28", "2")
+
+        def runner(arguments):
+            arguments = list(arguments)
+            if ".Config.Labels" in " ".join(arguments):
+                return subprocess.CompletedProcess(
+                    arguments,
+                    0,
+                    json.dumps({"com.docker.compose.project": "vpnhub-alpha"}),
+                    "",
+                )
+            if arguments[1:3] == ["port", "vpnhub-alpha"]:
+                return subprocess.CompletedProcess(
+                    arguments, 0, "127.0.0.1:1081\n", ""
+                )
+            if arguments[-1:] == ["version"]:
+                return subprocess.CompletedProcess(
+                    arguments, 0, "sing-box version 1.13.12\n", ""
+                )
+            return subprocess.CompletedProcess(arguments, 0, "", "")
+
+        with tempfile.TemporaryDirectory() as temporary:
+            config = self.make_project_with_client(temporary)
+            with (
+                patch(
+                    "vpnhub.prerequisites.find_sing_box_binary",
+                    return_value="/local/sing-box",
+                ),
+                patch("vpnhub.prerequisites.local_interface_networks", return_value=()),
+                patch(
+                    "vpnhub.prerequisites._port_available",
+                    side_effect=lambda _host, port: port != 1081,
+                ),
+            ):
+                report = check_prerequisites(
+                    config,
+                    runner=runner,
+                    runtime_resolver=lambda _preference: runtime,
+                )
+
+        check = next(item for item in report.checks if item.id == "local_ports")
+        self.assertEqual(check.status, "ready")
+        self.assertEqual(
+            check.details["managed_bindings"], ["socks_alpha=127.0.0.1:1081"]
+        )
+
+    def test_unmanaged_port_remains_a_conflict(self):
+        runtime = RuntimeAdapter("docker", "docker", "docker-engine")
+        runner = RecordingRunner()
+        with tempfile.TemporaryDirectory() as temporary:
+            config = self.make_project_with_client(temporary)
+            with (
+                patch("vpnhub.prerequisites.find_sing_box_binary", return_value=None),
+                patch("vpnhub.prerequisites.local_interface_networks", return_value=()),
+                patch(
+                    "vpnhub.prerequisites._port_available",
+                    side_effect=lambda _host, port: port != 1081,
+                ),
+            ):
+                report = check_prerequisites(
+                    config,
+                    runner=runner,
+                    runtime_resolver=lambda _preference: runtime,
+                )
+
+        check = next(item for item in report.checks if item.id == "local_ports")
+        self.assertEqual(check.status, "incompatible")
+        self.assertEqual(
+            check.details["conflicts"], ["socks_alpha=127.0.0.1:1081"]
+        )
 
 
 if __name__ == "__main__":

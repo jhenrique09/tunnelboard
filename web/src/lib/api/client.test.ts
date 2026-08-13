@@ -24,6 +24,9 @@ class RecordingTransport implements Transport {
     if (path === '/api/v1/routes/apply') {
       return { operation: { id: 'apply-1' } } as T;
     }
+    if (path === '/api/v1/routing-service/setup') {
+      return { operation: { id: 'setup-1' } } as T;
+    }
     return { items: [] } as T;
   }
 }
@@ -114,6 +117,17 @@ describe('VpnHubClient', () => {
     expect(operation.id).toBe('apply-1');
     expect(transport.calls[0]).toMatchObject({
       path: '/api/v1/routes/apply',
+      init: { method: 'POST' }
+    });
+  });
+
+  it('keeps routing service setup separate from route activation', async () => {
+    const transport = new RecordingTransport();
+    const client = new VpnHubClient(transport);
+    const operation = await client.setupRoutingService();
+    expect(operation.id).toBe('setup-1');
+    expect(transport.calls[0]).toMatchObject({
+      path: '/api/v1/routing-service/setup',
       init: { method: 'POST' }
     });
   });

@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import platform
 import plistlib
+import re
 import subprocess
 import tempfile
 from dataclasses import dataclass
@@ -22,7 +23,7 @@ WINDOWS_SERVICE_NAME = "VPNHubSingBox"
 
 @dataclass(frozen=True)
 class NativeServiceInspection:
-    status: Literal["ready", "missing", "stopped"]
+    status: Literal["ready", "missing", "stopped", "failed"]
     message: str
     remediation: str | None
     details: dict[str, str]
@@ -134,7 +135,33 @@ class MacOSLaunchAgent:
                     "path": str(self.plist_path),
                 },
             )
-        if self._is_loaded():
+        inspection = self.runner(["launchctl", "print", self.target])
+        if inspection.returncode == 0:
+            output = inspection.stdout.lower()
+            exit_match = re.search(r"last exit code\s*=\s*(-?\d+)", output)
+            running = "state = running" in output or not output.strip()
+            if not running and exit_match and exit_match.group(1) != "0":
+                return NativeServiceInspection(
+                    "failed",
+                    f"LaunchAgent {self.label} exited with code {exit_match.group(1)}",
+                    "Review the sing-box service logs, then retry service setup.",
+                    {
+                        "kind": "launch_agent",
+                        "name": self.label,
+                        "path": str(self.plist_path),
+                    },
+                )
+            if not running:
+                return NativeServiceInspection(
+                    "stopped",
+                    f"LaunchAgent {self.label} is loaded but sing-box is not running",
+                    "Start the routing service again.",
+                    {
+                        "kind": "launch_agent",
+                        "name": self.label,
+                        "path": str(self.plist_path),
+                    },
+                )
             return NativeServiceInspection(
                 "ready",
                 f"LaunchAgent {self.label} is registered with launchd",
@@ -244,6 +271,14 @@ class LinuxSystemdService:
             )
         present = self.runner(["systemctl", "cat", LINUX_SERVICE_NAME])
         if present.returncode == 0:
+            failed = self.runner(["systemctl", "is-failed", LINUX_SERVICE_NAME])
+            if failed.returncode == 0:
+                return NativeServiceInspection(
+                    "failed",
+                    f"systemd unit {LINUX_SERVICE_NAME} is in a failed state",
+                    f"Review journalctl logs for {LINUX_SERVICE_NAME}, then restart it.",
+                    {"kind": "systemd", "name": LINUX_SERVICE_NAME},
+                )
             return NativeServiceInspection(
                 "stopped",
                 f"systemd unit {LINUX_SERVICE_NAME} is installed but inactive",
@@ -304,10 +339,22 @@ class WindowsService:
                 None,
                 details,
             )
+        exit_codes = re.findall(
+            r"(?:WIN32|SERVICE)_EXIT_CODE\s*:\s*(\d+)", result.stdout.upper()
+        )
+        failed = any(code != "0" for code in exit_codes)
         return NativeServiceInspection(
-            "stopped",
-            f"Windows service {WINDOWS_SERVICE_NAME} is installed but stopped",
-            f"Start the {WINDOWS_SERVICE_NAME} service.",
+            "failed" if failed else "stopped",
+            (
+                f"Windows service {WINDOWS_SERVICE_NAME} reported a failure"
+                if failed
+                else f"Windows service {WINDOWS_SERVICE_NAME} is installed but stopped"
+            ),
+            (
+                f"Review Windows service logs, then restart {WINDOWS_SERVICE_NAME}."
+                if failed
+                else f"Start the {WINDOWS_SERVICE_NAME} service."
+            ),
             details,
         )
 

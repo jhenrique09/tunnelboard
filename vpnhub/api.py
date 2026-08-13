@@ -555,6 +555,20 @@ def create_app(
         return route_apply.status(config_path).to_dict()
 
     @app.post(
+        f"/api/{API_VERSION}/routing-service/setup",
+        status_code=status.HTTP_202_ACCEPTED,
+    )
+    def setup_routing_service():
+        def work(update):
+            update("preparing_service", "Preparing the native routing service")
+            applied = route_apply.apply(config_path, update)
+            return applied.to_dict()
+
+        return {
+            "operation": executor.submit("setup_routing_service", work).to_dict()
+        }
+
+    @app.post(
         f"/api/{API_VERSION}/routes/apply",
         status_code=status.HTTP_202_ACCEPTED,
     )
