@@ -1,6 +1,6 @@
 <script lang="ts">
   import { ApiError, VpnHubClient } from '$lib/api/client';
-  import type { RouteConflict, RouteKind, VpnSummary } from '$lib/api/types';
+  import type { RouteConflict, RouteKind, RouteValue, VpnSummary } from '$lib/api/types';
 
   let {
     vpn,
@@ -17,9 +17,10 @@
   let kind = $state<RouteKind>('domain');
   let value = $state('');
   let end = $state('');
+  let alias = $state('');
   let busy = $state(false);
   let error = $state('');
-  let normalized = $state<string[]>([]);
+  let normalized = $state<RouteValue[]>([]);
   let conflicts = $state<RouteConflict[]>([]);
 
   async function preview() {
@@ -31,9 +32,10 @@
       const result = await client.previewRoute(vpn.id, {
         kind,
         value,
-        end: kind === 'network' && end ? end : undefined
+        end: kind === 'network' && end ? end : undefined,
+        alias: kind === 'ip' && alias.trim() ? alias.trim() : undefined
       });
-      normalized = result.routes.map((route) => route.value);
+      normalized = result.routes;
       conflicts = result.conflicts;
     } catch (reason) {
       error = reason instanceof Error ? reason.message : 'Could not validate this route.';
@@ -50,6 +52,7 @@
         kind,
         value,
         end: kind === 'network' && end ? end : undefined,
+        alias: kind === 'ip' && alias.trim() ? alias.trim() : undefined,
         transfer
       });
       onsaved();
@@ -94,6 +97,13 @@
           <input bind:value={end} placeholder="10.20.0.255" />
         </label>
       {/if}
+      {#if kind === 'ip'}
+        <label>
+          Local DNS name <span>(optional)</span>
+          <input bind:value={alias} placeholder="servicename.internal" />
+          <small>The sing-box DNS will resolve this exact name to the IP address.</small>
+        </label>
+      {/if}
 
       <button class="button secondary full" disabled={busy || !value.trim()} onclick={preview}>
         {busy ? 'Checking…' : 'Preview ownership'}
@@ -102,7 +112,9 @@
       {#if normalized.length}
         <div class="preview">
           <span>Normalized destination</span>
-          {#each normalized as item}<code>{item}</code>{/each}
+          {#each normalized as route}
+            <code>{route.alias ? `${route.alias} → ${route.value}` : route.value}</code>
+          {/each}
         </div>
       {/if}
 
@@ -139,6 +151,7 @@
   .body { display: grid; gap: 1rem; padding: 1.3rem; }
   label { display: grid; gap: 0.45rem; color: var(--muted); font-size: 0.75rem; font-weight: 700; letter-spacing: 0.04em; }
   label span { font-weight: 400; }
+  label small { color: var(--muted); font-size: 0.68rem; font-weight: 400; letter-spacing: 0; line-height: 1.4; }
   .full { width: 100%; justify-content: center; }
   .preview, .conflict { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; padding: 0.8rem; border: 1px solid var(--line); color: var(--muted); font-size: 0.76rem; }
   .preview code { color: var(--blue); }

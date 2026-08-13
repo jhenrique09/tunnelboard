@@ -210,6 +210,7 @@ class ClientService:
             "domains": [],
             "internal_dns": None,
             "subnets": [],
+            "aliases": [],
             "test_hosts": [],
             "databases": [],
         }

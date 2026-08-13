@@ -282,7 +282,8 @@ Funcionalidades disponíveis nesta fase:
   `tunnel` e `socks`, com atualização manual;
 - start, stop, restart, teste, exclusão somente do container e remoção completa da
   VPN com confirmação digitada;
-- cadastro, prévia, transferência e remoção de rotas por domínio, IP ou CIDR;
+- cadastro, prévia, transferência e remoção de rotas por domínio, IP ou CIDR, com
+  nome DNS local opcional para destinos IP;
 - indicação explícita do cliente proprietário quando existe conflito.
 - estado visível de rotas pendentes e aplicação explícita com geração, validação,
   instalação, reload, verificação de TUN/API local e rollback em caso de falha.
@@ -439,6 +440,7 @@ Destinos padrão da instalação:
 | `domains` | Raízes de domínio pertencentes ao cliente. Um prefixo `*.` é aceito e normalizado. |
 | `internal_dns` | IP do DNS interno. Obrigatório quando há destinos por domínio. |
 | `subnets` | CIDRs reais usados exclusivamente para destinos acessados por IP. |
+| `aliases` | Nomes DNS locais opcionais associados a rotas de IP exatas. Cada item contém `name` e `address`. |
 | `test_hosts` | Nomes internos resolvidos por `test` e roteados por este cliente. |
 | `databases` | Alvos TCP verificados por `test`; hostnames também viram rotas exatas. |
 | `enabled` | Booleano opcional. Quando `false`, o cliente não participa da geração. |
@@ -447,6 +449,24 @@ O gerador rejeita nomes, índices, portas e domínios duplicados; relação amb�
 domínios pai e filho; caminhos inseguros; endereços inválidos; e CIDRs sobrepostos
 entre clientes. Um banco declarado por IP precisa estar contido em uma das sub-redes
 do respectivo cliente.
+
+Uma rota do tipo IP pode receber um nome DNS local opcional pela interface. A UI
+sugere `servicename.internal`; o valor é armazenado junto ao cliente desta forma:
+
+```json
+"subnets": ["10.20.0.80/32"],
+"aliases": [
+  {
+    "name": "servicename.internal",
+    "address": "10.20.0.80"
+  }
+]
+```
+
+O alias deve ser um domínio exato e globalmente não ambíguo. Seu endereço precisa
+ter uma rota IP exata no mesmo cliente. A remoção ou transferência dessa rota
+também remove o alias anterior. O recurso não altera `/etc/hosts` e não depende do
+DNS interno da VPN.
 
 Redes iguais ou sobrepostas não podem ser diferenciadas quando a aplicação acessa
 somente o IP. Nessa situação, o projeto falha explicitamente em vez de escolher uma
@@ -537,14 +557,18 @@ A configuração gerada segue esta ordem:
 1. inspecionar o tráfego para identificar protocolos e domínios;
 2. interceptar DNS e encaminhá-lo ao módulo interno do sing-box;
 3. opcionalmente rejeitar QUIC em UDP/443;
-4. rotear domínios de clientes para seus outbounds SOCKS5;
-5. rotear CIDRs declarados para seus outbounds SOCKS5;
-6. manter os demais destinos privados pela conexão direta;
-7. usar o outbound direto como fallback final.
+4. responder aliases locais pelo servidor `hosts` interno do sing-box;
+5. rotear aliases e domínios de clientes para seus outbounds SOCKS5;
+6. rotear CIDRs declarados para seus outbounds SOCKS5;
+7. manter os demais destinos privados pela conexão direta;
+8. usar o outbound direto como fallback final.
 
 Para cada cliente, o DNS interno é um servidor do tipo TCP cujo `detour` aponta
 para o outbound SOCKS correspondente. A configuração segue o formato atual de
+sing-box `1.13.12` e declara `dns-public` como `route.default_domain_resolver`, sem
+depender da compatibilidade legada para resolução implícita. Consulte
 [DNS TCP](https://sing-box.sagernet.org/configuration/dns/server/tcp/),
+[DNS Hosts](https://sing-box.sagernet.org/configuration/dns/server/hosts/),
 [outbound SOCKS](https://sing-box.sagernet.org/configuration/outbound/socks/) e
 [ações explícitas de rota](https://sing-box.sagernet.org/configuration/route/rule_action/).
 

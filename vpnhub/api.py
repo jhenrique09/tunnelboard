@@ -55,6 +55,7 @@ class RouteRequest(BaseModel):
     kind: Literal["domain", "ip", "network"]
     value: str = Field(min_length=1, max_length=253)
     end: str | None = Field(default=None, min_length=1, max_length=45)
+    alias: str | None = Field(default=None, min_length=1, max_length=253)
     transfer: bool = False
 
 
@@ -277,7 +278,7 @@ def create_app(
                         config_path.resolve().parent / "clients" / client.name / ".env"
                     ).is_file(),
                     **states.observe(client.name, observations[client.name]).to_dict(),
-                    "routes": [route.__dict__ for route in client_routes(client)],
+                    "routes": [route.to_dict() for route in client_routes(client)],
                     "routes_pending_apply": apply_status.pending,
                 }
                 for client in settings.clients
@@ -472,13 +473,15 @@ def create_app(
         selected = next((item for item in settings.clients if item.name == client), None)
         if selected is None:
             raise VpnHubError(f"unknown client: {client}")
-        return {"items": [route.__dict__ for route in client_routes(selected)]}
+        return {"items": [route.to_dict() for route in client_routes(selected)]}
 
     @app.post(f"/api/{API_VERSION}/vpns/{{client}}/routes/preview")
     def preview_route(client: str, payload: RouteRequest):
-        preview = routes.preview(client, payload.kind, payload.value, payload.end)
+        preview = routes.preview(
+            client, payload.kind, payload.value, payload.end, payload.alias
+        )
         return {
-            "routes": [route.__dict__ for route in preview.routes],
+            "routes": [route.to_dict() for route in preview.routes],
             "conflicts": list(preview.conflicts),
         }
 
@@ -489,10 +492,11 @@ def create_app(
             payload.kind,
             payload.value,
             payload.end,
+            payload.alias,
             transfer=payload.transfer,
         )
         return {
-            "routes": [route.__dict__ for route in added],
+            "routes": [route.to_dict() for route in added],
             "pending_apply": route_apply.status(config_path).pending,
         }
 
@@ -504,7 +508,7 @@ def create_app(
     ):
         removed = routes.remove(client, kind, value)
         return {
-            "route": removed.__dict__,
+            "route": removed.to_dict(),
             "pending_apply": route_apply.status(config_path).pending,
         }
 

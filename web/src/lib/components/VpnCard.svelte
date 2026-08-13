@@ -53,7 +53,7 @@
     {#if vpn.routes.length}
       {#each vpn.routes.slice(0, 3) as route}
         <button class="route-chip" title={`Remove ${route.value}`} onclick={() => onremoveroute(vpn, route)}>
-          <code>{route.value}</code><span>×</span>
+          <code>{route.alias ? `${route.alias} → ${route.value}` : route.value}</code><span>×</span>
         </button>
       {/each}
     {:else}

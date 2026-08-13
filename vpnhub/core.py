@@ -70,6 +70,12 @@ class DatabaseTarget:
 
 
 @dataclass(frozen=True)
+class LocalAlias:
+    name: str
+    address: ipaddress.IPv4Address | ipaddress.IPv6Address
+
+
+@dataclass(frozen=True)
 class Client:
     name: str
     index: int
@@ -77,6 +83,7 @@ class Client:
     domains: tuple[str, ...]
     internal_dns: str | None
     subnets: tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...]
+    aliases: tuple[LocalAlias, ...]
     test_hosts: tuple[str, ...]
     databases: tuple[DatabaseTarget, ...]
 
@@ -316,6 +323,35 @@ def parse_clients(items: list[Any]) -> tuple[Client, ...]:
                 raise VpnHubError(f"{label}.subnets contains duplicate {subnet}")
             subnets.append(subnet)
 
+        alias_items = require_list(item.get("aliases", []), f"{label}.aliases")
+        aliases: list[LocalAlias] = []
+        alias_names: set[str] = set()
+        alias_addresses: set[ipaddress.IPv4Address | ipaddress.IPv6Address] = set()
+        for offset, raw_alias in enumerate(alias_items):
+            alias_label = f"{label}.aliases[{offset}]"
+            alias = require_object(raw_alias, alias_label)
+            alias_name = normalized_domain(alias.get("name"), f"{alias_label}.name")
+            try:
+                alias_address = ipaddress.ip_address(
+                    require_string(alias.get("address"), f"{alias_label}.address")
+                )
+            except ValueError as error:
+                raise VpnHubError(f"invalid {alias_label}.address: {error}") from error
+            if alias_name in alias_names:
+                raise VpnHubError(f"{label}.aliases contains duplicate name {alias_name}")
+            if alias_address in alias_addresses:
+                raise VpnHubError(
+                    f"{label}.aliases contains more than one name for {alias_address}"
+                )
+            alias_network = ipaddress.ip_network(alias_address)
+            if alias_network not in subnets:
+                raise VpnHubError(
+                    f"{alias_label}.address must have an exact IP route in {label}.subnets"
+                )
+            alias_names.add(alias_name)
+            alias_addresses.add(alias_address)
+            aliases.append(LocalAlias(alias_name, alias_address))
+
         database_items = require_list(item.get("databases", []), f"{label}.databases")
         databases: list[DatabaseTarget] = []
         database_names: set[str] = set()
@@ -368,12 +404,14 @@ def parse_clients(items: list[Any]) -> tuple[Client, ...]:
                 domains=domains,
                 internal_dns=internal_dns,
                 subnets=tuple(subnets),
+                aliases=tuple(aliases),
                 test_hosts=test_hosts,
                 databases=tuple(databases),
             )
         )
 
     validate_domain_overlap(clients)
+    validate_alias_overlap(clients)
     validate_cidr_overlap(clients)
     return tuple(sorted(clients, key=lambda client: client.index))
 
@@ -400,6 +438,37 @@ def validate_domain_overlap(clients: Sequence[Client]) -> None:
                 raise VpnHubError(
                     f"ambiguous domain overlap: {left_name} {left} conflicts with "
                     f"{right_name} {right}"
+                )
+
+
+def validate_alias_overlap(clients: Sequence[Client]) -> None:
+    routed_domains = [
+        (client.name, domain)
+        for client in clients
+        for domain in client_routing_domains(client)
+    ]
+    aliases = [
+        (client.name, alias.name)
+        for client in clients
+        for alias in client.aliases
+    ]
+    for alias_owner, alias_name in aliases:
+        for domain_owner, domain in routed_domains:
+            if (
+                alias_name == domain
+                or alias_name.endswith(f".{domain}")
+                or domain.endswith(f".{alias_name}")
+            ):
+                raise VpnHubError(
+                    f"local alias overlap: {alias_owner} {alias_name} conflicts with "
+                    f"{domain_owner} {domain}"
+                )
+    for offset, (left_owner, left) in enumerate(aliases):
+        for right_owner, right in aliases[offset + 1 :]:
+            if left == right or left.endswith(f".{right}") or right.endswith(f".{left}"):
+                raise VpnHubError(
+                    f"local alias overlap: {left_owner} {left} conflicts with "
+                    f"{right_owner} {right}"
                 )
 
 
@@ -459,6 +528,20 @@ def build_sing_box_config(settings: Settings) -> dict[str, Any]:
             {"network": "udp", "port": 443, "action": "reject", "method": "drop"}
         )
 
+    local_aliases = {
+        alias.name: str(alias.address)
+        for client in settings.clients
+        for alias in client.aliases
+    }
+    if local_aliases:
+        dns_servers.append(
+            {
+                "type": "hosts",
+                "tag": "dns-local-aliases",
+                "predefined": local_aliases,
+            }
+        )
+
     for client in settings.clients:
         domains = client_routing_domains(client)
         outbounds.append(
@@ -471,6 +554,15 @@ def build_sing_box_config(settings: Settings) -> dict[str, Any]:
                 "network": "tcp",
             }
         )
+        if client.aliases:
+            alias_domains = [alias.name for alias in client.aliases]
+            alias_rule = {"domain": alias_domains}
+            dns_rules.append(
+                {**alias_rule, "action": "route", "server": "dns-local-aliases"}
+            )
+            route_rules.append(
+                {**alias_rule, "action": "route", "outbound": client.tag}
+            )
         if domains:
             domain_rule = {
                 "domain": list(domains),

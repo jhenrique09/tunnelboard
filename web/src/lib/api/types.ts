@@ -31,6 +31,7 @@ export interface PrerequisiteReport {
 export interface RouteValue {
   kind: RouteKind;
   value: string;
+  alias?: string;
 }
 
 export interface RouteConflict {
@@ -71,6 +72,7 @@ export interface RouteInput {
   kind: RouteKind;
   value: string;
   end?: string;
+  alias?: string;
   transfer?: boolean;
 }
 

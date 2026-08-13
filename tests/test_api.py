@@ -174,6 +174,37 @@ class ApiTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(add.json()["code"], "route_conflict")
         self.assertEqual(add.json()["existing"], "10.0.0.0/24")
 
+    async def test_ip_route_accepts_a_local_dns_alias(self):
+        payload = {
+            "kind": "ip",
+            "value": "10.1.0.8",
+            "alias": "Database.Internal",
+        }
+        preview = await self.client.post(
+            "/api/v1/vpns/beta/routes/preview",
+            json=payload,
+            headers=self.mutable_headers,
+        )
+        self.assertEqual(
+            preview.json()["routes"],
+            [
+                {
+                    "kind": "ip",
+                    "value": "10.1.0.8/32",
+                    "alias": "database.internal",
+                }
+            ],
+        )
+
+        added = await self.client.post(
+            "/api/v1/vpns/beta/routes",
+            json=payload,
+            headers=self.mutable_headers,
+        )
+        self.assertEqual(added.status_code, 200)
+        routes = (await self.client.get("/api/v1/vpns/beta/routes")).json()["items"]
+        self.assertEqual(routes[0]["alias"], "database.internal")
+
     async def test_explicit_transfer_and_remove_are_persisted(self):
         transfer = await self.client.post(
             "/api/v1/vpns/beta/routes",

@@ -66,6 +66,7 @@ class ClientServiceTestCase(unittest.TestCase):
             self.assertEqual(stat.S_IMODE(credentials.stat().st_mode), 0o600)
             document = json.loads(config.read_text(encoding="utf-8"))
             self.assertEqual(document["clients"][0]["subnets"], [])
+            self.assertEqual(document["clients"][0]["aliases"], [])
             self.assertTrue((root / "generated/clients/alpha/compose.yaml").is_file())
 
     def test_profile_with_missing_external_reference_is_rejected(self):

@@ -25,7 +25,7 @@ def configuration(clients):
     }
 
 
-def client(name, index, domains=None, subnets=None):
+def client(name, index, domains=None, subnets=None, aliases=None):
     return {
         "name": name,
         "index": index,
@@ -34,6 +34,7 @@ def client(name, index, domains=None, subnets=None):
         "domains": domains or [],
         "internal_dns": "10.0.0.53" if domains else None,
         "subnets": subnets or [],
+        "aliases": aliases or [],
         "test_hosts": [],
         "databases": [],
     }
@@ -61,6 +62,44 @@ class RouteServiceTestCase(unittest.TestCase):
         )
         with self.assertRaisesRegex(VpnHubError, "host bits"):
             normalize_routes("network", "10.0.0.1/24")
+
+        aliased = normalize_routes("ip", "10.0.0.7", alias="ServiceName.Internal")
+        self.assertEqual(aliased[0].alias, "servicename.internal")
+        with self.assertRaisesRegex(VpnHubError, "only for IP routes"):
+            normalize_routes("network", "10.0.0.0/24", alias="service.internal")
+
+    def test_ip_alias_is_persisted_listed_and_removed_with_its_route(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path, service = self.make_service(temporary, [client("alpha", 1)])
+
+            service.add("alpha", "ip", "10.0.0.7", alias="database.internal")
+            settings = load_settings(path)
+            route = service.preview("alpha", "ip", "10.0.0.7", alias="database.internal")
+
+            self.assertEqual(route.routes[0].alias, "database.internal")
+            self.assertEqual(settings.clients[0].aliases[0].name, "database.internal")
+            self.assertEqual(
+                json.loads(path.read_text(encoding="utf-8"))["clients"][0]["aliases"],
+                [{"name": "database.internal", "address": "10.0.0.7"}],
+            )
+
+            service.remove("alpha", "ip", "10.0.0.7")
+            document = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(document["clients"][0]["aliases"], [])
+
+    def test_ip_alias_conflicts_with_another_clients_domain(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            _path, service = self.make_service(
+                temporary,
+                [client("alpha", 1, domains=["corp.internal"]), client("beta", 2)],
+            )
+
+            preview = service.preview(
+                "beta", "ip", "10.1.0.8", alias="database.corp.internal"
+            )
+
+            self.assertEqual(preview.conflicts[0]["requested"], "database.corp.internal")
+            self.assertEqual(preview.conflicts[0]["owner"], "alpha")
 
     def test_preview_shows_domain_owner(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -97,6 +136,36 @@ class RouteServiceTestCase(unittest.TestCase):
             beta = document["clients"][1]
             self.assertEqual(alpha["subnets"], ["10.0.0.128/25"])
             self.assertEqual(beta["subnets"], ["10.0.0.0/25"])
+
+    def test_explicit_ip_transfer_removes_the_previous_alias(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path, service = self.make_service(
+                temporary,
+                [
+                    client(
+                        "alpha",
+                        1,
+                        subnets=["10.0.0.8/32"],
+                        aliases=[{"name": "old.internal", "address": "10.0.0.8"}],
+                    ),
+                    client("beta", 2),
+                ],
+            )
+
+            service.add(
+                "beta",
+                "ip",
+                "10.0.0.8",
+                alias="new.internal",
+                transfer=True,
+            )
+            document = json.loads(path.read_text(encoding="utf-8"))
+
+            self.assertEqual(document["clients"][0]["aliases"], [])
+            self.assertEqual(
+                document["clients"][1]["aliases"],
+                [{"name": "new.internal", "address": "10.0.0.8"}],
+            )
 
     def test_remove_requires_exact_ownership(self):
         with tempfile.TemporaryDirectory() as temporary:

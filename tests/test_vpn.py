@@ -9,6 +9,19 @@ from unittest.mock import patch
 import vpn
 
 
+LOCAL_SING_BOX = (
+    Path(__file__).resolve().parents[1]
+    / "data"
+    / "runtime"
+    / "sing-box"
+    / "1.13.12"
+    / "sing-box"
+)
+SING_BOX_BINARY = shutil.which("sing-box") or (
+    str(LOCAL_SING_BOX) if LOCAL_SING_BOX.is_file() else None
+)
+
+
 class Socks5ProbeSocket:
     def __init__(self, responses):
         self.responses = list(responses)
@@ -100,6 +113,7 @@ class VpnHubTestCase(unittest.TestCase):
         generated = json.loads(
             (self.root / "generated/sing-box/config.json").read_text(encoding="utf-8")
         )
+        self.assertEqual(generated["route"]["default_domain_resolver"], "dns-public")
         self.assertEqual(warnings, [])
         self.assertEqual(generated["route"]["final"], "direct")
         self.assertEqual(generated["outbounds"], [{"type": "direct", "tag": "direct"}])
@@ -170,14 +184,14 @@ class VpnHubTestCase(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stderr)
 
-    @unittest.skipUnless(shutil.which("sing-box"), "sing-box is not installed")
+    @unittest.skipUnless(SING_BOX_BINARY, "sing-box is not installed")
     def test_generated_sing_box_config_is_accepted_by_binary(self):
         self.write_client_files()
         settings = self.write_config(base_config([valid_client()]))
         vpn.generate(settings, skip_host_checks=True)
         generated = self.root / "generated/sing-box/config.json"
         result = subprocess.run(
-            ["sing-box", "check", "-c", str(generated)],
+            [SING_BOX_BINARY, "check", "-c", str(generated)],
             text=True,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -225,6 +239,55 @@ class VpnHubTestCase(unittest.TestCase):
             rule for rule in generated["route"]["rules"] if "domain" in rule
         )
         self.assertEqual(domain_route["outbound"], "vpn-acme")
+
+    def test_local_ip_alias_uses_the_hosts_dns_server(self):
+        client = valid_client()
+        client["domains"] = []
+        client["internal_dns"] = None
+        client["databases"] = []
+        client["subnets"] = ["10.20.0.8/32"]
+        client["aliases"] = [
+            {"name": "database.internal", "address": "10.20.0.8"}
+        ]
+        settings = self.write_config(base_config([client]))
+
+        generated = vpn.build_sing_box_config(settings)
+
+        hosts = next(
+            server
+            for server in generated["dns"]["servers"]
+            if server["tag"] == "dns-local-aliases"
+        )
+        self.assertEqual(hosts["type"], "hosts")
+        self.assertEqual(hosts["predefined"], {"database.internal": "10.20.0.8"})
+        dns_rule = next(
+            rule
+            for rule in generated["dns"]["rules"]
+            if rule.get("server") == "dns-local-aliases"
+        )
+        self.assertEqual(dns_rule["domain"], ["database.internal"])
+        alias_route = next(
+            rule
+            for rule in generated["route"]["rules"]
+            if rule.get("domain") == ["database.internal"]
+        )
+        self.assertEqual(alias_route["outbound"], "vpn-acme")
+        ip_route = next(
+            rule
+            for rule in generated["route"]["rules"]
+            if rule.get("ip_cidr") == ["10.20.0.8/32"]
+        )
+        self.assertEqual(ip_route["outbound"], "vpn-acme")
+        if SING_BOX_BINARY:
+            config = self.root / "local-alias-sing-box.json"
+            config.write_text(json.dumps(generated), encoding="utf-8")
+            result = subprocess.run(
+                [SING_BOX_BINARY, "check", "-c", str(config)],
+                text=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_path_traversal_is_rejected(self):
         client = valid_client()
