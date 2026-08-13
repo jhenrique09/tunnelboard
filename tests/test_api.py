@@ -86,9 +86,13 @@ class ApiTestCase(unittest.IsolatedAsyncioTestCase):
 
         class RouteApply:
             calls = []
+            pending = ("alpha",)
 
             def status(self, _config_path):
                 return RouteApplyStatus(True, False, "generated", "installed")
+
+            def pending_clients(self, _config_path):
+                return self.pending
 
             def apply(self, config_path, update):
                 self.calls.append(config_path)

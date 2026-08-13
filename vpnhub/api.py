@@ -286,7 +286,7 @@ def create_app(
     def list_vpns():
         settings = load_settings(config_path)
         observations = containers.inspect_all(settings)
-        apply_status = route_apply.status(config_path)
+        pending_clients = set(route_apply.pending_clients(config_path))
         return {
             "items": [
                 {
@@ -299,7 +299,7 @@ def create_app(
                     ).is_file(),
                     **states.observe(client.name, observations[client.name]).to_dict(),
                     "routes": [route.to_dict() for route in client_routes(client)],
-                    "routes_pending_apply": apply_status.pending,
+                    "routes_pending_apply": client.name in pending_clients,
                 }
                 for client in settings.clients
             ]

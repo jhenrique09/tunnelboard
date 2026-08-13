@@ -8,10 +8,13 @@ import platform
 import stat
 import time
 from dataclasses import asdict, dataclass
+from typing import Any
 from pathlib import Path
 
 from .core import (
+    Client,
     Settings,
+    build_sing_box_config,
     command_deactivate,
     command_install,
     command_reload,
@@ -34,6 +37,64 @@ class RouteApplyStatus:
 
     def to_dict(self) -> dict[str, object]:
         return asdict(self)
+
+
+def _objects(value: object) -> list[dict[str, Any]]:
+    return [item for item in value if isinstance(item, dict)] if isinstance(value, list) else []
+
+
+def _section(document: object, key: str) -> dict[str, Any]:
+    if not isinstance(document, dict):
+        return {}
+    value = document.get(key)
+    return value if isinstance(value, dict) else {}
+
+
+def client_config_slice(document: object, client: Client) -> dict[str, Any]:
+    """The part of a sing-box configuration that belongs to one client.
+
+    Everything the generator emits for a client is keyed by its outbound tag, except
+    local aliases, which share one hosts server and are matched by alias name.
+    """
+    tag = client.tag
+    alias_names = {alias.name for alias in client.aliases}
+    dns = _section(document, "dns")
+    servers = _objects(dns.get("servers"))
+    internal = [server for server in servers if server.get("detour") == tag]
+    internal_tags = {server.get("tag") for server in internal}
+    predefined = next(
+        (
+            _section(server, "predefined")
+            for server in servers
+            if server.get("type") == "hosts"
+        ),
+        {},
+    )
+    rules = _objects(dns.get("rules"))
+    return {
+        "outbounds": [
+            outbound
+            for outbound in _objects(document.get("outbounds") if isinstance(document, dict) else None)
+            if outbound.get("tag") == tag
+        ],
+        "dns_servers": internal,
+        "dns_rules": [
+            rule
+            for rule in rules
+            if rule.get("server") in internal_tags
+            or (alias_names & set(rule.get("domain") or []))
+        ],
+        "route_rules": [
+            rule
+            for rule in _objects(_section(document, "route").get("rules"))
+            if rule.get("outbound") == tag
+        ],
+        "aliases": {
+            name: address
+            for name, address in predefined.items()
+            if name in alias_names
+        },
+    }
 
 
 class RouteApplyService:
@@ -73,6 +134,28 @@ class RouteApplyService:
             and generated_hash == installed_hash
         )
         return RouteApplyStatus(pending, source_current, generated_hash, installed_hash)
+
+    def pending_clients(self, config_path: Path) -> tuple[str, ...]:
+        """Clients whose own routes are not in the installed configuration yet.
+
+        Built from the current source rather than from ``generated/``, because a
+        route edit changes ``clients.json`` without regenerating anything.
+        """
+        settings = load_settings(config_path)
+        try:
+            desired = build_sing_box_config(settings)
+        except VpnHubError:
+            return tuple(client.name for client in settings.clients)
+        try:
+            installed = json.loads(settings.install_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            installed = {}
+        return tuple(
+            client.name
+            for client in settings.clients
+            if client_config_slice(desired, client)
+            != client_config_slice(installed, client)
+        )
 
     def apply(self, config_path: Path, update=lambda _step, _message: None) -> RouteApplyStatus:
         settings = load_settings(config_path)

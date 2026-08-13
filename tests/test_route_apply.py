@@ -161,3 +161,100 @@ class RouteApplyTestCase(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def vpn_client(name, index, *, subnets, aliases=None):
+    return {
+        "name": name,
+        "index": index,
+        "type": "openvpn",
+        "config": f"{name}.ovpn",
+        "domains": [],
+        "internal_dns": None,
+        "subnets": subnets,
+        "aliases": aliases or [],
+        "test_hosts": [],
+        "databases": [],
+    }
+
+
+class PendingClientsTestCase(unittest.TestCase):
+    """Pending apply is per connection: adding one must not flag the others."""
+
+    def build(self, temporary, clients):
+        root = Path(temporary)
+        target = root / "installed/config.json"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        source = root / "clients.json"
+        document = config(target)
+        document["clients"] = clients
+        source.write_text(json.dumps(document), encoding="utf-8")
+        for client in clients:
+            profile = root / "clients" / client["name"] / client["config"]
+            profile.parent.mkdir(parents=True, exist_ok=True)
+            profile.write_text("client\n", encoding="utf-8")
+        return source, target
+
+    def install_current(self, source, target):
+        from vpnhub.core import build_sing_box_config
+
+        target.write_text(
+            json.dumps(build_sing_box_config(load_settings(source))), encoding="utf-8"
+        )
+
+    def test_nothing_is_pending_when_the_installed_config_matches(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            source, target = self.build(
+                temporary,
+                [
+                    vpn_client("alpha", 1, subnets=["10.1.0.0/24"]),
+                    vpn_client("beta", 2, subnets=["10.2.0.0/24"]),
+                ],
+            )
+            self.install_current(source, target)
+
+            self.assertEqual(RouteApplyService().pending_clients(source), ())
+
+    def test_adding_a_connection_does_not_flag_the_existing_one(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            source, target = self.build(
+                temporary, [vpn_client("alpha", 1, subnets=["10.1.0.0/24"])]
+            )
+            self.install_current(source, target)
+            document = json.loads(source.read_text(encoding="utf-8"))
+            document["clients"].append(vpn_client("beta", 2, subnets=["10.2.0.0/24"]))
+            source.write_text(json.dumps(document), encoding="utf-8")
+            (Path(temporary) / "clients/beta").mkdir(parents=True, exist_ok=True)
+            (Path(temporary) / "clients/beta/beta.ovpn").write_text("c\n", encoding="utf-8")
+
+            self.assertEqual(RouteApplyService().pending_clients(source), ("beta",))
+
+    def test_editing_one_connection_routes_flags_only_that_connection(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            source, target = self.build(
+                temporary,
+                [
+                    vpn_client("alpha", 1, subnets=["10.1.0.0/24"]),
+                    vpn_client("beta", 2, subnets=["10.2.0.0/24"]),
+                ],
+            )
+            self.install_current(source, target)
+            document = json.loads(source.read_text(encoding="utf-8"))
+            document["clients"][1]["subnets"] = ["10.2.0.0/24", "10.9.0.0/24"]
+            source.write_text(json.dumps(document), encoding="utf-8")
+
+            self.assertEqual(RouteApplyService().pending_clients(source), ("beta",))
+
+    def test_every_client_is_pending_without_an_installed_configuration(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            source, _target = self.build(
+                temporary,
+                [
+                    vpn_client("alpha", 1, subnets=["10.1.0.0/24"]),
+                    vpn_client("beta", 2, subnets=["10.2.0.0/24"]),
+                ],
+            )
+
+            self.assertEqual(
+                RouteApplyService().pending_clients(source), ("alpha", "beta")
+            )
