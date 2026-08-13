@@ -338,16 +338,15 @@ class ApiTestCase(unittest.IsolatedAsyncioTestCase):
     async def test_native_service_logs_are_read_locally_with_a_bounded_tail(self):
         log_directory = Path(self.temporary.name) / "data/logs"
         log_directory.mkdir(parents=True, exist_ok=True)
-        (log_directory / "sing-box.log").write_text("started\n", encoding="utf-8")
-        (log_directory / "sing-box.error.log").write_text(
-            "FATAL service failed\n", encoding="utf-8"
+        (log_directory / "sing-box.log").write_text(
+            "started\nFATAL service failed\n", encoding="utf-8"
         )
 
         response = await self.client.get("/api/v1/routing-service/logs?tail=20")
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["tail"], 20)
-        self.assertEqual(response.json()["stdout"], "started")
+        self.assertEqual(response.json()["output"], "started\nFATAL service failed")
         self.assertEqual(response.json()["last_error"], "FATAL service failed")
 
         rejected = await self.client.get("/api/v1/routing-service/logs?tail=2001")

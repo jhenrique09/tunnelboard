@@ -27,6 +27,12 @@ class RecordingTransport implements Transport {
     if (path === '/api/v1/routing-service/setup') {
       return { operation: { id: 'setup-1' } } as T;
     }
+    if (path === '/api/v1/routing-service/stop') {
+      return { operation: { id: 'stop-1' } } as T;
+    }
+    if (path === '/api/v1/routing-service/uninstall') {
+      return { operation: { id: 'uninstall-1' } } as T;
+    }
     if (path.startsWith('/api/v1/routing-service/logs?')) {
       return { tail: 500, stdout: '', stderr: '', last_error: null } as T;
     }
@@ -133,6 +139,20 @@ describe('VpnHubClient', () => {
       path: '/api/v1/routing-service/setup',
       init: { method: 'POST' }
     });
+  });
+
+  it('keeps stopping the service separate from removing the helper', async () => {
+    const transport = new RecordingTransport();
+    const client = new VpnHubClient(transport);
+    const stopped = await client.stopRoutingService();
+    const removed = await client.uninstallRoutingService();
+    expect(stopped.id).toBe('stop-1');
+    expect(removed.id).toBe('uninstall-1');
+    expect(transport.calls.map((call) => call.path)).toEqual([
+      '/api/v1/routing-service/stop',
+      '/api/v1/routing-service/uninstall'
+    ]);
+    expect(transport.calls.every((call) => call.init?.method === 'POST')).toBe(true);
   });
 
   it('reads bounded native service logs', async () => {

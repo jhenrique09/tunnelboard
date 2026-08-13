@@ -5,6 +5,10 @@ class VpnHubError(RuntimeError):
     """An expected configuration or runtime error."""
 
 
+class ServiceSetupError(VpnHubError):
+    """A native service setup failed before the new configuration was applied."""
+
+
 class RouteConflictError(VpnHubError):
     """A route overlaps another client's destination ownership."""
 

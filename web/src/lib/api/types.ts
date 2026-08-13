@@ -70,8 +70,7 @@ export interface ComposeLogs {
 
 export interface NativeServiceLogs {
   tail: number;
-  stdout: string;
-  stderr: string;
+  output: string;
   last_error: string | null;
 }
 

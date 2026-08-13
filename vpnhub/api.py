@@ -23,7 +23,15 @@ from .clients import (
     ClientService,
 )
 from .containers import DEFAULT_LOG_TAIL, MAX_LOG_TAIL, ContainerService
-from .core import DEFAULT_CONFIG, ROOT, ensure_local_config, load_settings
+from .core import (
+    DEFAULT_CONFIG,
+    ROOT,
+    command_deactivate,
+    command_uninstall_service,
+    ensure_local_config,
+    load_settings,
+    sing_box_service_state,
+)
 from .errors import RouteConflictError, VpnHubError
 from .installation import install_configured_sing_box
 from .prerequisites import PrerequisiteReport, check_prerequisites
@@ -583,6 +591,37 @@ def create_app(
 
         return {
             "operation": executor.submit("setup_routing_service", work).to_dict()
+        }
+
+    @app.post(
+        f"/api/{API_VERSION}/routing-service/stop",
+        status_code=status.HTTP_202_ACCEPTED,
+    )
+    def stop_routing_service():
+        def work(update):
+            update("stopping_service", "Stopping the native routing service")
+            settings = load_settings(config_path)
+            command_deactivate(settings)
+            return {"state": sing_box_service_state(settings)}
+
+        return {"operation": executor.submit("stop_routing_service", work).to_dict()}
+
+    @app.post(
+        f"/api/{API_VERSION}/routing-service/uninstall",
+        status_code=status.HTTP_202_ACCEPTED,
+    )
+    def uninstall_routing_service():
+        def work(update):
+            update(
+                "removing_service",
+                "Removing the privileged routing helper; approve the macOS prompt",
+            )
+            settings = load_settings(config_path)
+            command_uninstall_service(settings)
+            return {"state": sing_box_service_state(settings)}
+
+        return {
+            "operation": executor.submit("uninstall_routing_service", work).to_dict()
         }
 
     @app.post(

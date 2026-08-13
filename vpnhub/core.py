@@ -27,7 +27,7 @@ from urllib.parse import urlparse
 
 from .errors import VpnHubError
 from .runtime import RuntimeAdapter, resolve_runtime
-from .services import native_service_manager
+from .services import native_service_manager, uninstall_native_service
 from .singbox import find_sing_box_binary
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -1139,6 +1139,10 @@ def command_deactivate(settings: Settings) -> None:
     native_service_manager(settings).stop()
 
 
+def command_uninstall_service(settings: Settings) -> None:
+    uninstall_native_service(settings)
+
+
 def socket_reachable(host: str, port: int, timeout: float = 1.0) -> bool:
     try:
         with socket.create_connection((host, port), timeout=timeout):
@@ -1483,6 +1487,10 @@ def build_parser() -> argparse.ArgumentParser:
         command_parser.add_argument("clients", nargs="*", metavar="CLIENT")
     subparsers.add_parser("install", help="install the generated sing-box config")
     subparsers.add_parser("reload", help="restart the native sing-box service")
+    subparsers.add_parser("deactivate", help="stop the native sing-box service")
+    subparsers.add_parser(
+        "uninstall-service", help="remove the privileged routing helper (macOS)"
+    )
     subparsers.add_parser("status", help="show host and client state")
     shell_parser = subparsers.add_parser("shell", help="open a client container shell")
     shell_parser.add_argument("client")
@@ -1506,6 +1514,12 @@ def main(arguments: Sequence[str] | None = None) -> int:
             command_install(settings)
         elif options.command == "reload":
             command_reload(settings)
+        elif options.command == "deactivate":
+            command_deactivate(settings)
+            print("Native sing-box service stopped.")
+        elif options.command == "uninstall-service":
+            command_uninstall_service(settings)
+            print("Privileged routing helper removed.")
         elif options.command == "status":
             command_status(settings)
         elif options.command == "shell":

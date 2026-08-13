@@ -1,16 +1,22 @@
 import argparse
+import contextlib
 import json
 import os
 import plistlib
 import socket
+import struct
 import subprocess
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from vpnhub import macos_helper as MACOS
 from vpnhub import macos_privileged_helper as HELPER
 from vpnhub.core import build_sing_box_config, load_settings
+from vpnhub.errors import VpnHubError
 from vpnhub.macos_helper import install_macos_privileged_helper
 
 
@@ -104,7 +110,10 @@ class MacOSPrivilegedHelperTestCase(unittest.TestCase):
             interpreter = root / "python3"
             interpreter.write_bytes(b"python")
             interpreter.chmod(0o755)
+            staging_root = root / "private-tmp"
+            staging_root.mkdir()
             runner_calls = []
+            staged_content = {}
 
             class Client:
                 checks = 0
@@ -117,6 +126,13 @@ class MacOSPrivilegedHelperTestCase(unittest.TestCase):
 
             def runner(arguments):
                 runner_calls.append(list(arguments))
+                staged_helper = Path(arguments[4])
+                staged_binary = Path(arguments[5])
+                staged_content["helper"] = staged_helper.read_text(encoding="utf-8")
+                staged_content["binary"] = staged_binary.read_bytes()
+                self.assertEqual(staged_helper.parent.parent, staging_root)
+                self.assertNotEqual(staged_helper, helper_source)
+                self.assertNotEqual(staged_binary, binary)
                 return subprocess.CompletedProcess(arguments, 0, "", "")
 
             with (
@@ -125,6 +141,7 @@ class MacOSPrivilegedHelperTestCase(unittest.TestCase):
                     "vpnhub.macos_helper.trusted_system_python",
                     return_value=interpreter,
                 ),
+                patch("vpnhub.macos_helper.INSTALL_STAGING_ROOT", staging_root),
             ):
                 installed = install_macos_privileged_helper(
                     settings,
@@ -138,8 +155,29 @@ class MacOSPrivilegedHelperTestCase(unittest.TestCase):
             self.assertIs(installed, client)
             self.assertEqual(runner_calls[0][0], "/usr/bin/osascript")
             self.assertIn("with administrator privileges", runner_calls[0][2])
+            self.assertEqual(staged_content["helper"], "print('helper')\n")
+            self.assertEqual(staged_content["binary"], b"binary")
+            self.assertEqual(list(staging_root.iterdir()), [])
             marker = root / "data/runtime/sing-box/privileged-helper.json"
-            self.assertEqual(json.loads(marker.read_text())["helper_version"], "1")
+            self.assertEqual(
+                json.loads(marker.read_text())["helper_version"], MACOS.HELPER_VERSION
+            )
+
+    def test_unprivileged_staging_refuses_a_symlinked_source(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            target = root / "target"
+            target.write_bytes(b"content")
+            source = root / "source"
+            source.symlink_to(target)
+
+            with self.assertRaises(VpnHubError):
+                MACOS._stage_install_file(
+                    source,
+                    root / "staged",
+                    label="test source",
+                    max_bytes=1024,
+                )
 
     def test_root_installer_creates_an_isolated_launch_daemon(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -205,6 +243,76 @@ class MacOSPrivilegedHelperTestCase(unittest.TestCase):
             self.assertEqual(plist["ProgramArguments"][1], "-I")
             self.assertEqual(plist["EnvironmentVariables"]["PYTHONNOUSERSITE"], "1")
             self.assertTrue(any(call[:2] == ["launchctl", "bootstrap"] for call in calls))
+            self.assertEqual(plist["ExitTimeOut"], HELPER.EXIT_TIMEOUT_SECONDS)
+
+    def test_reinstall_waits_for_the_previous_job_to_leave_the_domain(self):
+        # launchctl bootout returns while the label is still registered, and
+        # bootstrapping into that window fails with EIO.
+        prints = 0
+
+        def run(arguments, **_kwargs):
+            nonlocal prints
+            arguments = list(arguments)
+            if arguments[:2] == ["launchctl", "print"]:
+                prints += 1
+                return subprocess.CompletedProcess(
+                    arguments, 0 if prints <= 3 else 1, "", ""
+                )
+            return subprocess.CompletedProcess(arguments, 0, "", "")
+
+        with (
+            patch.object(HELPER.subprocess, "run", side_effect=run),
+            patch.object(HELPER, "LAUNCHCTL_POLL_SECONDS", 0),
+        ):
+            HELPER._wait_until_unloaded("system/io.vpnhub.helper")
+
+        self.assertEqual(prints, 4)
+
+    def test_reinstall_gives_up_if_the_previous_job_never_unloads(self):
+        def always_loaded(arguments, **_kwargs):
+            return subprocess.CompletedProcess(list(arguments), 0, "", "")
+
+        with (
+            patch.object(HELPER.subprocess, "run", side_effect=always_loaded),
+            patch.object(HELPER, "LAUNCHCTL_POLL_SECONDS", 0),
+            patch.object(HELPER, "LAUNCHCTL_TIMEOUT_SECONDS", 0.05),
+        ):
+            with self.assertRaisesRegex(HELPER.HelperError, "did not unload"):
+                HELPER._wait_until_unloaded("system/io.vpnhub.helper")
+
+    def test_bootstrap_retries_a_transient_input_output_error(self):
+        attempts = 0
+
+        def run(arguments, **_kwargs):
+            nonlocal attempts
+            attempts += 1
+            if attempts < 3:
+                return subprocess.CompletedProcess(
+                    list(arguments), 5, "", "Bootstrap failed: 5: Input/output error"
+                )
+            return subprocess.CompletedProcess(list(arguments), 0, "", "")
+
+        with (
+            patch.object(HELPER.subprocess, "run", side_effect=run),
+            patch.object(HELPER, "LAUNCHCTL_POLL_SECONDS", 0),
+        ):
+            HELPER._bootstrap_helper()
+
+        self.assertEqual(attempts, 3)
+
+    def test_bootstrap_reports_a_persistent_failure(self):
+        def failing(arguments, **_kwargs):
+            return subprocess.CompletedProcess(
+                list(arguments), 5, "", "Bootstrap failed: 5: Input/output error"
+            )
+
+        with (
+            patch.object(HELPER.subprocess, "run", side_effect=failing),
+            patch.object(HELPER, "LAUNCHCTL_POLL_SECONDS", 0),
+            patch.object(HELPER, "LAUNCHCTL_TIMEOUT_SECONDS", 0.05),
+        ):
+            with self.assertRaisesRegex(HELPER.HelperError, "Input/output error"):
+                HELPER._bootstrap_helper()
 
     def test_root_installer_refuses_a_symlinked_source(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -216,6 +324,452 @@ class MacOSPrivilegedHelperTestCase(unittest.TestCase):
 
             with self.assertRaises(HELPER.HelperError):
                 HELPER._read_untrusted_regular_file(link, "test source", 1024)
+
+
+RESOLVER_CONFIG = {
+    **CONFIG,
+    "clients": [
+        {
+            "name": "customer-a",
+            "index": 1,
+            "type": "openvpn",
+            "config": "customer-a.ovpn",
+            "domains": ["corp.example.com"],
+            "internal_dns": "10.0.0.53",
+            "subnets": ["192.168.5.64/32"],
+            "aliases": [{"name": "pdmgproxy.internal", "address": "192.168.5.64"}],
+            "test_hosts": [],
+            "databases": [],
+        }
+    ],
+}
+
+
+class ResolverDomainsTestCase(unittest.TestCase):
+    """macOS only reaches the tunnel resolver through /etc/resolver files."""
+
+    def generated_config(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name)
+        (root / "customer-a.ovpn").write_text("client\n", encoding="utf-8")
+        path = root / "clients.json"
+        path.write_text(json.dumps(RESOLVER_CONFIG), encoding="utf-8")
+        return build_sing_box_config(load_settings(path), system="Darwin")
+
+    def test_alias_and_internal_domains_are_collected(self):
+        config = self.generated_config()
+
+        self.assertEqual(
+            HELPER.routed_resolver_domains(config),
+            ("corp.example.com", "pdmgproxy.internal"),
+        )
+
+    def test_nameserver_is_the_tun_address(self):
+        config = self.generated_config()
+
+        self.assertEqual(HELPER.tun_resolver_address(config), "172.19.0.1")
+
+    def test_unsafe_domains_are_refused(self):
+        for value in ("../../etc/passwd", "a/b", "", ".", "a..b", 7, "-lead.internal"):
+            with self.subTest(value=value), self.assertRaises(HELPER.HelperError):
+                HELPER.resolver_domain(value)
+
+    def test_a_traversing_domain_is_refused_before_anything_is_written(self):
+        config = self.generated_config()
+        config["dns"]["rules"][0]["domain"] = ["../../../etc/resolver/evil"]
+
+        with self.assertRaises(HELPER.HelperError):
+            HELPER.validate_config_document(config)
+
+    def test_suffix_rules_drop_the_leading_dot(self):
+        self.assertEqual(HELPER.resolver_domain(".corp.example.com"), "corp.example.com")
+
+
+class ResolverFilesTestCase(unittest.TestCase):
+    def make_server(self, stack):
+        directory = Path(stack.enter_context(tempfile.TemporaryDirectory()))
+        stack.enter_context(patch.object(HELPER, "STATE_PATH", directory / "state.json"))
+        stack.enter_context(
+            patch.object(HELPER, "RESOLVER_DIRECTORY", directory / "resolver")
+        )
+        stack.enter_context(patch.object(HELPER, "DNS_FLUSH_COMMANDS", ()))
+        return HELPER.HelperServer(1000), directory / "resolver"
+
+    def test_files_are_written_and_stale_ones_removed(self):
+        with contextlib.ExitStack() as stack:
+            server, resolver = self.make_server(stack)
+
+            server._reconcile_resolvers(("a.internal", "b.internal"), "172.19.0.1")
+            self.assertEqual(
+                (resolver / "a.internal").read_text(encoding="utf-8"),
+                f"{HELPER.RESOLVER_MARKER}\nnameserver 172.19.0.1\n",
+            )
+
+            server._reconcile_resolvers(("a.internal",), "172.19.0.1")
+            self.assertTrue((resolver / "a.internal").is_file())
+            self.assertFalse((resolver / "b.internal").exists())
+
+            server._clear_resolvers()
+            self.assertFalse((resolver / "a.internal").exists())
+            self.assertEqual(server.resolver_domains, ())
+
+    def test_files_written_by_other_tools_are_never_deleted(self):
+        with contextlib.ExitStack() as stack:
+            server, resolver = self.make_server(stack)
+            resolver.mkdir(parents=True)
+            foreign = resolver / "docker.test"
+            foreign.write_text("nameserver 127.0.0.11\n", encoding="utf-8")
+            server.resolver_domains = ("docker.test",)
+
+            server._clear_resolvers()
+
+            self.assertEqual(
+                foreign.read_text(encoding="utf-8"), "nameserver 127.0.0.11\n"
+            )
+
+    def test_managed_domains_survive_a_daemon_restart(self):
+        with contextlib.ExitStack() as stack:
+            server, _resolver = self.make_server(stack)
+            server._reconcile_resolvers(("a.internal",), "172.19.0.1")
+
+            restarted = HELPER.HelperServer(1000)
+
+            self.assertEqual(restarted.resolver_domains, ("a.internal",))
+
+
+class ServiceLogsTestCase(unittest.TestCase):
+    def test_healthy_info_output_is_not_reported_as_an_error(self):
+        with contextlib.ExitStack() as stack:
+            directory = Path(stack.enter_context(tempfile.TemporaryDirectory()))
+            log = directory / "sing-box.log"
+            log.write_text(
+                "INFO inbound/tun[tun-in]: started at utun6\n"
+                "INFO sing-box started (0.01s)\n",
+                encoding="utf-8",
+            )
+            stack.enter_context(patch.object(HELPER, "SERVICE_LOG_PATH", log))
+            server = HELPER.HelperServer.__new__(HELPER.HelperServer)
+
+            logs = server._logs({"tail": 50})
+
+        self.assertIsNone(logs["last_error"])
+        self.assertIn("sing-box started", logs["output"])
+
+    def test_a_real_error_is_still_reported(self):
+        with contextlib.ExitStack() as stack:
+            directory = Path(stack.enter_context(tempfile.TemporaryDirectory()))
+            log = directory / "sing-box.log"
+            log.write_text(
+                "INFO sing-box started (0.01s)\n"
+                "ERROR connection: open connection to 10.255.7.139:1451 failed\n"
+                "INFO inbound/tun[tun-in]: started at utun6\n",
+                encoding="utf-8",
+            )
+            stack.enter_context(patch.object(HELPER, "SERVICE_LOG_PATH", log))
+            server = HELPER.HelperServer.__new__(HELPER.HelperServer)
+
+            logs = server._logs({"tail": 50})
+
+        self.assertIn("open connection to 10.255.7.139:1451", logs["last_error"])
+
+
+class UninstallTestCase(unittest.TestCase):
+    def test_unprivileged_removal_stops_first_then_prompts(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            config_path = root / "clients.json"
+            config_path.write_text(json.dumps(CONFIG), encoding="utf-8")
+            settings = load_settings(config_path)
+            helper_source = root / "macos_privileged_helper.py"
+            helper_source.write_text("print('helper')\n", encoding="utf-8")
+            interpreter = root / "python3"
+            interpreter.write_bytes(b"python")
+            interpreter.chmod(0o755)
+            staging_root = root / "private-tmp"
+            staging_root.mkdir()
+            marker = root / "data/runtime/sing-box/privileged-helper.json"
+            marker.parent.mkdir(parents=True)
+            marker.write_text("{}", encoding="utf-8")
+            order: list[str] = []
+
+            class Client:
+                def __init__(self, *_args, **_kwargs):
+                    pass
+
+                def stop(self):
+                    order.append("stop")
+                    return {}
+
+            def runner(arguments):
+                order.append("prompt")
+                self.assertEqual(arguments[0], "/usr/bin/osascript")
+                self.assertIn("uninstall --uid", arguments[2])
+                staged = Path(arguments[4])
+                self.assertEqual(staged.read_text(encoding="utf-8"), "print('helper')\n")
+                return subprocess.CompletedProcess(arguments, 0, stdout="", stderr="")
+
+            with patch.object(MACOS, "MacOSHelperClient", Client), patch.object(
+                MACOS, "INSTALL_STAGING_ROOT", staging_root
+            ), patch.object(MACOS, "trusted_system_python", lambda *_a: interpreter):
+                MACOS.uninstall_macos_privileged_helper(
+                    settings,
+                    runner=runner,
+                    uid=501,
+                    helper_source=helper_source,
+                )
+
+            self.assertEqual(order, ["stop", "prompt"])
+            self.assertFalse(marker.exists())
+            self.assertEqual(list(staging_root.iterdir()), [])
+
+    def test_removal_continues_when_the_daemon_is_already_dead(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            config_path = root / "clients.json"
+            config_path.write_text(json.dumps(CONFIG), encoding="utf-8")
+            settings = load_settings(config_path)
+            helper_source = root / "macos_privileged_helper.py"
+            helper_source.write_text("print('helper')\n", encoding="utf-8")
+            interpreter = root / "python3"
+            interpreter.write_bytes(b"python")
+            interpreter.chmod(0o755)
+            staging_root = root / "private-tmp"
+            staging_root.mkdir()
+            prompted = []
+
+            class DeadClient:
+                def __init__(self, *_args, **_kwargs):
+                    pass
+
+                def stop(self):
+                    raise VpnHubError("the macOS privileged routing helper is not available")
+
+            def runner(arguments):
+                prompted.append(arguments)
+                return subprocess.CompletedProcess(arguments, 0, stdout="", stderr="")
+
+            with patch.object(MACOS, "MacOSHelperClient", DeadClient), patch.object(
+                MACOS, "INSTALL_STAGING_ROOT", staging_root
+            ), patch.object(MACOS, "trusted_system_python", lambda *_a: interpreter):
+                MACOS.uninstall_macos_privileged_helper(
+                    settings, runner=runner, uid=501, helper_source=helper_source
+                )
+
+            self.assertEqual(len(prompted), 1)
+
+    def test_cancelled_authorization_is_reported(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            config_path = root / "clients.json"
+            config_path.write_text(json.dumps(CONFIG), encoding="utf-8")
+            settings = load_settings(config_path)
+            helper_source = root / "macos_privileged_helper.py"
+            helper_source.write_text("print('helper')\n", encoding="utf-8")
+            interpreter = root / "python3"
+            interpreter.write_bytes(b"python")
+            interpreter.chmod(0o755)
+            staging_root = root / "private-tmp"
+            staging_root.mkdir()
+
+            class Client:
+                def __init__(self, *_args, **_kwargs):
+                    pass
+
+                def stop(self):
+                    return {}
+
+            def runner(arguments):
+                return subprocess.CompletedProcess(
+                    arguments, 1, stdout="", stderr="User canceled."
+                )
+
+            with patch.object(MACOS, "MacOSHelperClient", Client), patch.object(
+                MACOS, "INSTALL_STAGING_ROOT", staging_root
+            ), patch.object(MACOS, "trusted_system_python", lambda *_a: interpreter):
+                with self.assertRaisesRegex(VpnHubError, "User canceled"):
+                    MACOS.uninstall_macos_privileged_helper(
+                        settings, runner=runner, uid=501, helper_source=helper_source
+                    )
+
+    def test_root_removal_sweeps_resolvers_and_deletes_the_install(self):
+        with contextlib.ExitStack() as stack:
+            root = Path(stack.enter_context(tempfile.TemporaryDirectory()))
+            install_root = root / "VPNHub"
+            resolver = root / "resolver"
+            logs = root / "Logs"
+            for directory in (install_root, resolver, logs):
+                directory.mkdir()
+            state = install_root / "state.json"
+            state.write_text(
+                json.dumps({"enabled": True, "resolver_domains": ["a.internal"]}),
+                encoding="utf-8",
+            )
+            (resolver / "a.internal").write_text(
+                f"{HELPER.RESOLVER_MARKER}\nnameserver 172.19.0.1\n", encoding="utf-8"
+            )
+            foreign = resolver / "docker.test"
+            foreign.write_text("nameserver 127.0.0.11\n", encoding="utf-8")
+            plist = root / "io.vpnhub.helper.plist"
+            plist.write_text("<plist/>", encoding="utf-8")
+            helper_file = root / "io.vpnhub.helper.py"
+            helper_file.write_text("# helper", encoding="utf-8")
+            calls: list[list[str]] = []
+
+            def fake_run(arguments, **_kwargs):
+                arguments = list(arguments)
+                calls.append(arguments)
+                if arguments[:2] == ["launchctl", "print"]:
+                    # Loaded until bootout runs, then gone from the domain.
+                    loaded = ["launchctl", "bootout"] not in [
+                        call[:2] for call in calls
+                    ]
+                    return subprocess.CompletedProcess(
+                        arguments, 0 if loaded else 1, stdout="", stderr=""
+                    )
+                return subprocess.CompletedProcess(arguments, 0, stdout="", stderr="")
+
+            stack.enter_context(patch.object(HELPER, "STATE_PATH", state))
+            stack.enter_context(patch.object(HELPER, "RESOLVER_DIRECTORY", resolver))
+            stack.enter_context(patch.object(HELPER, "INSTALL_ROOT", install_root))
+            stack.enter_context(patch.object(HELPER, "LOG_DIRECTORY", logs))
+            stack.enter_context(patch.object(HELPER, "PLIST_PATH", plist))
+            stack.enter_context(patch.object(HELPER, "HELPER_PATH", helper_file))
+            stack.enter_context(patch.object(HELPER, "DNS_FLUSH_COMMANDS", ()))
+            stack.enter_context(patch.object(HELPER.subprocess, "run", fake_run))
+            stack.enter_context(patch("os.geteuid", return_value=0))
+
+            HELPER.uninstall_helper(argparse.Namespace(uid=4242))
+
+            self.assertFalse((resolver / "a.internal").exists())
+            self.assertEqual(
+                foreign.read_text(encoding="utf-8"), "nameserver 127.0.0.11\n"
+            )
+            self.assertFalse(install_root.exists())
+            self.assertFalse(logs.exists())
+            self.assertFalse(plist.exists())
+            self.assertFalse(helper_file.exists())
+            self.assertTrue(any(call[:2] == ["launchctl", "bootout"] for call in calls))
+
+    def test_root_removal_requires_root(self):
+        with patch("os.geteuid", return_value=501):
+            with self.assertRaises(HELPER.HelperError):
+                HELPER.uninstall_helper(argparse.Namespace(uid=501))
+
+
+SERVE_LOOP_PROBE = """
+import importlib.util, json, os, pathlib, socket, struct, sys, threading, time
+
+source, workdir = sys.argv[1], pathlib.Path(sys.argv[2])
+spec = importlib.util.spec_from_file_location("helper_under_test", source)
+helper = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(helper)
+
+helper.ACCEPT_TIMEOUT_SECONDS = 0.02
+helper.STATE_PATH = workdir / "state.json"
+helper.CONFIG_PATH = workdir / "config.json"
+os.geteuid = lambda: 0
+
+server = helper.HelperServer(os.getuid())
+server.socket_path = workdir / "helper.sock"
+
+
+def talk():
+    try:
+        time.sleep(0.3)
+        connection = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        connection.settimeout(10)
+        connection.connect(str(server.socket_path))
+        request = json.dumps({"action": "ping"}).encode("utf-8")
+        connection.sendall(struct.pack("!I", len(request)) + request)
+        size = struct.unpack("!I", helper._read_exact(connection, 4))[0]
+        sys.stdout.write(helper._read_exact(connection, size).decode("utf-8"))
+        connection.close()
+    finally:
+        server.stopping = True
+
+
+threading.Thread(target=talk).start()
+server.serve()
+"""
+
+
+@unittest.skipUnless(hasattr(socket, "LOCAL_PEERCRED"), "requires macOS credentials")
+class HelperServeLoopTestCase(unittest.TestCase):
+    """The daemon must outlive idle accept() timeouts, or launchd crash-loops it."""
+
+    def request(self, socket_path: Path, action: str) -> dict:
+        connection = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        connection.settimeout(10)
+        try:
+            connection.connect(str(socket_path))
+            request = json.dumps({"action": action}).encode("utf-8")
+            connection.sendall(struct.pack("!I", len(request)) + request)
+            size = struct.unpack("!I", HELPER._read_exact(connection, 4))[0]
+            return json.loads(HELPER._read_exact(connection, size))
+        finally:
+            connection.close()
+
+    def test_idle_loop_keeps_answering_requests(self):
+        with contextlib.ExitStack() as stack:
+            directory = Path(stack.enter_context(tempfile.TemporaryDirectory()))
+            stack.enter_context(patch("os.geteuid", return_value=0))
+            stack.enter_context(patch.object(HELPER, "ACCEPT_TIMEOUT_SECONDS", 0.02))
+            stack.enter_context(patch.object(HELPER, "STATE_PATH", directory / "state.json"))
+            stack.enter_context(patch.object(HELPER, "CONFIG_PATH", directory / "config.json"))
+            server = HELPER.HelperServer(os.getuid())
+            server.socket_path = directory / "helper.sock"
+            answers = []
+
+            def talk():
+                try:
+                    time.sleep(0.3)  # outlast many accept() timeouts
+                    answers.append(self.request(server.socket_path, "ping"))
+                    answers.append(self.request(server.socket_path, "bogus"))
+                finally:
+                    server.stopping = True
+
+            worker = threading.Thread(target=talk)
+            worker.start()
+            server.serve()
+            worker.join(timeout=10)
+
+        self.assertEqual(
+            answers,
+            [
+                {"ok": True, "result": {"helper_version": HELPER.HELPER_VERSION}},
+                {"ok": False, "error": "unsupported helper action"},
+            ],
+        )
+
+    def test_idle_loop_survives_on_the_system_interpreter(self):
+        try:
+            interpreter = MACOS.trusted_system_python()
+        except VpnHubError as error:  # pragma: no cover - depends on the host
+            self.skipTest(str(error))
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            probe = directory / "probe.py"
+            probe.write_text(SERVE_LOOP_PROBE, encoding="utf-8")
+            result = subprocess.run(
+                [
+                    str(interpreter),
+                    str(probe),
+                    str(Path(HELPER.__file__).resolve()),
+                    str(directory),
+                ],
+                check=False,
+                text=True,
+                timeout=60,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+            )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            json.loads(result.stdout),
+            {"ok": True, "result": {"helper_version": HELPER.HELPER_VERSION}},
+        )
 
 
 if __name__ == "__main__":

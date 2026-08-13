@@ -151,6 +151,56 @@
     }
   }
 
+  async function stopSingBoxService() {
+    if (!window.confirm(
+      'Stop the native routing service? Traffic stops going through the tunnel and the /etc/resolver entries for local aliases are removed. The helper stays installed, so you can activate the routes again without another administrator prompt.'
+    )) return;
+    checking = true;
+    failure = '';
+    try {
+      await waitForOperation(
+        await client.stopRoutingService(),
+        'sing-box service stop failed'
+      );
+    } catch (reason) {
+      activeOperation = null;
+      failureTitle = 'sing-box service stop failed';
+      failure = reason instanceof Error ? reason.message : 'Could not stop the sing-box service.';
+    } finally {
+      try {
+        prerequisites = await client.prerequisites();
+      } catch {
+        // Preserve the operation error; the next explicit check can retry diagnostics.
+      }
+      checking = false;
+    }
+  }
+
+  async function uninstallSingBoxService() {
+    if (!window.confirm(
+      'Remove the VPN Hub routing helper? This stops routing and deletes the helper, its private sing-box copy, its logs, and the /etc/resolver entries it created. macOS will request administrator approval. Setting the service up again reinstalls it.'
+    )) return;
+    checking = true;
+    failure = '';
+    try {
+      await waitForOperation(
+        await client.uninstallRoutingService(),
+        'routing helper removal failed'
+      );
+    } catch (reason) {
+      activeOperation = null;
+      failureTitle = 'routing helper removal failed';
+      failure = reason instanceof Error ? reason.message : 'Could not remove the routing helper.';
+    } finally {
+      try {
+        prerequisites = await client.prerequisites();
+      } catch {
+        // Preserve the operation error; the next explicit check can retry diagnostics.
+      }
+      checking = false;
+    }
+  }
+
   async function routeSaved() {
     const selectedId = selectedVpn?.id;
     vpns = await client.vpns();
@@ -367,6 +417,8 @@
               oncheck={check}
               oninstall={installSingBox}
               onsetup={setupSingBoxService}
+              onstop={stopSingBoxService}
+              onuninstall={uninstallSingBoxService}
               onlogs={() => (showServiceLogs = true)}
             />
           </div>

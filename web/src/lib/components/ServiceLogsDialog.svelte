@@ -52,7 +52,7 @@
     {/if}
 
     <div class="toolbar">
-      <span>Last {logs?.tail ?? 500} lines · local stdout and stderr</span>
+      <span>Last {logs?.tail ?? 500} lines · local sing-box output</span>
       <button class="button secondary" disabled={loading} onclick={refresh}>
         {loading ? 'Reading…' : 'Refresh'}
       </button>
@@ -65,12 +65,7 @@
         <p class="placeholder">Reading local sing-box logs…</p>
       {:else}
         <section>
-          <h3>Standard error</h3>
-          <pre>{logs?.stderr || 'No sing-box errors are available.'}</pre>
-        </section>
-        <section>
-          <h3>Standard output</h3>
-          <pre>{logs?.stdout || 'No sing-box output is available.'}</pre>
+          <pre>{logs?.output || 'No sing-box output is available.'}</pre>
         </section>
       {/if}
     </div>
@@ -95,8 +90,6 @@
   .toolbar span, footer small { color: var(--muted); font-size: 0.7rem; }
   .toolbar .button { min-height: 2rem; padding: 0.35rem 0.65rem; }
   .output { min-height: 12rem; overflow: auto; background: #050a0f; }
-  .output section + section { border-top: 1px solid var(--line); }
-  .output h3 { position: sticky; top: 0; margin: 0; padding: 0.55rem 1.2rem; color: var(--muted); background: #081017; font-size: 0.65rem; letter-spacing: 0.08em; text-transform: uppercase; }
   pre { min-width: max-content; margin: 0; padding: 1rem 1.2rem; color: #b8c8d1; font: 0.72rem/1.55 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; white-space: pre; tab-size: 2; }
   .placeholder, .error { margin: 0; padding: 1.2rem; font-size: 0.78rem; }
   .placeholder { color: var(--muted); }

@@ -5,7 +5,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from vpnhub.core import load_settings
-from vpnhub.errors import VpnHubError
+from vpnhub.errors import ServiceSetupError, VpnHubError
 from vpnhub.route_apply import RouteApplyService
 
 
@@ -87,6 +87,36 @@ class RouteApplyTestCase(unittest.TestCase):
             self.assertFalse(target.exists())
             self.assertEqual(stopped, [target])
 
+    def test_service_setup_failure_does_not_repeat_setup_during_rollback(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            target = root / "installed/config.json"
+            target.parent.mkdir()
+            target.write_bytes(b"old config")
+            source = root / "clients.json"
+            source.write_text(json.dumps(config(target)), encoding="utf-8")
+            reloads = 0
+
+            def installer(settings):
+                settings.install_path.write_bytes(b"new config")
+
+            def reloader(_settings):
+                nonlocal reloads
+                reloads += 1
+                raise ServiceSetupError("authorization failed")
+
+            service = RouteApplyService(
+                generator=lambda _settings, skip_host_checks: None,
+                installer=installer,
+                reloader=reloader,
+            )
+
+            with self.assertRaisesRegex(ServiceSetupError, "authorization failed"):
+                service.apply(source)
+
+            self.assertEqual(target.read_bytes(), b"old config")
+            self.assertEqual(reloads, 1)
+
     def test_activation_timeout_includes_the_latest_native_service_error(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -95,7 +125,7 @@ class RouteApplyTestCase(unittest.TestCase):
             source.write_text(json.dumps(config(target)), encoding="utf-8")
             log_directory = root / "data/logs"
             log_directory.mkdir(parents=True)
-            (log_directory / "sing-box.error.log").write_text(
+            (log_directory / "sing-box.log").write_text(
                 "FATAL invalid runtime configuration\n", encoding="utf-8"
             )
             service = RouteApplyService(activation_timeout=0)

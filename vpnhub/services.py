@@ -12,9 +12,11 @@ from typing import Callable, Literal, Protocol, Sequence
 
 from .errors import VpnHubError
 from .macos_helper import (
+    HELPER_VERSION,
     MacOSHelperClient,
     helper_marker_path,
     install_macos_privileged_helper,
+    uninstall_macos_privileged_helper,
 )
 
 
@@ -24,11 +26,14 @@ DEFAULT_SERVICE_LOG_TAIL = 500
 MAX_SERVICE_LOG_TAIL = 2000
 MAX_SERVICE_LOG_CHARACTERS = 512 * 1024
 ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
+# sing-box writes every level to stderr and leaves stdout empty, so one file holds
+# the whole stream in real chronological order on every platform.
+SERVICE_LOG_NAME = "sing-box.log"
 
 
 @dataclass(frozen=True)
 class NativeServiceInspection:
-    status: Literal["ready", "missing", "stopped", "failed"]
+    status: Literal["ready", "missing", "stopped", "failed", "outdated"]
     message: str
     remediation: str | None
     details: dict[str, str]
@@ -37,8 +42,7 @@ class NativeServiceInspection:
 @dataclass(frozen=True)
 class NativeServiceLogs:
     tail: int
-    stdout: str
-    stderr: str
+    output: str
     last_error: str | None
 
     def to_dict(self) -> dict[str, object]:
@@ -88,33 +92,34 @@ def native_service_logs(
                 logs = client.logs(tail)
                 return NativeServiceLogs(
                     tail,
-                    str(logs.get("stdout") or ""),
-                    str(logs.get("stderr") or ""),
+                    str(logs.get("output") or ""),
                     str(logs["last_error"]) if logs.get("last_error") else None,
                 )
         except VpnHubError as error:
             if helper_marker_path(settings).is_file():
-                return NativeServiceLogs(tail, "", "", str(error))
+                return NativeServiceLogs(tail, "", str(error))
         if helper_marker_path(settings).is_file():
             return NativeServiceLogs(
                 tail,
                 "",
-                "",
                 "the macOS privileged routing helper is not available",
             )
-    log_directory = settings.source.parent / "data/logs"
-    stdout = _read_log_tail(log_directory / "sing-box.log", tail)
-    stderr = _read_log_tail(log_directory / "sing-box.error.log", tail)
-    error_lines = [line.strip() for line in stderr.splitlines() if line.strip()]
+    # Elsewhere an operator-provisioned unit owns the redirection and is expected to
+    # send both streams to this one file.
+    output = _read_log_tail(
+        settings.source.parent / "data/logs" / SERVICE_LOG_NAME, tail
+    )
     last_error = next(
         (
             line
-            for line in reversed(error_lines)
+            for line in reversed(
+                [line.strip() for line in output.splitlines() if line.strip()]
+            )
             if "FATAL" in line.upper() or "ERROR" in line.upper()
         ),
-        error_lines[-1] if error_lines else None,
+        None,
     )
-    return NativeServiceLogs(tail, stdout, stderr, last_error)
+    return NativeServiceLogs(tail, output, last_error)
 
 
 def _run(arguments: Sequence[str]) -> subprocess.CompletedProcess[str]:
@@ -185,6 +190,24 @@ class MacOSPrivilegedService:
     def inspect(self) -> NativeServiceInspection:
         marker_exists = helper_marker_path(self.settings).is_file()
         if not self.client.available():
+            installed = self.client.installed_version()
+            if installed is not None:
+                # It answers, just not with the version this build speaks. That is
+                # a reinstall, not a repair, and the operator should see why.
+                return NativeServiceInspection(
+                    "outdated",
+                    f"The privileged routing helper is version {installed}, but this "
+                    f"VPN Hub build requires version {HELPER_VERSION}",
+                    "Set up the routing service again to update the privileged helper.",
+                    {
+                        "kind": "privileged_helper",
+                        "name": "io.vpnhub.helper",
+                        "helper_required": "true",
+                        "authorization": "administrator_once",
+                        "helper_version": installed,
+                        "expected_helper_version": HELPER_VERSION,
+                    },
+                )
             return NativeServiceInspection(
                 "failed" if marker_exists else "missing",
                 (
@@ -224,6 +247,7 @@ class MacOSPrivilegedService:
             "helper_required": "true",
             "authorization": "administrator_once",
             "helper_version": str(status.get("helper_version") or "unknown"),
+            "expected_helper_version": HELPER_VERSION,
         }
         if status.get("running") is True:
             return NativeServiceInspection(
@@ -389,3 +413,22 @@ def native_service_manager(
     if selected == "Windows":
         return WindowsService(settings, runner=runner)
     raise VpnHubError(f"unsupported native service platform: {selected}")
+
+
+def uninstall_native_service(
+    settings: ServiceSettings,
+    *,
+    system: str | None = None,
+    uninstaller=uninstall_macos_privileged_helper,
+) -> None:
+    """Remove the privileged routing backend this platform installed.
+
+    Only macOS installs one. Linux and Windows restart units that the operator
+    provisioned outside VPN Hub, so removing them is not ours to do.
+    """
+    selected = system or platform.system()
+    if selected != "Darwin":
+        raise VpnHubError(
+            "only macOS installs a privileged routing helper that VPN Hub can remove"
+        )
+    uninstaller(settings)

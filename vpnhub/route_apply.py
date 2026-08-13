@@ -21,7 +21,7 @@ from .core import (
     socket_reachable,
     tun_interface_state,
 )
-from .errors import VpnHubError
+from .errors import ServiceSetupError, VpnHubError
 from .services import native_service_logs
 
 
@@ -96,6 +96,8 @@ class RouteApplyService:
         except Exception as error:
             if installed:
                 self._restore(target, previous, previous_mode)
+                if isinstance(error, ServiceSetupError):
+                    raise
                 try:
                     if previous is None:
                         self.deactivator(settings)

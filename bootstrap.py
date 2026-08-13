@@ -11,7 +11,10 @@ from pathlib import Path
 from vpnhub.core import DEFAULT_CONFIG, ensure_local_config, load_settings
 from vpnhub.errors import VpnHubError
 from vpnhub.installation import install_configured_sing_box
-from vpnhub.macos_helper import install_macos_privileged_helper
+from vpnhub.macos_helper import (
+    install_macos_privileged_helper,
+    uninstall_macos_privileged_helper,
+)
 from vpnhub.prerequisites import check_prerequisites, human_report, json_report
 
 
@@ -33,6 +36,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="install the restricted privileged macOS routing helper",
     )
     helper.add_argument(
+        "--yes", action="store_true", help="skip the interactive confirmation"
+    )
+    remove_helper = commands.add_parser(
+        "uninstall-routing-helper",
+        help="remove the privileged macOS routing helper and its resolver files",
+    )
+    remove_helper.add_argument(
         "--yes", action="store_true", help="skip the interactive confirmation"
     )
     return parser
@@ -96,6 +106,22 @@ def command_install_helper(options: argparse.Namespace) -> int:
     return 0
 
 
+def command_uninstall_helper(options: argparse.Namespace) -> int:
+    if platform.system() != "Darwin":
+        raise VpnHubError("the privileged routing helper is only used on macOS")
+    settings = load_settings(options.config)
+    if not options.yes and not confirm(
+        "Stop routing and remove the VPN Hub helper, its sing-box copy, logs, and "
+        "/etc/resolver entries with administrator approval?"
+    ):
+        print("Removal cancelled.")
+        return 1
+    uninstall_macos_privileged_helper(settings)
+    print("Removed the privileged routing helper.")
+    print("Routes are no longer active. Reinstall the helper to activate them again.")
+    return 0
+
+
 def main(arguments: list[str] | None = None) -> int:
     options = build_parser().parse_args(arguments)
     try:
@@ -106,6 +132,8 @@ def main(arguments: list[str] | None = None) -> int:
             return command_install(options)
         if options.command == "install-routing-helper":
             return command_install_helper(options)
+        if options.command == "uninstall-routing-helper":
+            return command_uninstall_helper(options)
     except VpnHubError as error:
         print(f"Error: {error}", file=sys.stderr)
         return 1

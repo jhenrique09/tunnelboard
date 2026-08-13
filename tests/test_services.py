@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 from vpnhub.errors import VpnHubError
 from vpnhub.services import (
+    HELPER_VERSION,
     LINUX_SERVICE_NAME,
     WINDOWS_SERVICE_NAME,
     LinuxSystemdService,
@@ -36,8 +37,9 @@ class RecordingRunner:
 
 
 class FakeHelperClient:
-    def __init__(self, *, available=True, status=None):
+    def __init__(self, *, available=True, status=None, reported_version=None):
         self.is_available = available
+        self.reported_version = reported_version
         self.reported_status = status or {
             "helper_version": "1",
             "running": True,
@@ -46,6 +48,9 @@ class FakeHelperClient:
         }
         self.applied = []
         self.stopped = False
+
+    def installed_version(self):
+        return self.reported_version
 
     def available(self):
         return self.is_available
@@ -87,18 +92,26 @@ class NativeServiceTestCase(unittest.TestCase):
         log_directory = self.root / "data/logs"
         log_directory.mkdir(parents=True)
         (log_directory / "sing-box.log").write_text(
-            "started\nready\n", encoding="utf-8"
-        )
-        (log_directory / "sing-box.error.log").write_text(
-            "old error\n\x1b[31mFATAL\x1b[0m newest failure\n",
+            "old error\nready\n\x1b[31mFATAL\x1b[0m newest failure\n",
             encoding="utf-8",
         )
 
-        logs = native_service_logs(self.settings, tail=1)
+        logs = native_service_logs(self.settings, tail=2)
 
-        self.assertEqual(logs.stdout, "ready")
-        self.assertEqual(logs.stderr, "FATAL newest failure")
+        self.assertEqual(logs.output, "ready\nFATAL newest failure")
         self.assertEqual(logs.last_error, "FATAL newest failure")
+
+    def test_native_service_logs_do_not_call_healthy_output_an_error(self):
+        log_directory = self.root / "data/logs"
+        log_directory.mkdir(parents=True)
+        (log_directory / "sing-box.log").write_text(
+            "INFO sing-box started (0.01s)\n", encoding="utf-8"
+        )
+
+        logs = native_service_logs(self.settings)
+
+        self.assertIn("sing-box started", logs.output)
+        self.assertIsNone(logs.last_error)
 
     def test_native_service_logs_reject_an_unbounded_tail(self):
         with self.assertRaisesRegex(VpnHubError, "between 1 and 2000"):
@@ -153,6 +166,26 @@ class NativeServiceTestCase(unittest.TestCase):
 
         self.assertEqual(client.applied, ["{}"])
         self.assertEqual(manager.inspect().status, "ready")
+
+    def test_an_answering_helper_of_the_wrong_version_reads_as_outdated(self):
+        client = FakeHelperClient(available=False, reported_version="2")
+        manager = MacOSPrivilegedService(self.settings, client=client)
+
+        inspection = manager.inspect()
+
+        self.assertEqual(inspection.status, "outdated")
+        self.assertEqual(inspection.details["helper_version"], "2")
+        self.assertEqual(
+            inspection.details["expected_helper_version"], HELPER_VERSION
+        )
+        self.assertIn("version 2", inspection.message)
+        self.assertIn("update", inspection.remediation.lower())
+
+    def test_a_silent_helper_is_not_mistaken_for_an_outdated_one(self):
+        client = FakeHelperClient(available=False, reported_version=None)
+        manager = MacOSPrivilegedService(self.settings, client=client)
+
+        self.assertEqual(manager.inspect().status, "missing")
 
     def test_privileged_service_reports_the_admin_helper_requirement(self):
         client = FakeHelperClient(available=False)

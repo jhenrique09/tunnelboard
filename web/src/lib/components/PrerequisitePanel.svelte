@@ -8,6 +8,8 @@
     oncheck,
     oninstall,
     onsetup,
+    onstop,
+    onuninstall,
     onlogs
   }: {
     report: PrerequisiteReport;
@@ -15,6 +17,8 @@
     oncheck: (deep: boolean) => void;
     oninstall: (version: string) => void;
     onsetup: () => void;
+    onstop: () => void;
+    onuninstall: () => void;
     onlogs: () => void;
   } = $props();
 
@@ -26,17 +30,29 @@
   );
   const serviceState = $derived.by(() => {
     const reported = singBoxService?.details.service_state;
-    if (reported === 'running' || reported === 'not_configured' || reported === 'stopped' || reported === 'failed') {
+    if (
+      reported === 'running' ||
+      reported === 'not_configured' ||
+      reported === 'stopped' ||
+      reported === 'failed' ||
+      reported === 'outdated'
+    ) {
       return reported;
     }
     if (singBoxService?.status === 'ready') return 'running';
     if (singBoxService?.status === 'incompatible') return 'failed';
     return 'not_configured';
   });
+  // 'not_configured' is the one state with nothing installed to tear down.
+  const helperInstalled = $derived(
+    report.platform === 'Darwin' && serviceState !== 'not_configured'
+  );
+  const installedHelperVersion = $derived(singBoxService?.details.helper_version);
+  const expectedHelperVersion = $derived(singBoxService?.details.expected_helper_version);
   const serviceBadgeStatus = $derived(
     serviceState === 'running'
       ? 'ready'
-      : serviceState === 'stopped'
+      : serviceState === 'stopped' || serviceState === 'outdated'
         ? 'warning'
         : serviceState === 'failed'
           ? 'failed'
@@ -49,7 +65,9 @@
         ? 'Stopped'
         : serviceState === 'failed'
           ? 'Failed'
-          : 'Not configured'
+          : serviceState === 'outdated'
+            ? 'Update required'
+            : 'Not configured'
   );
 </script>
 
@@ -85,6 +103,16 @@
         <small>Native service</small>
         <strong>{singBoxService?.message ?? 'Not checked'}</strong>
       </div>
+      {#if serviceState === 'outdated'}
+        <div class="outdated-helper">
+          <small>Helper version</small>
+          <strong>
+            {String(installedHelperVersion ?? 'unknown')} installed · {String(
+              expectedHelperVersion ?? 'unknown'
+            )} required
+          </strong>
+        </div>
+      {/if}
       {#if (serviceState === 'failed' || serviceState === 'stopped') && singBoxService?.details.last_error}
         <div class="last-error">
           <small>Latest error</small>
@@ -114,16 +142,43 @@
           title={helperRuntime?.status !== 'ready' ? (helperRuntime?.remediation ?? undefined) : undefined}
           onclick={onsetup}
         >
-          {serviceState === 'failed' ? 'Repair routing helper' : 'Set up routing service'}
+          {serviceState === 'outdated'
+            ? 'Update routing helper'
+            : serviceState === 'failed'
+              ? 'Repair routing helper'
+              : 'Set up routing service'}
         </button>
         <small class="helper-explanation">
-          macOS requires elevated permission to create the TUN interface. VPN Hub installs a restricted helper after a system administrator prompt; the web API remains unprivileged and never receives or stores your password.
+          {#if serviceState === 'outdated'}
+            The installed helper speaks an older protocol than this VPN Hub build, so
+            routing stays inactive until it is replaced. Updating reinstalls it after a
+            system administrator prompt and keeps your current routes.
+          {:else}
+            macOS requires elevated permission to create the TUN interface. VPN Hub installs a restricted helper after a system administrator prompt; the web API remains unprivileged and never receives or stores your password.
+          {/if}
         </small>
       {:else if singBoxBinary?.status === 'ready' && singBoxService?.remediation && serviceState !== 'running'}
         <span class="next-step">Next step</span>
         <small>{singBoxService.remediation}</small>
       {:else if serviceState === 'running'}
         <small class="active-copy">The native routing service is active.</small>
+      {/if}
+      {#if helperInstalled}
+        <div class="service-teardown">
+          {#if serviceState === 'running'}
+            <button class="button secondary" disabled={busy} onclick={onstop}>
+              Stop routing service
+            </button>
+          {/if}
+          <button class="button danger" disabled={busy} onclick={onuninstall}>
+            Remove routing helper
+          </button>
+          <small class="helper-explanation">
+            Stopping keeps the helper installed and leaves routes ready to activate
+            again. Removing needs an administrator prompt and deletes the helper, its
+            sing-box copy, its logs, and the /etc/resolver entries it created.
+          </small>
+        </div>
       {/if}
     </div>
   </article>
@@ -158,10 +213,19 @@
   .service-action { display: grid; justify-items: end; gap: 0.6rem; max-width: 18rem; }
   .service-action small { margin: 0; text-align: right; }
   .last-error strong { color: var(--coral); font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+  .outdated-helper strong { color: var(--amber); font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
   .logs { min-height: 2rem; padding: 0.35rem 0.65rem; }
   .next-step { color: var(--amber); font-size: 0.62rem; font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase; }
   .active-copy { color: var(--mint); }
   .helper-explanation { max-width: 25rem; }
+  .service-teardown {
+    display: grid;
+    justify-items: end;
+    gap: 0.6rem;
+    padding-top: 0.6rem;
+    border-top: 1px solid var(--line);
+    width: 100%;
+  }
   .check-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border: 1px solid var(--line); }
   article { min-height: 9.5rem; padding: 1.1rem; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); background: rgba(11, 19, 27, 0.6); }
   article:nth-child(3n) { border-right: 0; }
@@ -172,6 +236,7 @@
     .sing-box-service { grid-template-columns: 1fr; align-items: start; }
     .service-action { justify-items: start; max-width: none; }
     .service-action small { text-align: left; }
+    .service-teardown { justify-items: start; }
     .check-grid { grid-template-columns: 1fr; }
     article, article:nth-child(3n) { border-right: 0; }
     .section-heading { align-items: start; flex-direction: column; }

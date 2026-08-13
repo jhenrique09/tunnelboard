@@ -509,6 +509,16 @@ ter uma rota IP exata no mesmo cliente. A remoção ou transferência dessa rota
 também remove o alias anterior. O recurso não altera `/etc/hosts` e não depende do
 DNS interno da VPN.
 
+No macOS, a interceptação de DNS do sing-box só alcança consultas que atravessam o
+TUN. O resolvedor do sistema costuma ser o próprio roteador da LAN, que fica fora
+do túnel — então `ping alias.internal` falharia mesmo com o alias configurado. Para
+fechar essa lacuna, o helper privilegiado escreve um arquivo `/etc/resolver/<domínio>`
+apontando para o endereço do TUN a cada aplicação de rotas, e o remove ao parar o
+serviço. O escopo é restrito: apenas os nomes que só o túnel resolve — aliases e
+domínios de cliente com `internal_dns`. Todo o restante do DNS continua indo para o
+resolvedor original da máquina. Arquivos gravados por outras ferramentas no mesmo
+diretório (Docker, minikube) carregam conteúdo diferente e nunca são removidos.
+
 Redes iguais ou sobrepostas não podem ser diferenciadas quando a aplicação acessa
 somente o IP. Nessa situação, o projeto falha explicitamente em vez de escolher uma
 VPN de forma silenciosa.
@@ -596,7 +606,8 @@ que deveria transportar o tráfego.
 A configuração gerada segue esta ordem:
 
 1. inspecionar o tráfego para identificar protocolos e domínios;
-2. interceptar DNS e encaminhá-lo ao módulo interno do sing-box;
+2. interceptar DNS e encaminhá-lo ao módulo interno do sing-box — o que só alcança
+   consultas que passam pelo TUN, daí os arquivos `/etc/resolver` no macOS;
 3. opcionalmente rejeitar QUIC em UDP/443;
 4. responder aliases locais pelo servidor `hosts` interno do sing-box;
 5. rotear aliases e domínios de clientes para seus outbounds SOCKS5;
@@ -621,6 +632,8 @@ python3 vpn.py up [CLIENT ...]
 python3 vpn.py down [CLIENT ...]
 python3 vpn.py install
 python3 vpn.py reload
+python3 vpn.py deactivate
+python3 vpn.py uninstall-service
 python3 vpn.py status
 python3 vpn.py shell CLIENT
 python3 vpn.py test CLIENT
@@ -649,7 +662,7 @@ sing-box automaticamente.
 `down` encerra os clientes selecionados ou todos quando nenhum nome é informado. O
 serviço sing-box permanece ativo.
 
-### `install` e `reload`
+### `install`, `reload`, `deactivate` e `uninstall-service`
 
 `install` verifica o manifesto e o SHA-256 do arquivo gerado antes de copiá-lo
 atomicamente ao armazenamento local gerenciado. A operação não reinicia o serviço.
@@ -661,11 +674,47 @@ validada são copiados para `/Library/Application Support/VPNHub/`, sob propried
 de root; a configuração editável do projeto nunca é executada diretamente com
 privilégio.
 
+Antes de abrir o prompt, o instalador copia somente o helper empacotado e o binário fixado
+para um diretório temporário privado em `/private/tmp`. Isso evita que as proteções
+de privacidade do macOS impeçam o processo elevado de ler um projeto armazenado em
+`Documents`. O diretório temporário é excluído assim que o comando de instalação
+termina.
+
+`deactivate` para o sing-box e remove os arquivos `/etc/resolver` gerenciados, sem
+prompt: o helper continua instalado e uma nova ativação não pede senha de novo. É a
+operação do dia a dia para desligar o roteamento.
+
+`uninstall-service` remove tudo, e exige aprovação administrativa. A ordem importa:
+primeiro pede `stop` ao daemon — enquanto vivo, é ele quem sabe quais arquivos de
+resolver são seus — e só então descarrega o LaunchDaemon e apaga o plist, o helper,
+o binário, os logs e o estado. O desinstalador root também varre resolvers órfãos a
+partir do estado gravado, cobrindo o caso de um daemon que morreu sem passar pelo
+`stop`. Arquivos de outras ferramentas no mesmo diretório não têm o marcador do VPN
+Hub e nunca são removidos.
+
+Na interface, o card **Sing-box Service** oferece **Stop routing service** e
+**Remove routing helper**. Os mesmos fluxos estão em
+`POST /api/v1/routing-service/stop` e `POST /api/v1/routing-service/uninstall`.
+Fora do macOS não há helper instalado pelo VPN Hub, e a remoção falha
+explicitamente em vez de mexer em units provisionadas pelo operador.
+
 Saída e erros do sing-box ficam em `/Library/Logs/VPNHub/`. Cada aplicação ou
 reinício explícito limpa os logs anteriores antes do novo processo, enquanto
 reinícios automáticos do helper por falha preservam os logs da mesma tentativa. A
 interface oferece **View service logs** no card **Sing-box Service** e mostra o
 último erro diretamente quando o serviço está **Stopped** ou **Failed**.
+
+O sing-box escreve todos os níveis em stderr e deixa o stdout vazio. Separar os dois
+só produzia um arquivo cheio e um vazio, então o helper redireciona ambos para o
+mesmo `sing-box.log` e a interface mostra um fluxo único, em ordem cronológica real.
+Apenas linhas `ERROR` ou `FATAL` são reportadas como último erro do serviço; sem
+elas, o campo fica vazio em vez de rotular uma linha normal como falha.
+
+O card também distingue um helper **desatualizado** de um helper quebrado. O cliente
+compara a versão que o daemon responde no `ping` com a exigida por esta build: se ele
+responde com outra versão, o estado é `outdated` — mostra as duas versões e o botão
+vira **Update routing helper**. Silêncio total continua sendo `missing` ou `failed`,
+que é outro problema.
 
 Linux e Windows usam a mesma fronteira interna de gerenciamento. Nesta POC, o
 backend Linux reinicia uma unit já provisionada chamada
@@ -673,6 +722,18 @@ backend Linux reinicia uma unit já provisionada chamada
 chamado `VPNHubSingBox`. O provisionamento privilegiado dessas duas plataformas
 ainda não é feito automaticamente e resulta em instrução explícita, sem recorrer a
 um serviço `sing-box` instalado por terceiros.
+
+Como o VPN Hub não cria essas units, a unificação dos logs depende de como o
+operador as configura. As duas saídas devem apontar para o mesmo
+`data/logs/sing-box.log`:
+
+```ini
+[Service]
+StandardOutput=append:/caminho/do/projeto/data/logs/sing-box.log
+StandardError=append:/caminho/do/projeto/data/logs/sing-box.log
+```
+
+O leitor de logs consulta somente esse arquivo, em todas as plataformas.
 
 ### `status`
 

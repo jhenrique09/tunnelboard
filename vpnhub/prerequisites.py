@@ -351,7 +351,7 @@ def check_prerequisites(
                     "sing_box_service",
                     (
                         "incompatible"
-                        if service.status in {"stopped", "failed"}
+                        if service.status in {"stopped", "failed", "outdated"}
                         else service.status
                     ),
                     True,
@@ -364,6 +364,7 @@ def check_prerequisites(
                             "missing": "not_configured",
                             "stopped": "stopped",
                             "failed": "failed",
+                            "outdated": "outdated",
                         }[service.status],
                         "config": str(settings.install_path),
                         **({"last_error": last_error} if last_error else {}),
