@@ -165,7 +165,7 @@
           <h3>{operation?.message ?? 'Preparing local operation'}</h3>
           <p>{operation?.step?.replaceAll('_', ' ')}</p>
           {#if operation?.status === 'running' || operation?.status === 'queued'}
-            <small>The assistant is validating files, starting Gluetun and testing local SOCKS.</small>
+            <small>VPN Hub is validating files, starting Gluetun and testing local SOCKS.</small>
           {/if}
         </div>
       {/if}
