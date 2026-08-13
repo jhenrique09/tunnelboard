@@ -276,7 +276,8 @@ Funcionalidades disponíveis nesta fase:
 - armazenamento local de perfil e `.env`, com permissões restritas;
 - criação assíncrona, início do container e teste de health/SOCKS;
 - resolução do domínio do endpoint OpenVPN antes de cada início ou reinício;
-- dashboard com polling, status, uptimes, health, reinícios e último erro;
+- dashboard com polling visível a cada dez segundos, status, uptimes, health,
+  reinícios e último erro;
 - leitor local das últimas 500 linhas por serviço do projeto Compose, reunindo
   `tunnel` e `socks`, com atualização manual;
 - start, stop, restart, teste, exclusão somente do container e remoção completa da
@@ -518,6 +519,12 @@ a consulta a 500 linhas por serviço por padrão e a interface não mantém um s
 em segundo plano. Quando um teste de conexão falha, o leitor é aberto
 automaticamente após a parada de segurança, preservando o diagnóstico do container
 finalizado.
+
+O polling de status ocorre a cada dez segundos e é suspenso quando a aba fica em
+segundo plano. Ao voltar para a aba, a atualização é retomada imediatamente. A API
+mantém por dez segundos o resultado de cada sonda SOCKS5 usada pelo dashboard, de
+modo que abas simultâneas não repitam a mesma conexão ao proxy. Start, restart,
+onboarding e testes explícitos ignoram esse cache e sempre verificam o estado atual.
 
 `FIREWALL_OUTBOUND_SUBNETS` não é usado para as redes internas. Essa opção pode
 criar uma rota pela interface padrão do container, contornando justamente o túnel

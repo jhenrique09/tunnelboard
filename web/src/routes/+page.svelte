@@ -8,6 +8,7 @@
   import RouteDialog from '$lib/components/RouteDialog.svelte';
   import RemoveVpnDialog from '$lib/components/RemoveVpnDialog.svelte';
   import VpnCard from '$lib/components/VpnCard.svelte';
+  import { VPN_STATUS_POLL_INTERVAL_MS, shouldPollVpnStatus } from '$lib/statusPolling';
 
   const client = new VpnHubClient();
   let prerequisites = $state<PrerequisiteReport | null>(null);
@@ -198,10 +199,19 @@
 
   onMount(() => {
     void load();
+    const refreshWhenVisible = () => {
+      if (shouldPollVpnStatus(document.visibilityState, showWizard, activeOperation !== null)) {
+        void refreshVpns();
+      }
+    };
     const polling = window.setInterval(() => {
-      if (!showWizard && activeOperation === null) void refreshVpns();
-    }, 3000);
-    return () => window.clearInterval(polling);
+      refreshWhenVisible();
+    }, VPN_STATUS_POLL_INTERVAL_MS);
+    document.addEventListener('visibilitychange', refreshWhenVisible);
+    return () => {
+      window.clearInterval(polling);
+      document.removeEventListener('visibilitychange', refreshWhenVisible);
+    };
   });
 </script>
 

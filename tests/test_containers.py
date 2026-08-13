@@ -111,6 +111,44 @@ class ContainerServiceTestCase(unittest.TestCase):
                 result = service.wait_ready(settings, client, timeout=1, interval=0)
             self.assertEqual(result["Health"]["Status"], "healthy")
 
+    def test_socks_probe_cache_expires_and_can_be_bypassed(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            settings, client = self.make_settings(temporary)
+            now = [100.0]
+            service = ContainerService(clock=lambda: now[0])
+            with patch(
+                "vpnhub.containers.socks5_reachable",
+                side_effect=[True, False, True],
+            ) as probe:
+                self.assertTrue(service._socks_reachable(client))
+                self.assertTrue(service._socks_reachable(client))
+                self.assertFalse(
+                    service._socks_reachable(client, bypass_cache=True)
+                )
+                now[0] += 10.0
+                self.assertTrue(service._socks_reachable(client))
+
+            self.assertEqual(probe.call_count, 3)
+
+    def test_wait_ready_bypasses_a_cached_negative_probe(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            settings, client = self.make_settings(temporary)
+            state = json.dumps(
+                {"Status": "running", "Running": True, "Health": {"Status": "healthy"}}
+            )
+            runner = RecordingRunner([subprocess.CompletedProcess([], 0, state, "")])
+            runtime = RuntimeAdapter("docker", "docker", "docker-engine")
+            service = ContainerService(runner, lambda _preference: runtime)
+
+            with patch(
+                "vpnhub.containers.socks5_reachable", side_effect=[False, True]
+            ) as probe:
+                self.assertFalse(service._socks_reachable(client))
+                result = service.wait_ready(settings, client, timeout=1, interval=0)
+
+            self.assertEqual(result["Health"]["Status"], "healthy")
+            self.assertEqual(probe.call_count, 2)
+
     def test_wait_ready_fails_after_bounded_restart_attempts(self):
         with tempfile.TemporaryDirectory() as temporary:
             settings, client = self.make_settings(temporary)

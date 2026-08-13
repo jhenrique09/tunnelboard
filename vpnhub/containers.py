@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -24,6 +25,7 @@ Runner = Callable[[Sequence[str]], subprocess.CompletedProcess[str]]
 DEFAULT_LOG_TAIL = 500
 MAX_LOG_TAIL = 2000
 MAX_LOG_CHARACTERS = 512 * 1024
+SOCKS_PROBE_CACHE_TTL = 10.0
 
 
 @dataclass(frozen=True)
@@ -57,12 +59,36 @@ class ContainerService:
         profile_preparer: Callable[
             [Settings, Client], list[str]
         ] = prepare_openvpn_runtime_profile,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self.runner = runner
         self.runtime_resolver = runtime_resolver
         self.profile_preparer = profile_preparer
+        self.clock = clock
+        self._socks_probe_cache: dict[tuple[str, int], tuple[float, bool]] = {}
+        self._socks_probe_lock = threading.Lock()
+
+    def _invalidate_socks_probe(self, client: Client) -> None:
+        with self._socks_probe_lock:
+            self._socks_probe_cache.pop(("127.0.0.1", client.socks_port), None)
+
+    def _socks_reachable(self, client: Client, *, bypass_cache: bool = False) -> bool:
+        key = ("127.0.0.1", client.socks_port)
+        with self._socks_probe_lock:
+            now = self.clock()
+            cached = self._socks_probe_cache.get(key)
+            if (
+                not bypass_cache
+                and cached is not None
+                and now - cached[0] < SOCKS_PROBE_CACHE_TTL
+            ):
+                return cached[1]
+            reachable = socks5_reachable(*key)
+            self._socks_probe_cache[key] = (self.clock(), reachable)
+            return reachable
 
     def start(self, settings: Settings, client: Client) -> None:
+        self._invalidate_socks_probe(client)
         runtime = self.runtime_resolver(settings.container_runtime)
         compose = compose_path(settings, client)
         if not compose.is_file():
@@ -75,9 +101,11 @@ class ContainerService:
             raise VpnHubError((result.stderr or result.stdout or "container start failed").strip())
 
     def stop(self, settings: Settings, client: Client) -> None:
+        self._invalidate_socks_probe(client)
         self._compose_action(settings, client, ["stop"])
 
     def restart(self, settings: Settings, client: Client) -> None:
+        self._invalidate_socks_probe(client)
         self.profile_preparer(settings, client)
         self._compose_action(
             settings,
@@ -120,8 +148,10 @@ class ContainerService:
                 health = last_state.get("Health")
                 health_status = health.get("Status") if isinstance(health, dict) else None
                 running = last_state.get("Running") is True
-                if running and health_status in {None, "healthy"} and socks5_reachable(
-                    "127.0.0.1", client.socks_port
+                if (
+                    running
+                    and health_status in {None, "healthy"}
+                    and self._socks_reachable(client, bypass_cache=True)
                 ):
                     return last_state
                 if last_state.get("Status") == "restarting":
@@ -164,6 +194,7 @@ class ContainerService:
         return state.get("Running") is True
 
     def remove(self, settings: Settings, client: Client) -> None:
+        self._invalidate_socks_probe(client)
         runtime = self.runtime_resolver(settings.container_runtime)
         command = runtime.compose_command(
             f"vpnhub-{client.name}", compose_path(settings, client)
@@ -225,7 +256,7 @@ class ContainerService:
         health_value = state.get("Health")
         health = health_value.get("Status") if isinstance(health_value, dict) else None
         running = state.get("Running") is True
-        socks = running and socks5_reachable("127.0.0.1", client.socks_port)
+        socks = running and self._socks_reachable(client)
         raw_status = state.get("Status")
         if running and health in {None, "healthy"} and socks:
             status = "connected"
