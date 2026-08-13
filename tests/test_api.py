@@ -8,6 +8,7 @@ from httpx import ASGITransport, AsyncClient
 
 from vpnhub.api import create_app
 from vpnhub.clients import ClientFileStore, ClientService
+from vpnhub.containers import ContainerObservation
 from vpnhub.operations import OperationExecutor, OperationStore
 from vpnhub.prerequisites import CheckResult, PrerequisiteReport
 from vpnhub.storage import ConfigRepository
@@ -175,6 +176,27 @@ class FakeContainerService:
         self.calls.append(("wait_ready", client.name))
         return {"Status": "running", "Health": {"Status": "healthy"}}
 
+    def inspect_all(self, settings):
+        return {
+            client.name: ContainerObservation(
+                "connected",
+                "healthy",
+                True,
+                "2026-08-13T12:00:00Z",
+                0,
+            )
+            for client in settings.clients
+        }
+
+    def stop(self, _settings, client):
+        self.calls.append(("stop", client.name))
+
+    def restart(self, _settings, client):
+        self.calls.append(("restart", client.name))
+
+    def remove(self, _settings, client):
+        self.calls.append(("remove", client.name))
+
 
 class OnboardingApiTestCase(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
@@ -235,6 +257,33 @@ class OnboardingApiTestCase(unittest.IsolatedAsyncioTestCase):
         )
         vpns = await self.client.get("/api/v1/vpns")
         self.assertTrue(vpns.json()["items"][0]["credentials_configured"])
+        self.assertEqual(vpns.json()["items"][0]["status"], "connected")
+
+    async def test_container_lifecycle_action_is_asynchronous(self):
+        create = await self.client.post(
+            "/api/v1/vpns",
+            data={"name": "alpha", "username": "", "password": ""},
+            files={"profile": ("alpha.ovpn", b"client\nremote 203.0.113.10 1194\n")},
+            headers=self.headers,
+        )
+        create_id = create.json()["operation"]["id"]
+        for _ in range(100):
+            created = await self.client.get(f"/api/v1/operations/{create_id}")
+            if created.json()["status"] == "succeeded":
+                break
+            await asyncio.sleep(0.01)
+        response = await self.client.post(
+            "/api/v1/vpns/alpha/stop", headers=self.headers
+        )
+        self.assertEqual(response.status_code, 202)
+        operation_id = response.json()["operation"]["id"]
+        for _ in range(100):
+            stopped = await self.client.get(f"/api/v1/operations/{operation_id}")
+            if stopped.json()["status"] in {"succeeded", "failed"}:
+                break
+            await asyncio.sleep(0.01)
+        self.assertEqual(stopped.json()["status"], "succeeded")
+        self.assertIn(("stop", "alpha"), self.containers.calls)
 
 
 if __name__ == "__main__":

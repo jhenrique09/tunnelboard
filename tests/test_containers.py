@@ -83,6 +83,32 @@ class ContainerServiceTestCase(unittest.TestCase):
                 result = service.wait_ready(settings, client, timeout=1, interval=0)
             self.assertEqual(result["Health"]["Status"], "healthy")
 
+    def test_inspect_maps_safe_state_without_full_container_metadata(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            settings, client = self.make_settings(temporary)
+            state = json.dumps(
+                {
+                    "Status": "running",
+                    "Running": True,
+                    "StartedAt": "2026-08-13T12:00:00Z",
+                    "Health": {"Status": "healthy"},
+                }
+            )
+            runner = RecordingRunner(
+                [
+                    subprocess.CompletedProcess([], 0, state, ""),
+                    subprocess.CompletedProcess([], 0, "3\n", ""),
+                ]
+            )
+            runtime = RuntimeAdapter("docker", "docker", "docker-engine")
+            service = ContainerService(runner, lambda _preference: runtime)
+            with patch("vpnhub.containers.socket_reachable", return_value=True):
+                observation = service.inspect(settings, client)
+            self.assertEqual(observation.status, "connected")
+            self.assertEqual(observation.restart_count, 3)
+            self.assertIn("{{json .State}}", runner.calls[0])
+            self.assertNotIn("{{json .}}", runner.calls[0])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -19,6 +19,7 @@ from .core import DEFAULT_CONFIG, load_settings
 from .errors import RouteConflictError, VpnHubError
 from .prerequisites import PrerequisiteReport, check_prerequisites
 from .operations import OperationExecutor, OperationStore
+from .monitoring import VpnStateStore
 from .routes import RouteService, client_routes
 from .storage import ConfigRepository
 
@@ -108,6 +109,7 @@ def create_app(
     client_service: ClientService | None = None,
     container_service: ContainerService | None = None,
     operation_executor: OperationExecutor | None = None,
+    state_store: VpnStateStore | None = None,
 ) -> FastAPI:
     repository = ConfigRepository(config_path)
     routes = RouteService(repository)
@@ -121,6 +123,7 @@ def create_app(
     executor = operation_executor or OperationExecutor(
         OperationStore(project_root / "data" / "vpnhub.sqlite3")
     )
+    states = state_store or VpnStateStore(project_root / "data" / "vpnhub.sqlite3")
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -212,6 +215,7 @@ def create_app(
     @app.get(f"/api/{API_VERSION}/vpns")
     def list_vpns():
         settings = load_settings(config_path)
+        observations = containers.inspect_all(settings)
         return {
             "items": [
                 {
@@ -222,12 +226,83 @@ def create_app(
                     "credentials_configured": (
                         config_path.resolve().parent / "clients" / client.name / ".env"
                     ).is_file(),
-                    "status": "unknown",
+                    **states.observe(client.name, observations[client.name]).to_dict(),
                     "routes": [route.__dict__ for route in client_routes(client)],
                 }
                 for client in settings.clients
             ]
         }
+
+    def selected_client(client_name: str):
+        settings = load_settings(config_path)
+        selected = next(
+            (client for client in settings.clients if client.name == client_name), None
+        )
+        if selected is None:
+            raise VpnHubError(f"unknown client: {client_name}")
+        return settings, selected
+
+    def lifecycle_operation(client_name: str, action: str):
+        settings, selected = selected_client(client_name)
+
+        def work(update):
+            if action == "start":
+                update("starting_container", f"Starting {client_name}")
+                containers.start(settings, selected)
+                update("testing_connection", "Waiting for health and local SOCKS")
+                containers.wait_ready(settings, selected)
+            elif action == "stop":
+                update("stopping_container", f"Stopping {client_name}")
+                containers.stop(settings, selected)
+            elif action == "restart":
+                update("restarting_container", f"Restarting {client_name}")
+                containers.restart(settings, selected)
+                update("testing_connection", "Waiting for health and local SOCKS")
+                containers.wait_ready(settings, selected)
+            elif action == "test":
+                update("testing_connection", "Checking container health and local SOCKS")
+                containers.wait_ready(settings, selected, timeout=15)
+            elif action == "remove_container":
+                update("removing_container", f"Removing the {client_name} container")
+                containers.remove(settings, selected)
+            return {"client": client_name, "action": action}
+
+        return {"operation": executor.submit(action, work).to_dict()}
+
+    @app.post(
+        f"/api/{API_VERSION}/vpns/{{client}}/start",
+        status_code=status.HTTP_202_ACCEPTED,
+    )
+    def start_vpn(client: str):
+        return lifecycle_operation(client, "start")
+
+    @app.post(
+        f"/api/{API_VERSION}/vpns/{{client}}/stop",
+        status_code=status.HTTP_202_ACCEPTED,
+    )
+    def stop_vpn(client: str):
+        return lifecycle_operation(client, "stop")
+
+    @app.post(
+        f"/api/{API_VERSION}/vpns/{{client}}/restart",
+        status_code=status.HTTP_202_ACCEPTED,
+    )
+    def restart_vpn(client: str):
+        return lifecycle_operation(client, "restart")
+
+    @app.post(
+        f"/api/{API_VERSION}/vpns/{{client}}/test",
+        status_code=status.HTTP_202_ACCEPTED,
+    )
+    def test_vpn(client: str):
+        return lifecycle_operation(client, "test")
+
+    @app.delete(
+        f"/api/{API_VERSION}/vpns/{{client}}/container",
+        status_code=status.HTTP_202_ACCEPTED,
+    )
+    def remove_vpn_container(client: str):
+        return lifecycle_operation(client, "remove_container")
 
     @app.post(f"/api/{API_VERSION}/vpns", status_code=status.HTTP_202_ACCEPTED)
     async def create_vpn(

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import subprocess
 import time
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Sequence
 
@@ -14,6 +15,16 @@ from .runtime import RuntimeAdapter, resolve_runtime
 
 
 Runner = Callable[[Sequence[str]], subprocess.CompletedProcess[str]]
+
+
+@dataclass(frozen=True)
+class ContainerObservation:
+    status: str
+    health: str | None
+    socks_reachable: bool
+    container_started_at: str | None
+    restart_count: int
+    error: str | None = None
 
 
 def run_command(arguments: Sequence[str]) -> subprocess.CompletedProcess[str]:
@@ -48,6 +59,27 @@ class ContainerService:
         result = self.runner(command)
         if result.returncode != 0:
             raise VpnHubError((result.stderr or result.stdout or "container start failed").strip())
+
+    def stop(self, settings: Settings, client: Client) -> None:
+        self._compose_action(settings, client, ["stop"])
+
+    def restart(self, settings: Settings, client: Client) -> None:
+        self._compose_action(settings, client, ["restart"])
+
+    def _compose_action(
+        self, settings: Settings, client: Client, action: list[str]
+    ) -> None:
+        runtime = self.runtime_resolver(settings.container_runtime)
+        compose = compose_path(settings, client)
+        if not compose.is_file():
+            raise VpnHubError(f"generated Compose file not found: {compose}")
+        command = runtime.compose_command(f"vpnhub-{client.name}", compose)
+        command.extend(action)
+        result = self.runner(command)
+        if result.returncode != 0:
+            raise VpnHubError(
+                (result.stderr or result.stdout or "container action failed").strip()
+            )
 
     def wait_ready(
         self,
@@ -92,3 +124,68 @@ class ContainerService:
         result = self.runner(command)
         if result.returncode != 0:
             raise VpnHubError((result.stderr or result.stdout or "container removal failed").strip())
+
+    def inspect(
+        self,
+        settings: Settings,
+        client: Client,
+        runtime: RuntimeAdapter | None = None,
+    ) -> ContainerObservation:
+        try:
+            runtime = runtime or self.runtime_resolver(settings.container_runtime)
+        except VpnHubError as error:
+            return ContainerObservation("unknown", None, False, None, 0, str(error))
+        result = self.runner(runtime.inspect_command(f"vpnhub-{client.name}"))
+        if result.returncode != 0:
+            return ContainerObservation("stopped", None, False, None, 0)
+        try:
+            state = json.loads(result.stdout)
+        except json.JSONDecodeError:
+            return ContainerObservation(
+                "unknown", None, False, None, 0, "runtime returned invalid state"
+            )
+        health_value = state.get("Health")
+        health = health_value.get("Status") if isinstance(health_value, dict) else None
+        running = state.get("Running") is True
+        socks = running and socket_reachable("127.0.0.1", client.socks_port)
+        raw_status = state.get("Status")
+        if running and health in {None, "healthy"} and socks:
+            status = "connected"
+        elif running and health == "starting":
+            status = "connecting"
+        elif running:
+            status = "degraded"
+        elif raw_status in {"exited", "dead"} and state.get("ExitCode", 0) != 0:
+            status = "failed"
+        else:
+            status = "stopped"
+        restart_result = self.runner(
+            runtime.restart_count_command(f"vpnhub-{client.name}")
+        )
+        try:
+            restart_count = int(restart_result.stdout.strip()) if restart_result.returncode == 0 else 0
+        except ValueError:
+            restart_count = 0
+        started_at = state.get("StartedAt")
+        return ContainerObservation(
+            status,
+            health,
+            socks,
+            started_at if isinstance(started_at, str) and started_at else None,
+            restart_count,
+        )
+
+    def inspect_all(
+        self, settings: Settings
+    ) -> dict[str, ContainerObservation]:
+        try:
+            runtime = self.runtime_resolver(settings.container_runtime)
+        except VpnHubError as error:
+            unavailable = ContainerObservation(
+                "unknown", None, False, None, 0, str(error)
+            )
+            return {client.name: unavailable for client in settings.clients}
+        return {
+            client.name: self.inspect(settings, client, runtime)
+            for client in settings.clients
+        }

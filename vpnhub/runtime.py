@@ -60,6 +60,9 @@ class RuntimeAdapter:
     def inspect_command(self, container: str) -> list[str]:
         return [self.executable, "inspect", "--format", "{{json .State}}", container]
 
+    def restart_count_command(self, container: str) -> list[str]:
+        return [self.executable, "inspect", "--format", "{{.RestartCount}}", container]
+
     def exec_command(self, container: str, command: Sequence[str], interactive: bool) -> list[str]:
         arguments = [self.executable, "exec"]
         if interactive:
