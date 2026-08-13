@@ -221,6 +221,39 @@ class VpnHubTestCase(unittest.TestCase):
         warnings = vpn.generate(settings, skip_host_checks=True)
         self.assertTrue(any("remote hostname" in warning for warning in warnings))
 
+    def test_runtime_profile_resolves_hostname_again_before_each_start(self):
+        self.write_client_files(profile="client\nremote vpn.example.com 1194\nca ca.crt\n")
+        settings = self.write_config(base_config([valid_client()]))
+        vpn.generate(settings, skip_host_checks=True)
+        client = settings.clients[0]
+        source = self.root / "clients/acme/acme.ovpn"
+        generated = self.root / "generated/clients/acme/config/acme.ovpn"
+
+        vpn.prepare_openvpn_runtime_profile(
+            settings, client, lambda _hostname: ("192.0.2.20",)
+        )
+        self.assertIn("remote 192.0.2.20 1194", generated.read_text(encoding="utf-8"))
+        self.assertIn("remote vpn.example.com 1194", source.read_text(encoding="utf-8"))
+
+        vpn.prepare_openvpn_runtime_profile(
+            settings, client, lambda _hostname: ("192.0.2.21",)
+        )
+        self.assertIn("remote 192.0.2.21 1194", generated.read_text(encoding="utf-8"))
+        self.assertIn("remote vpn.example.com 1194", source.read_text(encoding="utf-8"))
+
+    def test_failed_runtime_resolution_preserves_previous_generated_profile(self):
+        self.write_client_files(profile="client\nremote vpn.example.com 1194\nca ca.crt\n")
+        settings = self.write_config(base_config([valid_client()]))
+        vpn.generate(settings, skip_host_checks=True)
+        generated = self.root / "generated/clients/acme/config/acme.ovpn"
+        previous = generated.read_text(encoding="utf-8")
+
+        with self.assertRaisesRegex(vpn.VpnHubError, "could not resolve"):
+            vpn.prepare_openvpn_runtime_profile(
+                settings, settings.clients[0], lambda _hostname: ()
+            )
+        self.assertEqual(generated.read_text(encoding="utf-8"), previous)
+
     def test_version_output_parser(self):
         self.assertEqual(
             vpn.parse_sing_box_version("sing-box version 1.13.12\nEnvironment: go1.25"),

@@ -55,6 +55,12 @@ class ContainerServiceTestCase(unittest.TestCase):
         compose = root / "generated/clients/alpha/compose.yaml"
         compose.parent.mkdir(parents=True)
         compose.write_text("services: {}\n", encoding="utf-8")
+        source = root / "clients/alpha"
+        source.mkdir(parents=True)
+        (source / "alpha.ovpn").write_text(
+            "client\nremote 192.0.2.10 1194\n", encoding="utf-8"
+        )
+        (compose.parent / "config").mkdir()
         settings = load_settings(path)
         return settings, settings.clients[0]
 
@@ -69,6 +75,23 @@ class ContainerServiceTestCase(unittest.TestCase):
             self.assertEqual(
                 runner.calls[0][-3:], ["up", "--detach", "--remove-orphans"]
             )
+
+    def test_start_and_restart_refresh_runtime_profile(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            settings, client = self.make_settings(temporary)
+            runner = RecordingRunner()
+            prepared = []
+            runtime = RuntimeAdapter("docker", "docker", "docker-engine")
+            service = ContainerService(
+                runner,
+                lambda _preference: runtime,
+                lambda _settings, selected: prepared.append(selected.name) or [],
+            )
+
+            service.start(settings, client)
+            service.restart(settings, client)
+
+            self.assertEqual(prepared, ["alpha", "alpha"])
 
     def test_wait_ready_requires_healthy_container_and_socks(self):
         with tempfile.TemporaryDirectory() as temporary:

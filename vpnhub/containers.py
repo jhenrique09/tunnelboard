@@ -9,7 +9,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Sequence
 
-from .core import Client, Settings, compose_path, socket_reachable
+from .core import (
+    Client,
+    Settings,
+    compose_path,
+    prepare_openvpn_runtime_profile,
+    socket_reachable,
+)
 from .errors import VpnHubError
 from .runtime import RuntimeAdapter, resolve_runtime
 
@@ -45,15 +51,20 @@ class ContainerService:
         self,
         runner: Runner = run_command,
         runtime_resolver: Callable[[str], RuntimeAdapter] = resolve_runtime,
+        profile_preparer: Callable[
+            [Settings, Client], list[str]
+        ] = prepare_openvpn_runtime_profile,
     ) -> None:
         self.runner = runner
         self.runtime_resolver = runtime_resolver
+        self.profile_preparer = profile_preparer
 
     def start(self, settings: Settings, client: Client) -> None:
         runtime = self.runtime_resolver(settings.container_runtime)
         compose = compose_path(settings, client)
         if not compose.is_file():
             raise VpnHubError(f"generated Compose file not found: {compose}")
+        self.profile_preparer(settings, client)
         command = runtime.compose_command(f"vpnhub-{client.name}", compose)
         command.extend(["up", "--detach", "--remove-orphans"])
         result = self.runner(command)
@@ -64,6 +75,7 @@ class ContainerService:
         self._compose_action(settings, client, ["stop"])
 
     def restart(self, settings: Settings, client: Client) -> None:
+        self.profile_preparer(settings, client)
         self._compose_action(settings, client, ["restart"])
 
     def _compose_action(

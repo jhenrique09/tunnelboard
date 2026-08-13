@@ -22,7 +22,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from string import Template
-from typing import Any, Sequence
+from typing import Any, Callable, Sequence
 from urllib.parse import urlparse
 
 from .errors import VpnHubError
@@ -550,6 +550,7 @@ def normalize_openvpn_profile(
     source_root: Path,
     *,
     rewrite_paths: bool = True,
+    remote_resolver: Callable[[str], Sequence[str]] | None = None,
 ) -> list[str]:
     try:
         original = source_profile.read_text(encoding="utf-8-sig")
@@ -583,16 +584,38 @@ def normalize_openvpn_profile(
             output_lines.append(raw_line)
             continue
         directive = parts[0].lower()
+        line_changed = False
         if directive == "remote":
             remote_count += 1
             if len(parts) >= 2:
                 try:
                     ipaddress.ip_address(parts[1])
                 except ValueError:
-                    warnings.append(
-                        f"{source_profile.name}:{line_number} uses remote hostname "
-                        f"{parts[1]!r}; Gluetun may require a pre-resolved IP"
-                    )
+                    hostname = parts[1]
+                    if remote_count == 1 and remote_resolver is not None:
+                        addresses = tuple(remote_resolver(hostname))
+                        if not addresses:
+                            raise VpnHubError(
+                                f"could not resolve OpenVPN remote hostname {hostname!r}"
+                            )
+                        try:
+                            ipaddress.ip_address(addresses[0])
+                        except ValueError as error:
+                            raise VpnHubError(
+                                f"resolver returned an invalid address for {hostname!r}: "
+                                f"{addresses[0]!r}"
+                            ) from error
+                        parts[1] = addresses[0]
+                        line_changed = True
+                        warnings.append(
+                            f"resolved OpenVPN remote hostname {hostname!r} to "
+                            f"{addresses[0]} for this runtime start"
+                        )
+                    else:
+                        warnings.append(
+                            f"{source_profile.name}:{line_number} uses remote hostname "
+                            f"{hostname!r}; it will be resolved before the container starts"
+                        )
         if directive in OPENVPN_PATH_DIRECTIVES and len(parts) >= 2:
             referenced = Path(parts[1])
             if referenced.is_absolute() or ".." in referenced.parts:
@@ -607,7 +630,9 @@ def normalize_openvpn_profile(
                 )
             if rewrite_paths:
                 parts[1] = f"/vpnhub/{referenced.as_posix()}"
-                raw_line = " ".join(shlex.quote(part) for part in parts)
+                line_changed = True
+        if line_changed:
+            raw_line = " ".join(shlex.quote(part) for part in parts)
         output_lines.append(raw_line)
 
     if remote_count == 0:
@@ -620,6 +645,63 @@ def normalize_openvpn_profile(
     output_profile.parent.mkdir(parents=True, exist_ok=True)
     output_profile.write_text("\n".join(output_lines) + "\n", encoding="utf-8", newline="\n")
     return warnings
+
+
+def resolve_openvpn_remote(hostname: str) -> tuple[str, ...]:
+    """Resolve an OpenVPN endpoint using the host resolver, preserving its order."""
+    try:
+        results = socket.getaddrinfo(hostname, None, type=socket.SOCK_STREAM)
+    except socket.gaierror as error:
+        raise VpnHubError(
+            f"could not resolve OpenVPN remote hostname {hostname!r}: {error}"
+        ) from error
+
+    addresses: list[str] = []
+    for result in results:
+        address = result[4][0]
+        if address not in addresses:
+            addresses.append(address)
+    if not addresses:
+        raise VpnHubError(f"could not resolve OpenVPN remote hostname {hostname!r}")
+    return tuple(addresses)
+
+
+def prepare_openvpn_runtime_profile(
+    settings: Settings,
+    client: Client,
+    resolver: Callable[[str], Sequence[str]] = resolve_openvpn_remote,
+) -> list[str]:
+    """Refresh only the ignored runtime profile immediately before container use."""
+    project_root = settings.source.parent
+    source_root = project_root / "clients" / client.name
+    source_profile = source_root / client.config
+    output_profile = (
+        project_root / "generated" / "clients" / client.name / "config" / client.config
+    )
+    if not source_profile.is_file():
+        raise VpnHubError(f"OpenVPN profile not found: {source_profile}")
+    if not output_profile.parent.is_dir():
+        raise VpnHubError(
+            f"generated OpenVPN directory not found: {output_profile.parent}; run gen first"
+        )
+
+    descriptor, temporary_name = tempfile.mkstemp(
+        prefix=f".{output_profile.name}.", suffix=".tmp", dir=output_profile.parent
+    )
+    os.close(descriptor)
+    temporary_profile = Path(temporary_name)
+    try:
+        warnings = normalize_openvpn_profile(
+            source_profile,
+            temporary_profile,
+            source_root,
+            remote_resolver=resolver,
+        )
+        temporary_profile.chmod(0o600)
+        os.replace(temporary_profile, output_profile)
+        return warnings
+    finally:
+        temporary_profile.unlink(missing_ok=True)
 
 
 def render_compose(client: Client, settings: Settings, has_env_file: bool) -> str:
@@ -813,6 +895,7 @@ def run_compose(settings: Settings, client: Client, action: str) -> None:
         f"vpnhub-{client.name}", compose
     )
     if action == "up":
+        prepare_openvpn_runtime_profile(settings, client)
         arguments.extend(["up", "--detach", "--remove-orphans"])
     elif action == "down":
         arguments.extend(["down", "--remove-orphans"])
