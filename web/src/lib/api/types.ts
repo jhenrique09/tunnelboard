@@ -61,6 +61,12 @@ export interface VpnSummary {
   routes_pending_apply: boolean;
 }
 
+export interface ComposeLogs {
+  client: string;
+  tail: number;
+  output: string;
+}
+
 export interface RouteInput {
   kind: RouteKind;
   value: string;

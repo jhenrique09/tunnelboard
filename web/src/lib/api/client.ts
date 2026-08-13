@@ -1,5 +1,6 @@
 import type {
   ApiErrorBody,
+  ComposeLogs,
   PrerequisiteReport,
   OperationRecord,
   RouteConflict,
@@ -91,6 +92,13 @@ export class VpnHubClient {
   async vpns(): Promise<VpnSummary[]> {
     const result = await this.transport.send<{ items: VpnSummary[] }>('/api/v1/vpns');
     return result.items;
+  }
+
+  logs(client: string, tail = 500): Promise<ComposeLogs> {
+    const params = new URLSearchParams({ tail: String(tail) });
+    return this.transport.send(
+      `/api/v1/vpns/${encodeURIComponent(client)}/logs?${params}`
+    );
   }
 
   async createVpn(input: {

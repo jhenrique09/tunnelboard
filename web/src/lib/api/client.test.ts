@@ -70,6 +70,14 @@ describe('VpnHubClient', () => {
     });
   });
 
+  it('reads bounded logs for the complete Compose project', async () => {
+    const transport = new RecordingTransport();
+    const client = new VpnHubClient(transport);
+    await client.logs('client one', 250);
+    expect(transport.calls[0].path).toBe('/api/v1/vpns/client%20one/logs?tail=250');
+    expect(transport.calls[0].init).toBeUndefined();
+  });
+
   it('requires the client name in the full removal request', async () => {
     const transport = new RecordingTransport();
     const client = new VpnHubClient(transport);

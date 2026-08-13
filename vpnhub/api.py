@@ -22,7 +22,7 @@ from .clients import (
     ClientImport,
     ClientService,
 )
-from .containers import ContainerService
+from .containers import DEFAULT_LOG_TAIL, MAX_LOG_TAIL, ContainerService
 from .core import DEFAULT_CONFIG, ROOT, load_settings
 from .errors import RouteConflictError, VpnHubError
 from .installation import install_configured_sing_box
@@ -292,6 +292,18 @@ def create_app(
         if selected is None:
             raise VpnHubError(f"unknown client: {client_name}")
         return settings, selected
+
+    @app.get(f"/api/{API_VERSION}/vpns/{{client}}/logs")
+    def compose_logs(
+        client: str,
+        tail: int = Query(default=DEFAULT_LOG_TAIL, ge=1, le=MAX_LOG_TAIL),
+    ):
+        settings, selected = selected_client(client)
+        return {
+            "client": selected.name,
+            "tail": tail,
+            "output": containers.logs(settings, selected, tail),
+        }
 
     def wait_ready_or_stop(settings, client):
         try:

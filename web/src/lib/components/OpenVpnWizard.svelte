@@ -2,6 +2,7 @@
   import { onDestroy } from 'svelte';
   import { VpnHubClient } from '$lib/api/client';
   import type { OperationRecord } from '$lib/api/types';
+  import ComposeLogsDialog from './ComposeLogsDialog.svelte';
 
   let {
     client,
@@ -22,6 +23,8 @@
   let operation = $state<OperationRecord | null>(null);
   let error = $state('');
   let submitting = $state(false);
+  let showLogs = $state(false);
+  let reachedConnectionTest = false;
   let active = true;
 
   onDestroy(() => {
@@ -51,6 +54,7 @@
       const nextOperation = await client.operation(id);
       if (!active) return;
       operation = nextOperation;
+      if (operation.step === 'testing_connection') reachedConnectionTest = true;
       if (operation.status === 'succeeded') {
         password = '';
         oncreated();
@@ -59,6 +63,7 @@
       if (operation.status === 'failed') {
         error = operation.error ?? 'The connection could not be established.';
         password = '';
+        if (reachedConnectionTest) showLogs = true;
         return;
       }
       await new Promise((resolve) => setTimeout(resolve, 1200));
@@ -77,6 +82,7 @@
         username,
         password
       });
+      reachedConnectionTest = false;
       step = 4;
       await waitForOperation(operation.id);
     } catch (reason) {
@@ -184,6 +190,15 @@
     </footer>
   </div>
 </div>
+
+{#if showLogs}
+  <ComposeLogsDialog
+    vpnName={name}
+    {client}
+    reason={error}
+    onclose={() => (showLogs = false)}
+  />
+{/if}
 
 <style>
   .scrim { position: fixed; inset: 0; z-index: 30; display: grid; place-items: center; padding: 1rem; background: rgba(2, 7, 12, 0.94); }

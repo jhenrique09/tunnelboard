@@ -21,6 +21,9 @@ from .runtime import RuntimeAdapter, resolve_runtime
 
 
 Runner = Callable[[Sequence[str]], subprocess.CompletedProcess[str]]
+DEFAULT_LOG_TAIL = 500
+MAX_LOG_TAIL = 2000
+MAX_LOG_CHARACTERS = 512 * 1024
 
 
 @dataclass(frozen=True)
@@ -169,6 +172,36 @@ class ContainerService:
         result = self.runner(command)
         if result.returncode != 0:
             raise VpnHubError((result.stderr or result.stdout or "container removal failed").strip())
+
+    def logs(
+        self,
+        settings: Settings,
+        client: Client,
+        tail: int = DEFAULT_LOG_TAIL,
+    ) -> str:
+        if not 1 <= tail <= MAX_LOG_TAIL:
+            raise VpnHubError(f"log tail must be between 1 and {MAX_LOG_TAIL}")
+        runtime = self.runtime_resolver(settings.container_runtime)
+        compose = compose_path(settings, client)
+        if not compose.is_file():
+            raise VpnHubError(f"generated Compose file not found: {compose}")
+        command = runtime.compose_command(f"vpnhub-{client.name}", compose)
+        command.extend(
+            ["logs", "--no-color", "--timestamps", "--tail", str(tail)]
+        )
+        result = self.runner(command)
+        if result.returncode != 0:
+            raise VpnHubError(
+                (result.stderr or result.stdout or "container log read failed").strip()
+            )
+        parts = [part.rstrip() for part in (result.stdout, result.stderr) if part.strip()]
+        output = "\n".join(parts)
+        if len(output) > MAX_LOG_CHARACTERS:
+            output = (
+                "[Earlier Compose log output omitted by VPN Hub]\n"
+                + output[-MAX_LOG_CHARACTERS:]
+            )
+        return output
 
     def inspect(
         self,

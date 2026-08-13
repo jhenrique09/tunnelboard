@@ -3,6 +3,7 @@
   import { VpnHubClient } from '$lib/api/client';
   import type { OperationRecord, PrerequisiteReport, RouteValue, VpnSummary } from '$lib/api/types';
   import PrerequisitePanel from '$lib/components/PrerequisitePanel.svelte';
+  import ComposeLogsDialog from '$lib/components/ComposeLogsDialog.svelte';
   import OpenVpnWizard from '$lib/components/OpenVpnWizard.svelte';
   import RouteDialog from '$lib/components/RouteDialog.svelte';
   import RemoveVpnDialog from '$lib/components/RemoveVpnDialog.svelte';
@@ -13,6 +14,8 @@
   let vpns = $state<VpnSummary[]>([]);
   let selectedVpn = $state<VpnSummary | null>(null);
   let vpnToRemove = $state<VpnSummary | null>(null);
+  let logVpnName = $state('');
+  let logReason = $state('');
   let showWizard = $state(false);
   let loading = $state(true);
   let checking = $state(false);
@@ -119,7 +122,8 @@
 
   async function waitForOperation(
     operation: OperationRecord,
-    operationFailureTitle = 'Operation failed'
+    operationFailureTitle = 'Operation failed',
+    onfailure?: (message: string) => void | Promise<void>
   ) {
     activeOperation = operation;
     for (;;) {
@@ -130,9 +134,11 @@
         return;
       }
       if (activeOperation.status === 'failed') {
+        const operationError = activeOperation.error ?? 'Container operation failed.';
         failureTitle = operationFailureTitle;
-        failure = activeOperation.error ?? 'Container operation failed.';
+        failure = operationError;
         activeOperation = null;
+        await onfailure?.(operationError);
         return;
       }
       await new Promise((resolve) => setTimeout(resolve, 650));
@@ -150,7 +156,13 @@
     try {
       await waitForOperation(
         await client.lifecycle(vpn.id, action),
-        actionFailureTitles[action]
+        actionFailureTitles[action],
+        action === 'test'
+          ? (message) => {
+              logVpnName = vpn.id;
+              logReason = message;
+            }
+          : undefined
       );
     } catch (reason) {
       activeOperation = null;
@@ -273,6 +285,10 @@
                   {vpn}
                   busy={activeOperation !== null}
                   onroutes={(item) => (selectedVpn = item)}
+                  onlogs={(item) => {
+                    logVpnName = item.id;
+                    logReason = '';
+                  }}
                   onaction={runAction}
                   onremoveroute={removeRoute}
                   onremove={(item) => (vpnToRemove = item)}
@@ -315,6 +331,18 @@
     busy={activeOperation !== null}
     onclose={() => (vpnToRemove = null)}
     onconfirm={removeVpn}
+  />
+{/if}
+
+{#if logVpnName}
+  <ComposeLogsDialog
+    vpnName={logVpnName}
+    {client}
+    reason={logReason}
+    onclose={() => {
+      logVpnName = '';
+      logReason = '';
+    }}
   />
 {/if}
 

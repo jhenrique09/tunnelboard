@@ -277,6 +277,8 @@ Funcionalidades disponíveis nesta fase:
 - criação assíncrona, início do container e teste de health/SOCKS;
 - resolução do domínio do endpoint OpenVPN antes de cada início ou reinício;
 - dashboard com polling, status, uptimes, health, reinícios e último erro;
+- leitor local das últimas 500 linhas por serviço do projeto Compose, reunindo
+  `tunnel` e `socks`, com atualização manual;
 - start, stop, restart, teste, exclusão somente do container e remoção completa da
   VPN com confirmação digitada;
 - cadastro, prévia, transferência e remoção de rotas por domínio, IP ou CIDR;
@@ -502,6 +504,13 @@ são tentadas novamente de forma limitada, e a API interrompe o projeto se uma
 inicialização solicitada por ela não ficar pronta. A ação `restart` recria somente o
 projeto do cliente selecionado para aplicar o perfil e a política Compose atuais.
 Não há loop infinito de reinicialização.
+
+O botão **Logs** de cada conexão lê o projeto Compose completo, incluindo os
+serviços `tunnel` e `socks`, mesmo quando os containers estão parados. A API limita
+a consulta a 500 linhas por serviço por padrão e a interface não mantém um stream
+em segundo plano. Quando um teste de conexão falha, o leitor é aberto
+automaticamente após a parada de segurança, preservando o diagnóstico do container
+finalizado.
 
 `FIREWALL_OUTBOUND_SUBNETS` não é usado para as redes internas. Essa opção pode
 criar uma rota pela interface padrão do container, contornando justamente o túnel

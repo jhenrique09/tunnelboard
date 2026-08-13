@@ -288,6 +288,10 @@ class FakeContainerService:
         self.calls.append(("is_running", client.name))
         return self.running
 
+    def logs(self, _settings, client, tail=500):
+        self.calls.append(("logs", client.name, tail))
+        return "tunnel | OpenVPN stopped\nsocks | proxy stopped"
+
 
 class OnboardingApiTestCase(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
@@ -430,6 +434,28 @@ class OnboardingApiTestCase(unittest.IsolatedAsyncioTestCase):
             await asyncio.sleep(0.01)
         self.assertEqual(stopped.json()["status"], "succeeded")
         self.assertIn(("stop", "alpha"), self.containers.calls)
+
+    async def test_compose_logs_include_all_services_after_the_container_stops(self):
+        create = await self.client.post(
+            "/api/v1/vpns",
+            data={"name": "alpha", "username": "", "password": ""},
+            files={"profile": ("alpha.ovpn", b"client\nremote 203.0.113.10 1194\n")},
+            headers=self.headers,
+        )
+        operation_id = create.json()["operation"]["id"]
+        for _ in range(100):
+            created = await self.client.get(f"/api/v1/operations/{operation_id}")
+            if created.json()["status"] in {"succeeded", "failed"}:
+                break
+            await asyncio.sleep(0.01)
+
+        response = await self.client.get("/api/v1/vpns/alpha/logs?tail=250")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["client"], "alpha")
+        self.assertEqual(response.json()["tail"], 250)
+        self.assertIn("tunnel | OpenVPN stopped", response.json()["output"])
+        self.assertIn(("logs", "alpha", 250), self.containers.calls)
 
     async def test_connection_test_starts_a_stopped_container_first(self):
         create = await self.client.post(

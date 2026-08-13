@@ -144,6 +144,38 @@ class ContainerServiceTestCase(unittest.TestCase):
             self.assertTrue(service.is_running(settings, client))
             self.assertFalse(service.is_running(settings, client))
 
+    def test_logs_reads_the_complete_compose_project_with_a_bounded_tail(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            settings, client = self.make_settings(temporary)
+            runner = RecordingRunner(
+                [
+                    subprocess.CompletedProcess(
+                        [],
+                        0,
+                        "tunnel | Initialization Sequence Completed\n",
+                        "socks | proxy listening\n",
+                    )
+                ]
+            )
+            runtime = RuntimeAdapter("docker", "docker", "docker-engine")
+            service = ContainerService(runner, lambda _preference: runtime)
+
+            output = service.logs(settings, client, tail=250)
+
+            self.assertIn("tunnel | Initialization Sequence Completed", output)
+            self.assertIn("socks | proxy listening", output)
+            self.assertEqual(
+                runner.calls[0][-5:],
+                ["logs", "--no-color", "--timestamps", "--tail", "250"],
+            )
+
+    def test_logs_rejects_an_unbounded_tail(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            settings, client = self.make_settings(temporary)
+            service = ContainerService()
+            with self.assertRaisesRegex(VpnHubError, "between 1 and 2000"):
+                service.logs(settings, client, tail=2001)
+
     def test_inspect_maps_safe_state_without_full_container_metadata(self):
         with tempfile.TemporaryDirectory() as temporary:
             settings, client = self.make_settings(temporary)

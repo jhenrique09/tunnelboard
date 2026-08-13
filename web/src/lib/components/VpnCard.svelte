@@ -6,6 +6,7 @@
     vpn,
     busy = false,
     onroutes,
+    onlogs,
     onaction,
     onremoveroute,
     onremove
@@ -13,6 +14,7 @@
     vpn: VpnSummary;
     busy?: boolean;
     onroutes: (vpn: VpnSummary) => void;
+    onlogs: (vpn: VpnSummary) => void;
     onaction: (vpn: VpnSummary, action: 'start' | 'stop' | 'restart' | 'test' | 'remove-container') => void;
     onremoveroute: (vpn: VpnSummary, route: RouteValue) => void;
     onremove: (vpn: VpnSummary) => void;
@@ -71,6 +73,7 @@
     <button disabled={busy || vpn.status === 'stopped'} onclick={() => onaction(vpn, 'stop')}>Stop</button>
     <button disabled={busy} onclick={() => onaction(vpn, 'restart')}>Restart</button>
     <button disabled={busy} onclick={() => onaction(vpn, 'test')}>Test</button>
+    <button disabled={busy} onclick={() => onlogs(vpn)}>Logs</button>
     <button class="remove" disabled={busy} onclick={() => onaction(vpn, 'remove-container')}>Delete container</button>
     <button class="remove-vpn" disabled={busy} onclick={() => onremove(vpn)}>Remove VPN</button>
   </div>
