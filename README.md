@@ -439,7 +439,7 @@ somente a biblioteca padrão do Python, sem introduzir uma dependência de YAML.
 | Campo | Finalidade |
 |---|---|
 | `sing_box.version` | Versão exata suportada por este repositório. |
-| `sing_box.tun_address` | Endereço e prefixo da interface `vpnhub0`; não pode colidir com uma interface local. |
+| `sing_box.tun_address` | Endereço e prefixo da interface TUN; não pode colidir com uma interface local. No macOS, o sistema escolhe dinamicamente um dispositivo `utunN`; no Linux, o nome estável é `vpnhub0`. |
 | `sing_box.tun_mtu` | MTU entre 576 e 9000. Comece com 1500 e reduza somente se o caminho da VPN exigir. |
 | `sing_box.public_dns` | Endpoint DNS-over-HTTPS usado fora dos domínios dos clientes. |
 | `sing_box.clash_api` | Endereço loopback do controller usado para inspeção local. |
@@ -656,7 +656,7 @@ um serviço `sing-box` instalado por terceiros.
 Exibe:
 
 - estado do serviço sing-box;
-- presença da interface `vpnhub0`;
+- prontidão da interface TUN (`vpnhub0` no Linux; no macOS, onde o nome `utunN` é dinâmico, a API local confirma a ativação);
 - igualdade entre os hashes da configuração gerada e instalada;
 - estado e health check de cada container;
 - disponibilidade das portas SOCKS5 em loopback.

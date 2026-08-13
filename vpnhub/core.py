@@ -555,7 +555,9 @@ def build_public_dns_server(url: str) -> dict[str, Any]:
     }
 
 
-def build_sing_box_config(settings: Settings) -> dict[str, Any]:
+def build_sing_box_config(
+    settings: Settings, *, system: str | None = None
+) -> dict[str, Any]:
     dns_servers: list[dict[str, Any]] = [build_public_dns_server(settings.public_dns)]
     dns_rules: list[dict[str, Any]] = []
     outbounds: list[dict[str, Any]] = [{"type": "direct", "tag": "direct"}]
@@ -650,9 +652,12 @@ def build_sing_box_config(settings: Settings) -> dict[str, Any]:
         clash_api=json.dumps(settings.clash_api),
     )
     try:
-        return json.loads(rendered)
+        config = json.loads(rendered)
     except json.JSONDecodeError as error:
         raise VpnHubError(f"the sing-box template produced invalid JSON: {error}") from error
+    if (system or platform.system()) == "Darwin":
+        config["inbounds"][0].pop("interface_name", None)
+    return config
 
 
 def copy_client_bundle(client: Client, project_root: Path, destination: Path) -> list[str]:
@@ -945,7 +950,14 @@ def validate_host(settings: Settings, generated_config: Path) -> None:
         raise VpnHubError(
             f"sing-box {settings.sing_box_version} is required; found {actual}"
         )
-    validate_tun_collision(settings.tun_address.network)
+    clash_host, clash_port_text = settings.clash_api.rsplit(":", 1)
+    allow_active_tun = platform.system() == "Darwin" and socket_reachable(
+        clash_host, int(clash_port_text), timeout=0.25
+    )
+    validate_tun_collision(
+        settings.tun_address.network,
+        allow_active_tun=allow_active_tun,
+    )
     run_process([binary, "check", "-c", str(generated_config)], capture=True)
 
 
@@ -982,9 +994,13 @@ def local_interface_networks() -> tuple[ipaddress.IPv4Network | ipaddress.IPv6Ne
 
 def validate_tun_collision(
     tun_network: ipaddress.IPv4Network | ipaddress.IPv6Network,
+    *,
+    allow_active_tun: bool = False,
 ) -> None:
     for network in local_interface_networks():
         if network.version == tun_network.version and network.overlaps(tun_network):
+            if allow_active_tun and network.subnet_of(tun_network):
+                continue
             raise VpnHubError(
                 f"sing_box.tun_address network {tun_network} overlaps local network {network}"
             )
@@ -1159,10 +1175,16 @@ def sing_box_service_state(settings: Settings) -> str:
         return str(error)
 
 
-def tun_interface_state() -> str:
-    system = platform.system()
-    if system in {"Darwin", "Linux"}:
-        command = ["ifconfig", "vpnhub0"] if shutil.which("ifconfig") else ["ip", "link", "show", "vpnhub0"]
+def tun_interface_state(*, system: str | None = None) -> str:
+    selected_system = system or platform.system()
+    if selected_system == "Darwin":
+        return "managed by macOS"
+    if selected_system == "Linux":
+        command = (
+            ["ifconfig", "vpnhub0"]
+            if shutil.which("ifconfig")
+            else ["ip", "link", "show", "vpnhub0"]
+        )
         try:
             result = run_process(command, capture=True, check=False)
         except VpnHubError:
@@ -1184,7 +1206,10 @@ def command_status(settings: Settings) -> None:
     else:
         config_state = "generated and installed configurations differ"
     print(f"sing-box service: {sing_box_service_state(settings)}")
-    print(f"TUN interface vpnhub0: {tun_interface_state()}")
+    if platform.system() == "Darwin":
+        print("TUN interface: managed by macOS (dynamic utun device)")
+    else:
+        print(f"TUN interface vpnhub0: {tun_interface_state()}")
     print(f"Configuration: {config_state}")
     try:
         runtime = settings_runtime(settings)

@@ -311,6 +311,7 @@ def check_prerequisites(
             )
         )
 
+    native_service_running = False
     if settings:
         try:
             service = native_service_manager(
@@ -318,6 +319,7 @@ def check_prerequisites(
                 system=system,
                 runner=runner,
             ).inspect()
+            native_service_running = service.status == "ready"
             last_error = native_service_logs(settings).last_error
             checks.append(
                 CheckResult(
@@ -373,7 +375,9 @@ def check_prerequisites(
             binding = f"{name}={port_host}:{port}"
             if _port_available(port_host, port):
                 continue
-            if (
+            if name == "clash_api" and native_service_running:
+                managed.append(binding)
+            elif (
                 runtime is not None
                 and container is not None
                 and _container_publishes_port(runtime, container, port, runner)
@@ -402,7 +406,16 @@ def check_prerequisites(
         )
         overlaps = []
         for network in local_interface_networks():
-            if network.version == settings.tun_address.network.version and network.overlaps(settings.tun_address.network):
+            if (
+                network.version == settings.tun_address.network.version
+                and network.overlaps(settings.tun_address.network)
+            ):
+                if (
+                    system == "Darwin"
+                    and native_service_running
+                    and network.subnet_of(settings.tun_address.network)
+                ):
+                    continue
                 overlaps.append(str(network))
         checks.append(
             CheckResult(

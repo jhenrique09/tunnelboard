@@ -2,6 +2,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from vpnhub.core import load_settings
 from vpnhub.errors import VpnHubError
@@ -103,6 +104,28 @@ class RouteApplyTestCase(unittest.TestCase):
                 VpnHubError, "FATAL invalid runtime configuration"
             ):
                 service._verify_activation(load_settings(source))
+
+    def test_macos_activation_uses_the_local_api_as_readiness_signal(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            target = root / "installed/config.json"
+            target.parent.mkdir(parents=True)
+            target.write_text("{}", encoding="utf-8")
+            generated = root / "generated/sing-box/config.json"
+            generated.parent.mkdir(parents=True)
+            generated.write_text("{}", encoding="utf-8")
+            source = root / "clients.json"
+            source.write_text(json.dumps(config(target)), encoding="utf-8")
+            service = RouteApplyService(activation_timeout=0.1)
+
+            with (
+                patch("vpnhub.route_apply.platform.system", return_value="Darwin"),
+                patch("vpnhub.route_apply.socket_reachable", return_value=True),
+                patch("vpnhub.route_apply.tun_interface_state") as tun_state,
+            ):
+                service._verify_activation(load_settings(source))
+
+            tun_state.assert_not_called()
 
 
 if __name__ == "__main__":

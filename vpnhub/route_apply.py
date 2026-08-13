@@ -113,17 +113,25 @@ class RouteApplyService:
                 "installed sing-box configuration does not match the generated routes"
             )
         host, port_text = settings.clash_api.rsplit(":", 1)
+        system = platform.system()
         deadline = time.monotonic() + self.activation_timeout
         while time.monotonic() < deadline:
-            tun_ready = platform.system() == "Windows" or tun_interface_state() == "present"
+            tun_ready = (
+                system in {"Darwin", "Windows"}
+                or tun_interface_state() == "present"
+            )
             if tun_ready and socket_reachable(host, int(port_text), timeout=0.25):
                 return
             time.sleep(0.25)
         last_error = native_service_logs(settings).last_error
         detail = f": {last_error}" if last_error else ""
+        readiness_target = (
+            "local API"
+            if system in {"Darwin", "Windows"}
+            else "TUN interface and local API"
+        )
         raise VpnHubError(
-            "sing-box reloaded but its TUN interface and local API did not become "
-            f"ready{detail}"
+            f"sing-box reloaded but its {readiness_target} did not become ready{detail}"
         )
 
     @staticmethod

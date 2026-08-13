@@ -295,6 +295,20 @@ class VpnHubTestCase(unittest.TestCase):
         )
         self.assertEqual(domain_route["outbound"], "vpn-acme")
 
+    def test_macos_lets_the_operating_system_select_the_tun_name(self):
+        settings = self.write_config(base_config())
+
+        generated = vpn.build_sing_box_config(settings, system="Darwin")
+
+        self.assertNotIn("interface_name", generated["inbounds"][0])
+
+    def test_linux_keeps_the_stable_tun_name(self):
+        settings = self.write_config(base_config())
+
+        generated = vpn.build_sing_box_config(settings, system="Linux")
+
+        self.assertEqual(generated["inbounds"][0]["interface_name"], "vpnhub0")
+
     def test_local_ip_alias_uses_the_hosts_dns_server(self):
         client = valid_client()
         client["domains"] = []

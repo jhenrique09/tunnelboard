@@ -1,3 +1,4 @@
+import ipaddress
 import json
 import subprocess
 import tempfile
@@ -264,6 +265,40 @@ class PrerequisiteTestCase(unittest.TestCase):
         self.assertEqual(
             check.details["managed_bindings"], ["socks_alpha=127.0.0.1:1081"]
         )
+
+    def test_macos_running_service_owns_its_api_port_and_tun_network(self):
+        runtime = RuntimeAdapter("docker", "docker", "orbstack", "28", "28", "2")
+        runner = RecordingRunner()
+        with tempfile.TemporaryDirectory() as temporary:
+            config = self.make_project(temporary)
+            with (
+                patch("vpnhub.prerequisites.platform.system", return_value="Darwin"),
+                patch(
+                    "vpnhub.prerequisites.find_sing_box_binary",
+                    return_value="/local/sing-box",
+                ),
+                patch(
+                    "vpnhub.prerequisites.local_interface_networks",
+                    return_value=(ipaddress.ip_network("172.19.0.0/30"),),
+                ),
+                patch(
+                    "vpnhub.prerequisites._port_available",
+                    side_effect=lambda _host, port: port != 9090,
+                ),
+            ):
+                report = check_prerequisites(
+                    config,
+                    runner=runner,
+                    runtime_resolver=lambda _preference: runtime,
+                )
+
+        checks = {check.id: check for check in report.checks}
+        self.assertEqual(checks["local_ports"].status, "ready")
+        self.assertEqual(
+            checks["local_ports"].details["managed_bindings"],
+            ["clash_api=127.0.0.1:9090"],
+        )
+        self.assertEqual(checks["tun_network"].status, "ready")
 
     def test_unmanaged_port_remains_a_conflict(self):
         runtime = RuntimeAdapter("docker", "docker", "docker-engine")
