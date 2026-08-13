@@ -8,7 +8,8 @@ import plistlib
 import re
 import subprocess
 import tempfile
-from dataclasses import dataclass
+from collections import deque
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Callable, Literal, Protocol, Sequence
 
@@ -19,6 +20,10 @@ from .singbox import managed_binary_path
 MACOS_SERVICE_LABEL = "io.vpnhub.sing-box"
 LINUX_SERVICE_NAME = "vpnhub-sing-box.service"
 WINDOWS_SERVICE_NAME = "VPNHubSingBox"
+DEFAULT_SERVICE_LOG_TAIL = 500
+MAX_SERVICE_LOG_TAIL = 2000
+MAX_SERVICE_LOG_CHARACTERS = 512 * 1024
+ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 
 
 @dataclass(frozen=True)
@@ -29,6 +34,17 @@ class NativeServiceInspection:
     details: dict[str, str]
 
 
+@dataclass(frozen=True)
+class NativeServiceLogs:
+    tail: int
+    stdout: str
+    stderr: str
+    last_error: str | None
+
+    def to_dict(self) -> dict[str, object]:
+        return asdict(self)
+
+
 class ServiceSettings(Protocol):
     source: Path
     sing_box_version: str
@@ -36,6 +52,48 @@ class ServiceSettings(Protocol):
 
 
 Runner = Callable[[Sequence[str]], subprocess.CompletedProcess[str]]
+
+
+def _read_log_tail(path: Path, tail: int) -> str:
+    try:
+        if path.is_symlink():
+            raise VpnHubError(f"refusing to read symlinked service log: {path}")
+        with path.open(encoding="utf-8", errors="replace") as stream:
+            lines = deque(stream, maxlen=tail)
+    except FileNotFoundError:
+        return ""
+    output = "\n".join(
+        ANSI_ESCAPE_RE.sub("", line.rstrip("\r\n")) for line in lines
+    )
+    if len(output) > MAX_SERVICE_LOG_CHARACTERS:
+        output = (
+            "[Earlier native service log output omitted by VPN Hub]\n"
+            + output[-MAX_SERVICE_LOG_CHARACTERS:]
+        )
+    return output
+
+
+def native_service_logs(
+    settings: ServiceSettings,
+    tail: int = DEFAULT_SERVICE_LOG_TAIL,
+) -> NativeServiceLogs:
+    if not 1 <= tail <= MAX_SERVICE_LOG_TAIL:
+        raise VpnHubError(
+            f"service log tail must be between 1 and {MAX_SERVICE_LOG_TAIL}"
+        )
+    log_directory = settings.source.parent / "data/logs"
+    stdout = _read_log_tail(log_directory / "sing-box.log", tail)
+    stderr = _read_log_tail(log_directory / "sing-box.error.log", tail)
+    error_lines = [line.strip() for line in stderr.splitlines() if line.strip()]
+    last_error = next(
+        (
+            line
+            for line in reversed(error_lines)
+            if "FATAL" in line.upper() or "ERROR" in line.upper()
+        ),
+        error_lines[-1] if error_lines else None,
+    )
+    return NativeServiceLogs(tail, stdout, stderr, last_error)
 
 
 def _run(arguments: Sequence[str]) -> subprocess.CompletedProcess[str]:

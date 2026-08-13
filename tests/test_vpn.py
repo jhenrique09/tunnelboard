@@ -167,6 +167,8 @@ class VpnHubTestCase(unittest.TestCase):
             (self.root / "generated/sing-box/config.json").read_text(encoding="utf-8")
         )
         self.assertEqual(generated["route"]["default_domain_resolver"], "dns-public")
+        public_dns = generated["dns"]["servers"][0]
+        self.assertNotIn("detour", public_dns)
         self.assertEqual(warnings, [])
         self.assertEqual(generated["route"]["final"], "direct")
         self.assertEqual(generated["outbounds"], [{"type": "direct", "tag": "direct"}])

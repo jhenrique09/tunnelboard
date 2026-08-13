@@ -3,6 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from vpnhub.core import load_settings
 from vpnhub.errors import VpnHubError
 from vpnhub.route_apply import RouteApplyService
 
@@ -84,6 +85,24 @@ class RouteApplyTestCase(unittest.TestCase):
 
             self.assertFalse(target.exists())
             self.assertEqual(stopped, [target])
+
+    def test_activation_timeout_includes_the_latest_native_service_error(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            target = root / "installed/config.json"
+            source = root / "clients.json"
+            source.write_text(json.dumps(config(target)), encoding="utf-8")
+            log_directory = root / "data/logs"
+            log_directory.mkdir(parents=True)
+            (log_directory / "sing-box.error.log").write_text(
+                "FATAL invalid runtime configuration\n", encoding="utf-8"
+            )
+            service = RouteApplyService(activation_timeout=0)
+
+            with self.assertRaisesRegex(
+                VpnHubError, "FATAL invalid runtime configuration"
+            ):
+                service._verify_activation(load_settings(source))
 
 
 if __name__ == "__main__":

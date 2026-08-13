@@ -27,6 +27,9 @@ class RecordingTransport implements Transport {
     if (path === '/api/v1/routing-service/setup') {
       return { operation: { id: 'setup-1' } } as T;
     }
+    if (path.startsWith('/api/v1/routing-service/logs?')) {
+      return { tail: 500, stdout: '', stderr: '', last_error: null } as T;
+    }
     return { items: [] } as T;
   }
 }
@@ -129,6 +132,15 @@ describe('VpnHubClient', () => {
     expect(transport.calls[0]).toMatchObject({
       path: '/api/v1/routing-service/setup',
       init: { method: 'POST' }
+    });
+  });
+
+  it('reads bounded native service logs', async () => {
+    const transport = new RecordingTransport();
+    const client = new VpnHubClient(transport);
+    await client.serviceLogs(250);
+    expect(transport.calls[0]).toMatchObject({
+      path: '/api/v1/routing-service/logs?tail=250'
     });
   });
 

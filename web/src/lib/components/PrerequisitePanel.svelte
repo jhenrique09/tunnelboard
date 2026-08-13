@@ -7,13 +7,15 @@
     busy,
     oncheck,
     oninstall,
-    onsetup
+    onsetup,
+    onlogs
   }: {
     report: PrerequisiteReport;
     busy: boolean;
     oncheck: (deep: boolean) => void;
     oninstall: (version: string) => void;
     onsetup: () => void;
+    onlogs: () => void;
   } = $props();
 
   const singBoxBinary = $derived(report.checks.find((check) => check.id === 'sing_box_binary'));
@@ -82,6 +84,12 @@
         <small>Native service</small>
         <strong>{singBoxService?.message ?? 'Not checked'}</strong>
       </div>
+      {#if (serviceState === 'failed' || serviceState === 'stopped') && singBoxService?.details.last_error}
+        <div class="last-error">
+          <small>Latest error</small>
+          <strong>{String(singBoxService.details.last_error)}</strong>
+        </div>
+      {/if}
       {#if singBoxService?.details.config}
         <div>
           <small>Configuration</small>
@@ -90,6 +98,9 @@
       {/if}
     </div>
     <div class="service-action">
+      {#if singBoxBinary?.status === 'ready'}
+        <button class="button secondary logs" disabled={busy} onclick={onlogs}>View service logs</button>
+      {/if}
       {#if singBoxBinary && singBoxBinary.status !== 'ready' && singBoxBinary.expected_version}
         <button class="button install" disabled={busy} onclick={() => oninstall(singBoxBinary.expected_version ?? '')}>
           Install sing-box {singBoxBinary.expected_version}
@@ -138,6 +149,8 @@
   .service-facts strong { font-size: 0.8rem; line-height: 1.4; overflow-wrap: anywhere; }
   .service-action { display: grid; justify-items: end; gap: 0.6rem; max-width: 18rem; }
   .service-action small { margin: 0; text-align: right; }
+  .last-error strong { color: var(--coral); font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+  .logs { min-height: 2rem; padding: 0.35rem 0.65rem; }
   .next-step { color: var(--amber); font-size: 0.62rem; font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase; }
   .active-copy { color: var(--mint); }
   .check-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border: 1px solid var(--line); }

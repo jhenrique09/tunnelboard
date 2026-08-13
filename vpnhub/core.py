@@ -552,7 +552,6 @@ def build_public_dns_server(url: str) -> dict[str, Any]:
         "server": parsed.hostname,
         "server_port": parsed.port or 443,
         "path": parsed.path or "/dns-query",
-        "detour": "direct",
     }
 
 

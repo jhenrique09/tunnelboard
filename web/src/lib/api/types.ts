@@ -68,6 +68,13 @@ export interface ComposeLogs {
   output: string;
 }
 
+export interface NativeServiceLogs {
+  tail: number;
+  stdout: string;
+  stderr: string;
+  last_error: string | null;
+}
+
 export interface RouteInput {
   kind: RouteKind;
   value: string;

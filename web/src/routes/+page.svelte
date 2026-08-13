@@ -7,6 +7,7 @@
   import OpenVpnWizard from '$lib/components/OpenVpnWizard.svelte';
   import RouteDialog from '$lib/components/RouteDialog.svelte';
   import RemoveVpnDialog from '$lib/components/RemoveVpnDialog.svelte';
+  import ServiceLogsDialog from '$lib/components/ServiceLogsDialog.svelte';
   import VpnCard from '$lib/components/VpnCard.svelte';
   import { VPN_STATUS_POLL_INTERVAL_MS, shouldPollVpnStatus } from '$lib/statusPolling';
 
@@ -17,6 +18,7 @@
   let vpnToRemove = $state<VpnSummary | null>(null);
   let logVpnName = $state('');
   let logReason = $state('');
+  let showServiceLogs = $state(false);
   let showWizard = $state(false);
   let loading = $state(true);
   let checking = $state(false);
@@ -115,6 +117,12 @@
       activeOperation = null;
       failureTitle = 'Route activation failed';
       failure = reason instanceof Error ? reason.message : 'Could not apply routes.';
+    } finally {
+      try {
+        prerequisites = await client.prerequisites();
+      } catch {
+        // Preserve the activation result; the next explicit check can retry diagnostics.
+      }
     }
   }
 
@@ -129,12 +137,16 @@
         await client.setupRoutingService(),
         'sing-box service setup failed'
       );
-      prerequisites = await client.prerequisites();
     } catch (reason) {
       activeOperation = null;
       failureTitle = 'sing-box service setup failed';
       failure = reason instanceof Error ? reason.message : 'Could not set up the sing-box service.';
     } finally {
+      try {
+        prerequisites = await client.prerequisites();
+      } catch {
+        // Preserve the operation error; the next explicit check can retry diagnostics.
+      }
       checking = false;
     }
   }
@@ -355,6 +367,7 @@
               oncheck={check}
               oninstall={installSingBox}
               onsetup={setupSingBoxService}
+              onlogs={() => (showServiceLogs = true)}
             />
           </div>
         {/if}
@@ -381,6 +394,10 @@
     onclose={() => (vpnToRemove = null)}
     onconfirm={removeVpn}
   />
+{/if}
+
+{#if showServiceLogs}
+  <ServiceLogsDialog {client} onclose={() => (showServiceLogs = false)} />
 {/if}
 
 {#if logVpnName}

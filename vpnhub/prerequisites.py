@@ -23,7 +23,7 @@ from .core import (
 )
 from .errors import VpnHubError
 from .runtime import RuntimeAdapter, resolve_runtime
-from .services import native_service_manager
+from .services import native_service_logs, native_service_manager
 from .singbox import find_sing_box_binary
 
 
@@ -318,6 +318,7 @@ def check_prerequisites(
                 system=system,
                 runner=runner,
             ).inspect()
+            last_error = native_service_logs(settings).last_error
             checks.append(
                 CheckResult(
                     "sing_box_service",
@@ -338,6 +339,7 @@ def check_prerequisites(
                             "failed": "failed",
                         }[service.status],
                         "config": str(settings.install_path),
+                        **({"last_error": last_error} if last_error else {}),
                     },
                 )
             )

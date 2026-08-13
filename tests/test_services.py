@@ -13,6 +13,7 @@ from vpnhub.services import (
     LinuxSystemdService,
     MacOSLaunchAgent,
     WindowsService,
+    native_service_logs,
     native_service_manager,
 )
 
@@ -135,6 +136,27 @@ class NativeServiceTestCase(unittest.TestCase):
                 ],
             ],
         )
+
+    def test_native_service_logs_are_bounded_and_report_the_latest_error(self):
+        log_directory = self.root / "data/logs"
+        log_directory.mkdir(parents=True)
+        (log_directory / "sing-box.log").write_text(
+            "started\nready\n", encoding="utf-8"
+        )
+        (log_directory / "sing-box.error.log").write_text(
+            "old error\n\x1b[31mFATAL\x1b[0m newest failure\n",
+            encoding="utf-8",
+        )
+
+        logs = native_service_logs(self.settings, tail=1)
+
+        self.assertEqual(logs.stdout, "ready")
+        self.assertEqual(logs.stderr, "FATAL newest failure")
+        self.assertEqual(logs.last_error, "FATAL newest failure")
+
+    def test_native_service_logs_reject_an_unbounded_tail(self):
+        with self.assertRaisesRegex(VpnHubError, "between 1 and 2000"):
+            native_service_logs(self.settings, tail=2001)
 
     def test_macos_requires_the_managed_binary(self):
         self.settings.sing_box_version = "9.9.9"

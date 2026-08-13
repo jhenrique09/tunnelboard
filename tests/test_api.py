@@ -335,6 +335,24 @@ class ApiTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(operation.json()["kind"], "setup_routing_service")
         self.assertEqual(self.route_apply.calls, [self.config])
 
+    async def test_native_service_logs_are_read_locally_with_a_bounded_tail(self):
+        log_directory = Path(self.temporary.name) / "data/logs"
+        log_directory.mkdir(parents=True, exist_ok=True)
+        (log_directory / "sing-box.log").write_text("started\n", encoding="utf-8")
+        (log_directory / "sing-box.error.log").write_text(
+            "FATAL service failed\n", encoding="utf-8"
+        )
+
+        response = await self.client.get("/api/v1/routing-service/logs?tail=20")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["tail"], 20)
+        self.assertEqual(response.json()["stdout"], "started")
+        self.assertEqual(response.json()["last_error"], "FATAL service failed")
+
+        rejected = await self.client.get("/api/v1/routing-service/logs?tail=2001")
+        self.assertEqual(rejected.status_code, 422)
+
 
 class FakeContainerService:
     def __init__(self):

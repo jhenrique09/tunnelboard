@@ -22,6 +22,7 @@ from .core import (
     tun_interface_state,
 )
 from .errors import VpnHubError
+from .services import native_service_logs
 
 
 @dataclass(frozen=True)
@@ -118,8 +119,11 @@ class RouteApplyService:
             if tun_ready and socket_reachable(host, int(port_text), timeout=0.25):
                 return
             time.sleep(0.25)
+        last_error = native_service_logs(settings).last_error
+        detail = f": {last_error}" if last_error else ""
         raise VpnHubError(
-            "sing-box reloaded but its TUN interface and local API did not become ready"
+            "sing-box reloaded but its TUN interface and local API did not become "
+            f"ready{detail}"
         )
 
     @staticmethod

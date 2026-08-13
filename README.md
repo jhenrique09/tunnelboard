@@ -278,6 +278,8 @@ Funcionalidades disponíveis nesta fase:
 - painel unificado **Sing-box Service**, com estado do binário, serviço nativo,
   configuração gerenciada, estados **Not configured**, **Stopped**, **Running** e
   **Failed**, além da próxima ação necessária;
+- leitor dos logs locais do serviço sing-box, com stdout, stderr, último erro fatal,
+  atualização manual e limite de linhas;
 - setup explícito do serviço de roteamento, separado da aplicação de rotas; no
   macOS, a interface informa que será criado um LaunchAgent do usuário sem exigir
   permissão administrativa;
@@ -638,7 +640,9 @@ No macOS, `reload` cria ou atualiza explicitamente o LaunchAgent
 a configuração mantidos em `data/runtime/`, e então reinicia esse serviço com
 `launchctl`. A instalação do sing-box por Homebrew não é necessária. Saída e erros
 do processo ficam em `data/logs/sing-box.log` e
-`data/logs/sing-box.error.log`.
+`data/logs/sing-box.error.log`. A interface oferece **View service logs** no card
+**Sing-box Service** e mostra o último erro diretamente quando o serviço está
+**Stopped** ou **Failed**.
 
 Linux e Windows usam a mesma fronteira interna de gerenciamento. Nesta POC, o
 backend Linux reinicia uma unit já provisionada chamada

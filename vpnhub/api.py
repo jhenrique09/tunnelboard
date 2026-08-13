@@ -31,6 +31,11 @@ from .operations import OperationExecutor, OperationStore
 from .monitoring import VpnStateStore
 from .routes import RouteService, client_routes
 from .route_apply import RouteApplyService
+from .services import (
+    DEFAULT_SERVICE_LOG_TAIL,
+    MAX_SERVICE_LOG_TAIL,
+    native_service_logs,
+)
 from .storage import ConfigRepository
 
 
@@ -554,6 +559,17 @@ def create_app(
     @app.get(f"/api/{API_VERSION}/routes/apply-status")
     def route_apply_status():
         return route_apply.status(config_path).to_dict()
+
+    @app.get(f"/api/{API_VERSION}/routing-service/logs")
+    def routing_service_logs(
+        tail: int = Query(
+            default=DEFAULT_SERVICE_LOG_TAIL,
+            ge=1,
+            le=MAX_SERVICE_LOG_TAIL,
+        ),
+    ):
+        settings = load_settings(config_path)
+        return native_service_logs(settings, tail).to_dict()
 
     @app.post(
         f"/api/{API_VERSION}/routing-service/setup",
