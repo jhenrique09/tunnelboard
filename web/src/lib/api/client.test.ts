@@ -12,6 +12,9 @@ class RecordingTransport implements Transport {
     if (path === '/api/v1/vpns' && init?.method === 'POST') {
       return { operation: { id: 'operation-1' } } as T;
     }
+    if (path.endsWith('/restart')) {
+      return { operation: { id: 'restart-1' } } as T;
+    }
     return { items: [] } as T;
   }
 }
@@ -43,5 +46,16 @@ describe('VpnHubClient', () => {
     });
     expect(operation.id).toBe('operation-1');
     expect(transport.calls[0].init?.body).toBeInstanceOf(FormData);
+  });
+
+  it('maps lifecycle actions to explicit API operations', async () => {
+    const transport = new RecordingTransport();
+    const client = new VpnHubClient(transport);
+    const operation = await client.lifecycle('alpha', 'restart');
+    expect(operation.id).toBe('restart-1');
+    expect(transport.calls[0]).toMatchObject({
+      path: '/api/v1/vpns/alpha/restart',
+      init: { method: 'POST' }
+    });
   });
 });

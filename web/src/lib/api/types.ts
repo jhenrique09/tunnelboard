@@ -47,6 +47,16 @@ export interface VpnSummary {
   socks_port: number;
   credentials_configured: boolean;
   status: 'connected' | 'connecting' | 'degraded' | 'failed' | 'stopped' | 'unknown';
+  health: string | null;
+  socks_reachable: boolean;
+  container_started_at: string | null;
+  connected_since: string | null;
+  last_healthy_at: string | null;
+  last_disconnected_at: string | null;
+  consecutive_failures: number;
+  restart_count: number;
+  error: string | null;
+  updated_at: string;
   routes: RouteValue[];
 }
 

@@ -99,6 +99,20 @@ export class VpnHubClient {
     return this.transport.send(`/api/v1/operations/${encodeURIComponent(id)}`);
   }
 
+  async lifecycle(
+    client: string,
+    action: 'start' | 'stop' | 'restart' | 'test' | 'remove-container'
+  ): Promise<OperationRecord> {
+    const path =
+      action === 'remove-container'
+        ? `/api/v1/vpns/${encodeURIComponent(client)}/container`
+        : `/api/v1/vpns/${encodeURIComponent(client)}/${action}`;
+    const result = await this.transport.send<{ operation: OperationRecord }>(path, {
+      method: action === 'remove-container' ? 'DELETE' : 'POST'
+    });
+    return result.operation;
+  }
+
   previewRoute(client: string, route: RouteInput) {
     return this.transport.send<{ routes: RouteValue[]; conflicts: RouteConflict[] }>(
       `/api/v1/vpns/${encodeURIComponent(client)}/routes/preview`,

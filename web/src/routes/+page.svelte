@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { VpnHubClient } from '$lib/api/client';
-  import type { PrerequisiteReport, VpnSummary } from '$lib/api/types';
+  import type { OperationRecord, PrerequisiteReport, RouteValue, VpnSummary } from '$lib/api/types';
   import PrerequisitePanel from '$lib/components/PrerequisitePanel.svelte';
   import OpenVpnWizard from '$lib/components/OpenVpnWizard.svelte';
   import RouteDialog from '$lib/components/RouteDialog.svelte';
@@ -14,6 +14,7 @@
   let showWizard = $state(false);
   let loading = $state(true);
   let checking = $state(false);
+  let activeOperation = $state<OperationRecord | null>(null);
   let failure = $state('');
 
   async function load() {
@@ -29,6 +30,14 @@
       failure = reason instanceof Error ? reason.message : 'Could not reach the local VPN Hub API.';
     } finally {
       loading = false;
+    }
+  }
+
+  async function refreshVpns() {
+    try {
+      vpns = await client.vpns();
+    } catch (reason) {
+      failure = reason instanceof Error ? reason.message : 'Could not refresh VPN status.';
     }
   }
 
@@ -54,7 +63,56 @@
     await load();
   }
 
-  onMount(load);
+  async function waitForOperation(operation: OperationRecord) {
+    activeOperation = operation;
+    for (;;) {
+      activeOperation = await client.operation(operation.id);
+      if (activeOperation.status === 'succeeded') {
+        await refreshVpns();
+        activeOperation = null;
+        return;
+      }
+      if (activeOperation.status === 'failed') {
+        failure = activeOperation.error ?? 'Container operation failed.';
+        activeOperation = null;
+        return;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 650));
+    }
+  }
+
+  async function runAction(
+    vpn: VpnSummary,
+    action: 'start' | 'stop' | 'restart' | 'test' | 'remove-container'
+  ) {
+    if (action === 'remove-container' && !window.confirm(
+      `Delete only the ${vpn.name} container? The local profile, credentials and routes will be preserved.`
+    )) return;
+    failure = '';
+    try {
+      await waitForOperation(await client.lifecycle(vpn.id, action));
+    } catch (reason) {
+      activeOperation = null;
+      failure = reason instanceof Error ? reason.message : 'Container operation failed.';
+    }
+  }
+
+  async function removeRoute(vpn: VpnSummary, route: RouteValue) {
+    if (!window.confirm(`Remove ${route.value} from ${vpn.name}?`)) return;
+    failure = '';
+    try {
+      await client.removeRoute(vpn.id, route);
+      await refreshVpns();
+    } catch (reason) {
+      failure = reason instanceof Error ? reason.message : 'Could not remove this route.';
+    }
+  }
+
+  onMount(() => {
+    void load();
+    const polling = window.setInterval(() => void refreshVpns(), 3000);
+    return () => window.clearInterval(polling);
+  });
 </script>
 
 <svelte:head>
@@ -97,6 +155,12 @@
           <button class="button secondary" onclick={load}>Try again</button>
         </div>
       {/if}
+      {#if activeOperation}
+        <div class="operation-banner" aria-live="polite">
+          <span></span>
+          <div><strong>{activeOperation.message}</strong><p>{activeOperation.step.replaceAll('_', ' ')}</p></div>
+        </div>
+      {/if}
 
       {#if loading}
         <section class="loading-state">
@@ -122,7 +186,13 @@
           {#if vpns.length}
             <div class="vpn-grid">
               {#each vpns as vpn (vpn.id)}
-                <VpnCard {vpn} onroutes={(item) => (selectedVpn = item)} />
+                <VpnCard
+                  {vpn}
+                  busy={activeOperation !== null}
+                  onroutes={(item) => (selectedVpn = item)}
+                  onaction={runAction}
+                  onremoveroute={removeRoute}
+                />
               {/each}
             </div>
           {:else}
@@ -149,6 +219,13 @@
 {#if selectedVpn}
   <RouteDialog vpn={selectedVpn} {client} onclose={() => (selectedVpn = null)} onsaved={routeSaved} />
 {/if}
+
+<style>
+  .operation-banner { position: fixed; right: 1.2rem; bottom: 1.2rem; z-index: 15; display: flex; align-items: center; gap: 0.8rem; width: min(24rem, calc(100vw - 2.4rem)); padding: 0.9rem; border: 1px solid rgba(73, 229, 180, 0.35); background: rgba(8, 18, 25, 0.97); box-shadow: 0 1rem 4rem rgba(0, 0, 0, 0.4); }
+  .operation-banner > span { width: 1.15rem; height: 1.15rem; flex: 0 0 auto; border: 2px solid var(--line); border-top-color: var(--mint); border-radius: 50%; animation: spin 0.8s linear infinite; }
+  .operation-banner strong { font-size: 0.76rem; }
+  .operation-banner p { margin: 0.2rem 0 0; color: var(--muted); font-size: 0.68rem; text-transform: capitalize; }
+</style>
 
 {#if showWizard}
   <OpenVpnWizard {client} onclose={() => (showWizard = false)} oncreated={vpnCreated} />
