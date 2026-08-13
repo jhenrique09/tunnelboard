@@ -1,0 +1,108 @@
+import json
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from vpnhub.prerequisites import check_prerequisites, json_report
+from vpnhub.runtime import RuntimeAdapter
+
+
+BASE_CONFIG = {
+    "sing_box": {
+        "version": "1.13.12",
+        "tun_address": "172.19.0.1/30",
+        "tun_mtu": 1500,
+        "public_dns": "https://1.1.1.1/dns-query",
+        "clash_api": "127.0.0.1:9090",
+        "block_quic": True,
+    },
+    "gluetun": {"image": "qmcgaw/gluetun:v3.41.3"},
+    "container_runtime": "auto",
+    "clients": [],
+}
+
+
+class RecordingRunner:
+    def __init__(self, probe_returncode=0):
+        self.calls = []
+        self.probe_returncode = probe_returncode
+
+    def __call__(self, arguments):
+        arguments = list(arguments)
+        self.calls.append(arguments)
+        if arguments[-1:] == ["--version"]:
+            return subprocess.CompletedProcess(arguments, 0, "v20.0.0\n", "")
+        if arguments[-1:] == ["version"]:
+            return subprocess.CompletedProcess(
+                arguments, 0, "sing-box version 1.13.12\n", ""
+            )
+        if "run" in arguments:
+            return subprocess.CompletedProcess(
+                arguments, self.probe_returncode, "", "probe failed"
+            )
+        return subprocess.CompletedProcess(arguments, 0, "", "")
+
+
+class PrerequisiteTestCase(unittest.TestCase):
+    def make_project(self, temporary):
+        root = Path(temporary)
+        (root / "clients").mkdir()
+        config = root / "clients.json"
+        config.write_text(json.dumps(BASE_CONFIG), encoding="utf-8")
+        return config
+
+    def test_default_check_is_read_only_and_marks_deep_probe_pending(self):
+        runtime = RuntimeAdapter("docker", "docker", "orbstack", "28", "28", "2")
+        runner = RecordingRunner()
+        with tempfile.TemporaryDirectory() as temporary:
+            config = self.make_project(temporary)
+            with (
+                patch(
+                    "vpnhub.prerequisites.find_sing_box_binary",
+                    return_value="/local/sing-box",
+                ),
+                patch("vpnhub.prerequisites.local_interface_networks", return_value=()),
+                patch("vpnhub.prerequisites._port_available", return_value=True),
+            ):
+                report = check_prerequisites(
+                    config,
+                    runner=runner,
+                    runtime_resolver=lambda _preference: runtime,
+                )
+        checks = {check.id: check for check in report.checks}
+        self.assertEqual(checks["container_capabilities"].status, "not_checked")
+        self.assertFalse(report.ready)
+        self.assertFalse(any("run" in call for call in runner.calls))
+        self.assertFalse(json.loads(json_report(report))["ready"])
+
+    def test_approved_deep_probe_is_cleaned_up(self):
+        runtime = RuntimeAdapter("podman", "podman", "podman", "5", "5", "1")
+        runner = RecordingRunner()
+        with tempfile.TemporaryDirectory() as temporary:
+            config = self.make_project(temporary)
+            with (
+                patch(
+                    "vpnhub.prerequisites.find_sing_box_binary",
+                    return_value="/local/sing-box",
+                ),
+                patch("vpnhub.prerequisites.local_interface_networks", return_value=()),
+                patch("vpnhub.prerequisites._port_available", return_value=True),
+            ):
+                report = check_prerequisites(
+                    config,
+                    deep=True,
+                    allow_deep_mutation=True,
+                    runner=runner,
+                    runtime_resolver=lambda _preference: runtime,
+                )
+        checks = {check.id: check for check in report.checks}
+        self.assertEqual(checks["container_capabilities"].status, "ready")
+        self.assertTrue(report.ready)
+        self.assertTrue(any("run" in call for call in runner.calls))
+        self.assertTrue(any(call[1:3] == ["rm", "--force"] for call in runner.calls))
+
+
+if __name__ == "__main__":
+    unittest.main()

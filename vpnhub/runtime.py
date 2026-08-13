@@ -85,6 +85,9 @@ class RuntimeAdapter:
             "ip link delete vpnhubcheck",
         ]
 
+    def force_remove_command(self, name: str) -> list[str]:
+        return [self.executable, "rm", "--force", name]
+
 
 def _command_version(result: RunResult) -> str | None:
     output = (result.stdout or result.stderr or "").strip()

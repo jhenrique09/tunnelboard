@@ -1,0 +1,334 @@
+"""Read-only prerequisite diagnostics and explicit deep runtime probes."""
+
+from __future__ import annotations
+
+import json
+import os
+import platform
+import shutil
+import socket
+import subprocess
+import sys
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Callable, Sequence
+
+from .core import (
+    SUPPORTED_SING_BOX_VERSION,
+    Settings,
+    load_settings,
+    local_interface_networks,
+    parse_sing_box_version,
+)
+from .errors import VpnHubError
+from .runtime import RuntimeAdapter, resolve_runtime
+from .singbox import find_sing_box_binary
+
+
+@dataclass(frozen=True)
+class CheckResult:
+    id: str
+    status: str
+    required: bool
+    message: str
+    remediation: str | None = None
+    detected_version: str | None = None
+    expected_version: str | None = None
+    details: dict[str, object] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class PrerequisiteReport:
+    platform: str
+    architecture: str
+    checks: tuple[CheckResult, ...]
+    runtime: dict[str, object] | None = None
+
+    @property
+    def ready(self) -> bool:
+        blocking = {"missing", "incompatible", "not_checked"}
+        return not any(check.required and check.status in blocking for check in self.checks)
+
+    @property
+    def exit_code(self) -> int:
+        return 0 if self.ready else 1
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "platform": self.platform,
+            "architecture": self.architecture,
+            "ready": self.ready,
+            "runtime": self.runtime,
+            "checks": [asdict(check) for check in self.checks],
+        }
+
+
+CommandRunner = Callable[[Sequence[str]], subprocess.CompletedProcess[str]]
+RuntimeResolver = Callable[[str], RuntimeAdapter]
+
+
+def command_runner(arguments: Sequence[str]) -> subprocess.CompletedProcess[str]:
+    try:
+        return subprocess.run(
+            list(arguments),
+            check=False,
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+    except OSError as error:
+        return subprocess.CompletedProcess(arguments, 127, stdout="", stderr=str(error))
+
+
+def _port_available(host: str, port: int) -> bool:
+    family = socket.AF_INET6 if ":" in host else socket.AF_INET
+    with socket.socket(family, socket.SOCK_STREAM) as stream:
+        try:
+            stream.bind((host, port))
+            return True
+        except OSError:
+            return False
+
+
+def _runtime_metadata(runtime: RuntimeAdapter) -> dict[str, object]:
+    return {
+        "kind": runtime.kind,
+        "provider": runtime.provider,
+        "executable": runtime.executable,
+        "client_version": runtime.client_version,
+        "server_version": runtime.server_version,
+        "compose_version": runtime.compose_version,
+    }
+
+
+def check_prerequisites(
+    config_path: Path,
+    runtime_preference: str = "auto",
+    deep: bool = False,
+    allow_deep_mutation: bool = False,
+    runner: CommandRunner = command_runner,
+    runtime_resolver: RuntimeResolver | None = None,
+) -> PrerequisiteReport:
+    checks: list[CheckResult] = []
+    project_root = config_path.resolve().parent
+    system = platform.system()
+    architecture = platform.machine()
+
+    if system in {"Darwin", "Linux", "Windows"}:
+        checks.append(CheckResult("platform", "ready", True, f"Supported platform: {system}"))
+    else:
+        checks.append(
+            CheckResult(
+                "platform",
+                "incompatible",
+                True,
+                f"Unsupported platform: {system}",
+                "Use macOS, Linux, or Windows.",
+            )
+        )
+
+    python_version = ".".join(str(part) for part in sys.version_info[:3])
+    python_ready = sys.version_info >= (3, 10)
+    checks.append(
+        CheckResult(
+            "python",
+            "ready" if python_ready else "incompatible",
+            True,
+            f"Python {python_version} detected",
+            None if python_ready else "Install Python 3.10 or newer.",
+            detected_version=python_version,
+            expected_version=">=3.10",
+        )
+    )
+
+    writable = os.access(project_root, os.R_OK | os.W_OK) and os.access(
+        project_root / "clients", os.R_OK | os.W_OK
+    )
+    checks.append(
+        CheckResult(
+            "local_storage",
+            "ready" if writable else "incompatible",
+            True,
+            "Local VPN Hub storage is writable" if writable else "Local VPN Hub storage is not writable",
+            None if writable else f"Grant read/write access to {project_root}.",
+        )
+    )
+    free = shutil.disk_usage(project_root).free
+    disk_ready = free >= 1024 * 1024 * 1024
+    checks.append(
+        CheckResult(
+            "disk_space",
+            "ready" if disk_ready else "warning",
+            False,
+            f"{free // (1024 * 1024)} MiB available",
+            None if disk_ready else "Free at least 1 GiB before pulling container images.",
+            details={"free_bytes": free},
+        )
+    )
+
+    node = shutil.which("node")
+    node_result = runner([node, "--version"]) if node else None
+    checks.append(
+        CheckResult(
+            "node_development",
+            "ready" if node_result and node_result.returncode == 0 else "missing",
+            False,
+            (node_result.stdout.strip() if node_result and node_result.returncode == 0 else "Node.js is not available"),
+            None if node_result and node_result.returncode == 0 else "Install Node.js to build the Svelte frontend.",
+            detected_version=(node_result.stdout.strip().lstrip("v") if node_result and node_result.returncode == 0 else None),
+        )
+    )
+
+    try:
+        settings = load_settings(config_path)
+        checks.append(CheckResult("configuration", "ready", True, "clients.json is valid"))
+    except VpnHubError as error:
+        checks.append(
+            CheckResult("configuration", "incompatible", True, str(error), "Fix clients.json and run check again.")
+        )
+        settings = None
+
+    runtime: RuntimeAdapter | None = None
+    resolver = runtime_resolver or (lambda preference: resolve_runtime(preference))
+    try:
+        runtime = resolver(runtime_preference if runtime_preference != "auto" else (settings.container_runtime if settings else "auto"))
+        checks.append(
+            CheckResult(
+                "container_runtime",
+                "ready",
+                True,
+                f"{runtime.provider} is ready through {runtime.kind}",
+                detected_version=runtime.server_version or runtime.client_version,
+                details=_runtime_metadata(runtime),
+            )
+        )
+    except VpnHubError as error:
+        checks.append(
+            CheckResult(
+                "container_runtime",
+                "missing",
+                True,
+                str(error),
+                "Start Docker, OrbStack, or a compatible Podman machine with Compose.",
+            )
+        )
+
+    if runtime and deep and allow_deep_mutation:
+        probe_name = f"vpnhub-prereq-{os.getpid()}"
+        result: subprocess.CompletedProcess[str] | None = None
+        try:
+            result = runner(runtime.deep_probe_command(probe_name))
+        finally:
+            runner(runtime.force_remove_command(probe_name))
+        if result and result.returncode == 0:
+            checks.append(CheckResult("container_capabilities", "ready", True, "NET_ADMIN and /dev/net/tun are available"))
+        else:
+            detail = (result.stderr or result.stdout or "runtime probe failed").strip() if result else "runtime probe failed"
+            checks.append(
+                CheckResult(
+                    "container_capabilities",
+                    "incompatible",
+                    True,
+                    detail,
+                    "Enable Linux containers, NET_ADMIN, and /dev/net/tun in the selected runtime.",
+                )
+            )
+    else:
+        checks.append(
+            CheckResult(
+                "container_capabilities",
+                "not_checked",
+                True,
+                "Deep runtime capability probe was not executed",
+                "Run bootstrap.py check --deep and explicitly approve the ephemeral container.",
+            )
+        )
+
+    expected_sing_box = settings.sing_box_version if settings else SUPPORTED_SING_BOX_VERSION
+    binary = find_sing_box_binary(project_root, expected_sing_box)
+    if not binary:
+        checks.append(
+            CheckResult(
+                "sing_box_binary",
+                "missing",
+                True,
+                "sing-box is not installed",
+                "Run bootstrap.py install-sing-box.",
+                expected_version=expected_sing_box,
+            )
+        )
+    else:
+        version_result = runner([binary, "version"])
+        try:
+            detected = parse_sing_box_version(version_result.stdout) if version_result.returncode == 0 else None
+        except VpnHubError:
+            detected = None
+        exact = detected == expected_sing_box
+        checks.append(
+            CheckResult(
+                "sing_box_binary",
+                "ready" if exact else "incompatible",
+                True,
+                f"sing-box {detected} detected at {binary}" if detected else "sing-box version could not be verified",
+                None if exact else "Install the pinned sing-box version with bootstrap.py install-sing-box.",
+                detected_version=detected,
+                expected_version=expected_sing_box,
+                details={"binary": binary},
+            )
+        )
+
+    if settings:
+        host, port_text = settings.clash_api.rsplit(":", 1)
+        ports = [("clash_api", host, int(port_text))]
+        ports.extend((f"socks_{client.name}", "127.0.0.1", client.socks_port) for client in settings.clients)
+        unavailable = [f"{name}={host}:{port}" for name, host, port in ports if not _port_available(host, port)]
+        checks.append(
+            CheckResult(
+                "local_ports",
+                "ready" if not unavailable else "incompatible",
+                True,
+                "Required loopback ports are available" if not unavailable else "Ports already in use: " + ", ".join(unavailable),
+                None if not unavailable else "Stop the conflicting process or change the configured port/index.",
+            )
+        )
+        overlaps = []
+        for network in local_interface_networks():
+            if network.version == settings.tun_address.network.version and network.overlaps(settings.tun_address.network):
+                overlaps.append(str(network))
+        checks.append(
+            CheckResult(
+                "tun_network",
+                "ready" if not overlaps else "incompatible",
+                True,
+                f"TUN network {settings.tun_address.network} is available" if not overlaps else f"TUN network overlaps {', '.join(overlaps)}",
+                None if not overlaps else "Choose a non-overlapping sing_box.tun_address.",
+            )
+        )
+
+    return PrerequisiteReport(
+        platform=system,
+        architecture=architecture,
+        checks=tuple(checks),
+        runtime=_runtime_metadata(runtime) if runtime else None,
+    )
+
+
+def human_report(report: PrerequisiteReport) -> str:
+    labels = {
+        "ready": "OK",
+        "warning": "WARN",
+        "missing": "MISSING",
+        "incompatible": "ERROR",
+        "not_checked": "SKIP",
+    }
+    lines = [f"VPN Hub prerequisites: {report.platform}/{report.architecture}"]
+    for check in report.checks:
+        lines.append(f"[{labels[check.status]:7}] {check.id}: {check.message}")
+        if check.remediation and check.status != "ready":
+            lines.append(f"          {check.remediation}")
+    lines.append(f"Overall: {'ready' if report.ready else 'not ready'}")
+    return "\n".join(lines)
+
+
+def json_report(report: PrerequisiteReport) -> str:
+    return json.dumps(report.to_dict(), indent=2, ensure_ascii=False)

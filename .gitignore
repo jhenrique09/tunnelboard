@@ -1,5 +1,6 @@
 # Generated runtime artifacts
 generated/
+data/
 
 # Client-provided VPN profiles. OVPN files can contain inline certificates,
 # private keys, and other sensitive material.

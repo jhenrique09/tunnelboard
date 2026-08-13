@@ -27,6 +27,7 @@ from urllib.parse import urlparse
 
 from .errors import VpnHubError
 from .runtime import RuntimeAdapter, resolve_runtime
+from .singbox import find_sing_box_binary
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_CONFIG = ROOT / "clients.json"
@@ -708,7 +709,7 @@ def parse_sing_box_version(output: str) -> str:
 
 
 def validate_host(settings: Settings, generated_config: Path) -> None:
-    binary = shutil.which("sing-box")
+    binary = find_sing_box_binary(settings.source.parent, settings.sing_box_version)
     if not binary:
         raise VpnHubError(
             "sing-box is not available on PATH; install the pinned version or use "
