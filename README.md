@@ -659,7 +659,7 @@ operação solicita aprovação administrativa pelo prompt nativo e instala um
 LaunchDaemon em `/Library/LaunchDaemons/`. O binário fixado e a configuração
 validada são copiados para `/Library/Application Support/VPNHub/`, sob propriedade
 de root; a configuração editável do projeto nunca é executada diretamente com
-privilégio. O antigo LaunchAgent de usuário é removido durante a migração.
+privilégio.
 
 Saída e erros do sing-box ficam em `/Library/Logs/VPNHub/`. Cada aplicação ou
 reinício explícito limpa os logs anteriores antes do novo processo, enquanto

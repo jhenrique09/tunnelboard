@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import os
-import plistlib
 import socket
 import struct
 import subprocess
@@ -18,7 +17,6 @@ from .singbox import managed_binary_path
 
 HELPER_VERSION = "1"
 HELPER_LABEL = "io.vpnhub.helper"
-LEGACY_SERVICE_LABEL = "io.vpnhub.sing-box"
 MAX_MESSAGE_BYTES = 2 * 1024 * 1024
 INSTALLER_APPLESCRIPT = """
 on run argv
@@ -190,48 +188,19 @@ def _write_marker(settings: ServiceSettings, uid: int) -> None:
         temporary.unlink(missing_ok=True)
 
 
-def _remove_legacy_launch_agent(
-    *, runner: Runner, home: Path, uid: int
-) -> None:
-    target = f"gui/{uid}/{LEGACY_SERVICE_LABEL}"
-    inspection = runner(["launchctl", "print", target])
-    if inspection.returncode == 0:
-        runner(["launchctl", "bootout", target])
-    plist_path = home / "Library/LaunchAgents" / f"{LEGACY_SERVICE_LABEL}.plist"
-    if plist_path.is_symlink():
-        raise VpnHubError(f"refusing to remove symlinked legacy service file: {plist_path}")
-    if plist_path.exists():
-        try:
-            document = plistlib.loads(plist_path.read_bytes())
-        except (OSError, plistlib.InvalidFileException) as error:
-            raise VpnHubError(
-                f"could not verify the legacy VPN Hub service file: {error}"
-            ) from error
-        if document.get("Label") != LEGACY_SERVICE_LABEL:
-            raise VpnHubError(
-                f"refusing to remove unexpected legacy service file: {plist_path}"
-            )
-        plist_path.unlink()
-
-
 def install_macos_privileged_helper(
     settings: ServiceSettings,
     *,
     runner: Runner = _run,
     uid: int | None = None,
-    home: Path | None = None,
     python_path: Path | None = None,
     helper_source: Path | None = None,
     wait_timeout: float = 15.0,
 ) -> MacOSHelperClient:
     selected_uid = os.getuid() if uid is None else uid
-    selected_home = (home or Path.home()).resolve()
     client = MacOSHelperClient(settings, uid=selected_uid)
     if client.available():
         _write_marker(settings, selected_uid)
-        _remove_legacy_launch_agent(
-            runner=runner, home=selected_home, uid=selected_uid
-        )
         return client
 
     project_root = settings.source.resolve().parent
@@ -270,9 +239,6 @@ def install_macos_privileged_helper(
     while time.monotonic() < deadline:
         if client.available():
             _write_marker(settings, selected_uid)
-            _remove_legacy_launch_agent(
-                runner=runner, home=selected_home, uid=selected_uid
-            )
             return client
         time.sleep(0.1)
     raise VpnHubError(

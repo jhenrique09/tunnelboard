@@ -9,8 +9,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from vpnhub.core import build_sing_box_config, load_settings
 from vpnhub import macos_privileged_helper as HELPER
+from vpnhub.core import build_sing_box_config, load_settings
 from vpnhub.macos_helper import install_macos_privileged_helper
 
 
@@ -130,7 +130,6 @@ class MacOSPrivilegedHelperTestCase(unittest.TestCase):
                     settings,
                     runner=runner,
                     uid=501,
-                    home=root / "home",
                     python_path=interpreter,
                     helper_source=helper_source,
                     wait_timeout=0.1,
