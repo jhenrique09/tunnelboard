@@ -47,6 +47,7 @@
   </div>
 
   <div class="routes">
+    {#if vpn.routes_pending_apply}<span class="pending">Pending apply</span>{/if}
     {#if vpn.routes.length}
       {#each vpn.routes.slice(0, 3) as route}
         <button class="route-chip" title={`Remove ${route.value}`} onclick={() => onremoveroute(vpn, route)}>
@@ -92,6 +93,7 @@
   .metrics span { display: block; color: var(--muted); font-size: 0.68rem; }
   .metrics strong { display: block; margin-top: 0.3rem; font-size: 1rem; }
   .routes { display: flex; min-height: 3.8rem; align-items: center; gap: 0.45rem; padding: 0.8rem 1.1rem; border-top: 1px solid var(--line); overflow: hidden; }
+  .pending { flex: 0 0 auto; padding: 0.3rem 0.45rem; border: 1px solid rgba(255, 183, 77, 0.35); color: var(--amber); font-size: 0.62rem; font-weight: 800; text-transform: uppercase; }
   code { color: var(--blue); font-size: 0.68rem; white-space: nowrap; }
   .route-chip { display: inline-flex; align-items: center; gap: 0.4rem; padding: 0.35rem 0.5rem; border: 0; color: var(--muted); background: rgba(89, 169, 255, 0.08); }
   .route-chip:hover { color: var(--coral); }

@@ -30,6 +30,7 @@ from .prerequisites import PrerequisiteReport, check_prerequisites
 from .operations import OperationExecutor, OperationStore
 from .monitoring import VpnStateStore
 from .routes import RouteService, client_routes
+from .route_apply import RouteApplyService
 from .storage import ConfigRepository
 
 
@@ -136,9 +137,11 @@ def create_app(
     operation_executor: OperationExecutor | None = None,
     state_store: VpnStateStore | None = None,
     sing_box_installer=install_configured_sing_box,
+    route_apply_service: RouteApplyService | None = None,
 ) -> FastAPI:
     repository = ConfigRepository(config_path)
     routes = RouteService(repository)
+    route_apply = route_apply_service or RouteApplyService()
     token = csrf_token or secrets.token_urlsafe(32)
     project_root = config_path.resolve().parent
     clients = client_service or ClientService(
@@ -262,6 +265,7 @@ def create_app(
     def list_vpns():
         settings = load_settings(config_path)
         observations = containers.inspect_all(settings)
+        apply_status = route_apply.status(config_path)
         return {
             "items": [
                 {
@@ -274,6 +278,7 @@ def create_app(
                     ).is_file(),
                     **states.observe(client.name, observations[client.name]).to_dict(),
                     "routes": [route.__dict__ for route in client_routes(client)],
+                    "routes_pending_apply": apply_status.pending,
                 }
                 for client in settings.clients
             ]
@@ -448,7 +453,10 @@ def create_app(
             payload.end,
             transfer=payload.transfer,
         )
-        return {"routes": [route.__dict__ for route in added], "pending_apply": True}
+        return {
+            "routes": [route.__dict__ for route in added],
+            "pending_apply": route_apply.status(config_path).pending,
+        }
 
     @app.delete(f"/api/{API_VERSION}/vpns/{{client}}/routes")
     def remove_route(
@@ -457,7 +465,25 @@ def create_app(
         value: str = Query(min_length=1, max_length=253),
     ):
         removed = routes.remove(client, kind, value)
-        return {"route": removed.__dict__, "pending_apply": True}
+        return {
+            "route": removed.__dict__,
+            "pending_apply": route_apply.status(config_path).pending,
+        }
+
+    @app.get(f"/api/{API_VERSION}/routes/apply-status")
+    def route_apply_status():
+        return route_apply.status(config_path).to_dict()
+
+    @app.post(
+        f"/api/{API_VERSION}/routes/apply",
+        status_code=status.HTTP_202_ACCEPTED,
+    )
+    def apply_routes():
+        def work(update):
+            applied = route_apply.apply(config_path, update)
+            return applied.to_dict()
+
+        return {"operation": executor.submit("apply_routes", work).to_dict()}
 
     @app.get(f"/api/{API_VERSION}/operations/{{operation_id}}")
     def get_operation(operation_id: str):

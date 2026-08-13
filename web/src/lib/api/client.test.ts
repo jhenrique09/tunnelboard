@@ -21,6 +21,9 @@ class RecordingTransport implements Transport {
     if (path.endsWith('/prerequisites/install-sing-box')) {
       return { operation: { id: 'install-1' } } as T;
     }
+    if (path === '/api/v1/routes/apply') {
+      return { operation: { id: 'apply-1' } } as T;
+    }
     return { items: [] } as T;
   }
 }
@@ -86,6 +89,17 @@ describe('VpnHubClient', () => {
     expect(transport.calls[0]).toMatchObject({
       path: '/api/v1/prerequisites/install-sing-box',
       init: { method: 'POST', body: JSON.stringify({ confirm_version: '1.13.12' }) }
+    });
+  });
+
+  it('starts route activation as an explicit operation', async () => {
+    const transport = new RecordingTransport();
+    const client = new VpnHubClient(transport);
+    const operation = await client.applyRoutes();
+    expect(operation.id).toBe('apply-1');
+    expect(transport.calls[0]).toMatchObject({
+      path: '/api/v1/routes/apply',
+      init: { method: 'POST' }
     });
   });
 });

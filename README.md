@@ -269,12 +269,15 @@ Funcionalidades disponíveis nesta fase:
   VPN com confirmação digitada;
 - cadastro, prévia, transferência e remoção de rotas por domínio, IP ou CIDR;
 - indicação explícita do cliente proprietário quando existe conflito.
+- estado visível de rotas pendentes e aplicação explícita com geração, validação,
+  instalação, reload, verificação de TUN/API local e rollback em caso de falha.
 
 O importador recebe um único `.ovpn` e até 32 arquivos auxiliares referenciados por
 nome relativo, como CA, certificado e chave. O bundle completo é limitado a 10 MiB,
 usa nomes de arquivo seguros e permanece somente no armazenamento local ignorado
-pelo Git. A aplicação/reload transacional das rotas no serviço sing-box ainda está
-em desenvolvimento.
+pelo Git. A aplicação no serviço nativo é uma ação separada porque pode exigir
+permissão administrativa; se ela falhar, o cadastro local permanece pendente e a
+última configuração instalada é restaurada.
 
 ### Preparação do ambiente
 

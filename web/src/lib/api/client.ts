@@ -80,6 +80,14 @@ export class VpnHubClient {
     return result.operation;
   }
 
+  async applyRoutes(): Promise<OperationRecord> {
+    const result = await this.transport.send<{ operation: OperationRecord }>(
+      '/api/v1/routes/apply',
+      { method: 'POST' }
+    );
+    return result.operation;
+  }
+
   async vpns(): Promise<VpnSummary[]> {
     const result = await this.transport.send<{ items: VpnSummary[] }>('/api/v1/vpns');
     return result.items;

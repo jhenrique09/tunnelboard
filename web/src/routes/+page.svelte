@@ -72,6 +72,19 @@
     }
   }
 
+  async function applyRoutes() {
+    if (!window.confirm(
+      'Validate, install and reload the native sing-box configuration now? Administrator permission may be required.'
+    )) return;
+    failure = '';
+    try {
+      await waitForOperation(await client.applyRoutes());
+    } catch (reason) {
+      activeOperation = null;
+      failure = reason instanceof Error ? reason.message : 'Could not apply routes.';
+    }
+  }
+
   async function routeSaved() {
     selectedVpn = null;
     vpns = await client.vpns();
@@ -211,7 +224,12 @@
               <p class="eyebrow">Isolated tunnels</p>
               <h2 id="vpn-title">Your connections</h2>
             </div>
-            <p>Destination ownership is exclusive across VPNs.</p>
+            <div class="route-actions">
+              <p>Destination ownership is exclusive across VPNs.</p>
+              {#if vpns.some((vpn) => vpn.routes_pending_apply)}
+                <button class="button apply" disabled={activeOperation !== null} onclick={applyRoutes}>Apply pending routes</button>
+              {/if}
+            </div>
           </div>
 
           {#if vpns.length}
@@ -271,6 +289,10 @@
   .operation-banner > span { width: 1.15rem; height: 1.15rem; flex: 0 0 auto; border: 2px solid var(--line); border-top-color: var(--mint); border-radius: 50%; animation: spin 0.8s linear infinite; }
   .operation-banner strong { font-size: 0.76rem; }
   .operation-banner p { margin: 0.2rem 0 0; color: var(--muted); font-size: 0.68rem; text-transform: capitalize; }
+  .route-actions { display: flex; align-items: end; flex-direction: column; gap: 0.65rem; }
+  .route-actions p { max-width: 24rem; margin: 0; color: var(--muted); font-size: 0.76rem; text-align: right; }
+  .route-actions .apply { min-height: 2.2rem; padding: 0.45rem 0.7rem; border-color: var(--amber); color: #180f02; background: var(--amber); }
+  @media (max-width: 760px) { .route-actions { align-items: start; } .route-actions p { text-align: left; } }
 </style>
 
 {#if showWizard}

@@ -13,6 +13,7 @@ from vpnhub.operations import OperationExecutor, OperationStore
 from vpnhub.prerequisites import CheckResult, PrerequisiteReport
 from vpnhub.singbox import InstallationResult
 from vpnhub.storage import ConfigRepository
+from vpnhub.route_apply import RouteApplyStatus
 
 
 def configuration():
@@ -82,12 +83,26 @@ class ApiTestCase(unittest.IsolatedAsyncioTestCase):
                 "a" * 64,
             )
 
+        class RouteApply:
+            calls = []
+
+            def status(self, _config_path):
+                return RouteApplyStatus(True, False, "generated", "installed")
+
+            def apply(self, config_path, update):
+                self.calls.append(config_path)
+                update("reloading_sing_box", "Reloading")
+                return RouteApplyStatus(False, True, "same", "same")
+
+        self.route_apply = RouteApply()
+
         self.app = create_app(
             self.config,
             csrf_token="test-csrf-token",
             prerequisite_checker=prerequisite_report,
             operation_executor=self.executor,
             sing_box_installer=install_sing_box,
+            route_apply_service=self.route_apply,
         )
         self.client = AsyncClient(
             transport=ASGITransport(app=self.app),
@@ -209,6 +224,24 @@ class ApiTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(operation.json()["status"], "succeeded")
         self.assertEqual(operation.json()["result"]["version"], "1.13.12")
         self.assertEqual(self.install_calls, [self.config])
+
+    async def test_pending_routes_can_be_applied_asynchronously(self):
+        listed = await self.client.get("/api/v1/vpns")
+        self.assertTrue(listed.json()["items"][0]["routes_pending_apply"])
+
+        response = await self.client.post(
+            "/api/v1/routes/apply", headers=self.mutable_headers
+        )
+        self.assertEqual(response.status_code, 202)
+        operation_id = response.json()["operation"]["id"]
+        for _ in range(100):
+            operation = await self.client.get(f"/api/v1/operations/{operation_id}")
+            if operation.json()["status"] in {"succeeded", "failed"}:
+                break
+            await asyncio.sleep(0.01)
+        self.assertEqual(operation.json()["status"], "succeeded")
+        self.assertFalse(operation.json()["result"]["pending"])
+        self.assertEqual(self.route_apply.calls, [self.config])
 
 
 class FakeContainerService:

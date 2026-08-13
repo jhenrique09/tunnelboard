@@ -58,6 +58,7 @@ export interface VpnSummary {
   error: string | null;
   updated_at: string;
   routes: RouteValue[];
+  routes_pending_apply: boolean;
 }
 
 export interface RouteInput {
