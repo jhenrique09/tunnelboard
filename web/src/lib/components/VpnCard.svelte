@@ -7,13 +7,15 @@
     busy = false,
     onroutes,
     onaction,
-    onremoveroute
+    onremoveroute,
+    onremove
   }: {
     vpn: VpnSummary;
     busy?: boolean;
     onroutes: (vpn: VpnSummary) => void;
     onaction: (vpn: VpnSummary, action: 'start' | 'stop' | 'restart' | 'test' | 'remove-container') => void;
     onremoveroute: (vpn: VpnSummary, route: RouteValue) => void;
+    onremove: (vpn: VpnSummary) => void;
   } = $props();
 
   function elapsed(timestamp: string | null): string {
@@ -69,6 +71,7 @@
     <button disabled={busy} onclick={() => onaction(vpn, 'restart')}>Restart</button>
     <button disabled={busy} onclick={() => onaction(vpn, 'test')}>Test</button>
     <button class="remove" disabled={busy} onclick={() => onaction(vpn, 'remove-container')}>Delete container</button>
+    <button class="remove-vpn" disabled={busy} onclick={() => onremove(vpn)}>Remove VPN</button>
   </div>
 
   <footer>
@@ -101,6 +104,7 @@
   .controls button { padding: 0.38rem 0.55rem; border: 1px solid var(--line-strong); color: var(--muted); background: transparent; font-size: 0.66rem; font-weight: 700; }
   .controls button:hover:not(:disabled) { border-color: var(--mint); color: var(--mint); }
   .controls button.remove { margin-left: auto; color: var(--coral); }
+  .controls button.remove-vpn { border-color: rgba(255, 111, 114, 0.45); color: var(--coral); }
   @media (max-width: 520px) {
     .card-head { grid-template-columns: auto 1fr; }
     .card-head :global(span) { grid-column: 2; }

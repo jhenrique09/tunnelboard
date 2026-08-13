@@ -113,6 +113,14 @@ export class VpnHubClient {
     return result.operation;
   }
 
+  async removeVpn(client: string, confirmName: string): Promise<OperationRecord> {
+    const result = await this.transport.send<{ operation: OperationRecord }>(
+      `/api/v1/vpns/${encodeURIComponent(client)}`,
+      { method: 'DELETE', body: JSON.stringify({ confirm_name: confirmName }) }
+    );
+    return result.operation;
+  }
+
   previewRoute(client: string, route: RouteInput) {
     return this.transport.send<{ routes: RouteValue[]; conflicts: RouteConflict[] }>(
       `/api/v1/vpns/${encodeURIComponent(client)}/routes/preview`,

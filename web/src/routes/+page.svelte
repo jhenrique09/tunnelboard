@@ -5,12 +5,14 @@
   import PrerequisitePanel from '$lib/components/PrerequisitePanel.svelte';
   import OpenVpnWizard from '$lib/components/OpenVpnWizard.svelte';
   import RouteDialog from '$lib/components/RouteDialog.svelte';
+  import RemoveVpnDialog from '$lib/components/RemoveVpnDialog.svelte';
   import VpnCard from '$lib/components/VpnCard.svelte';
 
   const client = new VpnHubClient();
   let prerequisites = $state<PrerequisiteReport | null>(null);
   let vpns = $state<VpnSummary[]>([]);
   let selectedVpn = $state<VpnSummary | null>(null);
+  let vpnToRemove = $state<VpnSummary | null>(null);
   let showWizard = $state(false);
   let loading = $state(true);
   let checking = $state(false);
@@ -108,6 +110,18 @@
     }
   }
 
+  async function removeVpn(vpn: VpnSummary, confirmation: string) {
+    failure = '';
+    try {
+      const operation = await client.removeVpn(vpn.id, confirmation);
+      vpnToRemove = null;
+      await waitForOperation(operation);
+    } catch (reason) {
+      activeOperation = null;
+      failure = reason instanceof Error ? reason.message : 'Could not remove this VPN.';
+    }
+  }
+
   onMount(() => {
     void load();
     const polling = window.setInterval(() => void refreshVpns(), 3000);
@@ -192,6 +206,7 @@
                   onroutes={(item) => (selectedVpn = item)}
                   onaction={runAction}
                   onremoveroute={removeRoute}
+                  onremove={(item) => (vpnToRemove = item)}
                 />
               {/each}
             </div>
@@ -218,6 +233,15 @@
 
 {#if selectedVpn}
   <RouteDialog vpn={selectedVpn} {client} onclose={() => (selectedVpn = null)} onsaved={routeSaved} />
+{/if}
+
+{#if vpnToRemove}
+  <RemoveVpnDialog
+    vpn={vpnToRemove}
+    busy={activeOperation !== null}
+    onclose={() => (vpnToRemove = null)}
+    onconfirm={removeVpn}
+  />
 {/if}
 
 <style>
