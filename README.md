@@ -4,8 +4,9 @@ O VPN Hub é um concentrador local de VPNs criado para permitir que várias cone
 OpenVPN de clientes permaneçam ativas ao mesmo tempo, sem instalar cada perfil
 diretamente no sistema operacional e sem deixar uma VPN interferir nas demais.
 
-Cada conexão roda em um container Gluetun isolado e publica apenas um proxy SOCKS5
-no loopback do host. Um processo nativo do sing-box, executado em modo TUN,
+Cada conexão roda em um projeto Compose isolado com Gluetun e um sidecar SOCKS5 na
+mesma pilha de rede. Apenas o proxy é publicado no loopback do host. Um processo
+nativo do sing-box, executado em modo TUN,
 intercepta o tráfego das aplicações e decide automaticamente qual VPN deve ser usada
 com base no domínio ou no endereço IP de destino.
 
@@ -84,12 +85,12 @@ sing-box 1.13.12 (nativo, TUN, auto_route)
         ├── domínio/CIDR do cliente A ──► SOCKS5 127.0.0.1:1081
         │                                    │
         │                                    ▼
-        │                             Gluetun + OpenVPN A
+        │                       SOCKS5 + Gluetun/OpenVPN A
         │
         ├── domínio/CIDR do cliente B ──► SOCKS5 127.0.0.1:1082
         │                                    │
         │                                    ▼
-        │                             Gluetun + OpenVPN B
+        │                       SOCKS5 + Gluetun/OpenVPN B
         │
         └── demais destinos ─────────────► conexão direta
 ```
@@ -131,8 +132,10 @@ pelo Docker, um caminho mais frágil e variável entre runtimes.
 ### Isolamento dos containers
 
 Cada cliente é gerado como um projeto Docker Compose independente, com sua própria
-rede padrão. Os containers não compartilham bridge e não conhecem os endereços uns
-dos outros. A única superfície publicada é o SOCKS5 em `127.0.0.1`.
+rede padrão. Dentro do projeto, o sidecar SOCKS5 usa `network_mode: service:tunnel`
+para compartilhar somente a pilha de rede protegida pelo Gluetun. Projetos de
+clientes diferentes não compartilham bridge nem conhecem os endereços uns dos
+outros. A única superfície publicada é o SOCKS5 em `127.0.0.1`.
 
 O firewall do Gluetun continua habilitado e funciona como kill switch: se o túnel
 cair, o tráfego não deve escapar pela interface normal do container.
@@ -147,7 +150,8 @@ Quando uma aplicação tenta acessar `db.internal.acme.example`:
 4. a aplicação recebe o IP interno normalmente;
 5. a conexão TCP é novamente interceptada pelo sing-box;
 6. o tráfego é enviado ao SOCKS5 `127.0.0.1:1081`;
-7. o Gluetun encaminha a conexão pelo túnel OpenVPN do cliente.
+7. o sidecar SOCKS5 abre a conexão na pilha de rede do Gluetun;
+8. o Gluetun encaminha a conexão pelo túnel OpenVPN do cliente.
 
 Para a aplicação, todo esse processo é transparente.
 
@@ -155,6 +159,8 @@ Para a aplicação, todo esse processo é transparente.
 
 - sing-box `1.13.12`;
 - imagem `qmcgaw/gluetun:v3.41.3`;
+- imagem SOCKS5 `serjs/go-socks5-proxy:v0.0.4`, fixada também pelo digest do
+  manifesto multi-plataforma;
 - Python 3.10 ou superior, usando apenas a biblioteca padrão.
 
 O projeto fixa versões em vez de usar `latest`. O sing-box remove e substitui campos
@@ -168,6 +174,9 @@ release estável adotada pelo projeto em 13 de agosto de 2026. Consulte a
 O Gluetun `v3.41.3` também permanece fixado. Consulte a
 [release v3.41.3](https://github.com/passteque/gluetun/releases/tag/v3.41.3) e a
 [documentação do firewall](https://github.com/qdm12/gluetun-wiki/blob/main/faq/firewall.md).
+O sidecar utiliza a [release `v0.0.4`](https://github.com/serjs/socks5-server/releases/tag/v0.0.4),
+licenciada sob MIT, e compartilha a namespace de rede do túnel conforme o
+[modelo documentado pelo próprio Gluetun](https://github.com/qdm12/gluetun-wiki/blob/main/setup/connect-a-container-to-gluetun.md).
 
 Uma atualização deve alterar configuração, templates, documentação e testes no
 mesmo conjunto de mudanças. Releases alpha, beta ou RC não devem ser adotadas
@@ -472,12 +481,24 @@ Atualmente ele também utiliza apenas a primeira diretiva `remote`. Consulte a
 e as [opções OpenVPN](https://github.com/qdm12/gluetun-wiki/blob/main/setup/options/openvpn.md).
 
 O bundle gerado é montado como `/vpnhub:ro`, mantendo o diretório interno
-`/gluetun` gravável. `FIREWALL_INPUT_PORTS=1080` libera apenas o proxy na interface
-padrão do container. A política Compose é `restart: "on-failure:3"`: falhas são
-tentadas novamente de forma limitada, e a API interrompe o container se ele não
-ficar pronto. A ação `restart` recria somente o container selecionado para aplicar
-o perfil gerado e a política Compose atuais. Não há loop infinito de
-reinicialização.
+`/gluetun` gravável. Como o Gluetun `v3.41.3` não fornece o servidor SOCKS5 usado
+pelo projeto, um sidecar `serjs/go-socks5-proxy` fixado por versão e digest escuta
+na porta `1080` da mesma namespace de rede. Ele não possui rede própria;
+`FIREWALL_INPUT_PORTS=1080` libera o acesso apenas pela interface padrão protegida
+pelo Gluetun, e a publicação no host permanece restrita a `127.0.0.1`.
+
+O healthcheck público padrão do Gluetun não é adequado para VPNs corporativas
+split-tunnel: destinos como Cloudflare ou GitHub podem continuar fora das rotas
+recebidas da VPN e ser corretamente bloqueados pelo kill switch. Por isso, o
+auto-restart baseado nesses destinos fica desativado e o Compose verifica localmente
+se `tun0` está ativa; a API exige também que o SOCKS5 esteja acessível. Isso não
+desativa o firewall nem o kill switch.
+
+A política Compose dos dois serviços é `restart: "on-failure:3"`: falhas de processo
+são tentadas novamente de forma limitada, e a API interrompe o projeto se uma
+inicialização solicitada por ela não ficar pronta. A ação `restart` recria somente o
+projeto do cliente selecionado para aplicar o perfil e a política Compose atuais.
+Não há loop infinito de reinicialização.
 
 `FIREWALL_OUTBOUND_SUBNETS` não é usado para as redes internas. Essa opção pode
 criar uma rota pela interface padrão do container, contornando justamente o túnel

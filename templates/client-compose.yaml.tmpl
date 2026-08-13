@@ -15,9 +15,31 @@ $env_file_block
       VPN_SERVICE_PROVIDER: custom
       VPN_TYPE: openvpn
       OPENVPN_CUSTOM_CONFIG: /vpnhub/$openvpn_config
-      SOCKS5_ENABLED: "on"
-      SOCKS5_LISTENING_ADDRESS: ":1080"
       FIREWALL_INPUT_PORTS: "1080"
+      HEALTH_RESTART_VPN: "off"
+      PUBLICIP_ENABLED: "off"
+      VERSION_INFORMATION: "off"
     volumes:
       - ./config:/vpnhub:ro
+    healthcheck:
+      test: ["CMD-SHELL", "ip link show up dev tun0 | grep -q tun0"]
+      interval: 5s
+      timeout: 3s
+      start_period: 10s
+      retries: 3
+    restart: "on-failure:3"
+
+  socks:
+    image: $socks5_image
+    container_name: vpnhub-$client_name-socks
+    network_mode: "service:tunnel"
+    depends_on:
+      tunnel:
+        condition: service_healthy
+    environment:
+      REQUIRE_AUTH: "false"
+      PROXY_PORT: "1080"
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
     restart: "on-failure:3"

@@ -34,6 +34,10 @@ DEFAULT_CONFIG = ROOT / "clients.json"
 TEMPLATES_DIR = ROOT / "templates"
 SUPPORTED_SING_BOX_VERSION = "1.13.12"
 DEFAULT_GLUETUN_IMAGE = "qmcgaw/gluetun:v3.41.3"
+SOCKS5_IMAGE = (
+    "serjs/go-socks5-proxy:v0.0.4@"
+    "sha256:6828ddb2a6a93dec85209b69cd3842bd80094f7dd52f35ee1dd0f9e9165e2188"
+)
 CLIENT_NAME_RE = re.compile(r"^[a-z][a-z0-9-]{0,62}$")
 IMAGE_RE = re.compile(r"^[a-z0-9][a-z0-9./_-]*:[A-Za-z0-9][A-Za-z0-9_.-]*$")
 DOMAIN_RE = re.compile(
@@ -717,6 +721,7 @@ def render_compose(client: Client, settings: Settings, has_env_file: bool) -> st
     return template.substitute(
         client_name=client.name,
         gluetun_image=settings.gluetun_image,
+        socks5_image=SOCKS5_IMAGE,
         socks_port=str(client.socks_port),
         env_file_block=env_file_block,
         openvpn_config=client.config,
@@ -759,6 +764,7 @@ def generate(settings: Settings, skip_host_checks: bool = False) -> list[str]:
             "source_sha256": sha256_file(settings.source),
             "sing_box_version": settings.sing_box_version,
             "gluetun_image": settings.gluetun_image,
+            "socks5_image": SOCKS5_IMAGE,
             "host_checks_passed": not skip_host_checks,
             "clients": [client.name for client in settings.clients],
             "sing_box_config_sha256": sha256_file(sing_box_path),

@@ -81,6 +81,7 @@ class VpnHubTestCase(unittest.TestCase):
             (self.root / "generated/manifest.json").read_text(encoding="utf-8")
         )
         self.assertFalse(manifest["host_checks_passed"])
+        self.assertEqual(manifest["socks5_image"], vpn.SOCKS5_IMAGE)
 
     def test_install_rejects_offline_generation(self):
         data = base_config()
@@ -105,6 +106,12 @@ class VpnHubTestCase(unittest.TestCase):
         self.assertIn('OPENVPN_CUSTOM_CONFIG: /vpnhub/acme.ovpn', compose)
         self.assertIn('../../../clients/acme/.env', compose)
         self.assertNotIn('FIREWALL_OUTBOUND_SUBNETS', compose)
+        self.assertNotIn('SOCKS5_ENABLED', compose)
+        self.assertIn('HEALTH_RESTART_VPN: "off"', compose)
+        self.assertIn('ip link show up dev tun0', compose)
+        self.assertIn('network_mode: "service:tunnel"', compose)
+        self.assertIn('condition: service_healthy', compose)
+        self.assertIn(vpn.SOCKS5_IMAGE, compose)
         self.assertIn('restart: "on-failure:3"', compose)
 
         generated = json.loads(

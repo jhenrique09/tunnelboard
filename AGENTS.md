@@ -30,6 +30,8 @@ POC plan.
 - Pin sing-box to the stable version documented in `README.md` and `clients.json`.
 - Pin the Gluetun image to an explicit release tag.
 - Publish SOCKS5 ports on `127.0.0.1` only.
+- Run the pinned SOCKS5 sidecar in the matching Gluetun network namespace so it
+  cannot bypass the tunnel firewall or gain an independent default route.
 - Never expose credentials, VPN profiles, private keys, or generated bundles to Git.
 - Do not share Docker networks between client Compose projects.
 - Send internal DNS over TCP through the client SOCKS5 outbound.
