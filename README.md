@@ -499,6 +499,13 @@ local do Gluetun, em vez de apenas abrir e fechar a porta TCP. Isso evita falsos
 erros `Failed to get version byte: EOF` nos logs do proxy. Isso não
 desativa o firewall nem o kill switch.
 
+O resolvedor público interno do Gluetun fica desativado com `DNS_SERVER=off`.
+Resolução e roteamento DNS pertencem ao sing-box nativo: domínios internos usam o
+DNS configurado para o cliente através do SOCKS5 correspondente, enquanto os demais
+usam o resolvedor público do sing-box. A prontidão automática continua local e não
+consulta destinos corporativos, evitando custo e carga imprevisíveis nesses
+serviços.
+
 A política Compose dos dois serviços é `restart: "on-failure:3"`: falhas de processo
 são tentadas novamente de forma limitada, e a API interrompe o projeto se uma
 inicialização solicitada por ela não ficar pronta. A ação `restart` recria somente o

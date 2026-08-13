@@ -134,6 +134,7 @@ class VpnHubTestCase(unittest.TestCase):
         self.assertNotIn('FIREWALL_OUTBOUND_SUBNETS', compose)
         self.assertNotIn('SOCKS5_ENABLED', compose)
         self.assertIn('HEALTH_RESTART_VPN: "off"', compose)
+        self.assertIn('DNS_SERVER: "off"', compose)
         self.assertIn('ip link show up dev tun0', compose)
         self.assertIn('network_mode: "service:tunnel"', compose)
         self.assertIn('condition: service_healthy', compose)
