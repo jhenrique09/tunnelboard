@@ -53,7 +53,7 @@ class PrerequisiteTestCase(unittest.TestCase):
         config.write_text(json.dumps(BASE_CONFIG), encoding="utf-8")
         return config
 
-    def test_default_check_is_read_only_and_marks_deep_probe_pending(self):
+    def test_default_check_is_read_only_and_omits_the_optional_deep_probe(self):
         runtime = RuntimeAdapter("docker", "docker", "orbstack", "28", "28", "2")
         runner = RecordingRunner()
         with tempfile.TemporaryDirectory() as temporary:
@@ -72,10 +72,35 @@ class PrerequisiteTestCase(unittest.TestCase):
                     runtime_resolver=lambda _preference: runtime,
                 )
         checks = {check.id: check for check in report.checks}
+        self.assertNotIn("container_capabilities", checks)
+        self.assertTrue(report.ready)
+        self.assertFalse(any("run" in call for call in runner.calls))
+        self.assertTrue(json.loads(json_report(report))["ready"])
+
+    def test_unapproved_deep_probe_is_reported_only_when_requested(self):
+        runtime = RuntimeAdapter("docker", "docker", "orbstack", "28", "28", "2")
+        runner = RecordingRunner()
+        with tempfile.TemporaryDirectory() as temporary:
+            config = self.make_project(temporary)
+            with (
+                patch(
+                    "vpnhub.prerequisites.find_sing_box_binary",
+                    return_value="/local/sing-box",
+                ),
+                patch("vpnhub.prerequisites.local_interface_networks", return_value=()),
+                patch("vpnhub.prerequisites._port_available", return_value=True),
+            ):
+                report = check_prerequisites(
+                    config,
+                    deep=True,
+                    runner=runner,
+                    runtime_resolver=lambda _preference: runtime,
+                )
+
+        checks = {check.id: check for check in report.checks}
         self.assertEqual(checks["container_capabilities"].status, "not_checked")
         self.assertFalse(report.ready)
         self.assertFalse(any("run" in call for call in runner.calls))
-        self.assertFalse(json.loads(json_report(report))["ready"])
 
     def test_approved_deep_probe_is_cleaned_up(self):
         runtime = RuntimeAdapter("podman", "podman", "podman", "5", "5", "1")

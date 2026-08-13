@@ -233,7 +233,7 @@ def check_prerequisites(
                     "Enable Linux containers, NET_ADMIN, and /dev/net/tun in the selected runtime.",
                 )
             )
-    else:
+    elif runtime and deep:
         checks.append(
             CheckResult(
                 "container_capabilities",

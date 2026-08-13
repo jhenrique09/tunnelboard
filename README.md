@@ -331,6 +331,9 @@ explícita e valida `NET_ADMIN` e `/dev/net/tun`:
 python3 bootstrap.py check --deep --yes
 ```
 
+A checagem normal não exibe um aviso permanente para essa sonda opcional. O card
+**Container Capabilities** aparece somente depois que a sonda profunda é solicitada.
+
 Para instalar apenas o binário sing-box fixado no diretório local ignorado pelo
 Git, com validação de tamanho, SHA-256 publicado, versão e configuração:
 
