@@ -292,8 +292,6 @@ def parse_clients(items: list[Any]) -> tuple[Client, ...]:
             domain_owners[domain] = name
 
         dns_value = item.get("internal_dns")
-        if domains and dns_value is None:
-            raise VpnHubError(f"{label}.internal_dns is required when domains are configured")
         internal_dns: str | None = None
         if dns_value is not None:
             try:
@@ -468,27 +466,24 @@ def build_sing_box_config(settings: Settings) -> dict[str, Any]:
             }
         )
         if domains:
-            if not client.internal_dns:
-                raise VpnHubError(
-                    f"client {client.name} needs internal_dns for its domain targets"
-                )
-            dns_tag = f"dns-{client.name}"
-            dns_servers.append(
-                {
-                    "type": "tcp",
-                    "tag": dns_tag,
-                    "server": client.internal_dns,
-                    "server_port": 53,
-                    "detour": client.tag,
-                }
-            )
             domain_rule = {
                 "domain": list(domains),
                 "domain_suffix": [f".{domain}" for domain in domains],
             }
-            dns_rules.append(
-                {**domain_rule, "action": "route", "server": dns_tag}
-            )
+            if client.internal_dns:
+                dns_tag = f"dns-{client.name}"
+                dns_servers.append(
+                    {
+                        "type": "tcp",
+                        "tag": dns_tag,
+                        "server": client.internal_dns,
+                        "server_port": 53,
+                        "detour": client.tag,
+                    }
+                )
+                dns_rules.append(
+                    {**domain_rule, "action": "route", "server": dns_tag}
+                )
             route_rules.append(
                 {**domain_rule, "action": "route", "outbound": client.tag}
             )

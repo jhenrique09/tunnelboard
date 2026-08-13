@@ -172,6 +172,24 @@ class VpnHubTestCase(unittest.TestCase):
         with self.assertRaisesRegex(vpn.VpnHubError, "ambiguous domain overlap"):
             self.write_config(base_config([first, second]))
 
+    def test_domain_route_can_use_public_dns_without_internal_resolver(self):
+        client = valid_client()
+        client["domains"] = ["service.example.com"]
+        client["internal_dns"] = None
+        client["databases"] = []
+        settings = self.write_config(base_config([client]))
+
+        generated = vpn.build_sing_box_config(settings)
+
+        self.assertEqual(
+            [server["tag"] for server in generated["dns"]["servers"]],
+            ["dns-public"],
+        )
+        domain_route = next(
+            rule for rule in generated["route"]["rules"] if "domain" in rule
+        )
+        self.assertEqual(domain_route["outbound"], "vpn-acme")
+
     def test_path_traversal_is_rejected(self):
         client = valid_client()
         client["config"] = "../secret.ovpn"
