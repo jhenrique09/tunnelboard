@@ -103,6 +103,50 @@ class PrerequisiteTestCase(unittest.TestCase):
         self.assertTrue(any("run" in call for call in runner.calls))
         self.assertTrue(any(call[1:3] == ["rm", "--force"] for call in runner.calls))
 
+    def test_interrupted_deep_probe_still_removes_ephemeral_container(self):
+        runtime = RuntimeAdapter("docker", "docker", "docker", "28", "28", "2")
+        calls = []
+
+        def interrupted_runner(arguments):
+            arguments = list(arguments)
+            calls.append(arguments)
+            if "run" in arguments:
+                raise KeyboardInterrupt()
+            return subprocess.CompletedProcess(arguments, 0, "", "")
+
+        with tempfile.TemporaryDirectory() as temporary:
+            config = self.make_project(temporary)
+            with (
+                patch("vpnhub.prerequisites.find_sing_box_binary", return_value=None),
+                self.assertRaises(KeyboardInterrupt),
+            ):
+                check_prerequisites(
+                    config,
+                    deep=True,
+                    allow_deep_mutation=True,
+                    runner=interrupted_runner,
+                    runtime_resolver=lambda _preference: runtime,
+                )
+
+        self.assertTrue(any(call[1:3] == ["rm", "--force"] for call in calls))
+
+    def test_failed_deep_probe_is_cleaned_up(self):
+        runtime = RuntimeAdapter("docker", "docker", "docker", "28", "28", "2")
+        runner = RecordingRunner(probe_returncode=1)
+        with tempfile.TemporaryDirectory() as temporary:
+            config = self.make_project(temporary)
+            with patch("vpnhub.prerequisites.find_sing_box_binary", return_value=None):
+                report = check_prerequisites(
+                    config,
+                    deep=True,
+                    allow_deep_mutation=True,
+                    runner=runner,
+                    runtime_resolver=lambda _preference: runtime,
+                )
+        checks = {check.id: check for check in report.checks}
+        self.assertEqual(checks["container_capabilities"].status, "incompatible")
+        self.assertTrue(any(call[1:3] == ["rm", "--force"] for call in runner.calls))
+
 
 if __name__ == "__main__":
     unittest.main()
