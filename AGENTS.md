@@ -42,6 +42,9 @@ POC plan.
 - Do not use `FIREWALL_OUTBOUND_SUBNETS` for networks that must be reached through
   the VPN; that option routes those networks outside the tunnel.
 - Never silently install or restart the host sing-box service.
+- On macOS, keep the web API unprivileged. TUN activation must go through the
+  restricted root helper, installed only after explicit administrator approval;
+  never pass administrator credentials through the API or persist them.
 - Keep container commands behind the runtime adapter so Docker-compatible OrbStack
   and validated Podman installations can use the same domain services.
 - Prerequisite checks are read-only by default. Deep runtime probes and sing-box

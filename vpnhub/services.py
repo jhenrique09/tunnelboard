@@ -2,22 +2,22 @@
 
 from __future__ import annotations
 
-import os
 import platform
-import plistlib
 import re
 import subprocess
-import tempfile
 from collections import deque
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Callable, Literal, Protocol, Sequence
 
 from .errors import VpnHubError
-from .singbox import managed_binary_path
+from .macos_helper import (
+    MacOSHelperClient,
+    helper_marker_path,
+    install_macos_privileged_helper,
+)
 
 
-MACOS_SERVICE_LABEL = "io.vpnhub.sing-box"
 LINUX_SERVICE_NAME = "vpnhub-sing-box.service"
 WINDOWS_SERVICE_NAME = "VPNHubSingBox"
 DEFAULT_SERVICE_LOG_TAIL = 500
@@ -81,6 +81,27 @@ def native_service_logs(
         raise VpnHubError(
             f"service log tail must be between 1 and {MAX_SERVICE_LOG_TAIL}"
         )
+    if platform.system() == "Darwin":
+        client = MacOSHelperClient(settings)
+        try:
+            if client.available():
+                logs = client.logs(tail)
+                return NativeServiceLogs(
+                    tail,
+                    str(logs.get("stdout") or ""),
+                    str(logs.get("stderr") or ""),
+                    str(logs["last_error"]) if logs.get("last_error") else None,
+                )
+        except VpnHubError as error:
+            if helper_marker_path(settings).is_file():
+                return NativeServiceLogs(tail, "", "", str(error))
+        if helper_marker_path(settings).is_file():
+            return NativeServiceLogs(
+                tail,
+                "",
+                "",
+                "the macOS privileged routing helper is not available",
+            )
     log_directory = settings.source.parent / "data/logs"
     stdout = _read_log_tail(log_directory / "sing-box.log", tail)
     stderr = _read_log_tail(log_directory / "sing-box.error.log", tail)
@@ -94,34 +115,6 @@ def native_service_logs(
         error_lines[-1] if error_lines else None,
     )
     return NativeServiceLogs(tail, stdout, stderr, last_error)
-
-
-def clear_native_service_logs(settings: ServiceSettings) -> None:
-    log_directory = settings.source.parent / "data/logs"
-    if log_directory.is_symlink():
-        raise VpnHubError(
-            f"refusing to use symlinked service log directory: {log_directory}"
-        )
-    log_directory.mkdir(parents=True, exist_ok=True)
-    if not log_directory.is_dir():
-        raise VpnHubError(f"service log path is not a directory: {log_directory}")
-    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
-    if hasattr(os, "O_NOFOLLOW"):
-        flags |= os.O_NOFOLLOW
-    for filename in ("sing-box.log", "sing-box.error.log"):
-        path = log_directory / filename
-        if path.is_symlink():
-            raise VpnHubError(f"refusing to clear symlinked service log: {path}")
-        if path.exists() and not path.is_file():
-            raise VpnHubError(f"service log path is not a file: {path}")
-        try:
-            descriptor = os.open(path, flags, 0o600)
-        except OSError as error:
-            raise VpnHubError(f"could not clear service log {path}: {error}") from error
-        try:
-            os.fchmod(descriptor, 0o600)
-        finally:
-            os.close(descriptor)
 
 
 def _run(arguments: Sequence[str]) -> subprocess.CompletedProcess[str]:
@@ -155,175 +148,104 @@ class NativeServiceManager(Protocol):
     def inspect(self) -> NativeServiceInspection: ...
 
 
-class MacOSLaunchAgent:
+class MacOSPrivilegedService:
     def __init__(
         self,
         settings: ServiceSettings,
         *,
         runner: Runner = _run,
-        home: Path | None = None,
-        uid: int | None = None,
+        client: MacOSHelperClient | None = None,
+        installer=install_macos_privileged_helper,
     ) -> None:
         self.settings = settings
         self.runner = runner
-        self.home = (home or Path.home()).resolve()
-        self.uid = os.getuid() if uid is None else uid
-        self.label = MACOS_SERVICE_LABEL
-        self.domain = f"gui/{self.uid}"
-        self.target = f"{self.domain}/{self.label}"
-        self.plist_path = self.home / "Library/LaunchAgents" / f"{self.label}.plist"
+        self.client = client or MacOSHelperClient(settings)
+        self.installer = installer
 
     def restart(self) -> None:
-        binary = managed_binary_path(
-            self.settings.source.parent, self.settings.sing_box_version
-        )
-        if not binary.is_file():
-            raise VpnHubError(
-                "the pinned sing-box binary is missing; run bootstrap.py install-sing-box"
-            )
         if not self.settings.install_path.is_file():
             raise VpnHubError(
                 f"sing-box configuration is not installed at {self.settings.install_path}"
             )
-        changed = self._write_plist(binary)
-        loaded = self._is_loaded()
-        if loaded and changed:
-            _checked(
-                self.runner,
-                ["launchctl", "bootout", self.target],
-                "unloading the previous VPN Hub sing-box service",
+        if self.settings.install_path.is_symlink():
+            raise VpnHubError(
+                f"refusing to apply symlinked sing-box configuration: {self.settings.install_path}"
             )
-            loaded = False
-        clear_native_service_logs(self.settings)
-        if not loaded:
-            _checked(
-                self.runner,
-                ["launchctl", "bootstrap", self.domain, str(self.plist_path)],
-                "registering the VPN Hub sing-box service",
-            )
-        _checked(
-            self.runner,
-            ["launchctl", "kickstart", "-k", self.target],
-            "restarting the VPN Hub sing-box service",
-        )
+        if not self.client.available():
+            self.client = self.installer(self.settings, runner=self.runner)
+        self.client.apply(self.settings.install_path.read_text(encoding="utf-8"))
+
+    def stop(self) -> None:
+        if self.client.available():
+            self.client.stop()
 
     def state(self) -> str:
         return self.inspect().message
 
     def inspect(self) -> NativeServiceInspection:
-        if not self.plist_path.is_file():
+        marker_exists = helper_marker_path(self.settings).is_file()
+        if not self.client.available():
             return NativeServiceInspection(
-                "missing",
-                "The VPN Hub LaunchAgent is not configured",
-                "Set up the routing service to register it for this user.",
+                "failed" if marker_exists else "missing",
+                (
+                    "The VPN Hub privileged routing helper is unavailable"
+                    if marker_exists
+                    else "The VPN Hub privileged routing helper is not installed"
+                ),
+                (
+                    "Set up the routing service again to repair the privileged helper."
+                    if marker_exists
+                    else "Set up the routing service and approve the macOS administrator prompt."
+                ),
                 {
-                    "kind": "launch_agent",
-                    "name": self.label,
-                    "path": str(self.plist_path),
+                    "kind": "privileged_helper",
+                    "name": "io.vpnhub.helper",
+                    "helper_required": "true",
+                    "authorization": "administrator_once",
                 },
             )
-        inspection = self.runner(["launchctl", "print", self.target])
-        if inspection.returncode == 0:
-            output = inspection.stdout.lower()
-            exit_match = re.search(r"last exit code\s*=\s*(-?\d+)", output)
-            running = "state = running" in output or not output.strip()
-            if not running and exit_match and exit_match.group(1) != "0":
-                return NativeServiceInspection(
-                    "failed",
-                    f"LaunchAgent {self.label} exited with code {exit_match.group(1)}",
-                    "Review the sing-box service logs, then retry service setup.",
-                    {
-                        "kind": "launch_agent",
-                        "name": self.label,
-                        "path": str(self.plist_path),
-                    },
-                )
-            if not running:
-                return NativeServiceInspection(
-                    "stopped",
-                    f"LaunchAgent {self.label} is loaded but sing-box is not running",
-                    "Start the routing service again.",
-                    {
-                        "kind": "launch_agent",
-                        "name": self.label,
-                        "path": str(self.plist_path),
-                    },
-                )
+        try:
+            status = self.client.status()
+        except VpnHubError as error:
+            return NativeServiceInspection(
+                "failed",
+                f"The VPN Hub privileged routing helper could not report status: {error}",
+                "Set up the routing service again to repair the privileged helper.",
+                {
+                    "kind": "privileged_helper",
+                    "name": "io.vpnhub.helper",
+                    "helper_required": "true",
+                    "authorization": "administrator_once",
+                },
+            )
+        details = {
+            "kind": "privileged_helper",
+            "name": "io.vpnhub.helper",
+            "helper_required": "true",
+            "authorization": "administrator_once",
+            "helper_version": str(status.get("helper_version") or "unknown"),
+        }
+        if status.get("running") is True:
             return NativeServiceInspection(
                 "ready",
-                f"LaunchAgent {self.label} is registered with launchd",
+                "The privileged routing helper is running sing-box",
                 None,
-                {
-                    "kind": "launch_agent",
-                    "name": self.label,
-                    "path": str(self.plist_path),
-                },
+                details,
+            )
+        last_exit = status.get("last_exit_code")
+        if status.get("enabled") is True and last_exit not in {None, 0}:
+            return NativeServiceInspection(
+                "failed",
+                f"Privileged sing-box exited with code {last_exit}",
+                "Review the current service logs, then retry routing service setup.",
+                details,
             )
         return NativeServiceInspection(
             "stopped",
-            "The VPN Hub LaunchAgent exists but is not loaded",
-            "Set up the routing service again to load it.",
-            {
-                "kind": "launch_agent",
-                "name": self.label,
-                "path": str(self.plist_path),
-            },
+            "The privileged routing helper is installed but sing-box is stopped",
+            "Start the routing service by applying the current routes.",
+            details,
         )
-
-    def stop(self) -> None:
-        if not self._is_loaded():
-            return
-        _checked(
-            self.runner,
-            ["launchctl", "bootout", self.target],
-            "stopping the VPN Hub sing-box service",
-        )
-
-    def _is_loaded(self) -> bool:
-        return self.runner(["launchctl", "print", self.target]).returncode == 0
-
-    def _write_plist(self, binary: Path) -> bool:
-        runtime_directory = self.settings.source.parent / "data/runtime/sing-box"
-        log_directory = self.settings.source.parent / "data/logs"
-        runtime_directory.mkdir(parents=True, exist_ok=True)
-        log_directory.mkdir(parents=True, exist_ok=True)
-        document = {
-            "Label": self.label,
-            "ProgramArguments": [
-                str(binary.resolve()),
-                "run",
-                "--config",
-                str(self.settings.install_path.resolve()),
-                "--directory",
-                str(runtime_directory.resolve()),
-            ],
-            "WorkingDirectory": str(runtime_directory.resolve()),
-            "RunAtLoad": True,
-            "KeepAlive": {"SuccessfulExit": False},
-            "ThrottleInterval": 10,
-            "ProcessType": "Background",
-            "StandardOutPath": str((log_directory / "sing-box.log").resolve()),
-            "StandardErrorPath": str((log_directory / "sing-box.error.log").resolve()),
-        }
-        rendered = plistlib.dumps(document, sort_keys=False)
-        current = self.plist_path.read_bytes() if self.plist_path.is_file() else None
-        if current == rendered:
-            return False
-        self.plist_path.parent.mkdir(parents=True, exist_ok=True)
-        descriptor, temporary_name = tempfile.mkstemp(
-            prefix=f".{self.plist_path.name}.", dir=self.plist_path.parent
-        )
-        temporary = Path(temporary_name)
-        try:
-            with os.fdopen(descriptor, "wb") as stream:
-                stream.write(rendered)
-                stream.flush()
-                os.fsync(stream.fileno())
-            temporary.chmod(0o600)
-            os.replace(temporary, self.plist_path)
-        finally:
-            temporary.unlink(missing_ok=True)
-        return True
 
 
 class LinuxSystemdService:
@@ -461,7 +383,7 @@ def native_service_manager(
 ) -> NativeServiceManager:
     selected = system or platform.system()
     if selected == "Darwin":
-        return MacOSLaunchAgent(settings, runner=runner)
+        return MacOSPrivilegedService(settings, runner=runner)
     if selected == "Linux":
         return LinuxSystemdService(settings, runner=runner)
     if selected == "Windows":

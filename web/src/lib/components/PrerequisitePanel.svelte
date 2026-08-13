@@ -20,6 +20,7 @@
 
   const singBoxBinary = $derived(report.checks.find((check) => check.id === 'sing_box_binary'));
   const singBoxService = $derived(report.checks.find((check) => check.id === 'sing_box_service'));
+  const helperRuntime = $derived(report.checks.find((check) => check.id === 'macos_helper_runtime'));
   const regularChecks = $derived(
     report.checks.filter((check) => !['sing_box_binary', 'sing_box_service'].includes(check.id))
   );
@@ -107,10 +108,17 @@
         </button>
       {:else if singBoxBinary?.status === 'ready' && serviceState !== 'running' && report.platform === 'Darwin'}
         <span class="next-step">Next step</span>
-        <button class="button install" disabled={busy} onclick={onsetup}>
-          Set up routing service
+        <button
+          class="button install"
+          disabled={busy || helperRuntime?.status !== 'ready'}
+          title={helperRuntime?.status !== 'ready' ? (helperRuntime?.remediation ?? undefined) : undefined}
+          onclick={onsetup}
+        >
+          {serviceState === 'failed' ? 'Repair routing helper' : 'Set up routing service'}
         </button>
-        <small>Creates a user LaunchAgent on macOS. No administrator permission required.</small>
+        <small class="helper-explanation">
+          macOS requires elevated permission to create the TUN interface. VPN Hub installs a restricted helper after a system administrator prompt; the web API remains unprivileged and never receives or stores your password.
+        </small>
       {:else if singBoxBinary?.status === 'ready' && singBoxService?.remediation && serviceState !== 'running'}
         <span class="next-step">Next step</span>
         <small>{singBoxService.remediation}</small>
@@ -153,6 +161,7 @@
   .logs { min-height: 2rem; padding: 0.35rem 0.65rem; }
   .next-step { color: var(--amber); font-size: 0.62rem; font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase; }
   .active-copy { color: var(--mint); }
+  .helper-explanation { max-width: 25rem; }
   .check-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border: 1px solid var(--line); }
   article { min-height: 9.5rem; padding: 1.1rem; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); background: rgba(11, 19, 27, 0.6); }
   article:nth-child(3n) { border-right: 0; }

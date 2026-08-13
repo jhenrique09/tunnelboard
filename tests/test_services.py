@@ -1,19 +1,17 @@
-import plistlib
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from vpnhub.errors import VpnHubError
 from vpnhub.services import (
     LINUX_SERVICE_NAME,
-    MACOS_SERVICE_LABEL,
     WINDOWS_SERVICE_NAME,
     LinuxSystemdService,
-    MacOSLaunchAgent,
+    MacOSPrivilegedService,
     WindowsService,
-    clear_native_service_logs,
     native_service_logs,
     native_service_manager,
 )
@@ -35,6 +33,32 @@ class RecordingRunner:
         if arguments[:2] == ["launchctl", "bootstrap"]:
             self.loaded = True
         return subprocess.CompletedProcess(arguments, 0, "", "")
+
+
+class FakeHelperClient:
+    def __init__(self, *, available=True, status=None):
+        self.is_available = available
+        self.reported_status = status or {
+            "helper_version": "1",
+            "running": True,
+            "enabled": True,
+            "last_exit_code": None,
+        }
+        self.applied = []
+        self.stopped = False
+
+    def available(self):
+        return self.is_available
+
+    def status(self):
+        return self.reported_status
+
+    def apply(self, config):
+        self.applied.append(config)
+        return self.reported_status
+
+    def stop(self):
+        self.stopped = True
 
 
 class NativeServiceTestCase(unittest.TestCase):
@@ -59,118 +83,6 @@ class NativeServiceTestCase(unittest.TestCase):
     def tearDown(self):
         self.temporary.cleanup()
 
-    def test_macos_restart_provisions_project_owned_launch_agent(self):
-        runner = RecordingRunner()
-        manager = MacOSLaunchAgent(
-            self.settings,
-            runner=runner,
-            home=self.home,
-            uid=501,
-        )
-
-        manager.restart()
-
-        plist_path = (
-            self.home / "Library/LaunchAgents" / f"{MACOS_SERVICE_LABEL}.plist"
-        ).resolve()
-        document = plistlib.loads(plist_path.read_bytes())
-        self.assertEqual(document["Label"], MACOS_SERVICE_LABEL)
-        self.assertEqual(
-            document["ProgramArguments"],
-            [
-                str(
-                    (self.root / "data/runtime/sing-box/1.13.12/sing-box").resolve()
-                ),
-                "run",
-                "--config",
-                str(self.settings.install_path.resolve()),
-                "--directory",
-                str((self.root / "data/runtime/sing-box").resolve()),
-            ],
-        )
-        self.assertEqual(
-            runner.calls,
-            [
-                ["launchctl", "print", f"gui/501/{MACOS_SERVICE_LABEL}"],
-                [
-                    "launchctl",
-                    "bootstrap",
-                    "gui/501",
-                    str(plist_path),
-                ],
-                [
-                    "launchctl",
-                    "kickstart",
-                    "-k",
-                    f"gui/501/{MACOS_SERVICE_LABEL}",
-                ],
-            ],
-        )
-        self.assertFalse(
-            any("brew" in argument for call in runner.calls for argument in call)
-        )
-        self.assertEqual(manager.inspect().status, "ready")
-
-    def test_macos_unchanged_loaded_agent_is_only_restarted(self):
-        runner = RecordingRunner(loaded=False)
-        manager = MacOSLaunchAgent(
-            self.settings,
-            runner=runner,
-            home=self.home,
-            uid=501,
-        )
-        manager.restart()
-        runner.calls.clear()
-        runner.loaded = True
-
-        manager.restart()
-
-        self.assertEqual(
-            runner.calls,
-            [
-                ["launchctl", "print", f"gui/501/{MACOS_SERVICE_LABEL}"],
-                [
-                    "launchctl",
-                    "kickstart",
-                    "-k",
-                    f"gui/501/{MACOS_SERVICE_LABEL}",
-                ],
-            ],
-        )
-
-    def test_macos_restart_clears_logs_from_the_previous_run(self):
-        log_directory = self.root / "data/logs"
-        log_directory.mkdir(parents=True)
-        stdout = log_directory / "sing-box.log"
-        stderr = log_directory / "sing-box.error.log"
-        stdout.write_text("old output\n", encoding="utf-8")
-        stderr.write_text("old failure\n", encoding="utf-8")
-        manager = MacOSLaunchAgent(
-            self.settings,
-            runner=RecordingRunner(),
-            home=self.home,
-            uid=501,
-        )
-
-        manager.restart()
-
-        self.assertEqual(stdout.read_text(encoding="utf-8"), "")
-        self.assertEqual(stderr.read_text(encoding="utf-8"), "")
-        self.assertEqual(stdout.stat().st_mode & 0o777, 0o600)
-        self.assertEqual(stderr.stat().st_mode & 0o777, 0o600)
-
-    def test_log_cleanup_rejects_symlinks(self):
-        log_directory = self.root / "data/logs"
-        log_directory.mkdir(parents=True)
-        target = self.root / "outside.log"
-        target.write_text("keep me\n", encoding="utf-8")
-        (log_directory / "sing-box.log").symlink_to(target)
-
-        with self.assertRaisesRegex(VpnHubError, "symlinked service log"):
-            clear_native_service_logs(self.settings)
-
-        self.assertEqual(target.read_text(encoding="utf-8"), "keep me\n")
-
     def test_native_service_logs_are_bounded_and_report_the_latest_error(self):
         log_directory = self.root / "data/logs"
         log_directory.mkdir(parents=True)
@@ -192,68 +104,28 @@ class NativeServiceTestCase(unittest.TestCase):
         with self.assertRaisesRegex(VpnHubError, "between 1 and 2000"):
             native_service_logs(self.settings, tail=2001)
 
-    def test_macos_requires_the_managed_binary(self):
-        self.settings.sing_box_version = "9.9.9"
-        manager = MacOSLaunchAgent(
-            self.settings,
-            runner=RecordingRunner(),
-            home=self.home,
-            uid=501,
+    def test_native_service_logs_report_an_unavailable_installed_macos_helper(self):
+        marker = self.root / "data/runtime/sing-box/privileged-helper.json"
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.write_text("{}", encoding="utf-8")
+
+        with (
+            patch("vpnhub.services.platform.system", return_value="Darwin"),
+            patch("vpnhub.services.MacOSHelperClient") as client_class,
+        ):
+            client_class.return_value.available.return_value = False
+            logs = native_service_logs(self.settings)
+
+        self.assertEqual(
+            logs.last_error,
+            "the macOS privileged routing helper is not available",
         )
-        with self.assertRaisesRegex(VpnHubError, "install-sing-box"):
-            manager.restart()
-
-    def test_macos_missing_launch_agent_is_reported_as_actionable(self):
-        manager = MacOSLaunchAgent(
-            self.settings,
-            runner=RecordingRunner(),
-            home=self.home,
-            uid=501,
-        )
-
-        inspection = manager.inspect()
-
-        self.assertEqual(inspection.status, "missing")
-        self.assertIn("not configured", inspection.message)
-        self.assertEqual(inspection.details["name"], MACOS_SERVICE_LABEL)
-
-    def test_macos_failed_launch_agent_is_reported_separately(self):
-        runner = RecordingRunner()
-        manager = MacOSLaunchAgent(
-            self.settings,
-            runner=runner,
-            home=self.home,
-            uid=501,
-        )
-        manager.restart()
-        runner.launch_output = "state = exited\nlast exit code = 1\n"
-
-        inspection = manager.inspect()
-
-        self.assertEqual(inspection.status, "failed")
-        self.assertIn("exited with code 1", inspection.message)
-
-    def test_macos_loaded_but_inactive_launch_agent_is_stopped(self):
-        runner = RecordingRunner()
-        manager = MacOSLaunchAgent(
-            self.settings,
-            runner=runner,
-            home=self.home,
-            uid=501,
-        )
-        manager.restart()
-        runner.launch_output = "state = not running\nlast exit code = 0\n"
-
-        inspection = manager.inspect()
-
-        self.assertEqual(inspection.status, "stopped")
-        self.assertIn("not running", inspection.message)
 
     def test_factory_uses_platform_specific_backend(self):
         runner = RecordingRunner()
         self.assertIsInstance(
             native_service_manager(self.settings, system="Darwin", runner=runner),
-            MacOSLaunchAgent,
+            MacOSPrivilegedService,
         )
         self.assertIsInstance(
             native_service_manager(self.settings, system="Linux", runner=runner),
@@ -272,6 +144,47 @@ class NativeServiceTestCase(unittest.TestCase):
             LinuxSystemdService(self.settings, runner=missing).restart()
         with self.assertRaisesRegex(VpnHubError, WINDOWS_SERVICE_NAME):
             WindowsService(self.settings, runner=missing).restart()
+
+    def test_privileged_service_applies_only_the_installed_configuration(self):
+        client = FakeHelperClient()
+        manager = MacOSPrivilegedService(self.settings, client=client)
+
+        manager.restart()
+
+        self.assertEqual(client.applied, ["{}"])
+        self.assertEqual(manager.inspect().status, "ready")
+
+    def test_privileged_service_reports_the_admin_helper_requirement(self):
+        client = FakeHelperClient(available=False)
+        manager = MacOSPrivilegedService(self.settings, client=client)
+
+        inspection = manager.inspect()
+
+        self.assertEqual(inspection.status, "missing")
+        self.assertEqual(inspection.details["helper_required"], "true")
+        self.assertIn("administrator", inspection.remediation)
+
+    def test_privileged_service_installs_the_helper_before_first_apply(self):
+        unavailable = FakeHelperClient(available=False)
+        installed = FakeHelperClient()
+        install_calls = []
+
+        def installer(settings, runner):
+            install_calls.append((settings, runner))
+            return installed
+
+        runner = RecordingRunner()
+        manager = MacOSPrivilegedService(
+            self.settings,
+            runner=runner,
+            client=unavailable,
+            installer=installer,
+        )
+
+        manager.restart()
+
+        self.assertEqual(install_calls, [(self.settings, runner)])
+        self.assertEqual(installed.applied, ["{}"])
 
 
 if __name__ == "__main__":

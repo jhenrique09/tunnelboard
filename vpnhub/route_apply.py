@@ -86,7 +86,10 @@ class RouteApplyService:
             update("installing_routes", f"Installing routes at {target}")
             self.installer(settings)
             installed = True
-            update("reloading_sing_box", "Reloading the native sing-box service")
+            update(
+                "reloading_sing_box",
+                "Activating the native sing-box service; approve the macOS prompt if shown",
+            )
             self.reloader(settings)
             update("verifying_routes", "Verifying the activated configuration")
             self.verifier(settings)

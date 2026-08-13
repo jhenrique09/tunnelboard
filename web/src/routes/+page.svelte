@@ -128,7 +128,7 @@
 
   async function setupSingBoxService() {
     if (!window.confirm(
-      'Generate the current routing configuration and create the VPN Hub user LaunchAgent? No administrator permission is required.'
+      'Set up the restricted VPN Hub routing helper and activate the current routes? macOS will request administrator approval because creating a TUN interface requires elevated permission. The web API remains unprivileged and does not receive or store your password.'
     )) return;
     checking = true;
     failure = '';

@@ -22,6 +22,7 @@ from .core import (
     parse_sing_box_version,
 )
 from .errors import VpnHubError
+from .macos_helper import trusted_system_python
 from .runtime import RuntimeAdapter, resolve_runtime
 from .services import native_service_logs, native_service_manager
 from .singbox import find_sing_box_binary
@@ -174,6 +175,30 @@ def check_prerequisites(
             expected_version=">=3.10",
         )
     )
+
+    if system == "Darwin":
+        try:
+            helper_python = trusted_system_python()
+        except VpnHubError as error:
+            checks.append(
+                CheckResult(
+                    "macos_helper_runtime",
+                    "missing",
+                    True,
+                    str(error),
+                    "Install the Apple Command Line Tools to provide the protected "
+                    "system Python runtime.",
+                )
+            )
+        else:
+            checks.append(
+                CheckResult(
+                    "macos_helper_runtime",
+                    "ready",
+                    True,
+                    f"Protected helper runtime available at {helper_python}",
+                )
+            )
 
     writable = os.access(project_root, os.R_OK | os.W_OK) and os.access(
         project_root / "clients", os.R_OK | os.W_OK

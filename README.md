@@ -245,23 +245,31 @@ Nunca use `git add -f` para incluir perfis, credenciais, chaves ou artefatos ger
 - Docker com Compose v2, containers Linux, `NET_ADMIN` e `/dev/net/tun`;
 - Python 3.10 ou superior;
 - sing-box na versão exata configurada, instalado pelo bootstrap no armazenamento
-  local do projeto.
+  local do projeto;
+- no macOS, Apple Command Line Tools para fornecer o Python de sistema protegido
+  usado pelo helper da POC, sem executar o `.venv` como root.
 
 O ciclo de vida nativo varia conforme a plataforma:
 
-- macOS: o primeiro apply ou reload explícito registra o LaunchAgent de usuário
-  `io.vpnhub.sing-box`, sem Homebrew e sem elevação automática;
+- macOS: o setup explícito instala o helper restrito `io.vpnhub.helper` como
+  LaunchDaemon após a confirmação administrativa do sistema; o helper executa
+  somente o sing-box e as operações de roteamento permitidas;
 - Linux: esta POC reconhece uma unit previamente provisionada chamada
   `vpnhub-sing-box.service`;
 - Windows: esta POC reconhece um serviço previamente provisionado chamado
   `VPNHubSingBox`, que deverá usar um wrapper adequado.
 
-O projeto não instala Docker, Podman ou OrbStack e não executa elevação de privilégio
-automaticamente. O `bootstrap.py` pode instalar somente a versão fixada do binário
-sing-box no armazenamento local do projeto, mediante comando e confirmação
-explícitos. A instalação do binário continua separada do apply/reload; apenas no
-macOS esse apply/reload explícito também provisiona o LaunchAgent pertencente ao
-VPN Hub.
+O projeto não instala Docker, Podman ou OrbStack. O `bootstrap.py` pode instalar
+somente a versão fixada do binário sing-box no armazenamento local do projeto,
+mediante comando e confirmação explícitos. A instalação do binário continua
+separada do helper e do apply/reload. No macOS, a instalação do helper exige uma
+aprovação administrativa explícita porque a implementação TUN da linha de comando
+precisa criar e configurar uma interface `utunN` privilegiada.
+
+A API e a interface web não são executadas como root e nunca recebem nem armazenam
+a senha administrativa. O prompt é apresentado pelo próprio macOS; depois da
+aprovação, o helper aceita somente `status`, aplicação de configuração validada,
+parada e leitura limitada de logs por um socket Unix restrito ao usuário instalador.
 
 ## Interface web da POC
 
@@ -281,8 +289,8 @@ Funcionalidades disponíveis nesta fase:
 - leitor dos logs locais do serviço sing-box, com stdout, stderr, último erro fatal,
   atualização manual e limite de linhas;
 - setup explícito do serviço de roteamento, separado da aplicação de rotas; no
-  macOS, a interface informa que será criado um LaunchAgent do usuário sem exigir
-  permissão administrativa;
+  macOS, a interface explica por que a TUN exige privilégio, que será instalado um
+  helper restrito e que a API continuará sem privilégio;
 - assistente para importar um perfil OpenVPN, arquivos externos referenciados e
   credenciais opcionais;
 - armazenamento local de perfil e `.env`, com permissões restritas;
@@ -310,9 +318,10 @@ O importador recebe um único `.ovpn` e até 32 arquivos auxiliares referenciado
 nome relativo, como CA, certificado e chave. O bundle completo é limitado a 10 MiB,
 usa nomes de arquivo seguros e permanece somente no armazenamento local ignorado
 pelo Git. A aplicação no serviço nativo é uma ação separada. No macOS ela registra
-um LaunchAgent do usuário sem pedir privilégio administrativo; Linux e Windows
-podem exigir provisionamento privilegiado externo. Se a ativação falhar, o cadastro
-local permanece pendente e a última configuração instalada é restaurada.
+um LaunchDaemon restrito após a aprovação administrativa exibida pelo próprio
+sistema; Linux e Windows podem exigir provisionamento privilegiado externo. Se a
+ativação falhar, o cadastro local permanece pendente e a última configuração
+instalada é restaurada.
 
 ## Início rápido
 
@@ -356,6 +365,16 @@ Git, com validação de tamanho, SHA-256 publicado, versão e configuração:
 ```bash
 python3 bootstrap.py install-sing-box --yes
 ```
+
+No macOS, o helper pode ser instalado separadamente, sem ativar rotas:
+
+```bash
+python3 bootstrap.py install-routing-helper
+```
+
+A alternativa recomendada para a POC é usar **Set up routing service** na UI, que
+explica o motivo da autorização e executa instalação e primeira ativação como uma
+única operação explícita.
 
 ### Executar a interface
 
@@ -635,17 +654,18 @@ serviço sing-box permanece ativo.
 `install` verifica o manifesto e o SHA-256 do arquivo gerado antes de copiá-lo
 atomicamente ao armazenamento local gerenciado. A operação não reinicia o serviço.
 
-No macOS, `reload` cria ou atualiza explicitamente o LaunchAgent
-`io.vpnhub.sing-box` em `~/Library/LaunchAgents/`, apontando para o binário fixado e
-a configuração mantidos em `data/runtime/`, e então reinicia esse serviço com
-`launchctl`. A instalação do sing-box por Homebrew não é necessária. Saída e erros
-do processo ficam em `data/logs/sing-box.log` e
-`data/logs/sing-box.error.log`. Cada ativação ou reinício explícito pelo VPN Hub
-limpa esses dois arquivos antes de iniciar o novo processo, de modo que a interface
-mostre somente os logs da tentativa atual. Reinícios automáticos do `launchd` por
-falha não apagam os logs da mesma tentativa. A interface oferece **View service
-logs** no card **Sing-box Service** e mostra o último erro diretamente quando o
-serviço está **Stopped** ou **Failed**.
+No macOS, `reload` usa o helper `io.vpnhub.helper`. Quando ele ainda não existe, a
+operação solicita aprovação administrativa pelo prompt nativo e instala um
+LaunchDaemon em `/Library/LaunchDaemons/`. O binário fixado e a configuração
+validada são copiados para `/Library/Application Support/VPNHub/`, sob propriedade
+de root; a configuração editável do projeto nunca é executada diretamente com
+privilégio. O antigo LaunchAgent de usuário é removido durante a migração.
+
+Saída e erros do sing-box ficam em `/Library/Logs/VPNHub/`. Cada aplicação ou
+reinício explícito limpa os logs anteriores antes do novo processo, enquanto
+reinícios automáticos do helper por falha preservam os logs da mesma tentativa. A
+interface oferece **View service logs** no card **Sing-box Service** e mostra o
+último erro diretamente quando o serviço está **Stopped** ou **Failed**.
 
 Linux e Windows usam a mesma fronteira interna de gerenciamento. Nesta POC, o
 backend Linux reinicia uma unit já provisionada chamada
@@ -737,6 +757,10 @@ alcançável e provisionamento nativo do sing-box.
 - Perfis, credenciais, chaves e cópias geradas ficam fora do Git.
 - Valores de `.env` nunca são exibidos pelo CLI.
 - Instalação da configuração e reload do serviço são ações separadas.
+- No macOS, apenas o helper restrito roda como root; API, UI e containers não são
+  elevados. A senha administrativa é tratada pelo sistema e não pelo VPN Hub.
+- O helper aceita somente configuração sing-box limitada ao TUN local, outbounds
+  direto/SOCKS5 em loopback, ciclo de vida e leitura limitada de logs.
 - Valores fornecidos pelo usuário são passados a subprocessos como argumentos, sem
   interpolação em shell.
 

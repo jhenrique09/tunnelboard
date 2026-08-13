@@ -4,12 +4,14 @@
 from __future__ import annotations
 
 import argparse
+import platform
 import sys
 from pathlib import Path
 
 from vpnhub.core import DEFAULT_CONFIG, ensure_local_config, load_settings
 from vpnhub.errors import VpnHubError
 from vpnhub.installation import install_configured_sing_box
+from vpnhub.macos_helper import install_macos_privileged_helper
 from vpnhub.prerequisites import check_prerequisites, human_report, json_report
 
 
@@ -26,6 +28,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     install = commands.add_parser("install-sing-box", help="install the pinned local sing-box binary")
     install.add_argument("--yes", action="store_true", help="skip the interactive confirmation")
+    helper = commands.add_parser(
+        "install-routing-helper",
+        help="install the restricted privileged macOS routing helper",
+    )
+    helper.add_argument(
+        "--yes", action="store_true", help="skip the interactive confirmation"
+    )
     return parser
 
 
@@ -62,9 +71,28 @@ def command_install(options: argparse.Namespace) -> int:
     result = install_configured_sing_box(options.config)
     print(f"Installed sing-box {settings.sing_box_version} at {result.binary}")
     print(
-        "The native service was not started. On macOS, the first explicit reload "
-        "or route apply provisions the VPN Hub LaunchAgent."
+        "The native service was not started. On macOS, install the restricted "
+        "routing helper before activating TUN routes."
     )
+    return 0
+
+
+def command_install_helper(options: argparse.Namespace) -> int:
+    if platform.system() != "Darwin":
+        raise VpnHubError("the privileged routing helper is only used on macOS")
+    settings = load_settings(options.config)
+    if not options.yes and not confirm(
+        "Install the restricted VPN Hub helper with administrator approval? "
+        "The web API will remain unprivileged"
+    ):
+        print("Installation cancelled.")
+        return 1
+    client = install_macos_privileged_helper(settings)
+    print(
+        "Installed privileged routing helper "
+        f"{client.ping().get('helper_version', 'unknown')}."
+    )
+    print("The helper is installed, but routes were not activated.")
     return 0
 
 
@@ -76,6 +104,8 @@ def main(arguments: list[str] | None = None) -> int:
             return command_check(options)
         if options.command == "install-sing-box":
             return command_install(options)
+        if options.command == "install-routing-helper":
+            return command_install_helper(options)
     except VpnHubError as error:
         print(f"Error: {error}", file=sys.stderr)
         return 1
