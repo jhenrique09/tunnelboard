@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { VpnHubClient } from '$lib/api/client';
-  import type { OperationRecord, PrerequisiteReport, RouteValue, VpnSummary } from '$lib/api/types';
+  import type { OperationRecord, PrerequisiteReport, VpnSummary } from '$lib/api/types';
   import PrerequisitePanel from '$lib/components/PrerequisitePanel.svelte';
   import ComposeLogsDialog from '$lib/components/ComposeLogsDialog.svelte';
   import OpenVpnWizard from '$lib/components/OpenVpnWizard.svelte';
@@ -136,8 +136,9 @@
   }
 
   async function routeSaved() {
-    selectedVpn = null;
+    const selectedId = selectedVpn?.id;
     vpns = await client.vpns();
+    selectedVpn = vpns.find((vpn) => vpn.id === selectedId) ?? null;
   }
 
   async function vpnCreated() {
@@ -193,18 +194,6 @@
       activeOperation = null;
       failureTitle = actionFailureTitles[action];
       failure = reason instanceof Error ? reason.message : 'Container operation failed.';
-    }
-  }
-
-  async function removeRoute(vpn: VpnSummary, route: RouteValue) {
-    if (!window.confirm(`Remove ${route.value} from ${vpn.name}?`)) return;
-    failure = '';
-    try {
-      await client.removeRoute(vpn.id, route);
-      await refreshVpns();
-    } catch (reason) {
-      failureTitle = 'Route removal failed';
-      failure = reason instanceof Error ? reason.message : 'Could not remove this route.';
     }
   }
 
@@ -318,13 +307,14 @@
                 <VpnCard
                   {vpn}
                   busy={activeOperation !== null}
-                  onroutes={(item) => (selectedVpn = item)}
+                  onroutes={(item) => {
+                    selectedVpn = item;
+                  }}
                   onlogs={(item) => {
                     logVpnName = item.id;
                     logReason = '';
                   }}
                   onaction={runAction}
-                  onremoveroute={removeRoute}
                   onremove={(item) => (vpnToRemove = item)}
                 />
               {/each}
@@ -357,7 +347,14 @@
 </div>
 
 {#if selectedVpn}
-  <RouteDialog vpn={selectedVpn} {client} onclose={() => (selectedVpn = null)} onsaved={routeSaved} />
+  <RouteDialog
+    vpn={selectedVpn}
+    {client}
+    onclose={() => {
+      selectedVpn = null;
+    }}
+    onsaved={routeSaved}
+  />
 {/if}
 
 {#if vpnToRemove}

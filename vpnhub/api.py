@@ -59,6 +59,11 @@ class RouteRequest(BaseModel):
     transfer: bool = False
 
 
+class RouteEditRequest(RouteRequest):
+    original_kind: Literal["domain", "ip", "network"]
+    original_value: str = Field(min_length=1, max_length=253)
+
+
 class PrerequisiteRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -485,6 +490,22 @@ def create_app(
             "conflicts": list(preview.conflicts),
         }
 
+    @app.put(f"/api/{API_VERSION}/vpns/{{client}}/routes/preview")
+    def preview_route_edit(client: str, payload: RouteEditRequest):
+        preview = routes.preview_replace(
+            client,
+            payload.original_kind,
+            payload.original_value,
+            payload.kind,
+            payload.value,
+            payload.end,
+            payload.alias,
+        )
+        return {
+            "routes": [route.to_dict() for route in preview.routes],
+            "conflicts": list(preview.conflicts),
+        }
+
     @app.post(f"/api/{API_VERSION}/vpns/{{client}}/routes")
     def add_route(client: str, payload: RouteRequest):
         added = routes.add(
@@ -497,6 +518,23 @@ def create_app(
         )
         return {
             "routes": [route.to_dict() for route in added],
+            "pending_apply": route_apply.status(config_path).pending,
+        }
+
+    @app.put(f"/api/{API_VERSION}/vpns/{{client}}/routes")
+    def edit_route(client: str, payload: RouteEditRequest):
+        updated = routes.replace(
+            client,
+            payload.original_kind,
+            payload.original_value,
+            payload.kind,
+            payload.value,
+            payload.end,
+            payload.alias,
+            transfer=payload.transfer,
+        )
+        return {
+            "routes": [route.to_dict() for route in updated],
             "pending_apply": route_apply.status(config_path).pending,
         }
 

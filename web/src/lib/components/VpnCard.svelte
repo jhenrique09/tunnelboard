@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { RouteValue, VpnSummary } from '$lib/api/types';
+  import type { VpnSummary } from '$lib/api/types';
   import StatusBadge from './StatusBadge.svelte';
 
   let {
@@ -8,7 +8,6 @@
     onroutes,
     onlogs,
     onaction,
-    onremoveroute,
     onremove
   }: {
     vpn: VpnSummary;
@@ -16,7 +15,6 @@
     onroutes: (vpn: VpnSummary) => void;
     onlogs: (vpn: VpnSummary) => void;
     onaction: (vpn: VpnSummary, action: 'start' | 'stop' | 'restart' | 'test' | 'remove-container') => void;
-    onremoveroute: (vpn: VpnSummary, route: RouteValue) => void;
     onremove: (vpn: VpnSummary) => void;
   } = $props();
 
@@ -39,26 +37,16 @@
       <h3>{vpn.name}</h3>
       <p>OpenVPN · SOCKS 127.0.0.1:{vpn.socks_port}</p>
     </div>
-    <StatusBadge status={vpn.status} />
+    <div class="card-status">
+      {#if vpn.routes_pending_apply}<span class="pending">Pending apply</span>{/if}
+      <StatusBadge status={vpn.status} />
+    </div>
   </div>
 
   <div class="metrics">
     <div><span>Connection uptime</span><strong>{elapsed(vpn.connected_since)}</strong></div>
     <div><span>Container uptime</span><strong>{elapsed(vpn.container_started_at)}</strong></div>
     <div><span>Routes</span><strong>{vpn.routes.length}</strong></div>
-  </div>
-
-  <div class="routes">
-    {#if vpn.routes_pending_apply}<span class="pending">Pending apply</span>{/if}
-    {#if vpn.routes.length}
-      {#each vpn.routes.slice(0, 3) as route}
-        <button class="route-chip" title={`Remove ${route.value}`} onclick={() => onremoveroute(vpn, route)}>
-          <code>{route.alias ? `${route.alias} → ${route.value}` : route.value}</code><span>×</span>
-        </button>
-      {/each}
-    {:else}
-      <p>No traffic routes configured yet.</p>
-    {/if}
   </div>
 
   <div class="details">
@@ -80,7 +68,7 @@
 
   <footer>
     <span>Credentials {vpn.credentials_configured ? 'stored locally' : 'not configured'}</span>
-    <button class="text-button" disabled={busy} onclick={() => onroutes(vpn)}>Add route →</button>
+    <button class="text-button" disabled={busy} onclick={() => onroutes(vpn)}>Manage routes →</button>
   </footer>
 </article>
 
@@ -90,17 +78,13 @@
   .mark { display: grid; place-items: center; width: 2.6rem; height: 2.6rem; border: 1px solid rgba(73, 229, 180, 0.4); color: var(--mint); font-weight: 800; font-size: 0.82rem; background: rgba(73, 229, 180, 0.06); }
   h3 { margin: 0; font-size: 1.05rem; }
   .card-head p { margin: 0.2rem 0 0; color: var(--muted); font-size: 0.75rem; }
+  .card-status { display: flex; align-items: center; gap: 0.65rem; }
   .metrics { display: grid; grid-template-columns: repeat(3, 1fr); }
   .metrics div { padding: 0.95rem 1.1rem; border-right: 1px solid var(--line); }
   .metrics div:last-child { border-right: 0; }
   .metrics span { display: block; color: var(--muted); font-size: 0.68rem; }
   .metrics strong { display: block; margin-top: 0.3rem; font-size: 1rem; }
-  .routes { display: flex; min-height: 3.8rem; align-items: center; gap: 0.45rem; padding: 0.8rem 1.1rem; border-top: 1px solid var(--line); overflow: hidden; }
   .pending { flex: 0 0 auto; padding: 0.3rem 0.45rem; border: 1px solid rgba(255, 183, 77, 0.35); color: var(--amber); font-size: 0.62rem; font-weight: 800; text-transform: uppercase; }
-  code { color: var(--blue); font-size: 0.68rem; white-space: nowrap; }
-  .route-chip { display: inline-flex; align-items: center; gap: 0.4rem; padding: 0.35rem 0.5rem; border: 0; color: var(--muted); background: rgba(89, 169, 255, 0.08); }
-  .route-chip:hover { color: var(--coral); }
-  .routes p { margin: 0; color: var(--muted); font-size: 0.78rem; }
   footer { display: flex; align-items: center; justify-content: space-between; padding: 0.85rem 1.1rem; border-top: 1px solid var(--line); color: var(--muted); font-size: 0.72rem; }
   .details { display: flex; flex-wrap: wrap; gap: 1rem; padding: 0.7rem 1.1rem; border-top: 1px solid var(--line); color: var(--muted); font-size: 0.68rem; }
   .details b { color: var(--text); font-weight: 650; }
@@ -112,7 +96,7 @@
   .controls button.remove-vpn { border-color: rgba(255, 111, 114, 0.45); color: var(--coral); }
   @media (max-width: 520px) {
     .card-head { grid-template-columns: auto 1fr; }
-    .card-head :global(span) { grid-column: 2; }
+    .card-status { grid-column: 2; align-items: start; flex-direction: column; }
     footer { align-items: start; flex-direction: column; gap: 0.7rem; }
   }
 </style>

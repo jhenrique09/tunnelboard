@@ -287,8 +287,10 @@ Funcionalidades disponíveis nesta fase:
   `tunnel` e `socks`, com atualização manual;
 - start, stop, restart, teste, exclusão somente do container e remoção completa da
   VPN com confirmação digitada;
-- cadastro, prévia, transferência e remoção de rotas por domínio, IP ou CIDR, com
-  nome DNS local opcional para destinos IP;
+- cadastro, prévia, edição atômica, transferência e remoção de rotas por domínio,
+  IP ou CIDR, com nome DNS local opcional para destinos IP;
+- gerenciamento das rotas de cada VPN em uma tabela dedicada, com ações explícitas
+  de adição, edição e remoção;
 - indicação explícita do cliente proprietário quando existe conflito.
 - estado visível de rotas pendentes e aplicação explícita com geração, validação,
   instalação, reload, verificação de TUN/API local e rollback em caso de falha.

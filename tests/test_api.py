@@ -205,6 +205,52 @@ class ApiTestCase(unittest.IsolatedAsyncioTestCase):
         routes = (await self.client.get("/api/v1/vpns/beta/routes")).json()["items"]
         self.assertEqual(routes[0]["alias"], "database.internal")
 
+    async def test_route_can_be_previewed_and_edited_atomically(self):
+        added = await self.client.post(
+            "/api/v1/vpns/beta/routes",
+            json={
+                "kind": "ip",
+                "value": "10.1.0.8",
+                "alias": "old.internal",
+            },
+            headers=self.mutable_headers,
+        )
+        self.assertEqual(added.status_code, 200)
+        edit = {
+            "original_kind": "ip",
+            "original_value": "10.1.0.8/32",
+            "kind": "ip",
+            "value": "10.1.0.9",
+            "alias": "new.internal",
+        }
+
+        preview = await self.client.put(
+            "/api/v1/vpns/beta/routes/preview",
+            json=edit,
+            headers=self.mutable_headers,
+        )
+        self.assertEqual(preview.status_code, 200)
+        self.assertEqual(preview.json()["conflicts"], [])
+
+        updated = await self.client.put(
+            "/api/v1/vpns/beta/routes",
+            json=edit,
+            headers=self.mutable_headers,
+        )
+        self.assertEqual(updated.status_code, 200)
+        self.assertTrue(updated.json()["pending_apply"])
+        routes = (await self.client.get("/api/v1/vpns/beta/routes")).json()["items"]
+        self.assertEqual(
+            routes,
+            [
+                {
+                    "kind": "ip",
+                    "value": "10.1.0.9/32",
+                    "alias": "new.internal",
+                }
+            ],
+        )
+
     async def test_explicit_transfer_and_remove_are_persisted(self):
         transfer = await self.client.post(
             "/api/v1/vpns/beta/routes",

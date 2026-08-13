@@ -149,10 +149,17 @@ export class VpnHubClient {
     return result.operation;
   }
 
-  previewRoute(client: string, route: RouteInput) {
+  previewRoute(client: string, route: RouteInput, original?: RouteValue) {
+    const body = original
+      ? {
+          ...route,
+          original_kind: original.kind,
+          original_value: original.value
+        }
+      : route;
     return this.transport.send<{ routes: RouteValue[]; conflicts: RouteConflict[] }>(
       `/api/v1/vpns/${encodeURIComponent(client)}/routes/preview`,
-      { method: 'POST', body: JSON.stringify(route) }
+      { method: original ? 'PUT' : 'POST', body: JSON.stringify(body) }
     );
   }
 
@@ -160,6 +167,20 @@ export class VpnHubClient {
     return this.transport.send<{ routes: RouteValue[]; pending_apply: boolean }>(
       `/api/v1/vpns/${encodeURIComponent(client)}/routes`,
       { method: 'POST', body: JSON.stringify(route) }
+    );
+  }
+
+  updateRoute(client: string, original: RouteValue, route: RouteInput) {
+    return this.transport.send<{ routes: RouteValue[]; pending_apply: boolean }>(
+      `/api/v1/vpns/${encodeURIComponent(client)}/routes`,
+      {
+        method: 'PUT',
+        body: JSON.stringify({
+          ...route,
+          original_kind: original.kind,
+          original_value: original.value
+        })
+      }
     );
   }
 

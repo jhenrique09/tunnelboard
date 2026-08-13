@@ -42,7 +42,14 @@ def normalize_routes(
         return (RouteValue("domain", normalized_domain(value, "route.value")),)
     if kind == "ip":
         try:
-            address = ipaddress.ip_address(value.strip())
+            raw_address = value.strip()
+            if "/" in raw_address:
+                network = ipaddress.ip_network(raw_address, strict=True)
+                if network.prefixlen != network.max_prefixlen:
+                    raise ValueError("an IP route must identify exactly one address")
+                address = network.network_address
+            else:
+                address = ipaddress.ip_address(raw_address)
         except ValueError as error:
             raise VpnHubError(f"route.value is not a valid IP address: {value!r}") from error
         normalized_alias = (
@@ -178,6 +185,22 @@ class RouteService:
     ) -> RoutePreview:
         return preview_routes(self.repository.read(), target, kind, value, end, alias)
 
+    def preview_replace(
+        self,
+        target: str,
+        original_kind: str,
+        original_value: str,
+        kind: str,
+        value: str,
+        end: str | None = None,
+        alias: str | None = None,
+    ) -> RoutePreview:
+        document = self.repository.read()
+        original = self._single_route(original_kind, original_value, "edit")
+        owner = self._owner(document, target)
+        self._remove_owned_route(owner, original, target)
+        return preview_routes(document, target, kind, value, end, alias)
+
     def add(
         self,
         target: str,
@@ -201,29 +224,43 @@ class RouteService:
                 raise VpnHubError("clients must be a JSON array")
             if transfer:
                 self._remove_conflicts(clients, target, requested)
-            owner = next(
-                (item for item in clients if isinstance(item, dict) and item.get("name") == target),
-                None,
-            )
-            if owner is None:
-                raise VpnHubError(f"unknown client: {target}")
-            key = "domains" if kind == "domain" else "subnets"
-            values = owner.setdefault(key, [])
-            if not isinstance(values, list):
-                raise VpnHubError(f"client {target} has invalid route storage")
-            for route in requested:
-                if route.value not in values:
-                    values.append(route.value)
-            if alias is not None:
-                aliases = owner.setdefault("aliases", [])
-                if not isinstance(aliases, list):
-                    raise VpnHubError(f"client {target} has invalid alias storage")
-                alias_entry = {
-                    "name": requested[0].alias,
-                    "address": str(ipaddress.ip_network(requested[0].value).network_address),
-                }
-                if alias_entry not in aliases:
-                    aliases.append(alias_entry)
+            owner = self._owner(document, target)
+            self._add_owned_routes(owner, target, kind, requested, alias)
+            parse_clients(clients)
+            return document
+
+        self.repository.mutate(mutation)
+        return requested
+
+    def replace(
+        self,
+        target: str,
+        original_kind: str,
+        original_value: str,
+        kind: str,
+        value: str,
+        end: str | None = None,
+        alias: str | None = None,
+        transfer: bool = False,
+    ) -> tuple[RouteValue, ...]:
+        original = self._single_route(original_kind, original_value, "edit")
+        requested = normalize_routes(kind, value, end, alias)
+
+        def mutation(document: ConfigDocument) -> ConfigDocument:
+            clients = document.get("clients")
+            if not isinstance(clients, list):
+                raise VpnHubError("clients must be a JSON array")
+            owner = self._owner(document, target)
+            self._remove_owned_route(owner, original, target)
+            conflicts = _conflicts(document, target, requested)
+            if conflicts and not transfer:
+                conflict = conflicts[0]
+                raise RouteConflictError(
+                    conflict["requested"], conflict["owner"], conflict["existing"]
+                )
+            if transfer:
+                self._remove_conflicts(clients, target, requested)
+            self._add_owned_routes(owner, target, kind, requested, alias)
             parse_clients(clients)
             return document
 
@@ -231,45 +268,90 @@ class RouteService:
         return requested
 
     def remove(self, target: str, kind: str, value: str) -> RouteValue:
-        requested = normalize_routes(kind, value)
-        if len(requested) != 1:
-            raise VpnHubError("remove accepts exactly one normalized route")
-        route = requested[0]
+        route = self._single_route(kind, value, "remove")
 
         def mutation(document: ConfigDocument) -> ConfigDocument:
             clients = document.get("clients")
             if not isinstance(clients, list):
                 raise VpnHubError("clients must be a JSON array")
-            owner = next(
-                (
-                    item
-                    for item in clients
-                    if isinstance(item, dict) and item.get("name") == target
-                ),
-                None,
-            )
-            if owner is None:
-                raise VpnHubError(f"unknown client: {target}")
-            key = "domains" if route.kind == "domain" else "subnets"
-            values = owner.get(key, [])
-            if not isinstance(values, list) or route.value not in values:
-                raise VpnHubError(f"route {route.value} is not owned by {target}")
-            values.remove(route.value)
-            if route.kind == "ip":
-                aliases = owner.get("aliases", [])
-                if isinstance(aliases, list):
-                    removed_address = str(ipaddress.ip_network(route.value).network_address)
-                    aliases[:] = [
-                        alias
-                        for alias in aliases
-                        if not isinstance(alias, dict)
-                        or alias.get("address") != removed_address
-                    ]
+            owner = self._owner(document, target)
+            self._remove_owned_route(owner, route, target)
             parse_clients(clients)
             return document
 
         self.repository.mutate(mutation)
         return route
+
+    @staticmethod
+    def _single_route(kind: str, value: str, action: str) -> RouteValue:
+        requested = normalize_routes(kind, value)
+        if len(requested) != 1:
+            raise VpnHubError(f"{action} accepts exactly one normalized route")
+        return requested[0]
+
+    @staticmethod
+    def _owner(document: ConfigDocument, target: str) -> dict[str, object]:
+        clients = document.get("clients")
+        if not isinstance(clients, list):
+            raise VpnHubError("clients must be a JSON array")
+        owner = next(
+            (
+                item
+                for item in clients
+                if isinstance(item, dict) and item.get("name") == target
+            ),
+            None,
+        )
+        if owner is None:
+            raise VpnHubError(f"unknown client: {target}")
+        return owner
+
+    @staticmethod
+    def _remove_owned_route(
+        owner: dict[str, object], route: RouteValue, target: str
+    ) -> None:
+        key = "domains" if route.kind == "domain" else "subnets"
+        values = owner.get(key, [])
+        if not isinstance(values, list) or route.value not in values:
+            raise VpnHubError(f"route {route.value} is not owned by {target}")
+        values.remove(route.value)
+        if route.kind == "ip":
+            aliases = owner.get("aliases", [])
+            if isinstance(aliases, list):
+                removed_address = str(ipaddress.ip_network(route.value).network_address)
+                aliases[:] = [
+                    alias_entry
+                    for alias_entry in aliases
+                    if not isinstance(alias_entry, dict)
+                    or alias_entry.get("address") != removed_address
+                ]
+
+    @staticmethod
+    def _add_owned_routes(
+        owner: dict[str, object],
+        target: str,
+        kind: str,
+        requested: tuple[RouteValue, ...],
+        alias: str | None,
+    ) -> None:
+        key = "domains" if kind == "domain" else "subnets"
+        values = owner.setdefault(key, [])
+        if not isinstance(values, list):
+            raise VpnHubError(f"client {target} has invalid route storage")
+        for route in requested:
+            if route.value not in values:
+                values.append(route.value)
+        if alias is None:
+            return
+        aliases = owner.setdefault("aliases", [])
+        if not isinstance(aliases, list):
+            raise VpnHubError(f"client {target} has invalid alias storage")
+        alias_entry = {
+            "name": requested[0].alias,
+            "address": str(ipaddress.ip_network(requested[0].value).network_address),
+        }
+        if alias_entry not in aliases:
+            aliases.append(alias_entry)
 
     @staticmethod
     def _remove_conflicts(

@@ -11,9 +11,11 @@
     vpn: VpnSummary;
     client: VpnHubClient;
     onclose: () => void;
-    onsaved: () => void;
+    onsaved: () => void | Promise<void>;
   } = $props();
 
+  let formVisible = $state(false);
+  let original = $state<RouteValue | null>(null);
   let kind = $state<RouteKind>('domain');
   let value = $state('');
   let end = $state('');
@@ -23,18 +25,52 @@
   let normalized = $state<RouteValue[]>([]);
   let conflicts = $state<RouteConflict[]>([]);
 
-  async function preview() {
-    busy = true;
+  function resetFeedback() {
     error = '';
     normalized = [];
     conflicts = [];
+  }
+
+  function addRoute() {
+    original = null;
+    kind = 'domain';
+    value = '';
+    end = '';
+    alias = '';
+    resetFeedback();
+    formVisible = true;
+  }
+
+  function editRoute(route: RouteValue) {
+    original = route;
+    kind = route.kind;
+    value = route.kind === 'ip' ? route.value.replace(/\/(32|128)$/, '') : route.value;
+    end = '';
+    alias = route.alias ?? '';
+    resetFeedback();
+    formVisible = true;
+  }
+
+  function backToRoutes() {
+    formVisible = false;
+    original = null;
+    resetFeedback();
+  }
+
+  function input() {
+    return {
+      kind,
+      value,
+      end: kind === 'network' && end ? end : undefined,
+      alias: kind === 'ip' && alias.trim() ? alias.trim() : undefined
+    };
+  }
+
+  async function preview() {
+    busy = true;
+    resetFeedback();
     try {
-      const result = await client.previewRoute(vpn.id, {
-        kind,
-        value,
-        end: kind === 'network' && end ? end : undefined,
-        alias: kind === 'ip' && alias.trim() ? alias.trim() : undefined
-      });
+      const result = await client.previewRoute(vpn.id, input(), original ?? undefined);
       normalized = result.routes;
       conflicts = result.conflicts;
     } catch (reason) {
@@ -48,20 +84,34 @@
     busy = true;
     error = '';
     try {
-      await client.addRoute(vpn.id, {
-        kind,
-        value,
-        end: kind === 'network' && end ? end : undefined,
-        alias: kind === 'ip' && alias.trim() ? alias.trim() : undefined,
-        transfer
-      });
-      onsaved();
+      const routeInput = { ...input(), transfer };
+      if (original) {
+        await client.updateRoute(vpn.id, original, routeInput);
+      } else {
+        await client.addRoute(vpn.id, routeInput);
+      }
+      await onsaved();
+      backToRoutes();
     } catch (reason) {
       if (reason instanceof ApiError && reason.body.code === 'route_conflict') {
         conflicts = [reason.body as RouteConflict];
       } else {
         error = reason instanceof Error ? reason.message : 'Could not save this route.';
       }
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function removeRoute(route: RouteValue) {
+    if (!window.confirm(`Remove ${route.value} from ${vpn.name}?`)) return;
+    busy = true;
+    error = '';
+    try {
+      await client.removeRoute(vpn.id, route);
+      await onsaved();
+    } catch (reason) {
+      error = reason instanceof Error ? reason.message : 'Could not remove this route.';
     } finally {
       busy = false;
     }
@@ -73,77 +123,120 @@
     <header>
       <div>
         <p class="eyebrow">Traffic ownership</p>
-        <h2 id="route-title">Add route to {vpn.name}</h2>
+        <h2 id="route-title">
+          {formVisible ? `${original ? 'Edit' : 'Add'} route` : `Manage routes for ${vpn.name}`}
+        </h2>
       </div>
       <button class="icon-button" aria-label="Close route dialog" onclick={onclose}>×</button>
     </header>
 
-    <div class="body">
-      <label>
-        Route type
-        <select bind:value={kind} onchange={() => { normalized = []; conflicts = []; }}>
-          <option value="domain">Domain</option>
-          <option value="ip">IP address</option>
-          <option value="network">IP range / CIDR</option>
-        </select>
-      </label>
-      <label>
-        {kind === 'domain' ? 'Domain or wildcard' : kind === 'ip' ? 'IP address' : 'CIDR or first IP'}
-        <input bind:value placeholder={kind === 'domain' ? '*.corp.example' : kind === 'ip' ? '10.20.0.8' : '10.20.0.0/24'} />
-      </label>
-      {#if kind === 'network'}
+    {#if formVisible}
+      <div class="body">
         <label>
-          Last IP <span>(optional when CIDR is used)</span>
-          <input bind:value={end} placeholder="10.20.0.255" />
+          Route type
+          <select bind:value={kind} onchange={resetFeedback}>
+            <option value="domain">Domain</option>
+            <option value="ip">IP address</option>
+            <option value="network">IP range / CIDR</option>
+          </select>
         </label>
-      {/if}
-      {#if kind === 'ip'}
         <label>
-          Local DNS name <span>(optional)</span>
-          <input bind:value={alias} placeholder="servicename.internal" />
-          <small>The sing-box DNS will resolve this exact name to the IP address.</small>
+          {kind === 'domain' ? 'Domain or wildcard' : kind === 'ip' ? 'IP address' : 'CIDR or first IP'}
+          <input bind:value oninput={resetFeedback} placeholder={kind === 'domain' ? '*.corp.example' : kind === 'ip' ? '10.20.0.8' : '10.20.0.0/24'} />
         </label>
-      {/if}
+        {#if kind === 'network'}
+          <label>
+            Last IP <span>(optional when CIDR is used)</span>
+            <input bind:value={end} oninput={resetFeedback} placeholder="10.20.0.255" />
+          </label>
+        {/if}
+        {#if kind === 'ip'}
+          <label>
+            Local DNS name <span>(optional)</span>
+            <input bind:value={alias} oninput={resetFeedback} placeholder="servicename.internal" />
+            <small>The sing-box DNS will resolve this exact name to the IP address.</small>
+          </label>
+        {/if}
 
-      <button class="button secondary full" disabled={busy || !value.trim()} onclick={preview}>
-        {busy ? 'Checking…' : 'Preview ownership'}
-      </button>
+        <button class="button secondary full" disabled={busy || !value.trim()} onclick={preview}>
+          {busy ? 'Checking…' : 'Preview ownership'}
+        </button>
 
-      {#if normalized.length}
-        <div class="preview">
-          <span>Normalized destination</span>
-          {#each normalized as route}
-            <code>{route.alias ? `${route.alias} → ${route.value}` : route.value}</code>
-          {/each}
-        </div>
-      {/if}
+        {#if normalized.length}
+          <div class="preview">
+            <span>Normalized destination</span>
+            {#each normalized as route}
+              <code>{route.alias ? `${route.alias} → ${route.value}` : route.value}</code>
+            {/each}
+          </div>
+        {/if}
 
-      {#if conflicts.length}
-        <div class="conflict" role="alert">
-          <strong>Route already owned</strong>
-          {#each conflicts as conflict}
-            <p><code>{conflict.existing}</code> belongs to <b>{conflict.owner}</b>.</p>
-          {/each}
-          <p>Transfer is explicit and can interrupt existing connections.</p>
-        </div>
-      {/if}
-      {#if error}<p class="error" role="alert">{error}</p>{/if}
-    </div>
+        {#if conflicts.length}
+          <div class="conflict" role="alert">
+            <strong>Route already owned</strong>
+            {#each conflicts as conflict}
+              <p><code>{conflict.existing}</code> belongs to <b>{conflict.owner}</b>.</p>
+            {/each}
+            <p>Transfer is explicit and can interrupt existing connections.</p>
+          </div>
+        {/if}
+        {#if error}<p class="error" role="alert">{error}</p>{/if}
+      </div>
 
-    <footer>
-      <button class="button secondary" onclick={onclose}>Cancel</button>
-      {#if conflicts.length}
-        <button class="button danger" disabled={busy} onclick={() => save(true)}>Transfer route</button>
-      {:else}
-        <button class="button" disabled={busy || !normalized.length} onclick={() => save(false)}>Add route</button>
-      {/if}
-    </footer>
+      <footer>
+        <button class="button secondary" disabled={busy} onclick={backToRoutes}>Back to routes</button>
+        {#if conflicts.length}
+          <button class="button danger" disabled={busy} onclick={() => save(true)}>
+            {original ? 'Transfer and save' : 'Transfer route'}
+          </button>
+        {:else}
+          <button class="button" disabled={busy || !normalized.length} onclick={() => save(false)}>
+            {original ? 'Save changes' : 'Add route'}
+          </button>
+        {/if}
+      </footer>
+    {:else}
+      <div class="route-list">
+        {#if vpn.routes.length}
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>Type</th><th>Destination</th><th>Local DNS name</th><th><span class="sr-only">Actions</span></th></tr>
+              </thead>
+              <tbody>
+                {#each vpn.routes as route}
+                  <tr>
+                    <td><span class="kind">{route.kind}</span></td>
+                    <td><code>{route.value}</code></td>
+                    <td>{route.alias ?? '—'}</td>
+                    <td class="row-actions">
+                      <button disabled={busy} onclick={() => editRoute(route)}>Edit</button>
+                      <button class="danger-text" disabled={busy} onclick={() => removeRoute(route)}>Remove</button>
+                    </td>
+                  </tr>
+                {/each}
+              </tbody>
+            </table>
+          </div>
+        {:else}
+          <div class="empty-routes">
+            <strong>No traffic routes configured</strong>
+            <p>Add a domain, IP address, or network owned by this VPN.</p>
+          </div>
+        {/if}
+        {#if error}<p class="error" role="alert">{error}</p>{/if}
+      </div>
+      <footer>
+        <button class="button secondary" onclick={onclose}>Close</button>
+        <button class="button" disabled={busy} onclick={addRoute}>Add route</button>
+      </footer>
+    {/if}
   </div>
 </div>
 
 <style>
   .scrim { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; padding: 1rem; background: rgba(2, 7, 12, 0.82); backdrop-filter: blur(9px); }
-  .dialog { width: min(34rem, 100%); border: 1px solid var(--line-strong); background: var(--panel); box-shadow: 0 1.5rem 6rem rgba(0, 0, 0, 0.5); }
+  .dialog { width: min(48rem, 100%); max-height: calc(100vh - 2rem); overflow: auto; border: 1px solid var(--line-strong); background: var(--panel); box-shadow: 0 1.5rem 6rem rgba(0, 0, 0, 0.5); }
   header, footer { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 1.2rem 1.3rem; }
   header { border-bottom: 1px solid var(--line); }
   footer { justify-content: flex-end; border-top: 1px solid var(--line); }
@@ -160,4 +253,19 @@
   .conflict p { margin: 0.45rem 0 0; }
   .conflict code { color: var(--text); }
   .error { margin: 0; color: var(--coral); font-size: 0.8rem; }
+  .route-list { display: grid; gap: 1rem; padding: 1.3rem; }
+  .table-wrap { overflow-x: auto; border: 1px solid var(--line); }
+  table { width: 100%; border-collapse: collapse; text-align: left; }
+  th, td { padding: 0.8rem 0.85rem; border-bottom: 1px solid var(--line); font-size: 0.75rem; }
+  th { color: var(--muted); font-size: 0.65rem; letter-spacing: 0.08em; text-transform: uppercase; background: rgba(89, 169, 255, 0.04); }
+  tbody tr:last-child td { border-bottom: 0; }
+  td code { color: var(--blue); }
+  .kind { color: var(--muted); text-transform: capitalize; }
+  .row-actions { display: flex; justify-content: flex-end; gap: 0.4rem; white-space: nowrap; }
+  .row-actions button { padding: 0.3rem 0.45rem; border: 1px solid var(--line-strong); color: var(--muted); background: transparent; font-size: 0.66rem; font-weight: 700; }
+  .row-actions button:hover:not(:disabled) { border-color: var(--mint); color: var(--mint); }
+  .row-actions button.danger-text { color: var(--coral); }
+  .empty-routes { padding: 2rem; border: 1px dashed var(--line-strong); text-align: center; }
+  .empty-routes p { margin: 0.5rem 0 0; color: var(--muted); font-size: 0.78rem; }
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); }
 </style>

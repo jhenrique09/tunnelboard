@@ -55,6 +55,10 @@ class RouteServiceTestCase(unittest.TestCase):
 
     def test_ip_and_range_are_normalized(self):
         self.assertEqual(normalize_routes("ip", "10.0.0.7")[0].value, "10.0.0.7/32")
+        self.assertEqual(
+            normalize_routes("ip", "10.0.0.7/32")[0].value,
+            "10.0.0.7/32",
+        )
         summarized = normalize_routes("network", "10.0.0.1", "10.0.0.6")
         self.assertEqual(
             [route.value for route in summarized],
@@ -177,6 +181,67 @@ class RouteServiceTestCase(unittest.TestCase):
             self.assertEqual(document["clients"][0]["subnets"], [])
             with self.assertRaisesRegex(VpnHubError, "not owned"):
                 service.remove("alpha", "ip", "10.0.0.7")
+
+    def test_route_edit_replaces_ip_and_alias_atomically(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path, service = self.make_service(
+                temporary,
+                [
+                    client(
+                        "alpha",
+                        1,
+                        subnets=["10.0.0.7/32"],
+                        aliases=[{"name": "old.internal", "address": "10.0.0.7"}],
+                    )
+                ],
+            )
+
+            preview = service.preview_replace(
+                "alpha",
+                "ip",
+                "10.0.0.7/32",
+                "ip",
+                "10.0.0.8",
+                alias="new.internal",
+            )
+            self.assertEqual(preview.conflicts, ())
+
+            service.replace(
+                "alpha",
+                "ip",
+                "10.0.0.7/32",
+                "ip",
+                "10.0.0.8",
+                alias="new.internal",
+            )
+            document = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(document["clients"][0]["subnets"], ["10.0.0.8/32"])
+            self.assertEqual(
+                document["clients"][0]["aliases"],
+                [{"name": "new.internal", "address": "10.0.0.8"}],
+            )
+
+    def test_conflicting_route_edit_preserves_the_original(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path, service = self.make_service(
+                temporary,
+                [
+                    client("alpha", 1, subnets=["10.0.0.0/24"]),
+                    client("beta", 2, subnets=["10.1.0.0/24"]),
+                ],
+            )
+            before = path.read_bytes()
+
+            with self.assertRaises(RouteConflictError):
+                service.replace(
+                    "beta",
+                    "network",
+                    "10.1.0.0/24",
+                    "ip",
+                    "10.0.0.8",
+                )
+
+            self.assertEqual(path.read_bytes(), before)
 
     def test_invalid_atomic_replacement_preserves_source(self):
         with tempfile.TemporaryDirectory() as temporary:

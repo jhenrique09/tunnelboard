@@ -117,4 +117,37 @@ describe('VpnHubClient', () => {
       init: { method: 'POST' }
     });
   });
+
+  it('previews and saves route edits with the original identity', async () => {
+    const transport = new RecordingTransport();
+    const client = new VpnHubClient(transport);
+    const original = { kind: 'ip' as const, value: '10.0.0.7/32', alias: 'old.internal' };
+    const replacement = { kind: 'ip' as const, value: '10.0.0.8', alias: 'new.internal' };
+
+    await client.previewRoute('alpha', replacement, original);
+    await client.updateRoute('alpha', original, replacement);
+
+    expect(transport.calls[0]).toMatchObject({
+      path: '/api/v1/vpns/alpha/routes/preview',
+      init: {
+        method: 'PUT',
+        body: JSON.stringify({
+          ...replacement,
+          original_kind: 'ip',
+          original_value: '10.0.0.7/32'
+        })
+      }
+    });
+    expect(transport.calls[1]).toMatchObject({
+      path: '/api/v1/vpns/alpha/routes',
+      init: {
+        method: 'PUT',
+        body: JSON.stringify({
+          ...replacement,
+          original_kind: 'ip',
+          original_value: '10.0.0.7/32'
+        })
+      }
+    });
+  });
 });
