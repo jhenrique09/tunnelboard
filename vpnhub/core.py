@@ -42,6 +42,12 @@ SOCKS5_IMAGE = (
 )
 SOCKS5_PROBE_TARGET_HOST = "127.0.0.1"
 SOCKS5_PROBE_TARGET_PORT = 8000
+# One entry per tunnel type VPN Hub can run today. Adding a type means adding its
+# profile suffix here and a driver that produces the same loopback SOCKS5 contract.
+VPN_TYPE_PROFILE_SUFFIX = {"openvpn": ".ovpn"}
+SUPPORTED_VPN_TYPES = tuple(VPN_TYPE_PROFILE_SUFFIX)
+DEFAULT_VPN_TYPE = "openvpn"
+VPN_TYPE_LABELS = {"openvpn": "OpenVPN"}
 CLIENT_NAME_RE = re.compile(r"^[a-z][a-z0-9-]{0,62}$")
 IMAGE_RE = re.compile(r"^[a-z0-9][a-z0-9./_-]*:[A-Za-z0-9][A-Za-z0-9_.-]*$")
 DOMAIN_RE = re.compile(
@@ -81,6 +87,7 @@ class LocalAlias:
 class Client:
     name: str
     index: int
+    vpn_type: str
     config: str
     domains: tuple[str, ...]
     internal_dns: str | None
@@ -326,12 +333,16 @@ def parse_clients(items: list[Any]) -> tuple[Client, ...]:
             raise VpnHubError(f"invalid or duplicate SOCKS port derived for client {name}")
         ports.add(socks_port)
 
-        vpn_type = require_string(item.get("type", "openvpn"), f"{label}.type")
-        if vpn_type != "openvpn":
-            raise VpnHubError(f"{label}.type must be openvpn in the current release")
+        vpn_type = require_string(item.get("type", DEFAULT_VPN_TYPE), f"{label}.type")
+        if vpn_type not in SUPPORTED_VPN_TYPES:
+            supported = ", ".join(sorted(SUPPORTED_VPN_TYPES))
+            raise VpnHubError(f"{label}.type must be one of: {supported}")
         config = validate_relative_path(item.get("config"), f"{label}.config")
-        if PurePosixPath(config).suffix.lower() != ".ovpn":
-            raise VpnHubError(f"{label}.config must point to an .ovpn file")
+        expected_suffix = VPN_TYPE_PROFILE_SUFFIX[vpn_type]
+        if PurePosixPath(config).suffix.lower() != expected_suffix:
+            raise VpnHubError(
+                f"{label}.config must point to a {expected_suffix} file for {vpn_type}"
+            )
 
         domains = tuple(
             normalized_domain(value, f"{label}.domains[{offset}]")
@@ -441,6 +452,7 @@ def parse_clients(items: list[Any]) -> tuple[Client, ...]:
             Client(
                 name=name,
                 index=index,
+                vpn_type=vpn_type,
                 config=config,
                 domains=domains,
                 internal_dns=internal_dns,

@@ -12,6 +12,7 @@ from pathlib import Path
 
 from .core import (
     CLIENT_NAME_RE,
+    DEFAULT_VPN_TYPE,
     Client,
     generate,
     load_settings,
@@ -205,7 +206,7 @@ class ClientService:
         entry = {
             "name": imported.name,
             "index": index,
-            "type": "openvpn",
+            "type": DEFAULT_VPN_TYPE,
             "config": f"{imported.name}.ovpn",
             "domains": [],
             "internal_dns": None,

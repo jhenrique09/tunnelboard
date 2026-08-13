@@ -26,6 +26,7 @@ from .containers import DEFAULT_LOG_TAIL, MAX_LOG_TAIL, ContainerService
 from .core import (
     DEFAULT_CONFIG,
     ROOT,
+    SUPPORTED_VPN_TYPES,
     command_deactivate,
     command_uninstall_service,
     ensure_local_config,
@@ -241,7 +242,7 @@ def create_app(
             "authentication": "none",
             "bind_address": "127.0.0.1",
             "csrf_token": token,
-            "supported_vpn_types": ["openvpn"],
+            "supported_vpn_types": list(SUPPORTED_VPN_TYPES),
         }
 
     @app.get(f"/api/{API_VERSION}/prerequisites")
@@ -291,7 +292,7 @@ def create_app(
                 {
                     "id": client.name,
                     "name": client.name,
-                    "type": "openvpn",
+                    "type": client.vpn_type,
                     "socks_port": client.socks_port,
                     "credentials_configured": (
                         config_path.resolve().parent / "clients" / client.name / ".env"
