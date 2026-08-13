@@ -1,0 +1,537 @@
+# VPN Hub
+
+O VPN Hub é um concentrador local de VPNs criado para permitir que várias conexões
+OpenVPN de clientes permaneçam ativas ao mesmo tempo, sem instalar cada perfil
+diretamente no sistema operacional e sem deixar uma VPN interferir nas demais.
+
+Cada conexão roda em um container Gluetun isolado e publica apenas um proxy SOCKS5
+no loopback do host. Um processo nativo do sing-box, executado em modo TUN,
+intercepta o tráfego das aplicações e decide automaticamente qual VPN deve ser usada
+com base no domínio ou no endereço IP de destino.
+
+Na prática, o operador continua abrindo navegador, cliente SQL, IDE e outras
+ferramentas normalmente. Não é necessário configurar proxy em cada aplicação nem
+conectar e desconectar VPNs manualmente a cada troca de contexto.
+
+> O escopo atual suporta somente OpenVPN. Evoluções como interface web,
+> monitoramento contínuo, FortiClient, MFA e descoberta dinâmica de rotas estão em
+> [`FUTURE_FEATURES.md`](FUTURE_FEATURES.md). O estado da implementação está em
+> [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md).
+
+## Por que este projeto nasceu
+
+O projeto nasceu de um problema recorrente no atendimento simultâneo a diferentes
+órgãos públicos e empresas. Cada cliente fornece sua própria VPN, seus servidores
+DNS internos e suas redes privadas. Quando esses perfis são conectados diretamente
+no computador do operador, eles podem:
+
+- instalar uma rota padrão e capturar todo o tráfego da máquina;
+- substituir os servidores DNS do sistema;
+- criar rotas incompatíveis com outra VPN já conectada;
+- usar as mesmas faixas privadas empregadas por outro cliente;
+- exigir que o operador desconecte uma VPN antes de trabalhar em outra.
+
+Esse modelo funciona para um cliente por vez, mas se torna improdutivo quando o
+trabalho envolve várias redes ao longo do dia — ou quando é necessário consultar um
+banco em um cliente enquanto uma aplicação de outro cliente permanece aberta.
+
+A motivação do VPN Hub é transformar essas VPNs em caminhos independentes e
+simultâneos. Cada túnel fica confinado ao seu próprio container, enquanto o host
+recebe uma camada única de roteamento transparente.
+
+## O que o projeto resolve
+
+Com o VPN Hub é possível manter várias VPNs OpenVPN ativas e acessar, por cliente:
+
+- aplicações HTTPS internas resolvidas pelo DNS corporativo;
+- bancos Oracle, PostgreSQL e outros serviços TCP;
+- servidores acessados diretamente por IP;
+- domínios privados que não existem no DNS público.
+
+O tráfego comum da internet continua usando a conexão direta do host. Somente os
+domínios e CIDRs declarados para um cliente são enviados à VPN correspondente.
+
+## Objetivos de projeto
+
+- Manter múltiplas VPNs ativas simultaneamente.
+- Isolar completamente os túneis e seus efeitos de rota e DNS.
+- Oferecer acesso transparente para aplicações sem suporte a proxy.
+- Evitar OpenVPN, certificados e credenciais instalados diretamente no host.
+- Usar uma única fonte de configuração para gerar sing-box e Docker Compose.
+- Detectar ambiguidades antes de alterar o ambiente em execução.
+- Funcionar em macOS, Linux e Windows com o mesmo CLI em Python.
+- Manter segredos, perfis e artefatos gerados fora do Git.
+
+## O que não faz parte do escopo atual
+
+- FortiClient ou openfortivpn;
+- WireGuard como protocolo de conexão dos clientes;
+- interface gráfica ou painel web;
+- injeção de OTP, SAML ou callbacks de navegador;
+- monitoramento em segundo plano e recuperação automática;
+- resolução automática de sobreposição por processo, usuário ou porta;
+- instalação silenciosa de dependências ou elevação automática de privilégio.
+
+## Visão geral da arquitetura
+
+```text
+aplicações no host
+        │
+        ▼
+sing-box 1.13.12 (nativo, TUN, auto_route)
+        │
+        ├── domínio/CIDR do cliente A ──► SOCKS5 127.0.0.1:1081
+        │                                    │
+        │                                    ▼
+        │                             Gluetun + OpenVPN A
+        │
+        ├── domínio/CIDR do cliente B ──► SOCKS5 127.0.0.1:1082
+        │                                    │
+        │                                    ▼
+        │                             Gluetun + OpenVPN B
+        │
+        └── demais destinos ─────────────► conexão direta
+```
+
+### Por que o sing-box roda no host
+
+A interface TUN precisa existir na mesma pilha de rede das aplicações que serão
+interceptadas. Se o sing-box também estivesse em um container, ele enxergaria apenas
+o tráfego daquele namespace de rede, e as aplicações do host deixariam de ter acesso
+transparente.
+
+Por isso, o sing-box é o único componente de rede executado nativamente. O OpenVPN
+permanece isolado dentro dos containers.
+
+### Por que existe um SOCKS5 por cliente
+
+Cada container publica sua porta `1080/tcp` em uma porta diferente do loopback:
+
+```text
+local SOCKS port = 1080 + client index
+```
+
+Assim, o cliente de índice `1` usa `127.0.0.1:1081`, o de índice `2` usa
+`127.0.0.1:1082` e assim por diante.
+
+Isso elimina a necessidade de IP fixo para container, bridge compartilhada, NAT
+entre clientes ou comunicação direta entre os túneis. As conexões SOCKS apontam
+para `127.0.0.1`, que não retorna à interface TUN, evitando loop de roteamento.
+
+### Como o DNS interno funciona
+
+Os domínios de cada cliente são enviados ao DNS interno correspondente por TCP,
+através do mesmo outbound SOCKS5 usado pelo tráfego da aplicação. O DNS público usa
+DNS-over-HTTPS pela conexão direta.
+
+Essa escolha evita depender de `SOCKS5 UDP ASSOCIATE` através de uma porta publicada
+pelo Docker, um caminho mais frágil e variável entre runtimes.
+
+### Isolamento dos containers
+
+Cada cliente é gerado como um projeto Docker Compose independente, com sua própria
+rede padrão. Os containers não compartilham bridge e não conhecem os endereços uns
+dos outros. A única superfície publicada é o SOCKS5 em `127.0.0.1`.
+
+O firewall do Gluetun continua habilitado e funciona como kill switch: se o túnel
+cair, o tráfego não deve escapar pela interface normal do container.
+
+## Fluxo de uma conexão
+
+Quando uma aplicação tenta acessar `db.internal.acme.example`:
+
+1. o sing-box intercepta a consulta DNS pelo TUN;
+2. a regra de domínio identifica que o nome pertence ao cliente `acme`;
+3. a consulta é enviada por TCP ao DNS interno através de `vpn-acme`;
+4. a aplicação recebe o IP interno normalmente;
+5. a conexão TCP é novamente interceptada pelo sing-box;
+6. o tráfego é enviado ao SOCKS5 `127.0.0.1:1081`;
+7. o Gluetun encaminha a conexão pelo túnel OpenVPN do cliente.
+
+Para a aplicação, todo esse processo é transparente.
+
+## Versões fixadas
+
+- sing-box `1.13.12`;
+- imagem `qmcgaw/gluetun:v3.41.3`;
+- Python 3.10 ou superior, usando apenas a biblioteca padrão.
+
+O projeto fixa versões em vez de usar `latest`. O sing-box remove e substitui campos
+de configuração entre séries, portanto aceitar uma atualização automaticamente
+poderia invalidar os arquivos gerados. A versão `1.13.12` foi reconfirmada como a
+release estável adotada pelo projeto em 13 de agosto de 2026. Consulte a
+[release 1.13.12](https://github.com/SagerNet/sing-box/releases/tag/v1.13.12), o
+[guia de migração](https://sing-box.sagernet.org/migration/) e a
+[validação de configuração](https://sing-box.sagernet.org/configuration/).
+
+O Gluetun `v3.41.3` também permanece fixado. Consulte a
+[release v3.41.3](https://github.com/passteque/gluetun/releases/tag/v3.41.3) e a
+[documentação do firewall](https://github.com/qdm12/gluetun-wiki/blob/main/faq/firewall.md).
+
+Uma atualização deve alterar configuração, templates, documentação e testes no
+mesmo conjunto de mudanças. Releases alpha, beta ou RC não devem ser adotadas
+automaticamente.
+
+## Estrutura do repositório
+
+```text
+vpnhub/
+├── AGENTS.md
+├── IMPLEMENTATION_PLAN.md
+├── FUTURE_FEATURES.md
+├── README.md
+├── clients.json                 # single source of truth
+├── vpn.py                       # cross-platform operator CLI
+├── templates/
+│   ├── client-compose.yaml.tmpl
+│   └── sing-box.json.tmpl
+├── clients/
+│   ├── README.md
+│   └── acme/
+│       ├── acme.ovpn            # local and ignored
+│       ├── ca.crt               # local and ignored
+│       └── .env                 # local and ignored
+├── tests/
+│   └── test_vpn.py
+└── generated/                   # generated and ignored
+    ├── manifest.json
+    ├── sing-box/config.json
+    └── clients/acme/
+        ├── compose.yaml
+        └── config/
+```
+
+## Segurança dos arquivos locais
+
+Cada perfil deve ficar em `clients/<name>/`, ao lado do respectivo `.env` e dos
+arquivos auxiliares referenciados pelo OpenVPN.
+
+```text
+clients/
+└── acme/
+    ├── acme.ovpn
+    ├── ca.crt
+    ├── client.key
+    └── .env
+```
+
+Um `.ovpn` pode conter certificados, chaves privadas e outros dados sensíveis em
+blocos inline. Por isso, o diretório completo de cada cliente é tratado como local e
+ignorado pelo Git, assim como `generated/`.
+
+Quando a VPN exige usuário e senha, o `.env` pode ter:
+
+```dotenv
+OPENVPN_USER=replace-me
+OPENVPN_PASSWORD=replace-me
+```
+
+Nunca use `git add -f` para incluir perfis, credenciais, chaves ou artefatos gerados.
+
+## Pré-requisitos
+
+- Docker com Compose v2, containers Linux, `NET_ADMIN` e `/dev/net/tun`;
+- Python 3.10 ou superior;
+- sing-box na versão exata configurada e disponível no `PATH`;
+- acesso administrativo para o provisionamento inicial do serviço sing-box e para
+  instalar sua configuração.
+
+O serviço nativo precisa ser preparado uma única vez conforme a plataforma:
+
+- macOS: instalar o sing-box e registrá-lo com Homebrew services;
+- Linux: instalar o sing-box e registrar uma unit systemd chamada `sing-box`;
+- Windows: instalar o sing-box como serviço chamado `sing-box`.
+
+O CLI não instala software, não cria serviços e não executa elevação de privilégio
+automaticamente. `install` e `reload` são operações separadas e explícitas.
+
+## Configuração
+
+O arquivo [`clients.json`](clients.json) é a única fonte editável de configuração.
+JSON foi escolhido para que o CLI possa usar somente a biblioteca padrão do Python,
+sem introduzir uma dependência de YAML.
+
+```json
+{
+  "sing_box": {
+    "version": "1.13.12",
+    "tun_address": "172.19.0.1/30",
+    "tun_mtu": 1500,
+    "public_dns": "https://1.1.1.1/dns-query",
+    "clash_api": "127.0.0.1:9090",
+    "block_quic": true
+  },
+  "gluetun": {
+    "image": "qmcgaw/gluetun:v3.41.3"
+  },
+  "clients": [
+    {
+      "name": "acme",
+      "index": 1,
+      "type": "openvpn",
+      "config": "acme.ovpn",
+      "domains": ["internal.acme.example"],
+      "internal_dns": "10.20.0.10",
+      "subnets": ["10.20.0.0/24"],
+      "test_hosts": ["api.internal.acme.example"],
+      "databases": [
+        {
+          "name": "postgres-main",
+          "type": "postgres",
+          "host": "db.internal.acme.example",
+          "port": 5432
+        },
+        {
+          "name": "legacy-service",
+          "type": "tcp",
+          "host": "10.20.0.80",
+          "port": 8443
+        }
+      ]
+    }
+  ]
+}
+```
+
+### Campos globais
+
+| Campo | Finalidade |
+|---|---|
+| `sing_box.version` | Versão exata suportada por este repositório. |
+| `sing_box.tun_address` | Endereço e prefixo da interface `vpnhub0`; não pode colidir com uma interface local. |
+| `sing_box.tun_mtu` | MTU entre 576 e 9000. Comece com 1500 e reduza somente se o caminho da VPN exigir. |
+| `sing_box.public_dns` | Endpoint DNS-over-HTTPS usado fora dos domínios dos clientes. |
+| `sing_box.clash_api` | Endereço loopback do controller usado para inspeção local. |
+| `sing_box.block_quic` | Bloqueia UDP/443 para que navegadores retornem ao TCP, suportado pelo caminho SOCKS. |
+| `sing_box.install_path` | Caminho absoluto opcional para sobrescrever o destino nativo da configuração. |
+| `gluetun.image` | Imagem com tag explícita. A tag `latest` é rejeitada. |
+
+Destinos padrão da instalação:
+
+- Apple Silicon com Homebrew: `/opt/homebrew/etc/sing-box/config.json`;
+- demais instalações Homebrew no macOS: `/usr/local/etc/sing-box/config.json`;
+- Linux: `/etc/sing-box/config.json`;
+- Windows: `%ProgramData%\sing-box\config.json`.
+
+### Campos de cada cliente
+
+| Campo | Finalidade |
+|---|---|
+| `name` | Identificador em letras minúsculas usado em caminhos, tags, projetos e containers. |
+| `index` | Inteiro positivo e único. A porta SOCKS local é `1080 + index`. |
+| `type` | Deve ser `openvpn` na versão atual. |
+| `config` | Caminho seguro para o `.ovpn`, relativo a `clients/<name>/`. |
+| `domains` | Raízes de domínio pertencentes ao cliente. Um prefixo `*.` é aceito e normalizado. |
+| `internal_dns` | IP do DNS interno. Obrigatório quando há destinos por domínio. |
+| `subnets` | CIDRs reais usados exclusivamente para destinos acessados por IP. |
+| `test_hosts` | Nomes internos resolvidos por `test` e roteados por este cliente. |
+| `databases` | Alvos TCP verificados por `test`; hostnames também viram rotas exatas. |
+| `enabled` | Booleano opcional. Quando `false`, o cliente não participa da geração. |
+
+O gerador rejeita nomes, índices, portas e domínios duplicados; relação ambígua entre
+domínios pai e filho; caminhos inseguros; endereços inválidos; e CIDRs sobrepostos
+entre clientes. Um banco declarado por IP precisa estar contido em uma das sub-redes
+do respectivo cliente.
+
+Redes iguais ou sobrepostas não podem ser diferenciadas quando a aplicação acessa
+somente o IP. Nessa situação, o projeto falha explicitamente em vez de escolher uma
+VPN de forma silenciosa.
+
+## Tratamento dos perfis OpenVPN
+
+Durante a geração, o bundle do cliente é copiado para a área ignorada e o perfil:
+
+- é normalizado para quebra de linha LF;
+- preserva certificados e chaves em blocos inline;
+- valida arquivos usados por `ca`, `cert`, `key`, `pkcs12`, `tls-auth`,
+  `tls-crypt` e diretivas equivalentes;
+- converte referências relativas para caminhos absolutos em `/vpnhub/...`;
+- rejeita caminhos absolutos locais e travessia com `..`;
+- avisa quando existem múltiplas diretivas `remote`.
+
+O Gluetun reescreve configurações OpenVPN customizadas durante a inicialização, por
+isso os arquivos referenciados precisam ter caminhos absolutos dentro do container.
+Atualmente ele também utiliza apenas a primeira diretiva `remote`. Consulte a
+[orientação oficial para perfis customizados](https://github.com/qdm12/gluetun-wiki/blob/main/setup/openvpn-configuration-file.md)
+e as [opções OpenVPN](https://github.com/qdm12/gluetun-wiki/blob/main/setup/options/openvpn.md).
+
+O bundle gerado é montado como `/vpnhub:ro`, mantendo o diretório interno
+`/gluetun` gravável. `FIREWALL_INPUT_PORTS=1080` libera apenas o proxy na interface
+padrão do container.
+
+`FIREWALL_OUTBOUND_SUBNETS` não é usado para as redes internas. Essa opção pode
+criar uma rota pela interface padrão do container, contornando justamente o túnel
+que deveria transportar o tráfego.
+
+## Ordem das regras de rota e DNS
+
+A configuração gerada segue esta ordem:
+
+1. inspecionar o tráfego para identificar protocolos e domínios;
+2. interceptar DNS e encaminhá-lo ao módulo interno do sing-box;
+3. opcionalmente rejeitar QUIC em UDP/443;
+4. rotear domínios de clientes para seus outbounds SOCKS5;
+5. rotear CIDRs declarados para seus outbounds SOCKS5;
+6. manter os demais destinos privados pela conexão direta;
+7. usar o outbound direto como fallback final.
+
+Para cada cliente, o DNS interno é um servidor do tipo TCP cujo `detour` aponta
+para o outbound SOCKS correspondente. A configuração segue o formato atual de
+[DNS TCP](https://sing-box.sagernet.org/configuration/dns/server/tcp/),
+[outbound SOCKS](https://sing-box.sagernet.org/configuration/outbound/socks/) e
+[ações explícitas de rota](https://sing-box.sagernet.org/configuration/route/rule_action/).
+
+## CLI
+
+```text
+python3 vpn.py gen [--skip-host-checks]
+python3 vpn.py up [CLIENT ...]
+python3 vpn.py down [CLIENT ...]
+python3 vpn.py install
+python3 vpn.py reload
+python3 vpn.py status
+python3 vpn.py shell CLIENT
+python3 vpn.py test CLIENT
+```
+
+### `gen`
+
+Valida a fonte e gera todos os artefatos de forma atômica. No modo normal:
+
+- exige o sing-box no `PATH`;
+- confere a versão exata;
+- verifica colisões da rede TUN com interfaces locais detectáveis;
+- executa `sing-box check -c` sobre a configuração ainda em staging.
+
+Se qualquer etapa falhar, o diretório `generated/` anterior permanece intacto.
+
+`--skip-host-checks` existe somente para desenvolvimento e testes offline. O
+manifesto é marcado como não validado, e `install` recusa esse resultado.
+
+### `up` e `down`
+
+`up` executa uma geração completa e validada antes de iniciar os projetos Compose
+selecionados. Sem nomes, inicia todos os clientes habilitados. Ele não recarrega o
+sing-box automaticamente.
+
+`down` encerra os clientes selecionados ou todos quando nenhum nome é informado. O
+serviço sing-box permanece ativo.
+
+### `install` e `reload`
+
+`install` verifica o manifesto e o SHA-256 do arquivo gerado antes de copiá-lo
+atomicamente ao destino da plataforma. A operação pode exigir privilégio
+administrativo e não reinicia o serviço.
+
+`reload` reinicia explicitamente o serviço `sing-box` usando Homebrew services,
+systemd ou Windows Service Control.
+
+### `status`
+
+Exibe:
+
+- estado do serviço sing-box;
+- presença da interface `vpnhub0`;
+- igualdade entre os hashes da configuração gerada e instalada;
+- estado e health check de cada container;
+- disponibilidade das portas SOCKS5 em loopback.
+
+### `shell` e `test`
+
+`shell` abre `/bin/sh` dentro do container selecionado para diagnóstico.
+
+`test` não usa o resolvedor do host. Ele:
+
+1. verifica a porta SOCKS5 do cliente;
+2. envia consultas A e AAAA por TCP ao DNS interno através do SOCKS;
+3. mostra os endereços e CNAMEs retornados;
+4. abre uma conexão TCP para cada alvo configurado usando o mesmo túnel.
+
+A verificação automática de MTU e a confirmação do outbound pela Clash API ainda
+fazem parte do backlog.
+
+## Primeiro uso
+
+### 1. Cadastre o cliente
+
+Adicione a entrada em `clients.json` e coloque os arquivos locais em
+`clients/<name>/`.
+
+### 2. Gere e valide
+
+```sh
+python3 vpn.py gen
+```
+
+### 3. Inicie a VPN
+
+```sh
+python3 vpn.py up acme
+```
+
+### 4. Teste antes de ativar o TUN do host
+
+```sh
+python3 vpn.py status
+python3 vpn.py test acme
+```
+
+### 5. Instale e ative a configuração
+
+```sh
+python3 vpn.py install
+python3 vpn.py reload
+```
+
+Na primeira implantação, adicione um cliente por vez. Confirme que a internet comum
+continua direta, que o DNS interno responde somente pelo túnel esperado e que todos
+os alvos TCP usam o cliente correto antes de cadastrar a próxima VPN.
+
+## Desenvolvimento e validação offline
+
+Os testes do repositório não iniciam VPN, não alteram rotas, não criam interface TUN,
+não instalam arquivos de sistema e não reiniciam serviços.
+
+```sh
+python3 -m unittest discover -s tests -v
+python3 -m py_compile vpn.py
+python3 vpn.py gen --skip-host-checks
+```
+
+A validação completa ainda depende de perfis e credenciais reais, DNS interno
+alcançável e provisionamento nativo do sing-box.
+
+## Modelo de segurança
+
+- As portas SOCKS5 são publicadas somente em `127.0.0.1`.
+- Cada projeto Compose possui sua própria rede Docker.
+- O firewall do Gluetun permanece habilitado como kill switch.
+- Perfis, credenciais, chaves e cópias geradas ficam fora do Git.
+- Valores de `.env` nunca são exibidos pelo CLI.
+- Instalação da configuração e reload do serviço são ações separadas.
+- Valores fornecidos pelo usuário são passados a subprocessos como argumentos, sem
+  interpolação em shell.
+
+Os proxies SOCKS5 atuais não usam autenticação porque ficam restritos ao loopback do
+host. Nunca altere a publicação para `0.0.0.0` sem rever completamente o modelo de
+ameaças.
+
+## Limitações atuais
+
+- Somente OpenVPN é suportado.
+- Cada cliente possui um único servidor DNS interno.
+- CIDRs sobrepostos são rejeitados em vez de desambiguados por processo ou porta.
+- Não existe fluxo interativo de SAML, callback de navegador ou OTP.
+- O monitoramento é acionado por comandos, sem watchdog em segundo plano.
+- Interface web e descoberta assistida de rotas por DNS ainda estão no backlog.
+
+## Direção futura
+
+A proposta geral vai além de simplesmente subir containers VPN. O objetivo de longo
+prazo é oferecer uma camada local de operação: cadastro seguro, visibilidade do
+estado, diagnóstico guiado, monitoramento, autenticação interativa e descoberta
+controlada de destinos internos.
+
+Essas ideias não devem comprometer as propriedades centrais do projeto: isolamento
+entre clientes, proxies somente em loopback, mudanças revisáveis, ausência de
+segredos no Git e falha explícita diante de uma política ambígua.

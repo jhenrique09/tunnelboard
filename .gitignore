@@ -1,0 +1,33 @@
+# Generated runtime artifacts
+generated/
+
+# Client-provided VPN profiles. OVPN files can contain inline certificates,
+# private keys, and other sensitive material.
+*.ovpn
+clients/*/*
+clients/*/.*
+!clients/*/.env.example
+
+# Local credentials
+**/.env
+**/.env.*
+!**/.env.example
+
+# Private keys and certificate containers
+*.key
+*.pem
+*.p12
+*.pfx
+*.jks
+
+# Common authentication helper files
+auth.txt
+credentials
+credentials.*
+
+# Python and editor artifacts
+__pycache__/
+*.py[cod]
+.DS_Store
+.idea/
+.vscode/

@@ -1,0 +1,23 @@
+name: vpnhub-$client_name
+
+services:
+  tunnel:
+    image: $gluetun_image
+    container_name: vpnhub-$client_name
+    cap_add:
+      - NET_ADMIN
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    ports:
+      - "127.0.0.1:$socks_port:1080/tcp"
+$env_file_block
+    environment:
+      VPN_SERVICE_PROVIDER: custom
+      VPN_TYPE: openvpn
+      OPENVPN_CUSTOM_CONFIG: /vpnhub/$openvpn_config
+      SOCKS5_ENABLED: "on"
+      SOCKS5_LISTENING_ADDRESS: ":1080"
+      FIREWALL_INPUT_PORTS: "1080"
+    volumes:
+      - ./config:/vpnhub:ro
+    restart: unless-stopped
