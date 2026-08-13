@@ -93,6 +93,10 @@ class ContainerServiceTestCase(unittest.TestCase):
             service.restart(settings, client)
 
             self.assertEqual(prepared, ["alpha", "alpha"])
+            self.assertEqual(
+                runner.calls[1][-4:],
+                ["up", "--detach", "--remove-orphans", "--force-recreate"],
+            )
 
     def test_wait_ready_requires_healthy_container_and_socks(self):
         with tempfile.TemporaryDirectory() as temporary:

@@ -472,7 +472,9 @@ O bundle gerado é montado como `/vpnhub:ro`, mantendo o diretório interno
 `/gluetun` gravável. `FIREWALL_INPUT_PORTS=1080` libera apenas o proxy na interface
 padrão do container. A política Compose é `restart: "on-failure:3"`: falhas são
 tentadas novamente de forma limitada, e a API interrompe o container se ele não
-ficar pronto. Não há loop infinito de reinicialização.
+ficar pronto. A ação `restart` recria somente o container selecionado para aplicar
+o perfil gerado e a política Compose atuais. Não há loop infinito de
+reinicialização.
 
 `FIREWALL_OUTBOUND_SUBNETS` não é usado para as redes internas. Essa opção pode
 criar uma rota pela interface padrão do container, contornando justamente o túnel

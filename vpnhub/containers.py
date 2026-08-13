@@ -76,7 +76,11 @@ class ContainerService:
 
     def restart(self, settings: Settings, client: Client) -> None:
         self.profile_preparer(settings, client)
-        self._compose_action(settings, client, ["restart"])
+        self._compose_action(
+            settings,
+            client,
+            ["up", "--detach", "--remove-orphans", "--force-recreate"],
+        )
 
     def _compose_action(
         self, settings: Settings, client: Client, action: list[str]
