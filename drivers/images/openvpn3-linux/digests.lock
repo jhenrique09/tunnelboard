@@ -1,0 +1,25 @@
+{
+  "$comment": [
+    "Pins for the openvpn3-linux driver image. `python3 vpn.py drivers build",
+    "openvpn3-linux` reads this file and passes every value as a build argument.",
+    "A value left empty makes the build refuse unless --allow-unpinned is given,",
+    "and an unpinned build is never recorded as available for production use.",
+    "Fill base_ref with a digest reference such as ubuntu:24.04@sha256:<digest>,",
+    "and openvpn3_repo_key_sha256 with the checksum of the key you verified."
+  ],
+  "kind": "openvpn3-linux",
+  "contract_version": "1",
+  "publishable": false,
+  "platforms": ["linux/amd64", "linux/arm64"],
+  "build_args": {
+    "BASE_REF": "",
+    "OPENVPN3_SUITE": "noble",
+    "OPENVPN3_VERSION": "",
+    "OPENVPN3_REPO_KEY_URL": "https://packages.openvpn.net/packages-repo.gpg",
+    "OPENVPN3_REPO_KEY_SHA256": ""
+  },
+  "local_build": {
+    "image_digest": null,
+    "built_at": null
+  }
+}

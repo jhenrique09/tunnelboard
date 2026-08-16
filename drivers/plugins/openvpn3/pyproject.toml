@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=80,<81"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "vpnhub-tunnel-openvpn3"
+version = "1.0.0"
+description = "OpenVPN 3 Linux plugin for the VPN Hub tunnel driver agent"
+requires-python = ">=3.11"
+# `openvpn3` and `dbus` are not declared here: they are not on PyPI. They ship with
+# the official OpenVPN 3 Linux package that the image installs, and the plugin
+# reports a clear configuration error if the image was built without them.
+dependencies = ["vpnhub-tunnel-agent==1.0.0"]
+
+[project.entry-points.vpnhub_tunnel_drivers]
+openvpn3-linux = "vpnhub_tunnel_openvpn3.driver:Openvpn3Plugin"
+
+[tool.setuptools]
+package-dir = { "" = "src" }
+packages = ["vpnhub_tunnel_openvpn3"]
