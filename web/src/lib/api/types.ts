@@ -35,7 +35,8 @@ export interface DriverInfo {
   unavailable_reason: string | null;
   image: string | null;
   image_digest: string | null;
-  unpinned_build_args: string[];
+  /** When the image was last built on this machine, if it ever was. */
+  built_at: string | null;
 }
 
 /**

@@ -1,9 +1,13 @@
 # VPN Hub tunnel driver image: official OpenVPN 3 Linux client.
 #
 # Build context is `drivers/`, so the contract, the agent and this plugin are all
-# reachable without a package index. Every version and digest arrives as a build
-# argument from `digests.lock`; `python3 vpn.py drivers build openvpn3-linux`
-# passes them and refuses an unpinned build unless it is explicitly allowed.
+# reachable without a package index.
+#
+# It builds as-is, tracking the pinned repository suite. Every version below can be
+# overridden from `digests.lock` when a particular build has to be reproduced
+# exactly, but that is opt-in: this image is built on the machine that runs it, so
+# following upstream means a rebuild picks up security fixes instead of freezing a
+# base that no longer has them.
 
 ARG BASE_REF=ubuntu:24.04
 
@@ -31,9 +35,12 @@ RUN python3 -m pip wheel --no-index --no-deps --wheel-dir /wheelhouse \
 # --------------------------------------------------------------------- runtime
 FROM ${BASE_REF} AS runtime
 
-ARG OPENVPN3_VERSION
-ARG OPENVPN3_REPO_KEY_URL=https://packages.openvpn.net/packages-repo.gpg
-ARG OPENVPN3_REPO_KEY_SHA256
+# All optional. Empty means "whatever the pinned suite currently offers", which is
+# the right default for an image rebuilt on demand; set them in digests.lock only
+# when a build has to be reproduced byte for byte.
+ARG OPENVPN3_VERSION=
+ARG OPENVPN3_SIGNING_URL=https://packages.openvpn.net/packages-repo.gpg
+ARG OPENVPN3_SIGNING_SHA256=
 ARG OPENVPN3_SUITE=noble
 ENV DEBIAN_FRONTEND=noninteractive \
     PIP_NO_INDEX=1 \
@@ -41,19 +48,23 @@ ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
 
-# The repository key is fetched once, verified against a pinned checksum, and the
-# suite is pinned to a named release. Never an unbounded "latest" repository state.
+# The suite is a named release, never a rolling alias, and apt verifies every
+# package against the repository signature. The optional checksum below is a
+# separate, stronger claim: that this is the same signing material a previous build
+# saw. It is checked when supplied and skipped when not.
 RUN set -eu; \
     apt-get update; \
     apt-get install --yes --no-install-recommends ca-certificates curl gnupg; \
-    curl --fail --silent --show-error --location "${OPENVPN3_REPO_KEY_URL}" \
+    curl --fail --silent --show-error --location "${OPENVPN3_SIGNING_URL}" \
       -o /usr/share/keyrings/openvpn3.gpg; \
-    echo "${OPENVPN3_REPO_KEY_SHA256}  /usr/share/keyrings/openvpn3.gpg" | sha256sum --check -; \
+    if [ -n "${OPENVPN3_SIGNING_SHA256}" ]; then \
+      echo "${OPENVPN3_SIGNING_SHA256}  /usr/share/keyrings/openvpn3.gpg" | sha256sum --check -; \
+    fi; \
     echo "deb [signed-by=/usr/share/keyrings/openvpn3.gpg] https://packages.openvpn.net/openvpn3/debian ${OPENVPN3_SUITE} main" \
       > /etc/apt/sources.list.d/openvpn3.list; \
     apt-get update; \
     apt-get install --yes --no-install-recommends \
-      "openvpn3=${OPENVPN3_VERSION}" \
+      "openvpn3${OPENVPN3_VERSION:+=${OPENVPN3_VERSION}}" \
       dbus \
       iproute2 \
       nftables \

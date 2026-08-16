@@ -37,9 +37,11 @@ on the host as a legacy driver so connections that work today keep working; noth
 is built on it.
 
 Neither image is published. They are built locally with `python3 vpn.py drivers build
-<kind>`, and the recorded local digest satisfies the pinned-digest policy in place of a
-registry reference. See each image's README for what it contains and what it needs from
-the container runtime.
+<kind>`, which works with no preparation: `digests.lock` records what the build
+produced, so the host can report an image that was never built rather than failing at
+start time, and its `build_args` are optional overrides for when a build has to be
+reproduced exactly. See each image's README for what it contains and what it needs
+from the container runtime.
 
 ## What every driver owes the host
 

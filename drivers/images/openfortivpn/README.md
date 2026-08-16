@@ -78,5 +78,10 @@ working, and the driver deliberately does not treat the first line as a failure.
 python3 vpn.py drivers build fortinet-openfortivpn
 ```
 
-The build reads `digests.lock` and refuses while a pin is empty. The image is not
-published; it is built on the machine that runs it.
+That works as-is. `digests.lock` holds optional overrides and the record of what the
+last build produced; the image is not published and is built on the machine that runs
+it.
+
+One note if you do decide to pin `OPENFORTIVPN_SHA256`: it covers a GitHub
+auto-generated tag archive, and those are not guaranteed byte-stable across git
+versions. A recorded checksum there can start failing through no fault of the source.

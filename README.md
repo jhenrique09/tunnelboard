@@ -175,19 +175,25 @@ funcionando. Nada novo é construído sobre ele.
 ### Imagens são construídas localmente
 
 Nenhuma imagem de driver é publicada. Cada uma é construída na máquina que vai
-executá-la, a partir dos pins registrados em `drivers/images/<imagem>/digests.lock`:
+executá-la:
 
 ```bash
 python3 vpn.py drivers list
 python3 vpn.py drivers build openvpn3-linux
 ```
 
-A construção **recusa** rodar enquanto algum pin estiver vazio, porque um build sem
-pin segue silenciosamente o que o repositório de origem tiver naquele dia. Depois do
-build, o digest realmente produzido é gravado de volta no `digests.lock` — é ele que
-satisfaz a política de digest fixo, no lugar de uma referência de registry que
-outra pessoa poderia mover. Um driver cuja imagem não foi construída aparece na
-lista como indisponível, com o motivo, em vez de sumir.
+Não há nada a preencher antes. O build funciona como está, e o
+`drivers/images/<imagem>/digests.lock` serve para duas coisas diferentes:
+
+- `local_build` é escrito sozinho depois de cada build. É por ele que o host sabe se
+  a imagem existe nesta máquina, para mostrar "indisponível, construa com X" em vez
+  de falhar na hora de subir a conexão.
+- `build_args` são **sobrescritas opcionais**, vazias por padrão. Vazio significa
+  seguir o que o Dockerfile define, que para uma imagem reconstruída na própria
+  máquina costuma ser o que você quer: um rebuild pega as correções de segurança em
+  vez de congelar uma base que já não as tem. Preencha só quando precisar reproduzir
+  um build exato — e vale saber que fixar um hash congela, mas não prova
+  autenticidade de quem baixou primeiro.
 
 ### Autenticação interativa
 
@@ -855,8 +861,8 @@ python3 vpn.py drivers build fortinet-openfortivpn
 ```
 
 `list` mostra cada driver registrado, o que ele sabe executar e, quando indisponível,
-o motivo. `build` constrói a imagem localmente a partir de `digests.lock` e grava o
-digest produzido; recusa enquanto houver pin vazio.
+o motivo. `build` constrói a imagem localmente e grava o que produziu; não exige
+preparo nenhum.
 
 ### `host-tun`
 

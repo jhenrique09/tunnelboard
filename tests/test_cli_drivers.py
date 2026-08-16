@@ -30,10 +30,10 @@ class ParserTest(unittest.TestCase):
         self.assertEqual(options.command, "drivers")
         self.assertIsNone(options.driver_command)
 
-    def test_a_build_names_its_kind_and_refuses_unpinned_by_default(self):
-        options = self.parse(["drivers", "build", "openvpn3-linux"])
-        self.assertEqual(options.kind, "openvpn3-linux")
-        self.assertFalse(options.allow_unpinned)
+    def test_a_build_names_its_kind(self):
+        self.assertEqual(
+            self.parse(["drivers", "build", "openvpn3-linux"]).kind, "openvpn3-linux"
+        )
 
     def test_a_build_can_target_one_platform(self):
         options = self.parse(
@@ -136,23 +136,23 @@ class LocalBuildTest(unittest.TestCase):
         self.assertNotIn("pull", command)
         self.assertIn(local_image_reference("openvpn3-linux"), command)
 
-    def test_an_unpinned_build_is_refused_by_default_and_names_the_gaps(self):
+    def test_a_build_without_overrides_works_and_is_recorded(self):
         self.write({"BASE_REF": "", "OPENVPN3_VERSION": ""})
-        with self.assertRaises(VpnHubError) as raised:
-            build_local_image(self.driver, self.runtime, self.runner())
-        self.assertIn("BASE_REF", str(raised.exception))
-        self.assertEqual(self.commands, [])
+        build_local_image(
+            self.driver, self.runtime, self.runner(), probe=lambda _r: DIGEST
+        )
+        # No --build-arg at all: the Dockerfile defaults decide.
+        self.assertNotIn("--build-arg", self.commands[0])
+        self.assertEqual(drivers.read_pins(self.driver).image_digest, DIGEST)
 
-    def test_an_explicitly_unpinned_build_runs_but_is_never_recorded(self):
+    def test_only_the_overrides_that_were_set_are_passed(self):
         self.write({"BASE_REF": "", "OPENVPN3_VERSION": "3.1.0"})
-        with self.assertRaises(VpnHubError) as raised:
-            build_local_image(
-                self.driver, self.runtime, self.runner(), allow_unpinned=True
-            )
-        self.assertIn("stays unavailable", str(raised.exception))
-        # It really did build; it just does not count as an available driver.
-        self.assertEqual(len(self.commands), 1)
-        self.assertIsNone(drivers.read_pins(self.driver).image_digest)
+        build_local_image(
+            self.driver, self.runtime, self.runner(), probe=lambda _r: DIGEST
+        )
+        command = self.commands[0]
+        self.assertIn("OPENVPN3_VERSION=3.1.0", command)
+        self.assertFalse([item for item in command if item.startswith("BASE_REF=")])
 
     def test_a_failed_build_records_nothing(self):
         with self.assertRaises(VpnHubError):

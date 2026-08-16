@@ -1487,15 +1487,15 @@ def command_drivers(settings: Settings) -> None:
         if marks:
             print(f"  notes: {', '.join(marks)}")
         if entry["available"]:
-            digest = entry.get("image_digest")
-            print("  available" + (f" (image {digest[:19]}…)" if digest else ""))
+            built = entry.get("built_at")
+            print("  available" + (f" (built {built})" if built else ""))
         else:
             print(f"  unavailable: {entry['unavailable_reason']}")
         print()
 
 
 def command_driver_build(
-    settings: Settings, kind: str, allow_unpinned: bool, platform_name: str | None
+    settings: Settings, kind: str, platform_name: str | None
 ) -> None:
     driver = driver_for(kind)
     if driver.image_path is None:
@@ -1508,7 +1508,6 @@ def command_driver_build(
         driver,
         runtime,
         lambda arguments: run_process(arguments, capture=True, check=False),
-        allow_unpinned=allow_unpinned,
         platform=platform_name,
     )
     print(f"Recorded local build {digest}")
@@ -1860,11 +1859,6 @@ def build_parser() -> argparse.ArgumentParser:
     )
     build_parser_.add_argument("kind")
     build_parser_.add_argument(
-        "--allow-unpinned",
-        action="store_true",
-        help="build even though some pins are empty; the result is not recorded",
-    )
-    build_parser_.add_argument(
         "--platform", help="target one platform, such as linux/arm64"
     )
 
@@ -1920,9 +1914,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
             elif driver_command == "capabilities":
                 command_driver_capabilities(options.kind)
             else:
-                command_driver_build(
-                    settings, options.kind, options.allow_unpinned, options.platform
-                )
+                command_driver_build(settings, options.kind, options.platform)
         elif options.command == "auth":
             if options.auth_command == "submit":
                 command_auth_submit(settings, options.client, options.challenge)

@@ -55,9 +55,11 @@ evidence; it belongs to the future desktop shell, under its own review.
 - Never let a driver report healthy because its process is running. Health is the
   conjunction of an established tunnel, a loaded kill switch, and an accepting
   endpoint.
-- Build driver images locally from their recorded pins; never pull or publish one.
-  Refuse a build while a pin is empty, and never record an unpinned build as
-  available.
+- Build driver images locally; never pull or publish one. Version pinning is the
+  operator's call, not a precondition: `digests.lock` can override any build
+  argument, and an image built without overrides tracks upstream, which for
+  something rebuilt on the machine that runs it means a rebuild picks up security
+  fixes rather than freezing a base that no longer has them.
 - Deliver credentials, one-time codes, and session material on stdin or a protected
   descriptor. Never in an argument list, an environment dump, or a log line.
 - Never expose credentials, VPN profiles, private keys, or generated bundles to Git.

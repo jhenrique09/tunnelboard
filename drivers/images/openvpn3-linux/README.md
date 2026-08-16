@@ -33,11 +33,15 @@ application never ships inside a container that holds `NET_ADMIN`.
 python3 vpn.py drivers build openvpn3-linux
 ```
 
-The build reads `digests.lock` and passes each pin as a build argument. It refuses
-to run while a pin is empty, because an unpinned build silently follows whatever
-the upstream repository happens to contain that day. Record the values you have
-verified, then build; the resulting local image digest is written back to the lock
-file and is what the host registry checks for.
+That works as-is; nothing has to be filled in first. The build passes only the
+overrides `digests.lock` actually sets, and records what it produced so the host can
+tell a driver that was never built from one that is ready.
+
+Pinning the base image digest and the exact package version is available there but
+deliberately not required. For a published image it would be worth the cost; for one
+built on the machine that runs it, freezing the base means deliberately building on
+an Ubuntu that no longer carries this week's security fixes. Set the overrides when a
+build has to be reproduced exactly, not as a matter of course.
 
 The image is not published. OpenVPN 3 Linux is AGPL-3.0-only, so publishing one
 carries license notice and corresponding-source obligations that need a legal

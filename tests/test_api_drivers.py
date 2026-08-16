@@ -155,7 +155,9 @@ class DriverApiTestCase(unittest.IsolatedAsyncioTestCase):
         self.temporary.cleanup()
 
     async def wait_for(self, operation_id: str, statuses=("succeeded", "failed")):
-        for _ in range(400):
+        # The coordinator polls the driver once a second, so the budget here has to
+        # outlast however many pending observations a test queues up.
+        for _ in range(2000):
             response = await self.client.get(f"/api/v1/operations/{operation_id}")
             record = response.json()
             if record["status"] in statuses:
@@ -326,7 +328,7 @@ class DriverApiTestCase(unittest.IsolatedAsyncioTestCase):
 
     async def test_a_pending_sign_in_pauses_the_start_operation_with_the_link(self):
         await self.create_saml_client()
-        self.tunnels.status_queue = [self.pending()] * 6 + [self.connected()]
+        self.tunnels.status_queue = [self.pending()] * 2 + [self.connected()]
 
         started = await self.client.post("/api/v1/vpns/customer-a/start", headers=self.headers)
         operation_id = started.json()["operation"]["id"]

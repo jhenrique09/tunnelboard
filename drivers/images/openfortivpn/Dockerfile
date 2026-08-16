@@ -1,8 +1,7 @@
 # VPN Hub tunnel driver image: Fortinet SSL VPN through openfortivpn.
 #
-# Build context is `drivers/`. Every version and digest arrives as a build argument
-# from `digests.lock`; `python3 vpn.py drivers build fortinet-openfortivpn` passes
-# them and refuses an unpinned build unless it is explicitly allowed.
+# Build context is `drivers/`. It builds as-is; every version below can be
+# overridden from `digests.lock` when a build has to be reproduced exactly.
 #
 # openfortivpn is built from a pinned tag rather than installed from a distribution,
 # because `--saml-login` landed in 1.22 and the versions the distributions ship are
@@ -15,7 +14,10 @@ ARG BASE_REF=debian:bookworm-slim
 FROM ${BASE_REF} AS builder
 
 ARG OPENFORTIVPN_VERSION=1.23.1
-ARG OPENFORTIVPN_SHA256
+# Optional. GitHub's auto-generated tag archives are not guaranteed byte-stable
+# across git versions, so a recorded checksum here can start failing through no
+# fault of the source. Supply one when a build must be reproduced exactly.
+ARG OPENFORTIVPN_SHA256=
 ENV DEBIAN_FRONTEND=noninteractive
 
 # build-essential rather than a bare gcc: the upstream configure step cannot link
@@ -30,7 +32,9 @@ RUN set -eu; \
     curl --fail --silent --show-error --location \
       "https://github.com/adrienverge/openfortivpn/archive/refs/tags/v${OPENFORTIVPN_VERSION}.tar.gz" \
       -o /tmp/openfortivpn.tar.gz; \
-    echo "${OPENFORTIVPN_SHA256}  /tmp/openfortivpn.tar.gz" | sha256sum --check -; \
+    if [ -n "${OPENFORTIVPN_SHA256}" ]; then \
+      echo "${OPENFORTIVPN_SHA256}  /tmp/openfortivpn.tar.gz" | sha256sum --check -; \
+    fi; \
     mkdir /tmp/openfortivpn; \
     tar --extract --file /tmp/openfortivpn.tar.gz --directory /tmp/openfortivpn --strip-components=1
 

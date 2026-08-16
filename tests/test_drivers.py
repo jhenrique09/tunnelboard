@@ -146,9 +146,16 @@ class ImagePinTest(unittest.TestCase):
         self.assertEqual(pins.platforms, ("linux/arm64",))
         self.assertFalse(pins.built)
 
-    def test_an_empty_pin_is_reported_by_name(self):
+    def test_an_override_that_was_set_is_reported_by_name(self):
         self.write({"BASE_REF": "", "OPENVPN3_VERSION": "3.1.0"}, None)
-        self.assertEqual(read_pins(self.driver).unpinned, ("BASE_REF",))
+        self.assertEqual(read_pins(self.driver).overrides, ("OPENVPN3_VERSION",))
+
+    def test_an_image_with_no_overrides_is_still_buildable(self):
+        # Empty is the default and means "track upstream", which for an image
+        # rebuilt on the machine that runs it picks up security fixes rather than
+        # freezing a base that no longer has them.
+        self.write({"BASE_REF": "", "OPENVPN3_VERSION": ""}, None)
+        self.assertEqual(read_pins(self.driver).overrides, ())
 
     def test_a_build_argument_that_could_extend_the_command_is_rejected(self):
         self.write({"BASE_REF": "ubuntu:24.04 --network=host"}, None)
@@ -183,32 +190,47 @@ class ImagePinTest(unittest.TestCase):
         self.assertFalse(result.available)
         self.assertIn("drivers build openvpn3-linux", result.reason)
 
-    def test_an_unbuilt_image_names_the_pins_still_missing(self):
+    def test_an_image_without_overrides_is_available_once_it_is_built(self):
         self.write({"BASE_REF": "", "OPENVPN3_VERSION": ""}, None)
-        result = availability(self.driver)
-        self.assertEqual(result.unpinned_build_args, ("BASE_REF", "OPENVPN3_VERSION"))
+        record_local_build(self.driver, DIGEST)
+        self.assertTrue(availability(self.driver).available)
 
     def test_a_recorded_build_is_available_without_a_runtime_probe(self):
         record_local_build(self.driver, DIGEST)
         self.assertTrue(availability(self.driver).available)
 
-    def test_an_image_that_vanished_from_the_runtime_is_unavailable(self):
+    def test_an_image_that_vanished_from_the_runtime_says_so_distinctly(self):
+        # Gone after being built is a different problem from never built, and the
+        # message should not send the operator looking in the wrong place.
         record_local_build(self.driver, DIGEST)
         result = availability(self.driver, probe=lambda _reference: None)
         self.assertFalse(result.available)
-        self.assertIn("not present", result.reason)
+        self.assertIn("no longer present", result.reason)
 
-    def test_an_image_that_no_longer_matches_its_pin_is_unavailable(self):
-        # Otherwise the recorded digest would describe something other than what
-        # would actually run, which is worse than having no pin at all.
+    def test_an_image_never_built_says_that_instead(self):
+        result = availability(self.driver, probe=lambda _reference: None)
+        self.assertIn("has not been built", result.reason)
+
+    def test_an_image_built_by_another_route_is_still_available(self):
+        # Presence is what decides this. Refusing an image whose digest differs
+        # from the recorded one would punish `docker build` run by hand, which is
+        # a trap rather than a protection.
         record_local_build(self.driver, DIGEST)
         result = availability(self.driver, probe=lambda _reference: OTHER_DIGEST)
-        self.assertFalse(result.available)
-        self.assertIn("recorded digest", result.reason)
+        self.assertTrue(result.available)
+        self.assertEqual(result.image_digest, OTHER_DIGEST)
+
+    def test_an_image_present_without_any_record_is_available(self):
+        result = availability(self.driver, probe=lambda _reference: DIGEST)
+        self.assertTrue(result.available)
 
     def test_a_matching_image_is_available(self):
         record_local_build(self.driver, DIGEST)
         self.assertTrue(availability(self.driver, probe=lambda _r: DIGEST).available)
+
+    def test_a_build_records_when_it_happened(self):
+        record_local_build(self.driver, DIGEST, now="2026-08-16T00:00:00+00:00")
+        self.assertEqual(availability(self.driver).built_at, "2026-08-16T00:00:00+00:00")
 
     def test_the_catalogue_lists_unavailable_drivers_with_their_reason(self):
         entries = {entry["kind"]: entry for entry in catalogue()}
