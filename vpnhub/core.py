@@ -29,6 +29,9 @@ from vpnhub_tunnel_contract import CONTAINER_SOCKS_PORT, AuthMethod, DriverConfi
 
 from .drivers import (
     DEFAULT_DRIVER,
+    build_local_image,
+    catalogue,
+    image_probe,
     DRIVERS_BY_KIND,
     SUPPORTED_VPN_TYPES,
     VPN_TYPE_LABELS,
@@ -40,7 +43,8 @@ from .drivers import (
     resolve_driver_kind,
 )
 from .errors import VpnHubError
-from .runtime import RuntimeAdapter, resolve_runtime
+from .host_tun import host_tun_provider
+from .runtime import RuntimeAdapter, default_runner, resolve_runtime
 from .services import native_service_manager, uninstall_native_service
 from .singbox import find_sing_box_binary
 
@@ -1419,13 +1423,163 @@ def command_status(settings: Settings) -> None:
         runtime = settings_runtime(settings)
     except VpnHubError:
         runtime = None
+    provider = host_tun_provider(settings).inspect()
+    print(f"Host TUN provider: {provider.kind} ({provider.state})")
     for client in settings.clients:
         reachable = socks5_reachable("127.0.0.1", client.socks_port)
         print(
-            f"{client.name}: container={container_state(client, runtime)}; "
+            f"{client.name}: driver={client.driver}; "
+            f"container={container_state(client, runtime)}; "
             f"SOCKS 127.0.0.1:{client.socks_port}="
             f"{'reachable' if reachable else 'unreachable'}"
         )
+        if not client.uses_contract_driver:
+            continue
+        status = _tunnel_adapter().status(settings, client)
+        if status.observation is None:
+            print(f"  driver: not answering ({status.error})")
+            continue
+        observation = status.observation
+        print(
+            f"  driver: {observation.state.value}; "
+            f"kill switch={'active' if observation.killswitch_active else 'INACTIVE'}; "
+            f"endpoint={'open' if observation.proxy_listening else 'closed'}"
+            + (f"; interface={observation.tunnel_interface}" if observation.tunnel_interface else "")
+        )
+        if observation.challenge is not None:
+            print(
+                f"  sign-in pending: {observation.challenge.method.value} "
+                f"(challenge {observation.challenge.id})"
+            )
+
+
+def _tunnel_adapter():
+    """Build the host adapter lazily.
+
+    `tunnel.py` depends on this module for the domain model, so importing it at
+    module level here would close the loop. The CLI is the only caller that needs
+    it, and only when a command actually runs.
+    """
+    from .tunnel import TunnelAdapter
+
+    return TunnelAdapter()
+
+
+def command_drivers(settings: Settings) -> None:
+    """List every registered driver and why it is or is not usable right now."""
+    try:
+        runtime = settings_runtime(settings)
+        probe = image_probe(runtime, default_runner)
+    except VpnHubError:
+        probe = None
+        print("No container runtime is ready; image presence was not verified.\n")
+    for entry in catalogue(probe=probe):
+        marks = [mark for mark, on in (
+            ("experimental", entry["experimental"]),
+            ("legacy", entry["legacy"]),
+            ("local build only", not entry["publishable"]),
+        ) if on]
+        print(f"{entry['kind']}  ({entry['label']})")
+        print(f"  {entry['description']}")
+        print(
+            f"  authentication: {', '.join(entry['auth_methods'])}"
+            + (f"; profile: {entry['profile_suffix']}" if entry["needs_profile"]
+               else "; configured by fields")
+        )
+        if marks:
+            print(f"  notes: {', '.join(marks)}")
+        if entry["available"]:
+            digest = entry.get("image_digest")
+            print("  available" + (f" (image {digest[:19]}…)" if digest else ""))
+        else:
+            print(f"  unavailable: {entry['unavailable_reason']}")
+        print()
+
+
+def command_driver_build(
+    settings: Settings, kind: str, allow_unpinned: bool, platform_name: str | None
+) -> None:
+    driver = driver_for(kind)
+    if driver.image_path is None:
+        raise VpnHubError(
+            f"{driver.kind} uses a published image; there is nothing to build locally"
+        )
+    runtime = settings_runtime(settings)
+    print(f"Building {driver.kind} locally from {driver.image_path}")
+    digest = build_local_image(
+        driver,
+        runtime,
+        lambda arguments: run_process(arguments, capture=True, check=False),
+        allow_unpinned=allow_unpinned,
+        platform=platform_name,
+    )
+    print(f"Recorded local build {digest}")
+
+
+def command_driver_capabilities(kind: str) -> None:
+    print(json.dumps(driver_for(kind).to_dict(), indent=2))
+
+
+def command_host_tun(settings: Settings) -> None:
+    info = host_tun_provider(settings).inspect()
+    print(f"Host TUN provider: {info.label} ({info.kind})")
+    print(f"  state: {info.state} — {info.message}")
+    print(f"  intercepts host applications: {'yes' if info.intercepts_host_applications else 'no'}")
+    print(
+        "  manages the system resolver: "
+        f"{'yes' if info.capabilities.manages_system_resolver else 'no'}"
+    )
+    print(
+        "  requires administrator approval once: "
+        f"{'yes' if info.capabilities.requires_administrator_once else 'no'}"
+    )
+    if info.remediation:
+        print(f"  next step: {info.remediation}")
+    warning = info.details.get("resolver_warning")
+    if warning:
+        print(f"  warning: {warning}")
+
+
+def read_auth_response() -> dict[str, str]:
+    """Read the operator's answer from stdin, never from an argument.
+
+    An argument list is readable through /proc and lands in every diagnostic that
+    records a command line; stdin does neither.
+    """
+    raw = sys.stdin.read(32 * 1024 + 1)
+    if len(raw) > 32 * 1024:
+        raise VpnHubError("the authentication response is too large")
+    if not raw.strip():
+        raise VpnHubError(
+            "no authentication response was provided on stdin; pipe a JSON object "
+            'such as {"password": "..."}'
+        )
+    try:
+        document = json.loads(raw)
+    except json.JSONDecodeError as error:
+        raise VpnHubError(f"the authentication response is not valid JSON: {error}") from error
+    if not isinstance(document, dict) or not document:
+        raise VpnHubError("the authentication response must be a non-empty JSON object")
+    fields: dict[str, str] = {}
+    for name, value in document.items():
+        if not isinstance(name, str) or not isinstance(value, str):
+            raise VpnHubError("the authentication response must map strings to strings")
+        fields[name] = value
+    return fields
+
+
+def command_auth_submit(settings: Settings, name: str, challenge: str) -> None:
+    client = selected_clients(settings, [name])[0]
+    fields = read_auth_response()
+    _tunnel_adapter().submit_auth(settings, client, challenge, fields)
+    fields.clear()
+    print(f"Answer accepted for {client.name}.")
+
+
+def command_auth_cancel(settings: Settings, name: str, challenge: str) -> None:
+    client = selected_clients(settings, [name])[0]
+    _tunnel_adapter().cancel_auth(settings, client, challenge)
+    print(f"Sign-in cancelled for {client.name}.")
 
 
 def command_shell(settings: Settings, name: str) -> None:
@@ -1692,6 +1846,43 @@ def build_parser() -> argparse.ArgumentParser:
         "uninstall-service", help="remove the privileged routing helper (macOS)"
     )
     subparsers.add_parser("status", help="show host and client state")
+    subparsers.add_parser(
+        "host-tun", help="show the host TUN provider and its declared capabilities"
+    )
+
+    drivers_parser = subparsers.add_parser("drivers", help="inspect and build tunnel drivers")
+    driver_commands = drivers_parser.add_subparsers(dest="driver_command")
+    driver_commands.add_parser("list", help="list drivers and their availability")
+    capabilities_parser = driver_commands.add_parser(
+        "capabilities", help="print one driver's declared capabilities"
+    )
+    capabilities_parser.add_argument("kind")
+    build_parser_ = driver_commands.add_parser(
+        "build", help="build a driver image locally from its recorded pins"
+    )
+    build_parser_.add_argument("kind")
+    build_parser_.add_argument(
+        "--allow-unpinned",
+        action="store_true",
+        help="build even though some pins are empty; the result is not recorded",
+    )
+    build_parser_.add_argument(
+        "--platform", help="target one platform, such as linux/arm64"
+    )
+
+    auth_parser = subparsers.add_parser(
+        "auth", help="answer or cancel a pending sign-in"
+    )
+    auth_commands = auth_parser.add_subparsers(dest="auth_command", required=True)
+    submit_parser = auth_commands.add_parser(
+        "submit", help="answer a challenge; the response is read from stdin"
+    )
+    submit_parser.add_argument("client")
+    submit_parser.add_argument("challenge")
+    cancel_parser = auth_commands.add_parser("cancel", help="abandon a pending sign-in")
+    cancel_parser.add_argument("client")
+    cancel_parser.add_argument("challenge")
+
     shell_parser = subparsers.add_parser("shell", help="open a client container shell")
     shell_parser.add_argument("client")
     test_parser = subparsers.add_parser("test", help="test a client's DNS and TCP targets")
@@ -1722,6 +1913,23 @@ def main(arguments: Sequence[str] | None = None) -> int:
             print("Privileged routing helper removed.")
         elif options.command == "status":
             command_status(settings)
+        elif options.command == "host-tun":
+            command_host_tun(settings)
+        elif options.command == "drivers":
+            driver_command = getattr(options, "driver_command", None) or "list"
+            if driver_command == "list":
+                command_drivers(settings)
+            elif driver_command == "capabilities":
+                command_driver_capabilities(options.kind)
+            else:
+                command_driver_build(
+                    settings, options.kind, options.allow_unpinned, options.platform
+                )
+        elif options.command == "auth":
+            if options.auth_command == "submit":
+                command_auth_submit(settings, options.client, options.challenge)
+            else:
+                command_auth_cancel(settings, options.client, options.challenge)
         elif options.command == "shell":
             command_shell(settings, options.client)
         elif options.command == "test":

@@ -1,0 +1,198 @@
+"""The driver-facing CLI commands."""
+
+from __future__ import annotations
+
+import io
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+
+from vpnhub import drivers
+from vpnhub.core import build_parser, read_auth_response
+from vpnhub.drivers import DRIVERS_BY_KIND, build_local_image, local_image_reference
+from vpnhub.errors import VpnHubError
+from vpnhub.runtime import RuntimeAdapter
+
+
+DIGEST = "sha256:" + "c" * 64
+
+
+class ParserTest(unittest.TestCase):
+    def parse(self, arguments: list[str]):
+        return build_parser().parse_args(arguments)
+
+    def test_drivers_defaults_to_listing(self):
+        options = self.parse(["drivers"])
+        self.assertEqual(options.command, "drivers")
+        self.assertIsNone(options.driver_command)
+
+    def test_a_build_names_its_kind_and_refuses_unpinned_by_default(self):
+        options = self.parse(["drivers", "build", "openvpn3-linux"])
+        self.assertEqual(options.kind, "openvpn3-linux")
+        self.assertFalse(options.allow_unpinned)
+
+    def test_a_build_can_target_one_platform(self):
+        options = self.parse(
+            ["drivers", "build", "openvpn3-linux", "--platform", "linux/arm64"]
+        )
+        self.assertEqual(options.platform, "linux/arm64")
+
+    def test_an_answer_is_addressed_by_client_and_challenge(self):
+        options = self.parse(["auth", "submit", "customer-a", "a" * 22])
+        self.assertEqual((options.client, options.challenge), ("customer-a", "a" * 22))
+
+    def test_the_answer_itself_is_not_an_argument(self):
+        # There is deliberately no --password flag: an argument list is readable
+        # through /proc and lands in every diagnostic that records a command.
+        help_text = build_parser().format_help()
+        self.assertNotIn("--password", help_text)
+
+    def test_a_sign_in_can_be_cancelled(self):
+        options = self.parse(["auth", "cancel", "customer-a", "a" * 22])
+        self.assertEqual(options.auth_command, "cancel")
+
+    def test_the_host_provider_has_its_own_command(self):
+        self.assertEqual(self.parse(["host-tun"]).command, "host-tun")
+
+
+class AuthResponseInputTest(unittest.TestCase):
+    def read(self, raw: str) -> dict[str, str]:
+        original, sys.stdin = sys.stdin, io.StringIO(raw)
+        try:
+            return read_auth_response()
+        finally:
+            sys.stdin = original
+
+    def test_a_json_object_is_accepted(self):
+        self.assertEqual(self.read('{"otp": "123456"}'), {"otp": "123456"})
+
+    def test_an_empty_response_explains_what_to_pipe(self):
+        with self.assertRaises(VpnHubError) as raised:
+            self.read("  ")
+        self.assertIn("stdin", str(raised.exception))
+
+    def test_a_non_object_response_is_refused(self):
+        for raw in ("[]", '"password"', "{}"):
+            with self.subTest(raw=raw), self.assertRaises(VpnHubError):
+                self.read(raw)
+
+    def test_non_string_values_are_refused(self):
+        with self.assertRaises(VpnHubError):
+            self.read('{"otp": 123456}')
+
+
+class LocalBuildTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        original = drivers.IMAGES_ROOT
+        drivers.IMAGES_ROOT = self.directory
+        self.addCleanup(setattr, drivers, "IMAGES_ROOT", original)
+        self.driver = DRIVERS_BY_KIND["openvpn3-linux"]
+        self.lock = self.directory / "openvpn3-linux" / "digests.lock"
+        self.lock.parent.mkdir(parents=True)
+        self.runtime = RuntimeAdapter("docker", "/usr/bin/docker", "orbstack")
+        self.commands: list[list[str]] = []
+        self.write({"BASE_REF": "ubuntu:24.04", "OPENVPN3_VERSION": "3.1.0"})
+
+    def write(self, build_args: dict) -> None:
+        self.lock.write_text(
+            json.dumps(
+                {
+                    "kind": "openvpn3-linux",
+                    "build_args": build_args,
+                    "local_build": {"image_digest": None, "built_at": None},
+                }
+            ),
+            encoding="utf-8",
+        )
+
+    def runner(self, returncode: int = 0, stdout: str = ""):
+        def run(arguments):
+            self.commands.append(list(arguments))
+            return subprocess.CompletedProcess(arguments, returncode, stdout, "")
+
+        return run
+
+    def test_a_successful_build_records_the_digest_it_produced(self):
+        digest = build_local_image(
+            self.driver,
+            self.runtime,
+            self.runner(),
+            probe=lambda _reference: DIGEST,
+        )
+        self.assertEqual(digest, DIGEST)
+        self.assertEqual(drivers.read_pins(self.driver).image_digest, DIGEST)
+
+    def test_the_image_is_built_and_never_pulled(self):
+        build_local_image(
+            self.driver, self.runtime, self.runner(), probe=lambda _r: DIGEST
+        )
+        command = self.commands[0]
+        self.assertIn("build", command)
+        self.assertNotIn("pull", command)
+        self.assertIn(local_image_reference("openvpn3-linux"), command)
+
+    def test_an_unpinned_build_is_refused_by_default_and_names_the_gaps(self):
+        self.write({"BASE_REF": "", "OPENVPN3_VERSION": ""})
+        with self.assertRaises(VpnHubError) as raised:
+            build_local_image(self.driver, self.runtime, self.runner())
+        self.assertIn("BASE_REF", str(raised.exception))
+        self.assertEqual(self.commands, [])
+
+    def test_an_explicitly_unpinned_build_runs_but_is_never_recorded(self):
+        self.write({"BASE_REF": "", "OPENVPN3_VERSION": "3.1.0"})
+        with self.assertRaises(VpnHubError) as raised:
+            build_local_image(
+                self.driver, self.runtime, self.runner(), allow_unpinned=True
+            )
+        self.assertIn("stays unavailable", str(raised.exception))
+        # It really did build; it just does not count as an available driver.
+        self.assertEqual(len(self.commands), 1)
+        self.assertIsNone(drivers.read_pins(self.driver).image_digest)
+
+    def test_a_failed_build_records_nothing(self):
+        with self.assertRaises(VpnHubError):
+            build_local_image(
+                self.driver, self.runtime, self.runner(returncode=1, stdout="boom")
+            )
+        self.assertIsNone(drivers.read_pins(self.driver).image_digest)
+
+    def test_a_build_that_leaves_no_image_records_nothing(self):
+        with self.assertRaises(VpnHubError) as raised:
+            build_local_image(
+                self.driver, self.runtime, self.runner(), probe=lambda _r: None
+            )
+        self.assertIn("not present", str(raised.exception))
+        self.assertIsNone(drivers.read_pins(self.driver).image_digest)
+
+    def test_a_published_driver_has_nothing_to_build(self):
+        with self.assertRaises(VpnHubError):
+            build_local_image(
+                DRIVERS_BY_KIND["gluetun-openvpn"], self.runtime, self.runner()
+            )
+
+
+class ListingTest(unittest.TestCase):
+    def test_every_driver_is_listed_with_a_verdict(self):
+        from vpnhub.core import command_drivers
+
+        class Stub:
+            container_runtime = "does-not-exist"
+
+        buffer = io.StringIO()
+        with redirect_stdout(buffer):
+            command_drivers(Stub())
+        output = buffer.getvalue()
+        for kind in DRIVERS_BY_KIND:
+            with self.subTest(kind=kind):
+                self.assertIn(kind, output)
+        # An unavailable driver is shown with its reason, never hidden.
+        self.assertIn("unavailable:", output)
+
+
+if __name__ == "__main__":
+    unittest.main()

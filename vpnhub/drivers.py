@@ -337,6 +337,55 @@ def build_command(
     return command
 
 
+def build_local_image(
+    driver: DriverDescriptor,
+    runtime: RuntimeAdapter,
+    runner,
+    *,
+    allow_unpinned: bool = False,
+    platform: str | None = None,
+    probe: ImageProbe | None = None,
+) -> str:
+    """Build the image locally and record the digest that was actually produced.
+
+    The image is built, never pulled. That is not a preference: it is what keeps a
+    locally built artefact honest, because the pin describes the thing on this
+    machine rather than a registry reference someone else can move.
+    """
+    if driver.image_path is None:
+        raise VpnHubError(f"{driver.kind} uses a published image and is not built here")
+    pins = read_pins(driver)
+    missing = pins.unpinned
+    if missing and not allow_unpinned:
+        raise VpnHubError(
+            f"refusing an unpinned build of {driver.kind}: "
+            f"{', '.join(missing)} have no recorded value in {pins.path}. "
+            "Record the versions and digests you verified, or pass --allow-unpinned "
+            "for a build that will not be recorded as available."
+        )
+    result = runner(build_command(driver, runtime, pins, platform=platform))
+    if result.returncode != 0:
+        raise VpnHubError(
+            (result.stderr or result.stdout or "the image build failed").strip()
+        )
+    if missing:
+        # It built, but nothing about it is reproducible, so it is not recorded and
+        # the registry keeps reporting the driver as unavailable.
+        raise VpnHubError(
+            f"{driver.kind} was built from unpinned inputs, so no digest was "
+            "recorded and the driver stays unavailable until the pins are filled in"
+        )
+    reference = local_image_reference(driver.kind)
+    inspect = probe or image_probe(runtime, runner)
+    digest = inspect(reference)
+    if digest is None:
+        raise VpnHubError(
+            f"the build reported success but {reference} is not present in this runtime"
+        )
+    record_local_build(driver, digest)
+    return digest
+
+
 @dataclass(frozen=True)
 class DriverAvailability:
     """Why a registered driver can or cannot be selected right now."""
