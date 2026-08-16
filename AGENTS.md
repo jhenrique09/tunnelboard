@@ -10,10 +10,15 @@ This file defines the working rules for automated contributors in this repositor
 
 ## Current scope
 
-- Support OpenVPN client tunnels only.
-- Run each tunnel in an isolated Gluetun container.
-- Expose one SOCKS5 endpoint per client on host loopback.
-- Run sing-box natively on the host in TUN mode.
+- Support tunnels through the versioned tunnel driver contract in
+  `TUNNEL_DRIVER_ARCHITECTURE.md`. Registered drivers are `openvpn3-linux`,
+  `fortinet-openfortivpn`, and the legacy `gluetun-openvpn`.
+- Run each tunnel in its own isolated container, with no native-runtime exception.
+- Expose one SOCKS5 endpoint per client on host loopback. For a contract driver that
+  endpoint is served by the agent inside the image; only the legacy Gluetun driver
+  still uses a separate proxy sidecar.
+- Run sing-box natively on the host in TUN mode, behind the host TUN provider
+  contract.
 - Generate all runtime artifacts from the local, ignored `clients.json` created
   from the versioned `clients.example.json` template.
 - Keep the CLI compatible with Python 3 and the standard library only.
@@ -21,10 +26,14 @@ This file defines the working rules for automated contributors in this repositor
 - Provide a SvelteKit static SPA as the required local user interface.
 - Keep the frontend transport compatible with a future Tauri desktop shell.
 
-FortiClient, openfortivpn, WireGuard, MFA automation, remote administration, and
-dynamic route discovery are future work. Record ideas for them in
-`FUTURE_FEATURES.md`; do not add partial implementations outside the approved web
-interface plan.
+WireGuard, remote administration, and dynamic route discovery are future work.
+Record ideas for them in `FUTURE_FEATURES.md`; do not add partial implementations.
+
+The official FortiClient is **not** a container driver. `pocs/forticlient-gui/FINDINGS.md`
+mapped its daemon API completely and then withdrew it: the tunnel worker hangs at
+`Get DBUS session bus address` and allocates without bound, because that build is
+coupled to a desktop session. Do not reopen it as a container driver without new
+evidence; it belongs to the future desktop shell, under its own review.
 
 ## Architecture invariants
 
@@ -33,7 +42,24 @@ interface plan.
 - Pin the Gluetun image to an explicit release tag.
 - Publish SOCKS5 ports on `127.0.0.1` only.
 - Run the pinned SOCKS5 sidecar in the matching Gluetun network namespace so it
-  cannot bypass the tunnel firewall or gain an independent default route.
+  cannot bypass the tunnel firewall or gain an independent default route. This
+  applies to the legacy driver only; a contract driver serves its own endpoint from
+  inside its single container.
+- Keep the dependency direction one-way: the host application depends on
+  `drivers/contract` and nothing else under `drivers/`. It must never import the
+  agent or a vendor plugin, and a driver image must never carry FastAPI, Uvicorn, or
+  the local database.
+- Treat the kill switch and container isolation as mandatory contract requirements,
+  never as capabilities a driver may decline. A driver declares only its contract
+  version, its kind, and the authentication methods it can perform.
+- Never let a driver report healthy because its process is running. Health is the
+  conjunction of an established tunnel, a loaded kill switch, and an accepting
+  endpoint.
+- Build driver images locally from their recorded pins; never pull or publish one.
+  Refuse a build while a pin is empty, and never record an unpinned build as
+  available.
+- Deliver credentials, one-time codes, and session material on stdin or a protected
+  descriptor. Never in an argument list, an environment dump, or a log line.
 - Never expose credentials, VPN profiles, private keys, or generated bundles to Git.
 - Do not share Docker networks between client Compose projects.
 - Send internal DNS over TCP through the client SOCKS5 outbound.

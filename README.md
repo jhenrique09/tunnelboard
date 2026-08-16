@@ -67,9 +67,12 @@ domínios e CIDRs declarados para um cliente são enviados à VPN correspondente
 
 ## O que não faz parte do escopo atual
 
-- FortiClient ou openfortivpn;
+- FortiClient oficial como driver de container. O POC em `pocs/forticlient-gui`
+  mapeou a API do daemon por inteiro e mesmo assim foi retirado: o processo de túnel
+  trava em `Get DBUS session bus address` e cresce em memória sem limite, porque
+  aquele build depende de uma sessão de desktop. Gateways Fortinet são atendidos
+  pelo driver `fortinet-openfortivpn`;
 - WireGuard como protocolo de conexão dos clientes;
-- injeção de OTP, SAML ou callbacks de navegador;
 - monitoramento em segundo plano e recuperação automática;
 - resolução automática de sobreposição por processo, usuário ou porta;
 - instalação silenciosa de dependências ou elevação automática de privilégio.
@@ -132,13 +135,92 @@ pelo Docker, um caminho mais frágil e variável entre runtimes.
 ### Isolamento dos containers
 
 Cada cliente é gerado como um projeto Docker Compose independente, com sua própria
-rede padrão. Dentro do projeto, o sidecar SOCKS5 usa `network_mode: service:tunnel`
-para compartilhar somente a pilha de rede protegida pelo Gluetun. Projetos de
-clientes diferentes não compartilham bridge nem conhecem os endereços uns dos
-outros. A única superfície publicada é o SOCKS5 em `127.0.0.1`.
+rede padrão. Projetos de clientes diferentes não compartilham bridge nem conhecem os
+endereços uns dos outros. A única superfície publicada é o SOCKS5 em `127.0.0.1`.
 
-O firewall do Gluetun continua habilitado e funciona como kill switch: se o túnel
-cair, o tráfego não deve escapar pela interface normal do container.
+Nos drivers de contrato há **um** container por cliente: o agente dentro da imagem
+serve o próprio SOCKS5 e programa o próprio kill switch. Só o driver legado
+`gluetun-openvpn` ainda usa dois containers, com o sidecar SOCKS5 em
+`network_mode: service:tunnel` para compartilhar a pilha de rede protegida pelo
+Gluetun.
+
+O kill switch não é opcional e não é uma capacidade que um driver possa declinar. A
+regra vale para todos:
+
+> O endpoint SOCKS5 não pode transportar tráfego enquanto o túnel não está
+> estabelecido.
+
+Dois mecanismos garantem isso, e o agente usa os dois porque falham de formas
+diferentes: uma política `default-deny` instalada **antes** de o proxy existir, que
+continua valendo mesmo se o próprio processo do driver travar, e o fechamento do
+endpoint no instante em que o estado do túnel muda, que também derruba as conexões
+já estabelecidas — algo que só o firewall deixaria penduradas.
+
+## Drivers de túnel
+
+O que a camada de roteamento enxerga é sempre a mesma coisa: um endpoint SOCKS5 em
+loopback. Qual cliente VPN produz esse endpoint é escolha por conexão, feita através
+do contrato versionado descrito em
+[`TUNNEL_DRIVER_ARCHITECTURE.md`](TUNNEL_DRIVER_ARCHITECTURE.md).
+
+| Driver | Cliente | Autenticação | Configuração |
+| --- | --- | --- | --- |
+| `openvpn3-linux` | OpenVPN 3 Linux oficial, via D-Bus | password, certificate, otp | perfil `.ovpn` importado |
+| `fortinet-openfortivpn` | `openfortivpn` 1.23.1 compilado do fonte | password, otp, saml | campos do gateway |
+| `gluetun-openvpn` | Gluetun (legado) | password, certificate | perfil `.ovpn` importado |
+
+O driver legado existe só para que as conexões que já funcionam continuem
+funcionando. Nada novo é construído sobre ele.
+
+### Imagens são construídas localmente
+
+Nenhuma imagem de driver é publicada. Cada uma é construída na máquina que vai
+executá-la, a partir dos pins registrados em `drivers/images/<imagem>/digests.lock`:
+
+```bash
+python3 vpn.py drivers list
+python3 vpn.py drivers build openvpn3-linux
+```
+
+A construção **recusa** rodar enquanto algum pin estiver vazio, porque um build sem
+pin segue silenciosamente o que o repositório de origem tiver naquele dia. Depois do
+build, o digest realmente produzido é gravado de volta no `digests.lock` — é ele que
+satisfaz a política de digest fixo, no lugar de uma referência de registry que
+outra pessoa poderia mover. Um driver cuja imagem não foi construída aparece na
+lista como indisponível, com o motivo, em vez de sumir.
+
+### Autenticação interativa
+
+Um login interativo é uma operação longa com uma pausa no meio, que é exatamente o
+que o modelo de operações já expressa. Quando o driver pede credenciais, o desafio
+viaja no próprio registro da operação e a interface, que já faz polling nele,
+renderiza a ação.
+
+O host responde o que puder sozinho: se a conexão usa senha e há credenciais
+guardadas em `clients/<cliente>/.env`, ninguém é perguntado. Só OTP e SAML pausam de
+verdade, porque só o operador consegue produzi-los.
+
+Para gateways SAML da Fortinet, o navegador é o seu, na sua máquina. A interface
+oferece o link e nunca abre um navegador sozinha; o gateway redireciona de volta para
+`127.0.0.1:<sso_port>`, que a porta publicada do container entrega ao cliente VPN. A
+porta é escolhida pelo gateway, não por nós, então dois logins simultâneos podem
+colidir nela — o host serializa os logins interativos por isso.
+
+Pela linha de comando, a resposta vem sempre do stdin, nunca de um argumento:
+
+```bash
+echo '{"otp": "123456"}' | python3 vpn.py auth submit cliente <challenge-id>
+python3 vpn.py auth cancel cliente <challenge-id>
+```
+
+### O lado do host
+
+`GET /api/v1/host-tun-provider` e `python3 vpn.py host-tun` expõem quem cria a
+interface TUN no namespace das aplicações do host. Ele declara duas coisas que mudam
+o que o produto garante: se intercepta mesmo as aplicações do host e se gerencia o
+resolvedor do sistema. No macOS as duas são verdadeiras; onde a segunda não for, a
+interface avisa que nomes que só resolvem dentro do túnel não vão resolver, em vez de
+deixá-los falhar em silêncio.
 
 ## Fluxo de uma conexão
 
@@ -194,7 +276,12 @@ vpnhub/
 ├── clients.example.json         # safe, versioned configuration template
 ├── clients.json                 # local source of truth, ignored by Git
 ├── vpn.py                       # cross-platform operator CLI
-├── templates/
+├── drivers/
+  contract/           # contrato tipado, sem dependências, compartilhado
+  agent/              # supervisor, kill switch e SOCKS5 dentro do container
+  plugins/            # um cliente VPN por plugin
+  images/             # um Dockerfile e seus pins por imagem
+templates/
 │   ├── client-compose.yaml.tmpl
 │   └── sing-box.json.tmpl
 ├── clients/
@@ -476,8 +563,11 @@ pode ser sobrescrito explicitamente, mas isso normalmente deixa de ser necessár
 |---|---|
 | `name` | Identificador em letras minúsculas usado em caminhos, tags, projetos e containers. |
 | `index` | Inteiro positivo e único. A porta SOCKS local é `1080 + index`. |
-| `type` | Tipo de túnel. Hoje `openvpn` é o único valor aceito; a lista vem de `SUPPORTED_VPN_TYPES`. |
-| `config` | Caminho seguro para o perfil, relativo a `clients/<name>/`. A extensão exigida vem do `type`. |
+| `driver` | Driver do túnel. A lista vem do registro em `vpnhub/drivers.py`. |
+| `type` | Alias legado de `driver`, ainda aceito e ainda emitido pela `/api/v1`. Declarar os dois com valores diferentes é erro. |
+| `authentication` | Método usado por esta conexão: `password`, `certificate`, `otp` ou `saml`. Precisa estar entre os que o driver declara. |
+| `config` | Caminho seguro para o perfil, relativo a `clients/<name>/`. Só para drivers que importam perfil; a extensão exigida vem do driver. |
+| `driver_config` | Campos tipados do driver, como `gateway`, `port`, `realm`, `trusted_cert` e `sso_port` no caso Fortinet. Segredos nunca ficam aqui. |
 | `domains` | Raízes de domínio pertencentes ao cliente. Um prefixo `*.` é aceito e normalizado. |
 | `internal_dns` | IP do DNS interno. Obrigatório quando há destinos por domínio. |
 | `subnets` | CIDRs reais usados exclusivamente para destinos acessados por IP. |
@@ -523,22 +613,26 @@ Redes iguais ou sobrepostas não podem ser diferenciadas quando a aplicação ac
 somente o IP. Nessa situação, o projeto falha explicitamente em vez de escolher uma
 VPN de forma silenciosa.
 
-### Adicionar um novo tipo de túnel
+### Adicionar um novo driver
 
-O tipo de conexão é um dado do cliente, não um literal espalhado pelo código. Para
-que a aplicação passe a aceitar outro tipo, o ponto de entrada é
-`VPN_TYPE_PROFILE_SUFFIX` em `vpnhub/core.py`: cada entrada associa um tipo à
-extensão do perfil que ele exige, e `SUPPORTED_VPN_TYPES` deriva dela.
+O driver da conexão é um dado do cliente, não um literal espalhado pelo código. O
+ponto de entrada é o registro `DRIVERS` em `vpnhub/drivers.py`: cada entrada carrega
+o rótulo, se exige perfil importado, quais métodos de autenticação a imagem sabe
+executar e quais capacidades e devices o container precisa.
 
-A partir desse registro, o resto se ajusta sozinho: a validação passa a aceitar o
-tipo, `GET /api/v1/system` o publica em `supported_vpn_types`, e o combobox de
-**Add connection** passa a oferecê-lo. Um tipo desconhecido pela interface ainda
-aparece e pode ser escolhido — só exibe o identificador cru até receber um rótulo em
-`web/src/lib/vpnTypes.ts`.
+A partir desse registro o resto se ajusta sozinho. A validação passa a aceitar o
+driver, `GET /api/v1/drivers` o publica com suas capacidades e sua disponibilidade, e
+o assistente de **Add connection** passa a oferecê-lo — já renderizando upload de
+perfil ou campos de gateway conforme o que ele declara.
 
-O que não é automático é o driver: um tipo novo precisa de um runtime que entregue o
-mesmo contrato de SOCKS5 em loopback usado hoje pelo Gluetun. Essa é a proposta
-descrita em [`TUNNEL_DRIVER_ARCHITECTURE.md`](TUNNEL_DRIVER_ARCHITECTURE.md).
+O que não é automático é a implementação. Um driver novo precisa de um plugin em
+`drivers/plugins/` e de uma imagem em `drivers/images/`, e o plugin só precisa
+traduzir o cliente do fornecedor para `VendorState`: firewall, proxy, socket de
+controle, redação de segredos e ciclo de vida do desafio já são do agente, para que
+um fornecedor novo não possa errá-los sutilmente.
+
+`clients.json` aceita tanto `driver` quanto o `type` legado. `driver` é a verdade;
+`type` continua sendo emitido como alias enquanto a `/api/v1` existir.
 
 ## Tratamento dos perfis OpenVPN
 
@@ -751,6 +845,33 @@ StandardError=append:/caminho/do/projeto/data/logs/sing-box.log
 ```
 
 O leitor de logs consulta somente esse arquivo, em todas as plataformas.
+
+### `drivers`
+
+```bash
+python3 vpn.py drivers list
+python3 vpn.py drivers capabilities openvpn3-linux
+python3 vpn.py drivers build fortinet-openfortivpn
+```
+
+`list` mostra cada driver registrado, o que ele sabe executar e, quando indisponível,
+o motivo. `build` constrói a imagem localmente a partir de `digests.lock` e grava o
+digest produzido; recusa enquanto houver pin vazio.
+
+### `host-tun`
+
+Mostra quem cria a interface TUN no host, seu estado e as duas capacidades que ele
+declara.
+
+### `auth`
+
+```bash
+echo '{"otp": "123456"}' | python3 vpn.py auth submit cliente <challenge-id>
+python3 vpn.py auth cancel cliente <challenge-id>
+```
+
+A resposta vem do stdin. Não existe flag de senha: uma lista de argumentos é legível
+por `/proc` e acaba em todo diagnóstico que registre uma linha de comando.
 
 ### `status`
 
