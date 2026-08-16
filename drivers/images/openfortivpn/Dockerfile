@@ -1,0 +1,100 @@
+# VPN Hub tunnel driver image: Fortinet SSL VPN through openfortivpn.
+#
+# Build context is `drivers/`. Every version and digest arrives as a build argument
+# from `digests.lock`; `python3 vpn.py drivers build fortinet-openfortivpn` passes
+# them and refuses an unpinned build unless it is explicitly allowed.
+#
+# openfortivpn is built from a pinned tag rather than installed from a distribution,
+# because `--saml-login` landed in 1.22 and the versions the distributions ship are
+# older: Ubuntu 22.04 has 1.17.1 with no SAML at all, and 24.04 has 1.21.0 with only
+# `--cookie-on-stdin`. This was measured, not assumed; see pocs/openfortivpn.
+
+ARG BASE_REF=debian:bookworm-slim
+
+# --------------------------------------------------------------------- builder
+FROM ${BASE_REF} AS builder
+
+ARG OPENFORTIVPN_VERSION=1.23.1
+ARG OPENFORTIVPN_SHA256
+ENV DEBIAN_FRONTEND=noninteractive
+
+# build-essential rather than a bare gcc: the upstream configure step cannot link
+# without it and fails with "C compiler cannot create executables".
+RUN apt-get update \
+ && apt-get install --yes --no-install-recommends \
+      autoconf automake build-essential ca-certificates curl libssl-dev \
+      pkg-config python3-pip python3-setuptools python3-venv python3-wheel \
+ && rm -rf /var/lib/apt/lists/*
+
+RUN set -eu; \
+    curl --fail --silent --show-error --location \
+      "https://github.com/adrienverge/openfortivpn/archive/refs/tags/v${OPENFORTIVPN_VERSION}.tar.gz" \
+      -o /tmp/openfortivpn.tar.gz; \
+    echo "${OPENFORTIVPN_SHA256}  /tmp/openfortivpn.tar.gz" | sha256sum --check -; \
+    mkdir /tmp/openfortivpn; \
+    tar --extract --file /tmp/openfortivpn.tar.gz --directory /tmp/openfortivpn --strip-components=1
+
+WORKDIR /tmp/openfortivpn
+RUN ./autogen.sh \
+ && ./configure --prefix=/usr --sysconfdir=/etc \
+ && make -j"$(nproc)" \
+ && make install DESTDIR=/staging
+
+COPY contract /src/contract
+COPY agent /src/agent
+COPY plugins/openfortivpn /src/plugin
+
+RUN python3 -m pip wheel --no-index --no-deps --wheel-dir /wheelhouse \
+      /src/contract /src/agent /src/plugin
+
+# --------------------------------------------------------------------- runtime
+FROM ${BASE_REF} AS runtime
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    PIP_NO_INDEX=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+
+# iptables is not decoration. The FortiClient spike found its kill-switch binary
+# panicking on a nil iptables handle in an image built without it; nftables here
+# provides the same kernel path for our own policy through the nft frontend.
+RUN apt-get update \
+ && apt-get install --yes --no-install-recommends \
+      ca-certificates \
+      iproute2 \
+      nftables \
+      openssl \
+      ppp \
+      python3 \
+      tini \
+ && rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*.deb
+
+COPY --from=builder /staging/usr/bin/openfortivpn /usr/bin/openfortivpn
+COPY --from=builder /wheelhouse /wheelhouse
+RUN python3 -m pip install --no-index --no-deps --break-system-packages \
+      /wheelhouse/*.whl \
+ && rm -rf /wheelhouse /root/.cache
+
+RUN mkdir -p /vpnhub/config /run/vpnhub \
+ && chmod 700 /run/vpnhub
+
+RUN set -eu; \
+    { \
+      echo "openfortivpn=$(openfortivpn --version)"; \
+      echo "pppd=$(pppd --version 2>&1 | head -n 1)"; \
+      echo "architecture=$(dpkg --print-architecture)"; \
+      echo "python=$(python3 --version)"; \
+      echo "agent=$(python3 -c 'import importlib.metadata as m; print(m.version(\"vpnhub-tunnel-agent\"))')"; \
+      echo "contract=$(python3 -c 'import importlib.metadata as m; print(m.version(\"vpnhub-tunnel-contract\"))')"; \
+    } > /vpnhub/build-metadata
+
+LABEL io.vpnhub.driver.kind="fortinet-openfortivpn" \
+      io.vpnhub.driver.contract="1" \
+      io.vpnhub.driver.publishable="false"
+
+ENTRYPOINT ["/usr/bin/tini", "--", "vpnhub-driver"]
+CMD ["serve", "--config", "/vpnhub/config/driver.json"]
+
+HEALTHCHECK --interval=10s --timeout=5s --start-period=30s --retries=3 \
+  CMD ["vpnhub-driver", "health"]

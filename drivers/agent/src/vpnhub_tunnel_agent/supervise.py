@@ -76,11 +76,14 @@ class SupervisedProcess:
         if self._process.stdout is not None:
             self._pumps.append(asyncio.create_task(self._pump(self._process.stdout)))
 
-    async def write_secret(self, value: str) -> None:
-        """Deliver a credential on stdin and close it immediately.
+    async def write_secret(self, value: str, *, close: bool = True) -> None:
+        """Deliver a credential on stdin, and by default close it immediately.
 
         stdin, not argv: an argument list is visible in `/proc` to anything that can
         read it, and it ends up in every diagnostic that records a command line.
+
+        `close=False` keeps the pipe open for a client that prompts again later,
+        such as one asking for a token after the password.
         """
         if self._process is None or self._process.stdin is None:
             raise ProcessError("the vendor process has no open standard input")
@@ -88,7 +91,8 @@ class SupervisedProcess:
             raise ProcessError("the vendor process already consumed its input")
         self._process.stdin.write(value.encode("utf-8"))
         await self._process.stdin.drain()
-        self.close_stdin()
+        if close:
+            self.close_stdin()
 
     def close_stdin(self) -> None:
         if self._process is not None and self._process.stdin is not None:

@@ -1,0 +1,23 @@
+{
+  "$comment": [
+    "Pins for the fortinet-openfortivpn driver image. `python3 vpn.py drivers build",
+    "fortinet-openfortivpn` reads this file and passes every value as a build",
+    "argument. A value left empty makes the build refuse unless --allow-unpinned is",
+    "given, and an unpinned build is never recorded as available for production use.",
+    "Fill base_ref with a digest reference such as debian:bookworm-slim@sha256:<digest>,",
+    "and openfortivpn_sha256 with the checksum of the release tarball you verified."
+  ],
+  "kind": "fortinet-openfortivpn",
+  "contract_version": "1",
+  "publishable": false,
+  "platforms": ["linux/amd64", "linux/arm64"],
+  "build_args": {
+    "BASE_REF": "",
+    "OPENFORTIVPN_VERSION": "1.23.1",
+    "OPENFORTIVPN_SHA256": ""
+  },
+  "local_build": {
+    "image_digest": null,
+    "built_at": null
+  }
+}

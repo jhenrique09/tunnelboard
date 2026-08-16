@@ -1,0 +1,82 @@
+# `fortinet-openfortivpn` driver image
+
+Fortinet SSL VPN, using `openfortivpn` built from a pinned source tag. This is the
+Fortinet driver VPN Hub ships, and the reason is evidence rather than preference:
+
+- `pocs/forticlient-gui/FINDINGS.md` mapped the official FortiClient daemon's local
+  REST and WebSocket API completely, and then **withdrew** it as a container driver.
+  Its `vpn` tunnel worker stops at `Get DBUS session bus address` and spins,
+  allocating without bound — 8 MB at spawn, 1.1 GB at eight seconds, still rising —
+  with almost no syscalls. That build's SSL-VPN worker is coupled to a desktop
+  session, and satisfying one assumption only reveals the next.
+- `pocs/openfortivpn/FINDINGS.md` then brought a SAML tunnel up against the same
+  gateway, with the sign-in in a browser on the host and no credentials in the image.
+
+The official client remains the better answer where a desktop actually exists, which
+is the future desktop shell, outside the container contract.
+
+## What it contains
+
+| Component | Why it is here |
+| --- | --- |
+| `openfortivpn` 1.23.1, built from source | `--saml-login` landed in 1.22; Ubuntu 22.04 ships 1.17.1 and 24.04 ships 1.21.0 |
+| `ppp` | The tunnel is PPP over TLS |
+| `nftables` | The transactional default-deny policy |
+| `iproute2`, `openssl`, `ca-certificates` | Interface inspection and TLS |
+| `tini` | Reaps whatever `pppd` leaves behind |
+| agent + contract + plugin wheels | Built offline in the builder stage |
+
+No compiler survives into the runtime stage, and there is no `socat`: the callback
+bridge the SAML flow needs is part of the agent, supervised like everything else.
+
+## What it needs from the container runtime
+
+- `NET_ADMIN`, with every other capability dropped.
+- **The PPP device cgroup rule**, `c 108:* rmw`. This is the part that is easy to get
+  wrong. The kernel may well support PPP — under OrbStack the driver is built in —
+  but no image ships the `/dev/ppp` node and the runtime denies the major even once
+  the node exists. The driver creates the node itself with `CAP_MKNOD`, which is in
+  the default set, so the cgroup rule is the only thing the operator must grant.
+  Without it `pppd` reports `Operation not permitted` and then misreports it as
+  "this system lacks PPP kernel support", which sends people looking in the wrong
+  place. It does **not** need privileged mode.
+- Published ports: `127.0.0.1:<assigned>:1080/tcp` for the endpoint, and for a SAML
+  gateway `127.0.0.1:<sso_port>:<sso_port>/tcp` for the sign-in callback.
+
+## The SAML callback, and why it is shaped this way
+
+The gateway redirects the operator's browser to `http://127.0.0.1:<sso_port>/?id=…`,
+where `sso_port` comes from the gateway's own `/remote/info`. Two consequences:
+
+- **The port is not ours to choose.** The architecture document preferred a host-side
+  listener on an ephemeral port with the cookie handed to the container on stdin. The
+  ephemeral half is not achievable — the gateway dictates the target — and doing the
+  `id`-to-`SVPNCOOKIE` exchange on the host would mean reimplementing an undocumented
+  gateway endpoint. The exchange stays inside the vendor client, which documents it.
+- **`openfortivpn` binds that listener to loopback** and `--saml-login=<port>` sets
+  only the port. A published container port lands on `eth0`, not on loopback, so the
+  agent bridges `eth0:<sso_port>` to `127.0.0.1:<sso_port>` for the life of the
+  sign-in. It binds the container's own address, never `0.0.0.0`, so it cannot shadow
+  the vendor's own bind.
+
+Because the port is gateway-dictated, two connections to gateways that both use 8020
+cannot sign in at the same time. The host serialises interactive sign-ins for that
+reason; it is a real constraint, not one this design introduced.
+
+## Certificate pinning
+
+Many corporate gateways are not in the public CA store, and this one was not. The
+first connection fails and `openfortivpn` prints the digest to trust; record it as
+the connection's `trusted_cert` option. Note that a successful pinned run still logs
+`Gateway certificate validation failed` at debug level, immediately followed by
+`Gateway certificate digest found in white list` — that is the whitelist path
+working, and the driver deliberately does not treat the first line as a failure.
+
+## Building
+
+```sh
+python3 vpn.py drivers build fortinet-openfortivpn
+```
+
+The build reads `digests.lock` and refuses while a pin is empty. The image is not
+published; it is built on the machine that runs it.

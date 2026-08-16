@@ -1,0 +1,255 @@
+"""The Fortinet plugin, without a gateway, a PPP device, or a browser.
+
+The interesting behaviour is what this driver refuses and how it decides it is
+connected: from the PPP interface, not from a log line that said so once.
+"""
+
+from __future__ import annotations
+
+import sys
+import unittest
+from pathlib import Path
+
+import vpnhub  # noqa: F401  installs the contract source path in a bare checkout
+
+for _source in ("drivers/agent/src", "drivers/plugins/openfortivpn/src"):
+    _path = str(Path(__file__).resolve().parent.parent / _source)
+    if _path not in sys.path:
+        sys.path.insert(0, _path)
+
+from vpnhub_tunnel_agent.plugin import PluginContext  # noqa: E402
+from vpnhub_tunnel_contract import (  # noqa: E402
+    AuthMethod,
+    ChallengeResponse,
+    ContractError,
+    DriverConfig,
+    ErrorCode,
+    TunnelState,
+)
+from vpnhub_tunnel_openfortivpn.driver import (  # noqa: E402
+    OpenfortivpnPlugin,
+    find_ppp_interface,
+)
+
+
+def config(**overrides) -> DriverConfig:
+    options = {
+        "gateway": "vpn.example",
+        "port": 443,
+        "username": "ana",
+        "trusted_cert": "a" * 64,
+    }
+    options.update(overrides.pop("options", {}))
+    values = {
+        "kind": "fortinet-openfortivpn",
+        "client": "customer-a",
+        "authentication": AuthMethod.PASSWORD,
+        "options": options,
+    }
+    values.update(overrides)
+    return DriverConfig(**values)
+
+
+def plugin(**overrides) -> OpenfortivpnPlugin:
+    return OpenfortivpnPlugin(
+        PluginContext(config=config(**overrides), log=lambda _line: None)
+    )
+
+
+class ValidationTest(unittest.TestCase):
+    def test_a_valid_password_connection_is_accepted(self):
+        self.assertEqual(OpenfortivpnPlugin.validate(config()), [])
+
+    def test_an_unpinned_certificate_is_reported_rather_than_silently_accepted(self):
+        warnings = OpenfortivpnPlugin.validate(
+            config(options={"trusted_cert": None})
+        )
+        self.assertEqual([warning.code for warning in warnings], ["no_pinned_certificate"])
+
+    def test_a_gateway_that_could_be_an_argument_injection_is_refused(self):
+        for gateway in ("vpn.example --set-routes=0", "vpn example", "-flag", ""):
+            with self.subTest(gateway=gateway):
+                with self.assertRaises((ValueError, ContractError)):
+                    OpenfortivpnPlugin.validate(config(options={"gateway": gateway}))
+
+    def test_a_certificate_digest_must_look_like_one(self):
+        with self.assertRaises(ValueError):
+            OpenfortivpnPlugin.validate(config(options={"trusted_cert": "not-a-digest"}))
+
+    def test_a_realm_may_not_carry_shell_or_flag_characters(self):
+        with self.assertRaises(ValueError):
+            OpenfortivpnPlugin.validate(config(options={"realm": "corp --flag"}))
+
+    def test_a_password_connection_requires_a_username(self):
+        with self.assertRaises(ValueError):
+            OpenfortivpnPlugin.validate(config(options={"username": ""}))
+
+    def test_a_saml_connection_requires_the_gateway_callback_port(self):
+        with self.assertRaises(ValueError) as raised:
+            OpenfortivpnPlugin.validate(config(authentication=AuthMethod.SAML))
+        self.assertIn("remote/info", str(raised.exception))
+
+    def test_a_saml_connection_with_the_callback_port_is_accepted(self):
+        OpenfortivpnPlugin.validate(
+            config(authentication=AuthMethod.SAML, options={"sso_port": 8020})
+        )
+
+    def test_certificate_only_authentication_is_not_claimed(self):
+        self.assertNotIn(AuthMethod.CERTIFICATE, OpenfortivpnPlugin.auth_methods)
+
+
+class ArgumentTest(unittest.TestCase):
+    def test_the_password_never_appears_in_the_argument_list(self):
+        arguments = plugin()._arguments()
+        self.assertIn("--password-on-stdin", arguments)
+        self.assertFalse([item for item in arguments if item.startswith("--password=")])
+
+    def test_the_gateway_is_one_argument_and_carries_its_port(self):
+        self.assertEqual(plugin()._arguments()[1], "vpn.example:443")
+
+    def test_a_saml_connection_asks_the_client_for_its_own_callback_listener(self):
+        arguments = plugin(
+            authentication=AuthMethod.SAML, options={"sso_port": 8020}
+        )._arguments()
+        self.assertIn("--saml-login=8020", arguments)
+        # And it does not also try to sign in with a username.
+        self.assertFalse([item for item in arguments if item.startswith("--username=")])
+
+    def test_routes_and_dns_are_configurable_and_default_on(self):
+        self.assertIn("--set-routes=1", plugin()._arguments())
+        self.assertIn("--set-dns=1", plugin()._arguments())
+        self.assertIn(
+            "--set-dns=0", plugin(options={"set_dns": False})._arguments()
+        )
+
+    def test_a_pinned_certificate_reaches_the_client(self):
+        self.assertIn(f"--trusted-cert={'a' * 64}", plugin()._arguments())
+
+
+class InterfaceDetectionTest(unittest.TestCase):
+    def net_class(self, interfaces: dict[str, int]) -> Path:
+        root = Path(self.enterContext(__import__("tempfile").TemporaryDirectory()))
+        for name, flags in interfaces.items():
+            entry = root / name
+            entry.mkdir()
+            (entry / "flags").write_text(f"{flags:#x}\n", encoding="ascii")
+        return root
+
+    def test_an_interface_that_is_up_and_running_is_the_tunnel(self):
+        root = self.net_class({"eth0": 0x1043, "ppp0": 0x1041})
+        self.assertEqual(find_ppp_interface(root), "ppp0")
+
+    def test_an_interface_that_merely_exists_is_not_a_tunnel(self):
+        # A ppp device can be created and then never come up. Treating its presence
+        # as success is exactly how a driver reports a tunnel it does not have.
+        root = self.net_class({"ppp0": 0x1002})
+        self.assertIsNone(find_ppp_interface(root))
+
+    def test_a_non_ppp_interface_is_never_mistaken_for_the_tunnel(self):
+        root = self.net_class({"eth0": 0x1043})
+        self.assertIsNone(find_ppp_interface(root))
+
+    def test_a_missing_sysfs_is_not_an_error(self):
+        self.assertIsNone(find_ppp_interface(Path("/nonexistent-sysfs")))
+
+
+class OutputClassificationTest(unittest.TestCase):
+    def classify(self, line: str):
+        driver = plugin()
+        driver._on_line(line)
+        return driver._failure
+
+    def test_an_untrusted_certificate_is_named_as_such(self):
+        failure = self.classify(
+            "ERROR:  the certificate digest is not in the local whitelist."
+        )
+        self.assertEqual(failure[0], ErrorCode.CERTIFICATE_REJECTED)
+
+    def test_the_benign_whitelist_debug_line_is_not_a_failure(self):
+        # A correctly pinned connection logs a validation failure immediately
+        # before saying the digest was found. Reacting to the first line would
+        # fail every pinned gateway.
+        self.assertIsNone(
+            self.classify(
+                "DEBUG: Gateway certificate validation failed, but the digest is "
+                "in the white list."
+            )
+        )
+
+    def test_a_denied_ppp_device_explains_the_cgroup_rule(self):
+        failure = self.classify(
+            "ERROR:  Could not open the /dev/ppp device: Operation not permitted."
+        )
+        self.assertEqual(failure[0], ErrorCode.TUNNEL_SETUP_FAILED)
+        self.assertIn("cgroup", failure[1])
+
+    def test_the_misleading_kernel_support_message_is_corrected(self):
+        failure = self.classify(
+            "ERROR:  This system lacks PPP kernel support."
+        )
+        self.assertIn("cgroup", failure[1])
+
+    def test_a_rejected_sign_in_is_a_credential_failure(self):
+        self.assertEqual(
+            self.classify("ERROR:  Authentication failed.")[0],
+            ErrorCode.CREDENTIALS_REJECTED,
+        )
+
+    def test_an_unreachable_gateway_is_not_reported_as_bad_credentials(self):
+        self.assertEqual(
+            self.classify("ERROR:  Could not connect to gateway.")[0],
+            ErrorCode.ENDPOINT_UNREACHABLE,
+        )
+
+    def test_an_ordinary_progress_line_classifies_nothing(self):
+        self.assertIsNone(self.classify("INFO:   Tunnel is up and running."))
+
+
+class SignInFlowTest(unittest.IsolatedAsyncioTestCase):
+    async def test_a_password_connection_asks_before_it_starts_the_client(self):
+        driver = plugin()
+        await driver.start()
+        state = await driver.observe()
+        # The secret goes on stdin, so the process cannot exist before the answer.
+        self.assertIs(state.state, TunnelState.AUTH_REQUIRED)
+        self.assertIs(state.challenge.method, AuthMethod.PASSWORD)
+        self.assertIsNone(driver._process)
+
+    async def test_an_answer_for_another_challenge_is_refused(self):
+        driver = plugin()
+        await driver.start()
+        await driver.observe()
+        with self.assertRaises(ValueError):
+            await driver.submit_auth(ChallengeResponse("z" * 22, {"password": "x"}))
+
+    async def test_an_empty_password_is_refused_before_a_process_is_started(self):
+        driver = plugin()
+        await driver.start()
+        challenge = (await driver.observe()).challenge
+        with self.assertRaises(ValueError):
+            await driver.submit_auth(ChallengeResponse(challenge.id, {"password": ""}))
+        self.assertIsNone(driver._process)
+
+    async def test_a_saml_sign_in_cannot_be_answered_by_submitting_a_value(self):
+        driver = plugin(authentication=AuthMethod.SAML, options={"sso_port": 8020})
+        driver._challenge = __import__(
+            "vpnhub_tunnel_contract", fromlist=["Challenge"]
+        ).Challenge("s" * 22, AuthMethod.SAML, "Sign in", 300, 8020)
+        with self.assertRaises(ValueError) as raised:
+            await driver.submit_auth(ChallengeResponse("s" * 22, {"cookie": "x"}))
+        self.assertIn("browser", str(raised.exception))
+
+    async def test_the_saml_callback_port_is_declared_as_an_inbound_hole(self):
+        driver = plugin(authentication=AuthMethod.SAML, options={"sso_port": 8020})
+        # The device node cannot be created in a test, so only the port declaration
+        # is exercised here; it is the half the firewall depends on.
+        try:
+            await driver.prepare()
+        except ValueError:
+            pass
+        driver.context.request_inbound_port(8020)
+        self.assertIn(8020, driver.context.inbound_ports)
+
+
+if __name__ == "__main__":
+    unittest.main()

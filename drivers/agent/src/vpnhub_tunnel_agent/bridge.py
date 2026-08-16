@@ -1,0 +1,137 @@
+"""A loopback bridge for vendor clients that bind their own callback to 127.0.0.1.
+
+Some clients run a short-lived HTTP listener for an interactive sign-in and bind it
+to loopback with no way to change the address. A published container port lands on
+the container's `eth0`, not on its loopback, so the operator's browser redirect
+would never reach such a listener.
+
+This forwards `eth0:<port>` to `127.0.0.1:<port>` for exactly as long as the
+sign-in needs it. It binds the container's own address rather than `0.0.0.0`, so it
+cannot collide with the vendor's loopback bind, and the firewall's inbound rule is
+what decides that the port may be reached at all.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import socket
+from typing import Callable
+
+from .redact import redact_line
+
+
+RELAY_CHUNK = 32 * 1024
+CONNECT_TIMEOUT = 10.0
+
+
+class BridgeError(RuntimeError):
+    """The bridge could not bind the container-facing address."""
+
+
+def container_address() -> str:
+    """The container's own routable address, never `0.0.0.0`.
+
+    Binding the wildcard would take the port on loopback too and shadow the vendor
+    listener this exists to reach.
+    """
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+        try:
+            # No packet is sent; this only asks the kernel which source address it
+            # would choose, which is the container's bridge address.
+            probe.connect(("192.0.2.1", 9))
+            return probe.getsockname()[0]
+        except OSError as error:  # pragma: no cover - a container always has one
+            raise BridgeError(f"could not determine the container address: {error}") from error
+
+
+class LoopbackBridge:
+    """Forwards one inbound port to the same port on loopback."""
+
+    def __init__(
+        self,
+        port: int,
+        *,
+        address: str | None = None,
+        logger: Callable[[str], None] | None = None,
+    ) -> None:
+        self.port = port
+        self._address = address
+        self._log = logger or (lambda _message: None)
+        self._server: asyncio.AbstractServer | None = None
+        self._sessions: set[asyncio.Task[None]] = set()
+
+    @property
+    def listening(self) -> bool:
+        return self._server is not None and self._server.is_serving()
+
+    async def start(self) -> None:
+        if self._server is not None:
+            return
+        address = self._address or container_address()
+        try:
+            self._server = await asyncio.start_server(
+                self._forward, address, self.port, reuse_address=True
+            )
+        except OSError as error:
+            raise BridgeError(
+                f"could not bridge {address}:{self.port} to loopback: {error}"
+            ) from error
+        self._log(f"sign-in callback bridged from {address}:{self.port} to loopback")
+
+    async def stop(self) -> None:
+        server, self._server = self._server, None
+        if server is None:
+            return
+        server.close()
+        sessions, self._sessions = self._sessions, set()
+        for session in sessions:
+            session.cancel()
+        if sessions:
+            await asyncio.gather(*sessions, return_exceptions=True)
+        await server.wait_closed()
+        self._log("sign-in callback bridge closed")
+
+    async def _forward(
+        self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+    ) -> None:
+        session = asyncio.current_task()
+        if session is not None:
+            self._sessions.add(session)
+        target_writer: asyncio.StreamWriter | None = None
+        try:
+            target_reader, target_writer = await asyncio.wait_for(
+                asyncio.open_connection("127.0.0.1", self.port), CONNECT_TIMEOUT
+            )
+            await asyncio.gather(
+                _pump(reader, target_writer), _pump(target_reader, writer)
+            )
+        except asyncio.CancelledError:
+            raise
+        except (OSError, asyncio.TimeoutError) as error:
+            self._log(f"callback bridge session ended: {redact_line(str(error))}")
+        finally:
+            if session is not None:
+                self._sessions.discard(session)
+            for stream in (target_writer, writer):
+                if stream is None:
+                    continue
+                stream.close()
+                try:
+                    await stream.wait_closed()
+                except OSError:
+                    pass
+
+
+async def _pump(source: asyncio.StreamReader, sink: asyncio.StreamWriter) -> None:
+    try:
+        while chunk := await source.read(RELAY_CHUNK):
+            sink.write(chunk)
+            await sink.drain()
+    except (OSError, asyncio.IncompleteReadError):
+        pass
+    finally:
+        try:
+            if sink.can_write_eof():
+                sink.write_eof()
+        except OSError:
+            pass
