@@ -1,0 +1,54 @@
+# Tunnel drivers
+
+Implementation of the seam described in `../TUNNEL_DRIVER_ARCHITECTURE.md`. VPN Hub
+routes to a local SOCKS5 endpoint owned by a tunnel driver; it does not depend on the
+vendor process used to create that endpoint.
+
+## Layout and dependency direction
+
+```text
+contract/    types only, standard library only, no vendor knowledge
+agent/       the in-container supervisor; depends on contract
+plugins/     one vendor implementation each, installed alone in one image
+images/      one directory per image, Dockerfile and pinned digests beside it
+```
+
+The direction is one-way and it is the point of the split:
+
+- The host application (`../vpnhub/`) depends on `contract` **only**. It must never
+  import `agent` or a plugin; it talks to them through the versioned command and JSON
+  contract, invoked as argument arrays through the container runtime adapter.
+- `agent` and the plugins are never installed in the host environment. The host wheel
+  in `../pyproject.toml` packages `vpnhub_tunnel_contract` and nothing else from here,
+  and `tests/test_driver_contract.py` asserts that.
+- A change in `contract` is a breaking change for every image. Keep it small for that
+  reason, not for elegance.
+
+## Images
+
+| Image | Client | Auth methods | Source |
+| --- | --- | --- | --- |
+| `openvpn3-linux` | Official OpenVPN 3 Linux client, over its D-Bus services | password, certificate, otp | `images/openvpn3-linux/` |
+| `openfortivpn` | `openfortivpn` 1.23.1 built from source, with `pppd` | password, otp, saml | `images/openfortivpn/` |
+
+Both images carry the agent's own SOCKS5 server and kill switch, so neither Gluetun nor
+the separate `go-socks5-proxy` sidecar is involved. `gluetun-openvpn` remains registered
+on the host as a legacy driver so connections that work today keep working; nothing new
+is built on it.
+
+Neither image is published. They are built locally with `python3 vpn.py drivers build
+<kind>`, and the recorded local digest satisfies the pinned-digest policy in place of a
+registry reference. See each image's README for what it contains and what it needs from
+the container runtime.
+
+## What every driver owes the host
+
+Stated at the level of the seam, because it is what makes carrying several vendors cheap:
+
+> The SOCKS5 endpoint must not carry traffic while the tunnel is not established.
+
+Two mechanisms satisfy that and the agent uses both, because they fail differently: a
+default-deny firewall installed *before* the proxy ever starts, which holds even when
+the driver process itself is wedged, and proxy shutdown the moment tunnel state changes,
+which is faster than any reconciliation loop and also drops connections that were
+already established. A driver that implements only the second is not compliant.

@@ -1,0 +1,257 @@
+"""The wire contract is the agreement between host and container images.
+
+These tests guard the two things a contract change can silently break: the JSON
+shape both sides parse, and the dependency direction that keeps the host
+application out of a privileged container.
+"""
+
+from __future__ import annotations
+
+import json
+import tomllib
+import unittest
+from pathlib import Path
+
+import vpnhub  # noqa: F401  imports the contract source path in a bare checkout
+from vpnhub_tunnel_contract import (
+    CONTRACT_VERSION,
+    AuthMethod,
+    Capabilities,
+    Challenge,
+    ChallengeResponse,
+    ContractError,
+    DriverConfig,
+    Endpoint,
+    ErrorCode,
+    Observation,
+    TunnelState,
+)
+
+
+ROOT = Path(__file__).resolve().parent.parent
+CONTRACT_ROOT = ROOT / "drivers" / "contract"
+
+
+class ContractVersionTest(unittest.TestCase):
+    def test_every_payload_declares_the_same_version(self):
+        capabilities = Capabilities("openvpn3-linux", (AuthMethod.PASSWORD,))
+        self.assertEqual(capabilities.contract_version, CONTRACT_VERSION)
+        self.assertEqual(
+            capabilities.to_dict()["contract_version"], CONTRACT_VERSION
+        )
+
+    def test_a_foreign_version_is_refused_rather_than_degraded(self):
+        payload = Capabilities("openvpn3-linux", (AuthMethod.PASSWORD,)).to_dict()
+        payload["contract_version"] = "2"
+        with self.assertRaises(ContractError) as raised:
+            Capabilities.from_dict(payload)
+        self.assertIn(CONTRACT_VERSION, str(raised.exception))
+
+
+class CapabilitiesTest(unittest.TestCase):
+    def test_round_trip(self):
+        original = Capabilities(
+            "openfortivpn", (AuthMethod.PASSWORD, AuthMethod.SAML)
+        )
+        self.assertEqual(Capabilities.from_dict(original.to_dict()), original)
+
+    def test_declaration_holds_only_the_closed_method_set(self):
+        payload = Capabilities("openfortivpn", (AuthMethod.SAML,)).to_dict()
+        self.assertEqual(
+            sorted(payload), ["auth_methods", "contract_version", "kind"]
+        )
+
+    def test_unknown_method_is_rejected(self):
+        with self.assertRaises(ContractError):
+            Capabilities.from_dict(
+                {
+                    "contract_version": CONTRACT_VERSION,
+                    "kind": "openfortivpn",
+                    "auth_methods": ["kerberos"],
+                }
+            )
+
+    def test_empty_method_list_is_rejected(self):
+        with self.assertRaises(ContractError):
+            Capabilities("openfortivpn", ())
+
+    def test_interactive_is_derived_from_the_method(self):
+        self.assertFalse(AuthMethod.PASSWORD.interactive)
+        self.assertFalse(AuthMethod.CERTIFICATE.interactive)
+        self.assertTrue(AuthMethod.OTP.interactive)
+        self.assertTrue(AuthMethod.SAML.interactive)
+
+
+class DriverConfigTest(unittest.TestCase):
+    def config(self, **overrides) -> DriverConfig:
+        values = {
+            "kind": "openfortivpn",
+            "client": "customer-a",
+            "authentication": AuthMethod.SAML,
+            "endpoints": (Endpoint("203.0.113.10", 443),),
+            "options": {"gateway": "vpn.example", "port": 443},
+        }
+        values.update(overrides)
+        return DriverConfig(**values)
+
+    def test_round_trip(self):
+        original = self.config(internal_probe=("10.0.0.5", 53))
+        self.assertEqual(DriverConfig.from_dict(original.to_dict()), original)
+
+    def test_endpoints_must_be_literal_addresses(self):
+        # The firewall is installed before any name can be resolved, so a hostname
+        # here would mean a hole the driver cannot express.
+        with self.assertRaises(ContractError):
+            Endpoint("vpn.example", 443)
+
+    def test_client_name_is_validated_before_it_reaches_a_path_or_argv(self):
+        for name in ("../escape", "Customer", "", "a" * 64):
+            with self.subTest(name=name), self.assertRaises(ContractError):
+                self.config(client=name)
+
+    def test_required_option_names_the_driver_that_wanted_it(self):
+        with self.assertRaises(ContractError) as raised:
+            self.config().require_option("realm")
+        self.assertIn("openfortivpn", str(raised.exception))
+
+    def test_configuration_carries_no_secret_field(self):
+        payload = self.config().to_dict()
+        self.assertNotIn("password", payload)
+        self.assertNotIn("cookie", payload)
+
+
+class ObservationTest(unittest.TestCase):
+    def observation(self, **overrides) -> Observation:
+        values = {
+            "state": TunnelState.CONNECTED,
+            "kind": "openvpn3-linux",
+            "client": "customer-a",
+            "killswitch_active": True,
+            "proxy_listening": True,
+            "tunnel_interface": "tun0",
+        }
+        values.update(overrides)
+        return Observation(**values)
+
+    def test_round_trip(self):
+        original = self.observation(
+            challenge=Challenge("a" * 22, AuthMethod.OTP, "Enter the code")
+        )
+        self.assertEqual(Observation.from_dict(original.to_dict()), original)
+
+    def test_health_is_the_conjunction_not_the_process(self):
+        self.assertTrue(self.observation().healthy)
+        self.assertFalse(self.observation(killswitch_active=False).healthy)
+        self.assertFalse(self.observation(proxy_listening=False).healthy)
+        self.assertFalse(
+            self.observation(state=TunnelState.CONNECTING).healthy
+        )
+
+    def test_message_is_bounded(self):
+        observed = Observation.from_dict(
+            {**self.observation().to_dict(), "message": "x" * 4000}
+        )
+        self.assertEqual(len(observed.message), 500)
+
+    def test_unknown_state_is_rejected_rather_than_mapped_to_unknown(self):
+        with self.assertRaises(ContractError):
+            Observation.from_dict({**self.observation().to_dict(), "state": "flapping"})
+
+    def test_error_codes_are_stable_identifiers(self):
+        self.assertEqual(ErrorCode.TUNNEL_LOST.value, "tunnel_lost")
+
+
+class ChallengeTest(unittest.TestCase):
+    def test_identifier_must_be_unpredictable_sized(self):
+        with self.assertRaises(ContractError):
+            Challenge("short", AuthMethod.OTP)
+
+    def test_expiry_is_bounded(self):
+        with self.assertRaises(ContractError):
+            Challenge("a" * 22, AuthMethod.SAML, expires_in=86400)
+
+    def test_response_repr_does_not_leak_the_answer(self):
+        response = ChallengeResponse("a" * 22, {"password": "s3cret"})
+        self.assertNotIn("s3cret", repr(response))
+
+    def test_response_requires_a_matching_identifier_shape(self):
+        with self.assertRaises(ContractError):
+            ChallengeResponse("../etc", {"password": "x"})
+
+    def test_response_rejects_an_empty_answer(self):
+        with self.assertRaises(ContractError):
+            ChallengeResponse("a" * 22, {})
+
+
+class SchemaTest(unittest.TestCase):
+    """The published schemas and the dataclasses must not drift apart."""
+
+    def schema(self, name: str) -> dict:
+        path = (
+            CONTRACT_ROOT
+            / "src/vpnhub_tunnel_contract/schema"
+            / f"{name}-{CONTRACT_VERSION}.json"
+        )
+        return json.loads(path.read_text(encoding="utf-8"))
+
+    def test_capabilities_schema_matches_the_emitted_document(self):
+        schema = self.schema("capabilities")
+        emitted = Capabilities("openvpn3-linux", (AuthMethod.PASSWORD,)).to_dict()
+        self.assertEqual(sorted(schema["properties"]), sorted(emitted))
+        self.assertEqual(schema["properties"]["contract_version"]["const"], CONTRACT_VERSION)
+
+    def test_observation_schema_covers_every_state_and_error_code(self):
+        schema = self.schema("observation")
+        self.assertEqual(
+            sorted(schema["properties"]["state"]["enum"]),
+            sorted(state.value for state in TunnelState),
+        )
+        self.assertEqual(
+            sorted(schema["properties"]["error_code"]["enum"]),
+            sorted(code.value for code in ErrorCode),
+        )
+
+    def test_driver_config_schema_matches_the_emitted_document(self):
+        schema = self.schema("driver-config")
+        emitted = DriverConfig(
+            "openvpn3-linux", "customer-a", AuthMethod.PASSWORD
+        ).to_dict()
+        self.assertEqual(sorted(schema["properties"]), sorted(emitted))
+
+
+class DependencyDirectionTest(unittest.TestCase):
+    """The host application must never end up inside a privileged container."""
+
+    def test_contract_declares_no_dependency(self):
+        manifest = tomllib.loads(
+            (CONTRACT_ROOT / "pyproject.toml").read_text(encoding="utf-8")
+        )
+        self.assertEqual(manifest["project"]["dependencies"], [])
+
+    def test_host_wheel_packages_the_contract_and_not_the_agent(self):
+        manifest = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+        packages = manifest["tool"]["setuptools"]["packages"]
+        self.assertIn("vpnhub_tunnel_contract", packages)
+        self.assertNotIn("vpnhub_tunnel_agent", packages)
+        self.assertFalse([name for name in packages if name.startswith("vpnhub_tunnel_")
+                          and name != "vpnhub_tunnel_contract"])
+
+    def test_host_application_does_not_import_the_agent_or_a_plugin(self):
+        forbidden = ("vpnhub_tunnel_agent", "vpnhub_tunnel_openvpn3",
+                     "vpnhub_tunnel_openfortivpn")
+        for module in sorted((ROOT / "vpnhub").glob("*.py")):
+            source = module.read_text(encoding="utf-8")
+            for name in forbidden:
+                with self.subTest(module=module.name, forbidden=name):
+                    self.assertNotIn(name, source)
+
+    def test_driver_images_do_not_carry_the_web_application(self):
+        for dockerfile in sorted((ROOT / "drivers/images").glob("*/Dockerfile")):
+            source = dockerfile.read_text(encoding="utf-8").lower()
+            for name in ("fastapi", "uvicorn", "sqlite3", "web/build"):
+                with self.subTest(image=dockerfile.parent.name, forbidden=name):
+                    self.assertNotIn(name, source)
+
+
+if __name__ == "__main__":
+    unittest.main()

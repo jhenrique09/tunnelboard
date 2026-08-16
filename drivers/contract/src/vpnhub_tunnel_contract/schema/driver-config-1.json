@@ -1,0 +1,51 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://vpnhub.local/schema/driver-config-1.json",
+  "title": "VPN Hub tunnel driver configuration, contract version 1",
+  "description": "The read-only document mounted at /vpnhub/config/driver.json. It never carries secrets: credentials, OTPs, and SAML material arrive on stdin or the control socket at the moment they are needed.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["contract_version", "kind", "client", "authentication"],
+  "properties": {
+    "contract_version": { "const": "1" },
+    "kind": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{0,62}$",
+      "description": "The driver kind this configuration targets. The agent refuses a mismatch."
+    },
+    "client": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,62}$" },
+    "authentication": {
+      "enum": ["password", "certificate", "otp", "saml"],
+      "description": "The method this connection uses. Capability is what the driver can do; this is what it must do here."
+    },
+    "endpoints": {
+      "type": "array",
+      "maxItems": 16,
+      "description": "Literal addresses the kill switch may open holes for. Resolved by the host so the firewall can be installed before any name lookup exists.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["address", "port"],
+        "properties": {
+          "address": { "type": "string", "minLength": 2, "maxLength": 45 },
+          "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+          "protocol": { "enum": ["tcp", "udp"], "default": "tcp" }
+        }
+      }
+    },
+    "options": {
+      "type": "object",
+      "description": "Vendor options validated by the selected driver. A typed schema per driver, never an arbitrary environment map."
+    },
+    "internal_probe": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["host", "port"],
+      "description": "An optional in-tunnel TCP target that must succeed before the driver reports healthy.",
+      "properties": {
+        "host": { "type": "string", "minLength": 1, "maxLength": 253 },
+        "port": { "type": "integer", "minimum": 1, "maximum": 65535 }
+      }
+    }
+  }
+}

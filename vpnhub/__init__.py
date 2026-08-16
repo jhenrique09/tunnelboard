@@ -1,5 +1,19 @@
 """Reusable VPN Hub application package."""
 
+import sys
+from importlib.util import find_spec
+from pathlib import Path
+
+# The host application depends on the tunnel driver contract and on nothing else
+# from `drivers/`. An installed build gets it from the wheel; a checkout that is
+# only on sys.path gets it from the source tree, so `python3 vpn.py` and the test
+# suite behave the same before anyone runs pip. The agent and the vendor plugins
+# are deliberately not reachable this way: the host must never import them.
+if find_spec("vpnhub_tunnel_contract") is None:  # pragma: no cover - import wiring
+    _contract_source = Path(__file__).resolve().parent.parent / "drivers/contract/src"
+    if (_contract_source / "vpnhub_tunnel_contract").is_dir():
+        sys.path.insert(0, str(_contract_source))
+
 from .core import (
     Client,
     DatabaseTarget,

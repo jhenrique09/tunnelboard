@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=80,<81"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "vpnhub-tunnel-contract"
+version = "1.0.0"
+description = "Versioned wire contract shared by the VPN Hub host adapter and tunnel driver images"
+requires-python = ">=3.10"
+# Intentionally empty. This package is the agreement between host and container;
+# giving it a dependency would give both sides one.
+dependencies = []
+
+[tool.setuptools]
+package-dir = { "" = "src" }
+packages = ["vpnhub_tunnel_contract"]
+
+[tool.setuptools.package-data]
+vpnhub_tunnel_contract = ["schema/*.json"]
