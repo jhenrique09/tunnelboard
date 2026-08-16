@@ -25,19 +25,17 @@ from string import Template
 from typing import Any, Callable, Mapping, Sequence
 from urllib.parse import urlparse
 
-from vpnhub_tunnel_contract import CONTAINER_SOCKS_PORT, AuthMethod, DriverConfig, Endpoint
+from vpnhub_tunnel_contract import AuthMethod, DriverConfig, Endpoint
 
 from .drivers import (
     DEFAULT_DRIVER,
+    # Re-exported: the API still publishes it as a derived v1 alias.
+    SUPPORTED_VPN_TYPES,
+    DriverDescriptor,
     build_local_image,
     catalogue,
-    image_probe,
-    DRIVERS_BY_KIND,
-    SUPPORTED_VPN_TYPES,
-    VPN_TYPE_LABELS,
-    VPN_TYPE_PROFILE_SUFFIX,
-    DriverDescriptor,
     driver_for,
+    image_probe,
     local_image_reference,
     parse_authentication,
     resolve_driver_kind,

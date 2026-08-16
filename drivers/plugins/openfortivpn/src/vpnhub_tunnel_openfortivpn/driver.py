@@ -27,7 +27,6 @@ serialises interactive sign-ins instead.
 
 from __future__ import annotations
 
-import asyncio
 import os
 import re
 import stat

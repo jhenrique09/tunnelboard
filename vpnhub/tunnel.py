@@ -36,7 +36,6 @@ from vpnhub_tunnel_contract import (
 from .core import (
     Client,
     Settings,
-    compose_path,
     prepare_openvpn_runtime_profile,
     write_driver_config,
 )

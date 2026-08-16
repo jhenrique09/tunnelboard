@@ -15,13 +15,12 @@ from __future__ import annotations
 import json
 import os
 import re
-import subprocess
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Callable, Iterable, Mapping, Sequence
+from typing import Any, Callable, Mapping
 
-from vpnhub_tunnel_contract import CONTRACT_VERSION, AuthMethod, ContractError
+from vpnhub_tunnel_contract import CONTRACT_VERSION, AuthMethod
 
 from .errors import VpnHubError
 from .runtime import RuntimeAdapter
