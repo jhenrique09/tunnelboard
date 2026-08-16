@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=80,<81"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "vpnhub-tunnel-agent"
+version = "1.0.0"
+description = "In-container supervisor, kill switch and SOCKS5 endpoint for VPN Hub tunnel driver images"
+requires-python = ">=3.11"
+# The contract and the standard library. No HTTP framework, no database, no
+# third-party SOCKS5 or process supervisor: this package is installed inside a
+# container that holds NET_ADMIN, so every dependency is attack surface there.
+dependencies = ["vpnhub-tunnel-contract==1.0.0"]
+
+[project.scripts]
+vpnhub-driver = "vpnhub_tunnel_agent.cli:main"
+
+[tool.setuptools]
+package-dir = { "" = "src" }
+packages = ["vpnhub_tunnel_agent"]

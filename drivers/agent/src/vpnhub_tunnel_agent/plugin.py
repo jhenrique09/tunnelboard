@@ -1,0 +1,122 @@
+"""What a vendor plugin implements, and what the agent does for it.
+
+The split is deliberate. A plugin owns exactly one thing — translating a vendor
+client into `VendorState` — and owns none of the things every driver must get
+identically right. The firewall, the proxy, the control socket, redaction, health,
+and the challenge lifecycle live in the agent, so a new vendor cannot get them
+subtly wrong.
+"""
+
+from __future__ import annotations
+
+import secrets
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from typing import Callable
+
+from vpnhub_tunnel_contract import (
+    AuthMethod,
+    Capabilities,
+    Challenge,
+    ChallengeResponse,
+    DriverConfig,
+    ErrorCode,
+    TunnelState,
+    ValidationWarning,
+)
+
+
+CHALLENGE_ID_BYTES = 24
+
+
+def new_challenge_id() -> str:
+    """An unpredictable, single-use identifier for one authentication request."""
+    return secrets.token_urlsafe(CHALLENGE_ID_BYTES)
+
+
+@dataclass(frozen=True)
+class VendorState:
+    """A plugin's whole report. The agent composes the wire `Observation` from it.
+
+    A plugin never reports whether the kill switch is active or the proxy is
+    listening, because it does not own either. That is what keeps "healthy" from
+    degrading into "my process is running".
+    """
+
+    state: TunnelState
+    tunnel_interface: str | None = None
+    error_code: ErrorCode = ErrorCode.NONE
+    message: str = ""
+    challenge: Challenge | None = None
+
+
+@dataclass
+class PluginContext:
+    """The services the agent lends a plugin for the life of one connection."""
+
+    config: DriverConfig
+    log: Callable[[str], None]
+    # Ports the agent must open inbound for a vendor client that runs its own
+    # loopback listener. Declared here so the firewall stays the single place
+    # that decides what may enter, and so the hole is visible in the ruleset.
+    inbound_ports: list[int] = field(default_factory=list)
+
+    def request_inbound_port(self, port: int) -> None:
+        if port not in self.inbound_ports:
+            self.inbound_ports.append(port)
+
+
+class TunnelPlugin:
+    """Base class for a vendor implementation. Satisfies `TunnelDriver`."""
+
+    kind: str = ""
+    auth_methods: tuple[AuthMethod, ...] = ()
+
+    def __init__(self, context: PluginContext) -> None:
+        self.context = context
+
+    @classmethod
+    def declared_capabilities(cls) -> Capabilities:
+        return Capabilities(kind=cls.kind, auth_methods=cls.auth_methods)
+
+    def capabilities(self) -> Capabilities:
+        return self.declared_capabilities()
+
+    @classmethod
+    def validate(cls, config: DriverConfig) -> Sequence[ValidationWarning]:
+        """Reject a configuration this vendor cannot serve, before any container work."""
+        if config.kind != cls.kind:
+            raise ValueError(
+                f"this image runs the {cls.kind} driver; the configuration asks for "
+                f"{config.kind}"
+            )
+        if config.authentication not in cls.auth_methods:
+            declared = ", ".join(method.value for method in cls.auth_methods)
+            raise ValueError(
+                f"{cls.kind} cannot perform {config.authentication.value} "
+                f"authentication; it declares: {declared}"
+            )
+        return ()
+
+    async def prepare(self) -> None:
+        """Work that must happen before the firewall closes, such as resolution."""
+
+    async def start(self) -> None:
+        """Start the vendor client. Returns once it is supervised, not once it is up."""
+        raise NotImplementedError
+
+    async def observe(self) -> VendorState:
+        raise NotImplementedError
+
+    async def submit_auth(self, response: ChallengeResponse) -> None:
+        """Answer the active challenge. Raise `ValueError` on a rejected answer."""
+        raise NotImplementedError(
+            f"{self.kind} declared an interactive method but cannot accept a response"
+        )
+
+    async def cancel_auth(self, challenge_id: str) -> None:
+        """Abandon the pending login. The default is to stop the vendor client."""
+        await self.stop()
+
+    async def stop(self) -> None:
+        raise NotImplementedError

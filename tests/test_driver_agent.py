@@ -1,0 +1,725 @@
+"""The in-container supervisor, exercised without a container.
+
+Everything here runs offline: no vendor client, no nftables, no VPN. What is under
+test is the ordering and the failure behaviour that the kill-switch invariant
+depends on, which is exactly the part a live run is worst at proving.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import json
+import socket
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+import vpnhub  # noqa: F401  installs the contract source path in a bare checkout
+
+# The agent is installed only inside driver images, so a checkout has to point at
+# its source explicitly. The host application must never do this; a test may.
+AGENT_SOURCE = Path(__file__).resolve().parent.parent / "drivers/agent/src"
+if str(AGENT_SOURCE) not in sys.path:
+    sys.path.insert(0, str(AGENT_SOURCE))
+
+from vpnhub_tunnel_agent.agent import DriverAgent  # noqa: E402
+from vpnhub_tunnel_agent.cli import read_response_fields  # noqa: E402
+from vpnhub_tunnel_agent.control import ControlServer, request  # noqa: E402
+from vpnhub_tunnel_agent.firewall import (  # noqa: E402
+    Firewall,
+    FirewallError,
+    FirewallPolicy,
+    render,
+    render_transaction,
+)
+from vpnhub_tunnel_agent.plugin import (  # noqa: E402
+    PluginContext,
+    TunnelPlugin,
+    VendorState,
+    new_challenge_id,
+)
+from vpnhub_tunnel_agent.redact import redact, redact_command, redact_line  # noqa: E402
+from vpnhub_tunnel_agent.socks import Socks5Proxy  # noqa: E402
+from vpnhub_tunnel_contract import (  # noqa: E402
+    AuthMethod,
+    Challenge,
+    ChallengeResponse,
+    ContractError,
+    DriverConfig,
+    Endpoint,
+    ErrorCode,
+    TunnelState,
+)
+
+
+def driver_config(**overrides) -> DriverConfig:
+    values = {
+        "kind": "fake-vpn",
+        "client": "customer-a",
+        "authentication": AuthMethod.PASSWORD,
+        "endpoints": (Endpoint("203.0.113.10", 443),),
+    }
+    values.update(overrides)
+    return DriverConfig(**values)
+
+
+class RedactionTest(unittest.TestCase):
+    def test_named_credentials_are_replaced_but_still_named(self):
+        line = redact("password=hunter2 token: abcdef")
+        self.assertNotIn("hunter2", line)
+        self.assertNotIn("abcdef", line)
+        self.assertIn("password", line)
+        self.assertIn("token", line)
+
+    def test_session_cookie_never_survives(self):
+        self.assertNotIn(
+            "9f8a7b", redact("Set-Cookie: SVPNCOOKIE=9f8a7b; path=/")
+        )
+
+    def test_a_sign_in_url_keeps_its_origin_and_loses_its_query(self):
+        line = redact("opening https://vpn.example/remote/saml/start?id=abc123&x=1")
+        self.assertIn("https://vpn.example/remote/saml/start", line)
+        self.assertNotIn("abc123", line)
+
+    def test_long_opaque_blobs_are_dropped(self):
+        self.assertNotIn("A" * 80, redact("assertion " + "A" * 80))
+
+    def test_lines_are_flattened_and_bounded(self):
+        self.assertEqual(redact_line("a\nb\tc"), "a b c")
+        # A long run of word characters is treated as an opaque blob first, so the
+        # bound is exercised with text that survives redaction.
+        self.assertEqual(len(redact_line("word " * 400)), 500)
+
+    def test_command_rendering_does_not_leak_an_accidental_argument(self):
+        rendered = redact_command(["openfortivpn", "--password=hunter2"])
+        self.assertNotIn("hunter2", rendered)
+
+
+class FirewallRenderTest(unittest.TestCase):
+    """The ruleset is a pure function, so it is verifiable on any host."""
+
+    def test_every_chain_defaults_to_drop(self):
+        ruleset = render(FirewallPolicy())
+        self.assertEqual(ruleset.count("policy drop;"), 3)
+
+    def test_the_proxy_port_is_the_only_inbound_hole_by_default(self):
+        ruleset = render(FirewallPolicy(proxy_port=1080))
+        self.assertIn("tcp dport 1080 accept", ruleset)
+
+    def test_approved_endpoints_are_the_only_pre_tunnel_egress(self):
+        ruleset = render(
+            FirewallPolicy(endpoints=(Endpoint("203.0.113.10", 443, "tcp"),))
+        )
+        self.assertIn("ip daddr 203.0.113.10 tcp dport 443 accept", ruleset)
+        self.assertNotIn("oifname", ruleset)
+
+    def test_ipv6_endpoints_use_the_matching_family(self):
+        ruleset = render(FirewallPolicy(endpoints=(Endpoint("2001:db8::1", 443),)))
+        self.assertIn("ip6 daddr 2001:db8::1", ruleset)
+
+    def test_the_tunnel_rule_appears_only_once_an_interface_exists(self):
+        ruleset = render(FirewallPolicy(tunnel_interface="ppp0"))
+        self.assertIn('oifname "ppp0" accept', ruleset)
+
+    def test_pre_tunnel_dns_is_scoped_to_named_servers(self):
+        ruleset = render(FirewallPolicy(pre_tunnel_dns=("192.0.2.53",)))
+        self.assertIn("ip daddr 192.0.2.53 udp dport 53 accept", ruleset)
+        self.assertIn("ip daddr 192.0.2.53 tcp dport 53 accept", ruleset)
+        # Every DNS rule names its server. A bare `dport 53 accept` would be a hole
+        # to any resolver on the operator's network.
+        for line in ruleset.splitlines():
+            if "dport 53" in line:
+                self.assertIn("daddr 192.0.2.53", line)
+
+    def test_a_vendor_callback_port_is_inbound_only(self):
+        ruleset = render(FirewallPolicy(extra_inbound_ports=(8020,)))
+        input_chain, output_chain = ruleset.split("chain output")
+        self.assertIn("tcp dport 8020 accept", input_chain)
+        self.assertNotIn("8020", output_chain)
+
+    def test_the_transaction_replaces_the_table_atomically(self):
+        transaction = render_transaction(FirewallPolicy())
+        self.assertTrue(transaction.startswith("add table inet vpnhub\ndelete table"))
+
+
+class RecordingFirewall(Firewall):
+    """A firewall that records transactions instead of programming a kernel."""
+
+    def __init__(self, *, fail_on: int | None = None) -> None:
+        super().__init__()
+        self.transactions: list[str] = []
+        self.queries = 0
+        self.loaded = True
+        self._fail_on = fail_on
+
+    def available(self) -> bool:
+        return True
+
+    async def _run(self, ruleset: str) -> None:
+        self.transactions.append(ruleset)
+        if self._fail_on is not None and len(self.transactions) == self._fail_on:
+            raise FirewallError("simulated transaction failure")
+
+    async def _run_output(self, arguments):
+        self.queries += 1
+        if not self.loaded:
+            raise FirewallError("table not found")
+        return "table inet vpnhub { chain output { policy drop; } }"
+
+
+class FirewallTransitionTest(unittest.IsolatedAsyncioTestCase):
+    async def test_widening_to_the_tunnel_keeps_the_endpoint_holes(self):
+        firewall = RecordingFirewall()
+        await firewall.apply(
+            FirewallPolicy(endpoints=(Endpoint("203.0.113.10", 443),))
+        )
+        await firewall.allow_tunnel("ppp0")
+        self.assertIn("203.0.113.10", firewall.transactions[-1])
+        self.assertIn('oifname "ppp0"', firewall.transactions[-1])
+
+    async def test_widening_drops_the_pre_tunnel_dns_hole(self):
+        firewall = RecordingFirewall()
+        await firewall.apply(FirewallPolicy(pre_tunnel_dns=("192.0.2.53",)))
+        await firewall.allow_tunnel("tun0")
+        self.assertNotIn("192.0.2.53", firewall.transactions[-1])
+
+    async def test_revoking_narrows_back_and_removes_the_tunnel_rule(self):
+        firewall = RecordingFirewall()
+        await firewall.apply(FirewallPolicy())
+        await firewall.allow_tunnel("tun0")
+        await firewall.revoke_tunnel()
+        self.assertNotIn("oifname", firewall.transactions[-1])
+        self.assertFalse(firewall.tunnel_allowed)
+
+    async def test_a_failed_transaction_leaves_the_previous_policy_recorded(self):
+        firewall = RecordingFirewall(fail_on=2)
+        await firewall.apply(FirewallPolicy())
+        with self.assertRaises(FirewallError):
+            await firewall.allow_tunnel("tun0")
+        self.assertFalse(firewall.tunnel_allowed)
+
+    async def test_the_tunnel_cannot_be_allowed_before_a_base_policy(self):
+        with self.assertRaises(FirewallError):
+            await RecordingFirewall().allow_tunnel("tun0")
+
+    async def test_activity_is_verified_against_the_kernel_not_our_own_flag(self):
+        firewall = RecordingFirewall()
+        await firewall.apply(FirewallPolicy())
+        self.assertTrue(await firewall.active())
+        firewall.loaded = False
+        self.assertFalse(await firewall.active())
+
+
+async def _socks_connect(
+    port: int, host: str, target_port: int
+) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+    reader, writer = await asyncio.open_connection("127.0.0.1", port)
+    writer.write(b"\x05\x01\x00")
+    await writer.drain()
+    assert await reader.readexactly(2) == b"\x05\x00"
+    encoded = host.encode("ascii")
+    writer.write(b"\x05\x01\x00\x03" + bytes([len(encoded)]) + encoded)
+    writer.write(target_port.to_bytes(2, "big"))
+    await writer.drain()
+    reply = await reader.readexactly(10)
+    assert reply[0] == 5, reply
+    if reply[1] != 0:
+        writer.close()
+        with contextlib.suppress(OSError):
+            await writer.wait_closed()
+        raise ConnectionError(f"SOCKS5 reply code {reply[1]}")
+    return reader, writer
+
+
+class Socks5ProxyTest(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self) -> None:
+        self.echo = await asyncio.start_server(self._echo, "127.0.0.1", 0)
+        self.echo_port = self.echo.sockets[0].getsockname()[1]
+        self.proxy = Socks5Proxy(port=self._free_port(), host="127.0.0.1")
+        await self.proxy.start()
+
+    async def asyncTearDown(self) -> None:
+        await self.proxy.stop()
+        self.echo.close()
+        await self.echo.wait_closed()
+
+    @staticmethod
+    def _free_port() -> int:
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            return probe.getsockname()[1]
+
+    @staticmethod
+    async def _echo(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        try:
+            while chunk := await reader.read(4096):
+                writer.write(chunk)
+                await writer.drain()
+        except OSError:
+            pass
+        finally:
+            writer.close()
+
+    async def test_a_connect_request_relays_both_directions(self):
+        reader, writer = await _socks_connect(
+            self.proxy.port, "127.0.0.1", self.echo_port
+        )
+        writer.write(b"ping")
+        await writer.drain()
+        self.assertEqual(await reader.readexactly(4), b"ping")
+        writer.close()
+
+    async def test_an_unreachable_target_is_answered_not_dropped(self):
+        with self.assertRaises(ConnectionError):
+            await _socks_connect(self.proxy.port, "127.0.0.1", self._free_port())
+
+    async def test_stopping_drops_connections_that_were_already_established(self):
+        reader, writer = await _socks_connect(
+            self.proxy.port, "127.0.0.1", self.echo_port
+        )
+        writer.write(b"before-stop")
+        self.assertEqual(await reader.readexactly(11), b"before-stop")
+        self.assertTrue(self.proxy.listening)
+
+        await self.proxy.stop()
+
+        self.assertFalse(self.proxy.listening)
+        # The firewall alone would leave this hanging; closing the endpoint is what
+        # makes an already-negotiated tunnelled connection stop working.
+        writer.write(b"after-stop")
+        with self.assertRaises((asyncio.IncompleteReadError, ConnectionError, OSError)):
+            await asyncio.wait_for(reader.readexactly(1), timeout=2)
+        writer.close()
+
+    async def test_an_unsupported_command_is_refused_cleanly(self):
+        reader, writer = await asyncio.open_connection("127.0.0.1", self.proxy.port)
+        writer.write(b"\x05\x01\x00")
+        await writer.drain()
+        await reader.readexactly(2)
+        writer.write(b"\x05\x02\x00\x01\x7f\x00\x00\x01\x00\x50")  # BIND
+        await writer.drain()
+        self.assertEqual((await reader.readexactly(10))[1], 0x07)
+        writer.close()
+
+
+class FakePlugin(TunnelPlugin):
+    """A vendor stand-in whose state the test drives directly."""
+
+    kind = "fake-vpn"
+    auth_methods = (AuthMethod.PASSWORD, AuthMethod.SAML)
+
+    def __init__(self, context: PluginContext) -> None:
+        super().__init__(context)
+        self.next_state = VendorState(TunnelState.CONNECTING)
+        self.started = False
+        self.stopped = False
+        self.answers: list[ChallengeResponse] = []
+        self.reject = False
+
+    async def start(self) -> None:
+        self.started = True
+
+    async def observe(self) -> VendorState:
+        return self.next_state
+
+    async def submit_auth(self, response: ChallengeResponse) -> None:
+        if self.reject:
+            raise ValueError("the gateway rejected these credentials")
+        self.answers.append(response)
+
+    async def stop(self) -> None:
+        self.stopped = True
+
+
+class FakeProxy:
+    def __init__(self) -> None:
+        self.port = 1080
+        self.listening = False
+        self.events: list[str] = []
+
+    async def start(self) -> None:
+        self.listening = True
+        self.events.append("start")
+
+    async def stop(self) -> None:
+        if self.listening:
+            self.events.append("stop")
+        self.listening = False
+
+
+class FakeControl:
+    def __init__(self) -> None:
+        self.started = False
+
+    async def start(self) -> None:
+        self.started = True
+
+    async def stop(self) -> None:
+        self.started = False
+
+
+class DriverAgentTest(unittest.IsolatedAsyncioTestCase):
+    def build(self, **config_overrides) -> DriverAgent:
+        self.firewall = RecordingFirewall()
+        self.proxy = FakeProxy()
+        agent = DriverAgent(
+            driver_config(**config_overrides),
+            FakePlugin,
+            firewall=self.firewall,
+            proxy=self.proxy,  # type: ignore[arg-type]
+            control=FakeControl(),  # type: ignore[arg-type]
+            log_sink=lambda _line: None,
+        )
+        self.plugin: FakePlugin = agent.plugin  # type: ignore[assignment]
+        return agent
+
+    async def test_the_policy_is_installed_before_the_vendor_client_starts(self):
+        agent = self.build()
+        await agent._startup()
+        self.assertTrue(self.firewall.transactions)
+        self.assertTrue(self.plugin.started)
+        # And the endpoint is still shut at that point.
+        self.assertFalse(self.proxy.listening)
+
+    async def test_the_proxy_never_opens_without_a_kill_switch(self):
+        agent = self.build()
+        agent.firewall.available = lambda: False  # type: ignore[method-assign]
+        with self.assertRaises(FirewallError):
+            await agent._startup()
+        self.assertFalse(self.proxy.listening)
+
+    async def test_the_endpoint_opens_only_after_the_tunnel_is_up(self):
+        agent = self.build()
+        await agent._startup()
+
+        await agent._cycle()
+        self.assertFalse(self.proxy.listening)
+        self.assertIs(agent.observation().state, TunnelState.CONNECTING)
+
+        self.plugin.next_state = VendorState(TunnelState.CONNECTED, "tun0")
+        await agent._cycle()
+
+        observation = agent.observation()
+        self.assertTrue(self.proxy.listening)
+        self.assertTrue(observation.healthy)
+        self.assertEqual(observation.tunnel_interface, "tun0")
+        self.assertIn('oifname "tun0"', self.firewall.transactions[-1])
+
+    async def test_connected_without_an_interface_is_not_connected(self):
+        agent = self.build()
+        await agent._startup()
+        self.plugin.next_state = VendorState(TunnelState.CONNECTED, None)
+        await agent._cycle()
+        self.assertFalse(self.proxy.listening)
+        self.assertIs(agent.observation().state, TunnelState.CONNECTING)
+
+    async def test_losing_the_tunnel_closes_the_endpoint_before_anything_else(self):
+        agent = self.build()
+        await agent._startup()
+        self.plugin.next_state = VendorState(TunnelState.CONNECTED, "tun0")
+        await agent._cycle()
+
+        self.plugin.next_state = VendorState(TunnelState.CONNECTING)
+        await agent._cycle()
+
+        self.assertFalse(self.proxy.listening)
+        self.assertEqual(self.proxy.events, ["start", "stop"])
+        self.assertIs(agent.observation().state, TunnelState.DEGRADED)
+        self.assertNotIn("oifname", self.firewall.transactions[-1])
+
+    async def test_a_flap_is_debounced_but_a_sustained_loss_is_fatal(self):
+        agent = self.build()
+        await agent._startup()
+        self.plugin.next_state = VendorState(TunnelState.CONNECTED, "tun0")
+        await agent._cycle()
+
+        self.plugin.next_state = VendorState(TunnelState.CONNECTING)
+        for _ in range(4):
+            await agent._cycle()
+        observation = agent.observation()
+        self.assertIs(observation.state, TunnelState.FAILED)
+        self.assertIs(observation.error_code, ErrorCode.TUNNEL_LOST)
+
+    async def test_kill_switch_loss_is_immediately_fatal_and_never_debounced(self):
+        agent = self.build()
+        await agent._startup()
+        self.plugin.next_state = VendorState(TunnelState.CONNECTED, "tun0")
+        await agent._cycle()
+        self.assertTrue(self.proxy.listening)
+
+        self.firewall.loaded = False
+        await agent._cycle()
+
+        observation = agent.observation()
+        self.assertFalse(self.proxy.listening)
+        self.assertIs(observation.state, TunnelState.FAILED)
+        self.assertIs(observation.error_code, ErrorCode.KILLSWITCH_FAILED)
+
+    async def test_an_unreachable_internal_target_keeps_the_endpoint_closed(self):
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            closed_port = probe.getsockname()[1]
+        agent = self.build(internal_probe=("127.0.0.1", closed_port))
+        await agent._startup()
+        self.plugin.next_state = VendorState(TunnelState.CONNECTED, "tun0")
+        await agent._cycle()
+        self.assertFalse(self.proxy.listening)
+        self.assertIs(agent.observation().state, TunnelState.DEGRADED)
+
+    async def test_a_broken_plugin_fails_closed(self):
+        agent = self.build()
+        await agent._startup()
+        self.plugin.next_state = VendorState(TunnelState.CONNECTED, "tun0")
+        await agent._cycle()
+
+        async def explode() -> VendorState:
+            raise RuntimeError("vendor library crashed")
+
+        self.plugin.observe = explode  # type: ignore[method-assign]
+        await agent._cycle()
+        self.assertFalse(self.proxy.listening)
+        self.assertIs(agent.observation().error_code, ErrorCode.VENDOR_PROCESS_FAILED)
+
+    async def test_shutdown_closes_the_proxy_before_stopping_the_tunnel(self):
+        agent = self.build()
+        await agent._startup()
+        self.plugin.next_state = VendorState(TunnelState.CONNECTED, "tun0")
+        await agent._cycle()
+
+        order: list[str] = []
+        original_stop = self.proxy.stop
+
+        async def track_proxy_stop() -> None:
+            order.append("proxy")
+            await original_stop()
+
+        async def track_plugin_stop() -> None:
+            order.append("plugin")
+
+        self.proxy.stop = track_proxy_stop  # type: ignore[method-assign]
+        self.plugin.stop = track_plugin_stop  # type: ignore[method-assign]
+        await agent._shutdown()
+
+        self.assertEqual(order, ["proxy", "plugin"])
+        self.assertFalse(self.firewall.installed)
+
+
+class ChallengeLifecycleTest(unittest.IsolatedAsyncioTestCase):
+    def build(self) -> DriverAgent:
+        agent = DriverAgent(
+            driver_config(authentication=AuthMethod.SAML),
+            FakePlugin,
+            firewall=RecordingFirewall(),
+            proxy=FakeProxy(),  # type: ignore[arg-type]
+            control=FakeControl(),  # type: ignore[arg-type]
+            log_sink=lambda _line: None,
+        )
+        self.plugin: FakePlugin = agent.plugin  # type: ignore[assignment]
+        return agent
+
+    async def raise_challenge(self, agent: DriverAgent) -> Challenge:
+        challenge = Challenge(new_challenge_id(), AuthMethod.SAML, "Sign in", 300, 8020)
+        self.plugin.next_state = VendorState(
+            TunnelState.AUTH_REQUIRED, challenge=challenge
+        )
+        await agent._startup()
+        await agent._cycle()
+        return challenge
+
+    async def test_a_pending_challenge_reaches_the_observation(self):
+        agent = self.build()
+        challenge = await self.raise_challenge(agent)
+        observation = agent.observation()
+        self.assertIs(observation.state, TunnelState.AUTH_REQUIRED)
+        self.assertEqual(observation.challenge and observation.challenge.id, challenge.id)
+        self.assertEqual(observation.challenge and observation.challenge.callback_port, 8020)
+
+    async def test_a_response_for_another_challenge_is_refused(self):
+        agent = self.build()
+        await self.raise_challenge(agent)
+        answer = await agent._handle_control(
+            {
+                "command": "auth-submit",
+                "response": {
+                    "challenge_id": new_challenge_id(),
+                    "fields": {"password": "x"},
+                },
+            }
+        )
+        self.assertFalse(answer["ok"])
+        self.assertEqual(self.plugin.answers, [])
+
+    async def test_a_challenge_is_single_use(self):
+        agent = self.build()
+        challenge = await self.raise_challenge(agent)
+        payload = {
+            "command": "auth-submit",
+            "response": {"challenge_id": challenge.id, "fields": {"password": "x"}},
+        }
+        self.assertTrue((await agent._handle_control(payload))["ok"])
+        replayed = await agent._handle_control(payload)
+        self.assertFalse(replayed["ok"])
+        self.assertEqual(len(self.plugin.answers), 1)
+
+    async def test_an_expired_challenge_is_refused(self):
+        agent = self.build()
+        challenge = await self.raise_challenge(agent)
+        agent._challenge.deadline = -1  # type: ignore[union-attr]
+        answer = await agent._handle_control(
+            {
+                "command": "auth-submit",
+                "response": {"challenge_id": challenge.id, "fields": {"password": "x"}},
+            }
+        )
+        self.assertFalse(answer["ok"])
+
+    async def test_a_rejection_disables_automatic_retry(self):
+        agent = self.build()
+        challenge = await self.raise_challenge(agent)
+        self.plugin.reject = True
+        first = await agent._handle_control(
+            {
+                "command": "auth-submit",
+                "response": {"challenge_id": challenge.id, "fields": {"password": "x"}},
+            }
+        )
+        self.assertFalse(first["ok"])
+        self.assertIs(agent.observation().error_code, ErrorCode.CREDENTIALS_REJECTED)
+
+        retried = await agent._handle_control(
+            {
+                "command": "auth-submit",
+                "response": {"challenge_id": challenge.id, "fields": {"password": "y"}},
+            }
+        )
+        self.assertIn("rejected", str(retried["error"]))
+
+    async def test_cancelling_stops_the_attempt(self):
+        agent = self.build()
+        challenge = await self.raise_challenge(agent)
+        answer = await agent._handle_control(
+            {"command": "auth-cancel", "challenge_id": challenge.id}
+        )
+        self.assertTrue(answer["ok"])
+        self.assertTrue(self.plugin.stopped)
+        self.assertIs(agent.observation().error_code, ErrorCode.AUTH_CANCELLED)
+
+    async def test_the_submitted_answer_is_never_echoed_back(self):
+        agent = self.build()
+        challenge = await self.raise_challenge(agent)
+        answer = await agent._handle_control(
+            {
+                "command": "auth-submit",
+                "response": {
+                    "challenge_id": challenge.id,
+                    "fields": {"password": "hunter2"},
+                },
+            }
+        )
+        self.assertNotIn("hunter2", json.dumps(answer))
+        self.assertNotIn("hunter2", json.dumps(agent.observation().to_dict()))
+
+
+class ControlSocketTest(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self) -> None:
+        self.directory = tempfile.TemporaryDirectory()
+        self.path = str(Path(self.directory.name) / "control.sock")
+        self.received: list[dict] = []
+
+        async def handler(payload: dict) -> dict:
+            self.received.append(payload)
+            if payload.get("command") == "boom":
+                raise RuntimeError("handler failure with password=hunter2")
+            return {"ok": True, "echo": payload.get("command")}
+
+        self.server = ControlServer(handler, path=self.path)
+        await self.server.start()
+
+    async def asyncTearDown(self) -> None:
+        await self.server.stop()
+        self.directory.cleanup()
+
+    async def _request(self, payload: dict) -> dict:
+        return await asyncio.get_running_loop().run_in_executor(
+            None, lambda: request(payload, path=self.path)
+        )
+
+    async def test_the_socket_is_owner_only(self):
+        self.assertEqual(Path(self.path).stat().st_mode & 0o777, 0o600)
+
+    async def test_a_request_is_answered(self):
+        self.assertEqual(
+            (await self._request({"command": "status"}))["echo"], "status"
+        )
+
+    async def test_invalid_json_does_not_take_the_agent_down(self):
+        def send_garbage() -> bytes:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as stream:
+                stream.settimeout(5)
+                stream.connect(self.path)
+                stream.sendall(b"not json\n")
+                return stream.recv(4096)
+
+        raw = await asyncio.get_running_loop().run_in_executor(None, send_garbage)
+        self.assertFalse(json.loads(raw)["ok"])
+        self.assertTrue((await self._request({"command": "status"}))["ok"])
+
+    async def test_a_handler_failure_is_reported_without_its_secret(self):
+        answer = await self._request({"command": "boom"})
+        self.assertFalse(answer["ok"])
+        self.assertNotIn("hunter2", json.dumps(answer))
+
+
+class AuthResponseInputTest(unittest.TestCase):
+    def read(self, raw: str) -> dict[str, str]:
+        original, sys.stdin = sys.stdin, _FakeStdin(raw)
+        try:
+            return read_response_fields()
+        finally:
+            sys.stdin = original
+
+    def test_a_json_object_is_accepted(self):
+        self.assertEqual(self.read('{"password": "x"}'), {"password": "x"})
+
+    def test_an_empty_response_is_refused(self):
+        for raw in ("", "   ", "{}", "[]", "null"):
+            with self.subTest(raw=raw), self.assertRaises(ContractError):
+                self.read(raw)
+
+    def test_non_string_values_are_refused(self):
+        with self.assertRaises(ContractError):
+            self.read('{"password": 1}')
+
+    def test_an_oversized_response_is_refused(self):
+        with self.assertRaises(ContractError):
+            self.read('{"password": "' + "x" * 40000 + '"}')
+
+
+class _FakeStdin:
+    def __init__(self, value: str) -> None:
+        self.value = value
+
+    def read(self, size: int = -1) -> str:
+        return self.value[:size] if size >= 0 else self.value
+
+
+class PluginValidationTest(unittest.TestCase):
+    def test_a_configuration_for_another_driver_is_refused(self):
+        with self.assertRaises(ValueError):
+            FakePlugin.validate(driver_config(kind="other-vpn"))
+
+    def test_a_method_outside_the_declaration_is_refused(self):
+        with self.assertRaises(ValueError) as raised:
+            FakePlugin.validate(driver_config(authentication=AuthMethod.CERTIFICATE))
+        self.assertIn("password", str(raised.exception))
+
+    def test_challenge_identifiers_are_unpredictable(self):
+        identifiers = {new_challenge_id() for _ in range(50)}
+        self.assertEqual(len(identifiers), 50)
+        self.assertTrue(all(len(value) >= 16 for value in identifiers))
+
+
+if __name__ == "__main__":
+    unittest.main()
