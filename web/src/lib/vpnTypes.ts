@@ -1,18 +1,121 @@
-// Presentation for the tunnel types the backend reports in supported_vpn_types.
-// An unknown type still renders and still selects, so a backend that gains one is
-// usable before the frontend is taught its name.
-const TYPE_LABELS: Record<string, string> = {
-  openvpn: 'OpenVPN'
+// Presentation for the drivers the backend reports in GET /api/v1/drivers.
+//
+// Everything renderable now arrives as data, so a backend that gains a driver is
+// usable before the frontend is taught anything about it. The fallbacks below exist
+// only for the legacy `type` field on a summary, which carries no label of its own.
+import type { AuthMethod, DriverInfo } from '$lib/api/types';
+
+const FALLBACK_LABELS: Record<string, string> = {
+  openvpn: 'OpenVPN',
+  'gluetun-openvpn': 'OpenVPN (legacy)',
+  'openvpn3-linux': 'OpenVPN',
+  'fortinet-openfortivpn': 'Fortinet SSL VPN'
 };
 
-const TYPE_PROFILE_ACCEPT: Record<string, string> = {
-  openvpn: '.ovpn,application/x-openvpn-profile'
+const AUTH_LABELS: Record<AuthMethod, string> = {
+  password: 'Username and password',
+  certificate: 'Certificate only',
+  otp: 'Password and one-time code',
+  saml: 'Single sign-on in your browser'
+};
+
+const FIELD_LABELS: Record<string, string> = {
+  username: 'Username',
+  password: 'Password',
+  passphrase: 'Certificate passphrase',
+  otp: 'One-time code'
 };
 
 export function typeLabel(value: string): string {
-  return TYPE_LABELS[value] ?? value;
+  return FALLBACK_LABELS[value] ?? value;
 }
 
-export function profileAccept(value: string): string {
-  return TYPE_PROFILE_ACCEPT[value] ?? '';
+export function driverLabel(driver: DriverInfo | undefined, fallback: string): string {
+  return driver?.label ?? typeLabel(fallback);
+}
+
+export function authLabel(method: AuthMethod): string {
+  return AUTH_LABELS[method] ?? method;
+}
+
+export function fieldLabel(name: string): string {
+  return FIELD_LABELS[name] ?? name;
+}
+
+export function isSecretField(name: string): boolean {
+  return name === 'password' || name === 'passphrase';
+}
+
+/** The file picker filter for a driver that imports a profile. */
+export function profileAccept(driver: DriverInfo | undefined): string {
+  if (!driver?.profile_suffix) return '';
+  return driver.profile_suffix === '.ovpn'
+    ? '.ovpn,application/x-openvpn-profile'
+    : driver.profile_suffix;
+}
+
+/**
+ * The gateway fields a driver needs, derived from what it declares. Required
+ * options come from the driver itself; the rest are the ones this build knows how
+ * to ask for, and an unknown driver simply renders none rather than guessing.
+ */
+export interface GatewayField {
+  name: string;
+  label: string;
+  hint: string;
+  required: boolean;
+  kind: 'text' | 'number';
+  placeholder?: string;
+}
+
+const GATEWAY_FIELDS: Record<string, GatewayField[]> = {
+  'fortinet-openfortivpn': [
+    {
+      name: 'gateway',
+      label: 'Gateway host name',
+      hint: 'The SSL VPN gateway, without a scheme or a path.',
+      required: true,
+      kind: 'text',
+      placeholder: 'vpn.company.example'
+    },
+    {
+      name: 'port',
+      label: 'Gateway port',
+      hint: 'Usually 443.',
+      required: false,
+      kind: 'number',
+      placeholder: '443'
+    },
+    {
+      name: 'realm',
+      label: 'Realm',
+      hint: 'Only if your gateway uses one.',
+      required: false,
+      kind: 'text'
+    },
+    {
+      name: 'trusted_cert',
+      label: 'Trusted certificate digest',
+      hint:
+        'Many corporate gateways are not in the public CA store. The first attempt ' +
+        'prints the digest to trust; paste it here.',
+      required: false,
+      kind: 'text'
+    },
+    {
+      name: 'sso_port',
+      label: 'Single sign-on callback port',
+      hint:
+        'Required for single sign-on. The gateway dictates this port and redirects ' +
+        'your browser to it; read it from the gateway rather than choosing one.',
+      required: false,
+      kind: 'number',
+      placeholder: '8020'
+    }
+  ]
+};
+
+export function gatewayFields(driver: DriverInfo | undefined): GatewayField[] {
+  if (!driver || driver.needs_profile) return [];
+  return GATEWAY_FIELDS[driver.kind] ?? [];
 }

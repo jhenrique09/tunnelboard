@@ -1,0 +1,158 @@
+<script lang="ts">
+  import { VpnHubClient } from '$lib/api/client';
+  import type { AuthChallenge } from '$lib/api/types';
+  import { fieldLabel, isSecretField } from '$lib/vpnTypes';
+
+  let {
+    challenge,
+    client,
+    onclose
+  }: {
+    challenge: AuthChallenge;
+    client: VpnHubClient;
+    onclose: () => void;
+  } = $props();
+
+  // Answers live in this component and nowhere else. They are sent once and
+  // cleared; nothing is kept for a retry, because a rejected sign-in must not be
+  // retried automatically.
+  let answers = $state<Record<string, string>>({});
+  let submitting = $state(false);
+  let error = $state('');
+  let opened = $state(false);
+
+  const complete = $derived(challenge.fields.every((name) => (answers[name] ?? '').length > 0));
+
+  function clear() {
+    for (const name of Object.keys(answers)) answers[name] = '';
+    answers = {};
+  }
+
+  function close() {
+    clear();
+    onclose();
+  }
+
+  async function submit(event: Event) {
+    event.preventDefault();
+    if (!complete || submitting) return;
+    submitting = true;
+    error = '';
+    try {
+      await client.submitAuth(challenge.client, challenge.id, { ...answers });
+      clear();
+      onclose();
+    } catch (reason) {
+      error = reason instanceof Error ? reason.message : 'The sign-in was not accepted.';
+      clear();
+    } finally {
+      submitting = false;
+    }
+  }
+
+  async function cancel() {
+    submitting = true;
+    try {
+      await client.cancelAuth(challenge.client, challenge.id);
+    } catch {
+      // Cancelling is best effort; the challenge expires on its own regardless.
+    } finally {
+      submitting = false;
+      close();
+    }
+  }
+</script>
+
+<div class="scrim" role="presentation">
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="auth-title">
+    <header>
+      <div>
+        <p class="eyebrow">{challenge.client}</p>
+        <h2 id="auth-title">Sign in to continue</h2>
+      </div>
+    </header>
+
+    <section>
+      <p class="prompt">{challenge.prompt || 'The gateway is asking you to sign in.'}</p>
+
+      {#if challenge.method === 'saml'}
+        <div class="sso">
+          <p>
+            This gateway signs you in through your own browser. Open the link, complete the
+            sign-in, and the connection continues on its own.
+          </p>
+          {#if challenge.sign_in_url}
+            <!-- Opened only by an explicit operator action: the web interface never
+                 opens a browser on its own. -->
+            <a
+              class="button"
+              href={challenge.sign_in_url}
+              target="_blank"
+              rel="noreferrer noopener"
+              onclick={() => (opened = true)}
+            >Open the sign-in page</a>
+            {#if opened}
+              <p class="waiting" aria-live="polite">Waiting for the gateway to confirm…</p>
+            {/if}
+          {:else}
+            <p class="error">This connection has no sign-in address configured.</p>
+          {/if}
+          {#if challenge.callback_port}
+            <small>
+              Your browser is redirected back to 127.0.0.1:{challenge.callback_port}, which the
+              gateway chose. Only one browser sign-in runs at a time.
+            </small>
+          {/if}
+        </div>
+      {:else}
+        <form onsubmit={submit}>
+          {#each challenge.fields as name (name)}
+            <label>
+              {fieldLabel(name)}
+              <input
+                type={isSecretField(name) ? 'password' : 'text'}
+                autocomplete={isSecretField(name) ? 'current-password' : 'username'}
+                bind:value={answers[name]}
+                disabled={submitting}
+              />
+            </label>
+          {/each}
+          <small>
+            This is sent to the connection once and is not stored. A rejected sign-in is not
+            retried automatically.
+          </small>
+        </form>
+      {/if}
+
+      {#if error}<p class="error" role="alert">{error}</p>{/if}
+    </section>
+
+    <footer>
+      <button class="button secondary" disabled={submitting} onclick={cancel}>Cancel sign-in</button>
+      {#if challenge.method !== 'saml'}
+        <button class="button" disabled={!complete || submitting} onclick={submit}>Sign in</button>
+      {:else}
+        <button class="button secondary" disabled={submitting} onclick={close}>Hide</button>
+      {/if}
+    </footer>
+  </div>
+</div>
+
+<style>
+  .scrim { position: fixed; inset: 0; z-index: 40; display: grid; place-items: center; padding: 1rem; background: rgba(2, 7, 12, 0.94); }
+  .dialog { width: min(30rem, 100%); border: 1px solid var(--line-strong); background: var(--panel); box-shadow: 0 1.5rem 6rem rgba(0, 0, 0, 0.55); }
+  header, footer { padding: 1.1rem 1.35rem; }
+  header { border-bottom: 1px solid var(--line); }
+  footer { display: flex; justify-content: flex-end; gap: 0.6rem; border-top: 1px solid var(--line); }
+  h2 { margin: 0.15rem 0 0; font-size: 1.05rem; }
+  section { display: grid; gap: 1rem; padding: 1.4rem 1.35rem; }
+  .prompt { margin: 0; font-size: 0.85rem; }
+  .sso { display: grid; gap: 0.7rem; }
+  .sso p { margin: 0; color: var(--muted); font-size: 0.76rem; line-height: 1.5; }
+  .sso a.button { justify-self: start; text-decoration: none; }
+  .waiting { color: var(--mint) !important; }
+  form { display: grid; gap: 0.8rem; }
+  label { display: grid; gap: 0.4rem; color: var(--muted); font-size: 0.74rem; font-weight: 750; }
+  small { color: #60727e; font-size: 0.7rem; font-weight: 400; line-height: 1.45; }
+  .error { margin: 0; color: var(--coral); font-size: 0.76rem; }
+</style>

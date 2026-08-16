@@ -1,6 +1,8 @@
 import type {
   ApiErrorBody,
   ComposeLogs,
+  DriverInfo,
+  HostTunProvider,
   NativeServiceLogs,
   PrerequisiteReport,
   OperationRecord,
@@ -65,6 +67,33 @@ export class VpnHubClient {
 
   prerequisites(): Promise<PrerequisiteReport> {
     return this.transport.send('/api/v1/prerequisites');
+  }
+
+  async drivers(): Promise<DriverInfo[]> {
+    const result = await this.transport.send<{ items: DriverInfo[] }>('/api/v1/drivers');
+    return result.items;
+  }
+
+  hostTunProvider(): Promise<HostTunProvider> {
+    return this.transport.send('/api/v1/host-tun-provider');
+  }
+
+  /**
+   * Deliver one answer, keyed by challenge id. Single use, expiry and the ban on
+   * automatic retry after a rejection are enforced by the driver, not here.
+   */
+  submitAuth(client: string, challenge: string, fields: Record<string, string>) {
+    return this.transport.send<{ accepted: boolean; client: string }>(
+      `/api/v1/vpns/${encodeURIComponent(client)}/auth/${encodeURIComponent(challenge)}/submit`,
+      { method: 'POST', body: JSON.stringify({ fields }) }
+    );
+  }
+
+  cancelAuth(client: string, challenge: string) {
+    return this.transport.send<{ cancelled: boolean; client: string }>(
+      `/api/v1/vpns/${encodeURIComponent(client)}/auth/${encodeURIComponent(challenge)}/cancel`,
+      { method: 'POST' }
+    );
   }
 
   checkPrerequisites(deep = false): Promise<PrerequisiteReport> {
@@ -133,19 +162,26 @@ export class VpnHubClient {
 
   async createVpn(input: {
     name: string;
-    profile: File;
+    /** Absent for a driver configured by fields rather than an imported file. */
+    profile?: File | null;
     supportFiles?: File[];
     username?: string;
     password?: string;
+    driver?: string;
+    authentication?: string;
+    driverConfig?: Record<string, string | number | boolean | null>;
   }): Promise<OperationRecord> {
     const form = new FormData();
     form.set('name', input.name);
-    form.set('profile', input.profile);
+    if (input.profile) form.set('profile', input.profile);
     for (const file of input.supportFiles ?? []) {
       form.append('support_files', file);
     }
     form.set('username', input.username ?? '');
     form.set('password', input.password ?? '');
+    if (input.driver) form.set('driver', input.driver);
+    if (input.authentication) form.set('authentication', input.authentication);
+    form.set('driver_config', JSON.stringify(input.driverConfig ?? {}));
     const result = await this.transport.send<{ operation: OperationRecord }>('/api/v1/vpns', {
       method: 'POST',
       body: form

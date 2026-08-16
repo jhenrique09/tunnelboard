@@ -1,7 +1,15 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { VpnHubClient } from '$lib/api/client';
-  import type { OperationRecord, PrerequisiteReport, VpnSummary } from '$lib/api/types';
+  import type {
+    AuthChallenge,
+    DriverInfo,
+    HostTunProvider,
+    OperationRecord,
+    PrerequisiteReport,
+    VpnSummary
+  } from '$lib/api/types';
+  import AuthChallengeDialog from '$lib/components/AuthChallengeDialog.svelte';
   import PrerequisitePanel from '$lib/components/PrerequisitePanel.svelte';
   import ComposeLogsDialog from '$lib/components/ComposeLogsDialog.svelte';
   import ConnectionWizard from '$lib/components/ConnectionWizard.svelte';
@@ -20,7 +28,9 @@
   let logReason = $state('');
   let showServiceLogs = $state(false);
   let showWizard = $state(false);
-  let supportedTypes = $state<string[]>(['openvpn']);
+  let drivers = $state<DriverInfo[]>([]);
+  let hostTun = $state<HostTunProvider | null>(null);
+  let challenge = $state<AuthChallenge | null>(null);
   let loading = $state(true);
   let checking = $state(false);
   let activeOperation = $state<OperationRecord | null>(null);
@@ -47,10 +57,12 @@
     loading = true;
     failure = '';
     try {
-      supportedTypes = (await client.system()).supported_vpn_types;
-      [prerequisites, vpns] = await Promise.all([
+      await client.system();
+      [prerequisites, vpns, drivers, hostTun] = await Promise.all([
         client.prerequisites(),
-        client.vpns()
+        client.vpns(),
+        client.drivers(),
+        client.hostTunProvider()
       ]);
     } catch (reason) {
       failureTitle = 'Local API unavailable';
@@ -221,12 +233,17 @@
     activeOperation = operation;
     for (;;) {
       activeOperation = await client.operation(operation.id);
+      // An operation that pauses for a sign-in carries the challenge on its own
+      // record, so polling it is all the UI needs to know to ask.
+      challenge = activeOperation.challenge ?? null;
       if (activeOperation.status === 'succeeded') {
+        challenge = null;
         await refreshVpns();
         activeOperation = null;
         return;
       }
       if (activeOperation.status === 'failed') {
+        challenge = null;
         const operationError = activeOperation.error ?? 'Container operation failed.';
         failureTitle = operationFailureTitle;
         failure = operationError;
@@ -333,6 +350,27 @@
         <div class="banner" role="alert">
           <div><strong>{failureTitle}</strong><p>{failure}</p></div>
           <button class="button secondary" onclick={load}>Try again</button>
+        </div>
+      {/if}
+      {#if hostTun && !hostTun.intercepts_host_applications}
+        <div class="banner provider" role="alert">
+          <div>
+            <strong>Host traffic is not being intercepted</strong>
+            <p>
+              {hostTun.message} Connections can still be started, but applications on this
+              machine will not use them.
+            </p>
+          </div>
+        </div>
+      {:else if hostTun && !hostTun.capabilities.manages_system_resolver}
+        <div class="banner provider" role="status">
+          <div>
+            <strong>Names that only resolve inside a tunnel will not resolve here</strong>
+            <p>
+              {hostTun.label} does not manage this system's resolver, so routing works but
+              tunnel-only host names must be reached by address or through a local alias.
+            </p>
+          </div>
         </div>
       {/if}
       {#if activeOperation}
@@ -473,6 +511,8 @@
   @media (prefers-reduced-motion: reduce) {
     .operation-banner > span { animation: none; }
   }
+  .banner.provider { border-color: rgba(255, 183, 77, 0.35); }
+  .banner.provider strong { color: var(--amber); }
   .route-actions { display: flex; align-items: end; flex-direction: column; gap: 0.65rem; }
   .route-actions p { max-width: 24rem; margin: 0; color: var(--muted); font-size: 0.76rem; text-align: right; }
   .route-recommendation { max-width: 27rem; color: var(--amber); font-size: 0.7rem; line-height: 1.4; text-align: right; }
@@ -482,5 +522,9 @@
 </style>
 
 {#if showWizard}
-  <ConnectionWizard {client} {supportedTypes} onclose={() => (showWizard = false)} oncreated={vpnCreated} />
+  <ConnectionWizard {client} {drivers} onclose={() => (showWizard = false)} oncreated={vpnCreated} />
+{/if}
+
+{#if challenge}
+  <AuthChallengeDialog {challenge} {client} onclose={() => (challenge = null)} />
 {/if}

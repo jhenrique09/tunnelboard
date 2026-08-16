@@ -1,40 +1,57 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
   import { VpnHubClient } from '$lib/api/client';
-  import type { OperationRecord } from '$lib/api/types';
-  import { profileAccept, typeLabel } from '$lib/vpnTypes';
+  import type { AuthChallenge, AuthMethod, DriverInfo, OperationRecord } from '$lib/api/types';
+  import { authLabel, gatewayFields, profileAccept } from '$lib/vpnTypes';
+  import AuthChallengeDialog from './AuthChallengeDialog.svelte';
   import ComposeLogsDialog from './ComposeLogsDialog.svelte';
 
   let {
     client,
-    supportedTypes = ['openvpn'],
+    drivers = [],
     onclose,
     oncreated
   }: {
     client: VpnHubClient;
-    supportedTypes?: string[];
+    drivers?: DriverInfo[];
     onclose: () => void;
     oncreated: () => void;
   } = $props();
 
   let step = $state(1);
-  // supportedTypes arrives from the API after the first render, so the effective
-  // type follows it until the operator picks one that the backend still offers.
-  let chosenType = $state('');
-  const vpnType = $derived(
-    supportedTypes.includes(chosenType) ? chosenType : (supportedTypes[0] ?? 'openvpn')
+  // The driver list arrives from the API after the first render, so the effective
+  // selection follows it until the operator picks one the backend still offers.
+  let chosenKind = $state('');
+  const selectable = $derived(drivers.filter((driver) => driver.available));
+  const driver = $derived(
+    drivers.find((item) => item.kind === chosenKind) ?? selectable[0] ?? drivers[0]
   );
+  const fields = $derived(gatewayFields(driver));
+  const methods = $derived<AuthMethod[]>(driver?.auth_methods ?? ['password']);
+
   let name = $state('');
   let profile = $state<File | null>(null);
   let supportFiles = $state<File[]>([]);
   let username = $state('');
   let password = $state('');
+  let authentication = $state<AuthMethod | ''>('');
+  let options = $state<Record<string, string>>({});
   let operation = $state<OperationRecord | null>(null);
+  let challenge = $state<AuthChallenge | null>(null);
   let error = $state('');
   let submitting = $state(false);
   let showLogs = $state(false);
   let reachedConnectionTest = false;
   let active = true;
+
+  const method = $derived<AuthMethod>(
+    methods.includes(authentication as AuthMethod)
+      ? (authentication as AuthMethod)
+      : (driver?.default_auth ?? 'password')
+  );
+  // Credentials are only asked for here when the method actually uses them and the
+  // driver has no interactive flow of its own to ask through.
+  const wantsStoredCredentials = $derived(method === 'password' || method === 'otp');
 
   onDestroy(() => {
     active = false;
@@ -42,6 +59,14 @@
 
   const validName = $derived(/^[a-z][a-z0-9-]{0,62}$/.test(name));
   const validCredentials = $derived((username.length === 0) === (password.length === 0));
+  const missingRequired = $derived(
+    (driver?.required_options ?? []).filter((option) => !(options[option] ?? '').trim())
+  );
+  const readyToImport = $derived(
+    driver?.needs_profile
+      ? Boolean(profile) && validCredentials
+      : missingRequired.length === 0 && validCredentials
+  );
 
   function chooseProfile(event: Event) {
     const input = event.currentTarget as HTMLInputElement;
@@ -58,20 +83,35 @@
     onclose();
   }
 
+  function driverConfig(): Record<string, string | number> {
+    const config: Record<string, string | number> = {};
+    for (const field of fields) {
+      const value = (options[field.name] ?? '').trim();
+      if (!value) continue;
+      config[field.name] = field.kind === 'number' ? Number(value) : value;
+    }
+    return config;
+  }
+
   async function waitForOperation(id: string) {
     while (active) {
       const nextOperation = await client.operation(id);
       if (!active) return;
       operation = nextOperation;
+      // The pause in the middle. The record already carries it, so there is
+      // nothing to subscribe to.
+      challenge = operation.challenge ?? null;
       if (operation.step === 'testing_connection') reachedConnectionTest = true;
       if (operation.status === 'succeeded') {
         password = '';
+        challenge = null;
         oncreated();
         return;
       }
       if (operation.status === 'failed') {
         error = operation.error ?? 'The connection could not be established.';
         password = '';
+        challenge = null;
         if (reachedConnectionTest) showLogs = true;
         return;
       }
@@ -80,16 +120,19 @@
   }
 
   async function createVpn() {
-    if (!profile || !validName || !validCredentials) return;
+    if (!readyToImport || !validName) return;
     submitting = true;
     error = '';
     try {
       operation = await client.createVpn({
         name,
-        profile,
-        supportFiles,
+        profile: driver?.needs_profile ? profile : null,
+        supportFiles: driver?.needs_profile ? supportFiles : [],
         username,
-        password
+        password,
+        driver: driver?.kind,
+        authentication: method,
+        driverConfig: driverConfig()
       });
       reachedConnectionTest = false;
       step = 4;
@@ -115,7 +158,7 @@
 
     <ol aria-label="Setup progress">
       <li class:active={step >= 1}><span>1</span> Identify</li>
-      <li class:active={step >= 2}><span>2</span> Import</li>
+      <li class:active={step >= 2}><span>2</span> Configure</li>
       <li class:active={step >= 3}><span>3</span> Review</li>
       <li class:active={step >= 4}><span>4</span> Connect</li>
     </ol>
@@ -123,21 +166,25 @@
     <section>
       {#if step === 1}
         <label>
-          Connection type
+          Connection driver
           <select
-            value={vpnType}
-            disabled={supportedTypes.length < 2}
-            onchange={(event) => (chosenType = event.currentTarget.value)}
+            value={driver?.kind ?? ''}
+            onchange={(event) => (chosenKind = event.currentTarget.value)}
           >
-            {#each supportedTypes as value (value)}
-              <option {value}>{typeLabel(value)}</option>
+            <!-- An unavailable driver is shown disabled with its reason rather than
+                 hidden, so the operator learns why a type cannot be used. -->
+            {#each drivers as item (item.kind)}
+              <option value={item.kind} disabled={!item.available}>
+                {item.label}{item.experimental ? ' (experimental)' : ''}{item.available ? '' : ' — unavailable'}
+              </option>
             {/each}
           </select>
-          <small>
-            {supportedTypes.length < 2
-              ? `${typeLabel(vpnType)} is the only type this build can run. More are planned.`
-              : 'Each type brings its own profile format and tunnel driver.'}
-          </small>
+          {#if driver}
+            <small>{driver.description}</small>
+            {#if !driver.available}
+              <p class="error">{driver.unavailable_reason}</p>
+            {/if}
+          {/if}
         </label>
         <label>
           Connection identifier
@@ -146,39 +193,92 @@
         </label>
         {#if name && !validName}<p class="error">Use a safe identifier such as company-vpn.</p>{/if}
       {:else if step === 2}
-        <label class="file-field">
-          {typeLabel(vpnType)} profile
-          <input type="file" accept={profileAccept(vpnType)} onchange={chooseProfile} />
-          <span class="picker">{profile?.name ?? 'Choose one profile file'}</span>
-          <small>The complete bundle can use up to 10 MiB.</small>
+        <label>
+          How you sign in
+          <select
+            value={method}
+            disabled={methods.length < 2}
+            onchange={(event) => (authentication = event.currentTarget.value as AuthMethod)}
+          >
+            {#each methods as value (value)}
+              <option {value}>{authLabel(value)}</option>
+            {/each}
+          </select>
+          <small>
+            {method === 'saml'
+              ? 'You complete this sign-in in your own browser each time the connection starts.'
+              : 'The driver can perform every method listed; this connection uses one of them.'}
+          </small>
         </label>
-        <label class="file-field support-files">
-          Referenced certificates and keys <em>(optional)</em>
-          <input type="file" multiple onchange={chooseSupportFiles} />
-          <span class="picker">{supportFiles.length ? `${supportFiles.length} support file${supportFiles.length === 1 ? '' : 's'} selected` : 'Add CA, certificate or key files'}</span>
-          <small>Select the files referenced by relative name in the profile. Up to 32 support files.</small>
-        </label>
-        <div class="credential-grid">
-          <label>
-            VPN username <span>(optional)</span>
-            <input bind:value={username} autocomplete="username" />
+
+        {#if driver?.needs_profile}
+          <label class="file-field">
+            {driver.label} profile
+            <input type="file" accept={profileAccept(driver)} onchange={chooseProfile} />
+            <span class="picker">{profile?.name ?? 'Choose one profile file'}</span>
+            <small>The complete bundle can use up to 10 MiB.</small>
           </label>
-          <label>
-            VPN password <span>(optional)</span>
-            <input bind:value={password} type="password" autocomplete="new-password" />
+          <label class="file-field support-files">
+            Referenced certificates and keys <em>(optional)</em>
+            <input type="file" multiple onchange={chooseSupportFiles} />
+            <span class="picker">{supportFiles.length ? `${supportFiles.length} support file${supportFiles.length === 1 ? '' : 's'} selected` : 'Add CA, certificate or key files'}</span>
+            <small>Select the files referenced by relative name in the profile. Up to 32 support files.</small>
           </label>
-        </div>
-        {#if !validCredentials}<p class="error">Provide both username and password, or leave both empty.</p>{/if}
+        {:else}
+          {#each fields as field (field.name)}
+            <label>
+              {field.label} {#if !field.required}<span>(optional)</span>{/if}
+              <input
+                type={field.kind === 'number' ? 'number' : 'text'}
+                placeholder={field.placeholder ?? ''}
+                bind:value={options[field.name]}
+                autocomplete="off"
+              />
+              <small>{field.hint}</small>
+            </label>
+          {/each}
+          {#if missingRequired.length}
+            <p class="error">Fill in: {missingRequired.join(', ')}.</p>
+          {/if}
+        {/if}
+
+        {#if wantsStoredCredentials}
+          <div class="credential-grid">
+            <label>
+              VPN username <span>(optional)</span>
+              <input bind:value={username} autocomplete="username" />
+            </label>
+            <label>
+              VPN password <span>(optional)</span>
+              <input bind:value={password} type="password" autocomplete="new-password" />
+            </label>
+          </div>
+          <small class="hint">
+            Stored locally so the connection signs in without asking. Leave both empty to be
+            prompted each time.
+          </small>
+          {#if !validCredentials}<p class="error">Provide both username and password, or leave both empty.</p>{/if}
+        {/if}
       {:else if step === 3}
         <div class="review">
-          <div><span>Type</span><strong>{typeLabel(vpnType)}</strong></div>
+          <div><span>Driver</span><strong>{driver?.label ?? '—'}</strong></div>
           <div><span>Identifier</span><strong>{name}</strong></div>
-          <div><span>Profile</span><strong>{profile?.name}</strong></div>
-          <div><span>Support files</span><strong>{supportFiles.length || 'None'}</strong></div>
-          <div><span>Credentials</span><strong>{username ? 'Stored locally' : 'Certificate only'}</strong></div>
+          <div><span>Sign-in</span><strong>{authLabel(method)}</strong></div>
+          <div>
+            <span>{driver?.needs_profile ? 'Profile' : 'Gateway'}</span>
+            <strong>{driver?.needs_profile ? (profile?.name ?? '—') : (options.gateway ?? '—')}</strong>
+          </div>
+          {#if driver?.needs_profile}
+            <div><span>Support files</span><strong>{supportFiles.length || 'None'}</strong></div>
+          {/if}
+          <div>
+            <span>Credentials</span>
+            <strong>{username ? 'Stored locally' : method === 'saml' ? 'Browser sign-in' : 'Prompted'}</strong>
+          </div>
         </div>
         <div class="notice">
-          Profile and credentials never leave this machine. The password is not shown again.
+          Profile, gateway details and credentials never leave this machine. The password is not
+          shown again.
         </div>
       {:else}
         <div class="operation" class:failed={operation?.status === 'failed'}>
@@ -187,7 +287,10 @@
           <h3>{operation?.message ?? 'Preparing local operation'}</h3>
           <p>{operation?.step?.replaceAll('_', ' ')}</p>
           {#if operation?.status === 'running' || operation?.status === 'queued'}
-            <small>VPN Hub is validating files, starting Gluetun and testing local SOCKS.</small>
+            <small>
+              VPN Hub is validating the configuration, starting the isolated container and
+              testing the local SOCKS endpoint.
+            </small>
           {/if}
         </div>
       {/if}
@@ -200,9 +303,9 @@
           {step === 1 ? 'Cancel' : 'Back'}
         </button>
         {#if step === 1}
-          <button class="button" disabled={!validName} onclick={() => step = 2}>Continue</button>
+          <button class="button" disabled={!validName || !driver?.available} onclick={() => step = 2}>Continue</button>
         {:else if step === 2}
-          <button class="button" disabled={!profile || !validCredentials} onclick={() => step = 3}>Review</button>
+          <button class="button" disabled={!readyToImport} onclick={() => step = 3}>Review</button>
         {:else}
           <button class="button" disabled={submitting} onclick={createVpn}>Create and connect</button>
         {/if}
@@ -212,6 +315,10 @@
     </footer>
   </div>
 </div>
+
+{#if challenge}
+  <AuthChallengeDialog {challenge} {client} onclose={() => (challenge = null)} />
+{/if}
 
 {#if showLogs}
   <ComposeLogsDialog
@@ -234,10 +341,10 @@
   li:last-child { border-right: 0; }
   li span { display: grid; place-items: center; width: 1.25rem; height: 1.25rem; border: 1px solid currentColor; }
   li.active { color: var(--mint); background: rgba(73, 229, 180, 0.04); }
-  section { display: grid; min-height: 22rem; align-content: center; gap: 1.2rem; padding: 2rem 2.2rem; }
+  section { display: grid; min-height: 22rem; align-content: center; gap: 1.2rem; padding: 2rem 2.2rem; overflow-y: auto; max-height: 62vh; }
   label { display: grid; gap: 0.5rem; color: var(--muted); font-size: 0.76rem; font-weight: 750; }
   label > span { font-weight: 400; }
-  label small { color: #60727e; font-weight: 400; line-height: 1.45; }
+  label small, .hint { color: #60727e; font-weight: 400; line-height: 1.45; font-size: 0.72rem; }
   .file-field input { position: absolute; width: 1px; height: 1px; opacity: 0; }
   .file-field em { color: #60727e; font-style: normal; font-weight: 400; }
   .file-field > .picker { display: grid; min-height: 6rem; place-items: center; border: 1px dashed var(--line-strong); color: var(--blue); background: rgba(89, 169, 255, 0.04); cursor: pointer; }
@@ -246,7 +353,6 @@
   .review { display: grid; grid-template-columns: 1fr 1fr; border: 1px solid var(--line); }
   .review div { padding: 1rem; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); }
   .review div:nth-child(2n) { border-right: 0; }
-  .review div:nth-child(n+5) { border-bottom: 0; }
   .review span, .review strong { display: block; }
   .review span { color: var(--muted); font-size: 0.68rem; }
   .review strong { margin-top: 0.35rem; font-size: 0.86rem; overflow-wrap: anywhere; }
@@ -270,7 +376,5 @@
     li span { font-size: 0.68rem; }
     .credential-grid, .review { grid-template-columns: 1fr; }
     .review div { border-right: 0; }
-    .review div:nth-child(n+3) { border-bottom: 1px solid var(--line); }
-    .review div:last-child { border-bottom: 0; }
   }
 </style>

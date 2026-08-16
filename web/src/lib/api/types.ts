@@ -1,12 +1,74 @@
 export type CheckStatus = 'ready' | 'warning' | 'missing' | 'incompatible' | 'not_checked';
 export type RouteKind = 'domain' | 'ip' | 'network';
 
+export type AuthMethod = 'password' | 'certificate' | 'otp' | 'saml';
+
 export interface SystemInfo {
   api_version: string;
   authentication: 'none';
   bind_address: string;
   csrf_token: string;
+  /** @deprecated Superseded by GET /api/v1/drivers; kept as a derived v1 alias. */
   supported_vpn_types: string[];
+}
+
+/**
+ * One entry of GET /api/v1/drivers. `available` is computed from the prerequisite
+ * probe, so an unavailable driver is rendered disabled with its reason rather than
+ * hidden: the operator should learn why a type cannot be used.
+ */
+export interface DriverInfo {
+  kind: string;
+  label: string;
+  description: string;
+  profile_suffix: string | null;
+  needs_profile: boolean;
+  auth_methods: AuthMethod[];
+  default_auth: AuthMethod;
+  required_options: string[];
+  experimental: boolean;
+  legacy: boolean;
+  publishable: boolean;
+  contract_version: string;
+  legacy_type: string | null;
+  available: boolean;
+  unavailable_reason: string | null;
+  image: string | null;
+  image_digest: string | null;
+  unpinned_build_args: string[];
+}
+
+/**
+ * The host side of the seam. `intercepts_host_applications` and
+ * `manages_system_resolver` both change what the product actually guarantees, so
+ * the dashboard surfaces them rather than treating them as diagnostics.
+ */
+export interface HostTunProvider {
+  kind: string;
+  label: string;
+  state: 'ready' | 'missing' | 'stopped' | 'failed' | 'outdated' | 'unsupported';
+  message: string;
+  remediation: string | null;
+  ready: boolean;
+  intercepts_host_applications: boolean;
+  capabilities: {
+    manages_system_resolver: boolean;
+    requires_administrator_once: boolean;
+  };
+  details: Record<string, unknown>;
+}
+
+/** A pending sign-in. Never carries the answer, only what to ask for. */
+export interface AuthChallenge {
+  id: string;
+  method: AuthMethod;
+  prompt: string;
+  expires_in: number;
+  client: string;
+  interactive: boolean;
+  fields: string[];
+  sign_in_url: string | null;
+  callback_port: number | null;
 }
 
 export interface CheckResult {
@@ -44,10 +106,30 @@ export interface RouteConflict {
 export interface VpnSummary {
   id: string;
   name: string;
+  /** Authoritative. `type` is the legacy v1 alias and is dropped in a future v2. */
+  driver: string;
+  driver_label: string;
   type: string;
+  authentication: AuthMethod;
+  experimental: boolean;
+  legacy_driver: boolean;
+  /** Whether this driver can prove its own leak protection at all. */
+  reports_killswitch: boolean;
+  driver_state: string | null;
+  error_code: string | null;
+  tunnel_interface: string | null;
+  killswitch_active: boolean | null;
+  challenge: Record<string, unknown> | null;
   socks_port: number;
   credentials_configured: boolean;
-  status: 'connected' | 'connecting' | 'degraded' | 'failed' | 'stopped' | 'unknown';
+  status:
+    | 'connected'
+    | 'connecting'
+    | 'auth_required'
+    | 'degraded'
+    | 'failed'
+    | 'stopped'
+    | 'unknown';
   health: string | null;
   socks_reachable: boolean;
   container_started_at: string | null;
@@ -100,4 +182,10 @@ export interface OperationRecord {
   error: string | null;
   created_at: string;
   updated_at: string;
+  /**
+   * Present while the operation is paused for a sign-in. An interactive login is
+   * a long operation with a pause in the middle, which this record already
+   * expresses, so no separate transport is involved.
+   */
+  challenge: AuthChallenge | null;
 }

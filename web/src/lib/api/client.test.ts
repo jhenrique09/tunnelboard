@@ -197,3 +197,77 @@ describe('VpnHubClient', () => {
     });
   });
 });
+
+describe('driver and sign-in endpoints', () => {
+  it('reads the driver catalogue as items', async () => {
+    const transport = new RecordingTransport();
+    const client = new VpnHubClient(transport);
+    await client.drivers();
+    expect(transport.calls[0].path).toBe('/api/v1/drivers');
+    expect(transport.calls[0].init).toBeUndefined();
+  });
+
+  it('reads the host TUN provider without mutating anything', async () => {
+    const transport = new RecordingTransport();
+    const client = new VpnHubClient(transport);
+    await client.hostTunProvider();
+    expect(transport.calls[0].path).toBe('/api/v1/host-tun-provider');
+  });
+
+  it('addresses a sign-in answer by client and challenge, both encoded', async () => {
+    const transport = new RecordingTransport();
+    const client = new VpnHubClient(transport);
+    await client.submitAuth('client one', 'ch/1', { password: 'hunter2' });
+    expect(transport.calls[0].path).toBe('/api/v1/vpns/client%20one/auth/ch%2F1/submit');
+    expect(transport.calls[0].init?.method).toBe('POST');
+    expect(transport.calls[0].init?.body).toBe(
+      JSON.stringify({ fields: { password: 'hunter2' } })
+    );
+  });
+
+  it('never puts the answer in the request path', async () => {
+    const transport = new RecordingTransport();
+    const client = new VpnHubClient(transport);
+    await client.submitAuth('alpha', 'challenge-1', { password: 'hunter2' });
+    expect(transport.calls[0].path).not.toContain('hunter2');
+  });
+
+  it('cancels a sign-in explicitly', async () => {
+    const transport = new RecordingTransport();
+    const client = new VpnHubClient(transport);
+    await client.cancelAuth('alpha', 'challenge-1');
+    expect(transport.calls[0].path).toBe('/api/v1/vpns/alpha/auth/challenge-1/cancel');
+    expect(transport.calls[0].init?.method).toBe('POST');
+  });
+
+  it('creates a gateway connection with typed options and no profile part', async () => {
+    const transport = new RecordingTransport();
+    const client = new VpnHubClient(transport);
+    await client.createVpn({
+      name: 'customer-a',
+      driver: 'fortinet-openfortivpn',
+      authentication: 'saml',
+      driverConfig: { gateway: 'vpn.example', sso_port: 8020 }
+    });
+    const body = transport.calls[0].init?.body as FormData;
+    expect(body.get('driver')).toBe('fortinet-openfortivpn');
+    expect(body.get('authentication')).toBe('saml');
+    expect(body.get('driver_config')).toBe(
+      JSON.stringify({ gateway: 'vpn.example', sso_port: 8020 })
+    );
+    expect(body.has('profile')).toBe(false);
+  });
+
+  it('still sends the profile for a driver that imports one', async () => {
+    const transport = new RecordingTransport();
+    const client = new VpnHubClient(transport);
+    await client.createVpn({
+      name: 'alpha',
+      driver: 'openvpn3-linux',
+      profile: new File(['client'], 'alpha.ovpn')
+    });
+    const body = transport.calls[0].init?.body as FormData;
+    expect(body.has('profile')).toBe(true);
+    expect(body.get('driver_config')).toBe('{}');
+  });
+});
