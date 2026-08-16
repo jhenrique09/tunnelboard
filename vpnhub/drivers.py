@@ -52,6 +52,12 @@ class DriverDescriptor:
     legacy: bool = False
     legacy_type: str | None = None
     contract_version: str = CONTRACT_VERSION
+    # Container requirements, documented per driver as the image contract demands.
+    # They are rendered into Compose rather than granted broadly, so no driver ends
+    # up privileged because another one needed something.
+    capabilities_added: tuple[str, ...] = ("NET_ADMIN",)
+    devices: tuple[str, ...] = ()
+    device_cgroup_rules: tuple[str, ...] = ()
 
     @property
     def needs_profile(self) -> bool:
@@ -93,6 +99,9 @@ class DriverDescriptor:
             "publishable": self.publishable,
             "contract_version": self.contract_version,
             "legacy_type": self.legacy_type,
+            "capabilities_added": list(self.capabilities_added),
+            "devices": list(self.devices),
+            "device_cgroup_rules": list(self.device_cgroup_rules),
         }
 
 
@@ -112,6 +121,7 @@ DRIVERS: tuple[DriverDescriptor, ...] = (
         external_image="gluetun",
         legacy=True,
         legacy_type="openvpn",
+        devices=("/dev/net/tun:/dev/net/tun",),
     ),
     DriverDescriptor(
         kind="openvpn3-linux",
@@ -126,6 +136,7 @@ DRIVERS: tuple[DriverDescriptor, ...] = (
         profile_suffix=".ovpn",
         image_directory="openvpn3-linux",
         experimental=True,
+        devices=("/dev/net/tun:/dev/net/tun",),
     ),
     DriverDescriptor(
         kind="fortinet-openfortivpn",
@@ -142,6 +153,11 @@ DRIVERS: tuple[DriverDescriptor, ...] = (
         image_directory="openfortivpn",
         required_options=("gateway",),
         experimental=True,
+        # No image ships /dev/ppp and the runtime denies the major even once the
+        # node exists, so the driver creates the node with MKNOD and the operator
+        # grants the device cgroup rule. Neither is privileged mode.
+        capabilities_added=("NET_ADMIN", "MKNOD"),
+        device_cgroup_rules=("c 108:* rmw",),
     ),
 )
 

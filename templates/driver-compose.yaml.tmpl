@@ -1,0 +1,33 @@
+name: vpnhub-$client_name
+
+services:
+  tunnel:
+    image: $driver_image
+    container_name: vpnhub-$client_name
+    # Everything dropped, then only what this driver's README documents as needed.
+    cap_drop:
+      - ALL
+    cap_add:
+$capability_block
+$device_block
+    ports:
+      - "127.0.0.1:$socks_port:1080/tcp"
+$extra_port_block
+    volumes:
+      - ./config:/vpnhub/config:ro
+    tmpfs:
+      # Ephemeral runtime state only. The control socket lives here and is never
+      # published; nothing durable survives the container.
+      - /run:size=32m,mode=0755
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      # The agent's own conjunction: connected, kill switch loaded, endpoint
+      # accepting. A running process is never sufficient.
+      test: ["CMD", "vpnhub-driver", "health"]
+      interval: 10s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
+    restart: "on-failure:3"

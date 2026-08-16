@@ -77,10 +77,21 @@ class RuntimeAdapter:
             container,
         ]
 
-    def exec_command(self, container: str, command: Sequence[str], interactive: bool) -> list[str]:
+    def exec_command(
+        self,
+        container: str,
+        command: Sequence[str],
+        interactive: bool,
+        *,
+        attach_stdin: bool = False,
+    ) -> list[str]:
         arguments = [self.executable, "exec"]
         if interactive:
             arguments.append("-it")
+        elif attach_stdin:
+            # Stdin without a TTY: how a credential reaches a driver without ever
+            # appearing in an argument list.
+            arguments.append("-i")
         arguments.extend([container, *command])
         return arguments
 

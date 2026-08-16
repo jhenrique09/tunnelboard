@@ -14,11 +14,16 @@ from .core import (
     Client,
     Settings,
     compose_path,
-    prepare_openvpn_runtime_profile,
     socks5_reachable,
 )
 from .errors import VpnHubError
 from .runtime import RuntimeAdapter, resolve_runtime
+from .tunnel import (
+    TunnelAdapter,
+    container_status_from_driver,
+    operator_message,
+    prepare_runtime_configuration,
+)
 
 
 Runner = Callable[[Sequence[str]], subprocess.CompletedProcess[str]]
@@ -36,6 +41,25 @@ class ContainerObservation:
     container_started_at: str | None
     restart_count: int
     error: str | None = None
+    # What the driver itself reports, when it speaks the contract. The legacy
+    # Gluetun path leaves these unset, which is exactly the difference the UI
+    # needs to show: one connection can prove its kill switch is loaded and the
+    # other can only be inspected from outside.
+    driver: str | None = None
+    driver_state: str | None = None
+    error_code: str | None = None
+    tunnel_interface: str | None = None
+    killswitch_active: bool | None = None
+    challenge: dict[str, object] | None = None
+
+    def driver_details(self) -> dict[str, object]:
+        return {
+            "driver_state": self.driver_state,
+            "error_code": self.error_code,
+            "tunnel_interface": self.tunnel_interface,
+            "killswitch_active": self.killswitch_active,
+            "challenge": self.challenge,
+        }
 
 
 def run_command(arguments: Sequence[str]) -> subprocess.CompletedProcess[str]:
@@ -58,13 +82,15 @@ class ContainerService:
         runtime_resolver: Callable[[str], RuntimeAdapter] = resolve_runtime,
         profile_preparer: Callable[
             [Settings, Client], list[str]
-        ] = prepare_openvpn_runtime_profile,
+        ] = prepare_runtime_configuration,
         clock: Callable[[], float] = time.monotonic,
+        tunnel_adapter: TunnelAdapter | None = None,
     ) -> None:
         self.runner = runner
         self.runtime_resolver = runtime_resolver
         self.profile_preparer = profile_preparer
         self.clock = clock
+        self.tunnels = tunnel_adapter or TunnelAdapter(runtime_resolver=runtime_resolver)
         self._socks_probe_cache: dict[tuple[str, int], tuple[float, bool]] = {}
         self._socks_probe_lock = threading.Lock()
 
@@ -276,12 +302,48 @@ class ContainerService:
         except ValueError:
             restart_count = 0
         started_at = state.get("StartedAt")
-        return ContainerObservation(
+        observation = ContainerObservation(
             status,
             health,
             socks,
             started_at if isinstance(started_at, str) and started_at else None,
             restart_count,
+            driver=client.driver,
+        )
+        if running and client.uses_contract_driver:
+            observation = self._with_driver_status(settings, client, observation)
+        return observation
+
+    def _with_driver_status(
+        self,
+        settings: Settings,
+        client: Client,
+        observation: ContainerObservation,
+    ) -> ContainerObservation:
+        """Overlay what the driver reports about itself.
+
+        The container runtime can only say whether a process is running. Whether
+        the kill switch is loaded, which interface carries the tunnel, and whether
+        a sign-in is pending are things only the driver knows, and they are the
+        difference between "running" and "healthy".
+        """
+        status = self.tunnels.status(settings, client)
+        if status.observation is None:
+            return observation
+        driver = status.observation
+        return ContainerObservation(
+            status=container_status_from_driver(driver),
+            health=observation.health,
+            socks_reachable=observation.socks_reachable,
+            container_started_at=observation.container_started_at,
+            restart_count=observation.restart_count,
+            error=operator_message(driver) or observation.error,
+            driver=client.driver,
+            driver_state=driver.state.value,
+            error_code=driver.error_code.value,
+            tunnel_interface=driver.tunnel_interface,
+            killswitch_active=driver.killswitch_active,
+            challenge=driver.challenge.to_dict() if driver.challenge else None,
         )
 
     def inspect_all(
@@ -293,6 +355,7 @@ class ContainerService:
             unavailable = ContainerObservation(
                 "unknown", None, False, None, 0, str(error)
             )
+
             return {client.name: unavailable for client in settings.clients}
         return {
             client.name: self.inspect(settings, client, runtime)

@@ -19,12 +19,26 @@ import subprocess
 import sys
 import tempfile
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from string import Template
-from typing import Any, Callable, Sequence
+from typing import Any, Callable, Mapping, Sequence
 from urllib.parse import urlparse
 
+from vpnhub_tunnel_contract import CONTAINER_SOCKS_PORT, AuthMethod, DriverConfig, Endpoint
+
+from .drivers import (
+    DEFAULT_DRIVER,
+    DRIVERS_BY_KIND,
+    SUPPORTED_VPN_TYPES,
+    VPN_TYPE_LABELS,
+    VPN_TYPE_PROFILE_SUFFIX,
+    DriverDescriptor,
+    driver_for,
+    local_image_reference,
+    parse_authentication,
+    resolve_driver_kind,
+)
 from .errors import VpnHubError
 from .runtime import RuntimeAdapter, resolve_runtime
 from .services import native_service_manager, uninstall_native_service
@@ -42,12 +56,17 @@ SOCKS5_IMAGE = (
 )
 SOCKS5_PROBE_TARGET_HOST = "127.0.0.1"
 SOCKS5_PROBE_TARGET_PORT = 8000
-# One entry per tunnel type VPN Hub can run today. Adding a type means adding its
-# profile suffix here and a driver that produces the same loopback SOCKS5 contract.
-VPN_TYPE_PROFILE_SUFFIX = {"openvpn": ".ovpn"}
-SUPPORTED_VPN_TYPES = tuple(VPN_TYPE_PROFILE_SUFFIX)
-DEFAULT_VPN_TYPE = "openvpn"
-VPN_TYPE_LABELS = {"openvpn": "OpenVPN"}
+# The tunnel type map now lives in `drivers.py`, where a kind carries its label,
+# profile requirement and image pins. These names are re-exported so every existing
+# reader keeps working.
+DEFAULT_VPN_TYPE = DEFAULT_DRIVER
+DRIVER_CONFIG_NAME = "driver.json"
+# Where each image mounts the client bundle. Gluetun takes the directory as
+# /vpnhub; every contract driver mounts it read-only under /vpnhub/config, so a
+# profile that references a certificate by relative name has to be rewritten to
+# whichever prefix the container it is going into actually uses.
+GLUETUN_MOUNT_PREFIX = "/vpnhub"
+DRIVER_MOUNT_PREFIX = "/vpnhub/config"
 CLIENT_NAME_RE = re.compile(r"^[a-z][a-z0-9-]{0,62}$")
 IMAGE_RE = re.compile(r"^[a-z0-9][a-z0-9./_-]*:[A-Za-z0-9][A-Za-z0-9_.-]*$")
 DOMAIN_RE = re.compile(
@@ -87,14 +106,16 @@ class LocalAlias:
 class Client:
     name: str
     index: int
-    vpn_type: str
-    config: str
+    driver: str
+    config: str | None
     domains: tuple[str, ...]
     internal_dns: str | None
     subnets: tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...]
     aliases: tuple[LocalAlias, ...]
     test_hosts: tuple[str, ...]
     databases: tuple[DatabaseTarget, ...]
+    authentication: AuthMethod = AuthMethod.PASSWORD
+    driver_options: Mapping[str, Any] = field(default_factory=dict)
 
     @property
     def socks_port(self) -> int:
@@ -103,6 +124,29 @@ class Client:
     @property
     def tag(self) -> str:
         return f"vpn-{self.name}"
+
+    @property
+    def descriptor(self) -> DriverDescriptor:
+        return driver_for(self.driver)
+
+    @property
+    def vpn_type(self) -> str:
+        """The legacy `type` value, retained as an alias while v1 lives.
+
+        `driver` is authoritative. This keeps emitting what the current API
+        contract promised, so the field can be dropped in a future /api/v2 rather
+        than inside v1.
+        """
+        return self.descriptor.legacy_type or self.driver
+
+    @property
+    def uses_contract_driver(self) -> bool:
+        """Whether this client runs an image that speaks the driver contract.
+
+        The legacy Gluetun path does not: it is a plain container pair with no
+        agent inside, so the host inspects it rather than asking it.
+        """
+        return self.descriptor.image_directory is not None
 
 
 @dataclass(frozen=True)
@@ -333,16 +377,52 @@ def parse_clients(items: list[Any]) -> tuple[Client, ...]:
             raise VpnHubError(f"invalid or duplicate SOCKS port derived for client {name}")
         ports.add(socks_port)
 
-        vpn_type = require_string(item.get("type", DEFAULT_VPN_TYPE), f"{label}.type")
-        if vpn_type not in SUPPORTED_VPN_TYPES:
-            supported = ", ".join(sorted(SUPPORTED_VPN_TYPES))
-            raise VpnHubError(f"{label}.type must be one of: {supported}")
-        config = validate_relative_path(item.get("config"), f"{label}.config")
-        expected_suffix = VPN_TYPE_PROFILE_SUFFIX[vpn_type]
-        if PurePosixPath(config).suffix.lower() != expected_suffix:
-            raise VpnHubError(
-                f"{label}.config must point to a {expected_suffix} file for {vpn_type}"
+        # `driver` is authoritative and `type` is the legacy alias. Both are
+        # accepted so existing files need no rewrite; declaring both is a mistake
+        # worth naming rather than silently resolving.
+        if "driver" in item and "type" in item:
+            resolved_alias = resolve_driver_kind(require_string(item["type"], f"{label}.type"))
+            resolved_driver = resolve_driver_kind(
+                require_string(item["driver"], f"{label}.driver")
             )
+            if resolved_alias != resolved_driver:
+                raise VpnHubError(
+                    f"{label} sets both driver and type, and they disagree: "
+                    f"{resolved_driver} against {resolved_alias}"
+                )
+        raw_driver = item.get("driver", item.get("type", DEFAULT_VPN_TYPE))
+        driver_kind = resolve_driver_kind(
+            require_string(raw_driver, f"{label}.driver")
+        )
+        descriptor = driver_for(driver_kind)
+        authentication = parse_authentication(
+            item.get("authentication"), driver_kind, f"{label}.authentication"
+        )
+
+        config_value = item.get("config")
+        config: str | None = None
+        if descriptor.needs_profile:
+            config = validate_relative_path(config_value, f"{label}.config")
+            expected_suffix = descriptor.profile_suffix
+            if PurePosixPath(config).suffix.lower() != expected_suffix:
+                raise VpnHubError(
+                    f"{label}.config must point to a {expected_suffix} file for "
+                    f"{driver_kind}"
+                )
+        elif config_value is not None:
+            raise VpnHubError(
+                f"{label}.config is set, but {driver_kind} is configured by fields "
+                "rather than an imported profile"
+            )
+
+        driver_options = require_object(
+            item.get("driver_config", {}), f"{label}.driver_config"
+        )
+        for required in descriptor.required_options:
+            if not str(driver_options.get(required, "")).strip():
+                raise VpnHubError(
+                    f"{label}.driver_config.{required} is required by {driver_kind}"
+                )
 
         domains = tuple(
             normalized_domain(value, f"{label}.domains[{offset}]")
@@ -452,8 +532,10 @@ def parse_clients(items: list[Any]) -> tuple[Client, ...]:
             Client(
                 name=name,
                 index=index,
-                vpn_type=vpn_type,
+                driver=driver_kind,
                 config=config,
+                authentication=authentication,
+                driver_options=driver_options,
                 domains=domains,
                 internal_dns=internal_dns,
                 subnets=tuple(subnets),
@@ -673,6 +755,11 @@ def build_sing_box_config(
 
 
 def copy_client_bundle(client: Client, project_root: Path, destination: Path) -> list[str]:
+    if not client.descriptor.needs_profile or client.config is None:
+        # A gateway-configured driver has no bundle to stage; its whole
+        # configuration is the typed driver document written beside it.
+        destination.mkdir(parents=True, exist_ok=True)
+        return []
     source = project_root / "clients" / client.name
     profile = source / client.config
     if not source.is_dir():
@@ -706,6 +793,7 @@ def normalize_openvpn_profile(
     *,
     rewrite_paths: bool = True,
     remote_resolver: Callable[[str], Sequence[str]] | None = None,
+    mount_prefix: str = GLUETUN_MOUNT_PREFIX,
 ) -> list[str]:
     try:
         original = source_profile.read_text(encoding="utf-8-sig")
@@ -784,7 +872,7 @@ def normalize_openvpn_profile(
                     f"{source_profile}:{line_number} references missing file {parts[1]!r}"
                 )
             if rewrite_paths:
-                parts[1] = f"/vpnhub/{referenced.as_posix()}"
+                parts[1] = f"{mount_prefix}/{referenced.as_posix()}"
                 line_changed = True
         if line_changed:
             raw_line = " ".join(shlex.quote(part) for part in parts)
@@ -829,6 +917,8 @@ def prepare_openvpn_runtime_profile(
     resolver: Callable[[str], Sequence[str]] = resolve_openvpn_remote,
 ) -> list[str]:
     """Refresh only the ignored runtime profile immediately before container use."""
+    if not client.descriptor.needs_profile or client.config is None:
+        return []
     project_root = settings.source.parent
     source_root = project_root / "clients" / client.name
     source_profile = source_root / client.config
@@ -853,6 +943,9 @@ def prepare_openvpn_runtime_profile(
             temporary_profile,
             source_root,
             remote_resolver=resolver,
+            mount_prefix=(
+                DRIVER_MOUNT_PREFIX if client.uses_contract_driver else GLUETUN_MOUNT_PREFIX
+            ),
         )
         temporary_profile.chmod(0o600)
         os.replace(temporary_profile, output_profile)
@@ -862,6 +955,14 @@ def prepare_openvpn_runtime_profile(
 
 
 def render_compose(client: Client, settings: Settings, has_env_file: bool) -> str:
+    """Render the Compose project for one client, chosen by its driver.
+
+    The legacy Gluetun path keeps its own template because it is a container pair
+    with an external proxy sidecar. Every contract driver renders the same narrow
+    service, because that is the point of having a contract.
+    """
+    if client.uses_contract_driver:
+        return render_driver_compose(client)
     env_file_block = ""
     if has_env_file:
         env_file_block = (
@@ -877,6 +978,88 @@ def render_compose(client: Client, settings: Settings, has_env_file: bool) -> st
         env_file_block=env_file_block,
         openvpn_config=client.config,
     ).rstrip() + "\n"
+
+
+def driver_callback_ports(client: Client) -> tuple[int, ...]:
+    """Loopback ports a vendor client needs published for an interactive sign-in.
+
+    Fortinet gateways dictate this port from their own `/remote/info`, so it is
+    configuration rather than something VPN Hub may choose.
+    """
+    if client.authentication is not AuthMethod.SAML:
+        return ()
+    port = client.driver_options.get("sso_port")
+    if isinstance(port, int) and not isinstance(port, bool) and 1 <= port <= 65535:
+        return (port,)
+    return ()
+
+
+def render_driver_compose(client: Client) -> str:
+    descriptor = client.descriptor
+    capability_block = "\n".join(
+        f"      - {capability}" for capability in descriptor.capabilities_added
+    )
+    blocks: list[str] = []
+    if descriptor.devices:
+        blocks.append(
+            "    devices:\n"
+            + "\n".join(f"      - {device}" for device in descriptor.devices)
+        )
+    if descriptor.device_cgroup_rules:
+        blocks.append(
+            "    device_cgroup_rules:\n"
+            + "\n".join(f"      - \"{rule}\"" for rule in descriptor.device_cgroup_rules)
+        )
+    extra_ports = "\n".join(
+        f'      - "127.0.0.1:{port}:{port}/tcp"' for port in driver_callback_ports(client)
+    )
+    template = Template((TEMPLATES_DIR / "driver-compose.yaml.tmpl").read_text(encoding="utf-8"))
+    return template.substitute(
+        client_name=client.name,
+        driver_image=local_image_reference(descriptor.kind),
+        socks_port=str(client.socks_port),
+        capability_block=capability_block,
+        device_block="\n".join(blocks),
+        extra_port_block=extra_ports,
+    ).rstrip() + "\n"
+
+
+def build_driver_config(client: Client, endpoints: Sequence[Endpoint] = ()) -> DriverConfig:
+    """Render the read-only document the driver container mounts.
+
+    Secrets are absent by construction: the dataclass has nowhere to put one. The
+    password, the OTP and any session material arrive later, through a challenge.
+    """
+    options = dict(client.driver_options)
+    if client.descriptor.needs_profile and client.config:
+        options.setdefault("profile", PurePosixPath(client.config).name)
+    probe: tuple[str, int] | None = None
+    if client.internal_dns:
+        # Reachability through the tunnel is part of health, and the internal DNS
+        # server is the one in-tunnel target every routed client already declares.
+        probe = (client.internal_dns, 53)
+    return DriverConfig(
+        kind=client.driver,
+        client=client.name,
+        authentication=client.authentication,
+        endpoints=tuple(endpoints),
+        options=options,
+        internal_probe=probe,
+    )
+
+
+def write_driver_config(
+    destination: Path, client: Client, endpoints: Sequence[Endpoint] = ()
+) -> Path:
+    destination.mkdir(parents=True, exist_ok=True)
+    target = destination / DRIVER_CONFIG_NAME
+    target.write_text(
+        json.dumps(build_driver_config(client, endpoints).to_dict(), indent=2) + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    target.chmod(0o600)
+    return target
 
 
 def generate(settings: Settings, skip_host_checks: bool = False) -> list[str]:
@@ -900,6 +1083,11 @@ def generate(settings: Settings, skip_host_checks: bool = False) -> list[str]:
             warnings.extend(
                 copy_client_bundle(client, project_root, client_output / "config")
             )
+            if client.uses_contract_driver:
+                # Endpoints are left empty here and filled in immediately before the
+                # container starts: the firewall needs the addresses that are current
+                # then, not the ones that were current at generation time.
+                write_driver_config(client_output / "config", client)
             has_env_file = (project_root / "clients" / client.name / ".env").is_file()
             (client_output / "compose.yaml").write_text(
                 render_compose(client, settings, has_env_file),

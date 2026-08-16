@@ -1,0 +1,398 @@
+"""The host adapter: the one generic component that drives every tunnel driver.
+
+It is not vendor-specific and there is one of it. What it owns is host integration
+only — resolving endpoints, writing the driver document, invoking the versioned
+commands through the container runtime adapter, and turning the driver's JSON into
+the state model the API and UI already speak. Protocol-specific behaviour stays
+inside the driver image; nothing here branches on a vendor.
+"""
+
+from __future__ import annotations
+
+import ipaddress
+import json
+import shlex
+import socket
+import subprocess
+import threading
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Callable, Mapping, Sequence
+
+from vpnhub_tunnel_contract import (
+    COMMAND_AUTH_CANCEL,
+    COMMAND_AUTH_SUBMIT,
+    COMMAND_STATUS,
+    COMMAND_STOP,
+    DRIVER_ENTRYPOINT,
+    AuthMethod,
+    ContractError,
+    Endpoint,
+    ErrorCode,
+    Observation,
+    TunnelState,
+)
+
+from .core import (
+    Client,
+    Settings,
+    compose_path,
+    prepare_openvpn_runtime_profile,
+    write_driver_config,
+)
+from .errors import VpnHubError
+from .runtime import RuntimeAdapter, resolve_runtime
+
+
+DEFAULT_OPENVPN_PORT = 1194
+DEFAULT_FORTINET_PORT = 443
+STATUS_TIMEOUT = 15.0
+AUTH_TIMEOUT = 30.0
+MAX_ENDPOINTS = 8
+# Fortinet gateways dictate the browser redirect target from their own /remote/info,
+# so two connections whose gateways both use the common 8020 cannot sign in at the
+# same time. That is a property of the protocol, not of this implementation, so the
+# host serialises interactive sign-ins rather than pretending it can avoid it.
+_interactive_sign_in = threading.Lock()
+
+
+Runner = Callable[..., subprocess.CompletedProcess[str]]
+
+
+def run_command(
+    arguments: Sequence[str],
+    *,
+    stdin: str | None = None,
+    timeout: float | None = None,
+) -> subprocess.CompletedProcess[str]:
+    try:
+        return subprocess.run(
+            list(arguments),
+            check=False,
+            text=True,
+            input=stdin,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=timeout,
+        )
+    except subprocess.TimeoutExpired:
+        return subprocess.CompletedProcess(list(arguments), 124, "", "timed out")
+    except OSError as error:
+        return subprocess.CompletedProcess(list(arguments), 127, "", str(error))
+
+
+# --------------------------------------------------------------- endpoints
+
+
+def resolve_host(hostname: str) -> tuple[str, ...]:
+    """Resolve one endpoint name, preferring broadly supported IPv4 addresses."""
+    try:
+        results = socket.getaddrinfo(hostname, None, type=socket.SOCK_STREAM)
+    except socket.gaierror as error:
+        raise VpnHubError(f"could not resolve VPN endpoint {hostname!r}: {error}") from error
+    addresses: list[str] = []
+    for result in results:
+        address = result[4][0]
+        if address not in addresses:
+            addresses.append(address)
+    if not addresses:
+        raise VpnHubError(f"could not resolve VPN endpoint {hostname!r}")
+    return tuple(
+        sorted(addresses, key=lambda item: ipaddress.ip_address(item).version)
+    )[:MAX_ENDPOINTS]
+
+
+def profile_endpoints(profile: Path) -> tuple[tuple[str, int, str], ...]:
+    """Read every `remote` from an OpenVPN profile, as host, port and protocol."""
+    try:
+        text = profile.read_text(encoding="utf-8-sig")
+    except FileNotFoundError as error:
+        raise VpnHubError(f"OpenVPN profile not found: {profile}") from error
+    found: list[tuple[str, int, str]] = []
+    inline = False
+    for raw in text.splitlines():
+        stripped = raw.strip()
+        if stripped.startswith("<") and not stripped.startswith("</") and stripped.endswith(">"):
+            inline = True
+            continue
+        if stripped.startswith("</") and stripped.endswith(">"):
+            inline = False
+            continue
+        if inline or not stripped or stripped.startswith(("#", ";")):
+            continue
+        try:
+            parts = shlex.split(stripped, comments=False, posix=True)
+        except ValueError:
+            continue
+        if len(parts) >= 2 and parts[0].lower() == "remote":
+            port = DEFAULT_OPENVPN_PORT
+            if len(parts) >= 3 and parts[2].isdigit():
+                port = int(parts[2])
+            protocol = parts[3].lower() if len(parts) >= 4 else "udp"
+            found.append((parts[1], port, "tcp" if protocol.startswith("tcp") else "udp"))
+    if not found:
+        raise VpnHubError(f"OpenVPN profile has no remote directive: {profile}")
+    return tuple(found)
+
+
+def resolve_endpoints(
+    settings: Settings,
+    client: Client,
+    resolver: Callable[[str], Sequence[str]] = resolve_host,
+) -> tuple[Endpoint, ...]:
+    """Resolve the addresses the driver's kill switch may open a hole for.
+
+    The host does this so the container can install a default-deny policy before it
+    has any way to resolve a name. Without it the driver would need a pre-tunnel DNS
+    hole, which is a wider policy than it should ever run with.
+    """
+    descriptor = client.descriptor
+    endpoints: list[Endpoint] = []
+    if descriptor.needs_profile and client.config:
+        profile = settings.source.parent / "clients" / client.name / client.config
+        for host, port, protocol in profile_endpoints(profile):
+            for address in _addresses(host, resolver):
+                endpoints.append(Endpoint(address, port, protocol))
+    else:
+        gateway = str(client.driver_options.get("gateway", "")).strip()
+        if not gateway:
+            raise VpnHubError(f"client {client.name} has no configured gateway")
+        raw_port = client.driver_options.get("port", DEFAULT_FORTINET_PORT)
+        port = raw_port if isinstance(raw_port, int) and not isinstance(raw_port, bool) else DEFAULT_FORTINET_PORT
+        for address in _addresses(gateway, resolver):
+            endpoints.append(Endpoint(address, port, "tcp"))
+    unique: list[Endpoint] = []
+    for endpoint in endpoints:
+        if endpoint not in unique:
+            unique.append(endpoint)
+    return tuple(unique[:MAX_ENDPOINTS])
+
+
+def _addresses(host: str, resolver: Callable[[str], Sequence[str]]) -> tuple[str, ...]:
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        return tuple(resolver(host))
+    return (host,)
+
+
+def prepare_runtime_configuration(
+    settings: Settings,
+    client: Client,
+    resolver: Callable[[str], Sequence[str]] = resolve_host,
+) -> list[str]:
+    """Refresh the ignored runtime artefacts immediately before a container starts.
+
+    Endpoints are resolved here rather than at generation time because the firewall
+    must open holes for the addresses that are current *now*.
+    """
+    warnings = list(prepare_openvpn_runtime_profile(settings, client))
+    if not client.uses_contract_driver:
+        return warnings
+    destination = (
+        settings.source.parent / "generated" / "clients" / client.name / "config"
+    )
+    if not destination.is_dir():
+        raise VpnHubError(
+            f"generated driver directory not found: {destination}; run gen first"
+        )
+    endpoints = resolve_endpoints(settings, client, resolver)
+    if not endpoints:
+        raise VpnHubError(
+            f"no VPN endpoint could be resolved for {client.name}; the kill switch "
+            "would have nothing to allow"
+        )
+    write_driver_config(destination, client, endpoints)
+    return warnings
+
+
+# --------------------------------------------------------------- observation
+
+
+@dataclass(frozen=True)
+class DriverStatus:
+    """A driver observation as the host sees it, plus why it may be absent."""
+
+    observation: Observation | None
+    error: str | None = None
+
+    @property
+    def reachable(self) -> bool:
+        return self.observation is not None
+
+    def to_dict(self) -> dict[str, Any]:
+        if self.observation is None:
+            return {"reachable": False, "error": self.error}
+        return {"reachable": True, "error": None, **self.observation.to_dict()}
+
+
+class TunnelAdapter:
+    """Invokes the versioned driver commands through the container runtime."""
+
+    def __init__(
+        self,
+        runner: Runner = run_command,
+        runtime_resolver: Callable[[str], RuntimeAdapter] = resolve_runtime,
+    ) -> None:
+        self.runner = runner
+        self.runtime_resolver = runtime_resolver
+
+    def _exec(
+        self,
+        settings: Settings,
+        client: Client,
+        command: Sequence[str],
+        *,
+        stdin: str | None = None,
+        timeout: float = STATUS_TIMEOUT,
+    ) -> subprocess.CompletedProcess[str]:
+        runtime = self.runtime_resolver(settings.container_runtime)
+        arguments = runtime.exec_command(
+            f"vpnhub-{client.name}",
+            [DRIVER_ENTRYPOINT, *command],
+            False,
+            attach_stdin=stdin is not None,
+        )
+        return self.runner(arguments, stdin=stdin, timeout=timeout)
+
+    def status(self, settings: Settings, client: Client) -> DriverStatus:
+        """Ask the running driver what it is doing. Bounded, typed JSON only."""
+        if not client.uses_contract_driver:
+            return DriverStatus(None, "this driver does not expose a status contract")
+        result = self._exec(settings, client, [COMMAND_STATUS, "--json"])
+        if result.returncode != 0:
+            return DriverStatus(
+                None,
+                _sanitize(result.stderr or result.stdout)
+                or "the driver did not answer on its control socket",
+            )
+        try:
+            observation = Observation.from_dict(json.loads(result.stdout))
+        except (json.JSONDecodeError, ContractError, TypeError) as error:
+            # A driver whose wire format this build does not implement is refused
+            # rather than degraded into a guess.
+            return DriverStatus(None, f"the driver returned an unusable status: {error}")
+        return DriverStatus(observation)
+
+    def submit_auth(
+        self,
+        settings: Settings,
+        client: Client,
+        challenge_id: str,
+        fields: Mapping[str, str],
+    ) -> None:
+        """Deliver the operator's answer on stdin, in memory only.
+
+        Never an argument: an argument list is readable through `/proc` and lands in
+        every diagnostic that records a command line. The body is never echoed back
+        and never logged.
+        """
+        if not fields:
+            raise VpnHubError("an authentication response cannot be empty")
+        payload = json.dumps({name: str(value) for name, value in fields.items()})
+        result = self._exec(
+            settings,
+            client,
+            [COMMAND_AUTH_SUBMIT, "--challenge", challenge_id],
+            stdin=payload,
+            timeout=AUTH_TIMEOUT,
+        )
+        del payload
+        if result.returncode != 0:
+            raise VpnHubError(
+                _sanitize(result.stderr or result.stdout)
+                or "the driver rejected the authentication response"
+            )
+
+    def cancel_auth(self, settings: Settings, client: Client, challenge_id: str) -> None:
+        result = self._exec(
+            settings, client, [COMMAND_AUTH_CANCEL, "--challenge", challenge_id]
+        )
+        if result.returncode != 0:
+            raise VpnHubError(
+                _sanitize(result.stderr or result.stdout)
+                or "the driver could not cancel the sign-in"
+            )
+
+    def stop(self, settings: Settings, client: Client) -> None:
+        """Ask the driver to close the endpoint and stop the tunnel, in that order."""
+        if not client.uses_contract_driver:
+            return
+        self._exec(settings, client, [COMMAND_STOP])
+
+    def sign_in_url(self, client: Client) -> str | None:
+        """Build the gateway sign-in URL the operator opens in their own browser.
+
+        The URL is built here, from configuration the host already has, rather than
+        scraped out of vendor output. It is handed to the active local UI and never
+        stored: with its query string it is a credential.
+        """
+        if client.authentication is not AuthMethod.SAML:
+            return None
+        gateway = str(client.driver_options.get("gateway", "")).strip()
+        if not gateway:
+            return None
+        port = client.driver_options.get("port", DEFAULT_FORTINET_PORT)
+        if not isinstance(port, int) or isinstance(port, bool):
+            port = DEFAULT_FORTINET_PORT
+        return f"https://{gateway}:{port}/remote/saml/start?redirect=1"
+
+
+def interactive_sign_in_lock() -> threading.Lock:
+    """The host-wide serialisation for interactive sign-ins. See the note above."""
+    return _interactive_sign_in
+
+
+def container_status_from_driver(observation: Observation) -> str:
+    """Map the driver's state onto the status the dashboard already renders."""
+    if observation.healthy:
+        return "connected"
+    if observation.state in {TunnelState.STARTING, TunnelState.CONNECTING}:
+        return "connecting"
+    if observation.state is TunnelState.AUTH_REQUIRED:
+        return "auth_required"
+    if observation.state is TunnelState.FAILED:
+        return "failed"
+    if observation.state in {TunnelState.STOPPED, TunnelState.STOPPING}:
+        return "stopped"
+    # Connected but without a live kill switch or an accepting endpoint is degraded,
+    # not connected. That distinction is the whole reason `healthy` is a conjunction.
+    return "degraded"
+
+
+def operator_message(observation: Observation) -> str:
+    """A sanitized, stable explanation built from the driver's error code."""
+    explanations = {
+        ErrorCode.CONFIG_INVALID: "The driver configuration was rejected.",
+        ErrorCode.ENDPOINT_UNREACHABLE: "The VPN endpoint could not be reached.",
+        ErrorCode.CERTIFICATE_REJECTED: "The gateway certificate was not trusted.",
+        ErrorCode.CREDENTIALS_REJECTED: "The gateway rejected the sign-in.",
+        ErrorCode.AUTH_TIMEOUT: "The sign-in was not completed in time.",
+        ErrorCode.AUTH_CANCELLED: "The sign-in was cancelled.",
+        ErrorCode.TUNNEL_SETUP_FAILED: "The tunnel could not be established.",
+        ErrorCode.TUNNEL_LOST: "The established tunnel was lost.",
+        ErrorCode.KILLSWITCH_FAILED: (
+            "The kill switch is no longer active, so the local endpoint was closed."
+        ),
+        ErrorCode.PROXY_FAILED: "The local SOCKS5 endpoint could not be opened.",
+        ErrorCode.VENDOR_PROCESS_FAILED: "The tunnel client stopped responding.",
+        ErrorCode.UNSUPPORTED_PROFILE: "This driver cannot run the supplied profile.",
+        ErrorCode.INTERNAL: "The driver failed unexpectedly.",
+    }
+    explanation = explanations.get(observation.error_code)
+    if explanation and observation.message:
+        return f"{explanation} {observation.message}"
+    return explanation or observation.message
+
+
+def _sanitize(value: str | None) -> str:
+    text = " ".join((value or "").replace("\x00", "").split())
+    if not text:
+        return ""
+    try:
+        document = json.loads(text)
+    except json.JSONDecodeError:
+        return text[:500]
+    if isinstance(document, dict) and document.get("error"):
+        return str(document["error"])[:500]
+    return text[:500]
