@@ -7,8 +7,9 @@ import os
 import shutil
 import tempfile
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any, Mapping
 
 from .core import (
     CLIENT_NAME_RE,
@@ -19,6 +20,7 @@ from .core import (
     normalize_openvpn_profile,
     parse_clients,
 )
+from .drivers import driver_for, parse_authentication, resolve_driver_kind
 from .errors import VpnHubError
 from .storage import ConfigDocument, ConfigRepository
 
@@ -31,11 +33,18 @@ MAX_SUPPORT_FILES = 32
 @dataclass(frozen=True)
 class ClientImport:
     name: str
-    profile_filename: str
-    profile: bytes
+    profile_filename: str = ""
+    profile: bytes = b""
     username: str = ""
     password: str = ""
     support_files: tuple[tuple[str, bytes], ...] = ()
+    driver: str = DEFAULT_VPN_TYPE
+    authentication: str | None = None
+    driver_options: Mapping[str, Any] = field(default_factory=dict)
+
+    @property
+    def descriptor(self):
+        return driver_for(self.driver)
 
 
 def _safe_bundle_filename(filename: str) -> str:
@@ -80,6 +89,8 @@ class ClientFileStore:
                 "client name must start with a lowercase letter and contain only "
                 "lowercase letters, digits, and hyphens"
             )
+        if not imported.descriptor.needs_profile:
+            return self._stage_without_profile(imported)
         profile_filename = _safe_bundle_filename(imported.profile_filename)
         if Path(profile_filename).suffix.lower() != ".ovpn":
             raise VpnHubError("the imported profile must use the .ovpn extension")
@@ -124,19 +135,55 @@ class ClientFileStore:
             if uploaded != output:
                 uploaded.unlink()
             output.chmod(0o600)
-            if imported.username:
-                credentials = staging / ".env"
-                credentials.write_text(
-                    f"OPENVPN_USER={_dotenv_value(imported.username, 'username')}\n"
-                    f"OPENVPN_PASSWORD={_dotenv_value(imported.password, 'password')}\n",
-                    encoding="utf-8",
-                    newline="\n",
-                )
-                credentials.chmod(0o600)
+            self._write_credentials(staging, imported)
             return staging
         except Exception:
             shutil.rmtree(staging, ignore_errors=True)
             raise
+
+    def _stage_without_profile(self, imported: ClientImport) -> Path:
+        """Stage a gateway-configured driver, which imports no file at all.
+
+        Its whole configuration is typed fields in clients.json; the only thing
+        that can land here is the credential store, and only if one was given.
+        """
+        if imported.profile or imported.support_files:
+            raise VpnHubError(
+                f"{imported.driver} is configured by fields rather than an "
+                "imported profile"
+            )
+        if bool(imported.username) != bool(imported.password):
+            raise VpnHubError("username and password must both be provided or both be empty")
+        self.staging_root.mkdir(parents=True, exist_ok=True)
+        staging = Path(tempfile.mkdtemp(prefix=f"{imported.name}-", dir=self.staging_root))
+        staging.chmod(0o700)
+        try:
+            self._write_credentials(staging, imported)
+            return staging
+        except Exception:
+            shutil.rmtree(staging, ignore_errors=True)
+            raise
+
+    @staticmethod
+    def _write_credentials(staging: Path, imported: ClientImport) -> None:
+        if not imported.username:
+            return
+        # Gluetun reads these exact variable names from its env_file, so the legacy
+        # driver keeps them. A contract driver never sees this file: the host reads
+        # it and answers the driver's challenge on stdin.
+        username_key, password_key = (
+            ("OPENVPN_USER", "OPENVPN_PASSWORD")
+            if imported.descriptor.legacy
+            else ("VPN_USERNAME", "VPN_PASSWORD")
+        )
+        credentials = staging / ".env"
+        credentials.write_text(
+            f"{username_key}={_dotenv_value(imported.username, 'username')}\n"
+            f"{password_key}={_dotenv_value(imported.password, 'password')}\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        credentials.chmod(0o600)
 
     def commit(self, name: str, staging: Path) -> Path:
         target = self.clients_root / name
@@ -203,11 +250,22 @@ class ClientService:
         if any(isinstance(item, dict) and item.get("name") == imported.name for item in clients):
             raise VpnHubError(f"client already exists: {imported.name}")
         index = next_client_index(original)
-        entry = {
+        kind = resolve_driver_kind(imported.driver)
+        descriptor = driver_for(kind)
+        authentication = parse_authentication(
+            imported.authentication, kind, "authentication"
+        )
+        entry: dict[str, Any] = {
             "name": imported.name,
             "index": index,
-            "type": DEFAULT_VPN_TYPE,
-            "config": f"{imported.name}.ovpn",
+            # New entries are written with `driver`. Existing `type` entries keep
+            # working; nothing rewrites a file that already has one.
+            "driver": kind,
+            "authentication": authentication.value,
+            "config": f"{imported.name}{descriptor.profile_suffix}"
+            if descriptor.needs_profile
+            else None,
+            "driver_config": dict(imported.driver_options),
             "domains": [],
             "internal_dns": None,
             "subnets": [],
@@ -215,6 +273,8 @@ class ClientService:
             "test_hosts": [],
             "databases": [],
         }
+        if entry["config"] is None:
+            del entry["config"]
         candidate = json.loads(json.dumps(original))
         candidate_clients = candidate["clients"]
         candidate_clients.append(entry)

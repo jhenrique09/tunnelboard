@@ -1,0 +1,260 @@
+"""Interactive authentication, riding the operations model rather than a new one.
+
+An interactive login is a long operation with a pause in the middle, which
+`OperationExecutor` already expresses. So there is no streaming transport here and
+no separate challenge store: the driver owns the challenge, the operation record
+carries it, and the UI that already polls that record renders the action.
+
+What this module adds is the one decision the driver cannot make — whether the host
+can answer without the operator. A gateway reachable with a stored username and
+password needs no interactive flow at all; the same driver, the same challenge, and
+nobody is asked anything.
+"""
+
+from __future__ import annotations
+
+import re
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Callable, Mapping
+
+from vpnhub_tunnel_contract import AuthMethod, Challenge, TunnelState
+
+from .core import Client, Settings
+from .errors import VpnHubError
+from .tunnel import TunnelAdapter, interactive_sign_in_lock
+
+
+# The ignored `.env` compatibility store. Future desktop builds should prefer the
+# operating-system keychain; until then this is where a password already lives.
+ENV_LINE_RE = re.compile(r'^\s*(?:export\s+)?([A-Z0-9_]{1,64})\s*=\s*(.*)\s*$')
+USERNAME_KEYS = ("OPENVPN_USER", "VPN_USERNAME", "FORTIVPN_USER")
+PASSWORD_KEYS = ("OPENVPN_PASSWORD", "VPN_PASSWORD", "FORTIVPN_PASSWORD")
+MAX_ENV_BYTES = 64 * 1024
+
+CHALLENGE_POLL_INTERVAL = 1.0
+DEFAULT_CHALLENGE_TIMEOUT = 300.0
+# How long to give a freshly started container to answer at all before concluding
+# that no sign-in is pending. A driver that never answers is a readiness problem,
+# not an authentication one, so it belongs to the caller's own wait rather than
+# holding a start operation open for the full challenge timeout.
+UNREACHABLE_GRACE = 30.0
+
+
+def read_env_credentials(project_root: Path, client: Client) -> dict[str, str]:
+    """Read the stored username and password, or return nothing.
+
+    Values are returned to the caller and never logged, echoed, or written back.
+    """
+    path = project_root / "clients" / client.name / ".env"
+    try:
+        if path.is_symlink() or path.stat().st_size > MAX_ENV_BYTES:
+            return {}
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return {}
+    values: dict[str, str] = {}
+    for line in text.splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        match = ENV_LINE_RE.match(line)
+        if not match:
+            continue
+        raw = match.group(2).strip()
+        if len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in "\"'":
+            raw = raw[1:-1]
+        values[match.group(1)] = raw
+    credentials: dict[str, str] = {}
+    for key in USERNAME_KEYS:
+        if values.get(key):
+            credentials["username"] = values[key]
+            break
+    for key in PASSWORD_KEYS:
+        if values.get(key):
+            credentials["password"] = values[key]
+            break
+    return credentials if credentials.get("password") else {}
+
+
+def has_stored_credentials(project_root: Path, client: Client) -> bool:
+    return bool(read_env_credentials(project_root, client))
+
+
+@dataclass(frozen=True)
+class ChallengeView:
+    """What the operation record shows the operator. Never the answer itself."""
+
+    id: str
+    method: str
+    prompt: str
+    expires_in: int
+    client: str
+    interactive: bool
+    fields: tuple[str, ...]
+    sign_in_url: str | None = None
+    callback_port: int | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "method": self.method,
+            "prompt": self.prompt,
+            "expires_in": self.expires_in,
+            "client": self.client,
+            "interactive": self.interactive,
+            "fields": list(self.fields),
+            "sign_in_url": self.sign_in_url,
+            "callback_port": self.callback_port,
+        }
+
+
+# Which response fields each method needs. The UI renders from this rather than
+# hard-coding a form per driver.
+METHOD_FIELDS: dict[AuthMethod, tuple[str, ...]] = {
+    AuthMethod.PASSWORD: ("username", "password"),
+    AuthMethod.CERTIFICATE: ("passphrase",),
+    AuthMethod.OTP: ("otp",),
+    AuthMethod.SAML: (),
+}
+
+
+def challenge_view(
+    challenge: Challenge, client: Client, sign_in_url: str | None
+) -> ChallengeView:
+    return ChallengeView(
+        id=challenge.id,
+        method=challenge.method.value,
+        prompt=challenge.prompt,
+        expires_in=challenge.expires_in,
+        client=client.name,
+        interactive=challenge.method.interactive,
+        fields=METHOD_FIELDS.get(challenge.method, ()),
+        # The complete URL is exposed only to the active local UI and is never
+        # persisted; with its query string it is a credential.
+        sign_in_url=sign_in_url if challenge.method is AuthMethod.SAML else None,
+        callback_port=challenge.callback_port,
+    )
+
+
+class AuthCoordinator:
+    """Drives a start operation through whatever sign-in the driver asks for."""
+
+    def __init__(
+        self,
+        tunnels: TunnelAdapter,
+        project_root: Path,
+        *,
+        sleep: Callable[[float], None] = time.sleep,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self.tunnels = tunnels
+        self.project_root = project_root
+        self._sleep = sleep
+        self._clock = clock
+
+    def submit(
+        self,
+        settings: Settings,
+        client: Client,
+        challenge_id: str,
+        fields: Mapping[str, str],
+    ) -> None:
+        """Forward the operator's answer. Single use and expiry are the driver's."""
+        self.tunnels.submit_auth(settings, client, challenge_id, fields)
+
+    def cancel(self, settings: Settings, client: Client, challenge_id: str) -> None:
+        self.tunnels.cancel_auth(settings, client, challenge_id)
+
+    def await_authentication(
+        self,
+        settings: Settings,
+        client: Client,
+        update: Callable[..., None],
+        *,
+        timeout: float = DEFAULT_CHALLENGE_TIMEOUT,
+    ) -> None:
+        """Block a start operation only for as long as a sign-in is really pending.
+
+        Returns as soon as the driver stops asking, whether because the host
+        answered from stored credentials or because the operator did.
+        """
+        if not client.uses_contract_driver:
+            return
+        started = self._clock()
+        deadline = started + timeout
+        unreachable_deadline = started + min(UNREACHABLE_GRACE, timeout)
+        seen_challenge = False
+        answered: set[str] = set()
+        holding_lock = False
+        lock = interactive_sign_in_lock()
+        try:
+            while self._clock() < deadline:
+                status = self.tunnels.status(settings, client)
+                observation = status.observation
+                if observation is None:
+                    # Not answering yet. Give it a bounded grace period, then hand
+                    # the problem to the caller's readiness wait, which is where a
+                    # container that never comes up is actually diagnosed.
+                    if not seen_challenge and self._clock() >= unreachable_deadline:
+                        return
+                    self._sleep(CHALLENGE_POLL_INTERVAL)
+                    continue
+                if observation.state is not TunnelState.AUTH_REQUIRED:
+                    return
+                seen_challenge = True
+                challenge = observation.challenge
+                if challenge is None:
+                    self._sleep(CHALLENGE_POLL_INTERVAL)
+                    continue
+                if challenge.id in answered:
+                    self._sleep(CHALLENGE_POLL_INTERVAL)
+                    continue
+
+                stored = self._answer_from_store(client, challenge)
+                if stored:
+                    answered.add(challenge.id)
+                    update(
+                        "authenticating",
+                        f"Signing in to {client.name} with stored credentials",
+                    )
+                    self.submit(settings, client, challenge.id, stored)
+                    stored.clear()
+                    continue
+
+                if challenge.method is AuthMethod.SAML and not holding_lock:
+                    # A Fortinet gateway dictates its own callback port, so two
+                    # sign-ins at once can collide on it. Serialise rather than
+                    # pretend the collision cannot happen.
+                    lock.acquire()
+                    holding_lock = True
+                view = challenge_view(
+                    challenge, client, self.tunnels.sign_in_url(client)
+                )
+                update(
+                    "awaiting_authentication",
+                    challenge.prompt or f"Waiting for you to sign in to {client.name}",
+                    view.to_dict(),
+                )
+                self._sleep(CHALLENGE_POLL_INTERVAL)
+            raise VpnHubError(
+                f"the sign-in for {client.name} was not completed within "
+                f"{timeout:.0f} seconds"
+            )
+        finally:
+            if holding_lock:
+                lock.release()
+
+    def _answer_from_store(
+        self, client: Client, challenge: Challenge
+    ) -> dict[str, str]:
+        """Answer without the operator when the method allows it and we can.
+
+        Only non-interactive methods qualify. An OTP or a SAML sign-in is by
+        definition something only the operator can produce.
+        """
+        if challenge.method.interactive:
+            return {}
+        if challenge.method is not AuthMethod.PASSWORD:
+            return {}
+        return read_env_credentials(self.project_root, client)

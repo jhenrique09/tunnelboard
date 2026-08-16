@@ -1,0 +1,545 @@
+"""The driver-facing API surface: catalogue, provider, and interactive sign-in."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from httpx import ASGITransport, AsyncClient
+
+from vpnhub.api import create_app
+from vpnhub.auth import AuthCoordinator, read_env_credentials
+from vpnhub.clients import ClientFileStore, ClientImport, ClientService
+from vpnhub.containers import ContainerObservation
+from vpnhub.core import parse_clients
+from vpnhub.errors import VpnHubError
+from vpnhub.operations import OperationExecutor, OperationStore
+from vpnhub.prerequisites import CheckResult, PrerequisiteReport
+from vpnhub.storage import ConfigRepository
+from vpnhub.tunnel import DriverStatus
+from vpnhub_tunnel_contract import (
+    AuthMethod,
+    Challenge,
+    Observation,
+    TunnelState,
+)
+
+
+def configuration() -> dict:
+    return {
+        "sing_box": {
+            "version": "1.13.12",
+            "tun_address": "172.19.0.1/30",
+            "public_dns": "https://1.1.1.1/dns-query",
+            "clash_api": "127.0.0.1:9090",
+        },
+        "clients": [],
+    }
+
+
+def prerequisite_report(*_args, **_kwargs) -> PrerequisiteReport:
+    return PrerequisiteReport(
+        platform="Darwin",
+        architecture="arm64",
+        checks=(CheckResult("platform", "ready", True, "ok"),),
+    )
+
+
+class FakeTunnelAdapter:
+    """Answers as a driver would, without a container in sight."""
+
+    def __init__(self) -> None:
+        self.status_queue: list[Observation | None] = []
+        self.submitted: list[tuple[str, dict]] = []
+        self.cancelled: list[str] = []
+        self.reject: str | None = None
+        self.settled = Observation(
+            state=TunnelState.CONNECTED,
+            kind="fortinet-openfortivpn",
+            client="customer-a",
+            killswitch_active=True,
+            proxy_listening=True,
+            tunnel_interface="ppp0",
+        )
+
+    def status(self, _settings, _client) -> DriverStatus:
+        # An exhausted queue means "nothing further to say", which for a running
+        # driver is a healthy tunnel rather than silence.
+        if not self.status_queue:
+            return DriverStatus(self.settled)
+        observation = self.status_queue.pop(0)
+        return DriverStatus(observation) if observation else DriverStatus(None, "no driver")
+
+    def submit_auth(self, _settings, _client, challenge_id, fields):
+        if self.reject:
+            raise VpnHubError(self.reject)
+        self.submitted.append((challenge_id, dict(fields)))
+
+    def cancel_auth(self, _settings, _client, challenge_id):
+        self.cancelled.append(challenge_id)
+
+    def sign_in_url(self, _client):
+        return "https://vpn.example:443/remote/saml/start?redirect=1"
+
+
+class FakeContainerService:
+    def __init__(self, tunnels: FakeTunnelAdapter) -> None:
+        self.tunnels = tunnels
+        self.calls: list[tuple] = []
+        self.observation = ContainerObservation(
+            "connected", "healthy", True, None, 0, driver="fortinet-openfortivpn"
+        )
+
+    def start(self, _settings, client):
+        self.calls.append(("start", client.name))
+
+    def stop(self, _settings, client):
+        self.calls.append(("stop", client.name))
+
+    def restart(self, _settings, client):
+        self.calls.append(("restart", client.name))
+
+    def remove(self, _settings, client):
+        self.calls.append(("remove", client.name))
+
+    def wait_ready(self, _settings, client, timeout=90):
+        self.calls.append(("wait_ready", client.name))
+        return {}
+
+    def is_running(self, _settings, _client):
+        return True
+
+    def inspect_all(self, settings):
+        return {client.name: self.observation for client in settings.clients}
+
+    def logs(self, _settings, _client, tail=500):
+        return ""
+
+
+class DriverApiTestCase(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.root = Path(self.temporary.name)
+        (self.root / "clients").mkdir()
+        self.config = self.root / "clients.json"
+        self.config.write_text(json.dumps(configuration()), encoding="utf-8")
+        self.tunnels = FakeTunnelAdapter()
+        self.containers = FakeContainerService(self.tunnels)
+        self.executor = OperationExecutor(
+            OperationStore(self.root / "data/vpnhub.sqlite3"), max_workers=1
+        )
+        app = create_app(
+            self.config,
+            csrf_token="test-csrf-token",
+            prerequisite_checker=prerequisite_report,
+            client_service=ClientService(
+                ConfigRepository(self.config), ClientFileStore(self.root)
+            ),
+            container_service=self.containers,
+            operation_executor=self.executor,
+        )
+        self.client = AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://127.0.0.1:8844"
+        )
+        self.headers = {
+            "Origin": "http://127.0.0.1:8844",
+            "X-VPNHub-CSRF": "test-csrf-token",
+        }
+
+    async def asyncTearDown(self):
+        await self.client.aclose()
+        self.executor.shutdown()
+        self.temporary.cleanup()
+
+    async def wait_for(self, operation_id: str, statuses=("succeeded", "failed")):
+        for _ in range(400):
+            response = await self.client.get(f"/api/v1/operations/{operation_id}")
+            record = response.json()
+            if record["status"] in statuses:
+                return record
+            await asyncio.sleep(0.01)
+        raise AssertionError(f"operation did not settle: {record}")
+
+    async def wait_for_step(self, operation_id: str, step: str):
+        for _ in range(400):
+            record = (await self.client.get(f"/api/v1/operations/{operation_id}")).json()
+            if record["step"] == step:
+                return record
+            if record["status"] in {"succeeded", "failed"}:
+                raise AssertionError(f"operation settled before {step}: {record}")
+            await asyncio.sleep(0.01)
+        raise AssertionError(f"operation never reached {step}")
+
+    # ------------------------------------------------------------- catalogue
+
+    async def test_the_catalogue_supersedes_supported_vpn_types(self):
+        drivers = (await self.client.get("/api/v1/drivers")).json()["items"]
+        kinds = [driver["kind"] for driver in drivers]
+        self.assertIn("openvpn3-linux", kinds)
+        self.assertIn("fortinet-openfortivpn", kinds)
+
+        system = (await self.client.get("/api/v1/system")).json()
+        # Retained as a derived alias rather than a second source of truth.
+        self.assertEqual(system["supported_vpn_types"], kinds)
+
+    async def test_an_unavailable_driver_is_listed_with_its_reason(self):
+        drivers = (await self.client.get("/api/v1/drivers")).json()["items"]
+        fortinet = next(item for item in drivers if item["kind"] == "fortinet-openfortivpn")
+        self.assertFalse(fortinet["available"])
+        self.assertIn("drivers build", fortinet["unavailable_reason"])
+
+    async def test_capabilities_are_available_per_driver(self):
+        response = await self.client.get("/api/v1/drivers/openvpn3-linux/capabilities")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.json()["auth_methods"], ["password", "certificate", "otp"]
+        )
+
+    async def test_the_legacy_type_still_resolves_to_a_driver(self):
+        response = await self.client.get("/api/v1/drivers/openvpn/capabilities")
+        self.assertEqual(response.json()["kind"], "gluetun-openvpn")
+
+    async def test_an_unknown_driver_is_a_client_error(self):
+        response = await self.client.get("/api/v1/drivers/wireguard/capabilities")
+        self.assertEqual(response.status_code, 400)
+
+    async def test_the_host_tun_provider_declares_its_capabilities(self):
+        payload = (await self.client.get("/api/v1/host-tun-provider")).json()
+        self.assertIn("intercepts_host_applications", payload)
+        self.assertIn("manages_system_resolver", payload["capabilities"])
+        self.assertIn("requires_administrator_once", payload["capabilities"])
+
+    # --------------------------------------------------------------- create
+
+    async def test_a_gateway_driver_is_created_from_fields_without_a_profile(self):
+        response = await self.client.post(
+            "/api/v1/vpns",
+            data={
+                "name": "customer-a",
+                "driver": "fortinet-openfortivpn",
+                "authentication": "saml",
+                "driver_config": json.dumps(
+                    {"gateway": "vpn.example", "port": 443, "sso_port": 8020}
+                ),
+            },
+            headers=self.headers,
+        )
+        self.assertEqual(response.status_code, 202)
+        record = await self.wait_for(response.json()["operation"]["id"])
+        self.assertEqual(record["status"], "succeeded", record)
+        self.assertEqual(record["result"]["driver"], "fortinet-openfortivpn")
+
+        stored = json.loads(self.config.read_text())["clients"][0]
+        self.assertEqual(stored["driver"], "fortinet-openfortivpn")
+        self.assertNotIn("config", stored)
+        self.assertEqual(stored["driver_config"]["gateway"], "vpn.example")
+
+    async def test_a_gateway_driver_refuses_an_uploaded_profile(self):
+        response = await self.client.post(
+            "/api/v1/vpns",
+            data={
+                "name": "customer-a",
+                "driver": "fortinet-openfortivpn",
+                "driver_config": json.dumps({"gateway": "vpn.example"}),
+            },
+            files={"profile": ("a.ovpn", b"client\nremote 203.0.113.10 1194\n")},
+            headers=self.headers,
+        )
+        self.assertEqual(response.status_code, 400)
+
+    async def test_a_profile_driver_still_requires_its_profile(self):
+        response = await self.client.post(
+            "/api/v1/vpns",
+            data={"name": "alpha", "driver": "openvpn3-linux"},
+            headers=self.headers,
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("profile", response.json()["message"])
+
+    async def test_an_authentication_method_outside_the_driver_is_refused(self):
+        response = await self.client.post(
+            "/api/v1/vpns",
+            data={
+                "name": "alpha",
+                "driver": "openvpn3-linux",
+                "authentication": "saml",
+            },
+            files={"profile": ("a.ovpn", b"client\nremote 203.0.113.10 1194\n")},
+            headers=self.headers,
+        )
+        record = await self.wait_for(response.json()["operation"]["id"])
+        self.assertEqual(record["status"], "failed")
+        self.assertIn("saml", record["error"])
+
+    async def test_driver_options_must_be_a_bounded_object_of_scalars(self):
+        for payload in ("not json", "[]", json.dumps({"a": {"nested": 1}})):
+            with self.subTest(payload=payload):
+                response = await self.client.post(
+                    "/api/v1/vpns",
+                    data={
+                        "name": "customer-a",
+                        "driver": "fortinet-openfortivpn",
+                        "driver_config": payload,
+                    },
+                    headers=self.headers,
+                )
+                self.assertEqual(response.status_code, 400)
+
+    # ------------------------------------------------------- interactive login
+
+    async def create_saml_client(self) -> None:
+        response = await self.client.post(
+            "/api/v1/vpns",
+            data={
+                "name": "customer-a",
+                "driver": "fortinet-openfortivpn",
+                "authentication": "saml",
+                "driver_config": json.dumps(
+                    {"gateway": "vpn.example", "port": 443, "sso_port": 8020}
+                ),
+            },
+            headers=self.headers,
+        )
+        await self.wait_for(response.json()["operation"]["id"])
+
+    def pending(self) -> Observation:
+        return Observation(
+            state=TunnelState.AUTH_REQUIRED,
+            kind="fortinet-openfortivpn",
+            client="customer-a",
+            killswitch_active=True,
+            challenge=Challenge("s" * 22, AuthMethod.SAML, "Sign in", 300, 8020),
+        )
+
+    def connected(self) -> Observation:
+        return Observation(
+            state=TunnelState.CONNECTED,
+            kind="fortinet-openfortivpn",
+            client="customer-a",
+            killswitch_active=True,
+            proxy_listening=True,
+            tunnel_interface="ppp0",
+        )
+
+    async def test_a_pending_sign_in_pauses_the_start_operation_with_the_link(self):
+        await self.create_saml_client()
+        self.tunnels.status_queue = [self.pending()] * 6 + [self.connected()]
+
+        started = await self.client.post("/api/v1/vpns/customer-a/start", headers=self.headers)
+        operation_id = started.json()["operation"]["id"]
+        paused = await self.wait_for_step(operation_id, "awaiting_authentication")
+
+        challenge = paused["challenge"]
+        self.assertEqual(challenge["method"], "saml")
+        self.assertTrue(challenge["interactive"])
+        self.assertEqual(challenge["callback_port"], 8020)
+        # The full URL reaches the active local UI, and only it.
+        self.assertIn("remote/saml/start", challenge["sign_in_url"])
+        record = await self.wait_for(operation_id)
+        self.assertEqual(record["status"], "succeeded", record)
+
+    async def test_an_answer_is_forwarded_and_never_echoed_back(self):
+        await self.create_saml_client()
+        response = await self.client.post(
+            "/api/v1/vpns/customer-a/auth/" + "s" * 22 + "/submit",
+            json={"fields": {"password": "hunter2"}},
+            headers=self.headers,
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn("hunter2", response.text)
+        self.assertEqual(self.tunnels.submitted[0][1], {"password": "hunter2"})
+
+    async def test_a_rejected_answer_surfaces_the_drivers_reason(self):
+        await self.create_saml_client()
+        self.tunnels.reject = "the challenge expired"
+        response = await self.client.post(
+            "/api/v1/vpns/customer-a/auth/" + "s" * 22 + "/submit",
+            json={"fields": {"password": "x"}},
+            headers=self.headers,
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("expired", response.json()["message"])
+
+    async def test_an_empty_answer_is_refused_by_the_schema(self):
+        await self.create_saml_client()
+        response = await self.client.post(
+            "/api/v1/vpns/customer-a/auth/" + "s" * 22 + "/submit",
+            json={"fields": {}},
+            headers=self.headers,
+        )
+        self.assertEqual(response.status_code, 422)
+
+    async def test_a_sign_in_can_be_cancelled_explicitly(self):
+        await self.create_saml_client()
+        response = await self.client.post(
+            "/api/v1/vpns/customer-a/auth/" + "s" * 22 + "/cancel", headers=self.headers
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.tunnels.cancelled, ["s" * 22])
+
+    async def test_the_answer_endpoint_requires_the_local_csrf_token(self):
+        await self.create_saml_client()
+        response = await self.client.post(
+            "/api/v1/vpns/customer-a/auth/" + "s" * 22 + "/submit",
+            json={"fields": {"password": "x"}},
+            headers={"Origin": "http://127.0.0.1:8844"},
+        )
+        self.assertEqual(response.status_code, 403)
+
+    async def test_the_listing_shows_the_driver_and_whether_it_proves_leak_protection(self):
+        await self.create_saml_client()
+        item = (await self.client.get("/api/v1/vpns")).json()["items"][0]
+        self.assertEqual(item["driver"], "fortinet-openfortivpn")
+        self.assertEqual(item["type"], "fortinet-openfortivpn")
+        self.assertEqual(item["authentication"], "saml")
+        self.assertTrue(item["reports_killswitch"])
+        self.assertTrue(item["experimental"])
+
+
+class StoredCredentialTest(unittest.TestCase):
+    """The host answers what it can, so an ordinary gateway pauses for nothing."""
+
+    def setUp(self) -> None:
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (self.root / "clients" / "alpha").mkdir(parents=True)
+        self.client = parse_clients(
+            [
+                {
+                    "name": "alpha",
+                    "index": 1,
+                    "driver": "openvpn3-linux",
+                    "config": "alpha.ovpn",
+                }
+            ]
+        )[0]
+
+    def write_env(self, text: str) -> None:
+        path = self.root / "clients" / "alpha" / ".env"
+        path.write_text(text, encoding="utf-8")
+
+    def test_the_legacy_gluetun_variable_names_are_read(self):
+        self.write_env('OPENVPN_USER="ana"\nOPENVPN_PASSWORD="s3cret"\n')
+        self.assertEqual(
+            read_env_credentials(self.root, self.client),
+            {"username": "ana", "password": "s3cret"},
+        )
+
+    def test_the_contract_driver_variable_names_are_read(self):
+        self.write_env("VPN_USERNAME=ana\nVPN_PASSWORD=s3cret\n")
+        self.assertEqual(
+            read_env_credentials(self.root, self.client)["password"], "s3cret"
+        )
+
+    def test_comments_and_exports_do_not_confuse_the_reader(self):
+        self.write_env("# a comment\nexport VPN_USERNAME=ana\nVPN_PASSWORD='s3cret'\n")
+        self.assertEqual(read_env_credentials(self.root, self.client)["username"], "ana")
+
+    def test_a_store_without_a_password_answers_nothing(self):
+        self.write_env("VPN_USERNAME=ana\n")
+        self.assertEqual(read_env_credentials(self.root, self.client), {})
+
+    def test_a_missing_store_answers_nothing(self):
+        self.assertEqual(read_env_credentials(self.root, self.client), {})
+
+    def test_a_password_challenge_is_answered_without_the_operator(self):
+        self.write_env("VPN_USERNAME=ana\nVPN_PASSWORD=s3cret\n")
+        coordinator = AuthCoordinator(FakeTunnelAdapter(), self.root)
+        answer = coordinator._answer_from_store(
+            self.client, Challenge("p" * 22, AuthMethod.PASSWORD, "Sign in")
+        )
+        self.assertEqual(answer["password"], "s3cret")
+
+    def test_an_interactive_method_is_never_answered_from_the_store(self):
+        # An OTP or a SAML sign-in is by definition something only the operator
+        # can produce, so a stored password must not be offered for it.
+        self.write_env("VPN_USERNAME=ana\nVPN_PASSWORD=s3cret\n")
+        coordinator = AuthCoordinator(FakeTunnelAdapter(), self.root)
+        for method in (AuthMethod.OTP, AuthMethod.SAML):
+            with self.subTest(method=method):
+                self.assertEqual(
+                    coordinator._answer_from_store(
+                        self.client, Challenge("p" * 22, method, "Sign in")
+                    ),
+                    {},
+                )
+
+
+class CoordinatorTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (self.root / "clients" / "customer-a").mkdir(parents=True)
+        self.tunnels = FakeTunnelAdapter()
+        self.tunnels.settled = None
+        self.updates: list[tuple] = []
+        self.coordinator = AuthCoordinator(
+            self.tunnels, self.root, sleep=lambda _seconds: None, clock=self._clock
+        )
+        self._ticks = iter(range(0, 10000))
+        self.client = parse_clients(
+            [
+                {
+                    "name": "customer-a",
+                    "index": 1,
+                    "driver": "fortinet-openfortivpn",
+                    "authentication": "saml",
+                    "driver_config": {"gateway": "vpn.example", "sso_port": 8020},
+                }
+            ]
+        )[0]
+
+    def _clock(self) -> float:
+        return float(next(self._ticks))
+
+    def update(self, step, message, challenge=None):
+        self.updates.append((step, message, challenge))
+
+    def observation(self, state: TunnelState, challenge: Challenge | None = None):
+        return Observation(
+            state=state,
+            kind="fortinet-openfortivpn",
+            client="customer-a",
+            killswitch_active=True,
+            proxy_listening=state is TunnelState.CONNECTED,
+            challenge=challenge,
+        )
+
+    def test_a_driver_that_asks_for_nothing_returns_immediately(self):
+        self.tunnels.status_queue = [self.observation(TunnelState.CONNECTING)]
+        self.coordinator.await_authentication(None, self.client, self.update)
+        self.assertEqual(self.updates, [])
+
+    def test_a_pending_sign_in_is_published_then_cleared(self):
+        challenge = Challenge("s" * 22, AuthMethod.SAML, "Sign in", 300, 8020)
+        self.tunnels.status_queue = [
+            self.observation(TunnelState.AUTH_REQUIRED, challenge),
+            self.observation(TunnelState.CONNECTED),
+        ]
+        self.coordinator.await_authentication(None, self.client, self.update)
+        step, _message, published = self.updates[0]
+        self.assertEqual(step, "awaiting_authentication")
+        self.assertEqual(published["id"], challenge.id)
+
+    def test_waiting_forever_is_not_an_option(self):
+        challenge = Challenge("s" * 22, AuthMethod.SAML, "Sign in", 300, 8020)
+        self.tunnels.status_queue = [
+            self.observation(TunnelState.AUTH_REQUIRED, challenge)
+        ] * 5000
+        with self.assertRaises(VpnHubError) as raised:
+            self.coordinator.await_authentication(
+                None, self.client, self.update, timeout=5
+            )
+        self.assertIn("not completed", str(raised.exception))
+
+    def test_the_legacy_driver_never_waits(self):
+        legacy = parse_clients(
+            [{"name": "legacy", "index": 2, "type": "openvpn", "config": "l.ovpn"}]
+        )[0]
+        self.coordinator.await_authentication(None, legacy, self.update)
+        self.assertEqual(self.updates, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

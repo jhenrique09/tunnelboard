@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import secrets
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -14,6 +15,7 @@ from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.staticfiles import StaticFiles
 
+from .auth import AuthCoordinator, has_stored_credentials
 from .clients import (
     MAX_BUNDLE_BYTES,
     MAX_PROFILE_BYTES,
@@ -25,6 +27,7 @@ from .clients import (
 from .containers import DEFAULT_LOG_TAIL, MAX_LOG_TAIL, ContainerService
 from .core import (
     DEFAULT_CONFIG,
+    DEFAULT_VPN_TYPE,
     ROOT,
     SUPPORTED_VPN_TYPES,
     command_deactivate,
@@ -33,23 +36,34 @@ from .core import (
     load_settings,
     sing_box_service_state,
 )
+from .drivers import (
+    catalogue,
+    driver_for,
+    image_probe,
+    resolve_driver_kind,
+)
 from .errors import RouteConflictError, VpnHubError
+from .host_tun import host_tun_provider
 from .installation import install_configured_sing_box
 from .prerequisites import PrerequisiteReport, check_prerequisites
 from .operations import OperationExecutor, OperationStore
 from .monitoring import VpnStateStore
 from .routes import RouteService, client_routes
 from .route_apply import RouteApplyService
+from .runtime import default_runner, resolve_runtime
 from .services import (
     DEFAULT_SERVICE_LOG_TAIL,
     MAX_SERVICE_LOG_TAIL,
     native_service_logs,
 )
 from .storage import ConfigRepository
+from .tunnel import TunnelAdapter
 
 
 API_VERSION = "v1"
 MAX_REQUEST_BYTES = 12 * 1024 * 1024
+MAX_DRIVER_CONFIG_BYTES = 8 * 1024
+MAX_DRIVER_OPTIONS = 24
 MUTATING_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1"}
 SECURITY_HEADERS = {
@@ -98,6 +112,18 @@ class InstallSingBoxRequest(BaseModel):
     confirm_version: str = Field(min_length=1, max_length=32)
 
 
+class AuthSubmitRequest(BaseModel):
+    """The operator's answer to one challenge.
+
+    Bounded and typed, and deliberately not echoed anywhere: the response body is
+    never returned, never logged, and never written to the operation record.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    fields: dict[str, str] = Field(min_length=1, max_length=8)
+
+
 PrerequisiteChecker = Callable[..., PrerequisiteReport]
 
 
@@ -130,6 +156,29 @@ def _request_origin(request: Request) -> str | None:
     if not parsed.scheme or not parsed.netloc:
         return None
     return f"{parsed.scheme}://{parsed.netloc}"
+
+
+def _driver_options(raw: str) -> dict[str, object]:
+    """Parse the typed driver options a connection was created with.
+
+    A bounded object of scalars, not an arbitrary environment map: the selected
+    driver validates it, and nothing here may become a container command argument
+    without having passed that validation first.
+    """
+    try:
+        document = json.loads(raw or "{}")
+    except json.JSONDecodeError as error:
+        raise VpnHubError(f"driver_config is not valid JSON: {error}") from error
+    if not isinstance(document, dict):
+        raise VpnHubError("driver_config must be a JSON object")
+    if len(document) > MAX_DRIVER_OPTIONS:
+        raise VpnHubError("driver_config has too many fields")
+    for key, value in document.items():
+        if not isinstance(key, str) or not key:
+            raise VpnHubError("driver_config keys must be non-empty strings")
+        if not isinstance(value, (str, int, float, bool)) and value is not None:
+            raise VpnHubError(f"driver_config.{key} must be a scalar value")
+    return document
 
 
 def _error(status: int, code: str, message: str) -> JSONResponse:
@@ -169,6 +218,10 @@ def create_app(
         repository, ClientFileStore(project_root)
     )
     containers = container_service or ContainerService()
+    # The container service owns one, but a caller may supply a service that does
+    # not; the adapter is stateless, so building one here costs nothing.
+    tunnels = getattr(containers, "tunnels", None) or TunnelAdapter()
+    auth = AuthCoordinator(tunnels, project_root)
     owns_executor = operation_executor is None
     executor = operation_executor or OperationExecutor(
         OperationStore(project_root / "data" / "vpnhub.sqlite3")
@@ -235,6 +288,19 @@ def create_app(
             content={"code": "validation_error", "errors": error.errors()},
         )
 
+    def driver_catalogue():
+        """List every driver with its capabilities and why it is or is not usable.
+
+        Availability is computed from the prerequisite probe, not from the registry
+        alone: a driver whose image is missing is listed as unavailable with the
+        reason, so the wizard can disable it and say why rather than hide it.
+        """
+        try:
+            runtime = resolve_runtime(load_settings(config_path).container_runtime)
+        except VpnHubError:
+            return catalogue()
+        return catalogue(probe=image_probe(runtime, default_runner))
+
     @app.get(f"/api/{API_VERSION}/system")
     def system_info():
         return {
@@ -242,8 +308,27 @@ def create_app(
             "authentication": "none",
             "bind_address": "127.0.0.1",
             "csrf_token": token,
+            # Superseded by GET /api/v1/drivers. Kept as a derived alias so the
+            # field can be dropped in a future /api/v2 rather than inside v1.
             "supported_vpn_types": list(SUPPORTED_VPN_TYPES),
         }
+
+    @app.get(f"/api/{API_VERSION}/drivers")
+    def list_drivers():
+        return {"items": driver_catalogue()}
+
+    @app.get(f"/api/{API_VERSION}/drivers/{{kind}}/capabilities")
+    def driver_capabilities(kind: str):
+        descriptor = driver_for(resolve_driver_kind(kind))
+        entry = next(
+            item for item in driver_catalogue() if item["kind"] == descriptor.kind
+        )
+        return entry
+
+    @app.get(f"/api/{API_VERSION}/host-tun-provider")
+    def host_tun_provider_info():
+        settings = load_settings(config_path)
+        return host_tun_provider(settings).inspect().to_dict()
 
     @app.get(f"/api/{API_VERSION}/prerequisites")
     def prerequisites():
@@ -292,12 +377,22 @@ def create_app(
                 {
                     "id": client.name,
                     "name": client.name,
+                    # `driver` is authoritative; `type` stays as the v1 alias.
+                    "driver": client.driver,
+                    "driver_label": client.descriptor.label,
                     "type": client.vpn_type,
+                    "authentication": client.authentication.value,
+                    "experimental": client.descriptor.experimental,
+                    "legacy_driver": client.descriptor.legacy,
+                    # A driver that cannot prove its own leak protection is a
+                    # different product guarantee, so it is on the card, not buried.
+                    "reports_killswitch": client.uses_contract_driver,
                     "socks_port": client.socks_port,
-                    "credentials_configured": (
-                        config_path.resolve().parent / "clients" / client.name / ".env"
-                    ).is_file(),
+                    "credentials_configured": has_stored_credentials(
+                        config_path.resolve().parent, client
+                    ),
                     **states.observe(client.name, observations[client.name]).to_dict(),
+                    **observations[client.name].driver_details(),
                     "routes": [route.to_dict() for route in client_routes(client)],
                     "routes_pending_apply": client.name in pending_clients,
                 }
@@ -326,6 +421,27 @@ def create_app(
             "output": containers.logs(settings, selected, tail),
         }
 
+    def _creation(imported: ClientImport):
+        """The create-and-connect operation, identical for every driver."""
+
+        def work(update):
+            update("validating", f"Validating the {imported.descriptor.label} connection")
+            client, warnings = clients.create(imported)
+            settings = load_settings(config_path)
+            update("starting_container", f"Starting the isolated {client.name} container")
+            containers.start(settings, client)
+            auth.await_authentication(settings, client, update)
+            update("testing_connection", "Waiting for container health and local SOCKS")
+            wait_ready_or_stop(settings, client)
+            return {
+                "client": client.name,
+                "driver": client.driver,
+                "socks_port": client.socks_port,
+                "warnings": warnings,
+            }
+
+        return work
+
     def wait_ready_or_stop(settings, client):
         try:
             return containers.wait_ready(settings, client)
@@ -343,6 +459,10 @@ def create_app(
             if action == "start":
                 update("starting_container", f"Starting {client_name}")
                 containers.start(settings, selected)
+                # The pause, if there is one. It returns immediately when the driver
+                # asks for nothing, or when the host can answer from stored
+                # credentials without involving the operator at all.
+                auth.await_authentication(settings, selected, update)
                 update("testing_connection", "Waiting for health and local SOCKS")
                 wait_ready_or_stop(settings, selected)
             elif action == "stop":
@@ -414,6 +534,24 @@ def create_app(
     def remove_vpn_container(client: str):
         return lifecycle_operation(client, "remove_container")
 
+    @app.post(f"/api/{API_VERSION}/vpns/{{client}}/auth/{{challenge}}/submit")
+    def submit_auth(client: str, challenge: str, payload: AuthSubmitRequest):
+        """Deliver the answer in memory, keyed by challenge ID.
+
+        Single use, expiry, replay rejection and the ban on automatic retry after a
+        rejection are enforced by the driver, so they hold no matter which caller
+        reaches this endpoint. The response body is never echoed back.
+        """
+        settings, selected = selected_client(client)
+        auth.submit(settings, selected, challenge, payload.fields)
+        return {"accepted": True, "client": selected.name}
+
+    @app.post(f"/api/{API_VERSION}/vpns/{{client}}/auth/{{challenge}}/cancel")
+    def cancel_auth(client: str, challenge: str):
+        settings, selected = selected_client(client)
+        auth.cancel(settings, selected, challenge)
+        return {"cancelled": True, "client": selected.name}
+
     @app.delete(
         f"/api/{API_VERSION}/vpns/{{client}}",
         status_code=status.HTTP_202_ACCEPTED,
@@ -438,9 +576,34 @@ def create_app(
         name: str = Form(min_length=1, max_length=63),
         username: str = Form(default="", max_length=1024),
         password: str = Form(default="", max_length=4096),
-        profile: UploadFile = File(),
+        driver: str = Form(default=DEFAULT_VPN_TYPE, max_length=63),
+        authentication: str = Form(default="", max_length=32),
+        driver_config: str = Form(default="{}", max_length=MAX_DRIVER_CONFIG_BYTES),
+        profile: UploadFile | None = File(default=None),
         support_files: list[UploadFile] | None = File(default=None),
     ):
+        kind = resolve_driver_kind(driver)
+        descriptor = driver_for(kind)
+        options = _driver_options(driver_config)
+        if not descriptor.needs_profile:
+            if profile is not None:
+                await profile.close()
+                raise VpnHubError(
+                    f"{descriptor.label} is configured by fields rather than an "
+                    "imported profile"
+                )
+            imported = ClientImport(
+                name,
+                username=username,
+                password=password,
+                driver=kind,
+                authentication=authentication or None,
+                driver_options=options,
+            )
+            return {"operation": executor.submit("create_vpn", _creation(imported)).to_dict()}
+
+        if profile is None:
+            raise VpnHubError(f"{descriptor.label} requires an imported profile")
         filename = profile.filename or ""
         content = await profile.read(MAX_PROFILE_BYTES + 1)
         await profile.close()
@@ -468,24 +631,11 @@ def create_app(
             username,
             password,
             tuple(bundle),
+            driver=kind,
+            authentication=authentication or None,
+            driver_options=options,
         )
-
-        def work(update):
-            update("validating", "Validating local OpenVPN profile")
-            client, warnings = clients.create(imported)
-            settings = load_settings(config_path)
-            update("starting_container", "Starting the isolated OpenVPN container")
-            containers.start(settings, client)
-            update("testing_connection", "Waiting for container health and local SOCKS")
-            wait_ready_or_stop(settings, client)
-            return {
-                "client": client.name,
-                "socks_port": client.socks_port,
-                "warnings": warnings,
-            }
-
-        operation = executor.submit("create_vpn", work)
-        return {"operation": operation.to_dict()}
+        return {"operation": executor.submit("create_vpn", _creation(imported)).to_dict()}
 
     @app.get(f"/api/{API_VERSION}/vpns/{{client}}/routes")
     def list_routes(client: str):

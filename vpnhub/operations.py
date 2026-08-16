@@ -27,6 +27,10 @@ class OperationRecord:
     error: str | None
     created_at: str
     updated_at: str
+    # An interactive login is a long operation with a pause in the middle, which
+    # this model already expresses. The challenge rides here as a typed field so
+    # the UI that already polls the record needs no new transport.
+    challenge: dict[str, object] | None = None
 
     def to_dict(self) -> dict[str, object]:
         return asdict(self)
@@ -68,6 +72,14 @@ class OperationStore:
                     )
                     """
                 )
+                columns = {
+                    row["name"]
+                    for row in connection.execute("PRAGMA table_info(operations)")
+                }
+                if "challenge_json" not in columns:
+                    connection.execute(
+                        "ALTER TABLE operations ADD COLUMN challenge_json TEXT"
+                    )
 
     def create(self, kind: str) -> OperationRecord:
         now = datetime.now(UTC).isoformat()
@@ -111,6 +123,7 @@ class OperationStore:
         message: str,
         result: dict[str, object] | None = None,
         error: str | None = None,
+        challenge: dict[str, object] | None = None,
     ) -> OperationRecord:
         updated_at = datetime.now(UTC).isoformat()
         with closing(self._connect()) as connection:
@@ -118,7 +131,8 @@ class OperationStore:
                 cursor = connection.execute(
                     """
                     UPDATE operations
-                    SET status = ?, step = ?, message = ?, result_json = ?, error = ?, updated_at = ?
+                    SET status = ?, step = ?, message = ?, result_json = ?, error = ?,
+                        challenge_json = ?, updated_at = ?
                     WHERE id = ?
                     """,
                     (
@@ -127,6 +141,7 @@ class OperationStore:
                         sanitize_message(message),
                         json.dumps(result) if result is not None else None,
                         sanitize_message(error) if error else None,
+                        json.dumps(challenge) if challenge is not None else None,
                         updated_at,
                         operation_id,
                     ),
@@ -152,10 +167,13 @@ class OperationStore:
             error=row["error"],
             created_at=row["created_at"],
             updated_at=row["updated_at"],
+            challenge=(
+                json.loads(row["challenge_json"]) if row["challenge_json"] else None
+            ),
         )
 
 
-OperationUpdate = Callable[[str, str], None]
+OperationUpdate = Callable[..., None]
 OperationWork = Callable[[OperationUpdate], dict[str, object]]
 
 
@@ -177,12 +195,15 @@ class OperationExecutor:
         return operation
 
     def _run(self, operation_id: str, work: OperationWork) -> None:
-        def update(step: str, message: str) -> None:
+        def update(
+            step: str, message: str, challenge: dict[str, object] | None = None
+        ) -> None:
             self.store.update(
                 operation_id,
                 status="running",
                 step=step,
                 message=message,
+                challenge=challenge,
             )
 
         try:
