@@ -5,13 +5,13 @@ This file defines the working rules for automated contributors in this repositor
 ## Language
 
 - Write all source code, identifiers, comments, configuration keys, filenames, commit messages, and project documentation in English.
-- `README.md` and `WEB_UI_IMPLEMENTATION_PLAN.md` are explicit exceptions requested by the project owner and must be maintained in Brazilian Portuguese. Keep code, identifiers, API paths, and configuration examples inside them in English.
+- `README.md` here, and `WEB_UI_IMPLEMENTATION_PLAN.md` in the documentation repository, are explicit exceptions requested by the project owner and must be maintained in Brazilian Portuguese. Keep code, identifiers, API paths, and configuration examples inside them in English.
 - Conversation with the project owner may be in Portuguese.
 
 ## Current scope
 
 - Support tunnels through the versioned tunnel driver contract in
-  `TUNNEL_DRIVER_ARCHITECTURE.md`. Registered drivers are `openvpn3-linux`,
+  `TUNNEL_DRIVER_ARCHITECTURE.md` (in `vpnhub-doc`). Registered drivers are `openvpn3-linux`,
   `fortinet-openfortivpn`, and the legacy `gluetun-openvpn`.
 - Run each tunnel in its own isolated container, with no native-runtime exception.
 - Expose one SOCKS5 endpoint per client on host loopback. For a contract driver that
@@ -27,9 +27,11 @@ This file defines the working rules for automated contributors in this repositor
 - Keep the frontend transport compatible with a future Tauri desktop shell.
 
 WireGuard, remote administration, and dynamic route discovery are future work.
-Record ideas for them in `FUTURE_FEATURES.md`; do not add partial implementations.
+Record ideas for them in `FUTURE_FEATURES.md` (in `vpnhub-doc`); do not add partial
+implementations.
 
 The official FortiClient is **not** a container driver. `pocs/forticlient-gui/FINDINGS.md`
+in `vpnhub-doc`
 mapped its daemon API completely and then withdrew it: the tunnel worker hangs at
 `Get DBUS session bus address` and allocates without bound, because that build is
 coupled to a desktop session. Do not reopen it as a container driver without new
@@ -95,7 +97,8 @@ evidence; it belongs to the future desktop shell, under its own review.
 
 ## Implementation workflow
 
-1. Update `IMPLEMENTATION_PLAN.md` when scope or acceptance criteria change.
+1. Update `IMPLEMENTATION_PLAN.md`, in the `vpnhub-doc` repository, when scope or
+   acceptance criteria change.
 2. Make the smallest coherent change that preserves the architecture invariants.
 3. Run `python3 -m unittest discover -s tests -v`.
 4. Run `python3 -m py_compile vpn.py`.
@@ -133,4 +136,5 @@ explicit command from the operator.
 - Prefer official upstream documentation for version-sensitive behavior.
 - When changing a generated field, update the README, templates, tests, and example
   configuration together.
-- Keep future ideas in `FUTURE_FEATURES.md`, not in current acceptance criteria.
+- Keep future ideas in `FUTURE_FEATURES.md` (`vpnhub-doc`), not in current acceptance
+  criteria.

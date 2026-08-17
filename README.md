@@ -14,12 +14,13 @@ Na prática, o operador continua abrindo navegador, cliente SQL, IDE e outras
 ferramentas normalmente. Não é necessário configurar proxy em cada aplicação nem
 conectar e desconectar VPNs manualmente a cada troca de contexto.
 
-> O escopo atual suporta somente OpenVPN. Evoluções como monitoramento contínuo,
-> FortiClient, MFA e descoberta dinâmica de rotas estão em
-> [`FUTURE_FEATURES.md`](FUTURE_FEATURES.md). O estado da implementação está em
-> [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md). A proposta para suportar
-> múltiplos runtimes está em
-> [`TUNNEL_DRIVER_ARCHITECTURE.md`](TUNNEL_DRIVER_ARCHITECTURE.md).
+> O escopo atual suporta somente OpenVPN. O planejamento, a arquitetura e os
+> experimentos vivem no repositório de documentação `vpnhub-doc`, ao lado deste:
+> [`FUTURE_FEATURES.md`](../vpnhub-doc/FUTURE_FEATURES.md) para evoluções previstas,
+> [`IMPLEMENTATION_PLAN.md`](../vpnhub-doc/IMPLEMENTATION_PLAN.md) para o estado da
+> implementação e
+> [`TUNNEL_DRIVER_ARCHITECTURE.md`](../vpnhub-doc/TUNNEL_DRIVER_ARCHITECTURE.md) para
+> o contrato de drivers.
 
 ## Por que este projeto nasceu
 
@@ -67,8 +68,9 @@ domínios e CIDRs declarados para um cliente são enviados à VPN correspondente
 
 ## O que não faz parte do escopo atual
 
-- FortiClient oficial como driver de container. O POC em `pocs/forticlient-gui`
-  mapeou a API do daemon por inteiro e mesmo assim foi retirado: o processo de túnel
+- FortiClient oficial como driver de container. O POC em `vpnhub-doc`
+  (`pocs/forticlient-gui`) mapeou a API do daemon por inteiro e mesmo assim foi
+  retirado: o processo de túnel
   trava em `Get DBUS session bus address` e cresce em memória sem limite, porque
   aquele build depende de uma sessão de desktop. Gateways Fortinet são atendidos
   pelo driver `fortinet-openfortivpn`;
@@ -161,7 +163,7 @@ já estabelecidas — algo que só o firewall deixaria penduradas.
 O que a camada de roteamento enxerga é sempre a mesma coisa: um endpoint SOCKS5 em
 loopback. Qual cliente VPN produz esse endpoint é escolha por conexão, feita através
 do contrato versionado descrito em
-[`TUNNEL_DRIVER_ARCHITECTURE.md`](TUNNEL_DRIVER_ARCHITECTURE.md).
+[`TUNNEL_DRIVER_ARCHITECTURE.md`](../vpnhub-doc/TUNNEL_DRIVER_ARCHITECTURE.md).
 
 | Driver | Cliente | Autenticação | Configuração |
 | --- | --- | --- | --- |
@@ -275,9 +277,6 @@ automaticamente.
 ```text
 vpnhub/
 ├── AGENTS.md
-├── IMPLEMENTATION_PLAN.md
-├── FUTURE_FEATURES.md
-├── TUNNEL_DRIVER_ARCHITECTURE.md
 ├── README.md
 ├── clients.example.json         # safe, versioned configuration template
 ├── clients.json                 # local source of truth, ignored by Git
@@ -418,7 +417,8 @@ instalada é restaurada.
 
 ## Início rápido
 
-O guia [QUICK_START.md](QUICK_START.md) contém a preparação completa para macOS,
+O guia [QUICK_START.md](../vpnhub-doc/QUICK_START.md), no repositório `vpnhub-doc`,
+contém a preparação completa para macOS,
 Linux e Windows, além dos dois modos de execução:
 
 - modo integrado, com FastAPI servindo API e build Svelte em

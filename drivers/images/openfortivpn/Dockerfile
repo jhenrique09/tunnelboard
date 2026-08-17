@@ -6,7 +6,8 @@
 # openfortivpn is built from a pinned tag rather than installed from a distribution,
 # because `--saml-login` landed in 1.22 and the versions the distributions ship are
 # older: Ubuntu 22.04 has 1.17.1 with no SAML at all, and 24.04 has 1.21.0 with only
-# `--cookie-on-stdin`. This was measured, not assumed; see pocs/openfortivpn.
+# `--cookie-on-stdin`. This was measured, not assumed; see pocs/openfortivpn in the
+# vpnhub-doc repository.
 
 ARG BASE_REF=debian:bookworm-slim
 

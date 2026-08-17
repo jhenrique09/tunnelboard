@@ -1,6 +1,7 @@
 # Tunnel drivers
 
-Implementation of the seam described in `../TUNNEL_DRIVER_ARCHITECTURE.md`. VPN Hub
+Implementation of the seam described in `TUNNEL_DRIVER_ARCHITECTURE.md`, in the
+companion `vpnhub-doc` repository. VPN Hub
 routes to a local SOCKS5 endpoint owned by a tunnel driver; it does not depend on the
 vendor process used to create that endpoint.
 

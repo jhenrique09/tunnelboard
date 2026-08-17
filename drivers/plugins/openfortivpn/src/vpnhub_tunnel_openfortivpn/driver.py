@@ -2,9 +2,10 @@
 
 The architecture document originally made the official FortiClient the primary
 Fortinet driver, for its vendor support guarantee. `pocs/forticlient-gui/FINDINGS.md`
+in the vpnhub-doc repository
 withdrew that: its tunnel worker stops at `Get DBUS session bus address` and then
 spins, allocating without bound, because the SSL-VPN worker in that build is coupled
-to a desktop session that a container does not have. `pocs/openfortivpn` then proved
+to a desktop session that a container does not have. `pocs/openfortivpn` there then proved
 this client end to end against the same gateway.
 
 Two design notes, because both differ from the document and the reasons matter:
