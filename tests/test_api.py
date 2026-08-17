@@ -32,7 +32,7 @@ def configuration():
             {
                 "name": "alpha",
                 "index": 1,
-                "type": "openvpn",
+                "driver": "openvpn3",
                 "config": "alpha.ovpn",
                 "domains": [],
                 "internal_dns": None,
@@ -43,7 +43,7 @@ def configuration():
             {
                 "name": "beta",
                 "index": 2,
-                "type": "openvpn",
+                "driver": "openvpn3",
                 "config": "beta.ovpn",
                 "domains": [],
                 "internal_dns": None,

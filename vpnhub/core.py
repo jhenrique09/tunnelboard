@@ -29,8 +29,7 @@ from vpnhub_tunnel_contract import AuthMethod, DriverConfig, Endpoint
 
 from .drivers import (
     DEFAULT_DRIVER,
-    # Re-exported: the API still publishes it as a derived v1 alias.
-    SUPPORTED_VPN_TYPES,
+    SUPPORTED_DRIVERS,
     DriverDescriptor,
     build_local_image,
     catalogue,
@@ -53,10 +52,6 @@ TEMPLATES_DIR = ROOT / "templates"
 SUPPORTED_SING_BOX_VERSION = "1.13.12"
 SOCKS5_PROBE_TARGET_HOST = "127.0.0.1"
 SOCKS5_PROBE_TARGET_PORT = 8000
-# The tunnel type map now lives in `drivers.py`, where a kind carries its label,
-# profile requirement and image pins. These names are re-exported so every existing
-# reader keeps working.
-DEFAULT_VPN_TYPE = DEFAULT_DRIVER
 DRIVER_CONFIG_NAME = "driver.json"
 # Every driver image mounts the client bundle read-only here, so a profile that
 # references a certificate by relative name is rewritten to this prefix.
@@ -122,16 +117,6 @@ class Client:
     @property
     def descriptor(self) -> DriverDescriptor:
         return driver_for(self.driver)
-
-    @property
-    def vpn_type(self) -> str:
-        """The legacy `type` value, retained as an alias while v1 lives.
-
-        `driver` is authoritative. This keeps emitting what the current API
-        contract promised, so the field can be dropped in a future /api/v2 rather
-        than inside v1.
-        """
-        return self.descriptor.legacy_type or self.driver
 
 
 @dataclass(frozen=True)
@@ -354,22 +339,16 @@ def parse_clients(items: list[Any]) -> tuple[Client, ...]:
             raise VpnHubError(f"invalid or duplicate SOCKS port derived for client {name}")
         ports.add(socks_port)
 
-        # `driver` is authoritative and `type` is the legacy alias. Both are
-        # accepted so existing files need no rewrite; declaring both is a mistake
-        # worth naming rather than silently resolving.
-        if "driver" in item and "type" in item:
-            resolved_alias = resolve_driver_kind(require_string(item["type"], f"{label}.type"))
-            resolved_driver = resolve_driver_kind(
-                require_string(item["driver"], f"{label}.driver")
+        if "type" in item:
+            # Refused rather than mapped. Silently reading it would resolve an old
+            # value to whatever this build's default happens to be, which is right
+            # by accident at best.
+            raise VpnHubError(
+                f"{label}.type is no longer supported; use driver, one of: "
+                + ", ".join(sorted(SUPPORTED_DRIVERS))
             )
-            if resolved_alias != resolved_driver:
-                raise VpnHubError(
-                    f"{label} sets both driver and type, and they disagree: "
-                    f"{resolved_driver} against {resolved_alias}"
-                )
-        raw_driver = item.get("driver", item.get("type", DEFAULT_VPN_TYPE))
         driver_kind = resolve_driver_kind(
-            require_string(raw_driver, f"{label}.driver")
+            require_string(item.get("driver", DEFAULT_DRIVER), f"{label}.driver")
         )
         descriptor = driver_for(driver_kind)
         authentication = parse_authentication(

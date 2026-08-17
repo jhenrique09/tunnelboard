@@ -28,7 +28,7 @@ def client(name, index, domains=None, subnets=None, aliases=None):
     return {
         "name": name,
         "index": index,
-        "type": "openvpn",
+        "driver": "openvpn3",
         "config": f"{name}.ovpn",
         "domains": domains or [],
         "internal_dns": "10.0.0.53" if domains else None,

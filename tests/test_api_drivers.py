@@ -177,15 +177,14 @@ class DriverApiTestCase(unittest.IsolatedAsyncioTestCase):
 
     # ------------------------------------------------------------- catalogue
 
-    async def test_the_catalogue_supersedes_supported_vpn_types(self):
+    async def test_the_catalogue_is_the_only_source_of_supported_kinds(self):
         drivers = (await self.client.get("/api/v1/drivers")).json()["items"]
         kinds = [driver["kind"] for driver in drivers]
         self.assertIn("openvpn3", kinds)
         self.assertIn("fortinet", kinds)
 
-        system = (await self.client.get("/api/v1/system")).json()
-        # Retained as a derived alias rather than a second source of truth.
-        self.assertEqual(system["supported_vpn_types"], kinds)
+        # There is no second list to drift from it.
+        self.assertNotIn("supported_vpn_types", (await self.client.get("/api/v1/system")).json())
 
     async def test_an_unavailable_driver_is_listed_with_its_reason(self):
         drivers = (await self.client.get("/api/v1/drivers")).json()["items"]
@@ -199,10 +198,6 @@ class DriverApiTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             response.json()["auth_methods"], ["password", "certificate", "otp"]
         )
-
-    async def test_the_legacy_type_still_resolves_to_a_driver(self):
-        response = await self.client.get("/api/v1/drivers/openvpn/capabilities")
-        self.assertEqual(response.json()["kind"], "openvpn3")
 
     async def test_an_unknown_driver_is_a_client_error(self):
         response = await self.client.get("/api/v1/drivers/wireguard/capabilities")
@@ -395,7 +390,6 @@ class DriverApiTestCase(unittest.IsolatedAsyncioTestCase):
         await self.create_saml_client()
         item = (await self.client.get("/api/v1/vpns")).json()["items"][0]
         self.assertEqual(item["driver"], "fortinet")
-        self.assertEqual(item["type"], "fortinet")
         self.assertEqual(item["authentication"], "saml")
 
 

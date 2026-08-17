@@ -8,8 +8,6 @@ export interface SystemInfo {
   authentication: 'none';
   bind_address: string;
   csrf_token: string;
-  /** @deprecated Superseded by GET /api/v1/drivers; kept as a derived v1 alias. */
-  supported_vpn_types: string[];
 }
 
 /**
@@ -30,7 +28,6 @@ export interface DriverInfo {
   required_options: string[];
   publishable: boolean;
   contract_version: string;
-  legacy_type: string | null;
   available: boolean;
   unavailable_reason: string | null;
   image: string | null;
@@ -107,10 +104,8 @@ export interface RouteConflict {
 export interface VpnSummary {
   id: string;
   name: string;
-  /** Authoritative. `type` is the legacy v1 alias and is dropped in a future v2. */
   driver: string;
   driver_label: string;
-  type: string;
   authentication: AuthMethod;
   driver_state: string | null;
   error_code: string | null;

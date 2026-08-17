@@ -13,8 +13,7 @@ from vpnhub.drivers import (
     DEFAULT_DRIVER,
     DRIVERS,
     DRIVERS_BY_KIND,
-    SUPPORTED_VPN_TYPES,
-    VPN_TYPE_PROFILE_SUFFIX,
+    SUPPORTED_DRIVERS,
     availability,
     build_command,
     catalogue,
@@ -44,10 +43,11 @@ OTHER_DIGEST = "sha256:" + "b" * 64
 
 
 class RegistryTest(unittest.TestCase):
-    def test_the_legacy_type_still_resolves(self):
-        # `type: "openvpn"` entries must keep working without a file rewrite. The
-        # alias followed the driver that replaced Gluetun rather than being dropped.
-        self.assertEqual(resolve_driver_kind("openvpn"), "openvpn3")
+    def test_no_legacy_value_is_mapped(self):
+        # `openvpn` was the old `type` value. It resolves to nothing now: reading it
+        # would silently pick whatever this build's default happens to be.
+        with self.assertRaises(VpnHubError):
+            resolve_driver_kind("openvpn")
 
     def test_a_kind_resolves_to_itself(self):
         self.assertEqual(resolve_driver_kind("openvpn3"), "openvpn3")
@@ -60,9 +60,8 @@ class RegistryTest(unittest.TestCase):
             resolve_driver_kind("wireguard")
         self.assertIn("openvpn3", str(raised.exception))
 
-    def test_the_derived_suffix_map_still_answers_for_openvpn(self):
-        self.assertEqual(VPN_TYPE_PROFILE_SUFFIX["openvpn3"], ".ovpn")
-        self.assertIn("openvpn3", SUPPORTED_VPN_TYPES)
+    def test_every_registered_kind_is_listed_as_supported(self):
+        self.assertEqual(SUPPORTED_DRIVERS, tuple(driver.kind for driver in DRIVERS))
 
     def test_a_gateway_driver_declares_no_profile(self):
         fortinet = DRIVERS_BY_KIND["fortinet"]

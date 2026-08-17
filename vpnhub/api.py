@@ -27,9 +27,8 @@ from .clients import (
 from .containers import DEFAULT_LOG_TAIL, MAX_LOG_TAIL, ContainerService
 from .core import (
     DEFAULT_CONFIG,
-    DEFAULT_VPN_TYPE,
+    DEFAULT_DRIVER,
     ROOT,
-    SUPPORTED_VPN_TYPES,
     command_deactivate,
     command_uninstall_service,
     ensure_local_config,
@@ -308,9 +307,6 @@ def create_app(
             "authentication": "none",
             "bind_address": "127.0.0.1",
             "csrf_token": token,
-            # Superseded by GET /api/v1/drivers. Kept as a derived alias so the
-            # field can be dropped in a future /api/v2 rather than inside v1.
-            "supported_vpn_types": list(SUPPORTED_VPN_TYPES),
         }
 
     @app.get(f"/api/{API_VERSION}/drivers")
@@ -377,10 +373,8 @@ def create_app(
                 {
                     "id": client.name,
                     "name": client.name,
-                    # `driver` is authoritative; `type` stays as the v1 alias.
                     "driver": client.driver,
                     "driver_label": client.descriptor.label,
-                    "type": client.vpn_type,
                     "authentication": client.authentication.value,
                     "socks_port": client.socks_port,
                     "credentials_configured": has_stored_credentials(
@@ -571,7 +565,7 @@ def create_app(
         name: str = Form(min_length=1, max_length=63),
         username: str = Form(default="", max_length=1024),
         password: str = Form(default="", max_length=4096),
-        driver: str = Form(default=DEFAULT_VPN_TYPE, max_length=63),
+        driver: str = Form(default=DEFAULT_DRIVER, max_length=63),
         authentication: str = Form(default="", max_length=32),
         driver_config: str = Form(default="{}", max_length=MAX_DRIVER_CONFIG_BYTES),
         profile: UploadFile | None = File(default=None),

@@ -65,31 +65,18 @@ class ClientConfigurationTest(unittest.TestCase):
         base = {"name": "customer-a", "index": 1}
         return parse_clients([{**base, **entry}])[0]
 
-    def test_a_legacy_type_entry_maps_onto_the_driver_that_replaced_gluetun(self):
-        client = self.parse({"type": "openvpn", "config": "customer-a.ovpn"})
-        self.assertEqual(client.driver, "openvpn3")
-        # And it still emits the legacy alias, so the v1 contract is unchanged.
-        self.assertEqual(client.vpn_type, "openvpn")
+    def test_the_old_type_field_is_refused_rather_than_mapped(self):
+        # Reading it would resolve an old value to whatever this build's default
+        # happens to be, which is right by accident at best.
+        with self.assertRaises(VpnHubError) as raised:
+            self.parse({"type": "openvpn", "config": "customer-a.ovpn"})
+        self.assertIn("driver", str(raised.exception))
+
+    def test_the_driver_defaults_when_none_is_declared(self):
+        self.assertEqual(self.parse({"config": "customer-a.ovpn"}).driver, "openvpn3")
 
     def test_a_driver_entry_is_authoritative(self):
         client = self.parse({"driver": "openvpn3", "config": "customer-a.ovpn"})
-        self.assertEqual(client.driver, "openvpn3")
-
-    def test_declaring_both_fields_in_disagreement_is_named_rather_than_resolved(self):
-        with self.assertRaises(VpnHubError) as raised:
-            self.parse(
-                {
-                    "driver": "fortinet",
-                    "type": "openvpn",
-                    "driver_config": {"gateway": "vpn.example"},
-                }
-            )
-        self.assertIn("disagree", str(raised.exception))
-
-    def test_declaring_both_fields_in_agreement_is_accepted(self):
-        client = self.parse(
-            {"driver": "openvpn3", "type": "openvpn", "config": "customer-a.ovpn"}
-        )
         self.assertEqual(client.driver, "openvpn3")
 
     def test_a_gateway_driver_needs_no_profile(self):
@@ -468,7 +455,7 @@ class TunnelAdapterTest(unittest.TestCase):
 
     def openvpn_client(self) -> Client:
         return parse_clients(
-            [{"name": "plain", "index": 2, "type": "openvpn", "config": "plain.ovpn"}]
+            [{"name": "plain", "index": 2, "driver": "openvpn3", "config": "plain.ovpn"}]
         )[0]
 
     def test_status_is_read_as_typed_json(self):

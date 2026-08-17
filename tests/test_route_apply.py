@@ -166,7 +166,7 @@ def vpn_client(name, index, *, subnets, aliases=None):
     return {
         "name": name,
         "index": index,
-        "type": "openvpn",
+        "driver": "openvpn3",
         "config": f"{name}.ovpn",
         "domains": [],
         "internal_dns": None,

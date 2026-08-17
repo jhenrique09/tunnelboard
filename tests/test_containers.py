@@ -40,7 +40,7 @@ class ContainerServiceTestCase(unittest.TestCase):
                 {
                     "name": "alpha",
                     "index": 1,
-                    "type": "openvpn",
+                    "driver": "openvpn3",
                     "config": "alpha.ovpn",
                     "domains": [],
                     "internal_dns": None,

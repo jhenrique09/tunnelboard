@@ -1,10 +1,8 @@
 """The host-side driver registry.
 
-`VPN_TYPE_PROFILE_SUFFIX` used to be a one-entry map from a tunnel type to the
-profile extension it required. This is that map grown up: a kind now carries its
-label, its profile requirement, the authentication methods its image can perform,
-and where its image comes from. `SUPPORTED_VPN_TYPES` is still derived from it, so
-nothing that reads the old name breaks.
+One record per tunnel kind, carrying its label, its profile requirement, the
+authentication methods its image can perform, and where that image comes from.
+Everything the API, the wizard and the CLI show about a driver is derived from here.
 
 This module knows about images and pins. It never imports the agent or a plugin:
 the host talks to a driver only through the versioned command and JSON contract.
@@ -51,7 +49,6 @@ class DriverDescriptor:
     profile_format: str | None = None
     image_directory: str | None = None
     required_options: tuple[str, ...] = ()
-    legacy_type: str | None = None
     contract_version: str = CONTRACT_VERSION
     # Container requirements, documented per driver as the image contract demands.
     # They are rendered into Compose rather than granted broadly, so no driver ends
@@ -109,7 +106,6 @@ class DriverDescriptor:
             "required_options": list(self.required_options),
             "publishable": self.publishable,
             "contract_version": self.contract_version,
-            "legacy_type": self.legacy_type,
             "capabilities_added": list(self.capabilities_added),
             "devices": list(self.devices),
             "device_cgroup_rules": list(self.device_cgroup_rules),
@@ -131,9 +127,6 @@ DRIVERS: tuple[DriverDescriptor, ...] = (
         profile_suffix=".ovpn",
         profile_format="openvpn",
         image_directory="openvpn3",
-        # Inherited from the Gluetun driver it replaced, so `type: "openvpn"` entries
-        # keep resolving and the v1 API keeps emitting the alias it promised.
-        legacy_type="openvpn",
         devices=("/dev/net/tun:/dev/net/tun",),
     ),
     DriverDescriptor(
@@ -180,32 +173,16 @@ DRIVERS: tuple[DriverDescriptor, ...] = (
 DRIVERS_BY_KIND: dict[str, DriverDescriptor] = {
     driver.kind: driver for driver in DRIVERS
 }
-# Legacy `type` values from clients.json map onto a kind. This is the migration
-# path the contract section describes: accept both, treat `driver` as the truth.
-LEGACY_TYPE_ALIASES: dict[str, str] = {
-    driver.legacy_type: driver.kind for driver in DRIVERS if driver.legacy_type
-}
 DEFAULT_DRIVER = "openvpn3"
-
-# Derived, so every existing reader keeps working while the registry grows.
-VPN_TYPE_PROFILE_SUFFIX: dict[str, str] = {
-    driver.kind: driver.profile_suffix
-    for driver in DRIVERS
-    if driver.profile_suffix
-}
-VPN_TYPE_LABELS: dict[str, str] = {driver.kind: driver.label for driver in DRIVERS}
-SUPPORTED_VPN_TYPES: tuple[str, ...] = tuple(driver.kind for driver in DRIVERS)
+SUPPORTED_DRIVERS: tuple[str, ...] = tuple(driver.kind for driver in DRIVERS)
 
 
 def resolve_driver_kind(value: str | None) -> str:
-    """Map a configured `driver` or a legacy `type` onto a registered kind."""
+    """Resolve a configured `driver` to a registered kind."""
     if not value:
         return DEFAULT_DRIVER
     if value in DRIVERS_BY_KIND:
         return value
-    alias = LEGACY_TYPE_ALIASES.get(value)
-    if alias:
-        return alias
     supported = ", ".join(sorted(DRIVERS_BY_KIND))
     raise VpnHubError(f"unknown tunnel driver {value!r}; supported: {supported}")
 

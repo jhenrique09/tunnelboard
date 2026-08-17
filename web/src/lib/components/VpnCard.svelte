@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { VpnSummary } from '$lib/api/types';
-  import { authLabel, typeLabel } from '$lib/vpnTypes';
+  import { authLabel } from '$lib/vpnTypes';
   import StatusBadge from './StatusBadge.svelte';
 
   let {
@@ -37,7 +37,7 @@
     <div>
       <h3>{vpn.name}</h3>
       <p>
-        {vpn.driver_label || typeLabel(vpn.type)} · SOCKS 127.0.0.1:{vpn.socks_port}
+        {vpn.driver_label} · SOCKS 127.0.0.1:{vpn.socks_port}
       </p>
     </div>
     <div class="card-status">

@@ -1,16 +1,8 @@
 // Presentation for the drivers the backend reports in GET /api/v1/drivers.
 //
-// Everything renderable now arrives as data, so a backend that gains a driver is
-// usable before the frontend is taught anything about it. The fallbacks below exist
-// only for the legacy `type` field on a summary, which carries no label of its own.
+// Everything renderable arrives as data, so a backend that gains a driver is usable
+// before the frontend is taught anything about it.
 import type { AuthMethod, DriverInfo } from '$lib/api/types';
-
-const FALLBACK_LABELS: Record<string, string> = {
-  openvpn: 'OpenVPN',
-  'openvpn3': 'OpenVPN',
-  'fortinet': 'Fortinet SSL VPN',
-  'azure': 'Azure VPN'
-};
 
 const AUTH_LABELS: Record<AuthMethod, string> = {
   password: 'Username and password',
@@ -26,14 +18,6 @@ const FIELD_LABELS: Record<string, string> = {
   passphrase: 'Certificate passphrase',
   otp: 'One-time code'
 };
-
-export function typeLabel(value: string): string {
-  return FALLBACK_LABELS[value] ?? value;
-}
-
-export function driverLabel(driver: DriverInfo | undefined, fallback: string): string {
-  return driver?.label ?? typeLabel(fallback);
-}
 
 export function authLabel(method: AuthMethod): string {
   return AUTH_LABELS[method] ?? method;

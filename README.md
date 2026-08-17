@@ -515,7 +515,7 @@ somente a biblioteca padrão do Python, sem introduzir uma dependência de YAML.
     {
       "name": "acme",
       "index": 1,
-      "type": "openvpn",
+      "driver": "openvpn3",
       "config": "acme.ovpn",
       "domains": ["internal.acme.example"],
       "internal_dns": "10.20.0.10",
@@ -563,7 +563,6 @@ pode ser sobrescrito explicitamente, mas isso normalmente deixa de ser necessár
 | `name` | Identificador em letras minúsculas usado em caminhos, tags, projetos e containers. |
 | `index` | Inteiro positivo e único. A porta SOCKS local é `1080 + index`. |
 | `driver` | Driver do túnel. A lista vem do registro em `vpnhub/drivers.py`. |
-| `type` | Alias legado de `driver`, ainda aceito e ainda emitido pela `/api/v1`. Declarar os dois com valores diferentes é erro. |
 | `authentication` | Método usado por esta conexão: `password`, `certificate`, `otp` ou `saml`. Precisa estar entre os que o driver declara. |
 | `config` | Caminho seguro para o perfil, relativo a `clients/<name>/`. Só para drivers que importam perfil; a extensão exigida vem do driver. |
 | `driver_config` | Campos tipados do driver, como `gateway`, `port`, `realm`, `trusted_cert` e `sso_port` no caso Fortinet. Segredos nunca ficam aqui. |
@@ -630,8 +629,9 @@ traduzir o cliente do fornecedor para `VendorState`: firewall, proxy, socket de
 controle, redação de segredos e ciclo de vida do desafio já são do agente, para que
 um fornecedor novo não possa errá-los sutilmente.
 
-`clients.json` aceita tanto `driver` quanto o `type` legado. `driver` é a verdade;
-`type` continua sendo emitido como alias enquanto a `/api/v1` existir.
+O campo é `driver`. O antigo `type` não é mais aceito: lê-lo resolveria um valor
+velho para o driver que por acaso for o padrão desta versão, o que no melhor caso
+acerta por acidente.
 
 ## Tratamento dos perfis OpenVPN
 

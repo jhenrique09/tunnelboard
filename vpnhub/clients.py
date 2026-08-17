@@ -13,7 +13,7 @@ from typing import Any, Mapping
 
 from .core import (
     CLIENT_NAME_RE,
-    DEFAULT_VPN_TYPE,
+    DEFAULT_DRIVER,
     Client,
     generate,
     load_settings,
@@ -38,7 +38,7 @@ class ClientImport:
     username: str = ""
     password: str = ""
     support_files: tuple[tuple[str, bytes], ...] = ()
-    driver: str = DEFAULT_VPN_TYPE
+    driver: str = DEFAULT_DRIVER
     authentication: str | None = None
     driver_options: Mapping[str, Any] = field(default_factory=dict)
 

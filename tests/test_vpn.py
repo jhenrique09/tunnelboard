@@ -66,7 +66,7 @@ def valid_client(name="acme", index=1):
     return {
         "name": name,
         "index": index,
-        "type": "openvpn",
+        "driver": "openvpn3",
         "config": f"{name}.ovpn",
         "domains": [f"internal.{name}.example"],
         "internal_dns": "10.20.0.10",
