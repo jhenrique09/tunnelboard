@@ -59,10 +59,16 @@
       "required": ["id", "method"],
       "properties": {
         "id": { "type": "string", "pattern": "^[A-Za-z0-9_-]{16,128}$" },
-        "method": { "enum": ["password", "certificate", "otp", "saml"] },
+        "method": { "enum": ["password", "certificate", "otp", "saml", "oidc"] },
         "prompt": { "type": "string", "maxLength": 200 },
         "expires_in": { "type": "integer", "minimum": 1, "maximum": 900 },
-        "callback_port": { "type": ["integer", "null"], "minimum": 1, "maximum": 65535 }
+        "callback_port": { "type": ["integer", "null"], "minimum": 1, "maximum": 65535 },
+        "sign_in_url": {
+          "type": ["string", "null"],
+          "maxLength": 2048,
+          "pattern": "^https://",
+          "description": "Set only by a driver whose sign-in address it alone can build, such as an OAuth authorize URL carrying its own PKCE challenge. Not a credential, and dropped from the operation record once the sign-in settles."
+        }
       }
     }
   }

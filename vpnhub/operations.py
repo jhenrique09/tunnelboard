@@ -209,12 +209,16 @@ class OperationExecutor:
         try:
             update("starting", "Operation started")
             result = work(update)
+            # A settled operation keeps no challenge. It is single-use and already
+            # spent, and its sign-in address has no reason to sit in the local
+            # database for the life of the record.
             self.store.update(
                 operation_id,
                 status="succeeded",
                 step="complete",
                 message="Operation completed",
                 result=result,
+                challenge=None,
             )
         except Exception as error:
             self.store.update(
@@ -223,6 +227,7 @@ class OperationExecutor:
                 step="failed",
                 message="Operation failed",
                 error=str(error),
+                challenge=None,
             )
 
     def _forget(self, operation_id: str) -> None:

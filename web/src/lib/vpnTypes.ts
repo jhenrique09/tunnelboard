@@ -9,14 +9,16 @@ const FALLBACK_LABELS: Record<string, string> = {
   openvpn: 'OpenVPN',
   'gluetun-openvpn': 'OpenVPN (legacy)',
   'openvpn3-linux': 'OpenVPN',
-  'fortinet-openfortivpn': 'Fortinet SSL VPN'
+  'fortinet-openfortivpn': 'Fortinet SSL VPN',
+  'azure-openvpn': 'Azure VPN'
 };
 
 const AUTH_LABELS: Record<AuthMethod, string> = {
   password: 'Username and password',
   certificate: 'Certificate only',
   otp: 'Password and one-time code',
-  saml: 'Single sign-on in your browser'
+  saml: 'Single sign-on in your browser',
+  oidc: 'Microsoft account in your browser'
 };
 
 const FIELD_LABELS: Record<string, string> = {
@@ -49,9 +51,9 @@ export function isSecretField(name: string): boolean {
 /** The file picker filter for a driver that imports a profile. */
 export function profileAccept(driver: DriverInfo | undefined): string {
   if (!driver?.profile_suffix) return '';
-  return driver.profile_suffix === '.ovpn'
-    ? '.ovpn,application/x-openvpn-profile'
-    : driver.profile_suffix;
+  if (driver.profile_suffix === '.ovpn') return '.ovpn,application/x-openvpn-profile';
+  if (driver.profile_suffix === '.xml') return '.xml,text/xml,application/xml';
+  return driver.profile_suffix;
 }
 
 /**

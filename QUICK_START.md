@@ -140,13 +140,15 @@ finding it missing.
 .venv/bin/python vpn.py drivers list
 .venv/bin/python vpn.py drivers build openvpn3-linux
 .venv/bin/python vpn.py drivers build fortinet-openfortivpn
+.venv/bin/python vpn.py drivers build azure-openvpn
 ```
 
 Your container runtime has to be running, since the build goes through it. Expect the
 first build of each image to take a few minutes: `openvpn3-linux` installs the vendor
-client and its D-Bus stack, and `fortinet-openfortivpn` compiles `openfortivpn` from
-source, because `--saml-login` landed in 1.22 and the versions the distributions ship
-are older.
+client and its D-Bus stack, and both `fortinet-openfortivpn` and `azure-openvpn`
+compile their client from source — the first because `--saml-login` landed in 1.22 and
+the distributions ship older, the second because it needs OpenVPN's control-channel
+buffer patched to carry an Entra access token.
 
 Building is an explicit operator action. It is never part of repository validation,
 and `bootstrap.py check` does not do it.

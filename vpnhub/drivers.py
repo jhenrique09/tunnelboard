@@ -44,6 +44,11 @@ class DriverDescriptor:
     auth_methods: tuple[AuthMethod, ...]
     default_auth: AuthMethod
     profile_suffix: str | None = None
+    # Which shape the imported profile has, so the host knows how to read an
+    # endpoint out of it without branching on the driver name. "openvpn" is an
+    # .ovpn the host also normalises; "azure" is a vendor XML the driver converts;
+    # None means the connection is described by fields instead.
+    profile_format: str | None = None
     image_directory: str | None = None
     external_image: str | None = None
     required_options: tuple[str, ...] = ()
@@ -62,10 +67,21 @@ class DriverDescriptor:
     def needs_profile(self) -> bool:
         """Whether this driver is configured by an imported file at all.
 
-        OpenVPN brings a profile; a Fortinet gateway is described by fields. The
-        wizard renders from this rather than assuming every VPN is a file upload.
+        OpenVPN and Azure bring a profile; a Fortinet gateway is described by
+        fields. The wizard renders from this rather than assuming every VPN is a
+        file upload.
         """
         return self.profile_suffix is not None
+
+    @property
+    def normalises_openvpn_profile(self) -> bool:
+        """Whether the host rewrites this driver's profile before each start.
+
+        Only for an actual `.ovpn`. An Azure profile is vendor XML that its own
+        driver converts inside the container, and running an OpenVPN normaliser
+        over it would be nonsense.
+        """
+        return self.profile_format == "openvpn"
 
     @property
     def publishable(self) -> bool:
@@ -89,6 +105,7 @@ class DriverDescriptor:
             "label": self.label,
             "description": self.description,
             "profile_suffix": self.profile_suffix,
+            "profile_format": self.profile_format,
             "needs_profile": self.needs_profile,
             "auth_methods": [method.value for method in self.auth_methods],
             "default_auth": self.default_auth.value,
@@ -117,6 +134,7 @@ DRIVERS: tuple[DriverDescriptor, ...] = (
         auth_methods=(AuthMethod.PASSWORD, AuthMethod.CERTIFICATE),
         default_auth=AuthMethod.PASSWORD,
         profile_suffix=".ovpn",
+        profile_format="openvpn",
         external_image="gluetun",
         legacy=True,
         legacy_type="openvpn",
@@ -133,6 +151,7 @@ DRIVERS: tuple[DriverDescriptor, ...] = (
         auth_methods=(AuthMethod.PASSWORD, AuthMethod.CERTIFICATE, AuthMethod.OTP),
         default_auth=AuthMethod.PASSWORD,
         profile_suffix=".ovpn",
+        profile_format="openvpn",
         image_directory="openvpn3-linux",
         experimental=True,
         devices=("/dev/net/tun:/dev/net/tun",),
@@ -157,6 +176,26 @@ DRIVERS: tuple[DriverDescriptor, ...] = (
         # grants the device cgroup rule. Neither is privileged mode.
         capabilities_added=("NET_ADMIN", "MKNOD"),
         device_cgroup_rules=("c 108:* rmw",),
+    ),
+    DriverDescriptor(
+        kind="azure-openvpn",
+        label="Azure VPN (Microsoft Entra ID)",
+        description=(
+            "Azure point-to-site with Entra ID sign-in, on released OpenVPN source "
+            "with the control-channel buffer raised so the access token fits. No "
+            "Microsoft code is involved: their Linux client is retired on 31 August "
+            "2026 and this has no such date. If Entra ID is not required, switching "
+            "the gateway to certificate authentication needs no driver at all."
+        ),
+        auth_methods=(AuthMethod.OIDC,),
+        default_auth=AuthMethod.OIDC,
+        # The Azure client configuration package's azurevpnconfig.xml, imported as
+        # it is downloaded. The driver derives the OpenVPN profile from it.
+        profile_suffix=".xml",
+        profile_format="azure",
+        image_directory="azure-openvpn",
+        experimental=True,
+        devices=("/dev/net/tun:/dev/net/tun",),
     ),
 )
 

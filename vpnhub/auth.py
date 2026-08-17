@@ -115,8 +115,12 @@ METHOD_FIELDS: dict[AuthMethod, tuple[str, ...]] = {
     AuthMethod.PASSWORD: ("username", "password"),
     AuthMethod.CERTIFICATE: ("passphrase",),
     AuthMethod.OTP: ("otp",),
+    # Both are completed in a browser, so there is nothing for the operator to type
+    # back and no field for the interface to render.
     AuthMethod.SAML: (),
+    AuthMethod.OIDC: (),
 }
+BROWSER_METHODS = {AuthMethod.SAML, AuthMethod.OIDC}
 
 
 def challenge_view(
@@ -130,9 +134,14 @@ def challenge_view(
         client=client.name,
         interactive=challenge.method.interactive,
         fields=METHOD_FIELDS.get(challenge.method, ()),
-        # The complete URL is exposed only to the active local UI and is never
-        # persisted; with its query string it is a credential.
-        sign_in_url=sign_in_url if challenge.method is AuthMethod.SAML else None,
+        # A driver that can build its own address wins, because only it knows what
+        # the address must contain. The host's fallback covers the drivers that
+        # cannot. Either way this reaches the active local UI and is dropped from
+        # the operation record as soon as the sign-in settles.
+        sign_in_url=(
+            challenge.sign_in_url
+            or (sign_in_url if challenge.method in BROWSER_METHODS else None)
+        ),
         callback_port=challenge.callback_port,
     )
 
@@ -222,10 +231,11 @@ class AuthCoordinator:
                     stored.clear()
                     continue
 
-                if challenge.method is AuthMethod.SAML and not holding_lock:
-                    # A Fortinet gateway dictates its own callback port, so two
-                    # sign-ins at once can collide on it. Serialise rather than
-                    # pretend the collision cannot happen.
+                if challenge.method in BROWSER_METHODS and not holding_lock:
+                    # Neither callback port is ours to choose: a Fortinet gateway
+                    # dictates its own, and Entra's is fixed by the Microsoft
+                    # application registration. Two sign-ins at once collide on it,
+                    # so serialise rather than pretend they cannot.
                     lock.acquire()
                     holding_lock = True
                 view = challenge_view(

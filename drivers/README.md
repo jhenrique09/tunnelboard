@@ -31,9 +31,10 @@ The direction is one-way and it is the point of the split:
 | --- | --- | --- | --- |
 | `openvpn3-linux` | Official OpenVPN 3 Linux client, over its D-Bus services | password, certificate, otp | `images/openvpn3-linux/` |
 | `openfortivpn` | `openfortivpn` 1.23.1 built from source, with `pppd` | password, otp, saml | `images/openfortivpn/` |
+| `azure-openvpn` | Released OpenVPN 2.7.6 with the control-channel buffer patched | oidc | `images/azure-openvpn/` |
 
-Both images carry the agent's own SOCKS5 server and kill switch, so neither Gluetun nor
-the separate `go-socks5-proxy` sidecar is involved. `gluetun-openvpn` remains registered
+Every image carries the agent's own SOCKS5 server and kill switch, so neither Gluetun
+nor the separate `go-socks5-proxy` sidecar is involved. `gluetun-openvpn` remains registered
 on the host as a legacy driver so connections that work today keep working; nothing new
 is built on it.
 

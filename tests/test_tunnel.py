@@ -294,6 +294,68 @@ class RuntimePreparationTest(unittest.TestCase):
         self.assertEqual(endpoints[0].address, "203.0.113.9")
 
 
+AZURE_XML = (
+    "<AzVpnProfile><fqdn>azuregateway-11111111-2222-3333-4444-555555555555-a"
+    ".vpn.azure.com</fqdn><transportprotocol>TCP</transportprotocol>"
+    "<serversecret>" + "ab" * 256 + "</serversecret>"
+    "<tenant>https://login.microsoftonline.com/t</tenant>"
+    "<audience>aud</audience></AzVpnProfile>"
+)
+
+
+class AzureEndpointTest(unittest.TestCase):
+    """The kill switch needs the gateway address before any name can be resolved."""
+
+    def profile(self, raw: str) -> Path:
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        path = directory / "azurevpnconfig.xml"
+        path.write_text(raw, encoding="utf-8")
+        return path
+
+    def test_the_gateway_is_read_from_the_vendor_profile(self):
+        from vpnhub.tunnel import azure_endpoint
+
+        host, port, protocol = azure_endpoint(self.profile(AZURE_XML))
+        self.assertTrue(host.startswith("azuregateway-"))
+        self.assertEqual((port, protocol), (443, "tcp"))
+
+    def test_a_udp_profile_is_read_as_udp(self):
+        from vpnhub.tunnel import azure_endpoint
+
+        raw = AZURE_XML.replace("TCP", "UDP")
+        self.assertEqual(azure_endpoint(self.profile(raw))[2], "udp")
+
+    def test_a_profile_without_a_gateway_is_refused(self):
+        from vpnhub.tunnel import azure_endpoint
+
+        with self.assertRaises(VpnHubError):
+            azure_endpoint(self.profile("<AzVpnProfile></AzVpnProfile>"))
+
+    def test_the_azure_endpoint_reaches_the_resolved_hole(self):
+        client = parse_clients(
+            [
+                {
+                    "name": "azure",
+                    "index": 4,
+                    "driver": "azure-openvpn",
+                    "config": "azurevpnconfig.xml",
+                }
+            ]
+        )[0]
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (root / "clients" / "azure").mkdir(parents=True)
+        (root / "clients" / "azure" / "azurevpnconfig.xml").write_text(
+            AZURE_XML, encoding="utf-8"
+        )
+
+        class Stub:
+            source = root / "clients.json"
+
+        endpoints = resolve_endpoints(Stub(), client, lambda _host: ["203.0.113.7"])
+        self.assertEqual(endpoints[0].address, "203.0.113.7")
+        self.assertEqual(endpoints[0].port, 443)
+
+
 class ComposeRenderingTest(unittest.TestCase):
     def client(self, **overrides) -> Client:
         base = {
@@ -339,6 +401,21 @@ class ComposeRenderingTest(unittest.TestCase):
             driver_config={"gateway": "vpn.example", "username": "ana"},
         )
         self.assertNotIn("8020", render_driver_compose(password))
+
+    def test_the_entra_redirect_port_is_published_for_an_azure_connection(self):
+        # Fixed by the Microsoft application registration, so it is published rather
+        # than chosen, and two Azure sign-ins cannot run at once.
+        azure = parse_clients(
+            [
+                {
+                    "name": "azure",
+                    "index": 5,
+                    "driver": "azure-openvpn",
+                    "config": "azurevpnconfig.xml",
+                }
+            ]
+        )[0]
+        self.assertIn('"127.0.0.1:2023:2023/tcp"', render_driver_compose(azure))
 
     def test_the_health_check_asks_the_driver_rather_than_the_process(self):
         rendered = render_driver_compose(self.client())

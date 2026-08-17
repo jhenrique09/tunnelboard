@@ -169,6 +169,7 @@ do contrato versionado descrito em
 | --- | --- | --- | --- |
 | `openvpn3-linux` | OpenVPN 3 Linux oficial, via D-Bus | password, certificate, otp | perfil `.ovpn` importado |
 | `fortinet-openfortivpn` | `openfortivpn` 1.23.1 compilado do fonte | password, otp, saml | campos do gateway |
+| `azure-openvpn` | OpenVPN 2.7.6 com o buffer do canal de controle corrigido | oidc | `azurevpnconfig.xml` importado |
 | `gluetun-openvpn` | Gluetun (legado) | password, certificate | perfil `.ovpn` importado |
 
 O driver legado existe só para que as conexões que já funcionam continuem
@@ -207,6 +208,13 @@ renderiza a ação.
 O host responde o que puder sozinho: se a conexão usa senha e há credenciais
 guardadas em `clients/<cliente>/.env`, ninguém é perguntado. Só OTP e SAML pausam de
 verdade, porque só o operador consegue produzi-los.
+
+Azure ponto-a-site com Entra ID segue o mesmo desenho, e sem código da Microsoft: o
+cliente Linux deles é descontinuado em 31/08/2026, enquanto o protocolo do gateway é
+OpenVPN comum com o token de acesso no lugar da senha. O driver renova o token pelo
+refresh token e responde cada renegociação do OpenVPN pela interface de management,
+que é o que mantém o túnel de pé sem ninguém olhando. Se o Entra ID não for
+obrigatório, mudar o gateway para autenticação por certificado dispensa driver novo.
 
 Para gateways SAML da Fortinet, o navegador é o seu, na sua máquina. A interface
 oferece o link e nunca abre um navegador sozinha; o gateway redireciona de volta para

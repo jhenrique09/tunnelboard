@@ -919,7 +919,7 @@ def prepare_openvpn_runtime_profile(
     resolver: Callable[[str], Sequence[str]] = resolve_openvpn_remote,
 ) -> list[str]:
     """Refresh only the ignored runtime profile immediately before container use."""
-    if not client.descriptor.needs_profile or client.config is None:
+    if not client.descriptor.normalises_openvpn_profile or client.config is None:
         return []
     project_root = settings.source.parent
     source_root = project_root / "clients" / client.name
@@ -982,12 +982,21 @@ def render_compose(client: Client, settings: Settings, has_env_file: bool) -> st
     ).rstrip() + "\n"
 
 
-def driver_callback_ports(client: Client) -> tuple[int, ...]:
-    """Loopback ports a vendor client needs published for an interactive sign-in.
+# Microsoft's registered Azure VPN Client application redirects to
+# http://localhost:2023, so this port is fixed rather than chosen.
+ENTRA_REDIRECT_PORT = 2023
 
-    Fortinet gateways dictate this port from their own `/remote/info`, so it is
-    configuration rather than something VPN Hub may choose.
+
+def driver_callback_ports(client: Client) -> tuple[int, ...]:
+    """Loopback ports a driver needs published for an interactive sign-in.
+
+    Neither of these is VPN Hub's to pick. A Fortinet gateway dictates its port
+    through its own `/remote/info`, and Entra's is fixed by the application
+    registration. That is why simultaneous interactive sign-ins are serialised
+    rather than given separate ports.
     """
+    if client.authentication is AuthMethod.OIDC:
+        return (ENTRA_REDIRECT_PORT,)
     if client.authentication is not AuthMethod.SAML:
         return ()
     port = client.driver_options.get("sso_port")

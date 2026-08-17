@@ -35,6 +35,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from vpnhub_tunnel_agent.bridge import BridgeError, LoopbackBridge
+from vpnhub_tunnel_agent.interfaces import NET_CLASS, find_interface
 from vpnhub_tunnel_agent.plugin import (
     PluginContext,
     TunnelPlugin,
@@ -58,9 +59,6 @@ BINARY = "openfortivpn"
 PPP_DEVICE = "/dev/ppp"
 PPP_MAJOR = 108
 PPP_MINOR = 0
-NET_CLASS = Path("/sys/class/net")
-IFF_UP = 0x1
-IFF_RUNNING = 0x40
 HOSTNAME_RE = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$")
 CERT_DIGEST_RE = re.compile(r"^[0-9a-fA-F]{40,128}$")
 REALM_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
@@ -370,20 +368,7 @@ def find_ppp_interface(root: Path = NET_CLASS) -> str | None:
     not a tunnel, and a log line that says the tunnel is up is not evidence that it
     still is one poll later.
     """
-    try:
-        candidates = sorted(
-            entry for entry in root.iterdir() if entry.name.startswith("ppp")
-        )
-    except OSError:
-        return None
-    for entry in candidates:
-        try:
-            flags = int((entry / "flags").read_text(encoding="ascii").strip(), 16)
-        except (OSError, ValueError):
-            continue
-        if flags & IFF_UP and flags & IFF_RUNNING:
-            return entry.name
-    return None
+    return find_interface(("ppp",), root)
 
 
 def _ensure_ppp_device(path: str = PPP_DEVICE) -> None:

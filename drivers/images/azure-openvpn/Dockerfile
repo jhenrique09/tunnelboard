@@ -1,0 +1,114 @@
+# VPN Hub tunnel driver image: Azure point-to-site with Microsoft Entra ID.
+#
+# Build context is `drivers/`. It builds as-is; every version below can be
+# overridden from `digests.lock` when a build has to be reproduced exactly.
+#
+# Nothing here is Microsoft's. The gateway speaks stock OpenVPN with the Entra
+# access token as the password, so this builds released OpenVPN source with two
+# patches and drives it from the agent. Microsoft's own Linux client is retired on
+# 31 August 2026; this has no such date, and can be rebuilt and audited by anyone.
+
+ARG BASE_REF=ubuntu:24.04
+
+# --------------------------------------------------------------------- builder
+FROM ${BASE_REF} AS builder
+
+# 2.7 is the current release series and the patches are generated against it.
+# 2.6.12 also builds and also needs the patch; keep it in mind for diagnosis, since
+# 2.6 announces the buffer overflow out loud and 2.7 hits the same wall in silence.
+ARG OPENVPN_VERSION=2.7.6
+# Optional. The release tarball is served over HTTPS from the project's own update
+# host; supply a checksum when a build has to be reproduced exactly.
+ARG OPENVPN_SHA256=
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update \
+ && apt-get install --yes --no-install-recommends \
+      build-essential ca-certificates curl patch pkg-config \
+      libssl-dev liblzo2-dev libpam0g-dev libcap-ng-dev libnl-genl-3-dev \
+      python3-pip python3-setuptools python3-venv python3-wheel \
+ && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /src
+RUN set -eu; \
+    curl --fail --silent --show-error --location -O \
+      "https://swupdate.openvpn.net/community/releases/openvpn-${OPENVPN_VERSION}.tar.gz"; \
+    if [ -n "${OPENVPN_SHA256}" ]; then \
+      echo "${OPENVPN_SHA256}  openvpn-${OPENVPN_VERSION}.tar.gz" | sha256sum --check -; \
+    fi; \
+    tar xzf "openvpn-${OPENVPN_VERSION}.tar.gz"
+
+COPY images/azure-openvpn/patches/ /src/patches/
+# The build fails if a patch stops applying, and then verifies the constant landed.
+# A silently skipped patch does not fail here: it fails at connect time, as a gateway
+# reset that is indistinguishable from a rejected token. That is a very long way from
+# the cause, so it is worth two lines to make it impossible.
+RUN set -eu; \
+    cd "openvpn-${OPENVPN_VERSION}"; \
+    for patch in /src/patches/*.patch; do \
+      echo "applying ${patch}"; patch -p1 --forward < "${patch}"; \
+    done; \
+    grep -q "TLS_CHANNEL_BUF_SIZE 8192" src/openvpn/common.h; \
+    ./configure --prefix=/opt/openvpn-azure --disable-lz4; \
+    make -j"$(nproc)"; \
+    make install
+
+COPY contract /pkg/contract
+COPY agent /pkg/agent
+COPY plugins/azure /pkg/plugin
+RUN python3 -m pip wheel --no-index --no-deps --wheel-dir /wheelhouse \
+      /pkg/contract /pkg/agent /pkg/plugin
+
+# --------------------------------------------------------------------- runtime
+FROM ${BASE_REF} AS runtime
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    PIP_NO_INDEX=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+
+RUN apt-get update \
+ && apt-get install --yes --no-install-recommends \
+      ca-certificates \
+      iproute2 \
+      libcap-ng0 \
+      liblzo2-2 \
+      libnl-genl-3-200 \
+      libpam0g \
+      libssl3 \
+      nftables \
+      python3 \
+      tini \
+ && rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*.deb
+
+COPY --from=builder /opt/openvpn-azure /opt/openvpn-azure
+COPY --from=builder /wheelhouse /wheelhouse
+RUN python3 -m pip install --no-index --no-deps --break-system-packages \
+      /wheelhouse/*.whl \
+ && rm -rf /wheelhouse /root/.cache
+
+ENV PATH="/opt/openvpn-azure/sbin:${PATH}"
+
+RUN mkdir -p /vpnhub/config /run/vpnhub \
+ && chmod 700 /run/vpnhub
+
+RUN set -eu; \
+    { \
+      echo "openvpn=$(openvpn --version | head -n 1)"; \
+      echo "openvpn_patched=tls-channel-buf-size,user-pass-len"; \
+      echo "architecture=$(dpkg --print-architecture)"; \
+      echo "python=$(python3 --version)"; \
+      echo "agent=$(python3 -c 'import importlib.metadata as m; print(m.version(\"vpnhub-tunnel-agent\"))')"; \
+      echo "contract=$(python3 -c 'import importlib.metadata as m; print(m.version(\"vpnhub-tunnel-contract\"))')"; \
+    } > /vpnhub/build-metadata
+
+LABEL io.vpnhub.driver.kind="azure-openvpn" \
+      io.vpnhub.driver.contract="1" \
+      io.vpnhub.driver.publishable="false"
+
+ENTRYPOINT ["/usr/bin/tini", "--", "vpnhub-driver"]
+CMD ["serve", "--config", "/vpnhub/config/driver.json"]
+
+HEALTHCHECK --interval=10s --timeout=5s --start-period=30s --retries=3 \
+  CMD ["vpnhub-driver", "health"]

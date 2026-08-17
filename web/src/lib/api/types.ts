@@ -1,7 +1,7 @@
 export type CheckStatus = 'ready' | 'warning' | 'missing' | 'incompatible' | 'not_checked';
 export type RouteKind = 'domain' | 'ip' | 'network';
 
-export type AuthMethod = 'password' | 'certificate' | 'otp' | 'saml';
+export type AuthMethod = 'password' | 'certificate' | 'otp' | 'saml' | 'oidc';
 
 export interface SystemInfo {
   api_version: string;
@@ -22,6 +22,8 @@ export interface DriverInfo {
   label: string;
   description: string;
   profile_suffix: string | null;
+  /** "openvpn" or "azure" for an imported profile; null when described by fields. */
+  profile_format: string | null;
   needs_profile: boolean;
   auth_methods: AuthMethod[];
   default_auth: AuthMethod;

@@ -12,7 +12,7 @@ This file defines the working rules for automated contributors in this repositor
 
 - Support tunnels through the versioned tunnel driver contract in
   `TUNNEL_DRIVER_ARCHITECTURE.md` (in `vpnhub-doc`). Registered drivers are `openvpn3-linux`,
-  `fortinet-openfortivpn`, and the legacy `gluetun-openvpn`.
+  `fortinet-openfortivpn`, `azure-openvpn`, and the legacy `gluetun-openvpn`.
 - Run each tunnel in its own isolated container, with no native-runtime exception.
 - Expose one SOCKS5 endpoint per client on host loopback. For a contract driver that
   endpoint is served by the agent inside the image; only the legacy Gluetun driver
@@ -29,6 +29,11 @@ This file defines the working rules for automated contributors in this repositor
 WireGuard, remote administration, and dynamic route discovery are future work.
 Record ideas for them in `FUTURE_FEATURES.md` (in `vpnhub-doc`); do not add partial
 implementations.
+
+Microsoft's Azure VPN Client is **not** a driver either, and for a different reason:
+it is retired on 31 August 2026 and never left public preview. The gateway protocol is
+stock OpenVPN with the Entra access token as the password, so `azure-openvpn` builds
+released OpenVPN source with the control-channel buffer patched and no vendor code.
 
 The official FortiClient is **not** a container driver. `pocs/forticlient-gui/FINDINGS.md`
 in `vpnhub-doc`

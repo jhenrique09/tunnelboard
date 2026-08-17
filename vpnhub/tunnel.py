@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import ipaddress
 import json
+import re
 import shlex
 import socket
 import subprocess
@@ -45,6 +46,11 @@ from .runtime import RuntimeAdapter, resolve_runtime
 
 DEFAULT_OPENVPN_PORT = 1194
 DEFAULT_FORTINET_PORT = 443
+# Azure point-to-site gateways are OpenVPN over TCP 443, from `<transportprotocol>`
+# in the client configuration package.
+DEFAULT_AZURE_PORT = 443
+AZURE_FQDN_RE = re.compile(r"<fqdn>(.*?)</fqdn>", re.S)
+AZURE_PROTOCOL_RE = re.compile(r"<transportprotocol>(.*?)</transportprotocol>", re.S)
 STATUS_TIMEOUT = 15.0
 AUTH_TIMEOUT = 30.0
 MAX_ENDPOINTS = 8
@@ -134,6 +140,24 @@ def profile_endpoints(profile: Path) -> tuple[tuple[str, int, str], ...]:
     return tuple(found)
 
 
+def azure_endpoint(profile: Path) -> tuple[str, int, str]:
+    """Read the gateway out of an Azure client configuration profile."""
+    try:
+        raw = profile.read_text(encoding="utf-8-sig")
+    except FileNotFoundError as error:
+        raise VpnHubError(f"Azure profile not found: {profile}") from error
+    match = AZURE_FQDN_RE.search(raw)
+    if not match or not match.group(1).strip():
+        raise VpnHubError(f"Azure profile has no <fqdn>: {profile}")
+    protocol = AZURE_PROTOCOL_RE.search(raw)
+    transport = (protocol.group(1).strip().lower() if protocol else "tcp")
+    return (
+        match.group(1).strip(),
+        DEFAULT_AZURE_PORT,
+        "tcp" if transport.startswith("tcp") else "udp",
+    )
+
+
 def resolve_endpoints(
     settings: Settings,
     client: Client,
@@ -144,12 +168,20 @@ def resolve_endpoints(
     The host does this so the container can install a default-deny policy before it
     has any way to resolve a name. Without it the driver would need a pre-tunnel DNS
     hole, which is a wider policy than it should ever run with.
+
+    Where the endpoint is read from is declared by the driver's profile format, not
+    decided by its name here.
     """
     descriptor = client.descriptor
     endpoints: list[Endpoint] = []
     if descriptor.needs_profile and client.config:
         profile = settings.source.parent / "clients" / client.name / client.config
-        for host, port, protocol in profile_endpoints(profile):
+        found = (
+            profile_endpoints(profile)
+            if descriptor.profile_format == "openvpn"
+            else (azure_endpoint(profile),)
+        )
+        for host, port, protocol in found:
             for address in _addresses(host, resolver):
                 endpoints.append(Endpoint(address, port, protocol))
     else:
@@ -320,11 +352,13 @@ class TunnelAdapter:
         self._exec(settings, client, [COMMAND_STOP])
 
     def sign_in_url(self, client: Client) -> str | None:
-        """Build the gateway sign-in URL the operator opens in their own browser.
+        """Build the gateway sign-in URL, for a driver that cannot build its own.
 
-        The URL is built here, from configuration the host already has, rather than
-        scraped out of vendor output. It is handed to the active local UI and never
-        stored: with its query string it is a credential.
+        Some drivers supply the address themselves, because only they know what it
+        must contain — an OAuth authorize URL embeds a PKCE challenge the driver
+        generated. Those arrive on the challenge and this is not consulted. This
+        covers the other case, where the address is derivable from configuration the
+        host already holds and nothing vendor-specific has to be scraped.
         """
         if client.authentication is not AuthMethod.SAML:
             return None

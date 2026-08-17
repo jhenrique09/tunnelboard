@@ -92,6 +92,31 @@ class RegistryTest(unittest.TestCase):
         }
         self.assertEqual(claiming, {"fortinet-openfortivpn"})
 
+    def test_the_browser_oauth_method_belongs_to_the_azure_driver_only(self):
+        claiming = {
+            driver.kind for driver in DRIVERS if AuthMethod.OIDC in driver.auth_methods
+        }
+        self.assertEqual(claiming, {"azure-openvpn"})
+
+    def test_the_azure_driver_imports_a_vendor_profile_it_converts_itself(self):
+        azure = DRIVERS_BY_KIND["azure-openvpn"]
+        self.assertEqual(azure.profile_suffix, ".xml")
+        self.assertEqual(azure.profile_format, "azure")
+        # The host normalises .ovpn files; running that over vendor XML would be
+        # nonsense, so the driver converts it inside the container instead.
+        self.assertFalse(azure.normalises_openvpn_profile)
+
+    def test_only_openvpn_profiles_are_normalised_by_the_host(self):
+        normalising = {
+            driver.kind for driver in DRIVERS if driver.normalises_openvpn_profile
+        }
+        self.assertEqual(normalising, {"gluetun-openvpn", "openvpn3-linux"})
+
+    def test_the_azure_driver_needs_no_privileged_device_work(self):
+        azure = DRIVERS_BY_KIND["azure-openvpn"]
+        self.assertEqual(azure.capabilities_added, ("NET_ADMIN",))
+        self.assertEqual(azure.device_cgroup_rules, ())
+
 
 class AuthenticationSelectionTest(unittest.TestCase):
     def test_the_driver_default_is_used_when_none_is_configured(self):

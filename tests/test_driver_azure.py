@@ -1,0 +1,441 @@
+"""The Azure plugin, without a gateway, a browser or a Microsoft tenant.
+
+What is covered is everything the driver decides on its own: the three profile
+options that are fatal in silence when wrong, the PKCE exchange, the token
+lifecycle that decides whether a tunnel survives unattended, and the management
+protocol that carries a renewed credential into a running client.
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import sys
+import unittest
+import urllib.error
+import urllib.parse
+from pathlib import Path
+
+import vpnhub  # noqa: F401  installs the contract source path in a bare checkout
+
+for _source in ("drivers/agent/src", "drivers/plugins/azure/src"):
+    _path = str(Path(__file__).resolve().parent.parent / _source)
+    if _path not in sys.path:
+        sys.path.insert(0, _path)
+
+from vpnhub_tunnel_agent.plugin import PluginContext  # noqa: E402
+from vpnhub_tunnel_azure import entra, profile as profiles  # noqa: E402
+from vpnhub_tunnel_azure.driver import AzurePlugin  # noqa: E402
+from vpnhub_tunnel_azure.management import ManagementClient, quote  # noqa: E402
+from vpnhub_tunnel_contract import (  # noqa: E402
+    AuthMethod,
+    ChallengeResponse,
+    DriverConfig,
+)
+
+
+SECRET = "ab" * 256
+FQDN = "azuregateway-11111111-2222-3333-4444-555555555555-abcd.vpn.azure.com"
+TENANT = "https://login.microsoftonline.com/00000000-1111-2222-3333-444444444444"
+AUDIENCE = "41b23e61-6c1e-4545-b367-cd054e0ed4b4"
+
+
+def azure_xml(**overrides) -> str:
+    fields = {
+        "fqdn": FQDN,
+        "serversecret": SECRET,
+        "tenant": TENANT,
+        "audience": AUDIENCE,
+        "transportprotocol": "TCP",
+    }
+    fields.update(overrides)
+    return "<AzVpnProfile>" + "".join(
+        f"<{name}>{value}</{name}>" for name, value in fields.items() if value is not None
+    ) + "</AzVpnProfile>"
+
+
+def token_for(**claims) -> str:
+    payload = {"aud": AUDIENCE, **claims}
+    encoded = base64.urlsafe_b64encode(json.dumps(payload).encode()).rstrip(b"=")
+    return "header." + encoded.decode() + ".signature"
+
+
+def config(**overrides) -> DriverConfig:
+    values = {
+        "kind": "azure-openvpn",
+        "client": "customer-a",
+        "authentication": AuthMethod.OIDC,
+        "options": {"profile": "azurevpnconfig.xml"},
+    }
+    values.update(overrides)
+    return DriverConfig(**values)
+
+
+def plugin(**overrides) -> AzurePlugin:
+    return AzurePlugin(PluginContext(config=config(**overrides), log=lambda _line: None))
+
+
+class ProfileParsingTest(unittest.TestCase):
+    def test_a_complete_profile_is_read(self):
+        parsed = profiles.parse(azure_xml())
+        self.assertEqual(parsed.fqdn, FQDN)
+        self.assertEqual(parsed.protocol, "tcp")
+        self.assertEqual(parsed.scope, f"{AUDIENCE}/.default")
+
+    def test_the_certificate_name_is_the_guid_not_the_connection_fqdn(self):
+        # The gateway answers on azuregateway-<guid>-<suffix> but presents a
+        # certificate issued to <guid>. Pinning the FQDN would fail every time.
+        self.assertEqual(
+            profiles.parse(azure_xml()).certificate_name,
+            "11111111-2222-3333-4444-555555555555.vpn.azure.com",
+        )
+
+    def test_a_name_that_yields_no_guid_disables_the_check_rather_than_guessing(self):
+        parsed = profiles.parse(azure_xml(fqdn="gateway.example.com"))
+        self.assertIsNone(parsed.certificate_name)
+        rendered = profiles.render_openvpn(
+            parsed, management_host="127.0.0.1", management_port=7505
+        )
+        self.assertNotIn("verify-x509-name", rendered)
+
+    def test_each_missing_field_is_named(self):
+        for field in ("fqdn", "serversecret", "tenant", "audience"):
+            with self.subTest(field=field):
+                with self.assertRaises(profiles.ProfileError) as raised:
+                    profiles.parse(azure_xml(**{field: None}))
+                self.assertIn(field, str(raised.exception))
+
+    def test_a_server_secret_of_the_wrong_length_is_refused(self):
+        # 512 hex characters is exactly a 2048-bit OpenVPN static key; anything else
+        # produces a tls-auth key the gateway will not validate.
+        with self.assertRaises(profiles.ProfileError) as raised:
+            profiles.parse(azure_xml(serversecret="ab" * 100))
+        self.assertIn("512", str(raised.exception))
+
+    def test_a_non_hexadecimal_server_secret_is_refused(self):
+        with self.assertRaises(profiles.ProfileError):
+            profiles.parse(azure_xml(serversecret="z" * 512))
+
+    def test_a_tenant_that_is_not_an_https_url_is_refused(self):
+        # This value becomes a URL the driver posts a credential to.
+        for tenant in ("http://login.microsoftonline.com/t", "javascript:alert(1)"):
+            with self.subTest(tenant=tenant), self.assertRaises(profiles.ProfileError):
+                profiles.parse(azure_xml(tenant=tenant))
+
+
+class RenderedProfileTest(unittest.TestCase):
+    def rendered(self, **overrides) -> str:
+        return profiles.render_openvpn(
+            profiles.parse(azure_xml(**overrides)),
+            management_host="127.0.0.1",
+            management_port=7505,
+        )
+
+    def test_the_control_channel_options_the_gateway_requires_are_present(self):
+        # Either one wrong and the gateway resets before answering, which reads as
+        # an authentication failure and is not one.
+        rendered = self.rendered()
+        self.assertIn("auth SHA256", rendered)
+        self.assertIn("key-direction 1", rendered)
+
+    def test_the_cipher_is_pinned(self):
+        # Unpinned, the gateway resets immediately after the credential.
+        rendered = self.rendered()
+        self.assertIn("cipher AES-256-GCM", rendered)
+        self.assertIn("data-ciphers AES-256-GCM", rendered)
+
+    def test_the_static_key_is_derived_from_the_server_secret(self):
+        rendered = self.rendered()
+        self.assertIn("BEGIN OpenVPN Static key V1", rendered)
+        self.assertIn("<tls-auth>", rendered)
+
+    def test_the_credential_never_names_a_file(self):
+        # A file answers the first prompt and then replays an expired token on every
+        # renegotiation; the management interface answers with a fresh one.
+        rendered = self.rendered()
+        self.assertIn("\nauth-user-pass\n", rendered)
+        self.assertIn("management-query-passwords", rendered)
+        self.assertIn("auth-nocache", rendered)
+
+    def test_the_client_starts_held_so_nothing_races_the_sign_in(self):
+        self.assertIn("management-hold", self.rendered())
+
+    def test_routes_are_left_for_the_gateway_to_push(self):
+        # They are installed inside this container's namespace, which is how the
+        # proxy reaches anything at all.
+        self.assertNotIn("route-noexec", self.rendered())
+
+    def test_a_udp_profile_renders_a_udp_remote(self):
+        self.assertIn(f"remote {FQDN} 443 udp", self.rendered(transportprotocol="UDP"))
+
+    def test_the_default_transport_is_tcp(self):
+        self.assertIn("tcp-client", self.rendered(transportprotocol=None))
+
+
+class PkceTest(unittest.TestCase):
+    def test_the_authorize_url_carries_the_challenge_and_not_the_verifier(self):
+        exchange = entra.PkceExchange()
+        url = exchange.authorize_url(f"{TENANT}/oauth2/v2.0/authorize", "scope/.default")
+        query = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
+        self.assertEqual(query["code_challenge"], [exchange.challenge])
+        self.assertEqual(query["code_challenge_method"], ["S256"])
+        self.assertNotIn(exchange.verifier, url)
+
+    def test_offline_access_is_requested_so_the_tunnel_can_outlive_one_token(self):
+        url = entra.PkceExchange().authorize_url(f"{TENANT}/x", "scope/.default")
+        query = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
+        self.assertIn("offline_access", query["scope"][0])
+
+    def test_the_redirect_is_the_one_the_registered_application_fixes(self):
+        url = entra.PkceExchange().authorize_url(f"{TENANT}/x", "s")
+        self.assertIn(urllib.parse.quote(entra.REDIRECT_URI, safe=""), url)
+
+    def test_state_is_compared_rather_than_trusted(self):
+        exchange = entra.PkceExchange()
+        self.assertTrue(exchange.matches(exchange.state))
+        self.assertFalse(exchange.matches("something-else"))
+
+    def test_the_verifier_never_appears_in_a_repr(self):
+        exchange = entra.PkceExchange()
+        self.assertNotIn(exchange.verifier, repr(exchange))
+
+
+class UsernameTest(unittest.TestCase):
+    def test_the_upn_is_preferred(self):
+        token = token_for(upn="ana@example.com", preferred_username="other@example.com")
+        self.assertEqual(entra.username_from(token), "ana@example.com")
+
+    def test_alternatives_are_tried_in_order(self):
+        self.assertEqual(
+            entra.username_from(token_for(preferred_username="ana@example.com")),
+            "ana@example.com",
+        )
+
+    def test_a_token_without_a_user_name_is_refused_rather_than_guessed(self):
+        with self.assertRaises(entra.EntraError):
+            entra.username_from(token_for())
+
+    def test_an_unreadable_token_does_not_crash_the_driver(self):
+        self.assertEqual(entra.claims("not-a-jwt"), {})
+
+
+class FakeResponse:
+    def __init__(self, payload: dict) -> None:
+        self._payload = json.dumps(payload).encode()
+
+    def read(self, _limit=None) -> bytes:
+        return self._payload
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc) -> None:
+        return None
+
+
+class TokenLifecycleTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.requests: list[dict[str, str]] = []
+        self.now = 1000.0
+        self.payload = {
+            "access_token": token_for(upn="ana@example.com"),
+            "refresh_token": "refresh-1",
+            "expires_in": 3600,
+        }
+
+    def opener(self, request, timeout=None):
+        self.requests.append(
+            {k: v[0] for k, v in urllib.parse.parse_qs(request.data.decode()).items()}
+        )
+        return FakeResponse(self.payload)
+
+    def client(self) -> entra.EntraClient:
+        return entra.EntraClient(
+            f"{TENANT}/oauth2/v2.0/token",
+            f"{AUDIENCE}/.default",
+            opener=self.opener,
+            clock=lambda: self.now,
+        )
+
+    def test_redeeming_sends_the_verifier_and_returns_the_upn(self):
+        exchange = entra.PkceExchange()
+        tokens = self.client().redeem(exchange, "the-code")
+        self.assertEqual(self.requests[0]["code_verifier"], exchange.verifier)
+        self.assertEqual(self.requests[0]["grant_type"], "authorization_code")
+        self.assertEqual(tokens.username, "ana@example.com")
+
+    def test_a_token_is_renewed_before_it_expires_not_after(self):
+        # A renegotiation answered with an expired token drops the tunnel, and looks
+        # from the gateway exactly like a wrong one.
+        tokens = self.client().redeem(entra.PkceExchange(), "code")
+        self.assertFalse(tokens.expiring(self.now))
+        self.assertTrue(tokens.expiring(self.now + 3600 - 60))
+
+    def test_refreshing_needs_no_browser_and_rotates_the_refresh_token(self):
+        client = self.client()
+        tokens = client.redeem(entra.PkceExchange(), "code")
+        self.payload["refresh_token"] = "refresh-2"
+        renewed = client.refresh(tokens)
+        self.assertEqual(self.requests[-1]["grant_type"], "refresh_token")
+        self.assertEqual(self.requests[-1]["refresh_token"], "refresh-1")
+        self.assertEqual(renewed.refresh_token, "refresh-2")
+
+    def test_a_renewal_without_a_new_refresh_token_keeps_the_old_one(self):
+        client = self.client()
+        tokens = client.redeem(entra.PkceExchange(), "code")
+        del self.payload["refresh_token"]
+        self.assertEqual(client.refresh(tokens).refresh_token, "refresh-1")
+
+    def test_renewing_without_a_refresh_token_says_the_operator_is_needed(self):
+        tokens = entra.Tokens("access", None, self.now + 60, "ana@example.com")
+        with self.assertRaises(entra.EntraAuthError):
+            self.client().refresh(tokens)
+
+    def test_a_refusal_keeps_the_identifier_and_drops_the_rest(self):
+        def refusing(request, timeout=None):
+            raise urllib.error.HTTPError(
+                request.full_url,
+                400,
+                "Bad Request",
+                {},
+                _Body(
+                    {
+                        "error": "invalid_grant",
+                        "error_description": (
+                            "AADSTS70008: The refresh token has expired. "
+                            "Trace ID: abc Correlation ID: def user: ana@example.com"
+                        ),
+                    }
+                ),
+            )
+
+        client = entra.EntraClient("https://x/token", "s", opener=refusing)
+        with self.assertRaises(entra.EntraAuthError) as raised:
+            client.redeem(entra.PkceExchange(), "code")
+        message = str(raised.exception)
+        self.assertIn("AADSTS70008", message)
+        self.assertNotIn("ana@example.com", message)
+        self.assertNotIn("Correlation", message)
+
+    def test_a_network_failure_is_not_reported_as_a_rejected_credential(self):
+        def unreachable(request, timeout=None):
+            raise urllib.error.URLError("name resolution failed")
+
+        client = entra.EntraClient("https://x/token", "s", opener=unreachable)
+        with self.assertRaises(entra.EntraError) as raised:
+            client.redeem(entra.PkceExchange(), "code")
+        self.assertNotIsInstance(raised.exception, entra.EntraAuthError)
+
+    def test_tokens_never_appear_in_a_repr(self):
+        tokens = self.client().redeem(entra.PkceExchange(), "code")
+        self.assertNotIn(tokens.access_token, repr(tokens))
+        self.assertNotIn("refresh-1", repr(tokens))
+
+
+class _Body:
+    """Stands in for HTTPError's file object, which it closes on teardown."""
+
+    def __init__(self, payload: dict) -> None:
+        self._raw = json.dumps(payload).encode()
+
+    def read(self, _limit=None) -> bytes:
+        return self._raw
+
+    def close(self) -> None:
+        return None
+
+
+class ManagementProtocolTest(unittest.IsolatedAsyncioTestCase):
+    def client(self) -> ManagementClient:
+        self.sent: list[str] = []
+        self.answers = 0
+
+        async def credentials() -> tuple[str, str]:
+            self.answers += 1
+            return "ana@example.com", f"token-{self.answers}"
+
+        management = ManagementClient("127.0.0.1", 7505, credentials)
+
+        async def record(command: str) -> None:
+            self.sent.append(command)
+
+        management.send = record  # type: ignore[method-assign]
+        return management
+
+    def test_a_value_cannot_escape_its_quoted_string(self):
+        self.assertEqual(quote('a"b\\c'), '"a\\"b\\\\c"')
+
+    async def test_state_notifications_set_the_state(self):
+        management = self.client()
+        await management._handle(">STATE:1699999999,CONNECTED,SUCCESS,10.0.0.2,,,,")
+        self.assertTrue(management.connected)
+
+    async def test_a_credential_prompt_is_answered_with_both_parts(self):
+        management = self.client()
+        await management._handle(">PASSWORD:Need 'Auth' username/password")
+        self.assertEqual(len(self.sent), 2)
+        self.assertTrue(self.sent[0].startswith("username "))
+        self.assertTrue(self.sent[1].startswith("password "))
+
+    async def test_every_prompt_gets_a_freshly_minted_credential(self):
+        # This is the whole reason the credential is not a file: an hour in, the
+        # token acquired at start has expired.
+        management = self.client()
+        await management._handle(">PASSWORD:Need 'Auth' username/password")
+        await management._handle(">PASSWORD:Need 'Auth' username/password")
+        self.assertEqual(self.answers, 2)
+        self.assertIn("token-2", self.sent[-1])
+
+    async def test_a_prompt_for_another_realm_is_ignored(self):
+        management = self.client()
+        await management._handle(">PASSWORD:Need 'Private Key' password")
+        self.assertEqual(self.sent, [])
+
+    async def test_a_rejected_credential_is_recorded_rather_than_answered_again(self):
+        management = self.client()
+        await management._handle(">PASSWORD:Verification Failed: 'Auth'")
+        self.assertTrue(management.auth_failed)
+        self.assertEqual(self.sent, [])
+
+    async def test_a_fatal_message_is_kept_sanitized(self):
+        management = self.client()
+        await management._handle(">FATAL:Cannot resolve host address password=hunter2")
+        self.assertIsNotNone(management.fatal)
+        self.assertNotIn("hunter2", management.fatal)
+
+
+class DriverTest(unittest.IsolatedAsyncioTestCase):
+    def test_only_the_browser_method_is_claimed(self):
+        self.assertEqual(AzurePlugin.auth_methods, (AuthMethod.OIDC,))
+
+    def test_a_profile_name_may_not_traverse_the_mount(self):
+        for name in ("../escape.xml", "sub/dir.xml", ".hidden"):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                AzurePlugin.validate(config(options={"profile": name}))
+
+    def test_a_method_the_driver_cannot_perform_is_refused(self):
+        with self.assertRaises(ValueError):
+            AzurePlugin.validate(config(authentication=AuthMethod.PASSWORD))
+
+    async def test_a_missing_profile_is_a_configuration_error(self):
+        with self.assertRaises(ValueError) as raised:
+            await plugin(options={"profile": "absent.xml"}).prepare()
+        self.assertIn("absent.xml", str(raised.exception))
+
+    async def test_a_sign_in_cannot_be_answered_by_submitting_a_value(self):
+        driver = plugin()
+        driver._challenge = __import__(
+            "vpnhub_tunnel_contract", fromlist=["Challenge"]
+        ).Challenge("a" * 22, AuthMethod.OIDC, "Sign in", 600, 2023)
+        with self.assertRaises(ValueError) as raised:
+            await driver.submit_auth(ChallengeResponse("a" * 22, {"code": "x"}))
+        self.assertIn("browser", str(raised.exception))
+
+    async def test_an_answer_for_another_challenge_is_refused(self):
+        driver = plugin()
+        with self.assertRaises(ValueError):
+            await driver.submit_auth(ChallengeResponse("z" * 22, {"code": "x"}))
+
+
+if __name__ == "__main__":
+    unittest.main()

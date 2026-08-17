@@ -53,6 +53,12 @@ class AuthMethod(str, Enum):
     CERTIFICATE = "certificate"
     OTP = "otp"
     SAML = "saml"
+    # OAuth 2.0 authorization code with PKCE, which is what Microsoft Entra ID
+    # actually speaks. It is kept distinct from `saml` rather than folded into it
+    # because the value is written into clients.json and published by the API:
+    # calling an OAuth flow "saml" would be a durable factual error in the
+    # operator's own configuration, for no gain.
+    OIDC = "oidc"
 
     @property
     def interactive(self) -> bool:
@@ -61,7 +67,7 @@ class AuthMethod(str, Enum):
         Derived rather than declared: `interactive_auth` was removed from the
         capability declaration precisely because it is a property of the method.
         """
-        return self in {AuthMethod.OTP, AuthMethod.SAML}
+        return self in {AuthMethod.OTP, AuthMethod.SAML, AuthMethod.OIDC}
 
 
 class ErrorCode(str, Enum):
@@ -314,9 +320,9 @@ class DriverConfig:
 class Challenge:
     """An authentication request the driver cannot answer on its own.
 
-    It never carries the material needed to complete the login. For SAML the host
-    owns the browser and the loopback callback, so what travels here is only the
-    fact that a sign-in is pending and where the callback must land.
+    It never carries the material needed to complete the login. What travels here is
+    the fact that a sign-in is pending, where its callback must land, and — only when
+    the driver is the one that can build it — where the operator must go.
     """
 
     id: str
@@ -324,6 +330,12 @@ class Challenge:
     prompt: str = ""
     expires_in: int = 300
     callback_port: int | None = None
+    # Set only by a driver whose sign-in address it alone can construct, such as an
+    # OAuth authorize URL carrying a PKCE challenge the driver generated. It is not a
+    # credential: PKCE assumes the authorize request is public, and the verifier that
+    # redeems it never leaves the container. It is still shown only to the active
+    # local UI and dropped from the operation record once the sign-in settles.
+    sign_in_url: str | None = None
 
     def __post_init__(self) -> None:
         _require_str(self.id, "challenge.id", CHALLENGE_ID_RE)
@@ -331,6 +343,13 @@ class Challenge:
             raise ContractError("challenge.expires_in must be between 1 and 900 seconds")
         if self.callback_port is not None:
             _require_port(self.callback_port, "challenge.callback_port")
+        if self.sign_in_url is not None:
+            url = _require_str(self.sign_in_url, "challenge.sign_in_url")
+            if not url.startswith("https://") or len(url) > 2048:
+                raise ContractError(
+                    "challenge.sign_in_url must be an HTTPS address of at most 2048 "
+                    "characters"
+                )
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -339,6 +358,7 @@ class Challenge:
             "prompt": self.prompt,
             "expires_in": self.expires_in,
             "callback_port": self.callback_port,
+            "sign_in_url": self.sign_in_url,
         }
 
     @classmethod
@@ -359,6 +379,7 @@ class Challenge:
             callback_port=_require_port(port, f"{label}.callback_port")
             if port is not None
             else None,
+            sign_in_url=data.get("sign_in_url") or None,
         )
 
 
