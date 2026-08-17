@@ -28,7 +28,6 @@ export interface DriverInfo {
   auth_methods: AuthMethod[];
   default_auth: AuthMethod;
   required_options: string[];
-  experimental: boolean;
   publishable: boolean;
   contract_version: string;
   legacy_type: string | null;
@@ -113,7 +112,6 @@ export interface VpnSummary {
   driver_label: string;
   type: string;
   authentication: AuthMethod;
-  experimental: boolean;
   driver_state: string | null;
   error_code: string | null;
   tunnel_interface: string | null;

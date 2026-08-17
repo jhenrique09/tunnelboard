@@ -47,7 +47,7 @@ RUN ./autogen.sh \
 
 COPY contract /src/contract
 COPY agent /src/agent
-COPY plugins/openfortivpn /src/plugin
+COPY plugins/fortinet /src/plugin
 
 RUN python3 -m pip wheel --no-index --no-deps --wheel-dir /wheelhouse \
       /src/contract /src/agent /src/plugin

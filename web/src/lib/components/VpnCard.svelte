@@ -37,9 +37,7 @@
     <div>
       <h3>{vpn.name}</h3>
       <p>
-        {vpn.driver_label || typeLabel(vpn.type)}
-        {#if vpn.experimental}<em>experimental</em>{/if}
-        · SOCKS 127.0.0.1:{vpn.socks_port}
+        {vpn.driver_label || typeLabel(vpn.type)} · SOCKS 127.0.0.1:{vpn.socks_port}
       </p>
     </div>
     <div class="card-status">
@@ -107,7 +105,6 @@
   footer { display: flex; align-items: center; justify-content: space-between; padding: 0.85rem 1.1rem; border-top: 1px solid var(--line); color: var(--muted); font-size: 0.72rem; }
   .details { display: flex; flex-wrap: wrap; gap: 1rem; padding: 0.7rem 1.1rem; border-top: 1px solid var(--line); color: var(--muted); font-size: 0.68rem; }
   .details b { color: var(--text); font-weight: 650; }
-  .card-head p em { padding: 0.1rem 0.3rem; border: 1px solid rgba(255, 183, 77, 0.35); color: var(--amber); font-size: 0.6rem; font-style: normal; font-weight: 800; text-transform: uppercase; }
   .details b.bad { color: var(--coral); }
   .last-error { margin: 0; padding: 0.65rem 1.1rem; border-top: 1px solid rgba(255, 111, 114, 0.2); color: var(--coral); background: rgba(255, 111, 114, 0.04); font-size: 0.7rem; line-height: 1.4; }
   .controls { display: flex; flex-wrap: wrap; padding: 0.7rem 1.1rem; border-top: 1px solid var(--line); gap: 0.4rem; }

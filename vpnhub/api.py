@@ -382,7 +382,6 @@ def create_app(
                     "driver_label": client.descriptor.label,
                     "type": client.vpn_type,
                     "authentication": client.authentication.value,
-                    "experimental": client.descriptor.experimental,
                     "socks_port": client.socks_port,
                     "credentials_configured": has_stored_credentials(
                         config_path.resolve().parent, client

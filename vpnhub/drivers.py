@@ -51,7 +51,6 @@ class DriverDescriptor:
     profile_format: str | None = None
     image_directory: str | None = None
     required_options: tuple[str, ...] = ()
-    experimental: bool = False
     legacy_type: str | None = None
     contract_version: str = CONTRACT_VERSION
     # Container requirements, documented per driver as the image contract demands.
@@ -108,7 +107,6 @@ class DriverDescriptor:
             "auth_methods": [method.value for method in self.auth_methods],
             "default_auth": self.default_auth.value,
             "required_options": list(self.required_options),
-            "experimental": self.experimental,
             "publishable": self.publishable,
             "contract_version": self.contract_version,
             "legacy_type": self.legacy_type,
@@ -133,7 +131,6 @@ DRIVERS: tuple[DriverDescriptor, ...] = (
         profile_suffix=".ovpn",
         profile_format="openvpn",
         image_directory="openvpn3",
-        experimental=True,
         # Inherited from the Gluetun driver it replaced, so `type: "openvpn"` entries
         # keep resolving and the v1 API keeps emitting the alias it promised.
         legacy_type="openvpn",
@@ -151,9 +148,8 @@ DRIVERS: tuple[DriverDescriptor, ...] = (
         auth_methods=(AuthMethod.PASSWORD, AuthMethod.OTP, AuthMethod.SAML),
         default_auth=AuthMethod.PASSWORD,
         profile_suffix=None,
-        image_directory="openfortivpn",
+        image_directory="fortinet",
         required_options=("gateway",),
-        experimental=True,
         # No image ships /dev/ppp and the runtime denies the major even once the
         # node exists, so the driver creates the node with MKNOD and the operator
         # grants the device cgroup rule. Neither is privileged mode.
@@ -177,7 +173,6 @@ DRIVERS: tuple[DriverDescriptor, ...] = (
         profile_suffix=".xml",
         profile_format="azure",
         image_directory="azure",
-        experimental=True,
         devices=("/dev/net/tun:/dev/net/tun",),
     ),
 )

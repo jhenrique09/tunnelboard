@@ -397,7 +397,6 @@ class DriverApiTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(item["driver"], "fortinet")
         self.assertEqual(item["type"], "fortinet")
         self.assertEqual(item["authentication"], "saml")
-        self.assertTrue(item["experimental"])
 
 
 class StoredCredentialTest(unittest.TestCase):

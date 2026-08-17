@@ -1422,7 +1422,6 @@ def command_drivers(settings: Settings) -> None:
         print("No container runtime is ready; image presence was not verified.\n")
     for entry in catalogue(probe=probe):
         marks = [mark for mark, on in (
-            ("experimental", entry["experimental"]),
             ("local build only", not entry["publishable"]),
         ) if on]
         print(f"{entry['kind']}  ({entry['label']})")

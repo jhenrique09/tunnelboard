@@ -1,12 +1,12 @@
 """Fortinet SSL VPN through `openfortivpn`, the client that actually runs headless.
 
 The architecture document originally made the official FortiClient the primary
-Fortinet driver, for its vendor support guarantee. `pocs/forticlient-gui/FINDINGS.md`
-in the vpnhub-doc repository
-withdrew that: its tunnel worker stops at `Get DBUS session bus address` and then
-spins, allocating without bound, because the SSL-VPN worker in that build is coupled
-to a desktop session that a container does not have. `pocs/openfortivpn` there then proved
-this client end to end against the same gateway.
+Fortinet driver, for its vendor support guarantee. The `forticlient-gui` spike in the
+vpnhub-doc repository withdrew that: its tunnel worker stops at `Get DBUS session bus
+address` and then spins, allocating without bound, because the SSL-VPN worker in that
+build is coupled to a desktop session that a container does not have. The
+`openfortivpn` spike beside it then proved this client end to end against the same
+gateway.
 
 Two design notes, because both differ from the document and the reasons matter:
 
@@ -109,7 +109,7 @@ _TOKEN_PROMPTS = ("two-factor", "token:", "otp")
 _SAML_LISTENING = "listening for saml login"
 
 
-class OpenfortivpnPlugin(TunnelPlugin):
+class FortinetPlugin(TunnelPlugin):
     """One `openfortivpn` process and the PPP interface it brings up."""
 
     kind = KIND

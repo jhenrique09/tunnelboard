@@ -127,10 +127,20 @@ only after the operator explicitly requests the deep probe.
 
 ## 2. Build the driver images
 
-Nothing publishes these images and nothing pulls them. A driver image is built on the
-machine that will run it, which is the whole posture for now — a registry is a
-separate decision, and for `openvpn3` it also carries an AGPL notice and
-corresponding-source obligation that has not been reviewed.
+A driver image is built on the machine that will run it. Nothing downloads one,
+because nothing uploads one.
+
+That is a deliberate posture, not an omission. Container images are normally
+distributed through a **registry** — a server such as Docker Hub or GitHub Container
+Registry that hosts images so `docker pull` can fetch them, the way a package index
+hosts libraries. VPN Hub publishes to none, so `drivers build` is the only way an
+image comes into existence here.
+
+Publishing later is a separate decision with a real consequence attached: pushing an
+image *distributes the software inside it*. For `openvpn3` that software is AGPL-3.0
+licensed, which obliges the publisher to carry its licence notices and to offer the
+corresponding source. Building the same image locally distributes nothing to anyone
+and triggers none of that. Nobody has done the review that publishing would need.
 
 Until an image is built, its driver is listed as unavailable with the reason. That is
 deliberate: the operator learns why a connection type cannot be used instead of

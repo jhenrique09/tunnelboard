@@ -238,7 +238,7 @@ class DependencyDirectionTest(unittest.TestCase):
 
     def test_host_application_does_not_import_the_agent_or_a_plugin(self):
         forbidden = ("vpnhub_tunnel_agent", "vpnhub_tunnel_openvpn3",
-                     "vpnhub_tunnel_openfortivpn")
+                     "vpnhub_tunnel_fortinet")
         for module in sorted((ROOT / "vpnhub").glob("*.py")):
             source = module.read_text(encoding="utf-8")
             for name in forbidden:

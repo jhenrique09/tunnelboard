@@ -175,7 +175,7 @@
                  hidden, so the operator learns why a type cannot be used. -->
             {#each drivers as item (item.kind)}
               <option value={item.kind} disabled={!item.available}>
-                {item.label}{item.experimental ? ' (experimental)' : ''}{item.available ? '' : ' — unavailable'}
+                {item.label}{item.available ? '' : ' — unavailable'}
               </option>
             {/each}
           </select>

@@ -30,7 +30,7 @@ The direction is one-way and it is the point of the split:
 | Driver | Client | Auth methods | Image |
 | --- | --- | --- | --- |
 | `openvpn3` | Official OpenVPN 3 Linux client, over its D-Bus services | password, certificate, otp | `images/openvpn3/` |
-| `fortinet` | `openfortivpn` 1.23.1 built from source, with `pppd` | password, otp, saml | `images/openfortivpn/` |
+| `fortinet` | `openfortivpn` 1.23.1 built from source, with `pppd` | password, otp, saml | `images/fortinet/` |
 | `azure` | Released OpenVPN 2.7.6 with the control-channel buffer patched | oidc | `images/azure/` |
 
 Every image carries the agent's own SOCKS5 server and kill switch, so there is one

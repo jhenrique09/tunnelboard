@@ -12,7 +12,7 @@ from pathlib import Path
 
 import vpnhub  # noqa: F401  installs the contract source path in a bare checkout
 
-for _source in ("drivers/agent/src", "drivers/plugins/openfortivpn/src"):
+for _source in ("drivers/agent/src", "drivers/plugins/fortinet/src"):
     _path = str(Path(__file__).resolve().parent.parent / _source)
     if _path not in sys.path:
         sys.path.insert(0, _path)
@@ -26,8 +26,8 @@ from vpnhub_tunnel_contract import (  # noqa: E402
     ErrorCode,
     TunnelState,
 )
-from vpnhub_tunnel_openfortivpn.driver import (  # noqa: E402
-    OpenfortivpnPlugin,
+from vpnhub_tunnel_fortinet.driver import (  # noqa: E402
+    FortinetPlugin,
     find_ppp_interface,
 )
 
@@ -50,18 +50,18 @@ def config(**overrides) -> DriverConfig:
     return DriverConfig(**values)
 
 
-def plugin(**overrides) -> OpenfortivpnPlugin:
-    return OpenfortivpnPlugin(
+def plugin(**overrides) -> FortinetPlugin:
+    return FortinetPlugin(
         PluginContext(config=config(**overrides), log=lambda _line: None)
     )
 
 
 class ValidationTest(unittest.TestCase):
     def test_a_valid_password_connection_is_accepted(self):
-        self.assertEqual(OpenfortivpnPlugin.validate(config()), [])
+        self.assertEqual(FortinetPlugin.validate(config()), [])
 
     def test_an_unpinned_certificate_is_reported_rather_than_silently_accepted(self):
-        warnings = OpenfortivpnPlugin.validate(
+        warnings = FortinetPlugin.validate(
             config(options={"trusted_cert": None})
         )
         self.assertEqual([warning.code for warning in warnings], ["no_pinned_certificate"])
@@ -70,32 +70,32 @@ class ValidationTest(unittest.TestCase):
         for gateway in ("vpn.example --set-routes=0", "vpn example", "-flag", ""):
             with self.subTest(gateway=gateway):
                 with self.assertRaises((ValueError, ContractError)):
-                    OpenfortivpnPlugin.validate(config(options={"gateway": gateway}))
+                    FortinetPlugin.validate(config(options={"gateway": gateway}))
 
     def test_a_certificate_digest_must_look_like_one(self):
         with self.assertRaises(ValueError):
-            OpenfortivpnPlugin.validate(config(options={"trusted_cert": "not-a-digest"}))
+            FortinetPlugin.validate(config(options={"trusted_cert": "not-a-digest"}))
 
     def test_a_realm_may_not_carry_shell_or_flag_characters(self):
         with self.assertRaises(ValueError):
-            OpenfortivpnPlugin.validate(config(options={"realm": "corp --flag"}))
+            FortinetPlugin.validate(config(options={"realm": "corp --flag"}))
 
     def test_a_password_connection_requires_a_username(self):
         with self.assertRaises(ValueError):
-            OpenfortivpnPlugin.validate(config(options={"username": ""}))
+            FortinetPlugin.validate(config(options={"username": ""}))
 
     def test_a_saml_connection_requires_the_gateway_callback_port(self):
         with self.assertRaises(ValueError) as raised:
-            OpenfortivpnPlugin.validate(config(authentication=AuthMethod.SAML))
+            FortinetPlugin.validate(config(authentication=AuthMethod.SAML))
         self.assertIn("remote/info", str(raised.exception))
 
     def test_a_saml_connection_with_the_callback_port_is_accepted(self):
-        OpenfortivpnPlugin.validate(
+        FortinetPlugin.validate(
             config(authentication=AuthMethod.SAML, options={"sso_port": 8020})
         )
 
     def test_certificate_only_authentication_is_not_claimed(self):
-        self.assertNotIn(AuthMethod.CERTIFICATE, OpenfortivpnPlugin.auth_methods)
+        self.assertNotIn(AuthMethod.CERTIFICATE, FortinetPlugin.auth_methods)
 
 
 class ArgumentTest(unittest.TestCase):
