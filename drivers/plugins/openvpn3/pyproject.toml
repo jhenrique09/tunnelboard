@@ -13,7 +13,7 @@ requires-python = ">=3.11"
 dependencies = ["vpnhub-tunnel-agent==1.0.0"]
 
 [project.entry-points.vpnhub_tunnel_drivers]
-openvpn3-linux = "vpnhub_tunnel_openvpn3.driver:Openvpn3Plugin"
+openvpn3 = "vpnhub_tunnel_openvpn3.driver:Openvpn3Plugin"
 
 [tool.setuptools]
 package-dir = { "" = "src" }

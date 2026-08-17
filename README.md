@@ -164,12 +164,12 @@ do contrato versionado descrito em
 
 | Driver | Cliente | Autenticação | Configuração |
 | --- | --- | --- | --- |
-| `openvpn3-linux` | OpenVPN 3 Linux oficial, via D-Bus | password, certificate, otp | perfil `.ovpn` importado |
+| `openvpn3` | OpenVPN 3 Linux oficial, via D-Bus | password, certificate, otp | perfil `.ovpn` importado |
 | `fortinet-openfortivpn` | `openfortivpn` 1.23.1 compilado do fonte | password, otp, saml | campos do gateway |
 | `azure-openvpn` | OpenVPN 2.7.6 com o buffer do canal de controle corrigido | oidc | `azurevpnconfig.xml` importado |
 
 O driver `gluetun-openvpn` foi removido. Entradas antigas com `type: "openvpn"`
-resolvem para `openvpn3-linux`, que usa o mesmo perfil `.ovpn` — mas a imagem dele
+resolvem para `openvpn3`, que usa o mesmo perfil `.ovpn` — mas a imagem dele
 precisa ser construída antes de a conexão subir.
 
 ### Imagens são construídas localmente
@@ -179,7 +179,7 @@ executá-la:
 
 ```bash
 python3 vpn.py drivers list
-python3 vpn.py drivers build openvpn3-linux
+python3 vpn.py drivers build openvpn3
 ```
 
 Não há nada a preencher antes. O build funciona como está, e o
@@ -838,7 +838,7 @@ O leitor de logs consulta somente esse arquivo, em todas as plataformas.
 
 ```bash
 python3 vpn.py drivers list
-python3 vpn.py drivers capabilities openvpn3-linux
+python3 vpn.py drivers capabilities openvpn3
 python3 vpn.py drivers build fortinet-openfortivpn
 ```
 

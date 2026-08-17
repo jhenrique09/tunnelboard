@@ -33,12 +33,12 @@ class ParserTest(unittest.TestCase):
 
     def test_a_build_names_its_kind(self):
         self.assertEqual(
-            self.parse(["drivers", "build", "openvpn3-linux"]).kind, "openvpn3-linux"
+            self.parse(["drivers", "build", "openvpn3"]).kind, "openvpn3"
         )
 
     def test_a_build_can_target_one_platform(self):
         options = self.parse(
-            ["drivers", "build", "openvpn3-linux", "--platform", "linux/arm64"]
+            ["drivers", "build", "openvpn3", "--platform", "linux/arm64"]
         )
         self.assertEqual(options.platform, "linux/arm64")
 
@@ -92,8 +92,8 @@ class LocalBuildTest(unittest.TestCase):
         original = drivers.IMAGES_ROOT
         drivers.IMAGES_ROOT = self.directory
         self.addCleanup(setattr, drivers, "IMAGES_ROOT", original)
-        self.driver = DRIVERS_BY_KIND["openvpn3-linux"]
-        self.lock = self.directory / "openvpn3-linux" / "digests.lock"
+        self.driver = DRIVERS_BY_KIND["openvpn3"]
+        self.lock = self.directory / "openvpn3" / "digests.lock"
         self.lock.parent.mkdir(parents=True)
         self.runtime = RuntimeAdapter("docker", "/usr/bin/docker", "orbstack")
         self.commands: list[list[str]] = []
@@ -103,7 +103,7 @@ class LocalBuildTest(unittest.TestCase):
         self.lock.write_text(
             json.dumps(
                 {
-                    "kind": "openvpn3-linux",
+                    "kind": "openvpn3",
                     "build_args": build_args,
                     "local_build": {"image_digest": None, "built_at": None},
                 }
@@ -135,7 +135,7 @@ class LocalBuildTest(unittest.TestCase):
         command = self.commands[0]
         self.assertIn("build", command)
         self.assertNotIn("pull", command)
-        self.assertIn(local_image_reference("openvpn3-linux"), command)
+        self.assertIn(local_image_reference("openvpn3"), command)
 
     def test_a_build_without_overrides_works_and_is_recorded(self):
         self.write({"BASE_REF": "", "OPENVPN3_VERSION": ""})

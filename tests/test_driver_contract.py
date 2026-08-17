@@ -34,14 +34,14 @@ CONTRACT_ROOT = ROOT / "drivers" / "contract"
 
 class ContractVersionTest(unittest.TestCase):
     def test_every_payload_declares_the_same_version(self):
-        capabilities = Capabilities("openvpn3-linux", (AuthMethod.PASSWORD,))
+        capabilities = Capabilities("openvpn3", (AuthMethod.PASSWORD,))
         self.assertEqual(capabilities.contract_version, CONTRACT_VERSION)
         self.assertEqual(
             capabilities.to_dict()["contract_version"], CONTRACT_VERSION
         )
 
     def test_a_foreign_version_is_refused_rather_than_degraded(self):
-        payload = Capabilities("openvpn3-linux", (AuthMethod.PASSWORD,)).to_dict()
+        payload = Capabilities("openvpn3", (AuthMethod.PASSWORD,)).to_dict()
         payload["contract_version"] = "2"
         with self.assertRaises(ContractError) as raised:
             Capabilities.from_dict(payload)
@@ -124,7 +124,7 @@ class ObservationTest(unittest.TestCase):
     def observation(self, **overrides) -> Observation:
         values = {
             "state": TunnelState.CONNECTED,
-            "kind": "openvpn3-linux",
+            "kind": "openvpn3",
             "client": "customer-a",
             "killswitch_active": True,
             "proxy_listening": True,
@@ -196,7 +196,7 @@ class SchemaTest(unittest.TestCase):
 
     def test_capabilities_schema_matches_the_emitted_document(self):
         schema = self.schema("capabilities")
-        emitted = Capabilities("openvpn3-linux", (AuthMethod.PASSWORD,)).to_dict()
+        emitted = Capabilities("openvpn3", (AuthMethod.PASSWORD,)).to_dict()
         self.assertEqual(sorted(schema["properties"]), sorted(emitted))
         self.assertEqual(schema["properties"]["contract_version"]["const"], CONTRACT_VERSION)
 
@@ -214,7 +214,7 @@ class SchemaTest(unittest.TestCase):
     def test_driver_config_schema_matches_the_emitted_document(self):
         schema = self.schema("driver-config")
         emitted = DriverConfig(
-            "openvpn3-linux", "customer-a", AuthMethod.PASSWORD
+            "openvpn3", "customer-a", AuthMethod.PASSWORD
         ).to_dict()
         self.assertEqual(sorted(schema["properties"]), sorted(emitted))
 

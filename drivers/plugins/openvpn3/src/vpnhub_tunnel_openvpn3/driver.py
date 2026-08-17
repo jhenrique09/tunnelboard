@@ -37,7 +37,7 @@ from vpnhub_tunnel_contract import (
 )
 
 
-KIND = "openvpn3-linux"
+KIND = "openvpn3"
 DBUS_SYSTEM_DIRECTORY = "/run/dbus"
 DBUS_SYSTEM_SOCKET = f"{DBUS_SYSTEM_DIRECTORY}/system_bus_socket"
 BUS_READY_TIMEOUT = 15.0

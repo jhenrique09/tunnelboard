@@ -1,9 +1,9 @@
 {
   "$comment": [
-    "Local build record for the openvpn3-linux driver image.",
+    "Local build record for the openvpn3 driver image.",
     "",
     "local_build is written automatically by `python3 vpn.py drivers build",
-    "openvpn3-linux`. It is how the host knows the image exists on this machine, so",
+    "openvpn3`. It is how the host knows the image exists on this machine, so",
     "a driver that was never built is reported as unavailable with the command that",
     "fixes it instead of failing at start time. Nothing here needs editing for that.",
     "",
@@ -17,7 +17,7 @@
     "OPENVPN3_VERSION accepts an exact apt version string;",
     "OPENVPN3_SIGNING_SHA256 accepts the checksum of the repository signing key."
   ],
-  "kind": "openvpn3-linux",
+  "kind": "openvpn3",
   "contract_version": "1",
   "publishable": false,
   "platforms": ["linux/amd64", "linux/arm64"],

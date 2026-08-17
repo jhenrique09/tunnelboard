@@ -50,7 +50,7 @@ remote should-be-ignored 1
 def observation(**overrides) -> Observation:
     values = {
         "state": TunnelState.CONNECTED,
-        "kind": "openvpn3-linux",
+        "kind": "openvpn3",
         "client": "customer-a",
         "killswitch_active": True,
         "proxy_listening": True,
@@ -67,13 +67,13 @@ class ClientConfigurationTest(unittest.TestCase):
 
     def test_a_legacy_type_entry_maps_onto_the_driver_that_replaced_gluetun(self):
         client = self.parse({"type": "openvpn", "config": "customer-a.ovpn"})
-        self.assertEqual(client.driver, "openvpn3-linux")
+        self.assertEqual(client.driver, "openvpn3")
         # And it still emits the legacy alias, so the v1 contract is unchanged.
         self.assertEqual(client.vpn_type, "openvpn")
 
     def test_a_driver_entry_is_authoritative(self):
-        client = self.parse({"driver": "openvpn3-linux", "config": "customer-a.ovpn"})
-        self.assertEqual(client.driver, "openvpn3-linux")
+        client = self.parse({"driver": "openvpn3", "config": "customer-a.ovpn"})
+        self.assertEqual(client.driver, "openvpn3")
 
     def test_declaring_both_fields_in_disagreement_is_named_rather_than_resolved(self):
         with self.assertRaises(VpnHubError) as raised:
@@ -88,9 +88,9 @@ class ClientConfigurationTest(unittest.TestCase):
 
     def test_declaring_both_fields_in_agreement_is_accepted(self):
         client = self.parse(
-            {"driver": "openvpn3-linux", "type": "openvpn", "config": "customer-a.ovpn"}
+            {"driver": "openvpn3", "type": "openvpn", "config": "customer-a.ovpn"}
         )
-        self.assertEqual(client.driver, "openvpn3-linux")
+        self.assertEqual(client.driver, "openvpn3")
 
     def test_a_gateway_driver_needs_no_profile(self):
         client = self.parse(
@@ -122,7 +122,7 @@ class ClientConfigurationTest(unittest.TestCase):
         with self.assertRaises(VpnHubError):
             self.parse(
                 {
-                    "driver": "openvpn3-linux",
+                    "driver": "openvpn3",
                     "config": "customer-a.ovpn",
                     "authentication": "saml",
                 }
@@ -130,7 +130,7 @@ class ClientConfigurationTest(unittest.TestCase):
 
     def test_a_profile_driver_still_requires_a_matching_suffix(self):
         with self.assertRaises(VpnHubError):
-            self.parse({"driver": "openvpn3-linux", "config": "customer-a.conf"})
+            self.parse({"driver": "openvpn3", "config": "customer-a.conf"})
 
 
 class DriverDocumentTest(unittest.TestCase):
@@ -171,7 +171,7 @@ class DriverDocumentTest(unittest.TestCase):
                 {
                     "name": "customer-a",
                     "index": 1,
-                    "driver": "openvpn3-linux",
+                    "driver": "openvpn3",
                     "config": "customer-a.ovpn",
                 }
             ]
@@ -381,7 +381,7 @@ class ComposeRenderingTest(unittest.TestCase):
         self.assertNotIn("/dev/net/tun", fortinet)
 
         openvpn = render_driver_compose(
-            self.client(driver="openvpn3-linux", config="customer-a.ovpn",
+            self.client(driver="openvpn3", config="customer-a.ovpn",
                         authentication="password", driver_config={})
         )
         self.assertIn("/dev/net/tun:/dev/net/tun", openvpn)

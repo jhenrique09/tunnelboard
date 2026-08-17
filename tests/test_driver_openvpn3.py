@@ -44,7 +44,7 @@ remote 203.0.113.10 1194
 
 def config(**overrides) -> DriverConfig:
     values = {
-        "kind": "openvpn3-linux",
+        "kind": "openvpn3",
         "client": "customer-a",
         "authentication": AuthMethod.PASSWORD,
         "options": {"profile": "customer-a.ovpn"},

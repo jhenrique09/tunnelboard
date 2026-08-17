@@ -121,7 +121,7 @@ class DriverDescriptor:
 # The registry. Adding a kind means adding a record here and an image beside it.
 DRIVERS: tuple[DriverDescriptor, ...] = (
     DriverDescriptor(
-        kind="openvpn3-linux",
+        kind="openvpn3",
         label="OpenVPN",
         description=(
             "The official OpenVPN 3 Linux client, driven through its D-Bus services. "
@@ -132,7 +132,7 @@ DRIVERS: tuple[DriverDescriptor, ...] = (
         default_auth=AuthMethod.PASSWORD,
         profile_suffix=".ovpn",
         profile_format="openvpn",
-        image_directory="openvpn3-linux",
+        image_directory="openvpn3",
         experimental=True,
         # Inherited from the Gluetun driver it replaced, so `type: "openvpn"` entries
         # keep resolving and the v1 API keeps emitting the alias it promised.
@@ -190,7 +190,7 @@ DRIVERS_BY_KIND: dict[str, DriverDescriptor] = {
 LEGACY_TYPE_ALIASES: dict[str, str] = {
     driver.legacy_type: driver.kind for driver in DRIVERS if driver.legacy_type
 }
-DEFAULT_DRIVER = "openvpn3-linux"
+DEFAULT_DRIVER = "openvpn3"
 
 # Derived, so every existing reader keeps working while the registry grows.
 VPN_TYPE_PROFILE_SUFFIX: dict[str, str] = {

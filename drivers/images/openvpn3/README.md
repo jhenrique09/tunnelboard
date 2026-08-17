@@ -1,4 +1,4 @@
-# `openvpn3-linux` driver image
+# `openvpn3` driver image
 
 The official OpenVPN 3 Linux client, driven through its D-Bus services by the VPN
 Hub agent. It replaced the Gluetun container and its separate `go-socks5-proxy`
@@ -30,7 +30,7 @@ application never ships inside a container that holds `NET_ADMIN`.
 ## Building
 
 ```sh
-python3 vpn.py drivers build openvpn3-linux
+python3 vpn.py drivers build openvpn3
 ```
 
 That works as-is; nothing has to be filled in first. The build passes only the

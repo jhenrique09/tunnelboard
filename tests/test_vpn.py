@@ -209,7 +209,7 @@ class VpnHubTestCase(unittest.TestCase):
         driver = json.loads(
             (self.root / "generated/clients/acme/config/driver.json").read_text()
         )
-        self.assertEqual(driver["kind"], "openvpn3-linux")
+        self.assertEqual(driver["kind"], "openvpn3")
         self.assertEqual(driver["options"]["profile"], "acme.ovpn")
 
         generated = json.loads(

@@ -29,13 +29,13 @@ The direction is one-way and it is the point of the split:
 
 | Image | Client | Auth methods | Source |
 | --- | --- | --- | --- |
-| `openvpn3-linux` | Official OpenVPN 3 Linux client, over its D-Bus services | password, certificate, otp | `images/openvpn3-linux/` |
+| `openvpn3` | Official OpenVPN 3 Linux client, over its D-Bus services | password, certificate, otp | `images/openvpn3/` |
 | `openfortivpn` | `openfortivpn` 1.23.1 built from source, with `pppd` | password, otp, saml | `images/openfortivpn/` |
 | `azure-openvpn` | Released OpenVPN 2.7.6 with the control-channel buffer patched | oidc | `images/azure-openvpn/` |
 
 Every image carries the agent's own SOCKS5 server and kill switch, so there is one
 container per connection and no proxy sidecar. The Gluetun driver these replaced has
-been removed; `type: "openvpn"` entries resolve to `openvpn3-linux`.
+been removed; `type: "openvpn"` entries resolve to `openvpn3`.
 
 Neither image is published. They are built locally with `python3 vpn.py drivers build
 <kind>`, which works with no preparation: `digests.lock` records what the build

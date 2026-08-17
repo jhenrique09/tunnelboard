@@ -11,7 +11,7 @@ This file defines the working rules for automated contributors in this repositor
 ## Current scope
 
 - Support tunnels through the versioned tunnel driver contract in
-  `TUNNEL_DRIVER_ARCHITECTURE.md` (in `vpnhub-doc`). Registered drivers are `openvpn3-linux`,
+  `TUNNEL_DRIVER_ARCHITECTURE.md` (in `vpnhub-doc`). Registered drivers are `openvpn3`,
   `fortinet-openfortivpn`, and `azure-openvpn`.
 - Run each tunnel in its own isolated container, with no native-runtime exception.
 - Expose one SOCKS5 endpoint per client on host loopback, served by the agent inside

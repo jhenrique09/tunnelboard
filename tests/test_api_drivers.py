@@ -180,7 +180,7 @@ class DriverApiTestCase(unittest.IsolatedAsyncioTestCase):
     async def test_the_catalogue_supersedes_supported_vpn_types(self):
         drivers = (await self.client.get("/api/v1/drivers")).json()["items"]
         kinds = [driver["kind"] for driver in drivers]
-        self.assertIn("openvpn3-linux", kinds)
+        self.assertIn("openvpn3", kinds)
         self.assertIn("fortinet-openfortivpn", kinds)
 
         system = (await self.client.get("/api/v1/system")).json()
@@ -194,7 +194,7 @@ class DriverApiTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertIn("drivers build", fortinet["unavailable_reason"])
 
     async def test_capabilities_are_available_per_driver(self):
-        response = await self.client.get("/api/v1/drivers/openvpn3-linux/capabilities")
+        response = await self.client.get("/api/v1/drivers/openvpn3/capabilities")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(
             response.json()["auth_methods"], ["password", "certificate", "otp"]
@@ -202,7 +202,7 @@ class DriverApiTestCase(unittest.IsolatedAsyncioTestCase):
 
     async def test_the_legacy_type_still_resolves_to_a_driver(self):
         response = await self.client.get("/api/v1/drivers/openvpn/capabilities")
-        self.assertEqual(response.json()["kind"], "openvpn3-linux")
+        self.assertEqual(response.json()["kind"], "openvpn3")
 
     async def test_an_unknown_driver_is_a_client_error(self):
         response = await self.client.get("/api/v1/drivers/wireguard/capabilities")
@@ -255,7 +255,7 @@ class DriverApiTestCase(unittest.IsolatedAsyncioTestCase):
     async def test_a_profile_driver_still_requires_its_profile(self):
         response = await self.client.post(
             "/api/v1/vpns",
-            data={"name": "alpha", "driver": "openvpn3-linux"},
+            data={"name": "alpha", "driver": "openvpn3"},
             headers=self.headers,
         )
         self.assertEqual(response.status_code, 400)
@@ -266,7 +266,7 @@ class DriverApiTestCase(unittest.IsolatedAsyncioTestCase):
             "/api/v1/vpns",
             data={
                 "name": "alpha",
-                "driver": "openvpn3-linux",
+                "driver": "openvpn3",
                 "authentication": "saml",
             },
             files={"profile": ("a.ovpn", b"client\nremote 203.0.113.10 1194\n")},
@@ -411,7 +411,7 @@ class StoredCredentialTest(unittest.TestCase):
                 {
                     "name": "alpha",
                     "index": 1,
-                    "driver": "openvpn3-linux",
+                    "driver": "openvpn3",
                     "config": "alpha.ovpn",
                 }
             ]

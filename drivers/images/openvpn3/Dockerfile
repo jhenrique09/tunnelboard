@@ -97,7 +97,7 @@ RUN set -eu; \
       echo "contract=$(python3 -c 'import importlib.metadata as m; print(m.version(\"vpnhub-tunnel-contract\"))')"; \
     } > /vpnhub/build-metadata
 
-LABEL io.vpnhub.driver.kind="openvpn3-linux" \
+LABEL io.vpnhub.driver.kind="openvpn3" \
       io.vpnhub.driver.contract="1" \
       io.vpnhub.driver.publishable="false"
 

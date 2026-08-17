@@ -47,10 +47,10 @@ class RegistryTest(unittest.TestCase):
     def test_the_legacy_type_still_resolves(self):
         # `type: "openvpn"` entries must keep working without a file rewrite. The
         # alias followed the driver that replaced Gluetun rather than being dropped.
-        self.assertEqual(resolve_driver_kind("openvpn"), "openvpn3-linux")
+        self.assertEqual(resolve_driver_kind("openvpn"), "openvpn3")
 
     def test_a_kind_resolves_to_itself(self):
-        self.assertEqual(resolve_driver_kind("openvpn3-linux"), "openvpn3-linux")
+        self.assertEqual(resolve_driver_kind("openvpn3"), "openvpn3")
 
     def test_an_absent_value_falls_back_to_the_default(self):
         self.assertEqual(resolve_driver_kind(None), DEFAULT_DRIVER)
@@ -58,11 +58,11 @@ class RegistryTest(unittest.TestCase):
     def test_an_unknown_kind_names_what_is_supported(self):
         with self.assertRaises(VpnHubError) as raised:
             resolve_driver_kind("wireguard")
-        self.assertIn("openvpn3-linux", str(raised.exception))
+        self.assertIn("openvpn3", str(raised.exception))
 
     def test_the_derived_suffix_map_still_answers_for_openvpn(self):
-        self.assertEqual(VPN_TYPE_PROFILE_SUFFIX["openvpn3-linux"], ".ovpn")
-        self.assertIn("openvpn3-linux", SUPPORTED_VPN_TYPES)
+        self.assertEqual(VPN_TYPE_PROFILE_SUFFIX["openvpn3"], ".ovpn")
+        self.assertIn("openvpn3", SUPPORTED_VPN_TYPES)
 
     def test_a_gateway_driver_declares_no_profile(self):
         fortinet = DRIVERS_BY_KIND["fortinet-openfortivpn"]
@@ -113,7 +113,7 @@ class RegistryTest(unittest.TestCase):
         normalising = {
             driver.kind for driver in DRIVERS if driver.normalises_openvpn_profile
         }
-        self.assertEqual(normalising, {"openvpn3-linux"})
+        self.assertEqual(normalising, {"openvpn3"})
 
     def test_the_azure_driver_needs_no_privileged_device_work(self):
         azure = DRIVERS_BY_KIND["azure-openvpn"]
@@ -124,18 +124,18 @@ class RegistryTest(unittest.TestCase):
 class AuthenticationSelectionTest(unittest.TestCase):
     def test_the_driver_default_is_used_when_none_is_configured(self):
         self.assertIs(
-            parse_authentication(None, "openvpn3-linux", "clients[0].authentication"),
+            parse_authentication(None, "openvpn3", "clients[0].authentication"),
             AuthMethod.PASSWORD,
         )
 
     def test_a_method_outside_the_declaration_is_rejected_even_without_the_ui(self):
         with self.assertRaises(VpnHubError) as raised:
-            parse_authentication("saml", "openvpn3-linux", "clients[0].authentication")
-        self.assertIn("openvpn3-linux", str(raised.exception))
+            parse_authentication("saml", "openvpn3", "clients[0].authentication")
+        self.assertIn("openvpn3", str(raised.exception))
 
     def test_an_unknown_method_is_rejected(self):
         with self.assertRaises(VpnHubError):
-            parse_authentication("kerberos", "openvpn3-linux", "label")
+            parse_authentication("kerberos", "openvpn3", "label")
 
     def test_a_declared_method_is_accepted(self):
         self.assertIs(
@@ -147,11 +147,11 @@ class AuthenticationSelectionTest(unittest.TestCase):
 class ImagePinTest(unittest.TestCase):
     def setUp(self) -> None:
         self.directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.driver = DRIVERS_BY_KIND["openvpn3-linux"]
+        self.driver = DRIVERS_BY_KIND["openvpn3"]
         original = drivers.IMAGES_ROOT
         drivers.IMAGES_ROOT = self.directory
         self.addCleanup(setattr, drivers, "IMAGES_ROOT", original)
-        self.lock = self.directory / "openvpn3-linux" / "digests.lock"
+        self.lock = self.directory / "openvpn3" / "digests.lock"
         self.lock.parent.mkdir(parents=True)
         self.write({"BASE_REF": "ubuntu:24.04@" + DIGEST, "OPENVPN3_VERSION": "3.1.0"}, None)
 
@@ -159,7 +159,7 @@ class ImagePinTest(unittest.TestCase):
         self.lock.write_text(
             json.dumps(
                 {
-                    "kind": "openvpn3-linux",
+                    "kind": "openvpn3",
                     "platforms": ["linux/arm64"],
                     "build_args": build_args,
                     "local_build": {"image_digest": digest, "built_at": None},
@@ -211,12 +211,12 @@ class ImagePinTest(unittest.TestCase):
         self.assertEqual(command[:2], ["/usr/bin/docker", "build"])
         self.assertIn("--build-arg", command)
         self.assertIn("OPENVPN3_VERSION=3.1.0", command)
-        self.assertIn(local_image_reference("openvpn3-linux"), command)
+        self.assertIn(local_image_reference("openvpn3"), command)
 
     def test_an_unbuilt_image_is_unavailable_with_the_command_that_fixes_it(self):
         result = availability(self.driver)
         self.assertFalse(result.available)
-        self.assertIn("drivers build openvpn3-linux", result.reason)
+        self.assertIn("drivers build openvpn3", result.reason)
 
     def test_an_image_without_overrides_is_available_once_it_is_built(self):
         self.write({"BASE_REF": "", "OPENVPN3_VERSION": ""}, None)
@@ -263,9 +263,9 @@ class ImagePinTest(unittest.TestCase):
     def test_the_catalogue_lists_unavailable_drivers_with_their_reason(self):
         entries = {entry["kind"]: entry for entry in catalogue()}
         # Listed and disabled, never hidden: the operator should learn why.
-        self.assertIn("openvpn3-linux", entries)
-        self.assertFalse(entries["openvpn3-linux"]["available"])
-        self.assertTrue(entries["openvpn3-linux"]["unavailable_reason"])
+        self.assertIn("openvpn3", entries)
+        self.assertFalse(entries["openvpn3"]["available"])
+        self.assertTrue(entries["openvpn3"]["unavailable_reason"])
 
     def test_the_catalogue_carries_capabilities_inline(self):
         entry = next(item for item in catalogue() if item["kind"] == "fortinet-openfortivpn")

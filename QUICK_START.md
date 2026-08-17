@@ -129,7 +129,7 @@ only after the operator explicitly requests the deep probe.
 
 Nothing publishes these images and nothing pulls them. A driver image is built on the
 machine that will run it, which is the whole posture for now — a registry is a
-separate decision, and for `openvpn3-linux` it also carries an AGPL notice and
+separate decision, and for `openvpn3` it also carries an AGPL notice and
 corresponding-source obligation that has not been reviewed.
 
 Until an image is built, its driver is listed as unavailable with the reason. That is
@@ -138,13 +138,13 @@ finding it missing.
 
 ```bash
 .venv/bin/python vpn.py drivers list
-.venv/bin/python vpn.py drivers build openvpn3-linux
+.venv/bin/python vpn.py drivers build openvpn3
 .venv/bin/python vpn.py drivers build fortinet-openfortivpn
 .venv/bin/python vpn.py drivers build azure-openvpn
 ```
 
 Your container runtime has to be running, since the build goes through it. Expect the
-first build of each image to take a few minutes: `openvpn3-linux` installs the vendor
+first build of each image to take a few minutes: `openvpn3` installs the vendor
 client and its D-Bus stack, and both `fortinet-openfortivpn` and `azure-openvpn`
 compile their client from source — the first because `--saml-login` landed in 1.22 and
 the distributions ship older, the second because it needs OpenVPN's control-channel
@@ -182,7 +182,7 @@ image**. Editing `drivers/agent/` or `drivers/plugins/` changes nothing until th
 image is rebuilt and the container is recreated:
 
 ```bash
-.venv/bin/python vpn.py drivers build openvpn3-linux
+.venv/bin/python vpn.py drivers build openvpn3
 .venv/bin/python vpn.py down customer-a
 .venv/bin/python vpn.py up customer-a
 ```
