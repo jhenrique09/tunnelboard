@@ -417,9 +417,9 @@ instalada é restaurada.
 
 ## Início rápido
 
-O guia [QUICK_START.md](../vpnhub-doc/QUICK_START.md), no repositório `vpnhub-doc`,
-contém a preparação completa para macOS,
-Linux e Windows, além dos dois modos de execução:
+O guia [QUICK_START.md](QUICK_START.md) contém a preparação completa para macOS,
+Linux e Windows, a construção local das imagens de driver, e os dois modos de
+execução:
 
 - modo integrado, com FastAPI servindo API e build Svelte em
   `http://127.0.0.1:8844/`;
