@@ -383,10 +383,6 @@ def create_app(
                     "type": client.vpn_type,
                     "authentication": client.authentication.value,
                     "experimental": client.descriptor.experimental,
-                    "legacy_driver": client.descriptor.legacy,
-                    # A driver that cannot prove its own leak protection is a
-                    # different product guarantee, so it is on the card, not buried.
-                    "reports_killswitch": client.uses_contract_driver,
                     "socks_port": client.socks_port,
                     "credentials_configured": has_stored_credentials(
                         config_path.resolve().parent, client

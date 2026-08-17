@@ -29,7 +29,6 @@ export interface DriverInfo {
   default_auth: AuthMethod;
   required_options: string[];
   experimental: boolean;
-  legacy: boolean;
   publishable: boolean;
   contract_version: string;
   legacy_type: string | null;
@@ -115,9 +114,6 @@ export interface VpnSummary {
   type: string;
   authentication: AuthMethod;
   experimental: boolean;
-  legacy_driver: boolean;
-  /** Whether this driver can prove its own leak protection at all. */
-  reports_killswitch: boolean;
   driver_state: string | null;
   error_code: string | null;
   tunnel_interface: string | null;

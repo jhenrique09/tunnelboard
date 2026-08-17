@@ -13,7 +13,6 @@ from vpnhub.core import (
     build_driver_config,
     load_settings,
     parse_clients,
-    render_compose,
     render_driver_compose,
 )
 from vpnhub.errors import VpnHubError
@@ -66,34 +65,32 @@ class ClientConfigurationTest(unittest.TestCase):
         base = {"name": "customer-a", "index": 1}
         return parse_clients([{**base, **entry}])[0]
 
-    def test_a_legacy_type_entry_maps_onto_the_gluetun_driver(self):
+    def test_a_legacy_type_entry_maps_onto_the_driver_that_replaced_gluetun(self):
         client = self.parse({"type": "openvpn", "config": "customer-a.ovpn"})
-        self.assertEqual(client.driver, "gluetun-openvpn")
+        self.assertEqual(client.driver, "openvpn3-linux")
         # And it still emits the legacy alias, so the v1 contract is unchanged.
         self.assertEqual(client.vpn_type, "openvpn")
 
     def test_a_driver_entry_is_authoritative(self):
         client = self.parse({"driver": "openvpn3-linux", "config": "customer-a.ovpn"})
         self.assertEqual(client.driver, "openvpn3-linux")
-        self.assertTrue(client.uses_contract_driver)
-
-    def test_the_legacy_gluetun_path_is_not_a_contract_driver(self):
-        self.assertFalse(
-            self.parse({"type": "openvpn", "config": "customer-a.ovpn"}).uses_contract_driver
-        )
 
     def test_declaring_both_fields_in_disagreement_is_named_rather_than_resolved(self):
         with self.assertRaises(VpnHubError) as raised:
             self.parse(
-                {"driver": "openvpn3-linux", "type": "openvpn", "config": "a.ovpn"}
+                {
+                    "driver": "fortinet-openfortivpn",
+                    "type": "openvpn",
+                    "driver_config": {"gateway": "vpn.example"},
+                }
             )
         self.assertIn("disagree", str(raised.exception))
 
     def test_declaring_both_fields_in_agreement_is_accepted(self):
         client = self.parse(
-            {"driver": "gluetun-openvpn", "type": "openvpn", "config": "customer-a.ovpn"}
+            {"driver": "openvpn3-linux", "type": "openvpn", "config": "customer-a.ovpn"}
         )
-        self.assertEqual(client.driver, "gluetun-openvpn")
+        self.assertEqual(client.driver, "openvpn3-linux")
 
     def test_a_gateway_driver_needs_no_profile(self):
         client = self.parse(
@@ -469,9 +466,9 @@ class TunnelAdapterTest(unittest.TestCase):
             ]
         )[0]
 
-    def legacy_client(self) -> Client:
+    def openvpn_client(self) -> Client:
         return parse_clients(
-            [{"name": "legacy", "index": 2, "type": "openvpn", "config": "legacy.ovpn"}]
+            [{"name": "plain", "index": 2, "type": "openvpn", "config": "plain.ovpn"}]
         )[0]
 
     def test_status_is_read_as_typed_json(self):
@@ -501,11 +498,6 @@ class TunnelAdapterTest(unittest.TestCase):
         self.assertFalse(status.reachable)
         self.assertIn("unusable status", status.error)
 
-    def test_the_legacy_driver_has_no_status_contract(self):
-        adapter = self.adapter()
-        self.assertFalse(adapter.status(StubSettings(), self.legacy_client()).reachable)
-        self.assertEqual(self.calls, [])
-
     def test_an_answer_travels_on_stdin_and_never_in_the_argument_list(self):
         adapter = self.adapter(stdout='{"accepted": true}')
         adapter.submit_auth(StubSettings(), self.client(), "c" * 22, {"password": "hunter2"})
@@ -533,9 +525,9 @@ class TunnelAdapterTest(unittest.TestCase):
             "https://vpn.example:443/remote/saml/start?redirect=1",
         )
 
-    def test_a_non_saml_connection_has_no_sign_in_url(self):
+    def test_a_connection_that_signs_in_no_browser_has_no_sign_in_url(self):
         adapter = self.adapter()
-        self.assertIsNone(adapter.sign_in_url(self.legacy_client()))
+        self.assertIsNone(adapter.sign_in_url(self.openvpn_client()))
 
 
 class StatusMappingTest(unittest.TestCase):
@@ -575,20 +567,6 @@ class StatusMappingTest(unittest.TestCase):
             observation(error_code=ErrorCode.TUNNEL_LOST, message="ppp0 disappeared")
         )
         self.assertIn("ppp0 disappeared", message)
-
-
-class LegacyComposeTest(unittest.TestCase):
-    def test_the_gluetun_path_still_renders_its_own_project(self):
-        client = parse_clients(
-            [{"name": "legacy", "index": 1, "type": "openvpn", "config": "legacy.ovpn"}]
-        )[0]
-
-        class Stub:
-            gluetun_image = "qmcgaw/gluetun:v3.41.3"
-
-        rendered = render_compose(client, Stub(), False)
-        self.assertIn("qmcgaw/gluetun", rendered)
-        self.assertIn("socks:", rendered)
 
 
 if __name__ == "__main__":

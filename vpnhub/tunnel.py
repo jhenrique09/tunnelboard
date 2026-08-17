@@ -218,8 +218,6 @@ def prepare_runtime_configuration(
     must open holes for the addresses that are current *now*.
     """
     warnings = list(prepare_openvpn_runtime_profile(settings, client))
-    if not client.uses_contract_driver:
-        return warnings
     destination = (
         settings.source.parent / "generated" / "clients" / client.name / "config"
     )
@@ -288,8 +286,6 @@ class TunnelAdapter:
 
     def status(self, settings: Settings, client: Client) -> DriverStatus:
         """Ask the running driver what it is doing. Bounded, typed JSON only."""
-        if not client.uses_contract_driver:
-            return DriverStatus(None, "this driver does not expose a status contract")
         result = self._exec(settings, client, [COMMAND_STATUS, "--json"])
         if result.returncode != 0:
             return DriverStatus(
@@ -347,8 +343,6 @@ class TunnelAdapter:
 
     def stop(self, settings: Settings, client: Client) -> None:
         """Ask the driver to close the endpoint and stop the tunnel, in that order."""
-        if not client.uses_contract_driver:
-            return
         self._exec(settings, client, [COMMAND_STOP])
 
     def sign_in_url(self, client: Client) -> str | None:

@@ -188,8 +188,6 @@ class AuthCoordinator:
         Returns as soon as the driver stops asking, whether because the host
         answered from stored credentials or because the operator did.
         """
-        if not client.uses_contract_driver:
-            return
         started = self._clock()
         deadline = started + timeout
         unreachable_deadline = started + min(UNREACHABLE_GRACE, timeout)

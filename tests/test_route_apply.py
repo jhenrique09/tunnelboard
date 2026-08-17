@@ -20,8 +20,7 @@ def config(install_path: Path):
             "block_quic": True,
             "install_path": str(install_path),
         },
-        "gluetun": {"image": "qmcgaw/gluetun:v3.41.3"},
-        "container_runtime": "auto",
+            "container_runtime": "auto",
         "clients": [],
     }
 

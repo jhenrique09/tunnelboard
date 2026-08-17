@@ -168,14 +168,9 @@ class ClientFileStore:
     def _write_credentials(staging: Path, imported: ClientImport) -> None:
         if not imported.username:
             return
-        # Gluetun reads these exact variable names from its env_file, so the legacy
-        # driver keeps them. A contract driver never sees this file: the host reads
-        # it and answers the driver's challenge on stdin.
-        username_key, password_key = (
-            ("OPENVPN_USER", "OPENVPN_PASSWORD")
-            if imported.descriptor.legacy
-            else ("VPN_USERNAME", "VPN_PASSWORD")
-        )
+        # No driver ever reads this file: it stays on the host, which answers the
+        # driver's own credential challenge on stdin when one arrives.
+        username_key, password_key = "VPN_USERNAME", "VPN_PASSWORD"
         credentials = staging / ".env"
         credentials.write_text(
             f"{username_key}={_dotenv_value(imported.username, 'username')}\n"

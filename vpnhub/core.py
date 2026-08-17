@@ -51,11 +51,6 @@ DEFAULT_CONFIG = ROOT / "clients.json"
 DEFAULT_CONFIG_TEMPLATE = ROOT / "clients.example.json"
 TEMPLATES_DIR = ROOT / "templates"
 SUPPORTED_SING_BOX_VERSION = "1.13.12"
-DEFAULT_GLUETUN_IMAGE = "qmcgaw/gluetun:v3.41.3"
-SOCKS5_IMAGE = (
-    "serjs/go-socks5-proxy:v0.0.4@"
-    "sha256:6828ddb2a6a93dec85209b69cd3842bd80094f7dd52f35ee1dd0f9e9165e2188"
-)
 SOCKS5_PROBE_TARGET_HOST = "127.0.0.1"
 SOCKS5_PROBE_TARGET_PORT = 8000
 # The tunnel type map now lives in `drivers.py`, where a kind carries its label,
@@ -63,11 +58,8 @@ SOCKS5_PROBE_TARGET_PORT = 8000
 # reader keeps working.
 DEFAULT_VPN_TYPE = DEFAULT_DRIVER
 DRIVER_CONFIG_NAME = "driver.json"
-# Where each image mounts the client bundle. Gluetun takes the directory as
-# /vpnhub; every contract driver mounts it read-only under /vpnhub/config, so a
-# profile that references a certificate by relative name has to be rewritten to
-# whichever prefix the container it is going into actually uses.
-GLUETUN_MOUNT_PREFIX = "/vpnhub"
+# Every driver image mounts the client bundle read-only here, so a profile that
+# references a certificate by relative name is rewritten to this prefix.
 DRIVER_MOUNT_PREFIX = "/vpnhub/config"
 CLIENT_NAME_RE = re.compile(r"^[a-z][a-z0-9-]{0,62}$")
 IMAGE_RE = re.compile(r"^[a-z0-9][a-z0-9./_-]*:[A-Za-z0-9][A-Za-z0-9_.-]*$")
@@ -141,15 +133,6 @@ class Client:
         """
         return self.descriptor.legacy_type or self.driver
 
-    @property
-    def uses_contract_driver(self) -> bool:
-        """Whether this client runs an image that speaks the driver contract.
-
-        The legacy Gluetun path does not: it is a plain container pair with no
-        agent inside, so the host inspects it rather than asking it.
-        """
-        return self.descriptor.image_directory is not None
-
 
 @dataclass(frozen=True)
 class Settings:
@@ -160,7 +143,6 @@ class Settings:
     public_dns: str
     clash_api: str
     block_quic: bool
-    gluetun_image: str
     container_runtime: str
     install_path: Path
     clients: tuple[Client, ...]
@@ -308,12 +290,6 @@ def load_settings(config_path: Path) -> Settings:
     if not isinstance(block_quic, bool):
         raise VpnHubError("sing_box.block_quic must be true or false")
 
-    gluetun = require_object(root.get("gluetun", {}), "gluetun")
-    gluetun_image = require_string(
-        gluetun.get("image", DEFAULT_GLUETUN_IMAGE), "gluetun.image"
-    )
-    if not IMAGE_RE.fullmatch(gluetun_image) or gluetun_image.endswith(":latest"):
-        raise VpnHubError("gluetun.image must use an explicit, non-latest tag")
     container_runtime = root.get("container_runtime", "auto")
     if container_runtime not in {"auto", "docker", "podman"}:
         raise VpnHubError("container_runtime must be auto, docker, or podman")
@@ -336,7 +312,6 @@ def load_settings(config_path: Path) -> Settings:
         public_dns=public_dns,
         clash_api=clash_api,
         block_quic=block_quic,
-        gluetun_image=gluetun_image,
         container_runtime=container_runtime,
         install_path=install_path,
         clients=clients,
@@ -795,7 +770,7 @@ def normalize_openvpn_profile(
     *,
     rewrite_paths: bool = True,
     remote_resolver: Callable[[str], Sequence[str]] | None = None,
-    mount_prefix: str = GLUETUN_MOUNT_PREFIX,
+    mount_prefix: str = DRIVER_MOUNT_PREFIX,
 ) -> list[str]:
     try:
         original = source_profile.read_text(encoding="utf-8-sig")
@@ -885,7 +860,7 @@ def normalize_openvpn_profile(
     if remote_count > 1:
         warnings.append(
             f"{source_profile.name} contains {remote_count} remote directives; "
-            "Gluetun currently uses only the first one"
+            "the kill switch opens a hole for each one it can resolve"
         )
     output_profile.parent.mkdir(parents=True, exist_ok=True)
     output_profile.write_text("\n".join(output_lines) + "\n", encoding="utf-8", newline="\n")
@@ -945,41 +920,12 @@ def prepare_openvpn_runtime_profile(
             temporary_profile,
             source_root,
             remote_resolver=resolver,
-            mount_prefix=(
-                DRIVER_MOUNT_PREFIX if client.uses_contract_driver else GLUETUN_MOUNT_PREFIX
-            ),
         )
         temporary_profile.chmod(0o600)
         os.replace(temporary_profile, output_profile)
         return warnings
     finally:
         temporary_profile.unlink(missing_ok=True)
-
-
-def render_compose(client: Client, settings: Settings, has_env_file: bool) -> str:
-    """Render the Compose project for one client, chosen by its driver.
-
-    The legacy Gluetun path keeps its own template because it is a container pair
-    with an external proxy sidecar. Every contract driver renders the same narrow
-    service, because that is the point of having a contract.
-    """
-    if client.uses_contract_driver:
-        return render_driver_compose(client)
-    env_file_block = ""
-    if has_env_file:
-        env_file_block = (
-            "    env_file:\n"
-            f"      - ../../../clients/{client.name}/.env"
-        )
-    template = Template((TEMPLATES_DIR / "client-compose.yaml.tmpl").read_text(encoding="utf-8"))
-    return template.substitute(
-        client_name=client.name,
-        gluetun_image=settings.gluetun_image,
-        socks5_image=SOCKS5_IMAGE,
-        socks_port=str(client.socks_port),
-        env_file_block=env_file_block,
-        openvpn_config=client.config,
-    ).rstrip() + "\n"
 
 
 # Microsoft's registered Azure VPN Client application redirects to
@@ -1094,14 +1040,12 @@ def generate(settings: Settings, skip_host_checks: bool = False) -> list[str]:
             warnings.extend(
                 copy_client_bundle(client, project_root, client_output / "config")
             )
-            if client.uses_contract_driver:
-                # Endpoints are left empty here and filled in immediately before the
-                # container starts: the firewall needs the addresses that are current
-                # then, not the ones that were current at generation time.
-                write_driver_config(client_output / "config", client)
-            has_env_file = (project_root / "clients" / client.name / ".env").is_file()
+            # Endpoints are left empty here and filled in immediately before the
+            # container starts: the firewall needs the addresses that are current
+            # then, not the ones that were current at generation time.
+            write_driver_config(client_output / "config", client)
             (client_output / "compose.yaml").write_text(
-                render_compose(client, settings, has_env_file),
+                render_driver_compose(client),
                 encoding="utf-8",
                 newline="\n",
             )
@@ -1113,8 +1057,6 @@ def generate(settings: Settings, skip_host_checks: bool = False) -> list[str]:
             "source": settings.source.name,
             "source_sha256": sha256_file(settings.source),
             "sing_box_version": settings.sing_box_version,
-            "gluetun_image": settings.gluetun_image,
-            "socks5_image": SOCKS5_IMAGE,
             "host_checks_passed": not skip_host_checks,
             "clients": [client.name for client in settings.clients],
             "sing_box_config_sha256": sha256_file(sing_box_path),
@@ -1440,8 +1382,6 @@ def command_status(settings: Settings) -> None:
             f"SOCKS 127.0.0.1:{client.socks_port}="
             f"{'reachable' if reachable else 'unreachable'}"
         )
-        if not client.uses_contract_driver:
-            continue
         status = _tunnel_adapter().status(settings, client)
         if status.observation is None:
             print(f"  driver: not answering ({status.error})")
@@ -1483,7 +1423,6 @@ def command_drivers(settings: Settings) -> None:
     for entry in catalogue(probe=probe):
         marks = [mark for mark, on in (
             ("experimental", entry["experimental"]),
-            ("legacy", entry["legacy"]),
             ("local build only", not entry["publishable"]),
         ) if on]
         print(f"{entry['kind']}  ({entry['label']})")

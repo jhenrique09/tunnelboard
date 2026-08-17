@@ -1,9 +1,9 @@
 # `openvpn3-linux` driver image
 
 The official OpenVPN 3 Linux client, driven through its D-Bus services by the VPN
-Hub agent. This image replaces the Gluetun container and the separate
-`go-socks5-proxy` sidecar: the agent inside it owns both the kill switch and the
-SOCKS5 endpoint.
+Hub agent. It replaced the Gluetun container and its separate `go-socks5-proxy`
+sidecar, which have since been removed: the agent inside this image owns both the
+kill switch and the SOCKS5 endpoint, in one container.
 
 ## What it contains
 

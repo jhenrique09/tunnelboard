@@ -27,8 +27,7 @@ def configuration():
             "clash_api": "127.0.0.1:9090",
             "block_quic": True,
         },
-        "gluetun": {"image": "qmcgaw/gluetun:v3.41.3"},
-        "container_runtime": "auto",
+            "container_runtime": "auto",
         "clients": [
             {
                 "name": "alpha",
@@ -359,11 +358,39 @@ class ApiTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(rejected.status_code, 422)
 
 
+class FakeTunnelAdapter:
+    """A driver that is up and asking for nothing.
+
+    Every connection now runs a contract driver, so a container service stand-in
+    needs one too; without it the start operation waits out its grace period for a
+    driver that never answers.
+    """
+
+    def status(self, _settings, client):
+        from vpnhub.tunnel import DriverStatus
+        from vpnhub_tunnel_contract import Observation, TunnelState
+
+        return DriverStatus(
+            Observation(
+                state=TunnelState.CONNECTED,
+                kind=client.driver,
+                client=client.name,
+                killswitch_active=True,
+                proxy_listening=True,
+                tunnel_interface="tun0",
+            )
+        )
+
+    def sign_in_url(self, _client):
+        return None
+
+
 class FakeContainerService:
     def __init__(self):
         self.calls = []
         self.wait_error = None
         self.running = False
+        self.tunnels = FakeTunnelAdapter()
 
     def start(self, _settings, client):
         self.calls.append(("start", client.name))

@@ -18,7 +18,6 @@ BASE_CONFIG = {
         "clash_api": "127.0.0.1:9090",
         "block_quic": True,
     },
-    "gluetun": {"image": "qmcgaw/gluetun:v3.41.3"},
     "container_runtime": "auto",
     "clients": [],
 }
@@ -62,7 +61,7 @@ class ClientServiceTestCase(unittest.TestCase):
             credentials = root / "clients/alpha/.env"
             self.assertTrue(profile.is_file())
             self.assertNotIn("secret value", profile.read_text(encoding="utf-8"))
-            self.assertIn('OPENVPN_PASSWORD="secret value"', credentials.read_text())
+            self.assertIn('VPN_PASSWORD="secret value"', credentials.read_text())
             self.assertEqual(stat.S_IMODE(credentials.stat().st_mode), 0o600)
             document = json.loads(config.read_text(encoding="utf-8"))
             self.assertEqual(document["clients"][0]["subnets"], [])
@@ -105,9 +104,9 @@ class ClientServiceTestCase(unittest.TestCase):
             normalized = (
                 root / "generated/clients/alpha/config/alpha.ovpn"
             ).read_text(encoding="utf-8")
-            self.assertIn("ca /vpnhub/corp-ca.pem", normalized)
-            self.assertIn("cert /vpnhub/client.crt", normalized)
-            self.assertIn("key /vpnhub/client.key", normalized)
+            self.assertIn("ca /vpnhub/config/corp-ca.pem", normalized)
+            self.assertIn("cert /vpnhub/config/client.crt", normalized)
+            self.assertIn("key /vpnhub/config/client.key", normalized)
             self.assertTrue(
                 (root / "generated/clients/alpha/config/client.key").is_file()
             )

@@ -41,10 +41,9 @@ class ContainerObservation:
     container_started_at: str | None
     restart_count: int
     error: str | None = None
-    # What the driver itself reports, when it speaks the contract. The legacy
-    # Gluetun path leaves these unset, which is exactly the difference the UI
-    # needs to show: one connection can prove its kill switch is loaded and the
-    # other can only be inspected from outside.
+    # What the driver itself reports about itself. Unset until the container is
+    # running and answering, which is the difference between "the runtime says a
+    # process exists" and "the driver says its kill switch is loaded".
     driver: str | None = None
     driver_state: str | None = None
     error_code: str | None = None
@@ -310,7 +309,7 @@ class ContainerService:
             restart_count,
             driver=client.driver,
         )
-        if running and client.uses_contract_driver:
+        if running:
             observation = self._with_driver_status(settings, client, observation)
         return observation
 

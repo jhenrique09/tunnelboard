@@ -12,11 +12,10 @@ This file defines the working rules for automated contributors in this repositor
 
 - Support tunnels through the versioned tunnel driver contract in
   `TUNNEL_DRIVER_ARCHITECTURE.md` (in `vpnhub-doc`). Registered drivers are `openvpn3-linux`,
-  `fortinet-openfortivpn`, `azure-openvpn`, and the legacy `gluetun-openvpn`.
+  `fortinet-openfortivpn`, and `azure-openvpn`.
 - Run each tunnel in its own isolated container, with no native-runtime exception.
-- Expose one SOCKS5 endpoint per client on host loopback. For a contract driver that
-  endpoint is served by the agent inside the image; only the legacy Gluetun driver
-  still uses a separate proxy sidecar.
+- Expose one SOCKS5 endpoint per client on host loopback, served by the agent inside
+  the driver image. One container per connection; there is no proxy sidecar.
 - Run sing-box natively on the host in TUN mode, behind the host TUN provider
   contract.
 - Generate all runtime artifacts from the local, ignored `clients.json` created
@@ -46,12 +45,7 @@ evidence; it belongs to the future desktop shell, under its own review.
 
 - Pin sing-box to the stable version documented in `README.md` and
   `clients.example.json`.
-- Pin the Gluetun image to an explicit release tag.
 - Publish SOCKS5 ports on `127.0.0.1` only.
-- Run the pinned SOCKS5 sidecar in the matching Gluetun network namespace so it
-  cannot bypass the tunnel firewall or gain an independent default route. This
-  applies to the legacy driver only; a contract driver serves its own endpoint from
-  inside its single container.
 - Keep the dependency direction one-way: the host application depends on
   `drivers/contract` and nothing else under `drivers/`. It must never import the
   agent or a vendor plugin, and a driver image must never carry FastAPI, Uvicorn, or

@@ -202,7 +202,7 @@ class DriverApiTestCase(unittest.IsolatedAsyncioTestCase):
 
     async def test_the_legacy_type_still_resolves_to_a_driver(self):
         response = await self.client.get("/api/v1/drivers/openvpn/capabilities")
-        self.assertEqual(response.json()["kind"], "gluetun-openvpn")
+        self.assertEqual(response.json()["kind"], "openvpn3-linux")
 
     async def test_an_unknown_driver_is_a_client_error(self):
         response = await self.client.get("/api/v1/drivers/wireguard/capabilities")
@@ -391,13 +391,12 @@ class DriverApiTestCase(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(response.status_code, 403)
 
-    async def test_the_listing_shows_the_driver_and_whether_it_proves_leak_protection(self):
+    async def test_the_listing_names_the_driver_each_connection_runs(self):
         await self.create_saml_client()
         item = (await self.client.get("/api/v1/vpns")).json()["items"][0]
         self.assertEqual(item["driver"], "fortinet-openfortivpn")
         self.assertEqual(item["type"], "fortinet-openfortivpn")
         self.assertEqual(item["authentication"], "saml")
-        self.assertTrue(item["reports_killswitch"])
         self.assertTrue(item["experimental"])
 
 
@@ -535,11 +534,11 @@ class CoordinatorTest(unittest.TestCase):
             )
         self.assertIn("not completed", str(raised.exception))
 
-    def test_the_legacy_driver_never_waits(self):
-        legacy = parse_clients(
-            [{"name": "legacy", "index": 2, "type": "openvpn", "config": "l.ovpn"}]
-        )[0]
-        self.coordinator.await_authentication(None, legacy, self.update)
+    def test_a_driver_that_never_answers_hands_the_problem_to_the_readiness_wait(self):
+        # A container that does not answer at all is a readiness failure, not an
+        # authentication one, so this returns instead of holding the operation open.
+        self.tunnels.status_queue = []
+        self.coordinator.await_authentication(None, self.client, self.update)
         self.assertEqual(self.updates, [])
 
 

@@ -7,7 +7,6 @@ import type { AuthMethod, DriverInfo } from '$lib/api/types';
 
 const FALLBACK_LABELS: Record<string, string> = {
   openvpn: 'OpenVPN',
-  'gluetun-openvpn': 'OpenVPN (legacy)',
   'openvpn3-linux': 'OpenVPN',
   'fortinet-openfortivpn': 'Fortinet SSL VPN',
   'azure-openvpn': 'Azure VPN'

@@ -50,10 +50,8 @@ class DriverDescriptor:
     # None means the connection is described by fields instead.
     profile_format: str | None = None
     image_directory: str | None = None
-    external_image: str | None = None
     required_options: tuple[str, ...] = ()
     experimental: bool = False
-    legacy: bool = False
     legacy_type: str | None = None
     contract_version: str = CONTRACT_VERSION
     # Container requirements, documented per driver as the image contract demands.
@@ -111,7 +109,6 @@ class DriverDescriptor:
             "default_auth": self.default_auth.value,
             "required_options": list(self.required_options),
             "experimental": self.experimental,
-            "legacy": self.legacy,
             "publishable": self.publishable,
             "contract_version": self.contract_version,
             "legacy_type": self.legacy_type,
@@ -124,29 +121,12 @@ class DriverDescriptor:
 # The registry. Adding a kind means adding a record here and an image beside it.
 DRIVERS: tuple[DriverDescriptor, ...] = (
     DriverDescriptor(
-        kind="gluetun-openvpn",
-        label="OpenVPN (legacy Gluetun)",
-        description=(
-            "The original implementation: Gluetun owns the tunnel and a separate "
-            "SOCKS5 sidecar publishes the endpoint. Kept so connections that work "
-            "today keep working; nothing new is built on it."
-        ),
-        auth_methods=(AuthMethod.PASSWORD, AuthMethod.CERTIFICATE),
-        default_auth=AuthMethod.PASSWORD,
-        profile_suffix=".ovpn",
-        profile_format="openvpn",
-        external_image="gluetun",
-        legacy=True,
-        legacy_type="openvpn",
-        devices=("/dev/net/tun:/dev/net/tun",),
-    ),
-    DriverDescriptor(
         kind="openvpn3-linux",
         label="OpenVPN",
         description=(
             "The official OpenVPN 3 Linux client, driven through its D-Bus services. "
-            "The image carries its own kill switch and SOCKS5 endpoint, so it needs "
-            "neither Gluetun nor a proxy sidecar."
+            "The image carries its own kill switch and SOCKS5 endpoint, so a "
+            "connection is one container and no proxy sidecar."
         ),
         auth_methods=(AuthMethod.PASSWORD, AuthMethod.CERTIFICATE, AuthMethod.OTP),
         default_auth=AuthMethod.PASSWORD,
@@ -154,6 +134,9 @@ DRIVERS: tuple[DriverDescriptor, ...] = (
         profile_format="openvpn",
         image_directory="openvpn3-linux",
         experimental=True,
+        # Inherited from the Gluetun driver it replaced, so `type: "openvpn"` entries
+        # keep resolving and the v1 API keeps emitting the alias it promised.
+        legacy_type="openvpn",
         devices=("/dev/net/tun:/dev/net/tun",),
     ),
     DriverDescriptor(
@@ -207,7 +190,7 @@ DRIVERS_BY_KIND: dict[str, DriverDescriptor] = {
 LEGACY_TYPE_ALIASES: dict[str, str] = {
     driver.legacy_type: driver.kind for driver in DRIVERS if driver.legacy_type
 }
-DEFAULT_DRIVER = "gluetun-openvpn"
+DEFAULT_DRIVER = "openvpn3-linux"
 
 # Derived, so every existing reader keeps working while the registry grows.
 VPN_TYPE_PROFILE_SUFFIX: dict[str, str] = {
@@ -474,8 +457,8 @@ def availability(
     hidden, so an operator learns why a type cannot be used instead of wondering
     where it went.
     """
-    if driver.image_path is None:
-        return DriverAvailability(driver.kind, True, None, image=driver.external_image)
+    if driver.image_path is None:  # pragma: no cover - every driver builds one today
+        return DriverAvailability(driver.kind, True, None)
     try:
         record = read_pins(driver)
     except VpnHubError as error:

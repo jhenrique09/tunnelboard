@@ -9,6 +9,7 @@ import sys
 import tempfile
 import unittest
 from contextlib import redirect_stdout
+from dataclasses import replace
 from pathlib import Path
 
 from vpnhub import drivers
@@ -169,11 +170,10 @@ class LocalBuildTest(unittest.TestCase):
         self.assertIn("not present", str(raised.exception))
         self.assertIsNone(drivers.read_pins(self.driver).image_digest)
 
-    def test_a_published_driver_has_nothing_to_build(self):
+    def test_a_driver_without_a_local_image_has_nothing_to_build(self):
+        published = replace(self.driver, image_directory=None)
         with self.assertRaises(VpnHubError):
-            build_local_image(
-                DRIVERS_BY_KIND["gluetun-openvpn"], self.runtime, self.runner()
-            )
+            build_local_image(published, self.runtime, self.runner())
 
 
 class ListingTest(unittest.TestCase):

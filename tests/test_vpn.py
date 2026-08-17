@@ -58,7 +58,6 @@ def base_config(clients=None):
             "clash_api": "127.0.0.1:9090",
             "block_quic": True,
         },
-        "gluetun": {"image": "qmcgaw/gluetun:v3.41.3"},
         "clients": clients or [],
     }
 
@@ -176,7 +175,7 @@ class VpnHubTestCase(unittest.TestCase):
             (self.root / "generated/manifest.json").read_text(encoding="utf-8")
         )
         self.assertFalse(manifest["host_checks_passed"])
-        self.assertEqual(manifest["socks5_image"], vpn.SOCKS5_IMAGE)
+        self.assertEqual(manifest["sing_box_version"], "1.13.12")
 
     def test_install_rejects_offline_generation(self):
         data = base_config()
@@ -193,22 +192,25 @@ class VpnHubTestCase(unittest.TestCase):
 
         profile = (self.root / "generated/clients/acme/config/acme.ovpn").read_bytes()
         self.assertNotIn(b"\r", profile)
-        self.assertIn(b"ca /vpnhub/ca.crt\n", profile)
+        # Every driver image mounts the bundle read-only under /vpnhub/config.
+        self.assertIn(b"ca /vpnhub/config/ca.crt\n", profile)
         self.assertEqual(warnings, [])
 
         compose = (self.root / "generated/clients/acme/compose.yaml").read_text()
         self.assertIn('127.0.0.1:1081:1080/tcp', compose)
-        self.assertIn('OPENVPN_CUSTOM_CONFIG: /vpnhub/acme.ovpn', compose)
-        self.assertIn('../../../clients/acme/.env', compose)
-        self.assertNotIn('FIREWALL_OUTBOUND_SUBNETS', compose)
-        self.assertNotIn('SOCKS5_ENABLED', compose)
-        self.assertIn('HEALTH_RESTART_VPN: "off"', compose)
-        self.assertIn('DNS_SERVER: "off"', compose)
-        self.assertIn('ip link show up dev tun0', compose)
-        self.assertIn('network_mode: "service:tunnel"', compose)
-        self.assertIn('condition: service_healthy', compose)
-        self.assertIn(vpn.SOCKS5_IMAGE, compose)
+        self.assertIn('./config:/vpnhub/config:ro', compose)
+        self.assertIn('vpnhub-driver", "health"', compose)
+        self.assertIn('cap_drop:\n      - ALL', compose)
         self.assertIn('restart: "on-failure:3"', compose)
+        # One container per connection now: the agent inside it serves the endpoint.
+        self.assertNotIn('network_mode: "service:tunnel"', compose)
+        self.assertNotIn('socks:', compose)
+
+        driver = json.loads(
+            (self.root / "generated/clients/acme/config/driver.json").read_text()
+        )
+        self.assertEqual(driver["kind"], "openvpn3-linux")
+        self.assertEqual(driver["options"]["profile"], "acme.ovpn")
 
         generated = json.loads(
             (self.root / "generated/sing-box/config.json").read_text(encoding="utf-8")
@@ -469,12 +471,6 @@ class VpnHubTestCase(unittest.TestCase):
             vpn.parse_sing_box_version("sing-box version 1.13.12\nEnvironment: go1.25"),
             "1.13.12",
         )
-
-    def test_latest_gluetun_tag_is_rejected(self):
-        data = base_config()
-        data["gluetun"]["image"] = "qmcgaw/gluetun:latest"
-        with self.assertRaisesRegex(vpn.VpnHubError, "explicit, non-latest"):
-            self.write_config(data)
 
     def test_public_dns_must_be_https(self):
         data = base_config()

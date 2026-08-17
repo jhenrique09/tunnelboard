@@ -45,8 +45,9 @@ OTHER_DIGEST = "sha256:" + "b" * 64
 
 class RegistryTest(unittest.TestCase):
     def test_the_legacy_type_still_resolves(self):
-        # `type: "openvpn"` entries must keep working without a file rewrite.
-        self.assertEqual(resolve_driver_kind("openvpn"), "gluetun-openvpn")
+        # `type: "openvpn"` entries must keep working without a file rewrite. The
+        # alias followed the driver that replaced Gluetun rather than being dropped.
+        self.assertEqual(resolve_driver_kind("openvpn"), "openvpn3-linux")
 
     def test_a_kind_resolves_to_itself(self):
         self.assertEqual(resolve_driver_kind("openvpn3-linux"), "openvpn3-linux")
@@ -61,7 +62,7 @@ class RegistryTest(unittest.TestCase):
 
     def test_the_derived_suffix_map_still_answers_for_openvpn(self):
         self.assertEqual(VPN_TYPE_PROFILE_SUFFIX["openvpn3-linux"], ".ovpn")
-        self.assertIn("gluetun-openvpn", SUPPORTED_VPN_TYPES)
+        self.assertIn("openvpn3-linux", SUPPORTED_VPN_TYPES)
 
     def test_a_gateway_driver_declares_no_profile(self):
         fortinet = DRIVERS_BY_KIND["fortinet-openfortivpn"]
@@ -69,12 +70,14 @@ class RegistryTest(unittest.TestCase):
         self.assertFalse(fortinet.needs_profile)
         self.assertEqual(fortinet.required_options, ("gateway",))
 
-    def test_only_the_locally_built_images_are_unpublishable(self):
+    def test_no_registered_image_is_published(self):
         # A packaging fact the host knows before it starts anything, so it belongs
-        # here rather than in a driver's own declaration.
-        self.assertFalse(DRIVERS_BY_KIND["openvpn3-linux"].publishable)
-        self.assertFalse(DRIVERS_BY_KIND["fortinet-openfortivpn"].publishable)
-        self.assertTrue(DRIVERS_BY_KIND["gluetun-openvpn"].publishable)
+        # here rather than in a driver's own declaration. Every driver builds
+        # locally now that the Gluetun path is gone.
+        for driver in DRIVERS:
+            with self.subTest(kind=driver.kind):
+                self.assertFalse(driver.publishable)
+                self.assertIsNotNone(driver.image_directory)
 
     def test_every_driver_declares_the_current_contract_version(self):
         for driver in DRIVERS:
@@ -110,7 +113,7 @@ class RegistryTest(unittest.TestCase):
         normalising = {
             driver.kind for driver in DRIVERS if driver.normalises_openvpn_profile
         }
-        self.assertEqual(normalising, {"gluetun-openvpn", "openvpn3-linux"})
+        self.assertEqual(normalising, {"openvpn3-linux"})
 
     def test_the_azure_driver_needs_no_privileged_device_work(self):
         azure = DRIVERS_BY_KIND["azure-openvpn"]
@@ -263,7 +266,6 @@ class ImagePinTest(unittest.TestCase):
         self.assertIn("openvpn3-linux", entries)
         self.assertFalse(entries["openvpn3-linux"]["available"])
         self.assertTrue(entries["openvpn3-linux"]["unavailable_reason"])
-        self.assertTrue(entries["gluetun-openvpn"]["available"])
 
     def test_the_catalogue_carries_capabilities_inline(self):
         entry = next(item for item in catalogue() if item["kind"] == "fortinet-openfortivpn")

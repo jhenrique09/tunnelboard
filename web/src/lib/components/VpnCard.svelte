@@ -59,20 +59,13 @@
     <span>SOCKS <b>{vpn.socks_reachable ? 'reachable' : 'unreachable'}</b></span>
     <span>Restarts <b>{vpn.restart_count}</b></span>
     {#if vpn.tunnel_interface}<span>Tunnel <b>{vpn.tunnel_interface}</b></span>{/if}
-    {#if vpn.reports_killswitch}
-      <span>Leak protection <b class:bad={vpn.killswitch_active === false}>
-        {vpn.killswitch_active === null ? '—' : vpn.killswitch_active ? 'active' : 'INACTIVE'}
-      </b></span>
-    {/if}
+    <span>Leak protection <b class:bad={vpn.killswitch_active === false}>
+      {vpn.killswitch_active === null ? '—' : vpn.killswitch_active ? 'active' : 'INACTIVE'}
+    </b></span>
   </div>
-  <!-- A driver running without provable leak protection changes what the product
-       guarantees, so it sits on the card rather than in a diagnostics panel. -->
-  {#if !vpn.reports_killswitch}
-    <p class="advisory">
-      This connection runs the legacy driver, which cannot report whether its kill switch is
-      active. Rebuild it on a current driver to see leak protection here.
-    </p>
-  {:else if vpn.killswitch_active === false}
+  <!-- Losing leak protection changes what the product guarantees, so it sits on the
+       card rather than in a diagnostics panel. -->
+  {#if vpn.killswitch_active === false}
     <p class="last-error">
       Leak protection is not active. The local endpoint is closed until it is restored.
     </p>
@@ -116,7 +109,6 @@
   .details b { color: var(--text); font-weight: 650; }
   .card-head p em { padding: 0.1rem 0.3rem; border: 1px solid rgba(255, 183, 77, 0.35); color: var(--amber); font-size: 0.6rem; font-style: normal; font-weight: 800; text-transform: uppercase; }
   .details b.bad { color: var(--coral); }
-  .advisory { margin: 0; padding: 0.65rem 1.1rem; border-top: 1px solid rgba(255, 183, 77, 0.2); color: var(--amber); background: rgba(255, 183, 77, 0.04); font-size: 0.7rem; line-height: 1.4; }
   .last-error { margin: 0; padding: 0.65rem 1.1rem; border-top: 1px solid rgba(255, 111, 114, 0.2); color: var(--coral); background: rgba(255, 111, 114, 0.04); font-size: 0.7rem; line-height: 1.4; }
   .controls { display: flex; flex-wrap: wrap; padding: 0.7rem 1.1rem; border-top: 1px solid var(--line); gap: 0.4rem; }
   .controls button { padding: 0.38rem 0.55rem; border: 1px solid var(--line-strong); color: var(--muted); background: transparent; font-size: 0.66rem; font-weight: 700; }

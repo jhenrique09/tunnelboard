@@ -19,8 +19,7 @@ def configuration(clients):
             "clash_api": "127.0.0.1:9090",
             "block_quic": True,
         },
-        "gluetun": {"image": "qmcgaw/gluetun:v3.41.3"},
-        "container_runtime": "auto",
+            "container_runtime": "auto",
         "clients": clients,
     }
 
