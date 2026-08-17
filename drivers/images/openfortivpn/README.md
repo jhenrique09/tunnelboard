@@ -1,4 +1,4 @@
-# `fortinet-openfortivpn` driver image
+# `fortinet` driver image
 
 Fortinet SSL VPN, using `openfortivpn` built from a pinned source tag. This is the
 Fortinet driver VPN Hub ships, and the reason is evidence rather than preference:
@@ -75,7 +75,7 @@ working, and the driver deliberately does not treat the first line as a failure.
 ## Building
 
 ```sh
-python3 vpn.py drivers build fortinet-openfortivpn
+python3 vpn.py drivers build fortinet
 ```
 
 That works as-is. `digests.lock` holds optional overrides and the record of what the

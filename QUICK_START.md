@@ -139,13 +139,13 @@ finding it missing.
 ```bash
 .venv/bin/python vpn.py drivers list
 .venv/bin/python vpn.py drivers build openvpn3
-.venv/bin/python vpn.py drivers build fortinet-openfortivpn
-.venv/bin/python vpn.py drivers build azure-openvpn
+.venv/bin/python vpn.py drivers build fortinet
+.venv/bin/python vpn.py drivers build azure
 ```
 
 Your container runtime has to be running, since the build goes through it. Expect the
 first build of each image to take a few minutes: `openvpn3` installs the vendor
-client and its D-Bus stack, and both `fortinet-openfortivpn` and `azure-openvpn`
+client and its D-Bus stack, and both `fortinet` and `azure`
 compile their client from source — the first because `--saml-login` landed in 1.22 and
 the distributions ship older, the second because it needs OpenVPN's control-channel
 buffer patched to carry an Entra access token.

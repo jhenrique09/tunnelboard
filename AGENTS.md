@@ -12,7 +12,7 @@ This file defines the working rules for automated contributors in this repositor
 
 - Support tunnels through the versioned tunnel driver contract in
   `TUNNEL_DRIVER_ARCHITECTURE.md` (in `vpnhub-doc`). Registered drivers are `openvpn3`,
-  `fortinet-openfortivpn`, and `azure-openvpn`.
+  `fortinet`, and `azure`.
 - Run each tunnel in its own isolated container, with no native-runtime exception.
 - Expose one SOCKS5 endpoint per client on host loopback, served by the agent inside
   the driver image. One container per connection; there is no proxy sidecar.
@@ -31,7 +31,7 @@ implementations.
 
 Microsoft's Azure VPN Client is **not** a driver either, and for a different reason:
 it is retired on 31 August 2026 and never left public preview. The gateway protocol is
-stock OpenVPN with the Entra access token as the password, so `azure-openvpn` builds
+stock OpenVPN with the Entra access token as the password, so `azure` builds
 released OpenVPN source with the control-channel buffer patched and no vendor code.
 
 The official FortiClient is **not** a container driver. `pocs/forticlient-gui/FINDINGS.md`

@@ -79,7 +79,7 @@ class ClientConfigurationTest(unittest.TestCase):
         with self.assertRaises(VpnHubError) as raised:
             self.parse(
                 {
-                    "driver": "fortinet-openfortivpn",
+                    "driver": "fortinet",
                     "type": "openvpn",
                     "driver_config": {"gateway": "vpn.example"},
                 }
@@ -95,7 +95,7 @@ class ClientConfigurationTest(unittest.TestCase):
     def test_a_gateway_driver_needs_no_profile(self):
         client = self.parse(
             {
-                "driver": "fortinet-openfortivpn",
+                "driver": "fortinet",
                 "driver_config": {"gateway": "vpn.example"},
             }
         )
@@ -106,7 +106,7 @@ class ClientConfigurationTest(unittest.TestCase):
         with self.assertRaises(VpnHubError) as raised:
             self.parse(
                 {
-                    "driver": "fortinet-openfortivpn",
+                    "driver": "fortinet",
                     "config": "a.ovpn",
                     "driver_config": {"gateway": "vpn.example"},
                 }
@@ -115,7 +115,7 @@ class ClientConfigurationTest(unittest.TestCase):
 
     def test_a_required_driver_option_is_enforced(self):
         with self.assertRaises(VpnHubError) as raised:
-            self.parse({"driver": "fortinet-openfortivpn", "driver_config": {}})
+            self.parse({"driver": "fortinet", "driver_config": {}})
         self.assertIn("gateway", str(raised.exception))
 
     def test_an_authentication_method_outside_the_driver_is_refused(self):
@@ -138,7 +138,7 @@ class DriverDocumentTest(unittest.TestCase):
         base = {
             "name": "customer-a",
             "index": 1,
-            "driver": "fortinet-openfortivpn",
+            "driver": "fortinet",
             "driver_config": {"gateway": "vpn.example", "port": 443},
             "authentication": "saml",
         }
@@ -227,7 +227,7 @@ class RuntimePreparationTest(unittest.TestCase):
                         {
                             "name": "customer-a",
                             "index": 1,
-                            "driver": "fortinet-openfortivpn",
+                            "driver": "fortinet",
                             "authentication": "saml",
                             "driver_config": {
                                 "gateway": "vpn.example",
@@ -334,7 +334,7 @@ class AzureEndpointTest(unittest.TestCase):
                 {
                     "name": "azure",
                     "index": 4,
-                    "driver": "azure-openvpn",
+                    "driver": "azure",
                     "config": "azurevpnconfig.xml",
                 }
             ]
@@ -358,7 +358,7 @@ class ComposeRenderingTest(unittest.TestCase):
         base = {
             "name": "customer-a",
             "index": 3,
-            "driver": "fortinet-openfortivpn",
+            "driver": "fortinet",
             "authentication": "saml",
             "driver_config": {"gateway": "vpn.example", "sso_port": 8020},
         }
@@ -407,7 +407,7 @@ class ComposeRenderingTest(unittest.TestCase):
                 {
                     "name": "azure",
                     "index": 5,
-                    "driver": "azure-openvpn",
+                    "driver": "azure",
                     "config": "azurevpnconfig.xml",
                 }
             ]
@@ -455,7 +455,7 @@ class TunnelAdapterTest(unittest.TestCase):
                 {
                     "name": "customer-a",
                     "index": 1,
-                    "driver": "fortinet-openfortivpn",
+                    "driver": "fortinet",
                     "authentication": "saml",
                     "driver_config": {
                         "gateway": "vpn.example",

@@ -160,7 +160,7 @@ def render_openvpn(
         else "# the certificate CN could not be derived from the FQDN; name check off"
     )
     remote_protocol = "tcp-client" if profile.protocol == "tcp" else "udp"
-    return f"""# Generated from an Azure VPN client profile by the VPN Hub azure-openvpn driver.
+    return f"""# Generated from an Azure VPN client profile by the VPN Hub azure driver.
 # Requires the patched client in this image: a stock OpenVPN 2.x cannot carry the
 # ~1790-character Entra access token in its Key Method 2 payload.
 client

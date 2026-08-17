@@ -7,9 +7,9 @@ import type { AuthMethod, DriverInfo } from '$lib/api/types';
 
 const FALLBACK_LABELS: Record<string, string> = {
   openvpn: 'OpenVPN',
-  'openvpn3-linux': 'OpenVPN',
-  'fortinet-openfortivpn': 'Fortinet SSL VPN',
-  'azure-openvpn': 'Azure VPN'
+  'openvpn3': 'OpenVPN',
+  'fortinet': 'Fortinet SSL VPN',
+  'azure': 'Azure VPN'
 };
 
 const AUTH_LABELS: Record<AuthMethod, string> = {
@@ -70,7 +70,7 @@ export interface GatewayField {
 }
 
 const GATEWAY_FIELDS: Record<string, GatewayField[]> = {
-  'fortinet-openfortivpn': [
+  'fortinet': [
     {
       name: 'gateway',
       label: 'Gateway host name',

@@ -94,7 +94,7 @@ RUN set -eu; \
       echo "contract=$(python3 -c 'import importlib.metadata as m; print(m.version(\"vpnhub-tunnel-contract\"))')"; \
     } > /vpnhub/build-metadata
 
-LABEL io.vpnhub.driver.kind="fortinet-openfortivpn" \
+LABEL io.vpnhub.driver.kind="fortinet" \
       io.vpnhub.driver.contract="1" \
       io.vpnhub.driver.publishable="false"
 

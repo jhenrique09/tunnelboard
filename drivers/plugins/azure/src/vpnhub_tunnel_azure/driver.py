@@ -63,7 +63,7 @@ from .entra import (
 from .management import ManagementClient, ManagementError
 
 
-KIND = "azure-openvpn"
+KIND = "azure"
 BINARY = "openvpn"
 TUN_PREFIXES = ("tun",)
 GENERATED_PROFILE = f"{RUNTIME_DIRECTORY}/azure.ovpn"

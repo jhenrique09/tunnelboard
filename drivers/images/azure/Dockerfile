@@ -38,7 +38,7 @@ RUN set -eu; \
     fi; \
     tar xzf "openvpn-${OPENVPN_VERSION}.tar.gz"
 
-COPY images/azure-openvpn/patches/ /src/patches/
+COPY images/azure/patches/ /src/patches/
 # The build fails if a patch stops applying, and then verifies the constant landed.
 # A silently skipped patch does not fail here: it fails at connect time, as a gateway
 # reset that is indistinguishable from a rejected token. That is a very long way from
@@ -103,7 +103,7 @@ RUN set -eu; \
       echo "contract=$(python3 -c 'import importlib.metadata as m; print(m.version(\"vpnhub-tunnel-contract\"))')"; \
     } > /vpnhub/build-metadata
 
-LABEL io.vpnhub.driver.kind="azure-openvpn" \
+LABEL io.vpnhub.driver.kind="azure" \
       io.vpnhub.driver.contract="1" \
       io.vpnhub.driver.publishable="false"
 

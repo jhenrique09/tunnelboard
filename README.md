@@ -73,7 +73,7 @@ domínios e CIDRs declarados para um cliente são enviados à VPN correspondente
   retirado: o processo de túnel
   trava em `Get DBUS session bus address` e cresce em memória sem limite, porque
   aquele build depende de uma sessão de desktop. Gateways Fortinet são atendidos
-  pelo driver `fortinet-openfortivpn`;
+  pelo driver `fortinet`;
 - WireGuard como protocolo de conexão dos clientes;
 - monitoramento em segundo plano e recuperação automática;
 - resolução automática de sobreposição por processo, usuário ou porta;
@@ -165,8 +165,8 @@ do contrato versionado descrito em
 | Driver | Cliente | Autenticação | Configuração |
 | --- | --- | --- | --- |
 | `openvpn3` | OpenVPN 3 Linux oficial, via D-Bus | password, certificate, otp | perfil `.ovpn` importado |
-| `fortinet-openfortivpn` | `openfortivpn` 1.23.1 compilado do fonte | password, otp, saml | campos do gateway |
-| `azure-openvpn` | OpenVPN 2.7.6 com o buffer do canal de controle corrigido | oidc | `azurevpnconfig.xml` importado |
+| `fortinet` | `openfortivpn` 1.23.1 compilado do fonte | password, otp, saml | campos do gateway |
+| `azure` | OpenVPN 2.7.6 com o buffer do canal de controle corrigido | oidc | `azurevpnconfig.xml` importado |
 
 O driver `gluetun-openvpn` foi removido. Entradas antigas com `type: "openvpn"`
 resolvem para `openvpn3`, que usa o mesmo perfil `.ovpn` — mas a imagem dele
@@ -839,7 +839,7 @@ O leitor de logs consulta somente esse arquivo, em todas as plataformas.
 ```bash
 python3 vpn.py drivers list
 python3 vpn.py drivers capabilities openvpn3
-python3 vpn.py drivers build fortinet-openfortivpn
+python3 vpn.py drivers build fortinet
 ```
 
 `list` mostra cada driver registrado, o que ele sabe executar e, quando indisponível,

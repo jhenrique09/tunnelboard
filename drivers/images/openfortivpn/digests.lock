@@ -1,9 +1,9 @@
 {
   "$comment": [
-    "Local build record for the fortinet-openfortivpn driver image.",
+    "Local build record for the fortinet driver image.",
     "",
     "local_build is written automatically by `python3 vpn.py drivers build",
-    "fortinet-openfortivpn`. It is how the host knows the image exists on this",
+    "fortinet`. It is how the host knows the image exists on this",
     "machine. Nothing here needs editing for that.",
     "",
     "build_args are optional overrides, empty by default. Set them only when a",
@@ -11,7 +11,7 @@
     "pins a GitHub auto-generated tag archive, which is not guaranteed byte-stable",
     "across git versions, so a recorded value there can start failing on its own."
   ],
-  "kind": "fortinet-openfortivpn",
+  "kind": "fortinet",
   "contract_version": "1",
   "publishable": false,
   "platforms": ["linux/amd64", "linux/arm64"],

@@ -1,9 +1,9 @@
 {
   "$comment": [
-    "Local build record for the azure-openvpn driver image.",
+    "Local build record for the azure driver image.",
     "",
     "local_build is written automatically by `python3 vpn.py drivers build",
-    "azure-openvpn`. It is how the host knows the image exists on this machine.",
+    "azure`. It is how the host knows the image exists on this machine.",
     "Nothing here needs editing for that.",
     "",
     "build_args are optional overrides, empty by default. OPENVPN_VERSION is pinned",
@@ -11,7 +11,7 @@
     "different series may need them regenerated. The build verifies the patched",
     "constant landed and fails if it did not."
   ],
-  "kind": "azure-openvpn",
+  "kind": "azure",
   "contract_version": "1",
   "publishable": false,
   "platforms": ["linux/amd64", "linux/arm64"],

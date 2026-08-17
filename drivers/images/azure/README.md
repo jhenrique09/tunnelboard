@@ -1,4 +1,4 @@
-# `azure-openvpn` driver image
+# `azure` driver image
 
 Azure point-to-site with Microsoft Entra ID authentication, on released OpenVPN
 source with two patches. **No Microsoft code is involved**, and that is the point.

@@ -62,7 +62,7 @@ def token_for(**claims) -> str:
 
 def config(**overrides) -> DriverConfig:
     values = {
-        "kind": "azure-openvpn",
+        "kind": "azure",
         "client": "customer-a",
         "authentication": AuthMethod.OIDC,
         "options": {"profile": "azurevpnconfig.xml"},

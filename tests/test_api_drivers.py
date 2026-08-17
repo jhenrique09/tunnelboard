@@ -58,7 +58,7 @@ class FakeTunnelAdapter:
         self.reject: str | None = None
         self.settled = Observation(
             state=TunnelState.CONNECTED,
-            kind="fortinet-openfortivpn",
+            kind="fortinet",
             client="customer-a",
             killswitch_active=True,
             proxy_listening=True,
@@ -90,7 +90,7 @@ class FakeContainerService:
         self.tunnels = tunnels
         self.calls: list[tuple] = []
         self.observation = ContainerObservation(
-            "connected", "healthy", True, None, 0, driver="fortinet-openfortivpn"
+            "connected", "healthy", True, None, 0, driver="fortinet"
         )
 
     def start(self, _settings, client):
@@ -181,7 +181,7 @@ class DriverApiTestCase(unittest.IsolatedAsyncioTestCase):
         drivers = (await self.client.get("/api/v1/drivers")).json()["items"]
         kinds = [driver["kind"] for driver in drivers]
         self.assertIn("openvpn3", kinds)
-        self.assertIn("fortinet-openfortivpn", kinds)
+        self.assertIn("fortinet", kinds)
 
         system = (await self.client.get("/api/v1/system")).json()
         # Retained as a derived alias rather than a second source of truth.
@@ -189,7 +189,7 @@ class DriverApiTestCase(unittest.IsolatedAsyncioTestCase):
 
     async def test_an_unavailable_driver_is_listed_with_its_reason(self):
         drivers = (await self.client.get("/api/v1/drivers")).json()["items"]
-        fortinet = next(item for item in drivers if item["kind"] == "fortinet-openfortivpn")
+        fortinet = next(item for item in drivers if item["kind"] == "fortinet")
         self.assertFalse(fortinet["available"])
         self.assertIn("drivers build", fortinet["unavailable_reason"])
 
@@ -221,7 +221,7 @@ class DriverApiTestCase(unittest.IsolatedAsyncioTestCase):
             "/api/v1/vpns",
             data={
                 "name": "customer-a",
-                "driver": "fortinet-openfortivpn",
+                "driver": "fortinet",
                 "authentication": "saml",
                 "driver_config": json.dumps(
                     {"gateway": "vpn.example", "port": 443, "sso_port": 8020}
@@ -232,10 +232,10 @@ class DriverApiTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status_code, 202)
         record = await self.wait_for(response.json()["operation"]["id"])
         self.assertEqual(record["status"], "succeeded", record)
-        self.assertEqual(record["result"]["driver"], "fortinet-openfortivpn")
+        self.assertEqual(record["result"]["driver"], "fortinet")
 
         stored = json.loads(self.config.read_text())["clients"][0]
-        self.assertEqual(stored["driver"], "fortinet-openfortivpn")
+        self.assertEqual(stored["driver"], "fortinet")
         self.assertNotIn("config", stored)
         self.assertEqual(stored["driver_config"]["gateway"], "vpn.example")
 
@@ -244,7 +244,7 @@ class DriverApiTestCase(unittest.IsolatedAsyncioTestCase):
             "/api/v1/vpns",
             data={
                 "name": "customer-a",
-                "driver": "fortinet-openfortivpn",
+                "driver": "fortinet",
                 "driver_config": json.dumps({"gateway": "vpn.example"}),
             },
             files={"profile": ("a.ovpn", b"client\nremote 203.0.113.10 1194\n")},
@@ -283,7 +283,7 @@ class DriverApiTestCase(unittest.IsolatedAsyncioTestCase):
                     "/api/v1/vpns",
                     data={
                         "name": "customer-a",
-                        "driver": "fortinet-openfortivpn",
+                        "driver": "fortinet",
                         "driver_config": payload,
                     },
                     headers=self.headers,
@@ -297,7 +297,7 @@ class DriverApiTestCase(unittest.IsolatedAsyncioTestCase):
             "/api/v1/vpns",
             data={
                 "name": "customer-a",
-                "driver": "fortinet-openfortivpn",
+                "driver": "fortinet",
                 "authentication": "saml",
                 "driver_config": json.dumps(
                     {"gateway": "vpn.example", "port": 443, "sso_port": 8020}
@@ -310,7 +310,7 @@ class DriverApiTestCase(unittest.IsolatedAsyncioTestCase):
     def pending(self) -> Observation:
         return Observation(
             state=TunnelState.AUTH_REQUIRED,
-            kind="fortinet-openfortivpn",
+            kind="fortinet",
             client="customer-a",
             killswitch_active=True,
             challenge=Challenge("s" * 22, AuthMethod.SAML, "Sign in", 300, 8020),
@@ -319,7 +319,7 @@ class DriverApiTestCase(unittest.IsolatedAsyncioTestCase):
     def connected(self) -> Observation:
         return Observation(
             state=TunnelState.CONNECTED,
-            kind="fortinet-openfortivpn",
+            kind="fortinet",
             client="customer-a",
             killswitch_active=True,
             proxy_listening=True,
@@ -394,8 +394,8 @@ class DriverApiTestCase(unittest.IsolatedAsyncioTestCase):
     async def test_the_listing_names_the_driver_each_connection_runs(self):
         await self.create_saml_client()
         item = (await self.client.get("/api/v1/vpns")).json()["items"][0]
-        self.assertEqual(item["driver"], "fortinet-openfortivpn")
-        self.assertEqual(item["type"], "fortinet-openfortivpn")
+        self.assertEqual(item["driver"], "fortinet")
+        self.assertEqual(item["type"], "fortinet")
         self.assertEqual(item["authentication"], "saml")
         self.assertTrue(item["experimental"])
 
@@ -484,7 +484,7 @@ class CoordinatorTest(unittest.TestCase):
                 {
                     "name": "customer-a",
                     "index": 1,
-                    "driver": "fortinet-openfortivpn",
+                    "driver": "fortinet",
                     "authentication": "saml",
                     "driver_config": {"gateway": "vpn.example", "sso_port": 8020},
                 }
@@ -500,7 +500,7 @@ class CoordinatorTest(unittest.TestCase):
     def observation(self, state: TunnelState, challenge: Challenge | None = None):
         return Observation(
             state=state,
-            kind="fortinet-openfortivpn",
+            kind="fortinet",
             client="customer-a",
             killswitch_active=True,
             proxy_listening=state is TunnelState.CONNECTED,

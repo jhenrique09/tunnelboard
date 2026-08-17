@@ -140,7 +140,7 @@ DRIVERS: tuple[DriverDescriptor, ...] = (
         devices=("/dev/net/tun:/dev/net/tun",),
     ),
     DriverDescriptor(
-        kind="fortinet-openfortivpn",
+        kind="fortinet",
         label="Fortinet SSL VPN",
         description=(
             "Fortinet SSL VPN through openfortivpn, which is the client that runs "
@@ -161,7 +161,7 @@ DRIVERS: tuple[DriverDescriptor, ...] = (
         device_cgroup_rules=("c 108:* rmw",),
     ),
     DriverDescriptor(
-        kind="azure-openvpn",
+        kind="azure",
         label="Azure VPN (Microsoft Entra ID)",
         description=(
             "Azure point-to-site with Entra ID sign-in, on released OpenVPN source "
@@ -176,7 +176,7 @@ DRIVERS: tuple[DriverDescriptor, ...] = (
         # it is downloaded. The driver derives the OpenVPN profile from it.
         profile_suffix=".xml",
         profile_format="azure",
-        image_directory="azure-openvpn",
+        image_directory="azure",
         experimental=True,
         devices=("/dev/net/tun:/dev/net/tun",),
     ),

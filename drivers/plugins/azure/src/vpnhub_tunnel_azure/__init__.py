@@ -1,6 +1,6 @@
 """Azure point-to-site tunnel driver plugin, on a patched open-source OpenVPN.
 
-Installed only in the `azure-openvpn` image. It carries no host code, no other
+Installed only in the `azure` image. It carries no host code, no other
 vendor's client, and none of Microsoft's.
 """
 

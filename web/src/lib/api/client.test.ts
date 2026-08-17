@@ -245,12 +245,12 @@ describe('driver and sign-in endpoints', () => {
     const client = new VpnHubClient(transport);
     await client.createVpn({
       name: 'customer-a',
-      driver: 'fortinet-openfortivpn',
+      driver: 'fortinet',
       authentication: 'saml',
       driverConfig: { gateway: 'vpn.example', sso_port: 8020 }
     });
     const body = transport.calls[0].init?.body as FormData;
-    expect(body.get('driver')).toBe('fortinet-openfortivpn');
+    expect(body.get('driver')).toBe('fortinet');
     expect(body.get('authentication')).toBe('saml');
     expect(body.get('driver_config')).toBe(
       JSON.stringify({ gateway: 'vpn.example', sso_port: 8020 })
@@ -263,7 +263,7 @@ describe('driver and sign-in endpoints', () => {
     const client = new VpnHubClient(transport);
     await client.createVpn({
       name: 'alpha',
-      driver: 'openvpn3-linux',
+      driver: 'openvpn3',
       profile: new File(['client'], 'alpha.ovpn')
     });
     const body = transport.calls[0].init?.body as FormData;

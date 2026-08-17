@@ -41,7 +41,7 @@ def config(**overrides) -> DriverConfig:
     }
     options.update(overrides.pop("options", {}))
     values = {
-        "kind": "fortinet-openfortivpn",
+        "kind": "fortinet",
         "client": "customer-a",
         "authentication": AuthMethod.PASSWORD,
         "options": options,

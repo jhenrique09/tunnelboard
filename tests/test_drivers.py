@@ -65,7 +65,7 @@ class RegistryTest(unittest.TestCase):
         self.assertIn("openvpn3", SUPPORTED_VPN_TYPES)
 
     def test_a_gateway_driver_declares_no_profile(self):
-        fortinet = DRIVERS_BY_KIND["fortinet-openfortivpn"]
+        fortinet = DRIVERS_BY_KIND["fortinet"]
         self.assertIsNone(fortinet.profile_suffix)
         self.assertFalse(fortinet.needs_profile)
         self.assertEqual(fortinet.required_options, ("gateway",))
@@ -93,16 +93,16 @@ class RegistryTest(unittest.TestCase):
         claiming = {
             driver.kind for driver in DRIVERS if AuthMethod.SAML in driver.auth_methods
         }
-        self.assertEqual(claiming, {"fortinet-openfortivpn"})
+        self.assertEqual(claiming, {"fortinet"})
 
     def test_the_browser_oauth_method_belongs_to_the_azure_driver_only(self):
         claiming = {
             driver.kind for driver in DRIVERS if AuthMethod.OIDC in driver.auth_methods
         }
-        self.assertEqual(claiming, {"azure-openvpn"})
+        self.assertEqual(claiming, {"azure"})
 
     def test_the_azure_driver_imports_a_vendor_profile_it_converts_itself(self):
-        azure = DRIVERS_BY_KIND["azure-openvpn"]
+        azure = DRIVERS_BY_KIND["azure"]
         self.assertEqual(azure.profile_suffix, ".xml")
         self.assertEqual(azure.profile_format, "azure")
         # The host normalises .ovpn files; running that over vendor XML would be
@@ -116,7 +116,7 @@ class RegistryTest(unittest.TestCase):
         self.assertEqual(normalising, {"openvpn3"})
 
     def test_the_azure_driver_needs_no_privileged_device_work(self):
-        azure = DRIVERS_BY_KIND["azure-openvpn"]
+        azure = DRIVERS_BY_KIND["azure"]
         self.assertEqual(azure.capabilities_added, ("NET_ADMIN",))
         self.assertEqual(azure.device_cgroup_rules, ())
 
@@ -139,7 +139,7 @@ class AuthenticationSelectionTest(unittest.TestCase):
 
     def test_a_declared_method_is_accepted(self):
         self.assertIs(
-            parse_authentication("saml", "fortinet-openfortivpn", "label"),
+            parse_authentication("saml", "fortinet", "label"),
             AuthMethod.SAML,
         )
 
@@ -268,7 +268,7 @@ class ImagePinTest(unittest.TestCase):
         self.assertTrue(entries["openvpn3"]["unavailable_reason"])
 
     def test_the_catalogue_carries_capabilities_inline(self):
-        entry = next(item for item in catalogue() if item["kind"] == "fortinet-openfortivpn")
+        entry = next(item for item in catalogue() if item["kind"] == "fortinet")
         self.assertEqual(entry["auth_methods"], ["password", "otp", "saml"])
         self.assertFalse(entry["needs_profile"])
 

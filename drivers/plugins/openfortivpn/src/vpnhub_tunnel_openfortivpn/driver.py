@@ -54,7 +54,7 @@ from vpnhub_tunnel_contract import (
 )
 
 
-KIND = "fortinet-openfortivpn"
+KIND = "fortinet"
 BINARY = "openfortivpn"
 PPP_DEVICE = "/dev/ppp"
 PPP_MAJOR = 108

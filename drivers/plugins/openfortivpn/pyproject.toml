@@ -10,7 +10,7 @@ requires-python = ">=3.11"
 dependencies = ["vpnhub-tunnel-agent==1.0.0"]
 
 [project.entry-points.vpnhub_tunnel_drivers]
-fortinet-openfortivpn = "vpnhub_tunnel_openfortivpn.driver:OpenfortivpnPlugin"
+fortinet = "vpnhub_tunnel_openfortivpn.driver:OpenfortivpnPlugin"
 
 [tool.setuptools]
 package-dir = { "" = "src" }
