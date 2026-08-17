@@ -9,6 +9,7 @@ inside the driver image; nothing here branches on a vendor.
 
 from __future__ import annotations
 
+import contextlib
 import ipaddress
 import json
 import re
@@ -41,6 +42,7 @@ from .core import (
     write_driver_config,
 )
 from .errors import VpnHubError
+from .images import identify_container, record_store
 from .runtime import RuntimeAdapter, resolve_runtime
 
 
@@ -266,6 +268,31 @@ class TunnelAdapter:
         self.runner = runner
         self.runtime_resolver = runtime_resolver
 
+    def _identify(
+        self, settings: Settings, client: Client, runtime: RuntimeAdapter
+    ):
+        """Refuse to speak to a container that is not the one we started.
+
+        A container name is not proof of anything: whatever can reach the daemon
+        can create `vpnhub-<client>`. This matters most one line below, where a
+        credential is piped into `exec` — doing that to somebody else's container
+        would hand it to them.
+        """
+        name = f"vpnhub-{client.name}"
+        result = self.runner(runtime.inspect_command(name))
+        if result.returncode != 0:
+            return identify_container(name, None, None, None)
+        try:
+            document = json.loads(result.stdout)
+        except json.JSONDecodeError:
+            return identify_container(name, None, None, None)
+        trusted, _ = record_store(settings.source.parent).recorded(client.driver)
+        image = document.get("image") if isinstance(document, dict) else None
+        labels = document.get("labels") if isinstance(document, dict) else None
+        return identify_container(
+            name, labels, image if isinstance(image, str) and image else None, trusted
+        )
+
     def _exec(
         self,
         settings: Settings,
@@ -276,6 +303,9 @@ class TunnelAdapter:
         timeout: float = STATUS_TIMEOUT,
     ) -> subprocess.CompletedProcess[str]:
         runtime = self.runtime_resolver(settings.container_runtime)
+        identity = self._identify(settings, client, runtime)
+        if not identity.ours:
+            raise VpnHubError(identity.reason or "the container could not be identified")
         arguments = runtime.exec_command(
             f"vpnhub-{client.name}",
             [DRIVER_ENTRYPOINT, *command],
@@ -286,7 +316,10 @@ class TunnelAdapter:
 
     def status(self, settings: Settings, client: Client) -> DriverStatus:
         """Ask the running driver what it is doing. Bounded, typed JSON only."""
-        result = self._exec(settings, client, [COMMAND_STATUS, "--json"])
+        try:
+            result = self._exec(settings, client, [COMMAND_STATUS, "--json"])
+        except VpnHubError as error:
+            return DriverStatus(None, str(error))
         if result.returncode != 0:
             return DriverStatus(
                 None,
@@ -343,7 +376,8 @@ class TunnelAdapter:
 
     def stop(self, settings: Settings, client: Client) -> None:
         """Ask the driver to close the endpoint and stop the tunnel, in that order."""
-        self._exec(settings, client, [COMMAND_STOP])
+        with contextlib.suppress(VpnHubError):
+            self._exec(settings, client, [COMMAND_STOP])
 
     def sign_in_url(self, client: Client) -> str | None:
         """Build the gateway sign-in URL, for a driver that cannot build its own.

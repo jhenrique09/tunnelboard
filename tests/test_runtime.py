@@ -85,10 +85,9 @@ class RuntimeAdapterTestCase(unittest.TestCase):
         adapter = RuntimeAdapter("podman", "/opt/bin/podman", "podman")
         compose = adapter.compose_command("vpnhub-acme", Path("compose.yaml"))
         self.assertEqual(compose[:4], ["/opt/bin/podman", "compose", "--project-name", "vpnhub-acme"])
-        self.assertEqual(
-            adapter.inspect_command("vpnhub-acme"),
-            ["/opt/bin/podman", "inspect", "--format", "{{json .State}}", "vpnhub-acme"],
-        )
+        inspect = adapter.inspect_command("vpnhub-acme")
+        self.assertEqual(inspect[:3], ["/opt/bin/podman", "inspect", "--format"])
+        self.assertEqual(inspect[-1], "vpnhub-acme")
         self.assertEqual(
             adapter.exec_command("vpnhub-acme", ["/bin/sh"], True),
             ["/opt/bin/podman", "exec", "-it", "vpnhub-acme", "/bin/sh"],

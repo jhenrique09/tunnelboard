@@ -16,6 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from starlette.staticfiles import StaticFiles
 
 from .auth import AuthCoordinator, has_stored_credentials
+from .build import ensure_image
 from .clients import (
     MAX_BUNDLE_BYTES,
     MAX_PROFILE_BYTES,
@@ -35,12 +36,9 @@ from .core import (
     load_settings,
     sing_box_service_state,
 )
-from .drivers import (
-    catalogue,
-    driver_for,
-    image_probe,
-    resolve_driver_kind,
-)
+from .drivers import catalogue, driver_for, resolve_driver_kind
+from .drivers import trust as driver_trust
+from .images import record_store
 from .errors import RouteConflictError, VpnHubError
 from .host_tun import host_tun_provider
 from .installation import install_configured_sing_box
@@ -206,6 +204,7 @@ def create_app(
     state_store: VpnStateStore | None = None,
     sing_box_installer=install_configured_sing_box,
     route_apply_service: RouteApplyService | None = None,
+    image_builder=ensure_image,
 ) -> FastAPI:
     ensure_local_config(config_path)
     repository = ConfigRepository(config_path)
@@ -288,17 +287,26 @@ def create_app(
         )
 
     def driver_catalogue():
-        """List every driver with its capabilities and why it is or is not usable.
+        """List every driver with its capabilities and the state of its image.
 
-        Availability is computed from the prerequisite probe, not from the registry
-        alone: a driver whose image is missing is listed as unavailable with the
-        reason, so the wizard can disable it and say why rather than hide it.
+        A missing image no longer makes a driver unselectable: starting one builds
+        it. What the catalogue reports is whether that build is going to happen, so
+        the interface can say "this will be built first" instead of "unavailable".
         """
+        settings = load_settings(config_path)
+        store = record_store(config_path.resolve().parent)
         try:
-            runtime = resolve_runtime(load_settings(config_path).container_runtime)
+            runtime = resolve_runtime(settings.container_runtime)
+            runner = default_runner
         except VpnHubError:
-            return catalogue()
-        return catalogue(probe=image_probe(runtime, default_runner))
+            runtime, runner = None, None
+        items = []
+        for entry in catalogue():
+            descriptor = driver_for(entry["kind"])
+            trust = driver_trust(descriptor, store, runtime, runner)
+            items.append({**entry, **trust.to_dict(), "available": True,
+                          "unavailable_reason": None})
+        return items
 
     @app.get(f"/api/{API_VERSION}/system")
     def system_info():
@@ -417,6 +425,7 @@ def create_app(
             update("validating", f"Validating the {imported.descriptor.label} connection")
             client, warnings = clients.create(imported)
             settings = load_settings(config_path)
+            image_builder(settings, client, update)
             update("starting_container", f"Starting the isolated {client.name} container")
             containers.start(settings, client)
             auth.await_authentication(settings, client, update)
@@ -446,6 +455,7 @@ def create_app(
 
         def work(update):
             if action == "start":
+                image_builder(settings, selected, update)
                 update("starting_container", f"Starting {client_name}")
                 containers.start(settings, selected)
                 # The pause, if there is one. It returns immediately when the driver
@@ -458,6 +468,7 @@ def create_app(
                 update("stopping_container", f"Stopping {client_name}")
                 containers.stop(settings, selected)
             elif action == "restart":
+                image_builder(settings, selected, update)
                 update("restarting_container", f"Restarting {client_name}")
                 containers.restart(settings, selected)
                 update("testing_connection", "Waiting for health and local SOCKS")
@@ -465,6 +476,7 @@ def create_app(
             elif action == "test":
                 started_for_test = not containers.is_running(settings, selected)
                 if started_for_test:
+                    image_builder(settings, selected, update)
                     update("starting_container", f"Starting {client_name} before testing")
                     containers.start(settings, selected)
                 update("testing_connection", "Checking container health and local SOCKS")

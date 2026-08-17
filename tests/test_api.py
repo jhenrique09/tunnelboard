@@ -457,6 +457,8 @@ class OnboardingApiTestCase(unittest.IsolatedAsyncioTestCase):
             ),
             container_service=self.containers,
             operation_executor=self.executor,
+            # No real image is built in a test; the build path has its own.
+            image_builder=lambda *_args, **_kwargs: None,
         )
         self.client = AsyncClient(
             transport=ASGITransport(app=app), base_url="http://127.0.0.1:8844"

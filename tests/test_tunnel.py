@@ -16,6 +16,7 @@ from vpnhub.core import (
     render_driver_compose,
 )
 from vpnhub.errors import VpnHubError
+from vpnhub.images import record_store
 from vpnhub.runtime import RuntimeAdapter
 from vpnhub.tunnel import (
     TunnelAdapter,
@@ -412,10 +413,16 @@ class ComposeRenderingTest(unittest.TestCase):
         self.assertIn("./config:/vpnhub/config:ro", render_driver_compose(self.client()))
 
 
+TRUSTED_IMAGE = "sha256:" + "e" * 64
+
+
 class StubSettings:
-    """Only what the adapter reads: which container runtime to talk to."""
+    """Only what the adapter reads: the runtime, and where local state lives."""
 
     container_runtime = "docker"
+
+    def __init__(self, root: Path) -> None:
+        self.source = root / "clients.json"
 
 
 class FakeRuntimeResolver:
@@ -427,11 +434,27 @@ class FakeRuntimeResolver:
 
 
 class TunnelAdapterTest(unittest.TestCase):
-    def adapter(self, returncode: int = 0, stdout: str = "", stderr: str = ""):
+    def settings(self, *, trusted: bool = True) -> StubSettings:
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        if trusted:
+            record_store(root).record("fortinet", TRUSTED_IMAGE)
+        return StubSettings(root)
+
+    def adapter(self, returncode: int = 0, stdout: str = "", stderr: str = "",
+                *, image: str = TRUSTED_IMAGE, project: str = "vpnhub-customer-a"):
         self.calls: list[dict] = []
+        inspection = json.dumps(
+            {
+                "state": {"Running": True},
+                "image": image,
+                "labels": {"com.docker.compose.project": project},
+            }
+        )
 
         def runner(arguments, *, stdin=None, timeout=None):
             self.calls.append({"arguments": list(arguments), "stdin": stdin})
+            if "inspect" in arguments:
+                return subprocess.CompletedProcess(arguments, 0, inspection, "")
             return subprocess.CompletedProcess(arguments, returncode, stdout, stderr)
 
         return TunnelAdapter(runner=runner, runtime_resolver=FakeRuntimeResolver())
@@ -460,20 +483,20 @@ class TunnelAdapterTest(unittest.TestCase):
 
     def test_status_is_read_as_typed_json(self):
         adapter = self.adapter(stdout=json.dumps(observation().to_dict()))
-        status = adapter.status(StubSettings(), self.client())
+        status = adapter.status(self.settings(), self.client())
         self.assertTrue(status.reachable)
         self.assertIs(status.observation.state, TunnelState.CONNECTED)
 
     def test_the_status_command_is_an_argument_array(self):
         adapter = self.adapter(stdout=json.dumps(observation().to_dict()))
-        adapter.status(StubSettings(), self.client())
-        arguments = self.calls[0]["arguments"]
+        adapter.status(self.settings(), self.client())
+        arguments = self.calls[-1]["arguments"]
         self.assertEqual(arguments[:3], ["/usr/bin/docker", "exec", "vpnhub-customer-a"])
         self.assertIn("vpnhub-driver", arguments)
 
     def test_an_unreachable_driver_is_reported_rather_than_raised(self):
         adapter = self.adapter(returncode=1, stderr='{"error": "not running"}')
-        status = adapter.status(StubSettings(), self.client())
+        status = adapter.status(self.settings(), self.client())
         self.assertFalse(status.reachable)
         self.assertEqual(status.error, "not running")
 
@@ -481,14 +504,14 @@ class TunnelAdapterTest(unittest.TestCase):
         payload = observation().to_dict()
         payload["contract_version"] = "99"
         adapter = self.adapter(stdout=json.dumps(payload))
-        status = adapter.status(StubSettings(), self.client())
+        status = adapter.status(self.settings(), self.client())
         self.assertFalse(status.reachable)
         self.assertIn("unusable status", status.error)
 
     def test_an_answer_travels_on_stdin_and_never_in_the_argument_list(self):
         adapter = self.adapter(stdout='{"accepted": true}')
-        adapter.submit_auth(StubSettings(), self.client(), "c" * 22, {"password": "hunter2"})
-        call = self.calls[0]
+        adapter.submit_auth(self.settings(), self.client(), "c" * 22, {"password": "hunter2"})
+        call = self.calls[-1]
         self.assertIn("hunter2", call["stdin"])
         self.assertNotIn("hunter2", " ".join(call["arguments"]))
         self.assertIn("-i", call["arguments"])
@@ -496,14 +519,36 @@ class TunnelAdapterTest(unittest.TestCase):
     def test_a_rejected_answer_raises_with_the_sanitized_reason(self):
         adapter = self.adapter(returncode=1, stderr='{"error": "challenge expired"}')
         with self.assertRaises(VpnHubError) as raised:
-            adapter.submit_auth(StubSettings(), self.client(), "c" * 22, {"password": "x"})
+            adapter.submit_auth(self.settings(), self.client(), "c" * 22, {"password": "x"})
         self.assertEqual(str(raised.exception), "challenge expired")
 
     def test_an_empty_answer_is_refused_before_it_reaches_the_container(self):
         adapter = self.adapter()
         with self.assertRaises(VpnHubError):
-            adapter.submit_auth(StubSettings(), self.client(), "c" * 22, {})
+            adapter.submit_auth(self.settings(), self.client(), "c" * 22, {})
         self.assertEqual(self.calls, [])
+
+    def test_a_container_running_another_image_is_never_spoken_to(self):
+        # This is the gate that matters: the next line down pipes a credential into
+        # `exec`, and a name is not proof of whose container it is.
+        adapter = self.adapter(image="sha256:" + "f" * 64)
+        status = adapter.status(self.settings(), self.client())
+        self.assertFalse(status.reachable)
+        self.assertIn("not running the image", status.error)
+        self.assertFalse([call for call in self.calls if "exec" in call["arguments"]])
+
+    def test_an_answer_is_never_piped_into_an_unidentified_container(self):
+        adapter = self.adapter(image="sha256:" + "f" * 64)
+        with self.assertRaises(VpnHubError):
+            adapter.submit_auth(
+                self.settings(), self.client(), "c" * 22, {"password": "hunter2"}
+            )
+        self.assertFalse([call for call in self.calls if call["stdin"]])
+
+    def test_an_image_never_built_here_is_not_trusted_by_its_tag(self):
+        adapter = self.adapter()
+        status = adapter.status(self.settings(trusted=False), self.client())
+        self.assertFalse(status.reachable)
 
     def test_the_sign_in_url_is_built_from_configuration_not_scraped(self):
         adapter = self.adapter()

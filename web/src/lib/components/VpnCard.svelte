@@ -63,7 +63,12 @@
   </div>
   <!-- Losing leak protection changes what the product guarantees, so it sits on the
        card rather than in a diagnostics panel. -->
-  {#if vpn.killswitch_active === false}
+  {#if vpn.container_identity && vpn.container_identity !== 'ours' && vpn.container_identity !== 'missing'}
+    <p class="last-error">
+      A container is using this connection's name but is not the one VPN Hub started.
+      It will not be inspected or sent credentials. {vpn.container_identity_reason}
+    </p>
+  {:else if vpn.killswitch_active === false}
     <p class="last-error">
       Leak protection is not active. The local endpoint is closed until it is restored.
     </p>

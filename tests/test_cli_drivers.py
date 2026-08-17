@@ -16,6 +16,7 @@ from vpnhub import drivers
 from vpnhub.core import build_parser, read_auth_response
 from vpnhub.drivers import DRIVERS_BY_KIND, build_local_image, local_image_reference
 from vpnhub.errors import VpnHubError
+from vpnhub.images import ImageRecordStore
 from vpnhub.runtime import RuntimeAdapter
 
 
@@ -96,6 +97,7 @@ class LocalBuildTest(unittest.TestCase):
         self.lock = self.directory / "openvpn3" / "digests.lock"
         self.lock.parent.mkdir(parents=True)
         self.runtime = RuntimeAdapter("docker", "/usr/bin/docker", "orbstack")
+        self.store = ImageRecordStore(self.directory / "driver-images.json")
         self.commands: list[list[str]] = []
         self.write({"BASE_REF": "ubuntu:24.04", "OPENVPN3_VERSION": "3.1.0"})
 
@@ -118,15 +120,18 @@ class LocalBuildTest(unittest.TestCase):
 
         return run
 
-    def test_a_successful_build_records_the_digest_it_produced(self):
+    def test_a_successful_build_records_the_id_it_produced(self):
+        # That recorded ID is what every later check compares against, so an image
+        # wearing this tag that we did not build is never started.
         digest = build_local_image(
             self.driver,
             self.runtime,
             self.runner(),
             probe=lambda _reference: DIGEST,
+            store=self.store,
         )
         self.assertEqual(digest, DIGEST)
-        self.assertEqual(drivers.read_pins(self.driver).image_digest, DIGEST)
+        self.assertEqual(self.store.recorded("openvpn3")[0], DIGEST)
 
     def test_the_image_is_built_and_never_pulled(self):
         build_local_image(
@@ -140,11 +145,12 @@ class LocalBuildTest(unittest.TestCase):
     def test_a_build_without_overrides_works_and_is_recorded(self):
         self.write({"BASE_REF": "", "OPENVPN3_VERSION": ""})
         build_local_image(
-            self.driver, self.runtime, self.runner(), probe=lambda _r: DIGEST
+            self.driver, self.runtime, self.runner(), probe=lambda _r: DIGEST,
+            store=self.store,
         )
         # No --build-arg at all: the Dockerfile defaults decide.
         self.assertNotIn("--build-arg", self.commands[0])
-        self.assertEqual(drivers.read_pins(self.driver).image_digest, DIGEST)
+        self.assertEqual(self.store.recorded("openvpn3")[0], DIGEST)
 
     def test_only_the_overrides_that_were_set_are_passed(self):
         self.write({"BASE_REF": "", "OPENVPN3_VERSION": "3.1.0"})
@@ -160,7 +166,7 @@ class LocalBuildTest(unittest.TestCase):
             build_local_image(
                 self.driver, self.runtime, self.runner(returncode=1, stdout="boom")
             )
-        self.assertIsNone(drivers.read_pins(self.driver).image_digest)
+        self.assertIsNone(self.store.recorded("openvpn3")[0])
 
     def test_a_build_that_leaves_no_image_records_nothing(self):
         with self.assertRaises(VpnHubError) as raised:
@@ -168,7 +174,7 @@ class LocalBuildTest(unittest.TestCase):
                 self.driver, self.runtime, self.runner(), probe=lambda _r: None
             )
         self.assertIn("not present", str(raised.exception))
-        self.assertIsNone(drivers.read_pins(self.driver).image_digest)
+        self.assertIsNone(self.store.recorded("openvpn3")[0])
 
     def test_a_driver_without_a_local_image_has_nothing_to_build(self):
         published = replace(self.driver, image_directory=None)
@@ -177,11 +183,14 @@ class LocalBuildTest(unittest.TestCase):
 
 
 class ListingTest(unittest.TestCase):
-    def test_every_driver_is_listed_with_a_verdict(self):
+    def test_every_driver_is_listed_with_its_image_state(self):
         from vpnhub.core import command_drivers
+
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
 
         class Stub:
             container_runtime = "does-not-exist"
+            source = directory / "clients.json"
 
         buffer = io.StringIO()
         with redirect_stdout(buffer):
@@ -190,8 +199,9 @@ class ListingTest(unittest.TestCase):
         for kind in DRIVERS_BY_KIND:
             with self.subTest(kind=kind):
                 self.assertIn(kind, output)
-        # An unavailable driver is shown with its reason, never hidden.
-        self.assertIn("unavailable:", output)
+        # A driver whose image is missing says so, and says it will be built.
+        self.assertIn("has not been built", output)
+        self.assertIn("built automatically", output)
 
 
 if __name__ == "__main__":

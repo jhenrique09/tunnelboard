@@ -1,34 +1,29 @@
 {
   "$comment": [
-    "Local build record for the openvpn3 driver image.",
+    "Optional build overrides for the openvpn3 driver image, empty by default.",
     "",
-    "local_build is written automatically by `python3 vpn.py drivers build",
-    "openvpn3`. It is how the host knows the image exists on this machine, so",
-    "a driver that was never built is reported as unavailable with the command that",
-    "fixes it instead of failing at start time. Nothing here needs editing for that.",
+    "Leave them empty and the image tracks its Dockerfile defaults, which is what",
+    "you want for something rebuilt on the machine that runs it: a rebuild picks",
+    "up security fixes rather than freezing a base that no longer has them. Set",
+    "them only when a specific build has to be reproduced exactly.",
     "",
-    "build_args are optional overrides, empty by default. Leave them empty and the",
-    "image tracks the pinned repository suite, which is what you want for an image",
-    "rebuilt on the machine that runs it: a rebuild picks up security fixes rather",
-    "than freezing a base that no longer has them. Set them only when a specific",
-    "build has to be reproduced exactly.",
-    "",
-    "BASE_REF accepts a digest reference such as ubuntu:24.04@sha256:<digest>;",
-    "OPENVPN3_VERSION accepts an exact apt version string;",
-    "OPENVPN3_SIGNING_SHA256 accepts the checksum of the repository signing key."
+    "What the last build produced is NOT recorded here. That is a fact about one",
+    "machine, so it lives in data/driver-images.json, which is not tracked and is",
+    "not reachable from the container daemon. Every start compares the image",
+    "present against that record, so an image wearing this tag that VPN Hub did",
+    "not build is rebuilt rather than started."
   ],
   "kind": "openvpn3",
   "contract_version": "1",
   "publishable": false,
-  "platforms": ["linux/amd64", "linux/arm64"],
+  "platforms": [
+    "linux/amd64",
+    "linux/arm64"
+  ],
   "build_args": {
     "BASE_REF": "",
     "OPENVPN3_SUITE": "noble",
     "OPENVPN3_VERSION": "",
     "OPENVPN3_SIGNING_SHA256": ""
-  },
-  "local_build": {
-    "image_digest": null,
-    "built_at": null
   }
 }

@@ -8,16 +8,40 @@ from unittest.mock import patch
 from vpnhub.containers import ContainerService
 from vpnhub.core import load_settings
 from vpnhub.errors import VpnHubError
+from vpnhub.images import record_store
 from vpnhub.runtime import RuntimeAdapter
 
 
+TRUSTED_IMAGE = "sha256:" + "a" * 64
+
+
+def inspection(state: dict, *, image: str = TRUSTED_IMAGE, project: str = "vpnhub-alpha") -> str:
+    """Render what `inspect_command` now returns: state, image identity, labels.
+
+    The service refuses to read a container it cannot identify, so a fixture has to
+    look like one VPN Hub started rather than merely answer to the name.
+    """
+    return json.dumps(
+        {
+            "state": state,
+            "image": image,
+            "labels": {"com.docker.compose.project": project},
+        }
+    )
+
+
 class RecordingRunner:
-    def __init__(self, responses=None):
+    def __init__(self, responses=None, *, image=TRUSTED_IMAGE):
         self.calls = []
         self.responses = list(responses or [])
+        self.image = image
 
     def __call__(self, arguments):
         self.calls.append(list(arguments))
+        # The service verifies the image before starting anything, so a runner that
+        # answers nothing would look like a runtime with no image at all.
+        if "image" in arguments and "inspect" in arguments:
+            return subprocess.CompletedProcess(arguments, 0, f"{self.image}\n", "")
         if self.responses:
             return self.responses.pop(0)
         return subprocess.CompletedProcess(arguments, 0, "", "")
@@ -35,7 +59,7 @@ class ContainerServiceTestCase(unittest.TestCase):
                 "clash_api": "127.0.0.1:9090",
                 "block_quic": True,
             },
-                    "container_runtime": "auto",
+            "container_runtime": "auto",
             "clients": [
                 {
                     "name": "alpha",
@@ -67,18 +91,20 @@ class ContainerServiceTestCase(unittest.TestCase):
     def test_start_uses_runtime_compose_command(self):
         with tempfile.TemporaryDirectory() as temporary:
             settings, client = self.make_settings(temporary)
+            record_store(Path(temporary)).record(client.driver, TRUSTED_IMAGE)
             runner = RecordingRunner()
             runtime = RuntimeAdapter("podman", "/opt/podman", "podman")
             service = ContainerService(runner, lambda _preference: runtime)
             service.start(settings, client)
             self.assertEqual(runner.calls[0][0], "/opt/podman")
             self.assertEqual(
-                runner.calls[0][-3:], ["up", "--detach", "--remove-orphans"]
+                runner.calls[-1][-3:], ["up", "--detach", "--remove-orphans"]
             )
 
     def test_start_and_restart_refresh_runtime_profile(self):
         with tempfile.TemporaryDirectory() as temporary:
             settings, client = self.make_settings(temporary)
+            record_store(Path(temporary)).record(client.driver, TRUSTED_IMAGE)
             runner = RecordingRunner()
             prepared = []
             runtime = RuntimeAdapter("docker", "docker", "docker-engine")
@@ -93,16 +119,14 @@ class ContainerServiceTestCase(unittest.TestCase):
 
             self.assertEqual(prepared, ["alpha", "alpha"])
             self.assertEqual(
-                runner.calls[1][-4:],
+                runner.calls[-1][-4:],
                 ["up", "--detach", "--remove-orphans", "--force-recreate"],
             )
 
     def test_wait_ready_requires_healthy_container_and_socks(self):
         with tempfile.TemporaryDirectory() as temporary:
             settings, client = self.make_settings(temporary)
-            state = json.dumps(
-                {"Status": "running", "Running": True, "Health": {"Status": "healthy"}}
-            )
+            state = inspection({"Status": "running", "Running": True, "Health": {"Status": "healthy"}})
             runner = RecordingRunner([subprocess.CompletedProcess([], 0, state, "")])
             runtime = RuntimeAdapter("docker", "docker", "docker-engine")
             service = ContainerService(runner, lambda _preference: runtime)
@@ -132,9 +156,7 @@ class ContainerServiceTestCase(unittest.TestCase):
     def test_wait_ready_bypasses_a_cached_negative_probe(self):
         with tempfile.TemporaryDirectory() as temporary:
             settings, client = self.make_settings(temporary)
-            state = json.dumps(
-                {"Status": "running", "Running": True, "Health": {"Status": "healthy"}}
-            )
+            state = inspection({"Status": "running", "Running": True, "Health": {"Status": "healthy"}})
             runner = RecordingRunner([subprocess.CompletedProcess([], 0, state, "")])
             runtime = RuntimeAdapter("docker", "docker", "docker-engine")
             service = ContainerService(runner, lambda _preference: runtime)
@@ -151,7 +173,7 @@ class ContainerServiceTestCase(unittest.TestCase):
     def test_wait_ready_fails_after_bounded_restart_attempts(self):
         with tempfile.TemporaryDirectory() as temporary:
             settings, client = self.make_settings(temporary)
-            state = json.dumps({"Status": "restarting", "Running": True})
+            state = inspection({"Status": "restarting", "Running": True})
             runner = RecordingRunner(
                 [
                     subprocess.CompletedProcess([], 0, state, ""),
@@ -175,7 +197,7 @@ class ContainerServiceTestCase(unittest.TestCase):
             runner = RecordingRunner(
                 [
                     subprocess.CompletedProcess(
-                        [], 0, json.dumps({"Running": True}), ""
+                        [], 0, inspection({"Running": True}), ""
                     ),
                     subprocess.CompletedProcess([], 1, "", "not found"),
                 ]
@@ -221,14 +243,13 @@ class ContainerServiceTestCase(unittest.TestCase):
     def test_inspect_maps_safe_state_without_full_container_metadata(self):
         with tempfile.TemporaryDirectory() as temporary:
             settings, client = self.make_settings(temporary)
-            state = json.dumps(
-                {
+            record_store(Path(temporary)).record(client.driver, TRUSTED_IMAGE)
+            state = inspection({
                     "Status": "running",
                     "Running": True,
                     "StartedAt": "2026-08-13T12:00:00Z",
                     "Health": {"Status": "healthy"},
-                }
-            )
+                })
             runner = RecordingRunner(
                 [
                     subprocess.CompletedProcess([], 0, state, ""),
@@ -241,8 +262,46 @@ class ContainerServiceTestCase(unittest.TestCase):
                 observation = service.inspect(settings, client)
             self.assertEqual(observation.status, "connected")
             self.assertEqual(observation.restart_count, 3)
-            self.assertIn("{{json .State}}", runner.calls[0])
-            self.assertNotIn("{{json .}}", runner.calls[0])
+            self.assertEqual(observation.identity, "ours")
+            self.assertTrue(any("{{json .State}}" in item for item in runner.calls[0]))
+
+    def test_a_container_running_another_image_is_not_read_as_ours(self):
+        # A container name is not proof of anything: whatever can reach the daemon
+        # can create one called vpnhub-<client>. The image it runs is what settles it.
+        with tempfile.TemporaryDirectory() as temporary:
+            settings, client = self.make_settings(temporary)
+            record_store(Path(temporary)).record(client.driver, TRUSTED_IMAGE)
+            state = inspection(
+                {"Status": "running", "Running": True}, image="sha256:" + "b" * 64
+            )
+            runner = RecordingRunner([subprocess.CompletedProcess([], 0, state, "")])
+            runtime = RuntimeAdapter("docker", "docker", "docker-engine")
+            service = ContainerService(runner, lambda _preference: runtime)
+            observation = service.inspect(settings, client)
+            self.assertEqual(observation.status, "foreign")
+            self.assertEqual(observation.identity, "foreign_image")
+            self.assertIn("not running the image", observation.error)
+
+    def test_a_container_outside_the_compose_project_is_not_ours_either(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            settings, client = self.make_settings(temporary)
+            record_store(Path(temporary)).record(client.driver, TRUSTED_IMAGE)
+            state = inspection({"Status": "running", "Running": True}, project="other")
+            runner = RecordingRunner([subprocess.CompletedProcess([], 0, state, "")])
+            runtime = RuntimeAdapter("docker", "docker", "docker-engine")
+            service = ContainerService(runner, lambda _preference: runtime)
+            self.assertEqual(
+                service.inspect(settings, client).identity, "foreign_project"
+            )
+
+    def test_an_image_that_was_never_built_here_is_never_trusted(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            settings, client = self.make_settings(temporary)
+            state = inspection({"Status": "running", "Running": True})
+            runner = RecordingRunner([subprocess.CompletedProcess([], 0, state, "")])
+            runtime = RuntimeAdapter("docker", "docker", "docker-engine")
+            service = ContainerService(runner, lambda _preference: runtime)
+            self.assertEqual(service.inspect(settings, client).identity, "foreign_image")
 
 
 if __name__ == "__main__":

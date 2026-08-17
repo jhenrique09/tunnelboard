@@ -58,7 +58,21 @@ class RuntimeAdapter:
         ]
 
     def inspect_command(self, container: str) -> list[str]:
-        return [self.executable, "inspect", "--format", "{{json .State}}", container]
+        """Read state, image identity and labels in one call.
+
+        The image ID comes back with the state because a container's name proves
+        nothing about what is inside it. Anything that can reach the daemon can
+        create a container called `vpnhub-<client>`; only the image it was started
+        from says whether it is ours.
+        """
+        return [
+            self.executable,
+            "inspect",
+            "--format",
+            '{"state": {{json .State}}, "image": {{json .Image}}, '
+            '"labels": {{json .Config.Labels}}}',
+            container,
+        ]
 
     def restart_count_command(self, container: str) -> list[str]:
         return [self.executable, "inspect", "--format", "{{.RestartCount}}", container]

@@ -140,6 +140,8 @@ class DriverApiTestCase(unittest.IsolatedAsyncioTestCase):
             ),
             container_service=self.containers,
             operation_executor=self.executor,
+            # No real image is built in a test; the build path has its own.
+            image_builder=lambda *_args, **_kwargs: None,
         )
         self.client = AsyncClient(
             transport=ASGITransport(app=app), base_url="http://127.0.0.1:8844"
@@ -186,11 +188,14 @@ class DriverApiTestCase(unittest.IsolatedAsyncioTestCase):
         # There is no second list to drift from it.
         self.assertNotIn("supported_vpn_types", (await self.client.get("/api/v1/system")).json())
 
-    async def test_an_unavailable_driver_is_listed_with_its_reason(self):
+    async def test_a_driver_whose_image_is_missing_is_still_selectable(self):
+        # Starting it builds the image, so reporting it as unavailable would be
+        # wrong: what the operator needs to know is that a build comes first.
         drivers = (await self.client.get("/api/v1/drivers")).json()["items"]
         fortinet = next(item for item in drivers if item["kind"] == "fortinet")
-        self.assertFalse(fortinet["available"])
-        self.assertIn("drivers build", fortinet["unavailable_reason"])
+        self.assertTrue(fortinet["available"])
+        self.assertTrue(fortinet["needs_build"])
+        self.assertIn("not been built", fortinet["reason"])
 
     async def test_capabilities_are_available_per_driver(self):
         response = await self.client.get("/api/v1/drivers/openvpn3/capabilities")

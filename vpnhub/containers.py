@@ -17,6 +17,7 @@ from .core import (
     socks5_reachable,
 )
 from .errors import VpnHubError
+from .images import ContainerIdentity, identify_container, record_store, verify
 from .runtime import RuntimeAdapter, resolve_runtime
 from .tunnel import (
     TunnelAdapter,
@@ -45,20 +46,47 @@ class ContainerObservation:
     # running and answering, which is the difference between "the runtime says a
     # process exists" and "the driver says its kill switch is loaded".
     driver: str | None = None
+    # Whether the container answering to this name is the one VPN Hub started. A
+    # name is not proof of anything; the image it runs is.
+    identity: str = "unknown"
+    identity_reason: str | None = None
     driver_state: str | None = None
     error_code: str | None = None
     tunnel_interface: str | None = None
     killswitch_active: bool | None = None
     challenge: dict[str, object] | None = None
 
+    @property
+    def ours(self) -> bool:
+        return self.identity == "ours"
+
     def driver_details(self) -> dict[str, object]:
         return {
+            "container_identity": self.identity,
+            "container_identity_reason": self.identity_reason,
             "driver_state": self.driver_state,
             "error_code": self.error_code,
             "tunnel_interface": self.tunnel_interface,
             "killswitch_active": self.killswitch_active,
             "challenge": self.challenge,
         }
+
+
+def parse_inspection(stdout: str) -> tuple[dict, str | None, object]:
+    """Split the composite inspect output into state, image identity and labels."""
+    try:
+        document = json.loads(stdout)
+    except json.JSONDecodeError:
+        return {}, None, None
+    if not isinstance(document, dict):
+        return {}, None, None
+    state = document.get("state")
+    image = document.get("image")
+    return (
+        state if isinstance(state, dict) else {},
+        image if isinstance(image, str) and image else None,
+        document.get("labels"),
+    )
 
 
 def run_command(arguments: Sequence[str]) -> subprocess.CompletedProcess[str]:
@@ -112,12 +140,35 @@ class ContainerService:
             self._socks_probe_cache[key] = (self.clock(), reachable)
             return reachable
 
+    def _require_trusted_image(self, settings: Settings, client: Client) -> None:
+        """Never start an image whose content is not the one we recorded building.
+
+        The caller normally builds it first; this is the check that holds when
+        something reached the daemon in between.
+        """
+        from .drivers import driver_for, local_image_reference
+
+        driver = driver_for(client.driver)
+        if driver.image_path is None:  # pragma: no cover - all drivers build one
+            return
+        runtime = self.runtime_resolver(settings.container_runtime)
+        trust = verify(
+            driver.kind,
+            local_image_reference(driver.kind),
+            record_store(settings.source.parent),
+            runtime,
+            self.runner,
+        )
+        if not trust.trusted:
+            raise VpnHubError(trust.reason or "the driver image could not be verified")
+
     def start(self, settings: Settings, client: Client) -> None:
         self._invalidate_socks_probe(client)
         runtime = self.runtime_resolver(settings.container_runtime)
         compose = compose_path(settings, client)
         if not compose.is_file():
             raise VpnHubError(f"generated Compose file not found: {compose}")
+        self._require_trusted_image(settings, client)
         self.profile_preparer(settings, client)
         command = runtime.compose_command(f"vpnhub-{client.name}", compose)
         command.extend(["up", "--detach", "--remove-orphans"])
@@ -131,6 +182,7 @@ class ContainerService:
 
     def restart(self, settings: Settings, client: Client) -> None:
         self._invalidate_socks_probe(client)
+        self._require_trusted_image(settings, client)
         self.profile_preparer(settings, client)
         self._compose_action(
             settings,
@@ -166,10 +218,7 @@ class ContainerService:
         while time.monotonic() < deadline:
             result = self.runner(runtime.inspect_command(f"vpnhub-{client.name}"))
             if result.returncode == 0:
-                try:
-                    last_state = json.loads(result.stdout)
-                except json.JSONDecodeError:
-                    last_state = {}
+                last_state, _image, _labels = parse_inspection(result.stdout)
                 health = last_state.get("Health")
                 health_status = health.get("Status") if isinstance(health, dict) else None
                 running = last_state.get("Running") is True
@@ -207,15 +256,24 @@ class ContainerService:
             f"seconds"
         )
 
+    def identify(
+        self, settings: Settings, client: Client, runtime: RuntimeAdapter
+    ) -> ContainerIdentity:
+        """Decide whether the container with this client's name is ours."""
+        name = f"vpnhub-{client.name}"
+        result = self.runner(runtime.inspect_command(name))
+        if result.returncode != 0:
+            return ContainerIdentity(name, "missing")
+        _state, image_id, labels = parse_inspection(result.stdout)
+        trusted, _ = record_store(settings.source.parent).recorded(client.driver)
+        return identify_container(name, labels, image_id, trusted)
+
     def is_running(self, settings: Settings, client: Client) -> bool:
         runtime = self.runtime_resolver(settings.container_runtime)
         result = self.runner(runtime.inspect_command(f"vpnhub-{client.name}"))
         if result.returncode != 0:
             return False
-        try:
-            state = json.loads(result.stdout)
-        except json.JSONDecodeError:
-            return False
+        state, _image, _labels = parse_inspection(result.stdout)
         return state.get("Running") is True
 
     def remove(self, settings: Settings, client: Client) -> None:
@@ -269,14 +327,33 @@ class ContainerService:
             runtime = runtime or self.runtime_resolver(settings.container_runtime)
         except VpnHubError as error:
             return ContainerObservation("unknown", None, False, None, 0, str(error))
-        result = self.runner(runtime.inspect_command(f"vpnhub-{client.name}"))
+        name = f"vpnhub-{client.name}"
+        result = self.runner(runtime.inspect_command(name))
         if result.returncode != 0:
-            return ContainerObservation("stopped", None, False, None, 0)
-        try:
-            state = json.loads(result.stdout)
-        except json.JSONDecodeError:
             return ContainerObservation(
-                "unknown", None, False, None, 0, "runtime returned invalid state"
+                "stopped", None, False, None, 0, driver=client.driver, identity="missing"
+            )
+        state, image_id, labels = parse_inspection(result.stdout)
+        if not state:
+            return ContainerObservation(
+                "unknown", None, False, None, 0, "runtime returned invalid state",
+                driver=client.driver,
+            )
+        trusted, _ = record_store(settings.source.parent).recorded(client.driver)
+        identity = identify_container(name, labels, image_id, trusted)
+        if not identity.ours:
+            # Something is answering to this name that VPN Hub did not start. Report
+            # it rather than reading its health, and never exec into it.
+            return ContainerObservation(
+                "foreign",
+                None,
+                False,
+                None,
+                0,
+                identity.reason,
+                driver=client.driver,
+                identity=identity.state,
+                identity_reason=identity.reason,
             )
         health_value = state.get("Health")
         health = health_value.get("Status") if isinstance(health_value, dict) else None
@@ -308,6 +385,7 @@ class ContainerService:
             started_at if isinstance(started_at, str) and started_at else None,
             restart_count,
             driver=client.driver,
+            identity=identity.state,
         )
         if running:
             observation = self._with_driver_status(settings, client, observation)
@@ -333,6 +411,7 @@ class ContainerService:
         return ContainerObservation(
             status=container_status_from_driver(driver),
             health=observation.health,
+            identity=observation.identity,
             socks_reachable=observation.socks_reachable,
             container_started_at=observation.container_started_at,
             restart_count=observation.restart_count,

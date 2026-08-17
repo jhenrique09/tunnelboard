@@ -31,8 +31,16 @@ export interface DriverInfo {
   available: boolean;
   unavailable_reason: string | null;
   image: string | null;
-  image_digest: string | null;
-  /** When the image was last built on this machine, if it ever was. */
+  /**
+   * Image trust. `trusted` means the image present is the one this machine built,
+   * compared by content id — a tag alone proves nothing, since anything that can
+   * reach the container daemon can attach one. Anything else is rebuilt on start.
+   */
+  state: 'trusted' | 'unbuilt' | 'absent' | 'replaced';
+  trusted: boolean;
+  needs_build: boolean;
+  reason: string | null;
+  image_id: string | null;
   built_at: string | null;
 }
 
@@ -111,6 +119,9 @@ export interface VpnSummary {
   error_code: string | null;
   tunnel_interface: string | null;
   killswitch_active: boolean | null;
+  /** Whether the container answering to this name is the one VPN Hub started. */
+  container_identity: string | null;
+  container_identity_reason: string | null;
   challenge: Record<string, unknown> | null;
   socks_port: number;
   credentials_configured: boolean;
@@ -118,6 +129,7 @@ export interface VpnSummary {
     | 'connected'
     | 'connecting'
     | 'auth_required'
+    | 'foreign'
     | 'degraded'
     | 'failed'
     | 'stopped'

@@ -10,6 +10,7 @@ from pathlib import Path
 
 from vpnhub import drivers
 from vpnhub.drivers import (
+    trust,
     DEFAULT_DRIVER,
     DRIVERS,
     DRIVERS_BY_KIND,
@@ -18,14 +19,13 @@ from vpnhub.drivers import (
     build_command,
     catalogue,
     driver_for,
-    image_probe,
     local_image_reference,
     parse_authentication,
     read_pins,
-    record_local_build,
     resolve_driver_kind,
 )
 from vpnhub.errors import VpnHubError
+from vpnhub.images import ImageRecordStore
 from vpnhub.host_tun import (
     HostTunCapabilities,
     LinuxSystemdProvider,
@@ -154,14 +154,13 @@ class ImagePinTest(unittest.TestCase):
         self.lock.parent.mkdir(parents=True)
         self.write({"BASE_REF": "ubuntu:24.04@" + DIGEST, "OPENVPN3_VERSION": "3.1.0"}, None)
 
-    def write(self, build_args: dict, digest: str | None) -> None:
+    def write(self, build_args: dict, digest=None) -> None:
         self.lock.write_text(
             json.dumps(
                 {
                     "kind": "openvpn3",
                     "platforms": ["linux/arm64"],
                     "build_args": build_args,
-                    "local_build": {"image_digest": digest, "built_at": None},
                 }
             ),
             encoding="utf-8",
@@ -171,7 +170,6 @@ class ImagePinTest(unittest.TestCase):
         pins = read_pins(self.driver)
         self.assertEqual(pins.build_args["OPENVPN3_VERSION"], "3.1.0")
         self.assertEqual(pins.platforms, ("linux/arm64",))
-        self.assertFalse(pins.built)
 
     def test_an_override_that_was_set_is_reported_by_name(self):
         self.write({"BASE_REF": "", "OPENVPN3_VERSION": "3.1.0"}, None)
@@ -189,20 +187,6 @@ class ImagePinTest(unittest.TestCase):
         with self.assertRaises(VpnHubError):
             read_pins(self.driver)
 
-    def test_a_malformed_recorded_digest_is_rejected(self):
-        self.write({"BASE_REF": "ubuntu:24.04"}, "not-a-digest")
-        with self.assertRaises(VpnHubError):
-            read_pins(self.driver)
-
-    def test_recording_a_build_writes_the_digest_back(self):
-        record_local_build(self.driver, DIGEST, now="2026-08-16T00:00:00+00:00")
-        pins = read_pins(self.driver)
-        self.assertEqual(pins.image_digest, DIGEST)
-        self.assertEqual(pins.built_at, "2026-08-16T00:00:00+00:00")
-
-    def test_an_invalid_digest_is_never_recorded(self):
-        with self.assertRaises(VpnHubError):
-            record_local_build(self.driver, "latest")
 
     def test_the_build_command_is_an_argument_array_with_the_pins(self):
         runtime = RuntimeAdapter("docker", "/usr/bin/docker", "orbstack")
@@ -212,86 +196,66 @@ class ImagePinTest(unittest.TestCase):
         self.assertIn("OPENVPN3_VERSION=3.1.0", command)
         self.assertIn(local_image_reference("openvpn3"), command)
 
-    def test_an_unbuilt_image_is_unavailable_with_the_command_that_fixes_it(self):
-        result = availability(self.driver)
-        self.assertFalse(result.available)
-        self.assertIn("drivers build openvpn3", result.reason)
-
-    def test_an_image_without_overrides_is_available_once_it_is_built(self):
-        self.write({"BASE_REF": "", "OPENVPN3_VERSION": ""}, None)
-        record_local_build(self.driver, DIGEST)
-        self.assertTrue(availability(self.driver).available)
-
-    def test_a_recorded_build_is_available_without_a_runtime_probe(self):
-        record_local_build(self.driver, DIGEST)
-        self.assertTrue(availability(self.driver).available)
-
-    def test_an_image_that_vanished_from_the_runtime_says_so_distinctly(self):
-        # Gone after being built is a different problem from never built, and the
-        # message should not send the operator looking in the wrong place.
-        record_local_build(self.driver, DIGEST)
-        result = availability(self.driver, probe=lambda _reference: None)
-        self.assertFalse(result.available)
-        self.assertIn("no longer present", result.reason)
-
-    def test_an_image_never_built_says_that_instead(self):
-        result = availability(self.driver, probe=lambda _reference: None)
-        self.assertIn("has not been built", result.reason)
-
-    def test_an_image_built_by_another_route_is_still_available(self):
-        # Presence is what decides this. Refusing an image whose digest differs
-        # from the recorded one would punish `docker build` run by hand, which is
-        # a trap rather than a protection.
-        record_local_build(self.driver, DIGEST)
-        result = availability(self.driver, probe=lambda _reference: OTHER_DIGEST)
-        self.assertTrue(result.available)
-        self.assertEqual(result.image_digest, OTHER_DIGEST)
-
-    def test_an_image_present_without_any_record_is_available(self):
-        result = availability(self.driver, probe=lambda _reference: DIGEST)
-        self.assertTrue(result.available)
-
-    def test_a_matching_image_is_available(self):
-        record_local_build(self.driver, DIGEST)
-        self.assertTrue(availability(self.driver, probe=lambda _r: DIGEST).available)
-
-    def test_a_build_records_when_it_happened(self):
-        record_local_build(self.driver, DIGEST, now="2026-08-16T00:00:00+00:00")
-        self.assertEqual(availability(self.driver).built_at, "2026-08-16T00:00:00+00:00")
-
-    def test_the_catalogue_lists_unavailable_drivers_with_their_reason(self):
-        entries = {entry["kind"]: entry for entry in catalogue()}
-        # Listed and disabled, never hidden: the operator should learn why.
-        self.assertIn("openvpn3", entries)
-        self.assertFalse(entries["openvpn3"]["available"])
-        self.assertTrue(entries["openvpn3"]["unavailable_reason"])
-
-    def test_the_catalogue_carries_capabilities_inline(self):
-        entry = next(item for item in catalogue() if item["kind"] == "fortinet")
-        self.assertEqual(entry["auth_methods"], ["password", "otp", "saml"])
-        self.assertFalse(entry["needs_profile"])
+    def test_every_driver_is_selectable_because_a_missing_image_is_built(self):
+        for driver in DRIVERS:
+            with self.subTest(kind=driver.kind):
+                self.assertTrue(availability(driver).available)
 
 
-class ImageProbeTest(unittest.TestCase):
-    def probe(self, returncode: int, stdout: str):
-        runtime = RuntimeAdapter("docker", "/usr/bin/docker", "orbstack")
-        self.commands: list[list[str]] = []
+class ImageTrustTest(unittest.TestCase):
+    """A tag proves nothing; the recorded content id does."""
 
-        def runner(arguments):
-            self.commands.append(list(arguments))
-            return subprocess.CompletedProcess(arguments, returncode, stdout, "")
+    def setUp(self) -> None:
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.store = ImageRecordStore(directory / "driver-images.json")
+        self.driver = DRIVERS_BY_KIND["openvpn3"]
+        self.runtime = RuntimeAdapter("docker", "/usr/bin/docker", "orbstack")
 
-        return image_probe(runtime, runner)
+    def runner(self, image_id: str | None):
+        def run(arguments):
+            if image_id is None:
+                return subprocess.CompletedProcess(arguments, 1, "", "No such image")
+            return subprocess.CompletedProcess(arguments, 0, image_id + "\n", "")
 
-    def test_a_present_image_reports_its_digest(self):
-        self.assertEqual(self.probe(0, DIGEST + "\n")("vpnhub/x:1"), DIGEST)
-        self.assertEqual(self.commands[0][:3], ["/usr/bin/docker", "image", "inspect"])
+        return run
 
-    def test_an_absent_image_reports_nothing(self):
-        self.assertIsNone(self.probe(1, "")("vpnhub/x:1"))
+    def test_an_image_never_built_here_is_unbuilt(self):
+        result = trust(self.driver, self.store, self.runtime, self.runner(None))
+        self.assertEqual(result.state, "unbuilt")
+        self.assertTrue(result.needs_build)
 
-    def test_unexpected_output_is_not_mistaken_for_a_digest(self):
-        self.assertIsNone(self.probe(0, "Error: No such image")("vpnhub/x:1"))
+    def test_an_image_present_but_never_built_here_is_a_replacement(self):
+        # The hijack: something else attached our tag. It is never started.
+        result = trust(self.driver, self.store, self.runtime, self.runner(DIGEST))
+        self.assertEqual(result.state, "replaced")
+        self.assertIn("not the one VPN Hub built", result.reason)
+
+    def test_an_image_whose_content_differs_is_a_replacement(self):
+        self.store.record("openvpn3", DIGEST)
+        result = trust(self.driver, self.store, self.runtime, self.runner(OTHER_DIGEST))
+        self.assertEqual(result.state, "replaced")
+        self.assertFalse(result.trusted)
+
+    def test_an_image_that_vanished_says_so_distinctly(self):
+        self.store.record("openvpn3", DIGEST)
+        result = trust(self.driver, self.store, self.runtime, self.runner(None))
+        self.assertEqual(result.state, "absent")
+
+    def test_matching_content_is_trusted(self):
+        self.store.record("openvpn3", DIGEST)
+        result = trust(self.driver, self.store, self.runtime, self.runner(DIGEST))
+        self.assertTrue(result.trusted)
+        self.assertIsNone(result.reason)
+
+    def test_a_damaged_record_trusts_nothing(self):
+        self.store.path.parent.mkdir(parents=True, exist_ok=True)
+        self.store.path.write_text("{ not json", encoding="utf-8")
+        self.assertFalse(trust(self.driver, self.store, self.runtime, self.runner(DIGEST)).trusted)
+
+    def test_a_forged_id_is_refused_before_it_is_recorded(self):
+        with self.assertRaises(VpnHubError):
+            self.store.record("openvpn3", "latest")
+
 
 
 class FakeSettings:

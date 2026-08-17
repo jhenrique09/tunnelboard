@@ -34,7 +34,6 @@ from .drivers import (
     build_local_image,
     catalogue,
     driver_for,
-    image_probe,
     local_image_reference,
     parse_authentication,
     resolve_driver_kind,
@@ -1393,13 +1392,18 @@ def _tunnel_adapter():
 
 def command_drivers(settings: Settings) -> None:
     """List every registered driver and why it is or is not usable right now."""
+    from .drivers import trust as driver_trust
+    from .images import record_store
+
+    store = record_store(settings.source.parent)
     try:
         runtime = settings_runtime(settings)
-        probe = image_probe(runtime, default_runner)
+        runner = default_runner
     except VpnHubError:
-        probe = None
-        print("No container runtime is ready; image presence was not verified.\n")
-    for entry in catalogue(probe=probe):
+        runtime, runner = None, None
+        print("No container runtime is ready; images were not verified.\n")
+    for entry in catalogue():
+        entry = {**entry, **driver_trust(driver_for(entry["kind"]), store, runtime, runner).to_dict()}
         marks = [mark for mark, on in (
             ("local build only", not entry["publishable"]),
         ) if on]
@@ -1412,11 +1416,11 @@ def command_drivers(settings: Settings) -> None:
         )
         if marks:
             print(f"  notes: {', '.join(marks)}")
-        if entry["available"]:
-            built = entry.get("built_at")
-            print("  available" + (f" (built {built})" if built else ""))
+        if entry.get("trusted"):
+            print(f"  image verified (built {entry.get('built_at')})")
         else:
-            print(f"  unavailable: {entry['unavailable_reason']}")
+            print(f"  image: {entry.get('reason')}")
+            print(f"  it will be built automatically on the next start")
         print()
 
 
@@ -1430,13 +1434,18 @@ def command_driver_build(
         )
     runtime = settings_runtime(settings)
     print(f"Building {driver.kind} locally from {driver.image_path}")
+    from .images import record_store
+
     digest = build_local_image(
         driver,
         runtime,
         lambda arguments: run_process(arguments, capture=True, check=False),
         platform=platform_name,
+        store=record_store(settings.source.parent),
     )
     print(f"Recorded local build {digest}")
+    print("Every later start compares against this id, so an image wearing this tag")
+    print("that VPN Hub did not build is rebuilt rather than started.")
 
 
 def command_driver_capabilities(kind: str) -> None:

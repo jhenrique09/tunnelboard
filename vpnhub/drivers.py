@@ -21,6 +21,7 @@ from typing import Any, Callable, Mapping
 from vpnhub_tunnel_contract import CONTRACT_VERSION, AuthMethod
 
 from .errors import VpnHubError
+from .images import ImageRecordStore, ImageTrust, inspect_image_id, verify
 from .runtime import RuntimeAdapter
 
 
@@ -231,17 +232,11 @@ class ImageRecord:
     kind: str
     build_args: Mapping[str, str]
     platforms: tuple[str, ...]
-    image_digest: str | None
-    built_at: str | None
 
     @property
     def overrides(self) -> tuple[str, ...]:
         """The build arguments this machine actually pins, if any."""
         return tuple(sorted(name for name, value in self.build_args.items() if value))
-
-    @property
-    def built(self) -> bool:
-        return bool(self.image_digest)
 
 
 # Kept as the historical name while callers migrate.
@@ -270,49 +265,14 @@ def read_pins(driver: DriverDescriptor) -> ImageRecord:
     for name, value in build_args.items():
         if value and not BUILD_ARG_VALUE_RE.fullmatch(str(value)):
             raise VpnHubError(f"{lock}: build argument {name} has an unsupported value")
-    local = document.get("local_build", {})
-    if not isinstance(local, dict):
-        raise VpnHubError(f"{lock}: local_build must be a JSON object")
-    digest = local.get("image_digest")
-    if digest is not None and not DIGEST_RE.fullmatch(str(digest)):
-        raise VpnHubError(f"{lock}: local_build.image_digest is not a sha256 digest")
     platforms = document.get("platforms", [])
     return ImageRecord(
         path=lock,
         kind=str(document.get("kind", driver.kind)),
         build_args={name: str(value or "") for name, value in build_args.items()},
         platforms=tuple(str(item) for item in platforms) if isinstance(platforms, list) else (),
-        image_digest=str(digest) if digest else None,
-        built_at=str(local["built_at"]) if local.get("built_at") else None,
     )
 
-
-def record_local_build(driver: DriverDescriptor, digest: str, *, now: str | None = None) -> None:
-    """Write back the digest and time of the build that just ran.
-
-    This is not a supply-chain pin. It is how the host answers "has this image been
-    built on this machine", so a driver that was never built is reported as
-    unavailable with the command that fixes it instead of failing at start time.
-    """
-    if not DIGEST_RE.fullmatch(digest):
-        raise VpnHubError(f"refusing to record an invalid image digest: {digest!r}")
-    pins = read_pins(driver)
-    document = json.loads(pins.path.read_text(encoding="utf-8"))
-    document["local_build"] = {
-        "image_digest": digest,
-        "built_at": now or datetime.now(UTC).isoformat(),
-    }
-    temporary = pins.path.with_name(f".{pins.path.name}.vpnhub-{os.getpid()}")
-    try:
-        temporary.write_text(
-            json.dumps(document, indent=2, ensure_ascii=False) + "\n",
-            encoding="utf-8",
-            newline="\n",
-        )
-        os.replace(temporary, pins.path)
-    except Exception:
-        temporary.unlink(missing_ok=True)
-        raise
 
 
 def build_command(
@@ -353,7 +313,8 @@ def build_local_image(
     runner,
     *,
     platform: str | None = None,
-    probe: ImageProbe | None = None,
+    probe=None,
+    store: ImageRecordStore | None = None,
 ) -> str:
     """Build the image locally and record what it produced.
 
@@ -371,129 +332,58 @@ def build_local_image(
             (result.stderr or result.stdout or "the image build failed").strip()
         )
     reference = local_image_reference(driver.kind)
-    inspect = probe or image_probe(runtime, runner)
+    inspect = probe or (lambda reference: inspect_image_id(runtime, runner, reference))
     digest = inspect(reference)
     if digest is None:
         raise VpnHubError(
             f"the build reported success but {reference} is not present in this runtime"
         )
-    record_local_build(driver, digest)
+    if store is not None:
+        # The ID of what was just built. Every later check compares against it, so
+        # an image wearing this tag that we did not build is never started.
+        store.record(driver.kind, digest)
     return digest
 
 
 @dataclass(frozen=True)
 class DriverAvailability:
-    """Why a registered driver can or cannot be selected right now."""
+    """Where a driver's image comes from. Whether it can be trusted is `trust()`."""
 
     kind: str
     available: bool
     reason: str | None
     image: str | None = None
-    image_digest: str | None = None
-    built_at: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "available": self.available,
             "unavailable_reason": self.reason,
             "image": self.image,
-            "image_digest": self.image_digest,
-            "built_at": self.built_at,
         }
 
 
-ImageProbe = Callable[[str], str | None]
+def trust(
+    driver: DriverDescriptor,
+    store: ImageRecordStore,
+    runtime: RuntimeAdapter | None = None,
+    runner=None,
+) -> ImageTrust:
+    """Whether this driver's image is the one this machine built."""
+    return verify(driver.kind, local_image_reference(driver.kind), store, runtime, runner)
 
 
-def image_probe(runtime: RuntimeAdapter, runner) -> ImageProbe:
-    """Return a probe that reports a local image's digest, or None if absent."""
-
-    def probe(reference: str) -> str | None:
-        result = runner(
-            [runtime.executable, "image", "inspect", "--format", "{{.Id}}", reference]
-        )
-        if result.returncode != 0:
-            return None
-        digest = (result.stdout or "").strip()
-        return digest if DIGEST_RE.fullmatch(digest) else None
-
-    return probe
-
-
-def availability(
-    driver: DriverDescriptor, *, probe: ImageProbe | None = None
-) -> DriverAvailability:
-    """Compute selectability from the pins and, when offered, the local runtime.
-
-    A driver whose image is missing is listed as unavailable *with a reason*, not
-    hidden, so an operator learns why a type cannot be used instead of wondering
-    where it went.
-    """
-    if driver.image_path is None:  # pragma: no cover - every driver builds one today
-        return DriverAvailability(driver.kind, True, None)
-    try:
-        record = read_pins(driver)
-    except VpnHubError as error:
-        return DriverAvailability(driver.kind, False, str(error))
-    reference = local_image_reference(driver.kind)
-    unbuilt = DriverAvailability(
-        driver.kind,
-        False,
-        f"the {driver.kind} image has not been built on this machine yet. "
-        f"Build it with: python3 vpn.py drivers build {driver.kind}",
-        image=reference,
-    )
-    if probe is None:
-        # No runtime to ask, so the recorded build is the only evidence there is.
-        return (
-            DriverAvailability(
-                driver.kind,
-                True,
-                None,
-                image=reference,
-                image_digest=record.image_digest,
-                built_at=record.built_at,
-            )
-            if record.built
-            else unbuilt
-        )
-    present = probe(reference)
-    if present is None:
-        if record.built:
-            # It was built here once and is gone now, which is a different problem
-            # from never having been built and deserves a different sentence.
-            return DriverAvailability(
-                driver.kind,
-                False,
-                f"the {driver.kind} image was built here on {record.built_at} but is "
-                "no longer present in this container runtime. Build it again with: "
-                f"python3 vpn.py drivers build {driver.kind}",
-                image=reference,
-                built_at=record.built_at,
-            )
-        return unbuilt
-    # The image is really there, which is what decides this. A digest that differs
-    # from the recorded one only means it was built by some other route, and
-    # refusing that would be a trap rather than a protection.
+def availability(driver: DriverDescriptor) -> DriverAvailability:
+    """Every registered driver is selectable; a missing image is built on start."""
     return DriverAvailability(
         driver.kind,
         True,
         None,
-        image=reference,
-        image_digest=present,
-        built_at=record.built_at,
+        local_image_reference(driver.kind) if driver.image_path else None,
     )
 
 
-def catalogue(*, probe: ImageProbe | None = None) -> list[dict[str, Any]]:
+def catalogue() -> list[dict[str, Any]]:
     """The payload behind `GET /api/v1/drivers`, capabilities inline."""
     return [
-        {**driver.to_dict(), **availability(driver, probe=probe).to_dict()}
-        for driver in DRIVERS
+        {**driver.to_dict(), **availability(driver).to_dict()} for driver in DRIVERS
     ]
-
-
-def selectable_kinds(*, probe: ImageProbe | None = None) -> tuple[str, ...]:
-    return tuple(
-        driver.kind for driver in DRIVERS if availability(driver, probe=probe).available
-    )
