@@ -29,8 +29,17 @@ COPY contract /src/contract
 COPY agent /src/agent
 COPY plugins/openvpn3 /src/plugin
 
-RUN python3 -m pip wheel --no-index --no-deps --wheel-dir /wheelhouse \
+# Build isolation is off because it is the one thing here that would reach for an
+# index: it installs the build requirement itself, ignoring the setuptools the
+# stage already installed from the distribution. That one does the build instead.
+RUN python3 -m pip wheel --no-index --no-deps --no-build-isolation --wheel-dir /wheelhouse \
       /src/contract /src/agent /src/plugin
+
+# Installed here rather than in the runtime stage, so that stage never needs pip.
+# What pip writes under --root is exactly the layout a plain python3 already looks
+# in, so the runtime copies the tree in as-is.
+RUN python3 -m pip install --no-index --no-deps --break-system-packages \
+      --root /pyroot /wheelhouse/*.whl
 
 # --------------------------------------------------------------------- runtime
 FROM ${BASE_REF} AS runtime
@@ -52,15 +61,19 @@ ENV DEBIAN_FRONTEND=noninteractive \
 # package against the repository signature. The optional checksum below is a
 # separate, stronger claim: that this is the same signing material a previous build
 # saw. It is checked when supplied and skipped when not.
+#
+# OpenVPN publishes that key ASCII-armored, so it is stored under a `.asc` name.
+# That suffix is what tells apt to read it as armored; under `.gpg` apt expects a
+# binary keyring, fails to parse this one, and reports the repository as unsigned.
 RUN set -eu; \
     apt-get update; \
-    apt-get install --yes --no-install-recommends ca-certificates curl gnupg; \
+    apt-get install --yes --no-install-recommends ca-certificates curl; \
     curl --fail --silent --show-error --location "${OPENVPN3_SIGNING_URL}" \
-      -o /usr/share/keyrings/openvpn3.gpg; \
+      -o /usr/share/keyrings/openvpn3.asc; \
     if [ -n "${OPENVPN3_SIGNING_SHA256}" ]; then \
-      echo "${OPENVPN3_SIGNING_SHA256}  /usr/share/keyrings/openvpn3.gpg" | sha256sum --check -; \
+      echo "${OPENVPN3_SIGNING_SHA256}  /usr/share/keyrings/openvpn3.asc" | sha256sum --check -; \
     fi; \
-    echo "deb [signed-by=/usr/share/keyrings/openvpn3.gpg] https://packages.openvpn.net/openvpn3/debian ${OPENVPN3_SUITE} main" \
+    echo "deb [signed-by=/usr/share/keyrings/openvpn3.asc] https://packages.openvpn.net/openvpn3/debian ${OPENVPN3_SUITE} main" \
       > /etc/apt/sources.list.d/openvpn3.list; \
     apt-get update; \
     apt-get install --yes --no-install-recommends \
@@ -72,15 +85,13 @@ RUN set -eu; \
       python3-dbus \
       python3-gi \
       tini; \
-    apt-get purge --yes curl gnupg; \
+    apt-get purge --yes curl; \
     apt-get autoremove --yes; \
     rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*.deb
 
-# Installed from the verified wheelhouse only. No index is reachable at any point.
-COPY --from=builder /wheelhouse /wheelhouse
-RUN python3 -m pip install --no-index --no-deps --break-system-packages \
-      /wheelhouse/*.whl \
- && rm -rf /wheelhouse /root/.cache
+# Installed from the verified wheelhouse only. No index is reachable at any point,
+# and pip stays behind in the builder rather than shipping inside the driver.
+COPY --from=builder /pyroot /
 
 # Read-only mounts and ephemeral state. Nothing durable lives in the image.
 RUN mkdir -p /vpnhub/config /run/vpnhub /run/dbus \
@@ -93,8 +104,8 @@ RUN set -eu; \
       echo "openvpn3=$(openvpn3 version | head -n 1)"; \
       echo "architecture=$(dpkg --print-architecture)"; \
       echo "python=$(python3 --version)"; \
-      echo "agent=$(python3 -c 'import importlib.metadata as m; print(m.version(\"vpnhub-tunnel-agent\"))')"; \
-      echo "contract=$(python3 -c 'import importlib.metadata as m; print(m.version(\"vpnhub-tunnel-contract\"))')"; \
+      echo "agent=$(python3 -c "import importlib.metadata as m; print(m.version('vpnhub-tunnel-agent'))")"; \
+      echo "contract=$(python3 -c "import importlib.metadata as m; print(m.version('vpnhub-tunnel-contract'))")"; \
     } > /vpnhub/build-metadata
 
 LABEL io.vpnhub.driver.kind="openvpn3" \

@@ -56,8 +56,17 @@ RUN set -eu; \
 COPY contract /pkg/contract
 COPY agent /pkg/agent
 COPY plugins/azure /pkg/plugin
-RUN python3 -m pip wheel --no-index --no-deps --wheel-dir /wheelhouse \
+# Build isolation is off because it is the one thing here that would reach for an
+# index: it installs the build requirement itself, ignoring the setuptools the
+# stage already installed from the distribution. That one does the build instead.
+RUN python3 -m pip wheel --no-index --no-deps --no-build-isolation --wheel-dir /wheelhouse \
       /pkg/contract /pkg/agent /pkg/plugin
+
+# Installed here rather than in the runtime stage, so that stage never needs pip.
+# What pip writes under --root is exactly the layout a plain python3 already looks
+# in, so the runtime copies the tree in as-is.
+RUN python3 -m pip install --no-index --no-deps --break-system-packages \
+      --root /pyroot /wheelhouse/*.whl
 
 # --------------------------------------------------------------------- runtime
 FROM ${BASE_REF} AS runtime
@@ -83,10 +92,9 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*.deb
 
 COPY --from=builder /opt/openvpn-azure /opt/openvpn-azure
-COPY --from=builder /wheelhouse /wheelhouse
-RUN python3 -m pip install --no-index --no-deps --break-system-packages \
-      /wheelhouse/*.whl \
- && rm -rf /wheelhouse /root/.cache
+# Installed from the verified wheelhouse only. No index is reachable at any point,
+# and pip stays behind in the builder rather than shipping inside the driver.
+COPY --from=builder /pyroot /
 
 ENV PATH="/opt/openvpn-azure/sbin:${PATH}"
 
@@ -99,8 +107,8 @@ RUN set -eu; \
       echo "openvpn_patched=tls-channel-buf-size,user-pass-len"; \
       echo "architecture=$(dpkg --print-architecture)"; \
       echo "python=$(python3 --version)"; \
-      echo "agent=$(python3 -c 'import importlib.metadata as m; print(m.version(\"vpnhub-tunnel-agent\"))')"; \
-      echo "contract=$(python3 -c 'import importlib.metadata as m; print(m.version(\"vpnhub-tunnel-contract\"))')"; \
+      echo "agent=$(python3 -c "import importlib.metadata as m; print(m.version('vpnhub-tunnel-agent'))")"; \
+      echo "contract=$(python3 -c "import importlib.metadata as m; print(m.version('vpnhub-tunnel-contract'))")"; \
     } > /vpnhub/build-metadata
 
 LABEL io.vpnhub.driver.kind="azure" \
