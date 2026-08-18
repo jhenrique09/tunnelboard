@@ -81,6 +81,15 @@ REDIRECT_FAILED = (
     b"<!doctype html><meta charset=utf-8><title>Sign-in failed</title>"
     b"<h2>No authorization code was received. Return to VPN Hub and try again.</h2>"
 )
+# A code that belongs to a different request is not a missing code, and saying it is
+# sends the operator looking for the wrong problem. The state changes every time the
+# driver starts, so an earlier link -- a tab left open, a restarted container -- lands
+# here rather than in the failure above.
+REDIRECT_STALE = (
+    b"<!doctype html><meta charset=utf-8><title>Sign-in expired</title>"
+    b"<h2>This sign-in link belongs to an earlier attempt.</h2>"
+    b"<p>Return to VPN Hub, open the sign-in page again, and use the new link.</p>"
+)
 
 
 class AzurePlugin(TunnelPlugin):
@@ -201,8 +210,14 @@ class AzurePlugin(TunnelPlugin):
                 body = REDIRECT_BODY
             else:
                 # A mismatched state is the one thing this listener must refuse: it
-                # means the code did not come from the request we started.
-                self.context.log("discarded a redirect whose state did not match")
+                # means the code did not come from the request we started. The pending
+                # sign-in is left alone on purpose — an old link being opened must not
+                # be able to fail the sign-in the operator is in the middle of.
+                body = REDIRECT_STALE
+                self.context.log(
+                    "discarded a redirect from an earlier sign-in attempt; the link "
+                    "that was opened is not the current one"
+                )
         except (asyncio.TimeoutError, OSError, IndexError, UnicodeDecodeError):
             pass
         finally:

@@ -8,6 +8,7 @@ protocol that carries a renewed credential into a running client.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 import sys
@@ -77,6 +78,33 @@ def plugin(**overrides) -> AzurePlugin:
 
 async def _done() -> None:
     """An already-satisfied awaitable, for a stubbed coroutine method."""
+
+
+def request_reader(request_line: str) -> asyncio.StreamReader:
+    """A reader holding one HTTP request line, which is all the listener reads."""
+    reader = asyncio.StreamReader()
+    reader.feed_data(f"{request_line}\r\n".encode("latin-1"))
+    reader.feed_eof()
+    return reader
+
+
+class RecordingWriter:
+    """Just enough of a StreamWriter to capture what the listener answered."""
+
+    def __init__(self) -> None:
+        self.written = b""
+
+    def write(self, data: bytes) -> None:
+        self.written += data
+
+    async def drain(self) -> None:
+        return None
+
+    def close(self) -> None:
+        return None
+
+    async def wait_closed(self) -> None:
+        return None
 
 
 class ProfileParsingTest(unittest.TestCase):
@@ -436,6 +464,39 @@ class DriverTest(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError) as raised:
             await driver.submit_auth(ChallengeResponse("a" * 22, {"code": "x"}))
         self.assertIn("browser", str(raised.exception))
+
+    async def test_a_redirect_from_an_earlier_attempt_is_refused_and_says_so(self):
+        # The state changes every time the driver starts, so a link from a previous
+        # attempt lands here. It must not be mistaken for a missing code, and it must
+        # not disturb the sign-in the operator is in the middle of.
+        driver = plugin()
+        writer = RecordingWriter()
+        await driver._on_redirect(
+            request_reader("GET /?code=abc&state=not-the-one HTTP/1.1"), writer
+        )
+        self.assertIn(b"earlier attempt", writer.written)
+        self.assertIsNone(driver._code)
+        self.assertIsNone(driver._failure)
+
+    async def test_a_matching_redirect_takes_the_code(self):
+        driver = plugin()
+        writer = RecordingWriter()
+        await driver._on_redirect(
+            request_reader(
+                f"GET /?code=abc&state={driver._exchange.state} HTTP/1.1"
+            ),
+            writer,
+        )
+        self.assertIn(b"Signed in", writer.written)
+        self.assertEqual(driver._code, "abc")
+
+    async def test_a_refused_consent_is_reported_as_a_rejection(self):
+        driver = plugin()
+        await driver._on_redirect(
+            request_reader("GET /?error=access_denied HTTP/1.1"), RecordingWriter()
+        )
+        self.assertIsNotNone(driver._failure)
+        self.assertIn("refused", driver._failure[1])
 
     async def test_only_the_credential_realm_is_answered(self):
         # The profile configures no private key passphrase and no proxy, so a prompt
