@@ -178,6 +178,22 @@ class ApiTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(add.json()["code"], "route_conflict")
         self.assertEqual(add.json()["existing"], "10.0.0.0/24")
 
+    async def test_vpn_summary_reports_whether_internal_dns_is_configured(self):
+        document = configuration()
+        document["clients"][0]["internal_dns"] = "10.0.0.53"
+        self.config.write_text(json.dumps(document), encoding="utf-8")
+
+        response = await self.client.get("/api/v1/vpns")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            {
+                item["name"]: item["internal_dns_configured"]
+                for item in response.json()["items"]
+            },
+            {"alpha": True, "beta": False},
+        )
+
     async def test_ip_route_accepts_a_local_dns_alias(self):
         payload = {
             "kind": "ip",

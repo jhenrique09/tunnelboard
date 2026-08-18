@@ -414,6 +414,7 @@ def create_app(
                     "driver_label": client.descriptor.label,
                     "authentication": client.authentication.value,
                     "socks_port": client.socks_port,
+                    "internal_dns_configured": client.internal_dns is not None,
                     "credentials_configured": has_stored_credentials(
                         config_path.resolve().parent, client
                     ),
