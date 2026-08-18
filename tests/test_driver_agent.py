@@ -96,6 +96,20 @@ class DnsHookTest(unittest.TestCase):
             self.assertEqual(resolv_conf.read_text(encoding="utf-8"), original)
             self.assertFalse(backup.exists())
 
+    def test_restore_is_best_effort_when_the_runtime_mount_disappears(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            resolv_conf = root / "etc/resolv.conf"
+            backup = root / "runtime/resolv.conf.original"
+            resolv_conf.parent.mkdir()
+            resolv_conf.write_text("nameserver 127.0.0.11\n", encoding="utf-8")
+            activate(("10.20.0.10",), resolv_conf=resolv_conf, backup=backup)
+            resolv_conf.unlink()
+            resolv_conf.parent.rmdir()
+
+            self.assertFalse(restore(resolv_conf=resolv_conf, backup=backup))
+            self.assertFalse(backup.exists())
+
 
 def driver_config(**overrides) -> DriverConfig:
     values = {
@@ -472,15 +486,33 @@ class DriverAgentTest(unittest.IsolatedAsyncioTestCase):
         self.assertIs(agent.observation().state, TunnelState.DEGRADED)
         self.assertNotIn("oifname", self.firewall.transactions[-1])
 
-    async def test_a_flap_is_debounced_but_a_sustained_loss_is_fatal(self):
+    async def test_a_reconnecting_tunnel_keeps_its_container_and_credentials(self):
         agent = self.build()
         await agent._startup()
         self.plugin.next_state = VendorState(TunnelState.CONNECTED, "tun0")
         await agent._cycle()
 
         self.plugin.next_state = VendorState(TunnelState.CONNECTING)
-        for _ in range(4):
-            await agent._cycle()
+        await agent._cycle()
+        observation = agent.observation()
+        self.assertIs(observation.state, TunnelState.DEGRADED)
+        self.assertIs(observation.error_code, ErrorCode.TUNNEL_LOST)
+        self.assertFalse(agent._stopping.is_set())
+
+        self.plugin.next_state = VendorState(TunnelState.CONNECTED, "tun0")
+        await agent._cycle()
+        self.assertIs(agent.observation().state, TunnelState.CONNECTED)
+
+    async def test_a_reconnect_that_exceeds_the_timeout_is_fatal(self):
+        agent = self.build()
+        await agent._startup()
+        self.plugin.next_state = VendorState(TunnelState.CONNECTED, "tun0")
+        await agent._cycle()
+
+        self.plugin.next_state = VendorState(TunnelState.CONNECTING)
+        agent._reconnect_started_at = agent._clock().time() - 91
+        await agent._cycle()
+
         observation = agent.observation()
         self.assertIs(observation.state, TunnelState.FAILED)
         self.assertIs(observation.error_code, ErrorCode.TUNNEL_LOST)

@@ -38,9 +38,10 @@ from .socks import ProxyError, Socks5Proxy
 
 
 POLL_INTERVAL = 1.0
-# Health is debounced because a reconnecting tunnel is not a failure. Kill-switch
-# loss is not debounced at all, because it is not a symptom of anything else.
-HEALTH_FAILURE_TOLERANCE = 3
+# A vendor reconnect retains its in-memory credentials and can recover without the
+# operator. Keep failing closed while it does: the SOCKS endpoint stays shut and the
+# kill switch stays loaded. Kill-switch loss itself is never tolerated.
+RECONNECT_TIMEOUT = 90.0
 INTERNAL_PROBE_TIMEOUT = 5.0
 STARTUP_TIMEOUT = 180.0
 
@@ -94,7 +95,7 @@ class DriverAgent:
         self._last_health_at: str | None = None
         self._challenge: _ActiveChallenge | None = None
         self._auth_rejected = False
-        self._health_failures = 0
+        self._reconnect_started_at: float | None = None
         self._stopping = asyncio.Event()
         self._fatal: str | None = None
 
@@ -288,7 +289,7 @@ class DriverAgent:
                 return
             self._connected_since = self._connected_since or _now()
         self._tunnel_interface = vendor.tunnel_interface
-        self._health_failures = 0
+        self._reconnect_started_at = None
         self._last_health_at = _now()
         self._enter(TunnelState.CONNECTED, message="Tunnel established")
 
@@ -315,8 +316,10 @@ class DriverAgent:
             TunnelState.DEGRADED,
             TunnelState.UNKNOWN,
         }:
-            self._health_failures += 1
-            if self._health_failures > HEALTH_FAILURE_TOLERANCE:
+            now = self._clock().time()
+            if self._reconnect_started_at is None:
+                self._reconnect_started_at = now
+            if now - self._reconnect_started_at >= RECONNECT_TIMEOUT:
                 self._fail(ErrorCode.TUNNEL_LOST, "the established tunnel was lost")
                 return
             self._enter(

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import ipaddress
 import os
 import shlex
@@ -65,11 +66,21 @@ def activate(
 
 
 def restore(*, resolv_conf: Path = RESOLV_CONF, backup: Path = BACKUP) -> bool:
-    """Restore Docker's resolver after the tunnel goes down."""
+    """Restore Docker's resolver after the tunnel goes down, when still mounted.
+
+    A container runtime may transiently remove its ``/etc/resolv.conf`` bind while
+    OpenVPN is tearing an interface down. Resolver cleanup must not turn an
+    otherwise recoverable reconnect into a fatal script error.
+    """
     if not backup.exists():
         return False
-    resolv_conf.write_bytes(backup.read_bytes())
-    backup.unlink()
+    try:
+        resolv_conf.write_bytes(backup.read_bytes())
+    except OSError:
+        return False
+    finally:
+        with contextlib.suppress(OSError):
+            backup.unlink()
     return True
 
 
