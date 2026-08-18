@@ -600,6 +600,13 @@ class StatusMappingTest(unittest.TestCase):
                     operator_message(observation(error_code=code, message=""))
                 )
 
+    def test_a_healthy_driver_reports_no_fault(self):
+        # "Tunnel established" is a driver saying what it is doing, not a fault. It
+        # reached the UI through a field named error and was rendered as one.
+        self.assertEqual(
+            operator_message(observation(message="Tunnel established")), ""
+        )
+
     def test_the_explanation_keeps_the_driver_detail(self):
         message = operator_message(
             observation(error_code=ErrorCode.TUNNEL_LOST, message="ppp0 disappeared")

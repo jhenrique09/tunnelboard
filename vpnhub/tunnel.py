@@ -433,7 +433,15 @@ def container_status_from_driver(observation: Observation) -> str:
 
 
 def operator_message(observation: Observation) -> str:
-    """A sanitized, stable explanation built from the driver's error code."""
+    """A sanitized, stable explanation of a fault, built from the driver's error code.
+
+    Only a fault has one. A driver's `message` is prose about whatever it is doing,
+    and "Tunnel established" is one of those: returning it here put a healthy
+    connection's own good news into a field called `error`, which the interface
+    renders in red under a green badge.
+    """
+    if observation.error_code is ErrorCode.NONE:
+        return ""
     explanations = {
         ErrorCode.CONFIG_INVALID: "The driver configuration was rejected.",
         ErrorCode.ENDPOINT_UNREACHABLE: "The VPN endpoint could not be reached.",
