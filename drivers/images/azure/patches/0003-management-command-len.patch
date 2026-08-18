@@ -1,0 +1,33 @@
+Let the management interface receive an Entra access token
+
+The management interface feeds every command through the regular option parser,
+whose 256-byte parameter buffer rejects an Entra access token before it reaches
+the 4096-byte USER_PASS_LEN field. Its command accumulator is independently only
+1024 bytes; after it fills, command_line_add() clears the prefix and the remaining
+token is interpreted as a second command.
+
+Allow a full USER_PASS_LEN credential in one parameter, and leave enough command
+space for the password verb, realm, quoting and escaping around it. This image uses
+a private Unix socket, so enlarging the accepted line does not expose a network
+management endpoint.
+
+Generated against 2.7.6.
+
+--- a/src/openvpn/options.h
++++ b/src/openvpn/options.h
+@@ -53,5 +53,5 @@
+ /*
+  * Max size of options line and parameter.
+  */
+-#define OPTION_PARM_SIZE 256
++#define OPTION_PARM_SIZE 4096
+ #define OPTION_LINE_SIZE 256
+--- a/src/openvpn/manage.c
++++ b/src/openvpn/manage.c
+@@ -2747,5 +2747,5 @@ man_connection_init(struct management *man)
+          * Allocate helper objects for command line input and
+          * command output from/to the socket.
+          */
+-        man->connection.in = command_line_new(1024);
++        man->connection.in = command_line_new(8192);
+         man->connection.out = buffer_list_new();

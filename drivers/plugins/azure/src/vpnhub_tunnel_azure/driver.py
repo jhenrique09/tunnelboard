@@ -6,9 +6,10 @@ Azure VPN Client for Linux on 31 August 2026**, it never left public preview, an
 package is being withdrawn. A driver built on it would ship with a removal date.
 
 The same spike established that none of it is proprietary. The gateway speaks stock
-OpenVPN with the Entra access token as the password, and the only thing stopping a
-stock client is a 2 KB control-channel buffer that the image patches. So this driver
-drives released OpenVPN source, and the vendor library is not involved.
+OpenVPN with the Entra access token as the password. A stock client has independent
+credential limits in its management parser, username/password field and 2 KB control
+channel, so the image patches all three. This driver drives released OpenVPN source,
+and the vendor library is not involved.
 
 Three things had to be right, each found by experiment and each fatal in the same
 silent way — the gateway resets the TCP connection and says nothing:
@@ -16,7 +17,7 @@ silent way — the gateway resets the TCP connection and says nothing:
 - `auth SHA256` and `key-direction 1` on the control channel;
 - `cipher AES-256-GCM` pinned, because unpinned negotiation is reset right after the
   credential and reads exactly like a rejected token;
-- a control-channel buffer large enough for the credential.
+- credential and control-channel buffers large enough for the token.
 
 They live in `profile.py`, next to the option that carries them.
 """

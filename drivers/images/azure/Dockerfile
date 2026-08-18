@@ -5,11 +5,11 @@
 #
 # It builds as-is and tracks security updates from the base suite. Build arguments
 # can be overridden from `digests.lock` when a particular build has to be reproduced
-# exactly. OpenVPN itself stays on the released version below until its two patches
+# exactly. OpenVPN itself stays on the released version below until its three patches
 # are reviewed against a newer release.
 #
 # Nothing here is Microsoft's. The gateway speaks stock OpenVPN with the Entra
-# access token as the password, so this builds released OpenVPN source with two
+# access token as the password, so this builds released OpenVPN source with three
 # patches and drives it from the agent. Microsoft's own Linux client is retired on
 # 31 August 2026; this has no such date, and can be rebuilt and audited by anyone.
 
@@ -54,6 +54,9 @@ RUN set -eu; \
       echo "applying ${patch}"; patch -p1 --forward < "${patch}"; \
     done; \
     grep -q "TLS_CHANNEL_BUF_SIZE 8192" src/openvpn/common.h; \
+    grep -q "#define USER_PASS_LEN 4096" src/openvpn/misc.h; \
+    grep -q "#define OPTION_PARM_SIZE 4096" src/openvpn/options.h; \
+    grep -q "command_line_new(8192)" src/openvpn/manage.c; \
     ./configure --prefix=/opt/openvpn-azure --disable-lz4; \
     make -j"$(nproc)"; \
     make install
@@ -116,7 +119,7 @@ RUN mkdir -p /vpnhub/config /run/vpnhub \
 RUN set -eu; \
     { \
       echo "openvpn=$(openvpn --version | head -n 1)"; \
-      echo "openvpn_patched=tls-channel-buf-size,user-pass-len"; \
+      echo "openvpn_patched=tls-channel-buf-size,user-pass-len,management-command-len"; \
       echo "architecture=$(dpkg --print-architecture)"; \
       echo "python=$(python3 --version)"; \
       echo "agent=$(python3 -c "import importlib.metadata as m; print(m.version('vpnhub-tunnel-agent'))")"; \

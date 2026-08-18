@@ -279,6 +279,31 @@ class DependencyDirectionTest(unittest.TestCase):
                 with self.subTest(image=kind, requirement=requirement):
                     self.assertIn(requirement, runtime)
 
+    def test_azure_image_enlarges_every_entra_credential_buffer(self):
+        image = ROOT / "drivers/images/azure"
+        patches = "\n".join(
+            path.read_text(encoding="utf-8")
+            for path in sorted((image / "patches").glob("*.patch"))
+        )
+        for requirement in (
+            "+#define TLS_CHANNEL_BUF_SIZE 8192",
+            "-#ifdef ENABLE_PKCS11\n #define USER_PASS_LEN 4096",
+            "+#define OPTION_PARM_SIZE 4096",
+            "+        man->connection.in = command_line_new(8192);",
+        ):
+            with self.subTest(requirement=requirement):
+                self.assertIn(requirement, patches)
+
+        dockerfile = (image / "Dockerfile").read_text(encoding="utf-8")
+        for verification in (
+            'grep -q "TLS_CHANNEL_BUF_SIZE 8192"',
+            'grep -q "#define USER_PASS_LEN 4096"',
+            'grep -q "#define OPTION_PARM_SIZE 4096"',
+            'grep -q "command_line_new(8192)"',
+        ):
+            with self.subTest(verification=verification):
+                self.assertIn(verification, dockerfile)
+
 
 if __name__ == "__main__":
     unittest.main()

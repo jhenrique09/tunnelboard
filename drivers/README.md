@@ -31,7 +31,7 @@ The direction is one-way and it is the point of the split:
 | --- | --- | --- | --- |
 | `openvpn` | OpenVPN 2, over the client's own management interface | password, certificate, otp | `images/openvpn/` |
 | `fortinet` | `openfortivpn` 1.23.1 built from source, with `pppd` | password, otp, saml | `images/fortinet/` |
-| `azure` | Released OpenVPN 2.7.6 with the control-channel buffer patched | oidc | `images/azure/` |
+| `azure` | Released OpenVPN 2.7.6 with Entra credential buffers patched | oidc | `images/azure/` |
 
 Every image carries the agent's own SOCKS5 server and kill switch, so there is one
 container per connection and no proxy sidecar. Two predecessors were removed rather

@@ -1,7 +1,7 @@
 # `azure` driver image
 
 Azure point-to-site with Microsoft Entra ID authentication, on released OpenVPN
-source with two patches. **No Microsoft code is involved**, and that is the point.
+source with three patches. **No Microsoft code is involved**, and that is the point.
 
 ## Why not Microsoft's own client
 
@@ -29,6 +29,7 @@ runs, with no patched client and no token lifecycle at all.
 | --- | --- |
 | `0001-tls-channel-buf-size.patch` | `TLS_CHANNEL_BUF_SIZE` 2048 → 8192 |
 | `0002-user-pass-len.patch` | `USER_PASS_LEN` 4096 unconditionally, instead of only when the build enables PKCS#11 |
+| `0003-management-command-len.patch` | Management parameter 256 → 4096 and command line 1024 → 8192 |
 
 The Entra access token is about 1790 characters and rides in OpenVPN's Key Method 2
 payload, which is serialised into a `TLS_CHANNEL_BUF_SIZE` buffer. At 2048 it
@@ -36,10 +37,19 @@ overflows. Measured against the live gateway with only the password length varyi
 1536 characters pass, 1790 fail. The gateway accepts the larger payload happily —
 Microsoft's own client sends exactly that.
 
+The management interface has two limits before that payload is built. It parses a
+credential with the regular 256-byte option parameter buffer, then receives the
+whole command through a 1024-byte accumulator. A long token is first rejected as a
+parameter and, after the accumulator wraps, its tail can be mistaken for a second
+command. The third patch makes the parameter match `USER_PASS_LEN` and gives the
+complete quoted command an 8192-byte line. The management endpoint remains a private
+Unix socket under `/run/vpnhub`; no TCP management port is opened.
+
 The build fails if a patch stops applying, and then greps for the constant. That is
 not belt and braces: a silently skipped patch produces a binary that fails at connect
-time as a **gateway TCP reset with no local error**, which is also what a wrong
-cipher and a rejected token look like. Two lines in the Dockerfile save a day.
+time as either a local management error or a **gateway TCP reset with no local
+error**, which is also what a wrong cipher and a rejected token look like. Explicit
+checks in the Dockerfile keep every required constant tied to the reviewed patches.
 
 `release/2.7` upstream still carries `TLS_CHANNEL_BUF_SIZE 2048`, so the fix is not
 upstream in the newest series either. It is worth proposing: any token-based
