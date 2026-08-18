@@ -1,13 +1,15 @@
-"""A client for OpenVPN's management interface.
+"""A client for OpenVPN 2's management interface.
 
-This is what makes an expiring bearer token workable as an OpenVPN password. The
+Every plugin that drives an OpenVPN 2 process speaks to it through this, because it
+is the only typed surface that client offers: `>STATE:` and `>PASSWORD:` are
+documented notifications, where log lines are prose that changes between releases.
+
+It is also what makes a credential the driver holds workable at all. The vendor
 client is started with `management-query-passwords` and no credential file, so it
-asks here every time it needs one — including on every renegotiation, roughly hourly,
-for as long as the tunnel lives. A file would answer the first question and then hand
-back an expired token for the rest.
-
-It is also a better state source than the log: `>STATE:` is a typed, documented
-notification, where log lines are prose that changes between releases.
+asks here every time it needs one — including on every renegotiation, for as long as
+the tunnel lives. What to answer with is the plugin's business and stays there: an
+Entra token that expires hourly, a stored password, and a password combined with a
+one-time code are all the same question to this module.
 """
 
 from __future__ import annotations
@@ -15,18 +17,19 @@ from __future__ import annotations
 import asyncio
 from typing import Awaitable, Callable
 
-from vpnhub_tunnel_agent.redact import redact_line
+from .redact import redact_line
 
 
 CONNECT_TIMEOUT = 15.0
 READY_POLL_INTERVAL = 0.2
 MAX_LINE = 8192
 
-# The credential prompt names its realm; `Auth` is the username/password one. The
-# others (`Private Key`, `HTTP Proxy`) are not configured here.
+# The credential prompt names its realm. `Auth` is the username/password one;
+# `Private Key` is the passphrase of an encrypted key in the profile.
 AUTH_REALM = "Auth"
+PRIVATE_KEY_REALM = "Private Key"
 
-CredentialSource = Callable[[], Awaitable[tuple[str, str]]]
+PasswordHandler = Callable[[str], Awaitable[None]]
 
 
 class ManagementError(RuntimeError):
@@ -36,27 +39,27 @@ class ManagementError(RuntimeError):
 def quote(value: str) -> str:
     """Escape a value for the management protocol's quoted-string form.
 
-    A token is opaque and a UPN is user-controlled; neither may be allowed to end
-    the quoted string early and have the remainder read as a command.
+    A token is opaque and a password is operator-controlled; neither may be allowed
+    to end the quoted string early and have the remainder read as a command.
     """
     escaped = value.replace("\\", "\\\\").replace('"', '\\"')
     return f'"{escaped}"'
 
 
 class ManagementClient:
-    """Answers OpenVPN's questions and records what it reports."""
+    """Answers OpenVPN's questions through the plugin, and records what it reports."""
 
     def __init__(
         self,
         host: str,
         port: int,
-        credentials: CredentialSource,
         *,
+        on_password: PasswordHandler,
         logger: Callable[[str], None] | None = None,
     ) -> None:
         self.host = host
         self.port = port
-        self._credentials = credentials
+        self._on_password = on_password
         self._log = logger or (lambda _message: None)
         self._reader: asyncio.StreamReader | None = None
         self._writer: asyncio.StreamWriter | None = None
@@ -64,6 +67,10 @@ class ManagementClient:
         self.state = "CONNECTING"
         self.fatal: str | None = None
         self.auth_failed = False
+        # The verification failure exactly as it arrived. A dynamic challenge is
+        # carried inside it, so it is kept unredacted — and it never leaves the
+        # container: only the plugin reads it, and only to build a challenge.
+        self.auth_failure: str | None = None
         self.released = False
 
     @property
@@ -98,11 +105,21 @@ class ManagementClient:
         self._writer.write(f"{command}\n".encode("utf-8"))
         await self._writer.drain()
 
+    async def answer(self, realm: str, username: str | None, password: str) -> None:
+        """Deliver one credential. Quoted, so no value can end the command early."""
+        try:
+            if username is not None:
+                await self.send(f"username {quote(realm)} {quote(username)}")
+            await self.send(f"password {quote(realm)} {quote(password)}")
+        finally:
+            del username, password
+
     async def release_hold(self) -> None:
         """Let the client start connecting.
 
-        It is started with `management-hold` so that nothing is attempted before a
-        token exists; otherwise the first connection attempt races the sign-in.
+        It is started with `management-hold` so that nothing is attempted before the
+        driver is ready to answer for it; otherwise the first connection attempt
+        races whatever the credential depends on.
         """
         await self.send("hold release")
         self.released = True
@@ -144,30 +161,24 @@ class ManagementClient:
                 self.state = parts[1]
             return
         if line.startswith(">PASSWORD:"):
-            await self._answer_password(line[len(">PASSWORD:") :])
+            notice = line[len(">PASSWORD:") :]
+            if notice.startswith("Verification Failed"):
+                # The gateway refused this credential. Whether that is a stale token,
+                # a wrong password or a challenge it wants answered next is the
+                # plugin's to decide; here it is only recorded.
+                self.auth_failed = True
+                self.auth_failure = notice
+                return
+            await self._on_password(notice)
             return
         if line.startswith(">FATAL:"):
             self.fatal = redact_line(line[len(">FATAL:") :])
             return
         if line.startswith(">HOLD:") and not self.released:
-            # Held on purpose; the driver releases it once a token exists.
+            # Held on purpose; the driver releases it when it is ready to answer.
             return
         if line.startswith(">LOG:") or line.startswith(">INFO:"):
             return
         if line.startswith("ERROR:"):
             self._log(f"management: {redact_line(line)}")
 
-    async def _answer_password(self, notice: str) -> None:
-        if notice.startswith("Verification Failed"):
-            # The gateway refused this credential. Whether that is a stale token or
-            # a real rejection is the driver's to decide; here it is only recorded.
-            self.auth_failed = True
-            return
-        if "Need" not in notice or AUTH_REALM not in notice:
-            return
-        username, password = await self._credentials()
-        try:
-            await self.send(f"username {quote(AUTH_REALM)} {quote(username)}")
-            await self.send(f"password {quote(AUTH_REALM)} {quote(password)}")
-        finally:
-            del username, password

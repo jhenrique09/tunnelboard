@@ -32,6 +32,11 @@ from pathlib import Path
 
 from vpnhub_tunnel_agent.bridge import BridgeError, LoopbackBridge
 from vpnhub_tunnel_agent.interfaces import find_interface
+from vpnhub_tunnel_agent.management import (
+    AUTH_REALM,
+    ManagementClient,
+    ManagementError,
+)
 from vpnhub_tunnel_agent.plugin import (
     PluginContext,
     TunnelPlugin,
@@ -60,7 +65,6 @@ from .entra import (
     PkceExchange,
     Tokens,
 )
-from .management import ManagementClient, ManagementError
 
 
 KIND = "azure"
@@ -304,7 +308,7 @@ class AzurePlugin(TunnelPlugin):
         self._management = ManagementClient(
             MANAGEMENT_HOST,
             MANAGEMENT_PORT,
-            self._current_credentials,
+            on_password=self._answer_password,
             logger=self.context.log,
         )
         try:
@@ -313,16 +317,25 @@ class AzurePlugin(TunnelPlugin):
         except ManagementError as error:
             raise ValueError(str(error)) from error
 
-    async def _current_credentials(self) -> tuple[str, str]:
+    async def _answer_password(self, notice: str) -> None:
         """Answer OpenVPN with a token that is valid *now*.
 
         This is called again on every renegotiation, which is the whole reason the
         credential is not a file: an hour in, the one acquired at start has expired.
         """
+        if "Need" not in notice or AUTH_REALM not in notice:
+            # The only other realms are a private key and an HTTP proxy, and this
+            # profile configures neither.
+            return
         await self._renew_if_expiring()
         if self._tokens is None:  # pragma: no cover - guarded by the caller
             raise ManagementError("no Entra token is available")
-        return self._tokens.username, self._tokens.access_token
+        management = self._management
+        if management is None:  # pragma: no cover - it asked us, so it exists
+            raise ManagementError("the management interface is gone")
+        await management.answer(
+            AUTH_REALM, self._tokens.username, self._tokens.access_token
+        )
 
     async def _renew_if_expiring(self) -> None:
         tokens, entra = self._tokens, self._entra

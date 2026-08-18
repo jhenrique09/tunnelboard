@@ -26,7 +26,7 @@ for _source in ("drivers/agent/src", "drivers/plugins/azure/src"):
 from vpnhub_tunnel_agent.plugin import PluginContext  # noqa: E402
 from vpnhub_tunnel_azure import entra, profile as profiles  # noqa: E402
 from vpnhub_tunnel_azure.driver import AzurePlugin  # noqa: E402
-from vpnhub_tunnel_azure.management import ManagementClient, quote  # noqa: E402
+from vpnhub_tunnel_agent.management import ManagementClient, quote  # noqa: E402
 from vpnhub_tunnel_contract import (  # noqa: E402
     AuthMethod,
     ChallengeResponse,
@@ -73,6 +73,10 @@ def config(**overrides) -> DriverConfig:
 
 def plugin(**overrides) -> AzurePlugin:
     return AzurePlugin(PluginContext(config=config(**overrides), log=lambda _line: None))
+
+
+async def _done() -> None:
+    """An already-satisfied awaitable, for a stubbed coroutine method."""
 
 
 class ProfileParsingTest(unittest.TestCase):
@@ -346,15 +350,19 @@ class _Body:
 
 
 class ManagementProtocolTest(unittest.IsolatedAsyncioTestCase):
+    """The shared protocol client: what it parses, and what it hands the plugin."""
+
     def client(self) -> ManagementClient:
         self.sent: list[str] = []
-        self.answers = 0
+        self.notices: list[str] = []
 
-        async def credentials() -> tuple[str, str]:
-            self.answers += 1
-            return "ana@example.com", f"token-{self.answers}"
+        async def on_password(notice: str) -> None:
+            self.notices.append(notice)
+            await management.answer(
+                "Auth", "ana@example.com", f"token-{len(self.notices)}"
+            )
 
-        management = ManagementClient("127.0.0.1", 7505, credentials)
+        management = ManagementClient("127.0.0.1", 7505, on_password=on_password)
 
         async def record(command: str) -> None:
             self.sent.append(command)
@@ -377,25 +385,22 @@ class ManagementProtocolTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.sent[0].startswith("username "))
         self.assertTrue(self.sent[1].startswith("password "))
 
-    async def test_every_prompt_gets_a_freshly_minted_credential(self):
+    async def test_every_prompt_reaches_the_plugin(self):
         # This is the whole reason the credential is not a file: an hour in, the
-        # token acquired at start has expired.
+        # token acquired at start has expired, so each prompt is answered anew.
         management = self.client()
         await management._handle(">PASSWORD:Need 'Auth' username/password")
         await management._handle(">PASSWORD:Need 'Auth' username/password")
-        self.assertEqual(self.answers, 2)
+        self.assertEqual(len(self.notices), 2)
         self.assertIn("token-2", self.sent[-1])
-
-    async def test_a_prompt_for_another_realm_is_ignored(self):
-        management = self.client()
-        await management._handle(">PASSWORD:Need 'Private Key' password")
-        self.assertEqual(self.sent, [])
 
     async def test_a_rejected_credential_is_recorded_rather_than_answered_again(self):
         management = self.client()
         await management._handle(">PASSWORD:Verification Failed: 'Auth'")
         self.assertTrue(management.auth_failed)
         self.assertEqual(self.sent, [])
+        # Kept verbatim: a driver reads its next challenge out of this notice.
+        self.assertEqual(management.auth_failure, "Verification Failed: 'Auth'")
 
     async def test_a_fatal_message_is_kept_sanitized(self):
         management = self.client()
@@ -430,6 +435,28 @@ class DriverTest(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError) as raised:
             await driver.submit_auth(ChallengeResponse("a" * 22, {"code": "x"}))
         self.assertIn("browser", str(raised.exception))
+
+    async def test_only_the_credential_realm_is_answered(self):
+        # The profile configures no private key passphrase and no proxy, so a prompt
+        # for either is not this driver's to answer.
+        driver = plugin()
+        sent: list[str] = []
+        driver._tokens = entra.Tokens(
+            access_token="token",
+            refresh_token="refresh",
+            expires_at=driver._clock() + 3600.0,
+            username="ana@example.com",
+        )
+        driver._management = ManagementClient(
+            "127.0.0.1", 7505, on_password=driver._answer_password
+        )
+        driver._management.send = lambda command: sent.append(command) or _done()
+
+        await driver._answer_password("Need 'Private Key' password")
+        self.assertEqual(sent, [])
+        await driver._answer_password("Need 'Auth' username/password")
+        self.assertEqual(len(sent), 2)
+        self.assertIn("ana@example.com", sent[0])
 
     async def test_an_answer_for_another_challenge_is_refused(self):
         driver = plugin()
