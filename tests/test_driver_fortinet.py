@@ -127,22 +127,36 @@ class ArgumentTest(unittest.TestCase):
 
 
 class InterfaceDetectionTest(unittest.TestCase):
-    def net_class(self, interfaces: dict[str, int]) -> Path:
+    def net_class(self, interfaces: dict[str, int], carrier: dict[str, str] | None = None) -> Path:
         root = Path(self.enterContext(__import__("tempfile").TemporaryDirectory()))
         for name, flags in interfaces.items():
             entry = root / name
             entry.mkdir()
             (entry / "flags").write_text(f"{flags:#x}\n", encoding="ascii")
+            value = (carrier or {}).get(name)
+            if value is not None:
+                (entry / "carrier").write_text(f"{value}\n", encoding="ascii")
         return root
 
     def test_an_interface_that_is_up_and_running_is_the_tunnel(self):
         root = self.net_class({"eth0": 0x1043, "ppp0": 0x1041})
         self.assertEqual(find_ppp_interface(root), "ppp0")
 
+    def test_a_kernel_that_does_not_report_running_is_read_from_the_carrier(self):
+        # The Linux VM behind Docker Desktop and OrbStack leaves IFF_RUNNING clear
+        # even on a working interface, so requiring it meant no tunnel was ever
+        # reported on macOS. This is that platform: up, no IFF_RUNNING, carrier on.
+        root = self.net_class({"ppp0": 0x1091}, carrier={"ppp0": "1"})
+        self.assertEqual(find_ppp_interface(root), "ppp0")
+
     def test_an_interface_that_merely_exists_is_not_a_tunnel(self):
         # A ppp device can be created and then never come up. Treating its presence
         # as success is exactly how a driver reports a tunnel it does not have.
         root = self.net_class({"ppp0": 0x1002})
+        self.assertIsNone(find_ppp_interface(root))
+
+    def test_an_interface_that_is_up_without_a_carrier_is_not_a_tunnel(self):
+        root = self.net_class({"ppp0": 0x1091}, carrier={"ppp0": "0"})
         self.assertIsNone(find_ppp_interface(root))
 
     def test_a_non_ppp_interface_is_never_mistaken_for_the_tunnel(self):

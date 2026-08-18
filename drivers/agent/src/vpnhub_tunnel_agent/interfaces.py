@@ -44,8 +44,29 @@ def find_interface(
 
 
 def interface_up(path: Path) -> bool:
+    """Whether this interface is administratively up and has a carrier.
+
+    Two readings rather than one, because `IFF_RUNNING` in the flags word is not
+    reported by every kernel a container runs on. The Linux VM behind Docker Desktop
+    and OrbStack leaves it clear even on a working `eth0` (`0x1003`), so requiring it
+    meant no driver could ever report a tunnel on macOS: the interface was there,
+    addressed and carrying traffic, and this said no.
+
+    `carrier` is the reading that is always present, and for a tun or ppp device it
+    turns 1 exactly when a process has attached to it — which is the fact this
+    function exists to establish. A device that was created and never brought up has
+    no carrier to read, so presence still proves nothing.
+    """
     try:
         flags = int((path / "flags").read_text(encoding="ascii").strip(), 16)
     except (OSError, ValueError):
         return False
-    return bool(flags & IFF_UP) and bool(flags & IFF_RUNNING)
+    if not flags & IFF_UP:
+        return False
+    if flags & IFF_RUNNING:
+        return True
+    try:
+        return (path / "carrier").read_text(encoding="ascii").strip() == "1"
+    except (OSError, ValueError):
+        # Reading carrier fails on a device with no link at all, which is an answer.
+        return False
