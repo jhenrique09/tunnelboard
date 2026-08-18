@@ -81,6 +81,33 @@ class OperationStore:
                         "ALTER TABLE operations ADD COLUMN challenge_json TEXT"
                     )
 
+    def abandon_running(self) -> int:
+        """Fail the operations a departed process left behind, and say why.
+
+        An operation is carried out by a thread in this process, so one that is still
+        marked running when a process starts cannot be advancing: whatever owned it is
+        gone — a crash, or the development reloader restarting the application while it
+        worked. Left as running, the interface waits for a step that will never come,
+        which looks exactly like an operation that is merely slow.
+        """
+        with closing(self._connect()) as connection:
+            with connection:
+                cursor = connection.execute(
+                    """
+                    UPDATE operations
+                    SET status = 'failed', step = 'failed', message = ?, error = ?,
+                        challenge_json = NULL, updated_at = ?
+                    WHERE status IN ('queued', 'running')
+                    """,
+                    (
+                        "Operation failed",
+                        "the operation was interrupted before it completed; "
+                        "the application restarted while it was running",
+                        datetime.now(UTC).isoformat(),
+                    ),
+                )
+        return cursor.rowcount
+
     def create(self, kind: str) -> OperationRecord:
         now = datetime.now(UTC).isoformat()
         operation = OperationRecord(

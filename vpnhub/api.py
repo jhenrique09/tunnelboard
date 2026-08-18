@@ -221,13 +221,24 @@ def create_app(
     tunnels = getattr(containers, "tunnels", None) or TunnelAdapter()
     auth = AuthCoordinator(tunnels, project_root)
     owns_executor = operation_executor is None
-    executor = operation_executor or OperationExecutor(
-        OperationStore(project_root / "data" / "vpnhub.sqlite3")
-    )
+    if owns_executor:
+        store = OperationStore(project_root / "data" / "vpnhub.sqlite3")
+        # Nothing from a previous process can still be running, and a record that
+        # claims otherwise is one the interface would wait on forever.
+        abandoned = store.abandon_running()
+        executor = OperationExecutor(store)
+    else:
+        executor = operation_executor
+        abandoned = 0
     states = state_store or VpnStateStore(project_root / "data" / "vpnhub.sqlite3")
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
+        if abandoned:
+            print(
+                f"{abandoned} operation(s) left running by a previous process were "
+                "marked as interrupted"
+            )
         yield
         if owns_executor:
             executor.shutdown()

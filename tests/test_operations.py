@@ -24,6 +24,36 @@ class OperationTestCase(unittest.TestCase):
             self.assertEqual(record.status, "succeeded")
             self.assertEqual(record.result, {"ok": True})
 
+    def test_an_operation_a_departed_process_left_running_is_failed(self):
+        # A record is advanced by a thread in the process that owns it, so one still
+        # marked running when a process starts is not slow: it is orphaned, and the
+        # interface would poll it forever. The reloader restarting the application
+        # mid-operation is the everyday way this happens.
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "operations.sqlite3"
+            store = OperationStore(path)
+            interrupted = store.create("start")
+            store.update(
+                interrupted.id,
+                status="running",
+                step="starting_container",
+                message="Starting alpha",
+            )
+            settled = store.create("start")
+            store.update(
+                settled.id, status="succeeded", step="complete", message="Done"
+            )
+
+            reopened = OperationStore(path)
+            self.assertEqual(reopened.abandon_running(), 1)
+
+            record = reopened.get(interrupted.id)
+            self.assertEqual(record.status, "failed")
+            self.assertIn("interrupted", record.error)
+            # A settled record is history and is left exactly as it was.
+            self.assertEqual(reopened.get(settled.id).status, "succeeded")
+            self.assertEqual(reopened.abandon_running(), 0)
+
     def test_errors_are_sanitized_and_bounded(self):
         self.assertEqual(sanitize_message("first\nsecond\x00"), "first second")
         self.assertEqual(len(sanitize_message("x" * 1000)), 500)
