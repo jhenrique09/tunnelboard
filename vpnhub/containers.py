@@ -278,12 +278,34 @@ class ContainerService:
         return state.get("Running") is True
 
     def remove(self, settings: Settings, client: Client) -> None:
+        """Take the container down, treating one that is already gone as removed.
+
+        This is the operation an operator reaches for when something is wrong, so it
+        answers the question "is the container still there?" rather than "did Compose
+        succeed?". Nothing answering to the name is success, and a container Compose
+        could not take down is removed by name instead. A container VPN Hub did not
+        start is never removed: the name is not proof that it is ours.
+        """
         self._invalidate_socks_probe(client)
+        runtime = self.runtime_resolver(settings.container_runtime)
+        name = f"vpnhub-{client.name}"
+        identity = self.identify(settings, client, runtime)
+        if identity.state == "missing":
+            return
         result = self.runner(
             self._compose_command(settings, client, ["down", "--remove-orphans"])
         )
-        if result.returncode != 0:
-            raise VpnHubError((result.stderr or result.stdout or "container removal failed").strip())
+        if result.returncode == 0:
+            return
+        detail = (result.stderr or result.stdout or "container removal failed").strip()
+        if not identity.ours:
+            raise VpnHubError(
+                f"a container named {name} is present that VPN Hub did not start; "
+                f"it was left running: {detail}"
+            )
+        forced = self.runner(runtime.force_remove_command(name))
+        if forced.returncode != 0:
+            raise VpnHubError((forced.stderr or forced.stdout or detail).strip())
 
     def logs(
         self,

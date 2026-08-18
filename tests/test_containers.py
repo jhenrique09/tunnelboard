@@ -143,6 +143,52 @@ class ContainerServiceTestCase(unittest.TestCase):
                 ["up", "--detach", "--remove-orphans", "--force-recreate"],
             )
 
+    def test_removing_a_container_that_is_gone_is_not_a_failure(self):
+        # Removal is what an operator reaches for when something is wrong, so a
+        # container that is already gone settles the question: nothing to remove.
+        with tempfile.TemporaryDirectory() as temporary:
+            settings, client = self.make_settings(temporary)
+            runner = RecordingRunner([subprocess.CompletedProcess([], 1, "", "No such object")])
+            runtime = RuntimeAdapter("docker", "docker", "docker-engine")
+            ContainerService(runner, lambda _preference: runtime).remove(settings, client)
+            self.assertEqual(len(runner.calls), 1)
+            self.assertIn("inspect", runner.calls[0])
+
+    def test_a_container_compose_cannot_take_down_is_removed_by_name(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            settings, client = self.make_settings(temporary)
+            record_store(Path(temporary)).record(client.driver, TRUSTED_IMAGE)
+            state = inspection({"Status": "running", "Running": True})
+            runner = RecordingRunner(
+                [
+                    subprocess.CompletedProcess([], 0, state, ""),
+                    subprocess.CompletedProcess([], 1, "", "empty compose file"),
+                    subprocess.CompletedProcess([], 0, "", ""),
+                ]
+            )
+            runtime = RuntimeAdapter("docker", "docker", "docker-engine")
+            ContainerService(runner, lambda _preference: runtime).remove(settings, client)
+            self.assertEqual(runner.calls[-1], ["docker", "rm", "--force", "vpnhub-alpha"])
+
+    def test_a_foreign_container_is_reported_rather_than_removed(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            settings, client = self.make_settings(temporary)
+            record_store(Path(temporary)).record(client.driver, TRUSTED_IMAGE)
+            state = inspection(
+                {"Status": "running", "Running": True}, image="sha256:" + "b" * 64
+            )
+            runner = RecordingRunner(
+                [
+                    subprocess.CompletedProcess([], 0, state, ""),
+                    subprocess.CompletedProcess([], 1, "", "empty compose file"),
+                ]
+            )
+            runtime = RuntimeAdapter("docker", "docker", "docker-engine")
+            service = ContainerService(runner, lambda _preference: runtime)
+            with self.assertRaisesRegex(VpnHubError, "VPN Hub did not start"):
+                service.remove(settings, client)
+            self.assertNotIn(["docker", "rm", "--force", "vpnhub-alpha"], runner.calls)
+
     def test_wait_ready_requires_healthy_container_and_socks(self):
         with tempfile.TemporaryDirectory() as temporary:
             settings, client = self.make_settings(temporary)
