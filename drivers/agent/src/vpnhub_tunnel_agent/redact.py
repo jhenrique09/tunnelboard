@@ -20,7 +20,7 @@ _PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (
         re.compile(
             r"(?i)\b(svpncookie|set-cookie|cookie|authorization|bearer|token|"
-            r"assertion|samlresponse|auth_id|session[_-]?id|passwd|password|"
+            r"assertion|samlresponse|auth_id|session[_-]?id|username|user|passwd|password|"
             r"passphrase|secret|otp|api[_-]?key)\b\s*[:=]\s*\S+"
         ),
         r"\1=" + PLACEHOLDER,

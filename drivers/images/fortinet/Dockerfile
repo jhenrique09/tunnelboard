@@ -61,6 +61,10 @@ RUN python3 -m pip wheel --no-index --no-deps --no-build-isolation --wheel-dir /
 RUN python3 -m pip install --no-index --no-deps --break-system-packages \
       --root /pyroot /wheelhouse/*.whl
 
+# The password flow depends on this console script. Catch an incomplete plugin
+# wheel while building the image rather than at the first gateway sign-in.
+RUN test -x /pyroot/usr/local/bin/vpnhub-fortinet-pinentry
+
 # --------------------------------------------------------------------- runtime
 FROM ${BASE_REF} AS runtime
 

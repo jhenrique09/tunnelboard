@@ -29,14 +29,31 @@ is the future desktop shell, outside the container contract.
 No compiler survives into the runtime stage, and there is no `socat`: the callback
 bridge the SAML flow needs is part of the agent, supervised like everything else.
 
+## Password and OTP delivery
+
+`openfortivpn` 1.23.1 does not implement `--password-on-stdin`. The driver therefore
+uses the credential interfaces that release actually provides, without putting a
+username, password, or one-time token in the process arguments:
+
+- the username is read from an inherited anonymous descriptor exposed only as
+  `/proc/self/fd/<number>`;
+- the password and any later OTP are requested through openfortivpn's documented
+  `--pinentry` interface;
+- the private pinentry child obtains each value from an owner-only Unix socket under
+  `/run/vpnhub`, then exits without logging it.
+
+The host still owns the credential store and sends the challenge response over the
+driver control socket. No credential is copied into the image, environment, or a
+persistent configuration file.
+
 ## What it needs from the container runtime
 
 - `NET_ADMIN`, with every other capability dropped.
 - **The PPP device cgroup rule**, `c 108:* rmw`. This is the part that is easy to get
   wrong. The kernel may well support PPP — under OrbStack the driver is built in —
   but no image ships the `/dev/ppp` node and the runtime denies the major even once
-  the node exists. The driver creates the node itself with `CAP_MKNOD`, which is in
-  the default set, so the cgroup rule is the only thing the operator must grant.
+  the node exists. The driver creates the node itself with the explicitly granted
+  `CAP_MKNOD`, so the cgroup rule is the other thing the operator must grant.
   Without it `pppd` reports `Operation not permitted` and then misreports it as
   "this system lacks PPP kernel support", which sends people looking in the wrong
   place. It does **not** need privileged mode.

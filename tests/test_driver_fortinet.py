@@ -6,9 +6,15 @@ connected: from the PPP interface, not from a log line that said so once.
 
 from __future__ import annotations
 
+import asyncio
+import io
+import json
+import os
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import vpnhub  # noqa: F401  installs the contract source path in a bare checkout
 
@@ -28,15 +34,16 @@ from vpnhub_tunnel_contract import (  # noqa: E402
 )
 from vpnhub_tunnel_fortinet.driver import (  # noqa: E402
     FortinetPlugin,
+    _SecretBroker,
     find_ppp_interface,
 )
+from vpnhub_tunnel_fortinet.pinentry import PINENTRY_BINARY, run as run_pinentry  # noqa: E402
 
 
 def config(**overrides) -> DriverConfig:
     options = {
         "gateway": "vpn.example",
         "port": 443,
-        "username": "ana",
         "trusted_cert": "a" * 64,
     }
     options.update(overrides.pop("options", {}))
@@ -80,9 +87,8 @@ class ValidationTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             FortinetPlugin.validate(config(options={"realm": "corp --flag"}))
 
-    def test_a_password_connection_requires_a_username(self):
-        with self.assertRaises(ValueError):
-            FortinetPlugin.validate(config(options={"username": ""}))
+    def test_a_password_connection_receives_its_username_only_at_challenge_time(self):
+        self.assertEqual(FortinetPlugin.validate(config()), [])
 
     def test_a_saml_connection_requires_the_gateway_callback_port(self):
         with self.assertRaises(ValueError) as raised:
@@ -99,9 +105,11 @@ class ValidationTest(unittest.TestCase):
 
 
 class ArgumentTest(unittest.TestCase):
-    def test_the_password_never_appears_in_the_argument_list(self):
+    def test_password_credentials_never_appear_in_the_argument_list(self):
         arguments = plugin()._arguments()
-        self.assertIn("--password-on-stdin", arguments)
+        self.assertIn(f"--pinentry={PINENTRY_BINARY}", arguments)
+        self.assertNotIn("--password-on-stdin", arguments)
+        self.assertFalse([item for item in arguments if item.startswith("--username=")])
         self.assertFalse([item for item in arguments if item.startswith("--password=")])
 
     def test_the_gateway_is_one_argument_and_carries_its_port(self):
@@ -224,7 +232,8 @@ class SignInFlowTest(unittest.IsolatedAsyncioTestCase):
         driver = plugin()
         await driver.start()
         state = await driver.observe()
-        # The secret goes on stdin, so the process cannot exist before the answer.
+        # Secrets go through protected descriptors, so the process cannot exist
+        # before the complete answer.
         self.assertIs(state.state, TunnelState.AUTH_REQUIRED)
         self.assertIs(state.challenge.method, AuthMethod.PASSWORD)
         self.assertIsNone(driver._process)
@@ -241,8 +250,58 @@ class SignInFlowTest(unittest.IsolatedAsyncioTestCase):
         await driver.start()
         challenge = (await driver.observe()).challenge
         with self.assertRaises(ValueError):
-            await driver.submit_auth(ChallengeResponse(challenge.id, {"password": ""}))
+            await driver.submit_auth(
+                ChallengeResponse(
+                    challenge.id, {"username": "ana", "password": ""}
+                )
+            )
         self.assertIsNone(driver._process)
+
+    async def test_an_empty_username_is_refused_before_a_process_is_started(self):
+        driver = plugin()
+        await driver.start()
+        challenge = (await driver.observe()).challenge
+        with self.assertRaises(ValueError):
+            await driver.submit_auth(
+                ChallengeResponse(
+                    challenge.id, {"username": "", "password": "secret"}
+                )
+            )
+        self.assertIsNone(driver._process)
+
+    async def test_username_and_password_reach_only_protected_channels(self):
+        class RecordingProcess:
+            def __init__(self, arguments, *, pass_fds=(), **_kwargs):
+                self.arguments = list(arguments)
+                self.pass_fds = tuple(pass_fds)
+                self.config = b""
+
+            async def start(self):
+                self.config = os.read(self.pass_fds[0], 4096)
+
+        driver = plugin()
+        with tempfile.TemporaryDirectory() as temporary:
+            driver._secrets = _SecretBroker(Path(temporary) / "secrets.sock")
+            await driver.start()
+            challenge = (await driver.observe()).challenge
+            with patch(
+                "vpnhub_tunnel_fortinet.driver.SupervisedProcess",
+                RecordingProcess,
+            ):
+                await driver.submit_auth(
+                    ChallengeResponse(
+                        challenge.id,
+                        {"username": "ana", "password": "secret value"},
+                    )
+                )
+
+            process = driver._process
+            self.assertEqual(process.config, b"username = ana\n")
+            rendered = " ".join(process.arguments)
+            self.assertNotIn("ana", rendered)
+            self.assertNotIn("secret value", rendered)
+            self.assertRegex(rendered, r"--config=/proc/self/fd/\d+")
+            await driver._secrets.stop()
 
     async def test_a_saml_sign_in_cannot_be_answered_by_submitting_a_value(self):
         driver = plugin(authentication=AuthMethod.SAML, options={"sso_port": 8020})
@@ -263,6 +322,65 @@ class SignInFlowTest(unittest.IsolatedAsyncioTestCase):
             pass
         driver.context.request_inbound_port(8020)
         self.assertIn(8020, driver.context.inbound_ports)
+
+
+class SecretBrokerTest(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.broker = _SecretBroker(Path(self.temporary.name) / "secrets.sock")
+        await self.broker.start("secret value")
+
+    async def asyncTearDown(self):
+        await self.broker.stop()
+        self.temporary.cleanup()
+
+    async def request(self, kind: str) -> dict:
+        reader, writer = await asyncio.open_unix_connection(str(self.broker.path))
+        writer.write((json.dumps({"kind": kind}) + "\n").encode())
+        await writer.drain()
+        response = json.loads(await reader.readline())
+        writer.close()
+        await writer.wait_closed()
+        return response
+
+    async def test_password_is_served_only_on_the_owner_socket(self):
+        self.assertEqual(self.broker.path.stat().st_mode & 0o777, 0o600)
+        response = await self.request("password")
+        self.assertEqual(response["secret"], "secret value")
+
+    async def test_otp_request_waits_for_the_driver_challenge(self):
+        request = asyncio.create_task(self.request("otp"))
+        for _ in range(10):
+            if self.broker.awaiting_otp:
+                break
+            await asyncio.sleep(0)
+        self.assertTrue(self.broker.awaiting_otp)
+        await self.broker.submit_otp("123456")
+        self.assertEqual((await request)["secret"], "123456")
+
+
+class PinentryProtocolTest(unittest.TestCase):
+    def exchange(self, hint: str, secret: str):
+        requested: list[str] = []
+
+        def requester(kind: str) -> str:
+            requested.append(kind)
+            return secret
+
+        source = io.StringIO(f"SETTITLE VPN\nSETKEYINFO {hint}\nGETPIN\n")
+        sink = io.StringIO()
+        self.assertEqual(run_pinentry(source, sink, requester=requester), 0)
+        return requested, sink.getvalue()
+
+    def test_password_is_uri_encoded_and_never_logged(self):
+        requested, output = self.exchange("ana_realm_gateway_password", "s p%")
+        self.assertEqual(requested, ["password"])
+        self.assertIn("D s%20p%25\n", output)
+        self.assertNotIn("s p%", output)
+
+    def test_otp_hint_requests_the_one_time_token(self):
+        requested, _output = self.exchange("ana_realm_gateway_2fa", "123456")
+        self.assertEqual(requested, ["otp"])
 
 
 if __name__ == "__main__":

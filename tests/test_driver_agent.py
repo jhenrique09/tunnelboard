@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import os
 import socket
 import sys
 import tempfile
@@ -43,6 +44,7 @@ from vpnhub_tunnel_agent.plugin import (  # noqa: E402
 from vpnhub_tunnel_agent.redact import redact, redact_command, redact_line  # noqa: E402
 from vpnhub_tunnel_agent.socks import Socks5Proxy  # noqa: E402
 from vpnhub_tunnel_agent.dns_hook import activate, pushed_dns, restore  # noqa: E402
+from vpnhub_tunnel_agent.supervise import SupervisedProcess  # noqa: E402
 from vpnhub_tunnel_contract import (  # noqa: E402
     AuthMethod,
     Challenge,
@@ -124,9 +126,11 @@ def driver_config(**overrides) -> DriverConfig:
 
 class RedactionTest(unittest.TestCase):
     def test_named_credentials_are_replaced_but_still_named(self):
-        line = redact("password=hunter2 token: abcdef")
+        line = redact("username=ana password=hunter2 token: abcdef")
+        self.assertNotIn("ana", line)
         self.assertNotIn("hunter2", line)
         self.assertNotIn("abcdef", line)
+        self.assertIn("username", line)
         self.assertIn("password", line)
         self.assertIn("token", line)
 
@@ -152,6 +156,37 @@ class RedactionTest(unittest.TestCase):
     def test_command_rendering_does_not_leak_an_accidental_argument(self):
         rendered = redact_command(["openfortivpn", "--password=hunter2"])
         self.assertNotIn("hunter2", rendered)
+
+
+class ProcessSupervisionTest(unittest.IsolatedAsyncioTestCase):
+    async def test_an_explicit_descriptor_is_inherited_by_the_vendor_process(self):
+        lines: list[str] = []
+        read_fd, write_fd = os.pipe()
+        try:
+            os.write(write_fd, b"descriptor-ok")
+        finally:
+            os.close(write_fd)
+        process = SupervisedProcess(
+            [
+                sys.executable,
+                "-c",
+                "import os,sys; print(os.read(int(sys.argv[1]), 32).decode())",
+                str(read_fd),
+            ],
+            pass_fds=(read_fd,),
+            on_line=lines.append,
+        )
+        try:
+            await process.start()
+        finally:
+            os.close(read_fd)
+        self.assertEqual(await process.wait(), 0)
+        for _ in range(10):
+            if lines:
+                break
+            await asyncio.sleep(0)
+        await process.stop()
+        self.assertEqual(lines, ["descriptor-ok"])
 
 
 class FirewallRenderTest(unittest.TestCase):

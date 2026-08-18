@@ -28,6 +28,9 @@ serialises interactive sign-ins instead.
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
+import json
 import os
 import re
 import stat
@@ -52,6 +55,8 @@ from vpnhub_tunnel_contract import (
     TunnelState,
     ValidationWarning,
 )
+
+from .pinentry import PINENTRY_BINARY, SECRET_SOCKET
 
 
 KIND = "fortinet"
@@ -104,9 +109,106 @@ _FAILURE_MARKERS: tuple[tuple[str, ErrorCode, str], ...] = (
     ("could not resolve", ErrorCode.ENDPOINT_UNREACHABLE, "the gateway name did not resolve"),
 )
 
-_PASSWORD_PROMPTS = ("password:",)
-_TOKEN_PROMPTS = ("two-factor", "token:", "otp")
 _SAML_LISTENING = "listening for saml login"
+MAX_SECRET_REQUEST_BYTES = 1024
+
+
+class _SecretBroker:
+    """Serve in-memory credentials to the private pinentry child."""
+
+    def __init__(self, path: Path = SECRET_SOCKET) -> None:
+        self.path = path
+        self._server: asyncio.AbstractServer | None = None
+        self._password: str | None = None
+        self._pending_otp: asyncio.Future[str] | None = None
+
+    @property
+    def awaiting_otp(self) -> bool:
+        return self._pending_otp is not None and not self._pending_otp.done()
+
+    async def start(self, password: str) -> None:
+        self._password = password
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.path.parent.chmod(0o700)
+        self.path.unlink(missing_ok=True)
+        self._server = await asyncio.start_unix_server(self._serve, str(self.path))
+        self.path.chmod(0o600)
+
+    async def submit_otp(self, token: str) -> None:
+        pending = self._pending_otp
+        if pending is None or pending.done():
+            raise ValueError("the tunnel client is not asking for a token")
+        pending.set_result(token)
+
+    async def stop(self) -> None:
+        self._password = None
+        pending, self._pending_otp = self._pending_otp, None
+        if pending is not None and not pending.done():
+            pending.cancel()
+        server, self._server = self._server, None
+        if server is not None:
+            server.close()
+        self.path.unlink(missing_ok=True)
+
+    async def _serve(
+        self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+    ) -> None:
+        response: dict[str, object] = {"ok": False}
+        pending: asyncio.Future[str] | None = None
+        try:
+            raw = await asyncio.wait_for(reader.readline(), 10)
+            if not raw or len(raw) > MAX_SECRET_REQUEST_BYTES:
+                raise ValueError("invalid request")
+            request = json.loads(raw)
+            kind = request.get("kind") if isinstance(request, dict) else None
+            if kind == "password" and self._password:
+                response = {"ok": True, "secret": self._password}
+            elif kind == "otp" and not self.awaiting_otp:
+                pending = asyncio.get_running_loop().create_future()
+                self._pending_otp = pending
+                response = {"ok": True, "secret": await pending}
+        except (OSError, ValueError, json.JSONDecodeError, asyncio.TimeoutError):
+            pass
+        except asyncio.CancelledError:
+            raise
+        finally:
+            if pending is not None and self._pending_otp is pending:
+                self._pending_otp = None
+            try:
+                writer.write(
+                    (json.dumps(response, separators=(",", ":")) + "\n").encode()
+                )
+                await writer.drain()
+            except OSError:
+                pass
+            writer.close()
+            with contextlib.suppress(OSError):
+                await writer.wait_closed()
+
+
+def _credential_config(username: str) -> int:
+    """Return a read descriptor containing only the username configuration."""
+    read_fd, write_fd = os.pipe()
+    try:
+        os.write(write_fd, f"username = {username}\n".encode("utf-8"))
+    except Exception:
+        os.close(read_fd)
+        raise
+    finally:
+        os.close(write_fd)
+    return read_fd
+
+
+def _credential(value: str | None, label: str, limit: int) -> str:
+    if (
+        not value
+        or value != value.strip()
+        or any(character in value for character in "\r\n\0")
+    ):
+        raise ValueError(f"the gateway requires a valid {label}")
+    if len(value.encode("utf-8")) > limit:
+        raise ValueError(f"the {label} is too long for openfortivpn")
+    return value
 
 
 class FortinetPlugin(TunnelPlugin):
@@ -122,8 +224,8 @@ class FortinetPlugin(TunnelPlugin):
         self._challenge: Challenge | None = None
         self._failure: tuple[ErrorCode, str] | None = None
         self._interface: str | None = None
-        self._awaiting_token = False
         self._saml_announced = False
+        self._secrets = _SecretBroker()
 
     # ------------------------------------------------------------- validation
 
@@ -162,9 +264,6 @@ class FortinetPlugin(TunnelPlugin):
                     "the gateway redirects the browser to and it comes from the "
                     "gateway's own /remote/info"
                 )
-        else:
-            if not str(config.option("username", "")).strip():
-                raise ValueError("options.username is required for a password sign-in")
         return warnings
 
     # ---------------------------------------------------------------- prepare
@@ -182,9 +281,9 @@ class FortinetPlugin(TunnelPlugin):
         if self.context.config.authentication is AuthMethod.SAML:
             await self._start_saml()
             return
-        # A password sign-in needs the secret before the process exists, because it
-        # is delivered on stdin and never as an argument. So the challenge comes
-        # first and `_launch` happens when it is answered.
+        # A password sign-in needs both credentials before the process exists,
+        # because its protected configuration descriptor and credential broker must
+        # exist when openfortivpn starts. The challenge therefore comes first.
         self._challenge = Challenge(
             id=new_challenge_id(),
             method=AuthMethod.PASSWORD,
@@ -214,14 +313,9 @@ class FortinetPlugin(TunnelPlugin):
         if config.authentication is AuthMethod.SAML:
             arguments.append(f"--saml-login={int(config.require_option('sso_port'))}")
         else:
-            arguments.extend(
-                [
-                    f"--username={str(config.option('username'))}",
-                    # Never `--password=`: an argument list is readable through
-                    # /proc and lands in every diagnostic that records a command.
-                    "--password-on-stdin",
-                ]
-            )
+            # Username and password arrive later through the driver's protected
+            # challenge channel. Neither may appear in this argument list.
+            arguments.append(f"--pinentry={PINENTRY_BINARY}")
         if config.option("realm"):
             arguments.append(f"--realm={str(config.option('realm'))}")
         if config.option("trusted_cert"):
@@ -235,9 +329,35 @@ class FortinetPlugin(TunnelPlugin):
             arguments.append("--pppd-use-peerdns=1")
         return arguments
 
-    async def _launch(self, arguments: list[str]) -> None:
-        self._process = SupervisedProcess(arguments, on_line=self._on_line)
-        await self._process.start()
+    async def _launch(
+        self,
+        arguments: list[str],
+        *,
+        username: str | None = None,
+        password: str | None = None,
+    ) -> None:
+        config_fd: int | None = None
+        pass_fds: tuple[int, ...] = ()
+        try:
+            if username is not None and password is not None:
+                await self._secrets.start(password)
+                config_fd = _credential_config(username)
+                arguments = [
+                    arguments[0],
+                    f"--config=/proc/self/fd/{config_fd}",
+                    *arguments[1:],
+                ]
+                pass_fds = (config_fd,)
+            self._process = SupervisedProcess(
+                arguments, on_line=self._on_line, pass_fds=pass_fds
+            )
+            await self._process.start()
+        except Exception:
+            await self._secrets.stop()
+            raise
+        finally:
+            if config_fd is not None:
+                os.close(config_fd)
         self.context.log(f"started {BINARY} for the configured gateway")
 
     def _on_line(self, line: str) -> None:
@@ -255,8 +375,6 @@ class FortinetPlugin(TunnelPlugin):
                     return
                 self._failure = (code, message)
                 return
-        if any(prompt in lowered for prompt in _TOKEN_PROMPTS) and self._process is not None:
-            self._awaiting_token = True
 
     # ---------------------------------------------------------------- observe
 
@@ -289,7 +407,7 @@ class FortinetPlugin(TunnelPlugin):
             await self._close_bridge()
             return VendorState(TunnelState.CONNECTED, interface, message="Tunnel is up")
 
-        if self._awaiting_token:
+        if self._secrets.awaiting_otp:
             if self._challenge is None or self._challenge.method is not AuthMethod.OTP:
                 self._challenge = Challenge(
                     id=new_challenge_id(),
@@ -329,18 +447,15 @@ class FortinetPlugin(TunnelPlugin):
                 raise ValueError("the gateway requires a two-factor token")
             if self._process is None:
                 raise ValueError("the tunnel client is no longer running")
-            await self._process.write_secret(f"{token}\n", close=True)
-            self._awaiting_token = False
+            token = _credential(token, "two-factor token", 64)
+            await self._secrets.submit_otp(token)
             self._challenge = None
             return
 
+        username = _credential(response.fields.get("username"), "username", 64)
         password = response.fields.get("password")
-        if not password:
-            raise ValueError("the gateway requires a password")
-        await self._launch(self._arguments())
-        assert self._process is not None
-        # Kept open: the client prompts again if the gateway then asks for a token.
-        await self._process.write_secret(f"{password}\n", close=False)
+        password = _credential(password, "password", 256)
+        await self._launch(self._arguments(), username=username, password=password)
         self._challenge = None
 
     async def cancel_auth(self, challenge_id: str) -> None:
@@ -351,6 +466,7 @@ class FortinetPlugin(TunnelPlugin):
 
     async def stop(self) -> None:
         await self._close_bridge()
+        await self._secrets.stop()
         process, self._process = self._process, None
         if process is not None:
             await process.stop()
@@ -375,8 +491,8 @@ def _ensure_ppp_device(path: str = PPP_DEVICE) -> None:
     """Create `/dev/ppp` if the image did not ship the node.
 
     No container image carries it, and the runtime's device cgroup still has to
-    allow the major separately. Creating the node needs only `CAP_MKNOD`, which is
-    in the default set, so this is not a request for more privilege.
+    allow the major separately. Creating the node needs only the explicitly granted
+    `CAP_MKNOD`, so this is not a request for privileged mode.
     """
     device = Path(path)
     if device.exists():

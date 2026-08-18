@@ -252,6 +252,17 @@ class DependencyDirectionTest(unittest.TestCase):
                 with self.subTest(image=dockerfile.parent.name, forbidden=name):
                     self.assertNotIn(name, source)
 
+    def test_fortinet_wheel_installs_the_private_pinentry_helper(self):
+        manifest = tomllib.loads(
+            (ROOT / "drivers/plugins/fortinet/pyproject.toml").read_text(
+                encoding="utf-8"
+            )
+        )
+        self.assertEqual(
+            manifest["project"]["scripts"]["vpnhub-fortinet-pinentry"],
+            "vpnhub_tunnel_fortinet.pinentry:main",
+        )
+
     def test_openvpn_images_share_the_same_runtime_envelope(self):
         common = (
             "PIP_NO_INDEX=1",

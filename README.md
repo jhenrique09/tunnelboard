@@ -227,6 +227,12 @@ O host responde o que puder sozinho: se a conexão usa senha e há credenciais
 guardadas em `clients/<cliente>/.env`, ninguém é perguntado. Só OTP e SAML pausam de
 verdade, porque só o operador consegue produzi-los.
 
+No driver Fortinet, o usuário segue por um descritor anônimo herdado e senha/OTP
+seguem pela interface `pinentry` do `openfortivpn`, ligada a um socket Unix `0600`
+dentro do container. Nenhum desses valores entra em argumentos, ambiente ou arquivo
+persistente; o `driver_config` continua contendo apenas dados não secretos do
+gateway.
+
 Azure ponto-a-site com Entra ID segue o mesmo desenho, e sem código da Microsoft: o
 cliente Linux deles é descontinuado em 31/08/2026, enquanto o protocolo do gateway é
 OpenVPN comum com o token de acesso no lugar da senha. O driver renova o token pelo

@@ -33,6 +33,7 @@ class SupervisedProcess:
         on_line: LineHandler | None = None,
         env: Mapping[str, str] | None = None,
         cwd: str | None = None,
+        pass_fds: Sequence[int] = (),
     ) -> None:
         if not arguments:
             raise ProcessError("a vendor command needs at least one argument")
@@ -40,6 +41,7 @@ class SupervisedProcess:
         self._on_line = on_line
         self._env = dict(env) if env is not None else None
         self._cwd = cwd
+        self._pass_fds = tuple(pass_fds)
         self._process: asyncio.subprocess.Process | None = None
         self._pumps: list[asyncio.Task[None]] = []
         self._stdin_closed = False
@@ -65,6 +67,7 @@ class SupervisedProcess:
                 stderr=asyncio.subprocess.STDOUT,
                 env=self._env,
                 cwd=self._cwd,
+                pass_fds=self._pass_fds,
                 # Its own process group, so terminating the vendor client also
                 # terminates whatever it spawned (pppd, backend services).
                 start_new_session=True,
