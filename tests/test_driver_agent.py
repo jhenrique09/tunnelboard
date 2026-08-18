@@ -758,6 +758,8 @@ class ControlSocketTest(unittest.IsolatedAsyncioTestCase):
             self.received.append(payload)
             if payload.get("command") == "boom":
                 raise RuntimeError("handler failure with password=hunter2")
+            if payload.get("command") == "stop-server":
+                await self.server.stop()
             return {"ok": True, "echo": payload.get("command")}
 
         self.server = ControlServer(handler, path=self.path)
@@ -796,6 +798,13 @@ class ControlSocketTest(unittest.IsolatedAsyncioTestCase):
         answer = await self._request({"command": "boom"})
         self.assertFalse(answer["ok"])
         self.assertNotIn("hunter2", json.dumps(answer))
+
+    async def test_a_request_can_stop_its_own_server_without_deadlocking(self):
+        answer = await asyncio.wait_for(
+            self._request({"command": "stop-server"}), 1
+        )
+        self.assertTrue(answer["ok"])
+        self.assertFalse(Path(self.path).exists())
 
 
 class AuthResponseInputTest(unittest.TestCase):

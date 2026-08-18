@@ -61,7 +61,11 @@ class ControlServer:
         server, self._server = self._server, None
         if server is not None:
             server.close()
-            await server.wait_closed()
+            # Shutdown can be initiated by the request currently being served.
+            # Waiting here for every server connection to close would then wait for
+            # this handler, while the handler cannot finish until stop returns.
+            # Closing immediately rejects new clients; the active response is still
+            # written before its stream is closed by ``_serve``.
         self.path.unlink(missing_ok=True)
 
     async def _serve(
