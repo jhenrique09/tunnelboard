@@ -31,6 +31,11 @@
   let drivers = $state<DriverInfo[]>([]);
   let hostTun = $state<HostTunProvider | null>(null);
   let challenge = $state<AuthChallenge | null>(null);
+  // Hiding a sign-in has to survive the next poll. The operation record keeps
+  // reporting the challenge for as long as the driver holds it, so without this the
+  // dialog reappeared a second after the operator dismissed it. Dismissal is by
+  // challenge id: a new request is a new question and is asked again.
+  let hiddenChallenge = $state<string | null>(null);
   let loading = $state(true);
   let checking = $state(false);
   let activeOperation = $state<OperationRecord | null>(null);
@@ -234,8 +239,14 @@
     for (;;) {
       activeOperation = await client.operation(operation.id);
       // An operation that pauses for a sign-in carries the challenge on its own
-      // record, so polling it is all the UI needs to know to ask.
-      challenge = activeOperation.challenge ?? null;
+      // record, so polling it is all the UI needs to know to ask. A challenge the
+      // operator hid is not asked again until they ask for it from the connection.
+      const pending = activeOperation.challenge ?? null;
+      if (!pending) {
+        challenge = null;
+      } else if (pending.id !== hiddenChallenge) {
+        challenge = pending;
+      }
       if (activeOperation.status === 'succeeded') {
         challenge = null;
         await refreshVpns();
@@ -434,7 +445,11 @@
                   }}
                   onaction={runAction}
                   onremove={(item) => (vpnToRemove = item)}
-                  onsignin={(item) => (challenge = item.challenge)}
+                  onsignin={(item) => {
+                    // Asked for explicitly, so an earlier dismissal no longer applies.
+                    hiddenChallenge = null;
+                    challenge = item.challenge;
+                  }}
                 />
               {/each}
             </div>
@@ -527,5 +542,12 @@
 {/if}
 
 {#if challenge}
-  <AuthChallengeDialog {challenge} {client} onclose={() => (challenge = null)} />
+  <AuthChallengeDialog
+    {challenge}
+    {client}
+    onclose={() => {
+      hiddenChallenge = challenge?.id ?? null;
+      challenge = null;
+    }}
+  />
 {/if}
