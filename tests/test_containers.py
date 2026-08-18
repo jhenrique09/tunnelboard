@@ -236,6 +236,33 @@ class ContainerServiceTestCase(unittest.TestCase):
             self.assertEqual(result["Health"]["Status"], "healthy")
             self.assertEqual(probe.call_count, 2)
 
+    def test_a_container_removed_while_waiting_is_not_waited_out(self):
+        # Deleting the container under a running operation used to be invisible: the
+        # wait ran its full 90 seconds and then reported a proxy that never opened on
+        # a container that was not there.
+        with tempfile.TemporaryDirectory() as temporary:
+            settings, client = self.make_settings(temporary)
+            gone = subprocess.CompletedProcess([], 1, "", "No such object")
+            runner = RecordingRunner([gone] * 8)
+            runtime = RuntimeAdapter("docker", "docker", "docker-engine")
+            service = ContainerService(runner, lambda _preference: runtime)
+            with self.assertRaisesRegex(VpnHubError, "no longer present"):
+                service.wait_ready(settings, client, timeout=5, interval=0)
+
+    def test_a_container_that_never_ran_is_not_reported_as_running(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            settings, client = self.make_settings(temporary)
+            created = inspection({"Status": "created", "Running": False})
+
+            def runner(arguments):
+                return subprocess.CompletedProcess(arguments, 0, created, "")
+
+            runtime = RuntimeAdapter("docker", "docker", "docker-engine")
+            service = ContainerService(runner, lambda _preference: runtime)
+            with patch("vpnhub.containers.socks5_reachable", return_value=False):
+                with self.assertRaisesRegex(VpnHubError, "last reported state was created"):
+                    service.wait_ready(settings, client, timeout=1, interval=0)
+
     def test_wait_ready_fails_after_bounded_restart_attempts(self):
         with tempfile.TemporaryDirectory() as temporary:
             settings, client = self.make_settings(temporary)

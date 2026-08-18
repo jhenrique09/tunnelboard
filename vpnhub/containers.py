@@ -32,6 +32,9 @@ DEFAULT_LOG_TAIL = 500
 MAX_LOG_TAIL = 2000
 MAX_LOG_CHARACTERS = 512 * 1024
 SOCKS_PROBE_CACHE_TTL = 10.0
+# How many consecutive inspections may fail before a container is called gone. One
+# failure can be a busy daemon; several in a row is an absent container.
+MISSING_TOLERANCE = 3
 
 
 @dataclass(frozen=True)
@@ -214,10 +217,25 @@ class ContainerService:
         interval: float = 1,
     ) -> dict[str, object]:
         runtime = self.runtime_resolver(settings.container_runtime)
+        name = f"vpnhub-{client.name}"
         deadline = time.monotonic() + timeout
         last_state: dict[str, object] = {}
+        missing = 0
         while time.monotonic() < deadline:
-            result = self.runner(runtime.inspect_command(f"vpnhub-{client.name}"))
+            result = self.runner(runtime.inspect_command(name))
+            if result.returncode != 0:
+                # Gone: removed while we waited, or never created. Retrying until the
+                # timeout and then reporting a proxy that never opened would describe
+                # an absent container as a running one.
+                missing += 1
+                if missing > MISSING_TOLERANCE:
+                    raise VpnHubError(
+                        f"container {name} is no longer present; it was removed while "
+                        "this operation was waiting for it to become ready"
+                    )
+                time.sleep(interval)
+                continue
+            missing = 0
             if result.returncode == 0:
                 last_state, _image, _labels = parse_inspection(result.stdout)
                 health = last_state.get("Health")
@@ -251,10 +269,18 @@ class ContainerService:
                         f"container stopped before becoming ready: {last_state.get('Status')}"
                     )
             time.sleep(interval)
+        if last_state.get("Running") is True:
+            raise VpnHubError(
+                f"VPN container is running, but its SOCKS5 proxy did not become "
+                f"reachable on 127.0.0.1:{client.socks_port} within {timeout:.0f} "
+                f"seconds"
+            )
+        # It never got there. Saying it is running would be describing the failure as
+        # something it is not, and sends the operator to the proxy instead of the
+        # container.
         raise VpnHubError(
-            f"VPN container is running, but its SOCKS5 proxy did not become "
-            f"reachable on 127.0.0.1:{client.socks_port} within {timeout:.0f} "
-            f"seconds"
+            f"container {name} did not become ready within {timeout:.0f} seconds; "
+            f"its last reported state was {last_state.get('Status') or 'unknown'}"
         )
 
     def identify(
