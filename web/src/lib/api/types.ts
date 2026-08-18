@@ -3,11 +3,18 @@ export type RouteKind = 'domain' | 'ip' | 'network';
 
 export type AuthMethod = 'password' | 'certificate' | 'otp' | 'saml' | 'oidc';
 
+export type ContainerIdentity =
+  | 'ours'
+  | 'missing'
+  | 'foreign_image'
+  | 'foreign_project'
+  | 'unknown';
+
 export type VpnStatus =
   | 'connected'
   | 'connecting'
   | 'auth_required'
-  | 'foreign'
+  | 'untrusted'
   | 'degraded'
   | 'failed'
   | 'stopped'
@@ -130,7 +137,7 @@ export interface VpnSummary {
   tunnel_interface: string | null;
   killswitch_active: boolean | null;
   /** Whether the container answering to this name is the one VPN Hub started. */
-  container_identity: string | null;
+  container_identity: ContainerIdentity | null;
   container_identity_reason: string | null;
   // The same shape an operation record carries, so a sign-in left pending by an
   // operation that ended is still answerable from the connection itself.

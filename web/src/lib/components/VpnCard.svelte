@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { VpnSummary } from '$lib/api/types';
-  import { authLabel, canStart, canStop } from '$lib/vpnTypes';
+  import { authLabel, canStart, canStop, identityWarning } from '$lib/vpnTypes';
   import StatusBadge from './StatusBadge.svelte';
 
   let {
@@ -65,17 +65,18 @@
   </div>
   <!-- Losing leak protection changes what the product guarantees, so it sits on the
        card rather than in a diagnostics panel. -->
-  {#if vpn.container_identity && vpn.container_identity !== 'ours' && vpn.container_identity !== 'missing'}
-    <p class="last-error">
-      A container is using this connection's name but is not the one VPN Hub started.
-      It will not be inspected or sent credentials. {vpn.container_identity_reason}
-    </p>
+  {#if identityWarning(vpn)}
+    <p class="last-error">{identityWarning(vpn)}</p>
   {:else if vpn.killswitch_active === false}
     <p class="last-error">
       Leak protection is not active. The local endpoint is closed until it is restored.
     </p>
   {/if}
-  {#if vpn.error}<p class="last-error">{vpn.error}</p>{/if}
+  <!-- The identity warning above already carries the reason; printing it again as a
+       fault said the same thing twice, in more words. -->
+  {#if vpn.error && vpn.error !== vpn.container_identity_reason}
+    <p class="last-error">{vpn.error}</p>
+  {/if}
 
   {#if vpn.challenge}
     <!-- The connection is waiting for the operator, so the way to answer belongs on

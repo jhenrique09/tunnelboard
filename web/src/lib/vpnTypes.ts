@@ -50,11 +50,32 @@ const RUNNING_STATUSES: ReadonlySet<VpnStatus> = new Set<VpnStatus>([
 ]);
 
 export function canStart(vpn: VpnSummary): boolean {
-  return vpn.status !== 'foreign' && !RUNNING_STATUSES.has(vpn.status);
+  return vpn.status !== 'untrusted' && !RUNNING_STATUSES.has(vpn.status);
 }
 
 export function canStop(vpn: VpnSummary): boolean {
-  return vpn.status !== 'foreign' && vpn.status !== 'stopped';
+  return vpn.status !== 'untrusted' && vpn.status !== 'stopped';
+}
+
+/**
+ * What to tell the operator about a container that is not the one VPN Hub started,
+ * and what to do about it — which differs by case, and is the part they need.
+ *
+ * A stale image is the everyday one: rebuilding a driver leaves the running container
+ * on the previous image, and recreating it is the whole fix. A container VPN Hub never
+ * created is not ours to recreate at all.
+ */
+export function identityWarning(vpn: VpnSummary): string | null {
+  switch (vpn.container_identity) {
+    case 'foreign_image':
+      return 'This container is running an older driver image. Restart it to replace it with the one VPN Hub built.';
+    case 'foreign_project':
+      return 'A container is using this connection\'s name but VPN Hub did not create it. It is never inspected or sent credentials; remove it outside VPN Hub.';
+    case 'unknown':
+      return 'This container could not be identified, so it is never inspected or sent credentials.';
+    default:
+      return null;
+  }
 }
 
 /** `m:ss` for a sign-in window, which is minutes long and counted in seconds. */

@@ -344,9 +344,9 @@ class ContainerServiceTestCase(unittest.TestCase):
             runtime = RuntimeAdapter("docker", "docker", "docker-engine")
             service = ContainerService(runner, lambda _preference: runtime)
             observation = service.inspect(settings, client)
-            self.assertEqual(observation.status, "foreign")
+            self.assertEqual(observation.status, "untrusted")
             self.assertEqual(observation.identity, "foreign_image")
-            self.assertIn("not running the image", observation.error)
+            self.assertIn("an image VPN Hub did not build", observation.error)
 
     def test_a_container_outside_the_compose_project_is_not_ours_either(self):
         with tempfile.TemporaryDirectory() as temporary:

@@ -362,8 +362,13 @@ class ContainerService:
         if not identity.ours:
             # Something is answering to this name that VPN Hub did not start. Report
             # it rather than reading its health, and never exec into it.
+            #
+            # "untrusted" rather than "foreign": the container may well be one of ours
+            # left on a previous image, which is the everyday case. What is true of all
+            # of them is that we cannot establish it is the one we started, which is
+            # the same word the image side of this check already uses.
             return ContainerObservation(
-                "foreign",
+                "untrusted",
                 None,
                 False,
                 None,

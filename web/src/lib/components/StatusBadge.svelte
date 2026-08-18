@@ -5,7 +5,7 @@
   }: { status: string; label?: string } = $props();
 </script>
 
-<span class:positive={status === 'ready' || status === 'connected'} class:negative={status === 'missing' || status === 'incompatible' || status === 'failed' || status === 'unsupported'} class:warning={status === 'warning' || status === 'degraded' || status === 'not_checked' || status === 'auth_required' || status === 'outdated'}>
+<span class:positive={status === 'ready' || status === 'connected'} class:negative={status === 'missing' || status === 'incompatible' || status === 'failed' || status === 'unsupported' || status === 'untrusted'} class:warning={status === 'warning' || status === 'degraded' || status === 'not_checked' || status === 'auth_required' || status === 'outdated'}>
   <i></i>{label}
 </span>
 

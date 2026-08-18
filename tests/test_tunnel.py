@@ -540,7 +540,7 @@ class TunnelAdapterTest(unittest.TestCase):
         adapter = self.adapter(image="sha256:" + "f" * 64)
         status = adapter.status(self.settings(), self.client())
         self.assertFalse(status.reachable)
-        self.assertIn("not running the image", status.error)
+        self.assertIn("an image VPN Hub did not build", status.error)
         self.assertFalse([call for call in self.calls if "exec" in call["arguments"]])
 
     def test_an_answer_is_never_piped_into_an_unidentified_container(self):

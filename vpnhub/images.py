@@ -249,17 +249,14 @@ class ContainerIdentity:
             return None
         if self.state == "missing":
             return f"no container named {self.name} exists"
+        # The fact, and only the fact. What follows from it — never inspected, never
+        # sent a credential — is the same for every one of these states, so it is
+        # stated once where it is shown rather than repeated into every reason.
         if self.state == "foreign_image":
-            return (
-                f"the container named {self.name} is not running the image VPN Hub "
-                "built, so it is not ours to inspect or send credentials to"
-            )
+            return f"{self.name} is running an image VPN Hub did not build"
         if self.state == "foreign_project":
-            return (
-                f"the container named {self.name} does not belong to the VPN Hub "
-                "Compose project that would have created it"
-            )
-        return f"the container named {self.name} could not be identified"
+            return f"{self.name} was not created by VPN Hub"
+        return f"{self.name} could not be identified"
 
 
 def identify_container(

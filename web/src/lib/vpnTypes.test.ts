@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest';
 
-import type { VpnStatus, VpnSummary } from './api/types';
-import { canStart, canStop, formatCountdown, isBrowserSignIn } from './vpnTypes';
+import type { ContainerIdentity, VpnStatus, VpnSummary } from './api/types';
+import {
+  canStart,
+  canStop,
+  formatCountdown,
+  identityWarning,
+  isBrowserSignIn
+} from './vpnTypes';
 
 describe('isBrowserSignIn', () => {
   it('covers every method whose answer is a browser redirect', () => {
@@ -41,9 +47,9 @@ describe('start and stop availability', () => {
     expect(canStop(vpn('failed'))).toBe(true);
   });
 
-  it('offers neither for a container VPN Hub did not start', () => {
-    expect(canStart(vpn('foreign'))).toBe(false);
-    expect(canStop(vpn('foreign'))).toBe(false);
+  it('offers neither for a container VPN Hub cannot identify as its own', () => {
+    expect(canStart(vpn('untrusted'))).toBe(false);
+    expect(canStop(vpn('untrusted'))).toBe(false);
   });
 });
 
@@ -57,5 +63,26 @@ describe('formatCountdown', () => {
   it('never counts past zero', () => {
     expect(formatCountdown(0)).toBe('0:00');
     expect(formatCountdown(-4)).toBe('0:00');
+  });
+});
+
+describe('identityWarning', () => {
+  const vpn = (container_identity: ContainerIdentity) =>
+    ({ container_identity }) as VpnSummary;
+
+  it('tells the operator to restart a container left on an older image', () => {
+    // The everyday case: rebuilding a driver leaves the running container behind.
+    expect(identityWarning(vpn('foreign_image'))).toContain('Restart');
+  });
+
+  it('does not offer to recreate a container VPN Hub never created', () => {
+    const warning = identityWarning(vpn('foreign_project')) ?? '';
+    expect(warning).toContain('did not create it');
+    expect(warning).not.toContain('Restart');
+  });
+
+  it('says nothing about a container that is ours or absent', () => {
+    expect(identityWarning(vpn('ours'))).toBeNull();
+    expect(identityWarning(vpn('missing'))).toBeNull();
   });
 });
