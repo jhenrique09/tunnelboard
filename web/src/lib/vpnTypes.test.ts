@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
-import { isBrowserSignIn } from './vpnTypes';
+import type { VpnStatus, VpnSummary } from './api/types';
+import { canStart, canStop, isBrowserSignIn } from './vpnTypes';
 
 describe('isBrowserSignIn', () => {
   it('covers every method whose answer is a browser redirect', () => {
@@ -15,5 +16,33 @@ describe('isBrowserSignIn', () => {
     for (const method of ['password', 'certificate', 'otp'] as const) {
       expect(isBrowserSignIn(method)).toBe(false);
     }
+  });
+});
+
+describe('start and stop availability', () => {
+  const vpn = (status: VpnStatus) => ({ status }) as VpnSummary;
+
+  it('offers only stop while the container is up', () => {
+    // Including the states between: a container waiting for a sign-in is running,
+    // so starting it again means nothing. Both buttons used to be enabled there.
+    for (const status of ['connected', 'connecting', 'auth_required', 'degraded'] as const) {
+      expect(canStart(vpn(status))).toBe(false);
+      expect(canStop(vpn(status))).toBe(true);
+    }
+  });
+
+  it('offers only start once it is stopped', () => {
+    expect(canStart(vpn('stopped'))).toBe(true);
+    expect(canStop(vpn('stopped'))).toBe(false);
+  });
+
+  it('offers both for a failed connection, which can be retried or torn down', () => {
+    expect(canStart(vpn('failed'))).toBe(true);
+    expect(canStop(vpn('failed'))).toBe(true);
+  });
+
+  it('offers neither for a container VPN Hub did not start', () => {
+    expect(canStart(vpn('foreign'))).toBe(false);
+    expect(canStop(vpn('foreign'))).toBe(false);
   });
 });

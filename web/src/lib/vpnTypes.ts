@@ -2,7 +2,7 @@
 //
 // Everything renderable arrives as data, so a backend that gains a driver is usable
 // before the frontend is taught anything about it.
-import type { AuthMethod, DriverInfo } from '$lib/api/types';
+import type { AuthMethod, DriverInfo, VpnStatus, VpnSummary } from '$lib/api/types';
 
 const AUTH_LABELS: Record<AuthMethod, string> = {
   password: 'Username and password',
@@ -31,6 +31,30 @@ const BROWSER_METHODS: ReadonlySet<AuthMethod> = new Set<AuthMethod>(['saml', 'o
 
 export function isBrowserSignIn(method: AuthMethod): boolean {
   return BROWSER_METHODS.has(method);
+}
+
+/**
+ * The statuses in which this connection's container is up.
+ *
+ * Start and Stop are one decision, and asking it as two narrower ones — "is it
+ * connected" and "is it stopped" — left both enabled for everything in between: a
+ * container waiting for a sign-in is neither. A failed connection keeps both, because
+ * both are things an operator legitimately wants there: retry it, or tear down the
+ * restart loop. A container VPN Hub did not start is never acted on at all.
+ */
+const RUNNING_STATUSES: ReadonlySet<VpnStatus> = new Set<VpnStatus>([
+  'connected',
+  'connecting',
+  'auth_required',
+  'degraded'
+]);
+
+export function canStart(vpn: VpnSummary): boolean {
+  return vpn.status !== 'foreign' && !RUNNING_STATUSES.has(vpn.status);
+}
+
+export function canStop(vpn: VpnSummary): boolean {
+  return vpn.status !== 'foreign' && vpn.status !== 'stopped';
 }
 
 export function authLabel(method: AuthMethod): string {

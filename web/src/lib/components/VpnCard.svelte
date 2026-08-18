@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { VpnSummary } from '$lib/api/types';
-  import { authLabel } from '$lib/vpnTypes';
+  import { authLabel, canStart, canStop } from '$lib/vpnTypes';
   import StatusBadge from './StatusBadge.svelte';
 
   let {
@@ -76,8 +76,8 @@
   {#if vpn.error}<p class="last-error">{vpn.error}</p>{/if}
 
   <div class="controls">
-    <button disabled={busy || vpn.status === 'connected'} onclick={() => onaction(vpn, 'start')}>Start</button>
-    <button disabled={busy || vpn.status === 'stopped'} onclick={() => onaction(vpn, 'stop')}>Stop</button>
+    <button disabled={busy || !canStart(vpn)} onclick={() => onaction(vpn, 'start')}>Start</button>
+    <button disabled={busy || !canStop(vpn)} onclick={() => onaction(vpn, 'stop')}>Stop</button>
     <button disabled={busy} onclick={() => onaction(vpn, 'restart')}>Restart</button>
     <button disabled={busy} onclick={() => onaction(vpn, 'test')}>Test</button>
     <button disabled={busy} onclick={() => onlogs(vpn)}>Logs</button>

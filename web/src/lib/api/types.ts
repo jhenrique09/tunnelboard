@@ -3,6 +3,16 @@ export type RouteKind = 'domain' | 'ip' | 'network';
 
 export type AuthMethod = 'password' | 'certificate' | 'otp' | 'saml' | 'oidc';
 
+export type VpnStatus =
+  | 'connected'
+  | 'connecting'
+  | 'auth_required'
+  | 'foreign'
+  | 'degraded'
+  | 'failed'
+  | 'stopped'
+  | 'unknown';
+
 export interface SystemInfo {
   api_version: string;
   authentication: 'none';
@@ -125,15 +135,7 @@ export interface VpnSummary {
   challenge: Record<string, unknown> | null;
   socks_port: number;
   credentials_configured: boolean;
-  status:
-    | 'connected'
-    | 'connecting'
-    | 'auth_required'
-    | 'foreign'
-    | 'degraded'
-    | 'failed'
-    | 'stopped'
-    | 'unknown';
+  status: VpnStatus;
   health: string | null;
   socks_reachable: boolean;
   container_started_at: string | null;
