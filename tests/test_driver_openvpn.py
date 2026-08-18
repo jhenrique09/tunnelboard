@@ -33,7 +33,7 @@ from vpnhub_tunnel_contract import (  # noqa: E402
     DriverConfig,
     TunnelState,
 )
-from vpnhub_tunnel_openvpn.driver import OpenvpnPlugin  # noqa: E402
+from vpnhub_tunnel_openvpn.driver import MANAGEMENT_SOCKET, OpenvpnPlugin  # noqa: E402
 from vpnhub_tunnel_openvpn.profile import (  # noqa: E402
     ProfileError,
     inspect_profile,
@@ -78,8 +78,7 @@ def plugin(**overrides) -> OpenvpnPlugin:
 def rendered_profile(text: str = None) -> str:
     return render_runtime_profile(
         text if text is not None else ROUTED_PROFILE,
-        management_host="127.0.0.1",
-        management_port=7505,
+        management_socket=MANAGEMENT_SOCKET,
         tmp_dir="/run/vpnhub/tmp",
     )
 
@@ -113,8 +112,7 @@ class RuntimeProfileTest(unittest.TestCase):
     def rendered(self) -> str:
         return render_runtime_profile(
             ROUTED_PROFILE,
-            management_host="127.0.0.1",
-            management_port=7505,
+            management_socket=MANAGEMENT_SOCKET,
             tmp_dir="/run/vpnhub/tmp",
         )
 
@@ -132,8 +130,12 @@ class RuntimeProfileTest(unittest.TestCase):
         self.assertIn("script-security 0", rendered)
 
     def test_the_driver_owns_the_control_channel(self):
+        # A socket, not a port: this container publishes a SOCKS5 endpoint that will
+        # dial its own loopback if asked, so an unauthenticated management port would
+        # be one CONNECT away from anything that reaches the proxy.
         rendered = self.rendered()
-        self.assertIn("management 127.0.0.1 7505", rendered)
+        self.assertIn(f"management {MANAGEMENT_SOCKET} unix", rendered)
+        self.assertNotIn("management 127.0.0.1", rendered)
         self.assertIn("management-hold", rendered)
         self.assertIn("management-query-passwords", rendered)
         # Without this a gateway challenge ends the session instead of asking again.
@@ -160,9 +162,7 @@ class CredentialTest(unittest.IsolatedAsyncioTestCase):
     def driver(self) -> OpenvpnPlugin:
         self.sent: list[str] = []
         driver = plugin()
-        management = ManagementClient(
-            "127.0.0.1", 7505, on_password=driver._on_password
-        )
+        management = ManagementClient(MANAGEMENT_SOCKET, on_password=driver._on_password)
 
         async def record(command: str) -> None:
             self.sent.append(command)

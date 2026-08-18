@@ -10,6 +10,13 @@ asks here every time it needs one — including on every renegotiation, for as l
 the tunnel lives. What to answer with is the plugin's business and stays there: an
 Entra token that expires hourly, a stored password, and a password combined with a
 one-time code are all the same question to this module.
+
+The interface is a **Unix socket** under the container's private runtime directory,
+never a TCP port. OpenVPN itself calls an unauthenticated TCP management port
+insecure, and it is right to: this same container publishes a SOCKS5 endpoint that
+will dial whatever address it is asked for, including its own loopback, so a
+management port would be one CONNECT away from anything that can reach the proxy.
+A socket in a root-owned directory on tmpfs is reachable by nothing outside.
 """
 
 from __future__ import annotations
@@ -142,14 +149,12 @@ class ManagementClient:
 
     def __init__(
         self,
-        host: str,
-        port: int,
+        socket_path: str,
         *,
         on_password: PasswordHandler,
         logger: Callable[[str], None] | None = None,
     ) -> None:
-        self.host = host
-        self.port = port
+        self.socket_path = socket_path
         self._on_password = on_password
         self._log = logger or (lambda _message: None)
         self._reader: asyncio.StreamReader | None = None
@@ -175,8 +180,8 @@ class ManagementClient:
         last: OSError | None = None
         while loop.time() < limit:
             try:
-                self._reader, self._writer = await asyncio.open_connection(
-                    self.host, self.port
+                self._reader, self._writer = await asyncio.open_unix_connection(
+                    self.socket_path
                 )
                 break
             except OSError as error:

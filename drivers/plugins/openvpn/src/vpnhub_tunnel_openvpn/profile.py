@@ -184,7 +184,7 @@ def inspect_profile(text: str) -> list[ProfileWarning]:
 
 
 def render_runtime_profile(
-    text: str, *, management_host: str, management_port: int, tmp_dir: str
+    text: str, *, management_socket: str, tmp_dir: str
 ) -> str:
     """Derive the profile the client is given, from the imported one.
 
@@ -208,7 +208,10 @@ def render_runtime_profile(
             "# Appended by the driver. Held until the driver is ready to answer for",
             "# it, and asked for credentials over the management interface so that",
             "# nothing is written to disk and a renegotiation is answered afresh.",
-            f"management {management_host} {management_port}",
+            "# The interface is a socket in this container's private runtime",
+            "# directory: an unauthenticated TCP port here would be reachable",
+            "# through the SOCKS5 endpoint the same container publishes.",
+            f"management {management_socket} unix",
             "management-hold",
             "management-query-passwords",
             # OpenVPN checks at startup that it has somewhere to write, and refuses

@@ -33,7 +33,10 @@ The web application never ships inside a container that holds `NET_ADMIN`.
   read-only root filesystem.
 - `/dev/net/tun`.
 - One published port: `127.0.0.1:<assigned>:1080/tcp`. Nothing else is exposed, and
-  the management interface in particular never leaves the container.
+  the client's management interface is a Unix socket on the container's own tmpfs
+  rather than a port — an unauthenticated management port here would be reachable
+  through the SOCKS5 endpoint this same container publishes, which will dial its own
+  loopback if asked.
 
 ## Building
 

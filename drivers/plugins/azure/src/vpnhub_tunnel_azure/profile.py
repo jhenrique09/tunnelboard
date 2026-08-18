@@ -149,8 +149,7 @@ def static_key(server_secret: str) -> str:
 def render_openvpn(
     profile: AzureProfile,
     *,
-    management_host: str,
-    management_port: int,
+    management_socket: str,
 ) -> str:
     """Emit a complete OpenVPN profile. Nothing needs appending by hand."""
     certificate_name = profile.certificate_name
@@ -192,11 +191,13 @@ data-ciphers AES-256-GCM
 # `management-query-passwords` the client asks the management interface instead, so
 # the token is never written to disk and a renegotiation gets a freshly minted one
 # rather than a replay of an expired credential. That is what lets the tunnel
-# survive unattended.
+# survive unattended. The interface is a socket in this container's private runtime
+# directory rather than a TCP port, which would be reachable through the SOCKS5
+# endpoint the same container publishes.
 auth-user-pass
 auth-retry interact
 auth-nocache
-management {management_host} {management_port}
+management {management_socket} unix
 management-hold
 management-query-passwords
 

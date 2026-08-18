@@ -98,7 +98,7 @@ class ProfileParsingTest(unittest.TestCase):
         parsed = profiles.parse(azure_xml(fqdn="gateway.example.com"))
         self.assertIsNone(parsed.certificate_name)
         rendered = profiles.render_openvpn(
-            parsed, management_host="127.0.0.1", management_port=7505
+            parsed, management_socket="/run/vpnhub/management.sock"
         )
         self.assertNotIn("verify-x509-name", rendered)
 
@@ -131,8 +131,7 @@ class RenderedProfileTest(unittest.TestCase):
     def rendered(self, **overrides) -> str:
         return profiles.render_openvpn(
             profiles.parse(azure_xml(**overrides)),
-            management_host="127.0.0.1",
-            management_port=7505,
+            management_socket="/run/vpnhub/management.sock",
         )
 
     def test_the_control_channel_options_the_gateway_requires_are_present(self):
@@ -362,7 +361,9 @@ class ManagementProtocolTest(unittest.IsolatedAsyncioTestCase):
                 "Auth", "ana@example.com", f"token-{len(self.notices)}"
             )
 
-        management = ManagementClient("127.0.0.1", 7505, on_password=on_password)
+        management = ManagementClient(
+            "/run/vpnhub/management.sock", on_password=on_password
+        )
 
         async def record(command: str) -> None:
             self.sent.append(command)
@@ -448,7 +449,7 @@ class DriverTest(unittest.IsolatedAsyncioTestCase):
             username="ana@example.com",
         )
         driver._management = ManagementClient(
-            "127.0.0.1", 7505, on_password=driver._answer_password
+            "/run/vpnhub/management.sock", on_password=driver._answer_password
         )
         driver._management.send = lambda command: sent.append(command) or _done()
 

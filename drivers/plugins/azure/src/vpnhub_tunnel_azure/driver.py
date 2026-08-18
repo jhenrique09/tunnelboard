@@ -71,8 +71,7 @@ KIND = "azure"
 BINARY = "openvpn"
 TUN_PREFIXES = ("tun",)
 GENERATED_PROFILE = f"{RUNTIME_DIRECTORY}/azure.ovpn"
-MANAGEMENT_HOST = "127.0.0.1"
-MANAGEMENT_PORT = 7505
+MANAGEMENT_SOCKET = f"{RUNTIME_DIRECTORY}/management.sock"
 SIGN_IN_EXPIRY = 600
 REDIRECT_BODY = (
     b"<!doctype html><meta charset=utf-8><title>Signed in</title>"
@@ -293,11 +292,7 @@ class AzurePlugin(TunnelPlugin):
         generated = Path(GENERATED_PROFILE)
         generated.parent.mkdir(parents=True, exist_ok=True)
         generated.write_text(
-            profiles.render_openvpn(
-                self._profile,
-                management_host=MANAGEMENT_HOST,
-                management_port=MANAGEMENT_PORT,
-            ),
+            profiles.render_openvpn(self._profile, management_socket=MANAGEMENT_SOCKET),
             encoding="utf-8",
         )
         generated.chmod(0o600)
@@ -306,8 +301,7 @@ class AzurePlugin(TunnelPlugin):
         )
         await self._process.start()
         self._management = ManagementClient(
-            MANAGEMENT_HOST,
-            MANAGEMENT_PORT,
+            MANAGEMENT_SOCKET,
             on_password=self._answer_password,
             logger=self.context.log,
         )

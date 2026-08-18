@@ -71,8 +71,9 @@ RUNTIME_PROFILE = f"{RUNTIME_DIRECTORY}/openvpn.ovpn"
 # filesystem is read-only. This is on the tmpfs that holds the rest of the
 # connection's ephemeral state, and it does not outlive the container.
 RUNTIME_TMP = f"{RUNTIME_DIRECTORY}/tmp"
-MANAGEMENT_HOST = "127.0.0.1"
-MANAGEMENT_PORT = 7505
+# A socket, not a port. An unauthenticated TCP management port in this container
+# would be reachable through the SOCKS5 endpoint the same container publishes.
+MANAGEMENT_SOCKET = f"{RUNTIME_DIRECTORY}/management.sock"
 
 
 class OpenvpnPlugin(TunnelPlugin):
@@ -141,8 +142,7 @@ class OpenvpnPlugin(TunnelPlugin):
         generated.write_text(
             render_runtime_profile(
                 self._profile,
-                management_host=MANAGEMENT_HOST,
-                management_port=MANAGEMENT_PORT,
+                management_socket=MANAGEMENT_SOCKET,
                 tmp_dir=RUNTIME_TMP,
             ),
             encoding="utf-8",
@@ -153,8 +153,7 @@ class OpenvpnPlugin(TunnelPlugin):
         )
         await self._process.start()
         self._management = ManagementClient(
-            MANAGEMENT_HOST,
-            MANAGEMENT_PORT,
+            MANAGEMENT_SOCKET,
             on_password=self._on_password,
             logger=self.context.log,
         )
