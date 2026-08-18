@@ -506,6 +506,25 @@ class DriverAgentTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.firewall.installed)
 
 
+class FailureLoggingTest(unittest.IsolatedAsyncioTestCase):
+    async def test_a_failure_says_why_in_the_log(self):
+        # The observation carrying the reason dies with the process, and the container
+        # is restarted underneath whoever was looking, so the log has to carry it.
+        lines: list[str] = []
+        agent = DriverAgent(
+            driver_config(),
+            FakePlugin,
+            firewall=RecordingFirewall(),
+            proxy=FakeProxy(),  # type: ignore[arg-type]
+            control=FakeControl(),  # type: ignore[arg-type]
+            log_sink=lines.append,
+        )
+        agent._fail(ErrorCode.TUNNEL_SETUP_FAILED, "the gateway never answered")
+        failure = next(line for line in lines if "-> failed" in line)
+        self.assertIn("tunnel_setup_failed", failure)
+        self.assertIn("the gateway never answered", failure)
+
+
 class ChallengeLifecycleTest(unittest.IsolatedAsyncioTestCase):
     def build(self) -> DriverAgent:
         agent = DriverAgent(

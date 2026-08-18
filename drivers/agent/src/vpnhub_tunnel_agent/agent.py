@@ -154,7 +154,18 @@ class DriverAgent:
         message: str = "",
     ) -> None:
         if state is not self._state:
-            self._log(f"state {self._state.value} -> {state.value}")
+            # With the reason, always. A driver that logs `auth_required -> failed` and
+            # then exits leaves nothing to diagnose from: the observation carrying the
+            # reason dies with the process, and the container is restarted underneath
+            # whoever was looking. The message is already redacted by every path that
+            # produces one.
+            reason = redact_line(message)
+            detail = ""
+            if error_code is not ErrorCode.NONE:
+                detail = f" ({error_code.value}{': ' + reason if reason else ''})"
+            elif reason:
+                detail = f" ({reason})"
+            self._log(f"state {self._state.value} -> {state.value}{detail}")
         self._state = state
         self._error_code = error_code
         self._message = redact_line(message)

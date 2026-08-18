@@ -111,6 +111,10 @@ class AzurePlugin(TunnelPlugin):
         self._management: ManagementClient | None = None
         self._failure: tuple[ErrorCode, str] | None = None
         self._code: str | None = None
+        # A refused redirect is not a failure and must not become one — an old link
+        # being opened cannot be allowed to break the sign-in in progress. But the
+        # operator clicked something and nothing happened, so it has to be said.
+        self._stale_redirect = False
         self._clock = time.monotonic
 
     # ------------------------------------------------------------- validation
@@ -214,6 +218,7 @@ class AzurePlugin(TunnelPlugin):
                 # sign-in is left alone on purpose — an old link being opened must not
                 # be able to fail the sign-in the operator is in the middle of.
                 body = REDIRECT_STALE
+                self._stale_redirect = True
                 self.context.log(
                     "discarded a redirect from an earlier sign-in attempt; the link "
                     "that was opened is not the current one"
@@ -246,7 +251,12 @@ class AzurePlugin(TunnelPlugin):
                 return VendorState(
                     TunnelState.AUTH_REQUIRED,
                     challenge=self._challenge,
-                    message="Waiting for the browser sign-in",
+                    message=(
+                        "A sign-in link from an earlier attempt was opened, so it was "
+                        "refused. Use the link here, in a new tab."
+                        if self._stale_redirect
+                        else "Waiting for the browser sign-in"
+                    ),
                 )
             try:
                 await self._redeem()
@@ -294,6 +304,7 @@ class AzurePlugin(TunnelPlugin):
         assert self._entra is not None and self._profile is not None
         code, self._code = self._code, None
         assert code is not None
+        self._stale_redirect = False
         self._tokens = self._entra.redeem(self._exchange, code)
         del code
         self.context.log(
