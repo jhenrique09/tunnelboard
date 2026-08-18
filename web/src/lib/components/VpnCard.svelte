@@ -2,6 +2,7 @@
   import type { VpnSummary } from '$lib/api/types';
   import {
     authLabel,
+    canRemoveContainer,
     canStart,
     canStop,
     identityWarning,
@@ -102,7 +103,11 @@
     <button disabled={busy} onclick={() => onaction(vpn, 'restart')}>Restart</button>
     <button disabled={busy} onclick={() => onaction(vpn, 'test')}>Test</button>
     <button disabled={busy} onclick={() => onlogs(vpn)}>Logs</button>
-    <button class="remove" disabled={busy} onclick={() => onaction(vpn, 'remove-container')}>Delete container</button>
+    <button
+      class="remove"
+      disabled={busy || !canRemoveContainer(vpn)}
+      onclick={() => onaction(vpn, 'remove-container')}
+    >Delete container</button>
     <button class="remove-vpn" disabled={busy} onclick={() => onremove(vpn)}>Remove VPN</button>
   </div>
 

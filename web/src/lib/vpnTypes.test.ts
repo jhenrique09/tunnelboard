@@ -8,6 +8,7 @@ import type {
   VpnSummary
 } from './api/types';
 import {
+  canRemoveContainer,
   canStart,
   canStop,
   formatCountdown,
@@ -118,5 +119,23 @@ describe('pendingOperatorSignIn', () => {
 
   it('asks nothing when nothing is pending', () => {
     expect(pendingOperatorSignIn({ challenge: null } as VpnSummary)).toBeNull();
+  });
+});
+
+describe('canRemoveContainer', () => {
+  const vpn = (container_identity: ContainerIdentity) =>
+    ({ container_identity }) as VpnSummary;
+
+  it('has nothing to delete once the container is gone', () => {
+    expect(canRemoveContainer(vpn('missing'))).toBe(false);
+  });
+
+  it('deletes our own container, on whatever image it is running', () => {
+    expect(canRemoveContainer(vpn('ours'))).toBe(true);
+    expect(canRemoveContainer(vpn('foreign_image'))).toBe(true);
+  });
+
+  it('does not offer to delete a container VPN Hub never created', () => {
+    expect(canRemoveContainer(vpn('foreign_project'))).toBe(false);
   });
 });

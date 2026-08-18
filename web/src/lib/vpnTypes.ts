@@ -58,6 +58,20 @@ export function canStop(vpn: VpnSummary): boolean {
 }
 
 /**
+ * Whether there is a container to delete, and whether it is ours to delete.
+ *
+ * `missing` is the whole point: after a delete there is nothing left, and offering the
+ * action again invites an operation that can only report that it found nothing. A
+ * container VPN Hub never created is not ours to remove either — the host refuses it,
+ * and the card says so instead of offering a button that fails.
+ */
+export function canRemoveContainer(vpn: VpnSummary): boolean {
+  return (
+    vpn.container_identity !== 'missing' && vpn.container_identity !== 'foreign_project'
+  );
+}
+
+/**
  * A pending sign-in that actually needs the operator, or null.
  *
  * Mirrors `AuthCoordinator._answer_from_store`: a password request on a connection
