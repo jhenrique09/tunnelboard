@@ -39,6 +39,7 @@ from .core import (
     Client,
     Settings,
     prepare_openvpn_runtime_profile,
+    write_client_runtime,
     write_driver_config,
 )
 from .drivers import DriverDescriptor
@@ -224,19 +225,19 @@ def prepare_runtime_configuration(
     client: Client,
     resolver: Callable[[str], Sequence[str]] = resolve_host,
 ) -> list[str]:
-    """Refresh the ignored runtime artefacts immediately before a container starts.
+    """Regenerate the ignored runtime artefacts immediately before a container starts.
+
+    Everything the container mounts or is started from is derived, so all of it is
+    written here from current sources rather than trusted from whenever `gen` last
+    ran. A start therefore reflects the profile, the driver descriptor and the
+    Compose template as they are now, and a generated tree that is missing or stale
+    is no longer something the operator has to repair by hand.
 
     Endpoints are resolved here rather than at generation time because the firewall
     must open holes for the addresses that are current *now*.
     """
+    destination = write_client_runtime(settings, client) / "config"
     warnings = list(prepare_openvpn_runtime_profile(settings, client))
-    destination = (
-        settings.source.parent / "generated" / "clients" / client.name / "config"
-    )
-    if not destination.is_dir():
-        raise VpnHubError(
-            f"generated driver directory not found: {destination}; run gen first"
-        )
     endpoints = resolve_endpoints(settings, client, resolver)
     if not endpoints:
         raise VpnHubError(

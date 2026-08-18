@@ -13,8 +13,8 @@ from typing import Callable, Sequence
 from .core import (
     Client,
     Settings,
-    compose_path,
     socks5_reachable,
+    write_client_compose,
 )
 from .errors import VpnHubError
 from .images import ContainerIdentity, identify_container, record_store, verify
@@ -164,17 +164,9 @@ class ContainerService:
 
     def start(self, settings: Settings, client: Client) -> None:
         self._invalidate_socks_probe(client)
-        runtime = self.runtime_resolver(settings.container_runtime)
-        compose = compose_path(settings, client)
-        if not compose.is_file():
-            raise VpnHubError(f"generated Compose file not found: {compose}")
         self._require_trusted_image(settings, client)
         self.profile_preparer(settings, client)
-        command = runtime.compose_command(f"vpnhub-{client.name}", compose)
-        command.extend(["up", "--detach", "--remove-orphans"])
-        result = self.runner(command)
-        if result.returncode != 0:
-            raise VpnHubError((result.stderr or result.stdout or "container start failed").strip())
+        self._compose_action(settings, client, ["up", "--detach", "--remove-orphans"])
 
     def stop(self, settings: Settings, client: Client) -> None:
         self._invalidate_socks_probe(client)
@@ -190,16 +182,25 @@ class ContainerService:
             ["up", "--detach", "--remove-orphans", "--force-recreate"],
         )
 
+    def _compose_command(
+        self, settings: Settings, client: Client, action: list[str]
+    ) -> list[str]:
+        """Render the Compose file, then the command that acts on it.
+
+        Rendering it here rather than requiring an earlier `gen` is what makes every
+        Compose call reflect the current template and driver descriptor.
+        """
+        runtime = self.runtime_resolver(settings.container_runtime)
+        command = runtime.compose_command(
+            f"vpnhub-{client.name}", write_client_compose(settings, client)
+        )
+        command.extend(action)
+        return command
+
     def _compose_action(
         self, settings: Settings, client: Client, action: list[str]
     ) -> None:
-        runtime = self.runtime_resolver(settings.container_runtime)
-        compose = compose_path(settings, client)
-        if not compose.is_file():
-            raise VpnHubError(f"generated Compose file not found: {compose}")
-        command = runtime.compose_command(f"vpnhub-{client.name}", compose)
-        command.extend(action)
-        result = self.runner(command)
+        result = self.runner(self._compose_command(settings, client, action))
         if result.returncode != 0:
             raise VpnHubError(
                 (result.stderr or result.stdout or "container action failed").strip()
@@ -278,12 +279,9 @@ class ContainerService:
 
     def remove(self, settings: Settings, client: Client) -> None:
         self._invalidate_socks_probe(client)
-        runtime = self.runtime_resolver(settings.container_runtime)
-        command = runtime.compose_command(
-            f"vpnhub-{client.name}", compose_path(settings, client)
+        result = self.runner(
+            self._compose_command(settings, client, ["down", "--remove-orphans"])
         )
-        command.extend(["down", "--remove-orphans"])
-        result = self.runner(command)
         if result.returncode != 0:
             raise VpnHubError((result.stderr or result.stdout or "container removal failed").strip())
 
@@ -295,15 +293,13 @@ class ContainerService:
     ) -> str:
         if not 1 <= tail <= MAX_LOG_TAIL:
             raise VpnHubError(f"log tail must be between 1 and {MAX_LOG_TAIL}")
-        runtime = self.runtime_resolver(settings.container_runtime)
-        compose = compose_path(settings, client)
-        if not compose.is_file():
-            raise VpnHubError(f"generated Compose file not found: {compose}")
-        command = runtime.compose_command(f"vpnhub-{client.name}", compose)
-        command.extend(
-            ["logs", "--no-color", "--timestamps", "--tail", str(tail)]
+        result = self.runner(
+            self._compose_command(
+                settings,
+                client,
+                ["logs", "--no-color", "--timestamps", "--tail", str(tail)],
+            )
         )
-        result = self.runner(command)
         if result.returncode != 0:
             raise VpnHubError(
                 (result.stderr or result.stdout or "container log read failed").strip()

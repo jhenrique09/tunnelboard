@@ -251,15 +251,21 @@ class RuntimePreparationTest(unittest.TestCase):
         with self.assertRaises(VpnHubError):
             prepare_runtime_configuration(self.settings, self.client, lambda _host: [])
 
-    def test_generation_must_have_run_first(self):
+    def test_a_missing_generated_tree_is_written_rather_than_demanded(self):
+        # Everything under it is derived, so a start regenerates it instead of
+        # failing with an instruction to run `gen`.
         import shutil
 
-        shutil.rmtree(self.destination)
-        with self.assertRaises(VpnHubError) as raised:
-            prepare_runtime_configuration(
-                self.settings, self.client, lambda _host: ["203.0.113.10"]
-            )
-        self.assertIn("run gen first", str(raised.exception))
+        shutil.rmtree(self.root / "generated")
+        prepare_runtime_configuration(
+            self.settings, self.client, lambda _host: ["203.0.113.10"]
+        )
+        self.assertTrue((self.destination / "driver.json").is_file())
+        compose = self.root / "generated/clients/customer-a/compose.yaml"
+        self.assertIn("container_name: vpnhub-customer-a", compose.read_text())
+        # The generated tree holds client profiles and stays private, exactly as the
+        # full generator leaves it.
+        self.assertEqual((self.root / "generated").stat().st_mode & 0o777, 0o700)
 
     def test_the_document_is_written_owner_only(self):
         prepare_runtime_configuration(

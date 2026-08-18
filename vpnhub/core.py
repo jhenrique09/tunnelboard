@@ -1001,6 +1001,54 @@ def write_driver_config(
     return target
 
 
+def client_output_directory(settings: Settings, client: Client) -> Path:
+    """Where one client's generated, ignored runtime tree lives.
+
+    Created on demand, under a `generated` root that stays private: the tree holds
+    the client's own profile, and the mode is the same one the full generator
+    produces.
+    """
+    root = settings.source.parent / "generated"
+    root.mkdir(mode=0o700, exist_ok=True)
+    output = root / "clients" / client.name
+    output.mkdir(parents=True, exist_ok=True)
+    return output
+
+
+def write_client_compose(settings: Settings, client: Client) -> Path:
+    """Render this client's Compose file, and return where it was written.
+
+    It is rendered before every Compose command rather than trusted from an earlier
+    `gen`. The file is a pure function of the client entry, its driver descriptor and
+    the template, so rendering it costs nothing and removes two failure modes at
+    once: a generated tree that was never created, and one written by an older build
+    whose capabilities or published ports no longer match this code.
+    """
+    compose = client_output_directory(settings, client) / "compose.yaml"
+    compose.write_text(
+        render_driver_compose(client), encoding="utf-8", newline="\n"
+    )
+    return compose
+
+
+def write_client_runtime(settings: Settings, client: Client) -> Path:
+    """Regenerate everything one client's container mounts or is started from.
+
+    The bundle, the driver document and the Compose file are all derived from the
+    client entry and the files under `clients/<name>/`, so they are written here from
+    current sources instead of being trusted from whenever `gen` last ran.
+
+    Bundle warnings are deliberately dropped: the caller immediately re-normalises
+    the profile with a resolver, which reports the same findings with the addresses
+    it actually resolved.
+    """
+    output = client_output_directory(settings, client)
+    copy_client_bundle(client, settings.source.parent, output / "config")
+    write_driver_config(output / "config", client)
+    write_client_compose(settings, client)
+    return output
+
+
 def generate(settings: Settings, skip_host_checks: bool = False) -> list[str]:
     project_root = settings.source.parent
     target = project_root / "generated"
@@ -1181,9 +1229,7 @@ def settings_runtime(settings: Settings) -> RuntimeAdapter:
 
 
 def run_compose(settings: Settings, client: Client, action: str) -> None:
-    compose = compose_path(settings, client)
-    if not compose.is_file():
-        raise VpnHubError(f"generated Compose file not found: {compose}; run gen first")
+    compose = write_client_compose(settings, client)
     arguments = settings_runtime(settings).compose_command(
         f"vpnhub-{client.name}", compose
     )

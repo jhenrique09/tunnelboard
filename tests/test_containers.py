@@ -101,6 +101,26 @@ class ContainerServiceTestCase(unittest.TestCase):
                 runner.calls[-1][-3:], ["up", "--detach", "--remove-orphans"]
             )
 
+    def test_every_compose_call_renders_the_file_from_current_sources(self):
+        # The fixture leaves a stale Compose file behind, which is what an operator
+        # has after the template or the driver descriptor changed. Nothing is run
+        # against it: it is rewritten first, and a deleted one is written again.
+        with tempfile.TemporaryDirectory() as temporary:
+            settings, client = self.make_settings(temporary)
+            record_store(Path(temporary)).record(client.driver, TRUSTED_IMAGE)
+            compose = Path(temporary) / "generated/clients/alpha/compose.yaml"
+            runtime = RuntimeAdapter("docker", "docker", "docker-engine")
+            service = ContainerService(RecordingRunner(), lambda _preference: runtime)
+
+            service.start(settings, client)
+            rendered = compose.read_text()
+            self.assertIn("container_name: vpnhub-alpha", rendered)
+            self.assertIn("127.0.0.1:1081:1080/tcp", rendered)
+
+            compose.unlink()
+            service.stop(settings, client)
+            self.assertEqual(compose.read_text(), rendered)
+
     def test_start_and_restart_refresh_runtime_profile(self):
         with tempfile.TemporaryDirectory() as temporary:
             settings, client = self.make_settings(temporary)
