@@ -42,6 +42,10 @@
   let submitting = $state(false);
   let showLogs = $state(false);
   let reachedConnectionTest = false;
+  // The connection is written before its image is built, so once the operation
+  // leaves validation the profile is saved whatever happens next. Closing then has
+  // to refresh the list, and retrying is a start rather than another create.
+  let persisted = $state(false);
   let active = true;
 
   const method = $derived<AuthMethod>(
@@ -80,7 +84,8 @@
 
   function close() {
     password = '';
-    onclose();
+    if (persisted) oncreated();
+    else onclose();
   }
 
   function driverConfig(): Record<string, string | number> {
@@ -98,6 +103,7 @@
       const nextOperation = await client.operation(id);
       if (!active) return;
       operation = nextOperation;
+      if (operation.step && operation.step !== 'validating') persisted = true;
       // The pause in the middle. The record already carries it, so there is
       // nothing to subscribe to.
       challenge = operation.challenge ?? null;
@@ -116,6 +122,23 @@
         return;
       }
       await new Promise((resolve) => setTimeout(resolve, 1200));
+    }
+  }
+
+  async function retry() {
+    submitting = true;
+    error = '';
+    showLogs = false;
+    reachedConnectionTest = false;
+    try {
+      // The saved connection is started, not created again: that rebuilds the image
+      // when the missing one is what failed, and reuses everything already stored.
+      operation = await client.lifecycle(name, 'start');
+      await waitForOperation(operation.id);
+    } catch (reason) {
+      error = reason instanceof Error ? reason.message : 'Could not retry this connection.';
+    } finally {
+      submitting = false;
     }
   }
 
@@ -295,6 +318,11 @@
         </div>
       {/if}
       {#if error}<p class="error error-box" role="alert">{error}</p>{/if}
+      {#if error && persisted}
+        <p class="hint">
+          This connection is saved. Try again here, or close and start it from the list.
+        </p>
+      {/if}
     </section>
 
     <footer>
@@ -310,7 +338,10 @@
           <button class="button" disabled={submitting} onclick={createVpn}>Create and connect</button>
         {/if}
       {:else if operation?.status === 'failed'}
-        <button class="button secondary" onclick={close}>Close</button>
+        <button class="button secondary" disabled={submitting} onclick={close}>Close</button>
+        {#if persisted}
+          <button class="button" disabled={submitting} onclick={retry}>Try again</button>
+        {/if}
       {/if}
     </footer>
   </div>
