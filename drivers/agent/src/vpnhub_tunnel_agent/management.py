@@ -15,6 +15,9 @@ one-time code are all the same question to this module.
 from __future__ import annotations
 
 import asyncio
+import base64
+import binascii
+from dataclasses import dataclass
 from typing import Awaitable, Callable
 
 from .redact import redact_line
@@ -44,6 +47,94 @@ def quote(value: str) -> str:
     """
     escaped = value.replace("\\", "\\\\").replace('"', '\\"')
     return f'"{escaped}"'
+
+
+@dataclass(frozen=True)
+class PasswordRequest:
+    """One `>PASSWORD:Need …` notice, parsed.
+
+    `static_challenge` is the prompt the gateway put in the profile's
+    `static-challenge` option, which OpenVPN passes through on the same line. Its
+    presence is the difference between "answer with the stored password" and "the
+    operator has to read something and type a code".
+    """
+
+    realm: str
+    needs_username: bool
+    static_challenge: str | None = None
+    echo: bool = False
+
+
+@dataclass(frozen=True)
+class DynamicChallenge:
+    """A challenge the gateway raised by *rejecting* the credential.
+
+    OpenVPN reports it inside the verification failure, and the answer is a second
+    credential rather than a retry of the first. The state string identifies the
+    exchange to the gateway and means nothing anywhere else.
+    """
+
+    state: str
+    username: str
+    prompt: str
+    echo: bool = False
+
+
+def parse_password_request(notice: str) -> PasswordRequest | None:
+    """Read a `Need '<realm>' …` notice, including its static challenge if any."""
+    if not notice.startswith("Need "):
+        return None
+    remainder = notice[len("Need ") :]
+    if not remainder.startswith("'") or "'" not in remainder[1:]:
+        return None
+    realm, _, tail = remainder[1:].partition("'")
+    tail = tail.strip()
+    challenge: str | None = None
+    echo = False
+    marker = tail.find("SC:")
+    if marker != -1:
+        flag, _, prompt = tail[marker + len("SC:") :].partition(",")
+        echo = flag.strip() == "1"
+        challenge = prompt.strip() or "The gateway is asking for a one-time code"
+    return PasswordRequest(
+        realm, tail.startswith("username/password"), challenge, echo
+    )
+
+
+def parse_dynamic_challenge(notice: str) -> DynamicChallenge | None:
+    """Read the `CRV1` challenge OpenVPN embeds in a verification failure.
+
+    The format is `CRV1:<flags>:<state>:<base64 username>:<prompt>`, where the flags
+    carry `E` when the answer may be shown as it is typed.
+    """
+    marker = notice.find("CRV1:")
+    if marker == -1:
+        return None
+    parts = notice[marker:].strip().strip("]'\"").split(":", 4)
+    if len(parts) < 5:
+        return None
+    _tag, flags, state, encoded, prompt = parts
+    try:
+        username = base64.b64decode(encoded, validate=True).decode("utf-8")
+    except (binascii.Error, UnicodeDecodeError, ValueError):
+        return None
+    if not state or not username:
+        return None
+    return DynamicChallenge(state, username, prompt.strip(), "E" in flags.upper())
+
+
+def static_challenge_password(password: str, response: str) -> str:
+    """Combine a password and a one-time code the way OpenVPN expects them."""
+    encoded = ":".join(
+        base64.b64encode(value.encode("utf-8")).decode("ascii")
+        for value in (password, response)
+    )
+    return f"SCRV1:{encoded}"
+
+
+def dynamic_challenge_password(state: str, response: str) -> str:
+    """The answer to a `CRV1` challenge, which replaces the password entirely."""
+    return f"CRV1::{state}::{response}"
 
 
 class ManagementClient:

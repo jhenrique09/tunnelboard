@@ -66,7 +66,7 @@ def valid_client(name="acme", index=1):
     return {
         "name": name,
         "index": index,
-        "driver": "openvpn3",
+        "driver": "openvpn",
         "config": f"{name}.ovpn",
         "domains": [f"internal.{name}.example"],
         "internal_dns": "10.20.0.10",
@@ -209,7 +209,7 @@ class VpnHubTestCase(unittest.TestCase):
         driver = json.loads(
             (self.root / "generated/clients/acme/config/driver.json").read_text()
         )
-        self.assertEqual(driver["kind"], "openvpn3")
+        self.assertEqual(driver["kind"], "openvpn")
         self.assertEqual(driver["options"]["profile"], "acme.ovpn")
 
         generated = json.loads(

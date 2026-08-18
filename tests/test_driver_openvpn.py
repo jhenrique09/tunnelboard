@@ -1,0 +1,293 @@
+"""The OpenVPN 2 plugin, without a gateway or a tunnel device.
+
+What is covered is everything the plugin decides on its own: which profiles it
+refuses, what it changes about the one it runs, and how a credential request becomes
+a challenge whose answer never lands in a log or an argument list. The credential
+path carries the most risk and gets the most attention here — a static challenge and
+a gateway-issued one are the two ways a correct password is still not enough.
+"""
+
+from __future__ import annotations
+
+import base64
+import sys
+import unittest
+from pathlib import Path
+
+import vpnhub  # noqa: F401  installs the contract source path in a bare checkout
+
+for _source in ("drivers/agent/src", "drivers/plugins/openvpn/src"):
+    _path = str(Path(__file__).resolve().parent.parent / _source)
+    if _path not in sys.path:
+        sys.path.insert(0, _path)
+
+from vpnhub_tunnel_agent.management import (  # noqa: E402
+    ManagementClient,
+    parse_dynamic_challenge,
+    parse_password_request,
+)
+from vpnhub_tunnel_agent.plugin import PluginContext  # noqa: E402
+from vpnhub_tunnel_contract import (  # noqa: E402
+    AuthMethod,
+    ChallengeResponse,
+    DriverConfig,
+    TunnelState,
+)
+from vpnhub_tunnel_openvpn.driver import OpenvpnPlugin  # noqa: E402
+from vpnhub_tunnel_openvpn.profile import (  # noqa: E402
+    ProfileError,
+    inspect_profile,
+    render_runtime_profile,
+)
+
+
+ROUTED_PROFILE = """client
+dev tun
+proto udp
+remote vpn.example.com 1194
+auth-user-pass
+user nobody
+group nogroup
+up /etc/openvpn/update-resolv-conf
+script-security 2
+<ca>
+-----BEGIN CERTIFICATE-----
+dev tap
+-----END CERTIFICATE-----
+</ca>
+"""
+
+
+def config(**overrides) -> DriverConfig:
+    values = {
+        "kind": "openvpn",
+        "client": "customer-a",
+        "authentication": AuthMethod.PASSWORD,
+        "options": {"profile": "customer-a.ovpn"},
+    }
+    values.update(overrides)
+    return DriverConfig(**values)
+
+
+def plugin(**overrides) -> OpenvpnPlugin:
+    return OpenvpnPlugin(
+        PluginContext(config=config(**overrides), log=lambda _line: None)
+    )
+
+
+class ProfileInspectionTest(unittest.TestCase):
+    def test_a_routed_profile_is_accepted_with_notes(self):
+        codes = {warning.code for warning in inspect_profile(ROUTED_PROFILE)}
+        self.assertIn("remote_hostname", codes)
+        self.assertIn("directive_dropped", codes)
+
+    def test_a_bridged_profile_is_refused_before_the_container_starts(self):
+        with self.assertRaises(ProfileError) as raised:
+            inspect_profile("client\ndev tap\nremote 203.0.113.10 1194\n")
+        self.assertIn("routed TUN", str(raised.exception))
+
+    def test_a_profile_without_a_remote_is_refused(self):
+        with self.assertRaises(ProfileError):
+            inspect_profile("client\ndev tun\n")
+
+    def test_an_inline_block_is_not_read_as_configuration(self):
+        # The `dev tap` line inside the certificate block is certificate data, not a
+        # directive. A parser that reads it refuses a perfectly good profile, and one
+        # that rewrites it corrupts the certificate.
+        inspect_profile(ROUTED_PROFILE)
+        rendered = render_runtime_profile(
+            ROUTED_PROFILE, management_host="127.0.0.1", management_port=7505
+        )
+        self.assertIn("\ndev tap\n", rendered)
+
+
+class RuntimeProfileTest(unittest.TestCase):
+    def rendered(self) -> str:
+        return render_runtime_profile(
+            ROUTED_PROFILE, management_host="127.0.0.1", management_port=7505
+        )
+
+    def test_what_the_container_cannot_honour_is_commented_not_obeyed(self):
+        rendered = self.rendered()
+        for directive in ("user nobody", "group nogroup", "script-security 2"):
+            self.assertIn(f"# [vpnhub] not applied in this container: {directive}", rendered)
+        for line in rendered.splitlines():
+            self.assertFalse(line.strip().startswith("user "), line)
+            self.assertFalse(line.strip().startswith("group "), line)
+
+    def test_no_script_hook_survives(self):
+        rendered = self.rendered()
+        self.assertNotIn("\nup /etc/openvpn", rendered)
+        self.assertIn("script-security 0", rendered)
+
+    def test_the_driver_owns_the_control_channel(self):
+        rendered = self.rendered()
+        self.assertIn("management 127.0.0.1 7505", rendered)
+        self.assertIn("management-hold", rendered)
+        self.assertIn("management-query-passwords", rendered)
+        # Without this a gateway challenge ends the session instead of asking again.
+        self.assertIn("auth-retry interact", rendered)
+
+    def test_the_tunnel_configuration_is_left_alone(self):
+        rendered = self.rendered()
+        self.assertIn("remote vpn.example.com 1194", rendered)
+        self.assertIn("-----BEGIN CERTIFICATE-----", rendered)
+        self.assertIn("auth-user-pass", rendered)
+
+
+class CredentialTest(unittest.IsolatedAsyncioTestCase):
+    def driver(self) -> OpenvpnPlugin:
+        self.sent: list[str] = []
+        driver = plugin()
+        management = ManagementClient(
+            "127.0.0.1", 7505, on_password=driver._on_password
+        )
+
+        async def record(command: str) -> None:
+            self.sent.append(command)
+
+        management.send = record  # type: ignore[method-assign]
+        driver._management = management
+        return driver
+
+    async def test_a_prompt_becomes_a_challenge_and_the_answer_is_delivered(self):
+        driver = self.driver()
+        await driver._on_password("Need 'Auth' username/password")
+        challenge = driver._challenge
+        self.assertIsNotNone(challenge)
+        self.assertIs(challenge.method, AuthMethod.PASSWORD)
+        self.assertEqual(self.sent, [])
+
+        await driver.submit_auth(
+            ChallengeResponse(challenge.id, {"username": "ana", "password": "s3cret"})
+        )
+        self.assertEqual(len(self.sent), 2)
+        self.assertIn('"ana"', self.sent[0])
+        self.assertIn('"s3cret"', self.sent[1])
+        self.assertIsNone(driver._challenge)
+
+    async def test_a_renegotiation_is_answered_without_the_operator(self):
+        # The whole point of answering over the management interface: an hour in,
+        # the gateway asks again and nobody is at the keyboard.
+        driver = self.driver()
+        await driver._on_password("Need 'Auth' username/password")
+        await driver.submit_auth(
+            ChallengeResponse(
+                driver._challenge.id, {"username": "ana", "password": "s3cret"}
+            )
+        )
+        self.sent.clear()
+        await driver._on_password("Need 'Auth' username/password")
+        self.assertIsNone(driver._challenge)
+        self.assertEqual(len(self.sent), 2)
+
+    async def test_a_static_challenge_combines_the_password_and_the_code(self):
+        driver = self.driver()
+        await driver._on_password("Need 'Auth' username/password SC:1,Enter your token")
+        await driver.submit_auth(
+            ChallengeResponse(
+                driver._challenge.id, {"username": "ana", "password": "s3cret"}
+            )
+        )
+        # Still not enough: the gateway asked for a code as well.
+        self.assertIsNotNone(driver._challenge)
+        self.assertIs(driver._challenge.method, AuthMethod.OTP)
+        self.assertEqual(driver._challenge.prompt, "Enter your token")
+        self.assertEqual(self.sent, [])
+
+        await driver.submit_auth(ChallengeResponse(driver._challenge.id, {"otp": "123456"}))
+        combined = base64.b64encode(b"s3cret").decode() + ":" + base64.b64encode(b"123456").decode()
+        self.assertIn(f"SCRV1:{combined}", self.sent[-1])
+        # A one-time code is spent on use; the next prompt asks for a new one.
+        self.assertIsNone(driver._response)
+
+    async def test_a_gateway_challenge_replaces_the_password_entirely(self):
+        driver = self.driver()
+        driver._username, driver._password = "ana", "s3cret"
+        encoded = base64.b64encode(b"ana").decode()
+        state = await self.reject(
+            driver, f"Verification Failed: 'Auth' ['CRV1:R,E:state-1:{encoded}:Enter code']"
+        )
+        self.assertIs(state, None)
+        self.assertIsNotNone(driver._challenge)
+        self.assertIs(driver._challenge.method, AuthMethod.OTP)
+
+        await driver._on_password("Need 'Auth' username/password")
+        await driver.submit_auth(ChallengeResponse(driver._challenge.id, {"otp": "999111"}))
+        self.assertIn("CRV1::state-1::999111", self.sent[-1])
+        self.assertIn('"ana"', self.sent[-2])
+
+    async def test_a_plain_rejection_is_a_failure_rather_than_a_retry_loop(self):
+        driver = self.driver()
+        state = await self.reject(driver, "Verification Failed: 'Auth'")
+        self.assertIsNotNone(state)
+        self.assertIs(state.state, TunnelState.FAILED)
+
+    async def test_an_encrypted_private_key_asks_for_its_passphrase(self):
+        driver = self.driver()
+        await driver._on_password("Need 'Private Key' password")
+        self.assertIs(driver._challenge.method, AuthMethod.CERTIFICATE)
+        await driver.submit_auth(
+            ChallengeResponse(driver._challenge.id, {"passphrase": "opensesame"})
+        )
+        # One command only: a private key has no user name.
+        self.assertEqual(len(self.sent), 1)
+        self.assertIn('"opensesame"', self.sent[0])
+
+    async def test_an_answer_for_another_challenge_is_refused(self):
+        driver = self.driver()
+        await driver._on_password("Need 'Auth' username/password")
+        with self.assertRaises(ValueError):
+            await driver.submit_auth(
+                ChallengeResponse("z" * 22, {"username": "ana", "password": "x"})
+            )
+
+    async def reject(self, driver: OpenvpnPlugin, notice: str):
+        await driver._management._handle(f">PASSWORD:{notice}")
+        return driver._on_rejection(driver._management.auth_failure or "")
+
+
+class ProtocolParsingTest(unittest.TestCase):
+    def test_a_realm_without_a_challenge_is_read(self):
+        request = parse_password_request("Need 'Auth' username/password")
+        self.assertEqual(request.realm, "Auth")
+        self.assertTrue(request.needs_username)
+        self.assertIsNone(request.static_challenge)
+
+    def test_a_challenge_with_no_prompt_still_asks_something(self):
+        request = parse_password_request("Need 'Auth' username/password SC:0,")
+        self.assertTrue(request.static_challenge)
+        self.assertFalse(request.echo)
+
+    def test_a_notice_that_is_not_a_request_is_not_one(self):
+        self.assertIsNone(parse_password_request("Verification Failed: 'Auth'"))
+
+    def test_an_unreadable_challenge_is_not_invented(self):
+        for notice in (
+            "Verification Failed: 'Auth'",
+            "Verification Failed: 'Auth' ['CRV1:R,E:state']",
+            "Verification Failed: 'Auth' ['CRV1:R,E:state:!!!notbase64!!!:Code']",
+        ):
+            with self.subTest(notice=notice):
+                self.assertIsNone(parse_dynamic_challenge(notice))
+
+
+class DriverTest(unittest.TestCase):
+    def test_the_declared_methods_are_the_ones_it_can_answer(self):
+        self.assertEqual(
+            OpenvpnPlugin.auth_methods,
+            (AuthMethod.PASSWORD, AuthMethod.CERTIFICATE, AuthMethod.OTP),
+        )
+
+    def test_a_profile_name_may_not_traverse_the_mount(self):
+        for name in ("../escape.ovpn", "sub/dir.ovpn", ".hidden"):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                OpenvpnPlugin.validate(config(options={"profile": name}))
+
+    def test_a_method_the_driver_cannot_perform_is_refused(self):
+        with self.assertRaises(ValueError):
+            OpenvpnPlugin.validate(config(authentication=AuthMethod.SAML))
+
+
+if __name__ == "__main__":
+    unittest.main()

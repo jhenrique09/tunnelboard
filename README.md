@@ -164,13 +164,25 @@ do contrato versionado descrito em
 
 | Driver | Cliente | Autenticação | Configuração |
 | --- | --- | --- | --- |
-| `openvpn3` | OpenVPN 3 Linux oficial, via D-Bus | password, certificate, otp | perfil `.ovpn` importado |
+| `openvpn` | OpenVPN 2, pela management interface do próprio cliente | password, certificate, otp | perfil `.ovpn` importado |
 | `fortinet` | `openfortivpn` 1.23.1 compilado do fonte | password, otp, saml | campos do gateway |
 | `azure` | OpenVPN 2.7.6 com o buffer do canal de controle corrigido | oidc | `azurevpnconfig.xml` importado |
 
-O driver `gluetun-openvpn` foi removido. Entradas antigas com `type: "openvpn"`
-resolvem para `openvpn3`, que usa o mesmo perfil `.ovpn` — mas a imagem dele
-precisa ser construída antes de a conexão subir.
+Dois drivers anteriores foram removidos em vez de mantidos funcionando:
+`gluetun-openvpn`, com seu sidecar de proxy, e `openvpn3`, que rodava o OpenVPN 3
+Linux. O segundo é uma decisão de arquitetura e vale registrar o motivo: o OpenVPN 3
+Linux é um cliente de desktop, cujos serviços D-Bus esperam um system bus, um
+`org.freedesktop.hostname1` ativável, um resolver registrado e um helper setuid.
+Rodá-lo aqui exigia devolver `SETPCAP`, `SETUID`, `SETGID`, `DAC_OVERRIDE`,
+`DAC_READ_SEARCH` e `SYS_PTRACE`, e desligar o `no-new-privileges` — quase tudo o que
+o template de segurança existe para impedir — e ainda assim o túnel não subia. O
+OpenVPN 2 é um binário só, que abre `/dev/net/tun` e configura a interface: ele roda
+com `NET_ADMIN` e mais nada.
+
+Nenhum dos dois nomes resolve para coisa alguma: uma configuração que nomeia um
+cliente que este build não executa deve dizer isso, em vez de subir outro no lugar.
+Uma entrada antiga com `"driver": "openvpn3"` passa a ser `"driver": "openvpn"`, com
+o mesmo perfil `.ovpn`.
 
 ### Imagens são construídas localmente
 
@@ -179,7 +191,7 @@ executá-la:
 
 ```bash
 python3 vpn.py drivers list
-python3 vpn.py drivers build openvpn3
+python3 vpn.py drivers build openvpn
 ```
 
 Não há nada a preencher antes. O build funciona como está, e o
@@ -515,7 +527,7 @@ somente a biblioteca padrão do Python, sem introduzir uma dependência de YAML.
     {
       "name": "acme",
       "index": 1,
-      "driver": "openvpn3",
+      "driver": "openvpn",
       "config": "acme.ovpn",
       "domains": ["internal.acme.example"],
       "internal_dns": "10.20.0.10",
@@ -838,7 +850,7 @@ O leitor de logs consulta somente esse arquivo, em todas as plataformas.
 
 ```bash
 python3 vpn.py drivers list
-python3 vpn.py drivers capabilities openvpn3
+python3 vpn.py drivers capabilities openvpn
 python3 vpn.py drivers build fortinet
 ```
 

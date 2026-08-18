@@ -44,13 +44,14 @@ OTHER_DIGEST = "sha256:" + "b" * 64
 
 class RegistryTest(unittest.TestCase):
     def test_no_legacy_value_is_mapped(self):
-        # `openvpn` was the old `type` value. It resolves to nothing now: reading it
-        # would silently pick whatever this build's default happens to be.
+        # `openvpn3` was the kind while the driver ran OpenVPN 3 Linux. It resolves
+        # to nothing now: aliasing it would silently start a different client than
+        # the one the configuration names.
         with self.assertRaises(VpnHubError):
-            resolve_driver_kind("openvpn")
+            resolve_driver_kind("openvpn3")
 
     def test_a_kind_resolves_to_itself(self):
-        self.assertEqual(resolve_driver_kind("openvpn3"), "openvpn3")
+        self.assertEqual(resolve_driver_kind("openvpn"), "openvpn")
 
     def test_an_absent_value_falls_back_to_the_default(self):
         self.assertEqual(resolve_driver_kind(None), DEFAULT_DRIVER)
@@ -58,7 +59,7 @@ class RegistryTest(unittest.TestCase):
     def test_an_unknown_kind_names_what_is_supported(self):
         with self.assertRaises(VpnHubError) as raised:
             resolve_driver_kind("wireguard")
-        self.assertIn("openvpn3", str(raised.exception))
+        self.assertIn("openvpn", str(raised.exception))
 
     def test_every_registered_kind_is_listed_as_supported(self):
         self.assertEqual(SUPPORTED_DRIVERS, tuple(driver.kind for driver in DRIVERS))
@@ -112,7 +113,16 @@ class RegistryTest(unittest.TestCase):
         normalising = {
             driver.kind for driver in DRIVERS if driver.normalises_openvpn_profile
         }
-        self.assertEqual(normalising, {"openvpn3"})
+        self.assertEqual(normalising, {"openvpn"})
+
+    def test_the_openvpn_driver_asks_for_nothing_beyond_net_admin(self):
+        # The whole reason this driver runs OpenVPN 2: the client needs a tunnel
+        # device and the ability to configure it, and nothing else. A driver that
+        # needed capabilities back would be a driver the template cannot contain.
+        openvpn = DRIVERS_BY_KIND["openvpn"]
+        self.assertEqual(openvpn.capabilities_added, ("NET_ADMIN",))
+        self.assertEqual(openvpn.devices, ("/dev/net/tun:/dev/net/tun",))
+        self.assertEqual(openvpn.device_cgroup_rules, ())
 
     def test_the_azure_driver_needs_no_privileged_device_work(self):
         azure = DRIVERS_BY_KIND["azure"]
@@ -123,18 +133,18 @@ class RegistryTest(unittest.TestCase):
 class AuthenticationSelectionTest(unittest.TestCase):
     def test_the_driver_default_is_used_when_none_is_configured(self):
         self.assertIs(
-            parse_authentication(None, "openvpn3", "clients[0].authentication"),
+            parse_authentication(None, "openvpn", "clients[0].authentication"),
             AuthMethod.PASSWORD,
         )
 
     def test_a_method_outside_the_declaration_is_rejected_even_without_the_ui(self):
         with self.assertRaises(VpnHubError) as raised:
-            parse_authentication("saml", "openvpn3", "clients[0].authentication")
-        self.assertIn("openvpn3", str(raised.exception))
+            parse_authentication("saml", "openvpn", "clients[0].authentication")
+        self.assertIn("openvpn", str(raised.exception))
 
     def test_an_unknown_method_is_rejected(self):
         with self.assertRaises(VpnHubError):
-            parse_authentication("kerberos", "openvpn3", "label")
+            parse_authentication("kerberos", "openvpn", "label")
 
     def test_a_declared_method_is_accepted(self):
         self.assertIs(
@@ -146,11 +156,11 @@ class AuthenticationSelectionTest(unittest.TestCase):
 class ImagePinTest(unittest.TestCase):
     def setUp(self) -> None:
         self.directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.driver = DRIVERS_BY_KIND["openvpn3"]
+        self.driver = DRIVERS_BY_KIND["openvpn"]
         original = drivers.IMAGES_ROOT
         drivers.IMAGES_ROOT = self.directory
         self.addCleanup(setattr, drivers, "IMAGES_ROOT", original)
-        self.lock = self.directory / "openvpn3" / "digests.lock"
+        self.lock = self.directory / "openvpn" / "digests.lock"
         self.lock.parent.mkdir(parents=True)
         self.write({"BASE_REF": "ubuntu:24.04@" + DIGEST, "OPENVPN3_VERSION": "3.1.0"}, None)
 
@@ -158,7 +168,7 @@ class ImagePinTest(unittest.TestCase):
         self.lock.write_text(
             json.dumps(
                 {
-                    "kind": "openvpn3",
+                    "kind": "openvpn",
                     "platforms": ["linux/arm64"],
                     "build_args": build_args,
                 }
@@ -194,7 +204,7 @@ class ImagePinTest(unittest.TestCase):
         self.assertEqual(command[:2], ["/usr/bin/docker", "build"])
         self.assertIn("--build-arg", command)
         self.assertIn("OPENVPN3_VERSION=3.1.0", command)
-        self.assertIn(local_image_reference("openvpn3"), command)
+        self.assertIn(local_image_reference("openvpn"), command)
 
     def test_every_driver_is_selectable_because_a_missing_image_is_built(self):
         for driver in DRIVERS:
@@ -208,7 +218,7 @@ class ImageTrustTest(unittest.TestCase):
     def setUp(self) -> None:
         directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.store = ImageRecordStore(directory / "driver-images.json")
-        self.driver = DRIVERS_BY_KIND["openvpn3"]
+        self.driver = DRIVERS_BY_KIND["openvpn"]
         self.runtime = RuntimeAdapter("docker", "/usr/bin/docker", "orbstack")
 
     def runner(self, image_id: str | None):
@@ -231,18 +241,18 @@ class ImageTrustTest(unittest.TestCase):
         self.assertIn("not the one VPN Hub built", result.reason)
 
     def test_an_image_whose_content_differs_is_a_replacement(self):
-        self.store.record("openvpn3", DIGEST)
+        self.store.record("openvpn", DIGEST)
         result = trust(self.driver, self.store, self.runtime, self.runner(OTHER_DIGEST))
         self.assertEqual(result.state, "replaced")
         self.assertFalse(result.trusted)
 
     def test_an_image_that_vanished_says_so_distinctly(self):
-        self.store.record("openvpn3", DIGEST)
+        self.store.record("openvpn", DIGEST)
         result = trust(self.driver, self.store, self.runtime, self.runner(None))
         self.assertEqual(result.state, "absent")
 
     def test_matching_content_is_trusted(self):
-        self.store.record("openvpn3", DIGEST)
+        self.store.record("openvpn", DIGEST)
         result = trust(self.driver, self.store, self.runtime, self.runner(DIGEST))
         self.assertTrue(result.trusted)
         self.assertIsNone(result.reason)
@@ -254,7 +264,7 @@ class ImageTrustTest(unittest.TestCase):
 
     def test_a_forged_id_is_refused_before_it_is_recorded(self):
         with self.assertRaises(VpnHubError):
-            self.store.record("openvpn3", "latest")
+            self.store.record("openvpn", "latest")
 
 
 

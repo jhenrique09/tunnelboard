@@ -263,7 +263,7 @@ describe('driver and sign-in endpoints', () => {
     const client = new VpnHubClient(transport);
     await client.createVpn({
       name: 'alpha',
-      driver: 'openvpn3',
+      driver: 'openvpn',
       profile: new File(['client'], 'alpha.ovpn')
     });
     const body = transport.calls[0].init?.body as FormData;

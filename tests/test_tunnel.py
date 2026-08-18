@@ -51,7 +51,7 @@ remote should-be-ignored 1
 def observation(**overrides) -> Observation:
     values = {
         "state": TunnelState.CONNECTED,
-        "kind": "openvpn3",
+        "kind": "openvpn",
         "client": "customer-a",
         "killswitch_active": True,
         "proxy_listening": True,
@@ -74,11 +74,11 @@ class ClientConfigurationTest(unittest.TestCase):
         self.assertIn("driver", str(raised.exception))
 
     def test_the_driver_defaults_when_none_is_declared(self):
-        self.assertEqual(self.parse({"config": "customer-a.ovpn"}).driver, "openvpn3")
+        self.assertEqual(self.parse({"config": "customer-a.ovpn"}).driver, "openvpn")
 
     def test_a_driver_entry_is_authoritative(self):
-        client = self.parse({"driver": "openvpn3", "config": "customer-a.ovpn"})
-        self.assertEqual(client.driver, "openvpn3")
+        client = self.parse({"driver": "openvpn", "config": "customer-a.ovpn"})
+        self.assertEqual(client.driver, "openvpn")
 
     def test_a_gateway_driver_needs_no_profile(self):
         client = self.parse(
@@ -110,7 +110,7 @@ class ClientConfigurationTest(unittest.TestCase):
         with self.assertRaises(VpnHubError):
             self.parse(
                 {
-                    "driver": "openvpn3",
+                    "driver": "openvpn",
                     "config": "customer-a.ovpn",
                     "authentication": "saml",
                 }
@@ -118,7 +118,7 @@ class ClientConfigurationTest(unittest.TestCase):
 
     def test_a_profile_driver_still_requires_a_matching_suffix(self):
         with self.assertRaises(VpnHubError):
-            self.parse({"driver": "openvpn3", "config": "customer-a.conf"})
+            self.parse({"driver": "openvpn", "config": "customer-a.conf"})
 
 
 class DriverDocumentTest(unittest.TestCase):
@@ -159,7 +159,7 @@ class DriverDocumentTest(unittest.TestCase):
                 {
                     "name": "customer-a",
                     "index": 1,
-                    "driver": "openvpn3",
+                    "driver": "openvpn",
                     "config": "customer-a.ovpn",
                 }
             ]
@@ -375,7 +375,7 @@ class ComposeRenderingTest(unittest.TestCase):
         self.assertNotIn("/dev/net/tun", fortinet)
 
         openvpn = render_driver_compose(
-            self.client(driver="openvpn3", config="customer-a.ovpn",
+            self.client(driver="openvpn", config="customer-a.ovpn",
                         authentication="password", driver_config={})
         )
         self.assertIn("/dev/net/tun:/dev/net/tun", openvpn)
@@ -484,7 +484,7 @@ class TunnelAdapterTest(unittest.TestCase):
 
     def openvpn_client(self) -> Client:
         return parse_clients(
-            [{"name": "plain", "index": 2, "driver": "openvpn3", "config": "plain.ovpn"}]
+            [{"name": "plain", "index": 2, "driver": "openvpn", "config": "plain.ovpn"}]
         )[0]
 
     def test_status_is_read_as_typed_json(self):

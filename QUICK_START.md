@@ -137,10 +137,11 @@ hosts libraries. VPN Hub publishes to none, so `drivers build` is the only way a
 image comes into existence here.
 
 Publishing later is a separate decision with a real consequence attached: pushing an
-image *distributes the software inside it*. For `openvpn3` that software is AGPL-3.0
-licensed, which obliges the publisher to carry its licence notices and to offer the
-corresponding source. Building the same image locally distributes nothing to anyone
-and triggers none of that. Nobody has done the review that publishing would need.
+image *distributes the software inside it*, which obliges the publisher to carry the
+licence notices of everything in it and, for the GPL clients these images are built
+around, to offer the corresponding source. Building the same image locally
+distributes nothing to anyone and triggers none of that. Nobody has done the review
+that publishing would need.
 
 Until an image is built, its driver is listed as unavailable with the reason. That is
 deliberate: the operator learns why a connection type cannot be used instead of
@@ -148,17 +149,16 @@ finding it missing.
 
 ```bash
 .venv/bin/python vpn.py drivers list
-.venv/bin/python vpn.py drivers build openvpn3
+.venv/bin/python vpn.py drivers build openvpn
 .venv/bin/python vpn.py drivers build fortinet
 .venv/bin/python vpn.py drivers build azure
 ```
 
-Your container runtime has to be running, since the build goes through it. Expect the
-first build of each image to take a few minutes: `openvpn3` installs the vendor
-client and its D-Bus stack, and both `fortinet` and `azure`
-compile their client from source — the first because `--saml-login` landed in 1.22 and
-the distributions ship older, the second because it needs OpenVPN's control-channel
-buffer patched to carry an Entra access token.
+Your container runtime has to be running, since the build goes through it. `openvpn`
+is quick — it installs the distribution's own client — while both `fortinet` and
+`azure` compile theirs from source and take a few minutes: the first because
+`--saml-login` landed in 1.22 and the distributions ship older, the second because it
+needs OpenVPN's control-channel buffer patched to carry an Entra access token.
 
 Building is an explicit operator action. It is never part of repository validation,
 and `bootstrap.py check` does not do it.
@@ -192,7 +192,7 @@ image**. Editing `drivers/agent/` or `drivers/plugins/` changes nothing until th
 image is rebuilt and the container is recreated:
 
 ```bash
-.venv/bin/python vpn.py drivers build openvpn3
+.venv/bin/python vpn.py drivers build openvpn
 .venv/bin/python vpn.py down customer-a
 .venv/bin/python vpn.py up customer-a
 ```

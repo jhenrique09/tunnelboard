@@ -82,7 +82,7 @@ class PrerequisiteTestCase(unittest.TestCase):
             {
                 "name": "alpha",
                 "index": 1,
-                "driver": "openvpn3",
+                "driver": "openvpn",
                 "config": "alpha.ovpn",
                 "domains": [],
                 "internal_dns": None,

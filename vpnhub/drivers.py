@@ -116,18 +116,21 @@ class DriverDescriptor:
 # The registry. Adding a kind means adding a record here and an image beside it.
 DRIVERS: tuple[DriverDescriptor, ...] = (
     DriverDescriptor(
-        kind="openvpn3",
+        kind="openvpn",
         label="OpenVPN",
         description=(
-            "The official OpenVPN 3 Linux client, driven through its D-Bus services. "
-            "The image carries its own kill switch and SOCKS5 endpoint, so a "
-            "connection is one container and no proxy sidecar."
+            "OpenVPN 2, driven over the client's own management interface. It is one "
+            "binary that opens /dev/net/tun, so it runs with NET_ADMIN and nothing "
+            "else — where OpenVPN 3 Linux is a desktop client whose D-Bus services "
+            "need most of what the container template withholds. The image carries "
+            "its own kill switch and SOCKS5 endpoint, so a connection is one "
+            "container and no proxy sidecar."
         ),
         auth_methods=(AuthMethod.PASSWORD, AuthMethod.CERTIFICATE, AuthMethod.OTP),
         default_auth=AuthMethod.PASSWORD,
         profile_suffix=".ovpn",
         profile_format="openvpn",
-        image_directory="openvpn3",
+        image_directory="openvpn",
         devices=("/dev/net/tun:/dev/net/tun",),
     ),
     DriverDescriptor(
@@ -174,7 +177,7 @@ DRIVERS: tuple[DriverDescriptor, ...] = (
 DRIVERS_BY_KIND: dict[str, DriverDescriptor] = {
     driver.kind: driver for driver in DRIVERS
 }
-DEFAULT_DRIVER = "openvpn3"
+DEFAULT_DRIVER = "openvpn"
 SUPPORTED_DRIVERS: tuple[str, ...] = tuple(driver.kind for driver in DRIVERS)
 
 

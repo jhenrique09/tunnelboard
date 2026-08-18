@@ -1,6 +1,6 @@
 {
   "$comment": [
-    "Optional build overrides for the openvpn3 driver image, empty by default.",
+    "Optional build overrides for the openvpn driver image, empty by default.",
     "",
     "Leave them empty and the image tracks its Dockerfile defaults, which is what",
     "you want for something rebuilt on the machine that runs it: a rebuild picks",
@@ -13,7 +13,7 @@
     "present against that record, so an image wearing this tag that VPN Hub did",
     "not build is rebuilt rather than started."
   ],
-  "kind": "openvpn3",
+  "kind": "openvpn",
   "contract_version": "1",
   "publishable": false,
   "platforms": [
@@ -22,8 +22,6 @@
   ],
   "build_args": {
     "BASE_REF": "",
-    "OPENVPN3_SUITE": "noble",
-    "OPENVPN3_VERSION": "",
-    "OPENVPN3_SIGNING_SHA256": ""
+    "OPENVPN_VERSION": ""
   }
 }

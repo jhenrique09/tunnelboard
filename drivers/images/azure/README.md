@@ -20,7 +20,7 @@ image builds that client instead, and can be rebuilt and audited by anyone.
 
 If Entra ID is not a hard requirement, the better answer is upstream of any driver:
 switch the gateway to **certificate authentication with the OpenVPN tunnel type**,
-and it becomes an ordinary `.ovpn` profile that the `openvpn3` driver already
+and it becomes an ordinary `.ovpn` profile that the `openvpn` driver already
 runs, with no patched client and no token lifecycle at all.
 
 ## The patches, and why the build checks them

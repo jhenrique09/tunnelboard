@@ -331,7 +331,7 @@ RESOLVER_CONFIG = {
         {
             "name": "customer-a",
             "index": 1,
-            "driver": "openvpn3",
+            "driver": "openvpn",
             "config": "customer-a.ovpn",
             "domains": ["corp.example.com"],
             "internal_dns": "10.0.0.53",

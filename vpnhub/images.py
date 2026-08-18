@@ -1,6 +1,6 @@
 """Deciding whether a driver image is the one this machine built.
 
-A tag is a label anyone can attach. `vpnhub/openvpn3:1` existing proves nothing:
+A tag is a label anyone can attach. `vpnhub/openvpn:1` existing proves nothing:
 anything that can reach the container daemon can build an image, tag it that name,
 and have it started with `NET_ADMIN`, its own `/dev/net/tun` and a view of every
 packet the tunnel carries. Trusting a tag is trusting whoever wrote it last.
