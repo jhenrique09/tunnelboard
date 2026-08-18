@@ -696,7 +696,9 @@ class ChallengeLifecycleTest(unittest.IsolatedAsyncioTestCase):
         )
         self.assertTrue(answer["ok"])
         self.assertTrue(self.plugin.stopped)
+        self.assertIs(agent.observation().state, TunnelState.STOPPING)
         self.assertIs(agent.observation().error_code, ErrorCode.AUTH_CANCELLED)
+        self.assertTrue(agent._stopping.is_set())
 
     async def test_the_submitted_answer_is_never_echoed_back(self):
         agent = self.build()

@@ -416,7 +416,15 @@ class DriverAgent:
             return {"ok": False, "error": "no matching authentication challenge is pending"}
         self._challenge = None
         await self.plugin.cancel_auth(challenge_id)
-        self._fail(ErrorCode.AUTH_CANCELLED, "the operator cancelled the sign-in")
+        # Cancellation is an explicit stop, not a process failure. Leaving the
+        # agent in FAILED makes `restart: on-failure` create a fresh challenge and
+        # reopen the dialog the operator just cancelled.
+        self._enter(
+            TunnelState.STOPPING,
+            error_code=ErrorCode.AUTH_CANCELLED,
+            message="the operator cancelled the sign-in",
+        )
+        self._stopping.set()
         return {"ok": True}
 
     # ---------------------------------------------------------------- control
