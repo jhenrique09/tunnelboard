@@ -14,7 +14,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import socket
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any, Callable
 
@@ -125,9 +125,26 @@ class DriverAgent:
             last_health_at=self._last_health_at,
             error_code=self._error_code,
             message=self._message,
-            challenge=self._challenge.challenge if self._challenge else None,
+            challenge=self._pending_challenge(),
             contract_version=CONTRACT_VERSION,
         )
+
+    def _pending_challenge(self) -> Challenge | None:
+        """The active challenge, carrying the time it actually has left.
+
+        Only this process knows the deadline, so only this process can answer "how
+        long is left". An interface given the initial window instead either shows no
+        window at all or counts down from the full one every time it is opened, which
+        promises time that is already gone. A request past its deadline is not pending
+        and is not reported as such; the next cycle fails it.
+        """
+        active = self._challenge
+        if active is None:
+            return None
+        remaining = int(active.deadline - self._clock().time())
+        if remaining <= 0:
+            return None
+        return replace(active.challenge, expires_in=min(remaining, 900))
 
     def _enter(
         self,

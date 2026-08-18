@@ -536,6 +536,24 @@ class ChallengeLifecycleTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(observation.challenge and observation.challenge.id, challenge.id)
         self.assertEqual(observation.challenge and observation.challenge.callback_port, 8020)
 
+    async def test_the_observation_carries_the_time_the_request_has_left(self):
+        # The window a plugin declares is the initial one. What a poller can act on is
+        # what is left, and only this process knows the deadline.
+        agent = self.build()
+        await self.raise_challenge(agent)
+        agent._challenge.deadline = agent._clock().time() + 42  # type: ignore[union-attr]
+        remaining = agent.observation().challenge.expires_in
+        # Not the 300 the plugin declared, and not more than the deadline allows. The
+        # test clock ticks once per reading, so the deadline is one second closer than
+        # it was when it was set.
+        self.assertIn(remaining, (41, 42))
+
+    async def test_a_request_past_its_deadline_is_not_reported_as_pending(self):
+        agent = self.build()
+        await self.raise_challenge(agent)
+        agent._challenge.deadline = -1  # type: ignore[union-attr]
+        self.assertIsNone(agent.observation().challenge)
+
     async def test_a_response_for_another_challenge_is_refused(self):
         agent = self.build()
         await self.raise_challenge(agent)

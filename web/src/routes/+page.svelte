@@ -100,9 +100,21 @@
   // challenge, and the connection list is not refreshed while one is in flight.
   $effect(() => {
     if (!challenge || activeOperation) return;
-    const current = vpns.find((item) => item.id === challenge?.client)?.challenge ?? null;
+    const connection = vpns.find((item) => item.id === challenge?.client);
+    const current = connection?.challenge ?? null;
     if (!current) {
       challenge = null;
+      // Closing the dialog is not an explanation. A completed sign-in needs none —
+      // the card turns green — but a connection that stopped waiting looks exactly
+      // the same from here unless it is said out loud.
+      if (connection && (connection.status === 'stopped' || connection.status === 'failed')) {
+        failureTitle = 'Sign-in not completed';
+        // The driver's own reason when it has one — it knows whether the window
+        // expired, the credential was refused, or the client stopped.
+        failure =
+          connection.error ??
+          `${connection.name} stopped waiting for the sign-in. Start it again to sign in.`;
+      }
     } else if (current.id !== challenge.id) {
       hiddenChallenge = null;
       challenge = current;

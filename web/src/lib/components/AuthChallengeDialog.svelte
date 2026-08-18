@@ -1,7 +1,7 @@
 <script lang="ts">
   import { VpnHubClient } from '$lib/api/client';
   import type { AuthChallenge } from '$lib/api/types';
-  import { fieldLabel, isBrowserSignIn, isSecretField } from '$lib/vpnTypes';
+  import { fieldLabel, formatCountdown, isBrowserSignIn, isSecretField } from '$lib/vpnTypes';
 
   let {
     challenge,
@@ -22,6 +22,22 @@
   let opened = $state(false);
 
   const browserSignIn = $derived(isBrowserSignIn(challenge.method));
+
+  // The driver reports how long its request still has, recomputed on every poll. This
+  // counts the seconds since that report so the window moves between polls, and the
+  // count resets whenever a fresh report arrives. At zero the request is gone: the
+  // link would be refused, so it is withdrawn rather than left there to be clicked.
+  let ticks = $state(0);
+  $effect(() => {
+    challenge.expires_in;
+    ticks = 0;
+  });
+  $effect(() => {
+    const tick = setInterval(() => ticks++, 1000);
+    return () => clearInterval(tick);
+  });
+  const remaining = $derived(Math.max(0, challenge.expires_in - ticks));
+  const lapsed = $derived(remaining <= 0);
   // Every field answered, and there is at least one to answer. A challenge with no
   // fields is completed in the browser; submitting an empty answer set is not a
   // sign-in, and the connection rejects it as a malformed request.
@@ -91,7 +107,13 @@
     <section>
       <p class="prompt">{challenge.prompt || 'The gateway is asking you to sign in.'}</p>
 
-      {#if browserSignIn}
+      {#if lapsed}
+        <!-- Said out loud rather than letting the window vanish: a completed sign-in
+             and an expired one looked identical from here. -->
+        <p class="error" role="alert">
+          This sign-in window has closed. Start the connection again to sign in.
+        </p>
+      {:else if browserSignIn}
         <div class="sso">
           <p>
             This sign-in happens in your own browser. Open the link, complete it, and the
@@ -157,8 +179,13 @@
     </section>
 
     <footer>
-      <button class="button secondary" disabled={submitting} onclick={cancel}>Cancel sign-in</button>
-      {#if !browserSignIn}
+      {#if !lapsed}
+        <span class="countdown" aria-live="off">Expires in {formatCountdown(remaining)}</span>
+        <button class="button secondary" disabled={submitting} onclick={cancel}>Cancel sign-in</button>
+      {/if}
+      {#if lapsed}
+        <button class="button" onclick={close}>Close</button>
+      {:else if !browserSignIn}
         <button class="button" disabled={!complete || submitting} onclick={submit}>Sign in</button>
       {/if}
     </footer>
@@ -173,7 +200,8 @@
   .close { padding: 0 0.35rem; border: 0; background: none; color: var(--muted); font-size: 1.35rem; line-height: 1; cursor: pointer; }
   .close:hover:not(:disabled) { color: var(--text); }
   .close:disabled { cursor: default; opacity: 0.5; }
-  footer { display: flex; justify-content: flex-end; gap: 0.6rem; border-top: 1px solid var(--line); }
+  footer { display: flex; align-items: center; justify-content: flex-end; gap: 0.6rem; border-top: 1px solid var(--line); }
+  .countdown { margin-right: auto; color: var(--muted); font-size: 0.7rem; font-variant-numeric: tabular-nums; }
   h2 { margin: 0.15rem 0 0; font-size: 1.05rem; }
   section { display: grid; gap: 1rem; padding: 1.4rem 1.35rem; }
   .prompt { margin: 0; font-size: 0.85rem; }

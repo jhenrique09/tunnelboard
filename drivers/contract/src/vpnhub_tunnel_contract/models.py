@@ -328,6 +328,10 @@ class Challenge:
     id: str
     method: AuthMethod
     prompt: str = ""
+    # How long this request still has, not how long it was given. A plugin declares
+    # the initial window when it asks; the agent recomputes this on every observation,
+    # because it is the only number a poller can act on — counting down from the
+    # initial window promises time that may already be gone.
     expires_in: int = 300
     callback_port: int | None = None
     # Set only by a driver whose sign-in address it alone can construct, such as an

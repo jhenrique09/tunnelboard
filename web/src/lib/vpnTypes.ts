@@ -57,6 +57,13 @@ export function canStop(vpn: VpnSummary): boolean {
   return vpn.status !== 'foreign' && vpn.status !== 'stopped';
 }
 
+/** `m:ss` for a sign-in window, which is minutes long and counted in seconds. */
+export function formatCountdown(seconds: number): string {
+  const clamped = Math.max(0, Math.floor(seconds));
+  const minutes = Math.floor(clamped / 60);
+  return `${minutes}:${String(clamped % 60).padStart(2, '0')}`;
+}
+
 export function authLabel(method: AuthMethod): string {
   return AUTH_LABELS[method] ?? method;
 }

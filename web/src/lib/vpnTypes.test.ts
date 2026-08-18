@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { VpnStatus, VpnSummary } from './api/types';
-import { canStart, canStop, isBrowserSignIn } from './vpnTypes';
+import { canStart, canStop, formatCountdown, isBrowserSignIn } from './vpnTypes';
 
 describe('isBrowserSignIn', () => {
   it('covers every method whose answer is a browser redirect', () => {
@@ -44,5 +44,18 @@ describe('start and stop availability', () => {
   it('offers neither for a container VPN Hub did not start', () => {
     expect(canStart(vpn('foreign'))).toBe(false);
     expect(canStop(vpn('foreign'))).toBe(false);
+  });
+});
+
+describe('formatCountdown', () => {
+  it('reads as a sign-in window, not a number of seconds', () => {
+    expect(formatCountdown(600)).toBe('10:00');
+    expect(formatCountdown(65)).toBe('1:05');
+    expect(formatCountdown(9)).toBe('0:09');
+  });
+
+  it('never counts past zero', () => {
+    expect(formatCountdown(0)).toBe('0:00');
+    expect(formatCountdown(-4)).toBe('0:00');
   });
 });
