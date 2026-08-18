@@ -720,7 +720,7 @@ def copy_client_bundle(client: Client, project_root: Path, destination: Path) ->
     if not source.is_dir():
         raise VpnHubError(f"client directory not found: {source}")
     if not profile.is_file():
-        raise VpnHubError(f"OpenVPN profile not found: {profile}")
+        raise VpnHubError(f"imported profile not found: {profile}")
 
     destination.mkdir(parents=True, exist_ok=True)
     for entry in sorted(source.rglob("*")):
@@ -737,8 +737,12 @@ def copy_client_bundle(client: Client, project_root: Path, destination: Path) ->
         output.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(entry, output)
 
-    warnings = normalize_openvpn_profile(profile, destination / client.config, source)
-    return warnings
+    if not client.descriptor.normalises_openvpn_profile:
+        # A vendor profile was copied verbatim by the loop above, which is all the
+        # host does with it: the driver that owns the format converts it inside the
+        # container, and rewriting it here would only corrupt it.
+        return []
+    return normalize_openvpn_profile(profile, destination / client.config, source)
 
 
 def normalize_openvpn_profile(

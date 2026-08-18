@@ -1,4 +1,4 @@
-"""Transactional local OpenVPN client onboarding."""
+"""Transactional local client onboarding, for every driver that imports a profile."""
 
 from __future__ import annotations
 
@@ -20,9 +20,10 @@ from .core import (
     normalize_openvpn_profile,
     parse_clients,
 )
-from .drivers import driver_for, parse_authentication, resolve_driver_kind
+from .drivers import DriverDescriptor, driver_for, parse_authentication, resolve_driver_kind
 from .errors import VpnHubError
 from .storage import ConfigDocument, ConfigRepository
+from .tunnel import profile_gateways
 
 
 MAX_PROFILE_BYTES = 10 * 1024 * 1024
@@ -92,21 +93,22 @@ class ClientFileStore:
         if not imported.descriptor.needs_profile:
             return self._stage_without_profile(imported)
         profile_filename = _safe_bundle_filename(imported.profile_filename)
-        if Path(profile_filename).suffix.lower() != ".ovpn":
-            raise VpnHubError("the imported profile must use the .ovpn extension")
+        suffix = imported.descriptor.profile_suffix
+        if Path(profile_filename).suffix.lower() != suffix:
+            raise VpnHubError(f"the imported profile must use the {suffix} extension")
         if not imported.profile or len(imported.profile) > MAX_PROFILE_BYTES:
-            raise VpnHubError("the OpenVPN profile must be between 1 byte and 10 MiB")
+            raise VpnHubError("the imported profile must be between 1 byte and 10 MiB")
         if bool(imported.username) != bool(imported.password):
             raise VpnHubError("username and password must both be provided or both be empty")
         if len(imported.support_files) > MAX_SUPPORT_FILES:
-            raise VpnHubError(f"an OpenVPN bundle can contain at most {MAX_SUPPORT_FILES} files")
+            raise VpnHubError(f"an imported bundle can contain at most {MAX_SUPPORT_FILES} files")
         filenames = {profile_filename.casefold()}
         total_bytes = len(imported.profile)
         validated_support: list[tuple[str, bytes]] = []
         for filename, content in imported.support_files:
             safe_name = _safe_bundle_filename(filename)
             folded = safe_name.casefold()
-            if folded in filenames or folded == f"{imported.name}.ovpn".casefold():
+            if folded in filenames or folded == f"{imported.name}{suffix}".casefold():
                 raise VpnHubError(f"duplicate bundle filename: {safe_name}")
             if not content:
                 raise VpnHubError(f"bundle file cannot be empty: {safe_name}")
@@ -114,7 +116,7 @@ class ClientFileStore:
             total_bytes += len(content)
             validated_support.append((safe_name, content))
         if total_bytes > MAX_BUNDLE_BYTES:
-            raise VpnHubError("the complete OpenVPN bundle must not exceed 10 MiB")
+            raise VpnHubError("the complete imported bundle must not exceed 10 MiB")
         self.staging_root.mkdir(parents=True, exist_ok=True)
         staging = Path(
             tempfile.mkdtemp(prefix=f"{imported.name}-", dir=self.staging_root)
@@ -128,18 +130,35 @@ class ClientFileStore:
                 support_file = staging / filename
                 support_file.write_bytes(content)
                 support_file.chmod(0o600)
-            output = staging / f"{imported.name}.ovpn"
-            normalize_openvpn_profile(
-                uploaded, output, staging, rewrite_paths=False
-            )
-            if uploaded != output:
-                uploaded.unlink()
+            output = staging / f"{imported.name}{suffix}"
+            self._store_profile(imported.descriptor, uploaded, output, staging)
             output.chmod(0o600)
             self._write_credentials(staging, imported)
             return staging
         except Exception:
             shutil.rmtree(staging, ignore_errors=True)
             raise
+
+    @staticmethod
+    def _store_profile(
+        descriptor: DriverDescriptor, uploaded: Path, output: Path, staging: Path
+    ) -> None:
+        """Store the imported profile under the client's own name.
+
+        Only an `.ovpn` is normalised, because it is the only format the host itself
+        reads and rewrites. A vendor profile is kept exactly as it was downloaded and
+        is parsed by the driver that understands it; running the OpenVPN normaliser
+        over an Azure XML would reject a perfectly good file for having no `remote`
+        directive. Either way the gateway is read here, so a profile that names none
+        is refused at import instead of at the first connection attempt.
+        """
+        if descriptor.normalises_openvpn_profile:
+            normalize_openvpn_profile(uploaded, output, staging, rewrite_paths=False)
+        elif uploaded != output:
+            shutil.copyfile(uploaded, output)
+        if uploaded != output:
+            uploaded.unlink()
+        profile_gateways(descriptor, output)
 
     def _stage_without_profile(self, imported: ClientImport) -> Path:
         """Stage a gateway-configured driver, which imports no file at all.

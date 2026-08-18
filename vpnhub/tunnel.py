@@ -41,6 +41,7 @@ from .core import (
     prepare_openvpn_runtime_profile,
     write_driver_config,
 )
+from .drivers import DriverDescriptor
 from .errors import VpnHubError
 from .images import identify_container, record_store
 from .runtime import RuntimeAdapter, resolve_runtime
@@ -160,6 +161,20 @@ def azure_endpoint(profile: Path) -> tuple[str, int, str]:
     )
 
 
+def profile_gateways(
+    descriptor: DriverDescriptor, profile: Path
+) -> tuple[tuple[str, int, str], ...]:
+    """Read the endpoints a driver's own profile format declares.
+
+    Which reader applies is declared by the format, not decided by the driver name,
+    and the same reader is used when the profile is imported and when the kill
+    switch is rendered. A profile that names no gateway is rejected by both.
+    """
+    if descriptor.profile_format == "openvpn":
+        return profile_endpoints(profile)
+    return (azure_endpoint(profile),)
+
+
 def resolve_endpoints(
     settings: Settings,
     client: Client,
@@ -178,12 +193,7 @@ def resolve_endpoints(
     endpoints: list[Endpoint] = []
     if descriptor.needs_profile and client.config:
         profile = settings.source.parent / "clients" / client.name / client.config
-        found = (
-            profile_endpoints(profile)
-            if descriptor.profile_format == "openvpn"
-            else (azure_endpoint(profile),)
-        )
-        for host, port, protocol in found:
+        for host, port, protocol in profile_gateways(descriptor, profile):
             for address in _addresses(host, resolver):
                 endpoints.append(Endpoint(address, port, protocol))
     else:

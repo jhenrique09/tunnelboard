@@ -613,7 +613,7 @@ def create_app(
             for upload in uploads:
                 await upload.close()
             raise VpnHubError(
-                f"an OpenVPN bundle can contain at most {MAX_SUPPORT_FILES} support files"
+                f"an imported bundle can contain at most {MAX_SUPPORT_FILES} support files"
             )
         bundle: list[tuple[str, bytes]] = []
         total_bytes = len(content)
@@ -624,7 +624,7 @@ def create_app(
             total_bytes += len(support_content)
             bundle.append((upload.filename or "", support_content))
         if total_bytes > MAX_BUNDLE_BYTES:
-            raise VpnHubError("the complete OpenVPN bundle must not exceed 10 MiB")
+            raise VpnHubError("the complete imported bundle must not exceed 10 MiB")
         imported = ClientImport(
             name,
             filename,

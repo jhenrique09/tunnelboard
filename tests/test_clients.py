@@ -32,6 +32,15 @@ test certificate data
 </ca>
 """
 
+# An `azurevpnconfig.xml` as the Azure client configuration package ships it. The
+# host reads the gateway out of it and stores nothing else; the driver converts it.
+AZURE_PROFILE = b"""<?xml version="1.0" encoding="utf-8"?>
+<AzVpnProfile>
+  <fqdn>azuregateway-00000000-0000-0000-0000-000000000000-abc.vpn.azure.com</fqdn>
+  <transportprotocol>TCP</transportprotocol>
+</AzVpnProfile>
+"""
+
 
 class ClientServiceTestCase(unittest.TestCase):
     def make_service(self, temporary, generator=None):
@@ -67,6 +76,51 @@ class ClientServiceTestCase(unittest.TestCase):
             self.assertEqual(document["clients"][0]["subnets"], [])
             self.assertEqual(document["clients"][0]["aliases"], [])
             self.assertTrue((root / "generated/clients/alpha/compose.yaml").is_file())
+
+    def test_azure_profile_is_stored_verbatim_rather_than_normalised(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root, _config, service = self.make_service(temporary)
+            client, warnings = service.create(
+                ClientImport(
+                    "customer-a",
+                    "Customer A - Azure VPN v1.4.xml",
+                    AZURE_PROFILE,
+                    driver="azure",
+                )
+            )
+            self.assertEqual(client.config, "customer-a.xml")
+            self.assertEqual(warnings, [])
+            # Byte for byte: an OpenVPN normaliser has no business rewriting it, and
+            # would have rejected it for having no `remote` directive.
+            stored = root / "clients/customer-a/customer-a.xml"
+            self.assertEqual(stored.read_bytes(), AZURE_PROFILE)
+            self.assertEqual(stat.S_IMODE(stored.stat().st_mode), 0o600)
+            self.assertFalse((root / "clients/customer-a/Customer A - Azure VPN v1.4.xml").exists())
+            self.assertEqual(
+                (root / "generated/clients/customer-a/config/customer-a.xml").read_bytes(),
+                AZURE_PROFILE,
+            )
+
+    def test_azure_profile_without_a_gateway_is_rejected_at_import(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root, config, service = self.make_service(temporary)
+            before = config.read_bytes()
+            with self.assertRaisesRegex(VpnHubError, "no <fqdn>"):
+                service.create(
+                    ClientImport("customer-a", "customer-a.xml", b"<AzVpnProfile/>\n", driver="azure")
+                )
+            self.assertEqual(config.read_bytes(), before)
+            self.assertFalse((root / "clients/customer-a").exists())
+
+    def test_the_imported_extension_must_match_the_driver(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            _root, _config, service = self.make_service(temporary)
+            with self.assertRaisesRegex(VpnHubError, r"must use the \.xml extension"):
+                service.create(
+                    ClientImport("customer-a", "customer-a.ovpn", AZURE_PROFILE, driver="azure")
+                )
+            with self.assertRaisesRegex(VpnHubError, r"must use the \.ovpn extension"):
+                service.create(ClientImport("alpha", "alpha.xml", PROFILE))
 
     def test_profile_with_missing_external_reference_is_rejected(self):
         profile = PROFILE + b"ca missing-ca.pem\n"
