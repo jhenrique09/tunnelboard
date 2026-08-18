@@ -2,7 +2,7 @@
   import { onDestroy } from 'svelte';
   import { VpnHubClient } from '$lib/api/client';
   import type { AuthChallenge, AuthMethod, DriverInfo, OperationRecord } from '$lib/api/types';
-  import { authLabel, gatewayFields, profileAccept } from '$lib/vpnTypes';
+  import { authLabel, gatewayFields, isBrowserSignIn, profileAccept } from '$lib/vpnTypes';
   import AuthChallengeDialog from './AuthChallengeDialog.svelte';
   import ComposeLogsDialog from './ComposeLogsDialog.svelte';
 
@@ -228,7 +228,7 @@
             {/each}
           </select>
           <small>
-            {method === 'saml'
+            {isBrowserSignIn(method)
               ? 'You complete this sign-in in your own browser each time the connection starts.'
               : 'The driver can perform every method listed; this connection uses one of them.'}
           </small>
@@ -296,7 +296,7 @@
           {/if}
           <div>
             <span>Credentials</span>
-            <strong>{username ? 'Stored locally' : method === 'saml' ? 'Browser sign-in' : 'Prompted'}</strong>
+            <strong>{username ? 'Stored locally' : isBrowserSignIn(method) ? 'Browser sign-in' : 'Prompted'}</strong>
           </div>
         </div>
         <div class="notice">

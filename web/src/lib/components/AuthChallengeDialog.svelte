@@ -1,7 +1,7 @@
 <script lang="ts">
   import { VpnHubClient } from '$lib/api/client';
   import type { AuthChallenge } from '$lib/api/types';
-  import { fieldLabel, isSecretField } from '$lib/vpnTypes';
+  import { fieldLabel, isBrowserSignIn, isSecretField } from '$lib/vpnTypes';
 
   let {
     challenge,
@@ -21,7 +21,14 @@
   let error = $state('');
   let opened = $state(false);
 
-  const complete = $derived(challenge.fields.every((name) => (answers[name] ?? '').length > 0));
+  const browserSignIn = $derived(isBrowserSignIn(challenge.method));
+  // Every field answered, and there is at least one to answer. A challenge with no
+  // fields is completed in the browser; submitting an empty answer set is not a
+  // sign-in, and the connection rejects it as a malformed request.
+  const complete = $derived(
+    challenge.fields.length > 0 &&
+      challenge.fields.every((name) => (answers[name] ?? '').length > 0)
+  );
 
   function clear() {
     for (const name of Object.keys(answers)) answers[name] = '';
@@ -75,11 +82,11 @@
     <section>
       <p class="prompt">{challenge.prompt || 'The gateway is asking you to sign in.'}</p>
 
-      {#if challenge.method === 'saml'}
+      {#if browserSignIn}
         <div class="sso">
           <p>
-            This gateway signs you in through your own browser. Open the link, complete the
-            sign-in, and the connection continues on its own.
+            This sign-in happens in your own browser. Open the link, complete it, and the
+            connection continues on its own.
           </p>
           {#if challenge.sign_in_url}
             <!-- Opened only by an explicit operator action: the web interface never
@@ -129,7 +136,7 @@
 
     <footer>
       <button class="button secondary" disabled={submitting} onclick={cancel}>Cancel sign-in</button>
-      {#if challenge.method !== 'saml'}
+      {#if !browserSignIn}
         <button class="button" disabled={!complete || submitting} onclick={submit}>Sign in</button>
       {:else}
         <button class="button secondary" disabled={submitting} onclick={close}>Hide</button>

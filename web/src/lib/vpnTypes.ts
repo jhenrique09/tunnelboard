@@ -19,6 +19,20 @@ const FIELD_LABELS: Record<string, string> = {
   otp: 'One-time code'
 };
 
+/**
+ * The methods completed in the operator's own browser rather than by typing a value.
+ *
+ * Mirrors BROWSER_METHODS in `vpnhub/auth.py`: in both, the answer is a redirect the
+ * gateway and the browser exchange between themselves, so the challenge carries no
+ * field to render and there is nothing to submit. Treating only `saml` as such left
+ * the Entra sign-in with an empty form and a Sign in button that posted no answer.
+ */
+const BROWSER_METHODS: ReadonlySet<AuthMethod> = new Set<AuthMethod>(['saml', 'oidc']);
+
+export function isBrowserSignIn(method: AuthMethod): boolean {
+  return BROWSER_METHODS.has(method);
+}
+
 export function authLabel(method: AuthMethod): string {
   return AUTH_LABELS[method] ?? method;
 }
