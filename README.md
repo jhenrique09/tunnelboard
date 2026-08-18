@@ -251,12 +251,17 @@ listener do cliente. Depois que o callback de uso único é entregue, requisiç�
 auxiliares do navegador são descartadas silenciosamente. O retorno de sucesso usa a
 mesma página para Fortinet e Azure e tenta fechar a aba automaticamente após três
 segundos. Se o certificado do gateway não estiver na CA pública da imagem, o erro
-mostra sua impressão digital SHA-256;
-a UI abre uma revisão, exige que o operador confirme a comparação com o valor do
-administrador e só então prepara `trusted_cert` para salvar. Nada é confiado
+mostra sua impressão digital SHA-256; a UI abre uma revisão, exige que o operador
+confirme a comparação com o valor do administrador e só então prepara `trusted_cert`
+para salvar. Nada é confiado
 automaticamente e não existe modo de ignorar a identidade do gateway por padrão.
 Falhas que exigem essa correção encerram o container sem acionar
 `restart: on-failure`.
+
+O listener SAML do `openfortivpn` aceita o retorno durante 50 segundos. A interface
+mostra esse mesmo prazo; se nenhum callback válido chegar, a tentativa termina como
+`auth_timeout` e permanece parada até uma nova ação do operador. O log registra se o
+gateway aceitou ou recusou o callback, sem registrar o identificador da sessão.
 
 O método e a porta são configurados no botão **Configure** do card Fortinet, com a
 conexão parada. Ao escolher **Single sign-on in your browser**, `sso_port` passa a ser

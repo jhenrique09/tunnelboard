@@ -14,7 +14,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import vpnhub  # noqa: F401  installs the contract source path in a bare checkout
 
@@ -35,6 +35,7 @@ from vpnhub_tunnel_contract import (  # noqa: E402
 )
 from vpnhub_tunnel_fortinet.driver import (  # noqa: E402
     FortinetPlugin,
+    SAML_CALLBACK_TIMEOUT,
     _SecretBroker,
     _fortinet_callback_response,
     find_ppp_interface,
@@ -219,6 +220,22 @@ class OutputClassificationTest(unittest.TestCase):
         vendor = b"HTTP/1.1 200 OK\r\n\r\nInvalid redirect response"
         self.assertIs(_fortinet_callback_response(vendor), vendor)
 
+    def test_callback_acceptance_is_logged_without_its_session_id(self):
+        driver = plugin()
+        lines: list[str] = []
+        driver.context.log = lines.append  # type: ignore[method-assign]
+        vendor = (
+            b"HTTP/1.1 200 OK\r\n\r\n"
+            b"SAML session id received from Fortinet server."
+        )
+
+        self.assertEqual(
+            driver._on_callback_response(vendor), SUCCESS_CALLBACK_RESPONSE
+        )
+        self.assertEqual(
+            lines, ["the gateway accepted the browser sign-in callback"]
+        )
+
     def test_the_benign_whitelist_debug_line_is_not_a_failure(self):
         # A correctly pinned connection logs a validation failure immediately
         # before saying the digest was found. Reacting to the first line would
@@ -249,6 +266,12 @@ class OutputClassificationTest(unittest.TestCase):
             ErrorCode.CREDENTIALS_REJECTED,
         )
 
+    def test_an_expired_saml_listener_is_an_operator_timeout(self):
+        failure = self.classify(
+            "ERROR:  Finally failed to retrieve SAML authentication token"
+        )
+        self.assertEqual(failure[0], ErrorCode.AUTH_TIMEOUT)
+
     def test_an_unreachable_gateway_is_not_reported_as_bad_credentials(self):
         self.assertEqual(
             self.classify("ERROR:  Could not connect to gateway.")[0],
@@ -260,6 +283,23 @@ class OutputClassificationTest(unittest.TestCase):
 
 
 class SignInFlowTest(unittest.IsolatedAsyncioTestCase):
+    async def test_the_saml_challenge_matches_the_vendor_listener_window(self):
+        class RecordingBridge:
+            def __init__(self, _port, **_options):
+                pass
+
+            async def start(self):
+                pass
+
+        driver = plugin(authentication=AuthMethod.SAML, options={"sso_port": 8020})
+        with (
+            patch("vpnhub_tunnel_fortinet.driver.LoopbackBridge", RecordingBridge),
+            patch.object(driver, "_launch", new=AsyncMock()),
+        ):
+            await driver.start()
+
+        self.assertEqual(driver._challenge.expires_in, SAML_CALLBACK_TIMEOUT)
+
     async def test_a_password_connection_asks_before_it_starts_the_client(self):
         driver = plugin()
         await driver.start()

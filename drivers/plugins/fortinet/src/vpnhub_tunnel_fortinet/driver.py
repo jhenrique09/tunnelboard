@@ -72,6 +72,7 @@ TRUSTED_CERT_OUTPUT_RE = re.compile(
     r"^\s*(?:ERROR:\s*)?--trusted-cert\s+([0-9a-fA-F]{64})\s*$"
 )
 FORTINET_CALLBACK_SUCCESS = b"SAML session id received from Fortinet server."
+SAML_CALLBACK_TIMEOUT = 50
 
 # Output markers, used to classify a failure rather than to decide success.
 _FAILURE_MARKERS: tuple[tuple[str, ErrorCode, str], ...] = (
@@ -93,6 +94,11 @@ _FAILURE_MARKERS: tuple[tuple[str, ErrorCode, str], ...] = (
         "could not authenticate to gateway",
         ErrorCode.CREDENTIALS_REJECTED,
         "the gateway did not accept this sign-in",
+    ),
+    (
+        "finally failed to retrieve saml authentication token",
+        ErrorCode.AUTH_TIMEOUT,
+        "the browser callback was not accepted within the gateway's 50-second window",
     ),
     (
         "lacks ppp kernel support",
@@ -308,7 +314,7 @@ class FortinetPlugin(TunnelPlugin):
         self._bridge = LoopbackBridge(
             sso_port,
             logger=self.context.log,
-            response_transform=_fortinet_callback_response,
+            response_transform=self._on_callback_response,
         )
         try:
             await self._bridge.start()
@@ -319,6 +325,7 @@ class FortinetPlugin(TunnelPlugin):
             id=new_challenge_id(),
             method=AuthMethod.SAML,
             prompt="Complete the sign-in in your browser",
+            expires_in=SAML_CALLBACK_TIMEOUT,
             callback_port=sso_port,
         )
 
@@ -410,6 +417,14 @@ class FortinetPlugin(TunnelPlugin):
             "the gateway certificate SHA-256 fingerprint is "
             f"{fingerprint}; review it in the connection settings before trusting it",
         )
+
+    def _on_callback_response(self, response: bytes) -> bytes:
+        transformed = _fortinet_callback_response(response)
+        if transformed is not response:
+            self.context.log("the gateway accepted the browser sign-in callback")
+        else:
+            self.context.log("the gateway did not accept this browser callback")
+        return transformed
 
     # ---------------------------------------------------------------- observe
 
