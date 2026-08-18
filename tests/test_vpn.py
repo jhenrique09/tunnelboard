@@ -435,15 +435,12 @@ class VpnHubTestCase(unittest.TestCase):
                 ("192.0.2.10", "2001:db8::10"),
             )
 
-    def test_socks5_probe_completes_a_valid_connection(self):
-        stream = Socks5ProbeSocket(
-            [
-                b"\x05\x00",
-                b"\x05\x00\x00\x01",
-                b"\x7f\x00\x00\x01",
-                b"\x1f\x40",
-            ]
-        )
+    def test_socks5_probe_asks_only_whether_the_endpoint_is_open(self):
+        # The greeting, and nothing through the proxy: what is reachable through the
+        # tunnel is the driver's own health conjunction to answer, from inside the
+        # container. Asking for a target here meant naming one, and the one this
+        # probe used to name was Gluetun's control server.
+        stream = Socks5ProbeSocket([b"\x05\x00"])
         with patch(
             "vpnhub.core.socket.create_connection", return_value=stream
         ) as connect:
@@ -451,13 +448,7 @@ class VpnHubTestCase(unittest.TestCase):
 
         connect.assert_called_once_with(("127.0.0.2", 1081), timeout=0.25)
         self.assertEqual(stream.timeout, 0.25)
-        self.assertEqual(
-            stream.sent,
-            [
-                b"\x05\x01\x00",
-                b"\x05\x01\x00\x01\x7f\x00\x00\x01\x1f\x40",
-            ],
-        )
+        self.assertEqual(stream.sent, [b"\x05\x01\x00"])
         self.assertTrue(stream.closed)
 
     def test_socks5_probe_rejects_an_invalid_handshake(self):

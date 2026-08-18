@@ -49,8 +49,6 @@ DEFAULT_CONFIG = ROOT / "clients.json"
 DEFAULT_CONFIG_TEMPLATE = ROOT / "clients.example.json"
 TEMPLATES_DIR = ROOT / "templates"
 SUPPORTED_SING_BOX_VERSION = "1.13.12"
-SOCKS5_PROBE_TARGET_HOST = "127.0.0.1"
-SOCKS5_PROBE_TARGET_PORT = 8000
 DRIVER_CONFIG_NAME = "driver.json"
 # Every driver image mounts the client bundle read-only here, so a profile that
 # references a certificate by relative name is rewritten to this prefix.
@@ -1629,17 +1627,29 @@ def socks5_connect(
 
 
 def socks5_reachable(host: str, port: int, timeout: float = 1.0) -> bool:
+    """Whether the endpoint is accepting and answering as a SOCKS5 proxy.
+
+    The greeting and nothing more, because that is the claim this probe is used to
+    make: the endpoint is open. Whether anything is reachable *through* it is a
+    different claim, and the driver already makes it — its health conjunction probes
+    an in-tunnel target from inside the container.
+
+    Until now this asked the proxy to open a connection to 127.0.0.1:8000 inside the
+    container, which was Gluetun's HTTP control server. Nothing has listened there
+    since the driver images replaced Gluetun, so a healthy endpoint reported itself
+    unreachable and no start could ever complete.
+    """
+    stream: socket.socket | None = None
     try:
-        with socks5_connect(
-            port,
-            SOCKS5_PROBE_TARGET_HOST,
-            SOCKS5_PROBE_TARGET_PORT,
-            timeout,
-            proxy_host=host,
-        ):
-            return True
+        stream = socket.create_connection((host, port), timeout=timeout)
+        stream.settimeout(timeout)
+        stream.sendall(b"\x05\x01\x00")
+        return recv_exact(stream, 2) == b"\x05\x00"
     except (OSError, VpnHubError):
         return False
+    finally:
+        if stream is not None:
+            stream.close()
 
 
 def encode_dns_query(name: str, query_type: int) -> tuple[int, bytes]:
