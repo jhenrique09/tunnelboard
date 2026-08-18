@@ -77,6 +77,7 @@ MANAGEMENT_SOCKET = f"{RUNTIME_DIRECTORY}/management.sock"
 SIGN_IN_EXPIRY = 600
 REDIRECT_BODY = (
     b"<!doctype html><meta charset=utf-8><title>Signed in</title>"
+    b"<script>window.close()</script>"
     b"<h2>Signed in. You can close this window and return to VPN Hub.</h2>"
 )
 REDIRECT_FAILED = (
