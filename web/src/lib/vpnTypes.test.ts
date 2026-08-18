@@ -4,6 +4,7 @@ import type {
   AuthChallenge,
   AuthMethod,
   ContainerIdentity,
+  DriverInfo,
   VpnStatus,
   VpnSummary
 } from './api/types';
@@ -14,8 +15,15 @@ import {
   formatCountdown,
   identityWarning,
   isBrowserSignIn,
+  gatewayFields,
   pendingOperatorSignIn
 } from './vpnTypes';
+
+const fortinetDriver = {
+  kind: 'fortinet',
+  needs_profile: false,
+  required_options: ['gateway']
+} as unknown as DriverInfo;
 
 describe('isBrowserSignIn', () => {
   it('covers every method whose answer is a browser redirect', () => {
@@ -30,6 +38,17 @@ describe('isBrowserSignIn', () => {
     for (const method of ['password', 'certificate', 'otp'] as const) {
       expect(isBrowserSignIn(method)).toBe(false);
     }
+  });
+});
+
+describe('gatewayFields', () => {
+  it('requires the gateway callback port only for Fortinet SAML', () => {
+    expect(gatewayFields(fortinetDriver, 'password').some((field) => field.name === 'sso_port'))
+      .toBe(false);
+    const callback = gatewayFields(fortinetDriver, 'saml').find(
+      (field) => field.name === 'sso_port'
+    );
+    expect(callback?.required).toBe(true);
   });
 });
 

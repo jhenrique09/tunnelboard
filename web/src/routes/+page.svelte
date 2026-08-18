@@ -12,6 +12,7 @@
   import AuthChallengeDialog from '$lib/components/AuthChallengeDialog.svelte';
   import PrerequisitePanel from '$lib/components/PrerequisitePanel.svelte';
   import ComposeLogsDialog from '$lib/components/ComposeLogsDialog.svelte';
+  import ConnectionSettingsDialog from '$lib/components/ConnectionSettingsDialog.svelte';
   import ConnectionWizard from '$lib/components/ConnectionWizard.svelte';
   import RouteDialog from '$lib/components/RouteDialog.svelte';
   import RemoveVpnDialog from '$lib/components/RemoveVpnDialog.svelte';
@@ -24,6 +25,7 @@
   let vpns = $state<VpnSummary[]>([]);
   let selectedVpn = $state<VpnSummary | null>(null);
   let vpnToRemove = $state<VpnSummary | null>(null);
+  let vpnToConfigure = $state<VpnSummary | null>(null);
   let logVpnName = $state('');
   let logReason = $state('');
   let showServiceLogs = $state(false);
@@ -31,14 +33,16 @@
   let drivers = $state<DriverInfo[]>([]);
   let hostTun = $state<HostTunProvider | null>(null);
   let challenge = $state<AuthChallenge | null>(null);
-  // Hiding a sign-in has to survive the next poll. The operation record keeps
-  // reporting the challenge for as long as the driver holds it, so without this the
-  // dialog reappeared a second after the operator dismissed it. Dismissal is by
-  // challenge id: a new request is a new question and is asked again.
+  // Cancellation takes a poll to reach the operation record. Remember that specific
+  // challenge meanwhile so the dialog does not reopen between the click and the
+  // driver's stopped observation. A new request has a new id and is still shown.
   let hiddenChallenge = $state<string | null>(null);
   let loading = $state(true);
   let checking = $state(false);
   let activeOperation = $state<OperationRecord | null>(null);
+  let vpnOperations = $state<Record<string, OperationRecord>>({});
+  let stoppingVpns = $state<Record<string, boolean>>({});
+  let interruptedVpnOperations = $state<Record<string, boolean>>({});
   let failure = $state('');
   let failureTitle = $state('Something went wrong');
   let refreshingVpns = false;
@@ -49,6 +53,10 @@
     prerequisites?.checks.find((check) => check.id === 'sing_box_binary')?.status === 'ready'
   );
   const hasPendingRoutes = $derived(vpns.some((vpn) => vpn.routes_pending_apply));
+  const hasVpnOperations = $derived(Object.keys(vpnOperations).length > 0);
+  const displayedOperation = $derived(
+    activeOperation ?? Object.values(vpnOperations)[0] ?? null
+  );
 
   const actionFailureTitles = {
     start: 'VPN start failed',
@@ -99,7 +107,7 @@
   // Only while no operation is running: an operation is the source of its own
   // challenge, and the connection list is not refreshed while one is in flight.
   $effect(() => {
-    if (!challenge || activeOperation) return;
+    if (!challenge || activeOperation || vpnOperations[challenge.client]) return;
     const connection = vpns.find((item) => item.id === challenge?.client);
     const current = connection?.challenge ?? null;
     if (!current) {
@@ -297,16 +305,91 @@
     }
   }
 
+  async function waitForVpnOperation(
+    vpnName: string,
+    operation: OperationRecord,
+    operationFailureTitle: string,
+    onfailure?: (message: string) => void | Promise<void>
+  ) {
+    vpnOperations = { ...vpnOperations, [vpnName]: operation };
+    try {
+      for (;;) {
+        const current = await client.operation(operation.id);
+        vpnOperations = { ...vpnOperations, [vpnName]: current };
+        const pending = current.challenge ?? null;
+        if (!pending) {
+          if (challenge?.client === vpnName) challenge = null;
+        } else if (pending.id !== hiddenChallenge) {
+          challenge = pending;
+        }
+        if (current.status === 'succeeded') {
+          if (challenge?.client === vpnName) challenge = null;
+          await refreshVpns();
+          return;
+        }
+        if (current.status === 'failed') {
+          if (challenge?.client === vpnName) challenge = null;
+          if (!interruptedVpnOperations[vpnName]) {
+            const operationError = current.error ?? 'Container operation failed.';
+            failureTitle = operationFailureTitle;
+            failure = operationError;
+            await onfailure?.(operationError);
+          }
+          return;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 650));
+      }
+    } finally {
+      const { [vpnName]: _finished, ...remaining } = vpnOperations;
+      vpnOperations = remaining;
+      const { [vpnName]: _interrupted, ...uninterrupted } = interruptedVpnOperations;
+      interruptedVpnOperations = uninterrupted;
+    }
+  }
+
+  async function stopDuringOperation(vpn: VpnSummary) {
+    if (stoppingVpns[vpn.id]) return;
+    interruptedVpnOperations = { ...interruptedVpnOperations, [vpn.id]: true };
+    stoppingVpns = { ...stoppingVpns, [vpn.id]: true };
+    try {
+      let stopOperation = await client.lifecycle(vpn.id, 'stop');
+      for (;;) {
+        stopOperation = await client.operation(stopOperation.id);
+        if (stopOperation.status === 'succeeded') {
+          await refreshVpns();
+          return;
+        }
+        if (stopOperation.status === 'failed') {
+          failureTitle = actionFailureTitles.stop;
+          failure = stopOperation.error ?? 'VPN stop failed.';
+          return;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 650));
+      }
+    } catch (reason) {
+      failureTitle = actionFailureTitles.stop;
+      failure = reason instanceof Error ? reason.message : 'VPN stop failed.';
+    } finally {
+      const { [vpn.id]: _finished, ...remaining } = stoppingVpns;
+      stoppingVpns = remaining;
+    }
+  }
+
   async function runAction(
     vpn: VpnSummary,
     action: 'start' | 'stop' | 'restart' | 'test' | 'remove-container'
   ) {
+    if (vpnOperations[vpn.id]) {
+      if (action === 'stop') await stopDuringOperation(vpn);
+      return;
+    }
     if (action === 'remove-container' && !window.confirm(
       `Delete only the ${vpn.name} container? The local profile, credentials and routes will be preserved.`
     )) return;
     failure = '';
     try {
-      await waitForOperation(
+      await waitForVpnOperation(
+        vpn.id,
         await client.lifecycle(vpn.id, action),
         actionFailureTitles[action],
         action === 'test'
@@ -317,7 +400,6 @@
           : undefined
       );
     } catch (reason) {
-      activeOperation = null;
       failureTitle = actionFailureTitles[action];
       failure = reason instanceof Error ? reason.message : 'Container operation failed.';
     }
@@ -328,18 +410,26 @@
     try {
       const operation = await client.removeVpn(vpn.id, confirmation);
       vpnToRemove = null;
-      await waitForOperation(operation, 'VPN removal failed');
+      await waitForVpnOperation(vpn.id, operation, 'VPN removal failed');
     } catch (reason) {
-      activeOperation = null;
       failureTitle = 'VPN removal failed';
       failure = reason instanceof Error ? reason.message : 'Could not remove this VPN.';
     }
   }
 
+  async function configurationSaved() {
+    vpnToConfigure = null;
+    await refreshVpns();
+  }
+
   onMount(() => {
     void load();
     const refreshWhenVisible = () => {
-      if (shouldPollVpnStatus(document.visibilityState, showWizard, activeOperation !== null)) {
+      if (shouldPollVpnStatus(
+        document.visibilityState,
+        showWizard,
+        activeOperation !== null || hasVpnOperations
+      )) {
         void refreshVpns();
       }
     };
@@ -415,10 +505,10 @@
           </div>
         </div>
       {/if}
-      {#if activeOperation}
+      {#if displayedOperation}
         <div class="operation-banner" aria-live="polite">
           <span></span>
-          <div><strong>{activeOperation.message}</strong><p>{activeOperation.step.replaceAll('_', ' ')}</p></div>
+          <div><strong>{displayedOperation.message}</strong><p>{displayedOperation.step.replaceAll('_', ' ')}</p></div>
         </div>
       {/if}
 
@@ -466,7 +556,9 @@
               {#each vpns as vpn (vpn.id)}
                 <VpnCard
                   {vpn}
-                  busy={activeOperation !== null}
+                  busy={activeOperation !== null || Boolean(vpnOperations[vpn.id])}
+                  stopping={Boolean(stoppingVpns[vpn.id])}
+                  allowStopWhileBusy={Boolean(vpnOperations[vpn.id])}
                   onroutes={(item) => {
                     selectedVpn = item;
                   }}
@@ -475,6 +567,7 @@
                     logReason = '';
                   }}
                   onaction={runAction}
+                  onconfigure={(item) => (vpnToConfigure = item)}
                   onremove={(item) => (vpnToRemove = item)}
                   onsignin={(item) => {
                     // Asked for explicitly, so an earlier dismissal no longer applies.
@@ -499,7 +592,7 @@
           <div id="prerequisites">
             <PrerequisitePanel
               report={prerequisites}
-              busy={checking || activeOperation !== null}
+              busy={checking || activeOperation !== null || hasVpnOperations}
               oncheck={check}
               oninstall={installSingBox}
               onsetup={setupSingBoxService}
@@ -528,10 +621,23 @@
 {#if vpnToRemove}
   <RemoveVpnDialog
     vpn={vpnToRemove}
-    busy={activeOperation !== null}
+    busy={activeOperation !== null || Boolean(vpnOperations[vpnToRemove.id])}
     onclose={() => (vpnToRemove = null)}
     onconfirm={removeVpn}
   />
+{/if}
+
+{#if vpnToConfigure}
+  {@const configurationDriver = drivers.find((driver) => driver.kind === vpnToConfigure?.driver)}
+  {#if configurationDriver}
+    <ConnectionSettingsDialog
+      vpn={vpnToConfigure}
+      driver={configurationDriver}
+      {client}
+      onclose={() => (vpnToConfigure = null)}
+      onsaved={configurationSaved}
+    />
+  {/if}
 {/if}
 
 {#if showServiceLogs}
@@ -579,7 +685,13 @@
     <AuthChallengeDialog
       {challenge}
       {client}
-      onclose={() => {
+      onclose={(cancelled) => {
+        if (cancelled && vpnOperations[challenge?.client ?? '']) {
+          interruptedVpnOperations = {
+            ...interruptedVpnOperations,
+            [challenge?.client ?? '']: true
+          };
+        }
         hiddenChallenge = challenge?.id ?? null;
         challenge = null;
       }}

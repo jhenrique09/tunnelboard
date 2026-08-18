@@ -148,6 +148,7 @@ export interface GatewayField {
   required: boolean;
   kind: 'text' | 'number';
   placeholder?: string;
+  authentication?: readonly AuthMethod[];
 }
 
 const GATEWAY_FIELDS: Record<string, GatewayField[]> = {
@@ -190,14 +191,22 @@ const GATEWAY_FIELDS: Record<string, GatewayField[]> = {
       hint:
         'Required for single sign-on. The gateway dictates this port and redirects ' +
         'your browser to it; read it from the gateway rather than choosing one.',
-      required: false,
+      required: true,
       kind: 'number',
-      placeholder: '8020'
+      placeholder: '8020',
+      authentication: ['saml']
     }
   ]
 };
 
-export function gatewayFields(driver: DriverInfo | undefined): GatewayField[] {
+export function gatewayFields(
+  driver: DriverInfo | undefined,
+  authentication?: AuthMethod
+): GatewayField[] {
   if (!driver || driver.needs_profile) return [];
-  return GATEWAY_FIELDS[driver.kind] ?? [];
+  return (GATEWAY_FIELDS[driver.kind] ?? []).filter(
+    (field) =>
+      !field.authentication ||
+      (authentication !== undefined && field.authentication.includes(authentication))
+  );
 }

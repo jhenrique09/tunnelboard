@@ -10,7 +10,7 @@
   }: {
     challenge: AuthChallenge;
     client: VpnHubClient;
-    onclose: () => void;
+    onclose: (cancelled?: boolean) => void;
   } = $props();
 
   // Answers live in this component and nowhere else. They are sent once and
@@ -51,9 +51,9 @@
     answers = {};
   }
 
-  function close() {
+  function dismiss() {
     clear();
-    onclose();
+    onclose(false);
   }
 
   async function submit(event: Event) {
@@ -64,7 +64,7 @@
     try {
       await client.submitAuth(challenge.client, challenge.id, { ...answers });
       clear();
-      onclose();
+      onclose(false);
     } catch (reason) {
       error = reason instanceof Error ? reason.message : 'The sign-in was not accepted.';
       clear();
@@ -75,20 +75,25 @@
 
   async function cancel() {
     submitting = true;
+    error = '';
     try {
       await client.cancelAuth(challenge.client, challenge.id);
-    } catch {
-      // Cancelling is best effort; the challenge expires on its own regardless.
+      clear();
+      onclose(true);
+    } catch (reason) {
+      error =
+        reason instanceof Error
+          ? reason.message
+          : 'Could not cancel this sign-in. Stop the connection from its card.';
     } finally {
       submitting = false;
-      close();
     }
   }
 </script>
 
 <svelte:window
   onkeydown={(event) => {
-    if (event.key === 'Escape' && !submitting) close();
+    if (event.key === 'Escape' && !submitting) void cancel();
   }}
 />
 
@@ -99,9 +104,9 @@
         <p class="eyebrow">{challenge.client}</p>
         <h2 id="auth-title">Sign in to continue</h2>
       </div>
-      <!-- Closing is not cancelling: the sign-in stays pending and the connection
-           card offers it again. Cancelling it is the other button, and says so. -->
-      <button class="close" aria-label="Close" disabled={submitting} onclick={close}>×</button>
+      <!-- A closed credential dialog must not leave its container waiting forever.
+           The explicit button and this window control perform the same cancellation. -->
+      <button class="close" aria-label="Cancel sign-in and close" disabled={submitting} onclick={cancel}>×</button>
     </header>
 
     <section>
@@ -117,8 +122,8 @@
         <div class="sso">
           <p>
             This sign-in happens in your own browser. Open the link, complete it, and the
-            connection continues on its own. You can close this window meanwhile; the
-            connection card brings it back.
+            connection continues on its own. Closing this window cancels the attempt;
+            leave it open while the browser sign-in is pending.
           </p>
           {#if challenge.sign_in_url}
             <!-- Opened only by an explicit operator action: the web interface never
@@ -184,7 +189,7 @@
         <button class="button secondary" disabled={submitting} onclick={cancel}>Cancel sign-in</button>
       {/if}
       {#if lapsed}
-        <button class="button" onclick={close}>Close</button>
+        <button class="button" onclick={dismiss}>Close</button>
       {:else if !browserSignIn}
         <button class="button" disabled={!complete || submitting} onclick={submit}>Sign in</button>
       {/if}

@@ -246,6 +246,14 @@ oferece o link e nunca abre um navegador sozinha; o gateway redireciona de volta
 porta é escolhida pelo gateway, não por nós, então dois logins simultâneos podem
 colidir nela — o host serializa os logins interativos por isso.
 
+O método e a porta são configurados no botão **Configure** do card Fortinet, com a
+conexão parada. Ao escolher **Single sign-on in your browser**, `sso_port` passa a ser
+obrigatório; rotas e credenciais locais existentes são preservadas. Fechar o diálogo
+de autenticação cancela a tentativa em vez de deixar o container aguardando, e uma
+operação pendente bloqueia apenas as ações do próprio card. O botão **Stop** desse
+card continua disponível como saída de emergência enquanto início, autenticação ou
+teste aguardam conclusão.
+
 Pela linha de comando, a resposta vem sempre do stdin, nunca de um argumento:
 
 ```bash
@@ -418,6 +426,8 @@ Funcionalidades disponíveis nesta fase:
   `tunnel` e `socks`, com atualização manual;
 - start, stop, restart, teste, exclusão somente do container e remoção completa da
   VPN com confirmação digitada;
+- edição do gateway e do método de autenticação nos cards Fortinet parados, com a
+  porta de callback obrigatória para SAML;
 - cadastro, prévia, edição atômica, transferência e remoção de rotas por domínio,
   IP ou CIDR, com nome DNS local opcional para destinos IP;
 - gerenciamento das rotas de cada VPN em uma tabela dedicada, com ações explícitas

@@ -13,17 +13,23 @@
   let {
     vpn,
     busy = false,
+    stopping = false,
+    allowStopWhileBusy = false,
     onroutes,
     onlogs,
     onaction,
+    onconfigure,
     onremove,
     onsignin
   }: {
     vpn: VpnSummary;
     busy?: boolean;
+    stopping?: boolean;
+    allowStopWhileBusy?: boolean;
     onroutes: (vpn: VpnSummary) => void;
     onlogs: (vpn: VpnSummary) => void;
     onaction: (vpn: VpnSummary, action: 'start' | 'stop' | 'restart' | 'test' | 'remove-container') => void;
+    onconfigure: (vpn: VpnSummary) => void;
     onremove: (vpn: VpnSummary) => void;
     onsignin: (vpn: VpnSummary) => void;
   } = $props();
@@ -99,10 +105,22 @@
 
   <div class="controls">
     <button disabled={busy || !canStart(vpn)} onclick={() => onaction(vpn, 'start')}>Start</button>
-    <button disabled={busy || !canStop(vpn)} onclick={() => onaction(vpn, 'stop')}>Stop</button>
+    <!-- Stop remains an escape hatch while start/test is waiting for authentication
+         or health. Only a stop already in flight disables it. -->
+    <button
+      disabled={stopping || (busy && !allowStopWhileBusy) || !canStop(vpn)}
+      onclick={() => onaction(vpn, 'stop')}
+    >Stop</button>
     <button disabled={busy} onclick={() => onaction(vpn, 'restart')}>Restart</button>
     <button disabled={busy} onclick={() => onaction(vpn, 'test')}>Test</button>
     <button disabled={busy} onclick={() => onlogs(vpn)}>Logs</button>
+    {#if vpn.driver === 'fortinet'}
+      <button
+        disabled={busy || vpn.status !== 'stopped'}
+        title={vpn.status !== 'stopped' ? 'Stop the connection before changing its gateway or sign-in method.' : undefined}
+        onclick={() => onconfigure(vpn)}
+      >Configure</button>
+    {/if}
     <button
       class="remove"
       disabled={busy || !canRemoveContainer(vpn)}

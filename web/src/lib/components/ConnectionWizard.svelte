@@ -26,7 +26,6 @@
   const driver = $derived(
     drivers.find((item) => item.kind === chosenKind) ?? selectable[0] ?? drivers[0]
   );
-  const fields = $derived(gatewayFields(driver));
   const methods = $derived<AuthMethod[]>(driver?.auth_methods ?? ['password']);
 
   let name = $state('');
@@ -38,6 +37,7 @@
   let options = $state<Record<string, string>>({});
   let operation = $state<OperationRecord | null>(null);
   let challenge = $state<AuthChallenge | null>(null);
+  let hiddenChallenge = $state<string | null>(null);
   let error = $state('');
   let submitting = $state(false);
   let showLogs = $state(false);
@@ -53,6 +53,7 @@
       ? (authentication as AuthMethod)
       : (driver?.default_auth ?? 'password')
   );
+  const fields = $derived(gatewayFields(driver, method));
   // Credentials are only asked for here when the method actually uses them and the
   // driver has no interactive flow of its own to ask through.
   const wantsStoredCredentials = $derived(method === 'password' || method === 'otp');
@@ -63,13 +64,29 @@
 
   const validName = $derived(/^[a-z][a-z0-9-]{0,62}$/.test(name));
   const validCredentials = $derived((username.length === 0) === (password.length === 0));
+  const requiredOptions = $derived(
+    Array.from(
+      new Set([
+        ...(driver?.required_options ?? []),
+        ...fields.filter((field) => field.required).map((field) => field.name)
+      ])
+    )
+  );
   const missingRequired = $derived(
-    (driver?.required_options ?? []).filter((option) => !(options[option] ?? '').trim())
+    requiredOptions.filter((option) => !(options[option] ?? '').trim())
+  );
+  const invalidNumbers = $derived(
+    fields
+      .filter((field) => field.kind === 'number' && (options[field.name] ?? '').trim())
+      .some((field) => {
+        const value = Number(options[field.name]);
+        return !Number.isInteger(value) || value < 1 || value > 65535;
+      })
   );
   const readyToImport = $derived(
     driver?.needs_profile
       ? Boolean(profile) && validCredentials
-      : missingRequired.length === 0 && validCredentials
+      : missingRequired.length === 0 && !invalidNumbers && validCredentials
   );
 
   function chooseProfile(event: Event) {
@@ -106,7 +123,9 @@
       if (operation.step && operation.step !== 'validating') persisted = true;
       // The pause in the middle. The record already carries it, so there is
       // nothing to subscribe to.
-      challenge = operation.challenge ?? null;
+      const pending = operation.challenge ?? null;
+      if (!pending) challenge = null;
+      else if (pending.id !== hiddenChallenge) challenge = pending;
       if (operation.step === 'testing_connection') reachedConnectionTest = true;
       if (operation.status === 'succeeded') {
         password = '';
@@ -256,12 +275,18 @@
                 placeholder={field.placeholder ?? ''}
                 bind:value={options[field.name]}
                 autocomplete="off"
+                min={field.kind === 'number' ? 1 : undefined}
+                max={field.kind === 'number' ? 65535 : undefined}
+                step={field.kind === 'number' ? 1 : undefined}
               />
               <small>{field.hint}</small>
             </label>
           {/each}
           {#if missingRequired.length}
             <p class="error">Fill in: {missingRequired.join(', ')}.</p>
+          {/if}
+          {#if invalidNumbers}
+            <p class="error">Ports must be whole numbers between 1 and 65535.</p>
           {/if}
         {/if}
 
@@ -348,7 +373,14 @@
 </div>
 
 {#if challenge}
-  <AuthChallengeDialog {challenge} {client} onclose={() => (challenge = null)} />
+  <AuthChallengeDialog
+    {challenge}
+    {client}
+    onclose={() => {
+      hiddenChallenge = challenge?.id ?? null;
+      challenge = null;
+    }}
+  />
 {/if}
 
 {#if showLogs}

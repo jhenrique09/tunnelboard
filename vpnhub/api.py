@@ -122,6 +122,15 @@ class AuthSubmitRequest(BaseModel):
     fields: dict[str, str] = Field(min_length=1, max_length=8)
 
 
+class ConnectionConfigurationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    authentication: str = Field(min_length=1, max_length=32)
+    driver_config: dict[str, str | int | float | bool | None] = Field(
+        max_length=MAX_DRIVER_OPTIONS
+    )
+
+
 PrerequisiteChecker = Callable[..., PrerequisiteReport]
 
 
@@ -167,6 +176,10 @@ def _driver_options(raw: str) -> dict[str, object]:
         document = json.loads(raw or "{}")
     except json.JSONDecodeError as error:
         raise VpnHubError(f"driver_config is not valid JSON: {error}") from error
+    return _validated_driver_options(document)
+
+
+def _validated_driver_options(document: object) -> dict[str, object]:
     if not isinstance(document, dict):
         raise VpnHubError("driver_config must be a JSON object")
     if len(document) > MAX_DRIVER_OPTIONS:
@@ -176,7 +189,7 @@ def _driver_options(raw: str) -> dict[str, object]:
             raise VpnHubError("driver_config keys must be non-empty strings")
         if not isinstance(value, (str, int, float, bool)) and value is not None:
             raise VpnHubError(f"driver_config.{key} must be a scalar value")
-    return document
+    return dict(document)
 
 
 def _error(status: int, code: str, message: str) -> JSONResponse:
@@ -413,6 +426,7 @@ def create_app(
                     "driver": client.driver,
                     "driver_label": client.descriptor.label,
                     "authentication": client.authentication.value,
+                    "driver_config": dict(client.driver_options),
                     "socks_port": client.socks_port,
                     "credentials_configured": has_stored_credentials(
                         config_path.resolve().parent, client
@@ -606,6 +620,30 @@ def create_app(
             return {"client": removed.name, "warnings": warnings}
 
         return {"operation": executor.submit("remove_vpn", work).to_dict()}
+
+    @app.put(f"/api/{API_VERSION}/vpns/{{client}}/configuration")
+    def update_vpn_configuration(
+        client: str, payload: ConnectionConfigurationRequest
+    ):
+        settings, selected = selected_client(client)
+        if selected.descriptor.needs_profile:
+            raise VpnHubError(
+                f"{selected.descriptor.label} is configured by an imported profile"
+            )
+        if containers.is_running(settings, selected):
+            raise VpnHubError(
+                "stop the connection before changing its gateway or sign-in method"
+            )
+        options = _validated_driver_options(payload.driver_config)
+        updated, warnings = clients.update_gateway(
+            client, payload.authentication, options
+        )
+        return {
+            "client": updated.name,
+            "authentication": updated.authentication.value,
+            "driver_config": dict(updated.driver_options),
+            "warnings": warnings,
+        }
 
     @app.post(f"/api/{API_VERSION}/vpns", status_code=status.HTTP_202_ACCEPTED)
     async def create_vpn(

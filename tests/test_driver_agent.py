@@ -16,6 +16,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import vpnhub  # noqa: F401  installs the contract source path in a bare checkout
 
@@ -615,6 +616,19 @@ class DriverAgentTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(order, ["proxy", "plugin"])
         self.assertFalse(self.firewall.installed)
 
+    async def test_shutdown_does_not_wait_forever_for_a_vendor_plugin(self):
+        agent = self.build()
+
+        async def blocked_stop() -> None:
+            await asyncio.Event().wait()
+
+        self.plugin.stop = blocked_stop  # type: ignore[method-assign]
+        with patch("vpnhub_tunnel_agent.agent.PLUGIN_STOP_TIMEOUT", 0.01):
+            await asyncio.wait_for(agent._shutdown(), timeout=0.1)
+
+        self.assertFalse(self.firewall.installed)
+        self.assertIs(agent.observation().state, TunnelState.STOPPED)
+
 
 class FailureLoggingTest(unittest.IsolatedAsyncioTestCase):
     async def test_a_failure_says_why_in_the_log(self):
@@ -762,10 +776,33 @@ class ChallengeLifecycleTest(unittest.IsolatedAsyncioTestCase):
             {"command": "auth-cancel", "challenge_id": challenge.id}
         )
         self.assertTrue(answer["ok"])
-        self.assertTrue(self.plugin.stopped)
+        # The control response is acknowledged without waiting on a vendor process
+        # or browser callback. The normal ordered shutdown owns the actual stop.
+        self.assertFalse(self.plugin.stopped)
         self.assertIs(agent.observation().state, TunnelState.STOPPING)
         self.assertIs(agent.observation().error_code, ErrorCode.AUTH_CANCELLED)
         self.assertTrue(agent._stopping.is_set())
+        await agent._shutdown()
+        self.assertTrue(self.plugin.stopped)
+
+    async def test_cancelling_does_not_wait_for_a_blocked_plugin_stop(self):
+        agent = self.build()
+        challenge = await self.raise_challenge(agent)
+        release = asyncio.Event()
+
+        async def blocked_stop() -> None:
+            await release.wait()
+
+        self.plugin.stop = blocked_stop  # type: ignore[method-assign]
+        answer = await asyncio.wait_for(
+            agent._handle_control(
+                {"command": "auth-cancel", "challenge_id": challenge.id}
+            ),
+            timeout=0.1,
+        )
+        self.assertTrue(answer["ok"])
+        self.assertTrue(agent._stopping.is_set())
+        release.set()
 
     async def test_the_submitted_answer_is_never_echoed_back(self):
         agent = self.build()

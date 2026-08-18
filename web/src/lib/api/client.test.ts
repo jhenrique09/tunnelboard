@@ -258,6 +258,32 @@ describe('driver and sign-in endpoints', () => {
     expect(body.has('profile')).toBe(false);
   });
 
+  it('updates an existing gateway connection without putting options in the path', async () => {
+    const transport = new RecordingTransport();
+    const client = new VpnHubClient(transport);
+    await client.updateVpnConfiguration('customer a', {
+      authentication: 'saml',
+      driverConfig: {
+        gateway: 'vpn.department.example',
+        port: 443,
+        sso_port: 8020
+      }
+    });
+
+    expect(transport.calls[0].path).toBe('/api/v1/vpns/customer%20a/configuration');
+    expect(transport.calls[0].init?.method).toBe('PUT');
+    expect(transport.calls[0].init?.body).toBe(
+      JSON.stringify({
+        authentication: 'saml',
+        driver_config: {
+          gateway: 'vpn.department.example',
+          port: 443,
+          sso_port: 8020
+        }
+      })
+    );
+  });
+
   it('still sends the profile for a driver that imports one', async () => {
     const transport = new RecordingTransport();
     const client = new VpnHubClient(transport);

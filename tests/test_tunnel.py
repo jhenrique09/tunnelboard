@@ -106,6 +106,24 @@ class ClientConfigurationTest(unittest.TestCase):
             self.parse({"driver": "fortinet", "driver_config": {}})
         self.assertIn("gateway", str(raised.exception))
 
+    def test_fortinet_saml_requires_the_gateway_callback_port(self):
+        with self.assertRaisesRegex(VpnHubError, "sso_port"):
+            self.parse(
+                {
+                    "driver": "fortinet",
+                    "authentication": "saml",
+                    "driver_config": {"gateway": "vpn.example"},
+                }
+            )
+        client = self.parse(
+            {
+                "driver": "fortinet",
+                "authentication": "saml",
+                "driver_config": {"gateway": "vpn.example", "sso_port": 8020},
+            }
+        )
+        self.assertEqual(client.driver_options["sso_port"], 8020)
+
     def test_an_authentication_method_outside_the_driver_is_refused(self):
         with self.assertRaises(VpnHubError):
             self.parse(

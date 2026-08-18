@@ -256,6 +256,56 @@ class ClientService:
         with self._lock:
             return self._create_locked(imported)
 
+    def update_gateway(
+        self,
+        name: str,
+        authentication: str,
+        driver_options: Mapping[str, Any],
+    ) -> tuple[Client, list[str]]:
+        """Update a field-configured connection without touching routes or secrets."""
+        with self._lock:
+            original = self.repository.read()
+            parsed = parse_clients(original.get("clients", []))
+            current = next((client for client in parsed if client.name == name), None)
+            if current is None:
+                raise VpnHubError(f"unknown client: {name}")
+            if current.descriptor.needs_profile:
+                raise VpnHubError(
+                    f"{current.descriptor.label} is configured by an imported profile"
+                )
+
+            method = parse_authentication(
+                authentication, current.driver, "authentication"
+            )
+            candidate = json.loads(json.dumps(original))
+            entry = next(
+                item
+                for item in candidate["clients"]
+                if isinstance(item, dict) and item.get("name") == name
+            )
+            entry["authentication"] = method.value
+            entry["driver_config"] = dict(driver_options)
+            updated_clients = parse_clients(candidate["clients"])
+            updated = next(client for client in updated_clients if client.name == name)
+
+            try:
+                self.repository.replace(candidate)
+                warnings = self.generator(
+                    load_settings(self.repository.path), skip_host_checks=True
+                )
+            except Exception:
+                self.repository.replace(original)
+                # Generation may have replaced part of the ignored runtime tree
+                # before it failed. Restore it from the source of truth as well.
+                try:
+                    self.generator(
+                        load_settings(self.repository.path), skip_host_checks=True
+                    )
+                except Exception:
+                    pass
+                raise
+            return updated, warnings
+
     def _create_locked(self, imported: ClientImport) -> tuple[Client, list[str]]:
         original = self.repository.read()
         clients = original.get("clients")

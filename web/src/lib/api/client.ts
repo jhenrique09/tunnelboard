@@ -1,4 +1,5 @@
 import type {
+  AuthMethod,
   ApiErrorBody,
   ComposeLogs,
   DriverInfo,
@@ -187,6 +188,30 @@ export class VpnHubClient {
       body: form
     });
     return result.operation;
+  }
+
+  updateVpnConfiguration(
+    client: string,
+    input: {
+      authentication: AuthMethod;
+      driverConfig: Record<string, string | number | boolean | null>;
+    }
+  ): Promise<{
+    client: string;
+    authentication: AuthMethod;
+    driver_config: Record<string, string | number | boolean | null>;
+    warnings: string[];
+  }> {
+    return this.transport.send(
+      `/api/v1/vpns/${encodeURIComponent(client)}/configuration`,
+      {
+        method: 'PUT',
+        body: JSON.stringify({
+          authentication: input.authentication,
+          driver_config: input.driverConfig
+        })
+      }
+    );
   }
 
   operation(id: string): Promise<OperationRecord> {

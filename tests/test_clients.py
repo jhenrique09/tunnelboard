@@ -213,6 +213,76 @@ class ClientServiceTestCase(unittest.TestCase):
                     ClientImport("alpha", "alpha.ovpn", PROFILE, "alice", "bad\nvalue")
                 )
 
+    def test_gateway_configuration_can_change_to_saml_without_touching_local_state(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root, config, service = self.make_service(temporary)
+            service.create(
+                ClientImport(
+                    "customer-a",
+                    username="alice",
+                    password="secret value",
+                    driver="fortinet",
+                    driver_options={"gateway": "vpn.example", "port": 443},
+                )
+            )
+            document = json.loads(config.read_text(encoding="utf-8"))
+            document["clients"][0]["domains"] = ["service.internal.example"]
+            config.write_text(json.dumps(document), encoding="utf-8")
+            credentials = root / "clients/customer-a/.env"
+            before_credentials = credentials.read_bytes()
+
+            updated, warnings = service.update_gateway(
+                "customer-a",
+                "saml",
+                {"gateway": "vpn.example", "port": 443, "sso_port": 8020},
+            )
+
+            self.assertEqual(updated.authentication.value, "saml")
+            self.assertEqual(updated.domains, ("service.internal.example",))
+            self.assertEqual(updated.driver_options["sso_port"], 8020)
+            self.assertEqual(credentials.read_bytes(), before_credentials)
+            self.assertEqual(warnings, [])
+
+    def test_gateway_configuration_update_rolls_back_on_generation_failure(self):
+        calls = 0
+
+        def fail_update(_settings, skip_host_checks):
+            nonlocal calls
+            self.assertTrue(skip_host_checks)
+            calls += 1
+            if calls > 1:
+                raise VpnHubError("generation failed")
+            return []
+
+        with tempfile.TemporaryDirectory() as temporary:
+            _root, config, service = self.make_service(temporary, fail_update)
+            service.create(
+                ClientImport(
+                    "customer-a",
+                    driver="fortinet",
+                    driver_options={"gateway": "vpn.example"},
+                )
+            )
+            before = config.read_bytes()
+
+            with self.assertRaisesRegex(VpnHubError, "generation failed"):
+                service.update_gateway(
+                    "customer-a",
+                    "saml",
+                    {"gateway": "vpn.example", "sso_port": 8020},
+                )
+
+            self.assertEqual(config.read_bytes(), before)
+
+    def test_imported_profile_configuration_cannot_be_replaced_by_fields(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            _root, _config, service = self.make_service(temporary)
+            service.create(ClientImport("alpha", "alpha.ovpn", PROFILE))
+            with self.assertRaisesRegex(VpnHubError, "imported profile"):
+                service.update_gateway(
+                    "alpha", "password", {"gateway": "vpn.example"}
+                )
+
     def test_remove_deletes_registration_files_and_generated_runtime(self):
         with tempfile.TemporaryDirectory() as temporary:
             root, config, service = self.make_service(temporary)

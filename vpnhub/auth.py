@@ -199,6 +199,7 @@ class AuthCoordinator:
         deadline = started + timeout
         settle_deadline = started + min(SETTLE_GRACE, timeout)
         answered: set[str] = set()
+        challenge_seen = False
         holding_lock = False
         lock = interactive_sign_in_lock()
         try:
@@ -206,6 +207,13 @@ class AuthCoordinator:
                 status = self.tunnels.status(settings, client)
                 observation = status.observation
                 if observation is None or observation.state in UNSETTLED_STATES:
+                    if observation is None and challenge_seen:
+                        # A cancellation stops the driver by design. Once a real
+                        # challenge has been published, silence means that attempt
+                        # has ended; retaining the old 30-second settle grace keeps
+                        # the start operation and its UI controls stuck after the
+                        # container has already exited.
+                        return
                     # Not answering yet, or still deciding. Bounded, then handed to
                     # the caller's readiness wait, which is where a container that
                     # never comes up is actually diagnosed.
@@ -219,6 +227,7 @@ class AuthCoordinator:
                 if challenge is None:
                     self._sleep(CHALLENGE_POLL_INTERVAL)
                     continue
+                challenge_seen = True
                 # A sign-in is pending, so the grace period is pushed out: while the
                 # driver keeps asking, the bound is the operator's own timeout, and
                 # after an answer there is another window for the follow-up question

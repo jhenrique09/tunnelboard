@@ -132,6 +132,7 @@ export interface VpnSummary {
   driver: string;
   driver_label: string;
   authentication: AuthMethod;
+  driver_config: Record<string, string | number | boolean | null>;
   driver_state: string | null;
   error_code: string | null;
   tunnel_interface: string | null;

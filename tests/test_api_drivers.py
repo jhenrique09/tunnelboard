@@ -249,6 +249,93 @@ class DriverApiTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("config", stored)
         self.assertEqual(stored["driver_config"]["gateway"], "vpn.example")
 
+    async def test_a_gateway_connection_can_be_changed_to_saml_from_the_api(self):
+        response = await self.client.post(
+            "/api/v1/vpns",
+            data={
+                "name": "customer-a",
+                "driver": "fortinet",
+                "driver_config": json.dumps(
+                    {"gateway": "vpn.department.example", "port": 443}
+                ),
+            },
+            headers=self.headers,
+        )
+        await self.wait_for(response.json()["operation"]["id"])
+        self.containers.running = False
+
+        response = await self.client.put(
+            "/api/v1/vpns/customer-a/configuration",
+            json={
+                "authentication": "saml",
+                "driver_config": {
+                    "gateway": "vpn.department.example",
+                    "port": 443,
+                    "sso_port": 8020,
+                },
+            },
+            headers=self.headers,
+        )
+
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["authentication"], "saml")
+        item = (await self.client.get("/api/v1/vpns")).json()["items"][0]
+        self.assertEqual(item["authentication"], "saml")
+        self.assertEqual(item["driver_config"]["sso_port"], 8020)
+
+    async def test_fortinet_saml_configuration_refuses_a_missing_callback_port(self):
+        response = await self.client.post(
+            "/api/v1/vpns",
+            data={
+                "name": "customer-a",
+                "driver": "fortinet",
+                "driver_config": json.dumps({"gateway": "vpn.department.example"}),
+            },
+            headers=self.headers,
+        )
+        await self.wait_for(response.json()["operation"]["id"])
+        self.containers.running = False
+
+        response = await self.client.put(
+            "/api/v1/vpns/customer-a/configuration",
+            json={
+                "authentication": "saml",
+                "driver_config": {"gateway": "vpn.department.example"},
+            },
+            headers=self.headers,
+        )
+
+        self.assertEqual(response.status_code, 400)
+        stored = json.loads(self.config.read_text(encoding="utf-8"))["clients"][0]
+        self.assertEqual(stored["authentication"], "password")
+
+    async def test_a_running_gateway_connection_must_be_stopped_before_configuration(self):
+        response = await self.client.post(
+            "/api/v1/vpns",
+            data={
+                "name": "customer-a",
+                "driver": "fortinet",
+                "driver_config": json.dumps({"gateway": "vpn.department.example"}),
+            },
+            headers=self.headers,
+        )
+        await self.wait_for(response.json()["operation"]["id"])
+
+        response = await self.client.put(
+            "/api/v1/vpns/customer-a/configuration",
+            json={
+                "authentication": "saml",
+                "driver_config": {
+                    "gateway": "vpn.department.example",
+                    "sso_port": 8020,
+                },
+            },
+            headers=self.headers,
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("stop the connection", response.json()["message"])
+
     async def test_a_gateway_driver_refuses_an_uploaded_profile(self):
         response = await self.client.post(
             "/api/v1/vpns",
@@ -611,6 +698,16 @@ class CoordinatorTest(unittest.TestCase):
         step, _message, published = self.updates[0]
         self.assertEqual(step, "awaiting_authentication")
         self.assertEqual(published["id"], challenge.id)
+
+    def test_a_cancelled_sign_in_does_not_keep_the_start_operation_waiting(self):
+        challenge = Challenge("s" * 22, AuthMethod.SAML, "Sign in", 300, 8020)
+        self.tunnels.settled = None
+        self.tunnels.status_queue = [
+            self.observation(TunnelState.AUTH_REQUIRED, challenge),
+            None,
+        ]
+        self.coordinator.await_authentication(None, self.client, self.update)
+        self.assertEqual(len(self.updates), 1)
 
     def test_waiting_forever_is_not_an_option(self):
         challenge = Challenge("s" * 22, AuthMethod.SAML, "Sign in", 300, 8020)

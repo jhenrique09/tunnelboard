@@ -44,6 +44,10 @@ POLL_INTERVAL = 1.0
 RECONNECT_TIMEOUT = 90.0
 INTERNAL_PROBE_TIMEOUT = 5.0
 STARTUP_TIMEOUT = 180.0
+# A plugin shutdown must never keep PID 1 alive indefinitely. Vendor supervisors
+# already have their own bounded process termination, and this outer bound also
+# covers callback bridges and management sockets around that process.
+PLUGIN_STOP_TIMEOUT = 25.0
 
 
 def _now() -> str:
@@ -418,10 +422,13 @@ class DriverAgent:
         if active is None or active.challenge.id != challenge_id:
             return {"ok": False, "error": "no matching authentication challenge is pending"}
         self._challenge = None
-        await self.plugin.cancel_auth(challenge_id)
         # Cancellation is an explicit stop, not a process failure. Leaving the
         # agent in FAILED makes `restart: on-failure` create a fresh challenge and
-        # reopen the dialog the operator just cancelled.
+        # reopen the dialog the operator just cancelled. It also follows the same
+        # asynchronous path as the generic stop command: acknowledge the control
+        # request first, then let the ordered shutdown close the vendor process.
+        # Waiting for a vendor-specific stop here can hold the control response on
+        # a browser callback or process grace period and make cancellation look dead.
         self._enter(
             TunnelState.STOPPING,
             error_code=ErrorCode.AUTH_CANCELLED,
@@ -461,8 +468,15 @@ class DriverAgent:
             self._enter(TunnelState.STOPPING, message="Shutting down")
         with contextlib.suppress(Exception):
             await self.proxy.stop()
-        with contextlib.suppress(Exception):
-            await self.plugin.stop()
+        try:
+            await asyncio.wait_for(self.plugin.stop(), PLUGIN_STOP_TIMEOUT)
+        except asyncio.TimeoutError:
+            self._log(
+                f"driver shutdown exceeded {PLUGIN_STOP_TIMEOUT:.0f} seconds; "
+                "exiting the container"
+            )
+        except Exception:
+            pass
         with contextlib.suppress(Exception):
             await self.firewall.teardown()
         with contextlib.suppress(Exception):

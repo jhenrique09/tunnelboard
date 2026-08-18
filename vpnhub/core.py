@@ -405,6 +405,17 @@ def parse_clients(items: list[Any]) -> tuple[Client, ...]:
                 raise VpnHubError(
                     f"{label}.driver_config.{required} is required by {driver_kind}"
                 )
+        if driver_kind == "fortinet" and authentication is AuthMethod.SAML:
+            sso_port = driver_options.get("sso_port")
+            if (
+                not isinstance(sso_port, int)
+                or isinstance(sso_port, bool)
+                or not 1 <= sso_port <= 65535
+            ):
+                raise VpnHubError(
+                    f"{label}.driver_config.sso_port must be a port between 1 and "
+                    "65535 for Fortinet SAML"
+                )
 
         domains = tuple(
             normalized_domain_pattern(value, f"{label}.domains[{offset}]")
