@@ -1258,6 +1258,71 @@ def command_up(settings: Settings, names: Sequence[str]) -> None:
     for client in clients:
         print(f"Starting {client.name}...")
         run_compose(settings, client, "up")
+        complete_sign_in(settings, client)
+
+
+# How long to give a freshly started driver to say whether it wants a credential.
+SIGN_IN_GRACE = 20.0
+SIGN_IN_POLL_INTERVAL = 1.0
+
+
+def complete_sign_in(
+    settings: Settings,
+    client: Client,
+    *,
+    grace: float = SIGN_IN_GRACE,
+    sleep=time.sleep,
+    clock=time.monotonic,
+) -> None:
+    """Answer a pending sign-in from stored credentials, or say how to answer it.
+
+    The API does this through the operations model. The CLI has to do it too, or
+    `up` reports a started container that is holding a closed endpoint and waiting
+    for a credential nobody is going to deliver — which is exactly what it looks
+    like from the outside: a connection that never comes up, with no error.
+    """
+    from .auth import read_env_credentials
+    from vpnhub_tunnel_contract import AuthMethod, TunnelState
+
+    adapter = _tunnel_adapter()
+    deadline = clock() + grace
+    while clock() < deadline:
+        observation = adapter.status(settings, client).observation
+        if observation is None:
+            # Not answering yet. A driver that never answers is a readiness problem,
+            # not an authentication one, and `status` is where that is diagnosed.
+            sleep(SIGN_IN_POLL_INTERVAL)
+            continue
+        if observation.state is not TunnelState.AUTH_REQUIRED:
+            return
+        challenge = observation.challenge
+        if challenge is None:
+            sleep(SIGN_IN_POLL_INTERVAL)
+            continue
+        stored = (
+            read_env_credentials(settings.source.parent, client)
+            if challenge.method is AuthMethod.PASSWORD
+            else {}
+        )
+        if stored:
+            adapter.submit_auth(settings, client, challenge.id, stored)
+            stored.clear()
+            print(f"Signed in to {client.name} with stored credentials.")
+            return
+        # Only the operator can produce this one. Say what it is and how to answer
+        # it, rather than leaving a silent container behind.
+        print(
+            f"{client.name} is waiting for a {challenge.method.value} sign-in: "
+            f"{challenge.prompt}"
+        )
+        print(
+            f"  answer it with: vpn.py auth submit {client.name} {challenge.id}"
+        )
+        return
+    print(
+        f"{client.name} did not report a sign-in state within {grace:.0f} seconds; "
+        "check vpn.py status"
+    )
 
 
 def command_down(settings: Settings, names: Sequence[str]) -> None:

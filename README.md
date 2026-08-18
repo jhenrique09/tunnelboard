@@ -770,6 +770,13 @@ manifesto é marcado como não validado, e `install` recusa esse resultado.
 selecionados. Sem nomes, inicia todos os clientes habilitados. Ele não recarrega o
 sing-box automaticamente.
 
+Depois de subir cada contêiner, `up` conclui o login pendente do mesmo jeito que a
+API faz: se o driver pedir usuário e senha e houver credencial guardada em
+`clients/<nome>/.env`, ele responde sozinho. Se o pedido for algo que só o operador
+produz — um código de uso único, por exemplo — ele imprime o desafio e o comando
+`auth submit` para respondê-lo, em vez de deixar um contêiner esperando em silêncio
+com o endpoint fechado.
+
 `down` encerra os clientes selecionados ou todos quando nenhum nome é informado. O
 serviço sing-box permanece ativo.
 

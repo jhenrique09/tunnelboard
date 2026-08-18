@@ -62,6 +62,37 @@ def base_config(clients=None):
     }
 
 
+def vpn_status(observation):
+    from vpnhub.tunnel import DriverStatus
+
+    return DriverStatus(observation, None if observation else "not answering")
+
+
+def auth_required_observation(method="password"):
+    from vpnhub_tunnel_contract import AuthMethod, Challenge, Observation, TunnelState
+
+    return Observation(
+        state=TunnelState.AUTH_REQUIRED,
+        kind="openvpn",
+        client="acme",
+        killswitch_active=True,
+        proxy_listening=False,
+        challenge=Challenge("c" * 22, AuthMethod(method), "The gateway is asking"),
+    )
+
+
+def connected_observation():
+    from vpnhub_tunnel_contract import Observation, TunnelState
+
+    return Observation(
+        state=TunnelState.CONNECTED,
+        kind="openvpn",
+        client="acme",
+        killswitch_active=True,
+        proxy_listening=True,
+    )
+
+
 def valid_client(name="acme", index=1):
     return {
         "name": name,
@@ -105,6 +136,57 @@ class VpnHubTestCase(unittest.TestCase):
             (directory / ".env").write_text(
                 "OPENVPN_USER=test\nOPENVPN_PASSWORD=test\n", encoding="utf-8"
             )
+
+    def sign_in_adapter(self, observations):
+        """A tunnel adapter that answers with a queued observation, then records."""
+
+        class FakeAdapter:
+            def __init__(self) -> None:
+                self.queue = list(observations)
+                self.submitted = []
+
+            def status(self, _settings, _client):
+                observation = self.queue.pop(0) if self.queue else None
+                return vpn_status(observation)
+
+            def submit_auth(self, _settings, _client, challenge, fields):
+                self.submitted.append((challenge, dict(fields)))
+
+        return FakeAdapter()
+
+    def test_a_stored_credential_completes_the_sign_in_a_start_paused_on(self):
+        # Without this the CLI reports a started container that is holding a closed
+        # endpoint, waiting for a credential nobody is going to deliver.
+        settings = self.write_config(base_config([valid_client()]))
+        self.write_client_files()
+        adapter = self.sign_in_adapter([auth_required_observation()])
+        with patch("vpnhub.core._tunnel_adapter", return_value=adapter):
+            vpn.complete_sign_in(settings, settings.clients[0], sleep=lambda _s: None)
+        self.assertEqual(len(adapter.submitted), 1)
+        challenge, fields = adapter.submitted[0]
+        self.assertEqual(challenge, "c" * 22)
+        self.assertEqual(sorted(fields), ["password", "username"])
+
+    def test_a_sign_in_only_the_operator_can_answer_names_the_command(self):
+        settings = self.write_config(base_config([valid_client()]))
+        self.write_client_files(with_env=False)
+        adapter = self.sign_in_adapter([auth_required_observation(method="otp")])
+        with (
+            patch("vpnhub.core._tunnel_adapter", return_value=adapter),
+            patch("builtins.print") as printed,
+        ):
+            vpn.complete_sign_in(settings, settings.clients[0], sleep=lambda _s: None)
+        self.assertEqual(adapter.submitted, [])
+        printout = " ".join(str(call.args[0]) for call in printed.call_args_list)
+        self.assertIn("auth submit acme " + "c" * 22, printout)
+
+    def test_a_start_that_needs_no_sign_in_waits_for_nothing(self):
+        settings = self.write_config(base_config([valid_client()]))
+        self.write_client_files()
+        adapter = self.sign_in_adapter([connected_observation()])
+        with patch("vpnhub.core._tunnel_adapter", return_value=adapter):
+            vpn.complete_sign_in(settings, settings.clients[0], sleep=lambda _s: None)
+        self.assertEqual(adapter.submitted, [])
 
     def test_local_configuration_is_initialized_from_the_versioned_template(self):
         template = self.root / "clients.example.json"
