@@ -501,6 +501,10 @@ def create_app(
                 image_builder(settings, selected, update)
                 update("restarting_container", f"Restarting {client_name}")
                 containers.restart(settings, selected)
+                # A recreated container is a new connection attempt, so it asks for
+                # its credential again. Skipping this left the driver holding a
+                # sign-in nobody would answer while the readiness wait timed out.
+                auth.await_authentication(settings, selected, update)
                 update("testing_connection", "Waiting for health and local SOCKS")
                 wait_ready_or_stop(settings, selected)
             elif action == "test":
@@ -509,6 +513,7 @@ def create_app(
                     image_builder(settings, selected, update)
                     update("starting_container", f"Starting {client_name} before testing")
                     containers.start(settings, selected)
+                    auth.await_authentication(settings, selected, update)
                 update("testing_connection", "Checking container health and local SOCKS")
                 try:
                     containers.wait_ready(

@@ -89,6 +89,7 @@ class FakeTunnelAdapter:
 class FakeContainerService:
     def __init__(self, tunnels: FakeTunnelAdapter) -> None:
         self.tunnels = tunnels
+        self.running = True
         self.calls: list[tuple] = []
         self.observation = ContainerObservation(
             "connected", "healthy", True, None, 0, driver="fortinet"
@@ -111,7 +112,7 @@ class FakeContainerService:
         return {}
 
     def is_running(self, _settings, _client):
-        return True
+        return self.running
 
     def inspect_all(self, settings):
         return {client.name: self.observation for client in settings.clients}
@@ -334,6 +335,28 @@ class DriverApiTestCase(unittest.IsolatedAsyncioTestCase):
             proxy_listening=True,
             tunnel_interface="ppp0",
         )
+
+    async def test_every_action_that_brings_a_container_up_completes_the_sign_in(self):
+        # A recreated container is a new connection attempt and asks for its credential
+        # again. Restart went straight to the readiness wait, so the driver sat holding
+        # a sign-in nobody would answer until that wait timed out.
+        await self.create_saml_client()
+        for action in ("start", "restart", "test"):
+            with self.subTest(action=action):
+                # `test` starts the container only when it is not already running, and
+                # that is the case where it has a sign-in to complete.
+                self.containers.running = action != "test"
+                self.tunnels.status_queue = [self.pending()] * 2 + [self.connected()]
+                response = await self.client.post(
+                    f"/api/v1/vpns/customer-a/{action}", headers=self.headers
+                )
+                operation_id = response.json()["operation"]["id"]
+                paused = await self.wait_for_step(operation_id, "awaiting_authentication")
+                self.assertEqual(paused["challenge"]["id"], "s" * 22)
+                await self.client.post(
+                    f"/api/v1/vpns/customer-a/auth/{'s' * 22}/cancel", headers=self.headers
+                )
+                await self.wait_for(operation_id, {"succeeded", "failed"})
 
     async def test_a_pending_sign_in_is_answerable_from_the_connection_itself(self):
         # The operation that first published a challenge can end while the driver is
