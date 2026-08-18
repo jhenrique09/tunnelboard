@@ -311,7 +311,11 @@ class AzurePlugin(TunnelPlugin):
         code, self._code = self._code, None
         assert code is not None
         self._stale_redirect = False
-        self._tokens = self._entra.redeem(self._exchange, code)
+        # Token acquisition is blocking HTTP. Keep it off the event loop so the
+        # control socket and health check remain responsive while Entra answers.
+        self._tokens = await asyncio.to_thread(
+            self._entra.redeem, self._exchange, code
+        )
         del code
         self.context.log(
             f"signed in as {self._tokens.username}; the tunnel client can start"

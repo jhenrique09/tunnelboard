@@ -16,6 +16,7 @@ import unittest
 import urllib.error
 import urllib.parse
 from pathlib import Path
+from unittest.mock import AsyncMock, patch
 
 import vpnhub  # noqa: F401  installs the contract source path in a bare checkout
 
@@ -502,6 +503,27 @@ class DriverTest(unittest.IsolatedAsyncioTestCase):
         )
         self.assertIn(b"Signed in", writer.written)
         self.assertEqual(driver._code, "abc")
+
+    async def test_the_code_exchange_runs_off_the_control_event_loop(self):
+        driver = plugin()
+        driver._profile = profiles.parse(azure_xml())
+        driver._code = "the-code"
+        driver._entra = entra.EntraClient(driver._profile.token_endpoint, "scope")
+        tokens = entra.Tokens(
+            access_token="access",
+            refresh_token="refresh",
+            expires_at=driver._clock() + 3600,
+            username="ana@example.com",
+        )
+        driver._close_redirect = _done  # type: ignore[method-assign]
+        driver._launch = _done  # type: ignore[method-assign]
+
+        worker = AsyncMock(return_value=tokens)
+        with patch("vpnhub_tunnel_azure.driver.asyncio.to_thread", worker):
+            await driver._redeem()
+
+        worker.assert_awaited_once()
+        self.assertIs(driver._tokens, tokens)
 
     async def test_a_refused_consent_is_reported_as_a_rejection(self):
         driver = plugin()

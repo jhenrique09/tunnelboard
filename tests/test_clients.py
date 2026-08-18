@@ -33,11 +33,13 @@ test certificate data
 """
 
 # An `azurevpnconfig.xml` as the Azure client configuration package ships it. The
-# host reads the gateway out of it and stores nothing else; the driver converts it.
+# host reads the pre-tunnel endpoints out of it and stores nothing else; the driver
+# converts it.
 AZURE_PROFILE = b"""<?xml version="1.0" encoding="utf-8"?>
 <AzVpnProfile>
   <fqdn>azuregateway-00000000-0000-0000-0000-000000000000-abc.vpn.azure.com</fqdn>
   <transportprotocol>TCP</transportprotocol>
+  <tenant>https://login.microsoftonline.com/example-tenant</tenant>
 </AzVpnProfile>
 """
 

@@ -68,7 +68,10 @@ code with PKCE is the only public-client path available.
 
 The driver generates the PKCE verifier, so it is the driver that builds the authorize
 URL and hands it up for the operator's browser. The verifier never leaves the
-container, which is what makes carrying that URL safe.
+container, which is what makes carrying that URL safe. Before the container starts,
+the host resolves both the VPN gateway and the profile's Entra tenant; the kill switch
+allows the token service on TCP 443 so the driver can exchange the authorization code
+before a tunnel interface exists.
 
 ## The token lifecycle, which is the interesting part
 

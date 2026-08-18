@@ -310,6 +310,14 @@ class AzureEndpointTest(unittest.TestCase):
         self.assertTrue(host.startswith("azuregateway-"))
         self.assertEqual((port, protocol), (443, "tcp"))
 
+    def test_the_entra_token_service_is_a_pre_tunnel_endpoint(self):
+        from vpnhub.tunnel import azure_endpoints
+
+        self.assertEqual(
+            azure_endpoints(self.profile(AZURE_XML))[1],
+            ("login.microsoftonline.com", 443, "tcp"),
+        )
+
     def test_a_udp_profile_is_read_as_udp(self):
         from vpnhub.tunnel import azure_endpoint
 
@@ -321,6 +329,15 @@ class AzureEndpointTest(unittest.TestCase):
 
         with self.assertRaises(VpnHubError):
             azure_endpoint(self.profile("<AzVpnProfile></AzVpnProfile>"))
+
+    def test_a_profile_without_an_entra_tenant_is_refused(self):
+        from vpnhub.tunnel import azure_endpoints
+
+        raw = AZURE_XML.replace(
+            "<tenant>https://login.microsoftonline.com/t</tenant>", ""
+        )
+        with self.assertRaises(VpnHubError):
+            azure_endpoints(self.profile(raw))
 
     def test_the_azure_endpoint_reaches_the_resolved_hole(self):
         client = parse_clients(
@@ -342,9 +359,21 @@ class AzureEndpointTest(unittest.TestCase):
         class Stub:
             source = root / "clients.json"
 
-        endpoints = resolve_endpoints(Stub(), client, lambda _host: ["203.0.113.7"])
-        self.assertEqual(endpoints[0].address, "203.0.113.7")
-        self.assertEqual(endpoints[0].port, 443)
+        def resolver(host: str) -> list[str]:
+            return [
+                "203.0.113.7"
+                if host.startswith("azuregateway-")
+                else "203.0.113.8"
+            ]
+
+        endpoints = resolve_endpoints(Stub(), client, resolver)
+        self.assertEqual(
+            endpoints,
+            (
+                Endpoint("203.0.113.7", 443),
+                Endpoint("203.0.113.8", 443),
+            ),
+        )
 
 
 class ComposeRenderingTest(unittest.TestCase):

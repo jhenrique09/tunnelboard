@@ -17,6 +17,7 @@ import shlex
 import socket
 import subprocess
 import threading
+import urllib.parse
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
@@ -55,9 +56,11 @@ DEFAULT_FORTINET_PORT = 443
 DEFAULT_AZURE_PORT = 443
 AZURE_FQDN_RE = re.compile(r"<fqdn>(.*?)</fqdn>", re.S)
 AZURE_PROTOCOL_RE = re.compile(r"<transportprotocol>(.*?)</transportprotocol>", re.S)
+AZURE_TENANT_RE = re.compile(r"<tenant>(.*?)</tenant>", re.S)
 STATUS_TIMEOUT = 15.0
 AUTH_TIMEOUT = 30.0
-MAX_ENDPOINTS = 8
+MAX_ADDRESSES_PER_HOST = 8
+MAX_ENDPOINTS = 16
 # Fortinet gateways dictate the browser redirect target from their own /remote/info,
 # so two connections whose gateways both use the common 8020 cannot sign in at the
 # same time. That is a property of the protocol, not of this implementation, so the
@@ -108,7 +111,7 @@ def resolve_host(hostname: str) -> tuple[str, ...]:
         raise VpnHubError(f"could not resolve VPN endpoint {hostname!r}")
     return tuple(
         sorted(addresses, key=lambda item: ipaddress.ip_address(item).version)
-    )[:MAX_ENDPOINTS]
+    )[:MAX_ADDRESSES_PER_HOST]
 
 
 def profile_endpoints(profile: Path) -> tuple[tuple[str, int, str], ...]:
@@ -144,8 +147,8 @@ def profile_endpoints(profile: Path) -> tuple[tuple[str, int, str], ...]:
     return tuple(found)
 
 
-def azure_endpoint(profile: Path) -> tuple[str, int, str]:
-    """Read the gateway out of an Azure client configuration profile."""
+def azure_endpoints(profile: Path) -> tuple[tuple[str, int, str], ...]:
+    """Read the VPN gateway and Entra token service from an Azure profile."""
     try:
         raw = profile.read_text(encoding="utf-8-sig")
     except FileNotFoundError as error:
@@ -155,11 +158,34 @@ def azure_endpoint(profile: Path) -> tuple[str, int, str]:
         raise VpnHubError(f"Azure profile has no <fqdn>: {profile}")
     protocol = AZURE_PROTOCOL_RE.search(raw)
     transport = (protocol.group(1).strip().lower() if protocol else "tcp")
+    tenant = AZURE_TENANT_RE.search(raw)
+    if not tenant or not tenant.group(1).strip():
+        raise VpnHubError(f"Azure profile has no <tenant>: {profile}")
+    identity = urllib.parse.urlsplit(tenant.group(1).strip())
+    try:
+        identity_port = identity.port or 443
+    except ValueError as error:
+        raise VpnHubError(f"Azure profile has an invalid <tenant>: {profile}") from error
+    if (
+        identity.scheme.lower() != "https"
+        or not identity.hostname
+        or identity.username is not None
+        or identity.password is not None
+    ):
+        raise VpnHubError(f"Azure profile has an invalid <tenant>: {profile}")
     return (
-        match.group(1).strip(),
-        DEFAULT_AZURE_PORT,
-        "tcp" if transport.startswith("tcp") else "udp",
+        (
+            match.group(1).strip(),
+            DEFAULT_AZURE_PORT,
+            "tcp" if transport.startswith("tcp") else "udp",
+        ),
+        (identity.hostname, identity_port, "tcp"),
     )
+
+
+def azure_endpoint(profile: Path) -> tuple[str, int, str]:
+    """Return the Azure VPN gateway, retained for callers needing only that value."""
+    return azure_endpoints(profile)[0]
 
 
 def profile_gateways(
@@ -173,7 +199,7 @@ def profile_gateways(
     """
     if descriptor.profile_format == "openvpn":
         return profile_endpoints(profile)
-    return (azure_endpoint(profile),)
+    return azure_endpoints(profile)
 
 
 def resolve_endpoints(

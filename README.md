@@ -670,7 +670,9 @@ Se o domínio não puder ser resolvido, o container não é iniciado e o último
 gerado válido não é substituído. Isso fornece um erro acionável antes de o driver
 subir, sem alterar o `.ovpn`, certificados ou credenciais locais. Os endereços
 resolvidos também são o que o kill switch libera: sem eles a política não teria o que
-permitir.
+permitir. Para um perfil Azure, isso inclui tanto o gateway VPN quanto o serviço de
+token Entra declarado no perfil, pois a troca do código de autorização acontece antes
+de o túnel existir.
 
 Os arquivos referenciados pelo perfil precisam de caminhos absolutos dentro do
 container, então o bundle é montado somente-leitura em `/vpnhub/config` e as
