@@ -17,7 +17,7 @@ from .errors import ServiceSetupError, VpnHubError
 from .singbox import managed_binary_path
 
 
-HELPER_VERSION = "4"
+HELPER_VERSION = "5"
 HELPER_LABEL = "io.vpnhub.helper"
 MAX_MESSAGE_BYTES = 2 * 1024 * 1024
 INSTALL_STAGING_ROOT = Path("/private/tmp")

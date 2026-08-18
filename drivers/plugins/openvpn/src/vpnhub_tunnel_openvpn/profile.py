@@ -222,7 +222,13 @@ def render_runtime_profile(
             # ends the session instead of asking again, and a one-time code can
             # never be delivered.
             "auth-retry interact",
-            "script-security 0",
+            # Imported hooks were removed above. This one executable belongs to the
+            # image and only applies validated DNS addresses pushed by the gateway.
+            "script-security 2",
+            "up /usr/local/bin/vpnhub-dns-hook",
+            "down /usr/local/bin/vpnhub-dns-hook",
+            "up-restart",
+            "down-pre",
             "verb 3",
             "",
         ]

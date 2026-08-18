@@ -124,10 +124,12 @@ class RuntimeProfileTest(unittest.TestCase):
             self.assertFalse(line.strip().startswith("user "), line)
             self.assertFalse(line.strip().startswith("group "), line)
 
-    def test_no_script_hook_survives(self):
+    def test_only_the_driver_owned_dns_hook_survives(self):
         rendered = self.rendered()
         self.assertNotIn("\nup /etc/openvpn", rendered)
-        self.assertIn("script-security 0", rendered)
+        self.assertIn("script-security 2", rendered)
+        self.assertIn("up /usr/local/bin/vpnhub-dns-hook", rendered)
+        self.assertIn("down /usr/local/bin/vpnhub-dns-hook", rendered)
 
     def test_the_driver_owns_the_control_channel(self):
         # A socket, not a port: this container publishes a SOCKS5 endpoint that will

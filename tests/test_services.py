@@ -73,7 +73,7 @@ class NativeServiceTestCase(unittest.TestCase):
         self.home = self.root / "home"
         source = self.root / "clients.json"
         source.write_text("{}", encoding="utf-8")
-        binary = self.root / "data/runtime/sing-box/1.13.12/sing-box"
+        binary = self.root / "data/runtime/sing-box/1.13.14/sing-box"
         binary.parent.mkdir(parents=True)
         binary.write_bytes(b"binary")
         binary.chmod(0o755)
@@ -81,7 +81,7 @@ class NativeServiceTestCase(unittest.TestCase):
         config.write_text("{}", encoding="utf-8")
         self.settings = SimpleNamespace(
             source=source,
-            sing_box_version="1.13.12",
+            sing_box_version="1.13.14",
             install_path=config,
         )
 

@@ -6,7 +6,14 @@ import ipaddress
 from dataclasses import dataclass
 from typing import Iterable
 
-from .core import Client, client_routing_domains, normalized_domain, parse_clients
+from .core import (
+    Client,
+    client_routing_domains,
+    domain_patterns_overlap,
+    normalized_domain,
+    normalized_domain_pattern,
+    parse_clients,
+)
 from .errors import RouteConflictError, VpnHubError
 from .storage import ConfigDocument, ConfigRepository
 
@@ -39,7 +46,7 @@ def normalize_routes(
     if alias is not None and kind != "ip":
         raise VpnHubError("route.alias is supported only for IP routes")
     if kind == "domain":
-        return (RouteValue("domain", normalized_domain(value, "route.value")),)
+        return (RouteValue("domain", normalized_domain_pattern(value, "route.value")),)
     if kind == "ip":
         try:
             raw_address = value.strip()
@@ -88,10 +95,6 @@ def client_routes(client: Client) -> tuple[RouteValue, ...]:
     return tuple((*domains, *networks))
 
 
-def _domain_overlaps(first: str, second: str) -> bool:
-    return first == second or first.endswith(f".{second}") or second.endswith(f".{first}")
-
-
 def _conflicts(
     document: ConfigDocument,
     target: str,
@@ -106,7 +109,7 @@ def _conflicts(
                 continue
             if route.kind == "domain":
                 for existing in (*client.domains, *(alias.name for alias in client.aliases)):
-                    if _domain_overlaps(route.value, existing):
+                    if domain_patterns_overlap(route.value, existing):
                         found.append(_conflict(route.value, client.name, existing))
             else:
                 for existing in client.subnets:
@@ -118,7 +121,7 @@ def _conflicts(
                         *client.domains,
                         *(alias.name for alias in client.aliases),
                     ):
-                        if _domain_overlaps(route.alias, existing):
+                        if domain_patterns_overlap(route.alias, existing):
                             found.append(_conflict(route.alias, client.name, existing))
     return tuple(found)
 
@@ -145,12 +148,12 @@ def _validate_target_alias(
                 continue
             if existing.address == address:
                 raise VpnHubError(f"IP address {address} already uses alias {existing.name}")
-            if _domain_overlaps(route.alias, existing.name):
+            if domain_patterns_overlap(route.alias, existing.name):
                 raise VpnHubError(
                     f"local alias {route.alias} overlaps existing alias {existing.name}"
                 )
         for domain in client_routing_domains(selected):
-            if _domain_overlaps(route.alias, domain):
+            if domain_patterns_overlap(route.alias, domain):
                 raise VpnHubError(
                     f"local alias {route.alias} overlaps routed domain {domain}"
                 )
@@ -370,7 +373,7 @@ class RouteService:
                         existing
                         for existing in domains
                         if not isinstance(existing, str)
-                        or not _domain_overlaps(requested_domain, existing)
+                        or not domain_patterns_overlap(requested_domain, existing)
                     ]
                 if isinstance(aliases, list):
                     requested_network = (
@@ -384,7 +387,9 @@ class RouteService:
                             not (
                                 requested_domain
                                 and isinstance(existing.get("name"), str)
-                                and _domain_overlaps(requested_domain, existing["name"])
+                                and domain_patterns_overlap(
+                                    requested_domain, existing["name"]
+                                )
                             )
                             and not (
                                 requested_network is not None

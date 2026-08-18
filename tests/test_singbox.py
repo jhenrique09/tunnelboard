@@ -28,19 +28,19 @@ def tar_archive(binary: bytes) -> bytes:
 class SingBoxInstallerTestCase(unittest.TestCase):
     def test_platform_asset_names_are_explicit(self):
         self.assertEqual(
-            platform_asset_name("1.13.12", "Darwin", "arm64"),
-            "sing-box-1.13.12-darwin-arm64.tar.gz",
+            platform_asset_name("1.13.14", "Darwin", "arm64"),
+            "sing-box-1.13.14-darwin-arm64.tar.gz",
         )
         self.assertEqual(
-            platform_asset_name("1.13.12", "Windows", "AMD64"),
-            "sing-box-1.13.12-windows-amd64.zip",
+            platform_asset_name("1.13.14", "Windows", "AMD64"),
+            "sing-box-1.13.14-windows-amd64.zip",
         )
         with self.assertRaisesRegex(VpnHubError, "unsupported"):
-            platform_asset_name("1.13.12", "FreeBSD", "amd64")
+            platform_asset_name("1.13.14", "FreeBSD", "amd64")
 
     def test_install_verifies_before_replacing_destination(self):
-        version = "1.13.12"
-        binary = b"#!/bin/sh\necho sing-box version 1.13.12\n"
+        version = "1.13.14"
+        binary = b"#!/bin/sh\necho sing-box version 1.13.14\n"
         archive = tar_archive(binary)
         digest = hashlib.sha256(archive).hexdigest()
         asset_name = platform_asset_name(version, "Darwin", "arm64")
@@ -82,7 +82,7 @@ class SingBoxInstallerTestCase(unittest.TestCase):
             self.assertTrue(result.binary.stat().st_mode & 0o100)
 
     def test_failed_verifier_preserves_existing_binary(self):
-        version = "1.13.12"
+        version = "1.13.14"
         binary = b"new binary"
         archive = tar_archive(binary)
         digest = hashlib.sha256(archive).hexdigest()
@@ -129,7 +129,7 @@ class SingBoxInstallerTestCase(unittest.TestCase):
     def test_checksum_mismatch_is_rejected(self):
         archive = tar_archive(b"binary")
         asset = ReleaseAsset(
-            "sing-box-1.13.12-linux-amd64.tar.gz",
+            "sing-box-1.13.14-linux-amd64.tar.gz",
             "https://example.invalid/archive",
             "0" * 64,
             len(archive),

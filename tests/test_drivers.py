@@ -271,7 +271,7 @@ class ImageTrustTest(unittest.TestCase):
 class FakeSettings:
     def __init__(self, root: Path) -> None:
         self.source = root / "clients.json"
-        self.sing_box_version = "1.13.12"
+        self.sing_box_version = "1.13.14"
         self.install_path = root / "config.json"
 
 

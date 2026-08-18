@@ -42,6 +42,7 @@ from vpnhub_tunnel_agent.plugin import (  # noqa: E402
 )
 from vpnhub_tunnel_agent.redact import redact, redact_command, redact_line  # noqa: E402
 from vpnhub_tunnel_agent.socks import Socks5Proxy  # noqa: E402
+from vpnhub_tunnel_agent.dns_hook import activate, pushed_dns, restore  # noqa: E402
 from vpnhub_tunnel_contract import (  # noqa: E402
     AuthMethod,
     Challenge,
@@ -52,6 +53,48 @@ from vpnhub_tunnel_contract import (  # noqa: E402
     ErrorCode,
     TunnelState,
 )
+
+
+class DnsHookTest(unittest.TestCase):
+    def test_only_valid_pushed_dns_addresses_are_accepted(self):
+        environment = {
+            "foreign_option_1": "dhcp-option DNS 10.20.0.10",
+            "foreign_option_10": "dhcp-option DNS 10.20.0.11",
+            "foreign_option_2": "dhcp-option DNS 2001:db8::53",
+            "foreign_option_3": "dhcp-option DNS not-an-address",
+            "foreign_option_4": "dhcp-option DOMAIN corp.internal",
+            "foreign_option_5": "dhcp-option DNS 10.20.0.10",
+        }
+
+        self.assertEqual(
+            pushed_dns(environment),
+            ("10.20.0.10", "2001:db8::53", "10.20.0.11"),
+        )
+
+    def test_activation_and_restore_only_change_the_container_resolver(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            resolv_conf = root / "resolv.conf"
+            backup = root / "runtime/resolv.conf.original"
+            original = "nameserver 127.0.0.11\noptions ndots:0\n"
+            resolv_conf.write_text(original, encoding="utf-8")
+
+            self.assertTrue(
+                activate(
+                    ("10.20.0.10", "10.20.0.11"),
+                    resolv_conf=resolv_conf,
+                    backup=backup,
+                )
+            )
+            self.assertEqual(
+                resolv_conf.read_text(encoding="utf-8"),
+                "# Managed inside this VPN Hub driver container.\n"
+                "nameserver 10.20.0.10\n"
+                "nameserver 10.20.0.11\n",
+            )
+            self.assertTrue(restore(resolv_conf=resolv_conf, backup=backup))
+            self.assertEqual(resolv_conf.read_text(encoding="utf-8"), original)
+            self.assertFalse(backup.exists())
 
 
 def driver_config(**overrides) -> DriverConfig:

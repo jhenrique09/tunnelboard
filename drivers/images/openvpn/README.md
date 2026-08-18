@@ -63,8 +63,10 @@ line by line: what is dropped stays in the file as a comment.
 - `daemon`, `log`, `status`, every `management-*`: the driver supervises the process
   and owns the control channel.
 - `up`, `down`, `tls-verify`, `client-connect`, `script-security` and the rest of the
-  script hooks: nothing in this image implements them, and a profile that arrives
-  from outside must not be able to run a program. `script-security 0` is appended.
+  imported script hooks: a profile that arrives from outside must not be able to run
+  a program. The derived profile enables only the image-owned `vpnhub-dns-hook`,
+  which validates DNS addresses exposed by OpenVPN and changes only the isolated
+  container resolver.
 
 ## Profiles it will refuse
 

@@ -85,7 +85,7 @@ domínios e CIDRs declarados para um cliente são enviados à VPN correspondente
 aplicações no host
         │
         ▼
-sing-box 1.13.12 (nativo, TUN, auto_route)
+sing-box 1.13.14 (nativo, TUN, auto_route)
         │
         ├── domínio/CIDR do cliente A ──► SOCKS5 127.0.0.1:1081
         │                                    │
@@ -127,9 +127,16 @@ para `127.0.0.1`, que não retorna à interface TUN, evitando loop de roteamento
 
 ### Como o DNS interno funciona
 
-Os domínios de cada cliente são enviados ao DNS interno correspondente por TCP,
-através do mesmo outbound SOCKS5 usado pelo tráfego da aplicação. O DNS público usa
-DNS-over-HTTPS pela conexão direta.
+Para domínios de uma VPN sem override manual, o sing-box responde com FakeIP e
+preserva a associação com o hostname. A conexão subsequente chega ao SOCKS5 com o
+nome original, e o container a resolve usando os servidores DNS fornecidos pelo
+perfil ou pelo gateway da própria VPN. Esses servidores alteram somente o
+`/etc/resolv.conf` do container isolado; nunca o resolvedor do host. O DNS público
+usa DNS-over-HTTPS pela conexão direta.
+
+O campo opcional `internal_dns` mantém um override explícito para gateways que não
+anunciam DNS. Nesse caso, as consultas são enviadas por TCP ao endereço configurado,
+através do mesmo outbound SOCKS5 usado pelo tráfego da aplicação.
 
 Essa escolha evita depender de `SOCKS5 UDP ASSOCIATE` através de uma porta publicada
 pelo Docker, um caminho mais frágil e variável entre runtimes.
@@ -253,27 +260,27 @@ Quando uma aplicação tenta acessar `db.internal.acme.example`:
 
 1. o sing-box intercepta a consulta DNS pelo TUN;
 2. a regra de domínio identifica que o nome pertence ao cliente `acme`;
-3. a consulta é enviada por TCP ao DNS interno através de `vpn-acme`;
-4. a aplicação recebe o IP interno normalmente;
-5. a conexão TCP é novamente interceptada pelo sing-box;
-6. o tráfego é enviado ao SOCKS5 `127.0.0.1:1081`;
-7. o agente dentro do container abre a conexão na própria pilha de rede;
+3. o servidor FakeIP devolve um endereço sintético associado ao nome original;
+4. a conexão TCP para esse endereço é novamente interceptada pelo sing-box;
+5. o tráfego é enviado ao SOCKS5 `127.0.0.1:1081` com o hostname original;
+6. o container resolve o nome usando o DNS anunciado pela VPN;
+7. o agente abre a conexão na própria pilha de rede;
 8. o cliente VPN daquele driver a encaminha pelo túnel.
 
 Para a aplicação, todo esse processo é transparente.
 
 ## Versões fixadas
 
-- sing-box `1.13.12`;
+- sing-box `1.13.14`;
 - Python 3.10 ou superior, usando apenas a biblioteca padrão;
 - as versões dos clientes VPN, que ficam em cada imagem de driver e são construídas
   localmente — veja `drivers/images/<imagem>/`.
 
 O projeto fixa versões em vez de usar `latest`. O sing-box remove e substitui campos
 de configuração entre séries, portanto aceitar uma atualização automaticamente
-poderia invalidar os arquivos gerados. A versão `1.13.12` foi reconfirmada como a
-release estável adotada pelo projeto em 13 de agosto de 2026. Consulte a
-[release 1.13.12](https://github.com/SagerNet/sing-box/releases/tag/v1.13.12), o
+poderia invalidar os arquivos gerados. A versão `1.13.14` foi reconfirmada como a
+release estável adotada pelo projeto em 18 de agosto de 2026. Consulte a
+[release 1.13.14](https://github.com/SagerNet/sing-box/releases/tag/v1.13.14), o
 [guia de migração](https://sing-box.sagernet.org/migration/) e a
 [validação de configuração](https://sing-box.sagernet.org/configuration/).
 
@@ -516,7 +523,7 @@ somente a biblioteca padrão do Python, sem introduzir uma dependência de YAML.
 ```json
 {
   "sing_box": {
-    "version": "1.13.12",
+    "version": "1.13.14",
     "tun_address": "172.19.0.1/30",
     "tun_mtu": 1500,
     "public_dns": "https://1.1.1.1/dns-query",
@@ -529,8 +536,7 @@ somente a biblioteca padrão do Python, sem introduzir uma dependência de YAML.
       "index": 1,
       "driver": "openvpn",
       "config": "acme.ovpn",
-      "domains": ["internal.acme.example"],
-      "internal_dns": "10.20.0.10",
+      "domains": ["*.internal.acme.example"],
       "subnets": ["10.20.0.0/24"],
       "test_hosts": ["api.internal.acme.example"],
       "databases": [
@@ -578,8 +584,8 @@ pode ser sobrescrito explicitamente, mas isso normalmente deixa de ser necessár
 | `authentication` | Método usado por esta conexão: `password`, `certificate`, `otp` ou `saml`. Precisa estar entre os que o driver declara. |
 | `config` | Caminho seguro para o perfil, relativo a `clients/<name>/`. Só para drivers que importam perfil; a extensão exigida vem do driver. |
 | `driver_config` | Campos tipados do driver, como `gateway`, `port`, `realm`, `trusted_cert` e `sso_port` no caso Fortinet. Segredos nunca ficam aqui. |
-| `domains` | Raízes de domínio pertencentes ao cliente. Um prefixo `*.` é aceito e normalizado. |
-| `internal_dns` | IP do DNS interno. Obrigatório quando há destinos por domínio. |
+| `domains` | Domínios pertencentes ao cliente. Um nome sem prefixo corresponde somente ao domínio exato; `*.example.com` corresponde aos subdomínios, mas não a `example.com`. |
+| `internal_dns` | Override opcional do DNS interno para gateways que não anunciam servidores DNS. |
 | `subnets` | CIDRs reais usados exclusivamente para destinos acessados por IP. |
 | `aliases` | Nomes DNS locais opcionais associados a rotas de IP exatas. Cada item contém `name` e `address`. |
 | `test_hosts` | Nomes internos resolvidos por `test` e roteados por este cliente. |
@@ -615,8 +621,8 @@ do túnel — então `ping alias.internal` falharia mesmo com o alias configurad
 fechar essa lacuna, o helper privilegiado escreve um arquivo `/etc/resolver/<domínio>`
 apontando para o endereço do TUN a cada aplicação de rotas, e o remove ao parar o
 serviço. O escopo é restrito: apenas os nomes que só o túnel resolve — aliases e
-domínios de cliente com `internal_dns`. Todo o restante do DNS continua indo para o
-resolvedor original da máquina. Arquivos gravados por outras ferramentas no mesmo
+domínios de cliente. Todo o restante do DNS continua indo para o resolvedor original
+da máquina. Arquivos gravados por outras ferramentas no mesmo
 diretório (Docker, minikube) carregam conteúdo diferente e nunca são removidos.
 
 Redes iguais ou sobrepostas não podem ser diferenciadas quando a aplicação acessa
@@ -686,10 +692,12 @@ responde saudável com túnel estabelecido, kill switch carregado e endpoint ace
 a sonda do host conclui um handshake SOCKS5 de verdade em vez de apenas abrir e fechar
 a porta TCP.
 
-Resolução e roteamento DNS pertencem ao sing-box nativo: domínios internos usam o
-DNS configurado para o cliente através do SOCKS5 correspondente, enquanto os demais
-usam o resolvedor público do sing-box. A prontidão continua local e não consulta
-destinos corporativos, evitando custo e carga imprevisíveis nesses serviços.
+Resolução e roteamento DNS pertencem ao sing-box nativo: domínios internos recebem
+FakeIP para que o hostname original seja resolvido dentro do container pelo DNS da
+VPN, enquanto os demais usam o resolvedor público do sing-box. Um `internal_dns`
+explícito substitui esse caminho por DNS TCP através do SOCKS correspondente. A
+prontidão continua local e não consulta destinos corporativos, evitando custo e
+carga imprevisíveis nesses serviços.
 
 A política Compose dos dois serviços é `restart: "on-failure:3"`: falhas de processo
 são tentadas novamente de forma limitada, e a API interrompe o projeto se uma
@@ -728,10 +736,13 @@ A configuração gerada segue esta ordem:
 7. manter os demais destinos privados pela conexão direta;
 8. usar o outbound direto como fallback final.
 
-Para cada cliente, o DNS interno é um servidor do tipo TCP cujo `detour` aponta
-para o outbound SOCKS correspondente. A configuração segue o formato atual de
-sing-box `1.13.12` e declara `dns-public` como `route.default_domain_resolver`, sem
-depender da compatibilidade legada para resolução implícita. Consulte
+Sem `internal_dns`, os domínios do cliente usam o servidor FakeIP e são resolvidos
+pelo container. Quando o override existe, o DNS interno é um servidor do tipo TCP
+cujo `detour` aponta para o outbound SOCKS correspondente. A configuração segue o
+formato atual de sing-box `1.13.14` e declara `dns-public` como
+`route.default_domain_resolver`, sem depender da compatibilidade legada para
+resolução implícita. Consulte
+[FakeIP](https://sing-box.sagernet.org/configuration/dns/server/fakeip/),
 [DNS TCP](https://sing-box.sagernet.org/configuration/dns/server/tcp/),
 [DNS Hosts](https://sing-box.sagernet.org/configuration/dns/server/hosts/),
 [outbound SOCKS](https://sing-box.sagernet.org/configuration/outbound/socks/) e
@@ -896,7 +907,7 @@ Exibe:
 
 `shell` abre `/bin/sh` dentro do container selecionado para diagnóstico.
 
-`test` não usa o resolvedor do host. Ele:
+`test` não usa o resolvedor do host. Quando há um override `internal_dns`, ele:
 
 1. verifica a porta SOCKS5 do cliente;
 2. envia consultas A e AAAA por TCP ao DNS interno através do SOCKS;
@@ -954,8 +965,8 @@ python3 -m py_compile vpn.py
 python3 vpn.py gen --skip-host-checks
 ```
 
-A validação completa ainda depende de perfis e credenciais reais, DNS interno
-alcançável e provisionamento nativo do sing-box.
+A validação completa ainda depende de perfis e credenciais reais, DNS anunciado
+pelo gateway alcançável e provisionamento nativo do sing-box.
 
 ## Modelo de segurança
 
@@ -980,7 +991,7 @@ ameaças.
 ## Limitações atuais
 
 - Somente OpenVPN é suportado.
-- Cada cliente possui um único servidor DNS interno.
+- Gateways e perfis que não fornecem DNS precisam do override `internal_dns`.
 - CIDRs sobrepostos são rejeitados em vez de desambiguados por processo ou porta.
 - Não existe fluxo interativo de SAML, callback de navegador ou OTP.
 - O monitoramento é acionado por comandos, sem watchdog em segundo plano.

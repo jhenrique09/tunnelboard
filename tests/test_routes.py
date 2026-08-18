@@ -12,7 +12,7 @@ from vpnhub.storage import ConfigRepository
 def configuration(clients):
     return {
         "sing_box": {
-            "version": "1.13.12",
+            "version": "1.13.14",
             "tun_address": "172.19.0.1/30",
             "tun_mtu": 1500,
             "public_dns": "https://1.1.1.1/dns-query",
@@ -94,7 +94,7 @@ class RouteServiceTestCase(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             _path, service = self.make_service(
                 temporary,
-                [client("alpha", 1, domains=["corp.internal"]), client("beta", 2)],
+                [client("alpha", 1, domains=["*.corp.internal"]), client("beta", 2)],
             )
 
             preview = service.preview(
@@ -108,12 +108,48 @@ class RouteServiceTestCase(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             _path, service = self.make_service(
                 temporary,
-                [client("alpha", 1, domains=["corp.example"]), client("beta", 2)],
+                [client("alpha", 1, domains=["*.corp.example"]), client("beta", 2)],
             )
-            preview = service.preview("beta", "domain", "*.apps.corp.example")
+            preview = service.preview("beta", "domain", "apps.corp.example")
             self.assertEqual(preview.routes[0].value, "apps.corp.example")
             self.assertEqual(preview.conflicts[0]["owner"], "alpha")
-            self.assertEqual(preview.conflicts[0]["existing"], "corp.example")
+
+    def test_exact_and_wildcard_domains_remain_distinct(self):
+        exact = normalize_routes("domain", "Apps.Corp.Example.")
+        wildcard = normalize_routes("domain", "*.Apps.Corp.Example.")
+
+        self.assertEqual(exact[0].value, "apps.corp.example")
+        self.assertEqual(wildcard[0].value, "*.apps.corp.example")
+
+        with tempfile.TemporaryDirectory() as temporary:
+            _path, service = self.make_service(
+                temporary,
+                [client("alpha", 1, domains=["corp.example"]), client("beta", 2)],
+            )
+            preview = service.preview("beta", "domain", "api.corp.example")
+            self.assertEqual(preview.conflicts, ())
+
+    def test_exact_aliases_do_not_claim_each_others_subdomains(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            _path, service = self.make_service(
+                temporary,
+                [
+                    client(
+                        "alpha",
+                        1,
+                        subnets=["10.0.0.1/32"],
+                        aliases=[
+                            {"name": "corp.example", "address": "10.0.0.1"}
+                        ],
+                    )
+                ],
+            )
+
+            preview = service.preview(
+                "alpha", "ip", "10.0.0.2", alias="api.corp.example"
+            )
+
+            self.assertEqual(preview.conflicts, ())
 
     def test_overlapping_ip_is_rejected_without_mutation(self):
         with tempfile.TemporaryDirectory() as temporary:

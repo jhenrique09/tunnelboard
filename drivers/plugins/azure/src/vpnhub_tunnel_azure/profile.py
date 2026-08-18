@@ -9,6 +9,7 @@ looks exactly like a rejected credential.
 
 from __future__ import annotations
 
+import ipaddress
 import re
 import textwrap
 from dataclasses import dataclass
@@ -53,13 +54,14 @@ class ProfileError(ValueError):
 
 @dataclass(frozen=True)
 class AzureProfile:
-    """The five fields of an `azurevpnconfig.xml` that matter."""
+    """The connection and resolver fields from an `azurevpnconfig.xml`."""
 
     fqdn: str
     server_secret: str
     tenant: str
     audience: str
     protocol: str = "tcp"
+    dns_servers: tuple[str, ...] = ()
 
     @property
     def certificate_name(self) -> str | None:
@@ -89,6 +91,14 @@ class AzureProfile:
 def _field(raw: str, tag: str) -> str | None:
     match = re.search(rf"<{tag}>(.*?)</{tag}>", raw, re.S)
     return match.group(1).strip() if match else None
+
+
+def _fields(raw: str, tag: str) -> tuple[str, ...]:
+    return tuple(
+        value.strip()
+        for value in re.findall(rf"<{tag}>(.*?)</{tag}>", raw, re.S)
+        if value.strip()
+    )
 
 
 def parse(raw: str) -> AzureProfile:
@@ -126,6 +136,14 @@ def parse(raw: str) -> AzureProfile:
     # here rather than trusted because it arrived in a file the operator supplied.
     if not HTTPS_RE.fullmatch(tenant):
         raise ProfileError(f"<tenant> must be an HTTPS authority URL: {tenant!r}")
+    dns_servers: list[str] = []
+    for value in _fields(raw, "dnsserver"):
+        try:
+            server = str(ipaddress.ip_address(value))
+        except ValueError as error:
+            raise ProfileError(f"<dnsserver> is not a valid IP address: {value!r}") from error
+        if server not in dns_servers:
+            dns_servers.append(server)
     protocol = (_field(raw, "transportprotocol") or "tcp").lower()
     return AzureProfile(
         fqdn=fqdn,
@@ -133,6 +151,7 @@ def parse(raw: str) -> AzureProfile:
         tenant=tenant,
         audience=audience,
         protocol="tcp" if protocol.startswith("tcp") else "udp",
+        dns_servers=tuple(dns_servers),
     )
 
 
@@ -160,6 +179,16 @@ def render_openvpn(
         else "# the certificate CN could not be derived from the FQDN; name check off"
     )
     remote_protocol = "tcp-client" if profile.protocol == "tcp" else "udp"
+    profile_dns = "\n".join(
+        f"dhcp-option DNS {server}" for server in profile.dns_servers
+    )
+    if profile_dns:
+        profile_dns = (
+            "# Azure publishes these resolvers in the downloaded profile rather than "
+            "pushing them during the OpenVPN handshake.\n" + profile_dns
+        )
+    else:
+        profile_dns = "# No DNS servers were present in the downloaded Azure profile."
     return f"""# Generated from an Azure VPN client profile by the VPN Hub azure driver.
 # Requires the patched client in this image: a stock OpenVPN 2.x cannot carry the
 # ~1790-character Entra access token in its Key Method 2 payload.
@@ -203,9 +232,14 @@ management {management_socket} unix
 management-hold
 management-query-passwords
 
-# Routes are the gateway's to push and are installed inside this container's own
-# namespace, which is how the proxy reaches anything. No scripts run.
-script-security 0
+# Routes and DNS are the gateway's to push and stay inside this container's own
+# namespace. The only allowed hook belongs to the image; it accepts DNS IPs only.
+script-security 2
+up /usr/local/bin/vpnhub-dns-hook
+down /usr/local/bin/vpnhub-dns-hook
+up-restart
+down-pre
+{profile_dns}
 verb 3
 
 <ca>

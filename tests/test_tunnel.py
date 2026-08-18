@@ -206,7 +206,7 @@ class RuntimePreparationTest(unittest.TestCase):
             json.dumps(
                 {
                     "sing_box": {
-                        "version": "1.13.12",
+                        "version": "1.13.14",
                         "tun_address": "172.19.0.1/30",
                         "public_dns": "https://1.1.1.1/dns-query",
                         "clash_api": "127.0.0.1:9090",

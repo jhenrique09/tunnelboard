@@ -66,7 +66,10 @@ authentication meets the same 2 KB ceiling.
 No `--privileged`, and none of the PPP device-cgroup work the Fortinet driver needs.
 The generated OpenVPN profile points temporary files at `/run/vpnhub/tmp`, a private
 directory on the container's ephemeral `/run` tmpfs, because the root filesystem
-remains read-only.
+remains read-only. Its only OpenVPN hook is the image-owned `vpnhub-dns-hook`, which
+applies validated DNS addresses from the downloaded Azure profile or pushed by the
+gateway inside the container, and restores Docker's resolver when the tunnel goes
+down.
 
 This is the same runtime envelope as the generic `openvpn` image: Ubuntu base,
 offline-built agent/contract/plugin wheels, `tini`, `nftables`, `iproute2`, a Unix

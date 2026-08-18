@@ -14,7 +14,7 @@ LOCAL_SING_BOX = (
     / "data"
     / "runtime"
     / "sing-box"
-    / "1.13.12"
+    / "1.13.14"
     / "sing-box"
 )
 SING_BOX_BINARY = shutil.which("sing-box") or (
@@ -51,7 +51,7 @@ class Socks5ProbeSocket:
 def base_config(clients=None):
     return {
         "sing_box": {
-            "version": "1.13.12",
+            "version": "1.13.14",
             "tun_address": "172.19.0.1/30",
             "tun_mtu": 1500,
             "public_dns": "https://1.1.1.1/dns-query",
@@ -218,7 +218,7 @@ class VpnHubTestCase(unittest.TestCase):
         settings = vpn.load_settings(template)
 
         self.assertEqual(settings.clients, ())
-        self.assertEqual(settings.sing_box_version, "1.13.12")
+        self.assertEqual(settings.sing_box_version, "1.13.14")
 
     def test_local_configuration_initialization_never_overwrites_existing_state(self):
         existing = base_config([valid_client()])
@@ -257,7 +257,7 @@ class VpnHubTestCase(unittest.TestCase):
             (self.root / "generated/manifest.json").read_text(encoding="utf-8")
         )
         self.assertFalse(manifest["host_checks_passed"])
-        self.assertEqual(manifest["sing_box_version"], "1.13.12")
+        self.assertEqual(manifest["sing_box_version"], "1.13.14")
 
     def test_install_rejects_offline_generation(self):
         data = base_config()
@@ -354,14 +354,14 @@ class VpnHubTestCase(unittest.TestCase):
     def test_parent_and_child_domains_across_clients_are_rejected(self):
         first = valid_client("alpha", 1)
         second = valid_client("beta", 2)
-        first["domains"] = ["example.internal"]
+        first["domains"] = ["*.example.internal"]
         second["domains"] = ["api.example.internal"]
         second["subnets"] = ["10.30.0.0/24"]
         second["internal_dns"] = "10.30.0.10"
         with self.assertRaisesRegex(vpn.VpnHubError, "ambiguous domain overlap"):
             self.write_config(base_config([first, second]))
 
-    def test_domain_route_can_use_public_dns_without_internal_resolver(self):
+    def test_domain_route_uses_fakeip_without_a_manual_internal_resolver(self):
         client = valid_client()
         client["domains"] = ["service.example.com"]
         client["internal_dns"] = None
@@ -372,12 +372,44 @@ class VpnHubTestCase(unittest.TestCase):
 
         self.assertEqual(
             [server["tag"] for server in generated["dns"]["servers"]],
-            ["dns-public"],
+            ["dns-public", "dns-vpn-domains"],
         )
+        dns_rule = next(
+            rule for rule in generated["dns"]["rules"] if "domain" in rule
+        )
+        self.assertEqual(dns_rule["server"], "dns-vpn-domains")
         domain_route = next(
             rule for rule in generated["route"]["rules"] if "domain" in rule
         )
         self.assertEqual(domain_route["outbound"], "vpn-acme")
+        self.assertNotIn("domain_suffix", domain_route)
+
+    def test_database_hostname_needs_no_manual_internal_resolver(self):
+        client = valid_client()
+        client["domains"] = []
+        client["internal_dns"] = None
+
+        settings = self.write_config(base_config([client]))
+
+        self.assertEqual(settings.clients[0].databases[0].host, "db.internal.acme.example")
+        self.assertIn(
+            "dns-vpn-domains",
+            [server["tag"] for server in vpn.build_sing_box_config(settings)["dns"]["servers"]],
+        )
+
+    def test_wildcard_domain_routes_only_subdomains(self):
+        client = valid_client()
+        client["domains"] = ["*.service.example.com"]
+        client["databases"] = []
+        settings = self.write_config(base_config([client]))
+
+        generated = vpn.build_sing_box_config(settings)
+
+        domain_route = next(
+            rule for rule in generated["route"]["rules"] if "domain_suffix" in rule
+        )
+        self.assertEqual(domain_route["domain_suffix"], [".service.example.com"])
+        self.assertNotIn("domain", domain_route)
 
     def test_macos_lets_the_operating_system_select_the_tun_name(self):
         settings = self.write_config(base_config())
@@ -541,8 +573,8 @@ class VpnHubTestCase(unittest.TestCase):
 
     def test_version_output_parser(self):
         self.assertEqual(
-            vpn.parse_sing_box_version("sing-box version 1.13.12\nEnvironment: go1.25"),
-            "1.13.12",
+            vpn.parse_sing_box_version("sing-box version 1.13.14\nEnvironment: go1.25"),
+            "1.13.14",
         )
 
     def test_public_dns_must_be_https(self):

@@ -17,6 +17,7 @@
   let formVisible = $state(false);
   let original = $state<RouteValue | null>(null);
   let kind = $state<RouteKind>('domain');
+  let domainMatch = $state<'exact' | 'wildcard'>('exact');
   let value = $state('');
   let end = $state('');
   let alias = $state('');
@@ -31,9 +32,18 @@
     conflicts = [];
   }
 
+  function routeValueChanged() {
+    if (kind === 'domain' && value.trim().startsWith('*.')) {
+      domainMatch = 'wildcard';
+      value = value.trim().slice(2);
+    }
+    resetFeedback();
+  }
+
   function addRoute() {
     original = null;
     kind = 'domain';
+    domainMatch = 'exact';
     value = '';
     end = '';
     alias = '';
@@ -44,7 +54,12 @@
   function editRoute(route: RouteValue) {
     original = route;
     kind = route.kind;
-    value = route.kind === 'ip' ? route.value.replace(/\/(32|128)$/, '') : route.value;
+    domainMatch = route.kind === 'domain' && route.value.startsWith('*.') ? 'wildcard' : 'exact';
+    value = route.kind === 'ip'
+      ? route.value.replace(/\/(32|128)$/, '')
+      : route.kind === 'domain'
+        ? route.value.replace(/^\*\./, '')
+        : route.value;
     end = '';
     alias = route.alias ?? '';
     resetFeedback();
@@ -58,9 +73,13 @@
   }
 
   function input() {
+    const domain = value.trim().replace(/^\*\./, '');
+    const routeValue = kind === 'domain'
+      ? domainMatch === 'wildcard' ? `*.${domain}` : domain
+      : value;
     return {
       kind,
-      value,
+      value: routeValue,
       end: kind === 'network' && end ? end : undefined,
       alias: kind === 'ip' && alias.trim() ? alias.trim() : undefined
     };
@@ -140,18 +159,20 @@
             <option value="network">IP range / CIDR</option>
           </select>
         </label>
-        <label>
-          {kind === 'domain' ? 'Domain suffix' : kind === 'ip' ? 'IP address' : 'CIDR or first IP'}
-          <input bind:value oninput={resetFeedback} placeholder={kind === 'domain' ? 'corp.example' : kind === 'ip' ? '10.20.0.8' : '10.20.0.0/24'} />
-          {#if kind === 'domain'}
-            <small>The domain and all its subdomains are routed. A leading <code>*.</code> is accepted and removed when stored.</small>
-          {/if}
-        </label>
-        {#if kind === 'domain' && !vpn.internal_dns_configured}
-          <p class="warning" role="status">
-            This VPN has no internal DNS server configured. Private domain names will not resolve until <code>internal_dns</code> is set in <code>clients.json</code> and the routes are applied again.
-          </p>
+        {#if kind === 'domain'}
+          <label>
+            Domain match
+            <select bind:value={domainMatch} onchange={resetFeedback}>
+              <option value="exact">Exact domain</option>
+              <option value="wildcard">Subdomains (wildcard)</option>
+            </select>
+            <small>{domainMatch === 'exact' ? 'Matches only this exact hostname.' : 'Matches subdomains, but not the base domain itself.'}</small>
+          </label>
         {/if}
+        <label>
+          {kind === 'domain' ? 'Domain' : kind === 'ip' ? 'IP address' : 'CIDR or first IP'}
+          <input bind:value oninput={routeValueChanged} placeholder={kind === 'domain' ? 'corp.example' : kind === 'ip' ? '10.20.0.8' : '10.20.0.0/24'} />
+        </label>
         {#if kind === 'network'}
           <label>
             Last IP <span>(optional when CIDR is used)</span>
@@ -275,6 +296,5 @@
   .row-actions button.danger-text { color: var(--coral); }
   .empty-routes { padding: 2rem; border: 1px dashed var(--line-strong); text-align: center; }
   .empty-routes p { margin: 0.5rem 0 0; color: var(--muted); font-size: 0.78rem; }
-  .warning { margin: 0; padding: 0.75rem; border: 1px solid color-mix(in srgb, var(--amber) 45%, transparent); color: var(--amber); background: color-mix(in srgb, var(--amber) 8%, transparent); font-size: 0.76rem; line-height: 1.45; }
   .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); }
 </style>

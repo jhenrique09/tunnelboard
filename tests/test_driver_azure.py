@@ -51,9 +51,15 @@ def azure_xml(**overrides) -> str:
         "transportprotocol": "TCP",
     }
     fields.update(overrides)
-    return "<AzVpnProfile>" + "".join(
+    dnsservers = fields.pop("dnsservers", None)
+    raw = "<AzVpnProfile>" + "".join(
         f"<{name}>{value}</{name}>" for name, value in fields.items() if value is not None
-    ) + "</AzVpnProfile>"
+    )
+    if dnsservers is not None:
+        raw += "<dnsservers>" + "".join(
+            f"<dnsserver>{value}</dnsserver>" for value in dnsservers
+        ) + "</dnsservers>"
+    return raw + "</AzVpnProfile>"
 
 
 def token_for(**claims) -> str:
@@ -110,10 +116,21 @@ class RecordingWriter:
 
 class ProfileParsingTest(unittest.TestCase):
     def test_a_complete_profile_is_read(self):
-        parsed = profiles.parse(azure_xml())
+        parsed = profiles.parse(azure_xml(dnsservers=("10.20.0.10", "2001:db8::53")))
         self.assertEqual(parsed.fqdn, FQDN)
         self.assertEqual(parsed.protocol, "tcp")
         self.assertEqual(parsed.scope, f"{AUDIENCE}/.default")
+        self.assertEqual(parsed.dns_servers, ("10.20.0.10", "2001:db8::53"))
+
+    def test_dns_servers_are_validated_and_deduplicated(self):
+        parsed = profiles.parse(
+            azure_xml(dnsservers=("10.20.0.10", "10.20.0.10"))
+        )
+        self.assertEqual(parsed.dns_servers, ("10.20.0.10",))
+
+        with self.assertRaises(profiles.ProfileError) as raised:
+            profiles.parse(azure_xml(dnsservers=("not-an-address",)))
+        self.assertIn("dnsserver", str(raised.exception))
 
     def test_the_certificate_name_is_the_guid_not_the_connection_fqdn(self):
         # The gateway answers on azuregateway-<guid>-<suffix> but presents a
@@ -204,6 +221,17 @@ class RenderedProfileTest(unittest.TestCase):
         # They are installed inside this container's namespace, which is how the
         # proxy reaches anything at all.
         self.assertNotIn("route-noexec", self.rendered())
+
+    def test_pushed_dns_is_applied_by_the_driver_owned_hook(self):
+        rendered = self.rendered()
+        self.assertIn("script-security 2", rendered)
+        self.assertIn("up /usr/local/bin/vpnhub-dns-hook", rendered)
+        self.assertIn("down /usr/local/bin/vpnhub-dns-hook", rendered)
+
+    def test_profile_dns_is_exposed_to_the_driver_owned_hook(self):
+        rendered = self.rendered(dnsservers=("10.20.0.10", "10.20.0.11"))
+        self.assertIn("dhcp-option DNS 10.20.0.10", rendered)
+        self.assertIn("dhcp-option DNS 10.20.0.11", rendered)
 
     def test_a_udp_profile_renders_a_udp_remote(self):
         self.assertIn(f"remote {FQDN} 443 udp", self.rendered(transportprotocol="UDP"))

@@ -20,7 +20,7 @@ from vpnhub.route_apply import RouteApplyStatus
 def configuration():
     return {
         "sing_box": {
-            "version": "1.13.12",
+            "version": "1.13.14",
             "tun_address": "172.19.0.1/30",
             "tun_mtu": 1500,
             "public_dns": "https://1.1.1.1/dns-query",
@@ -77,7 +77,7 @@ class ApiTestCase(unittest.IsolatedAsyncioTestCase):
         def install_sing_box(config_path):
             self.install_calls.append(config_path)
             return InstallationResult(
-                "1.13.12",
+                "1.13.14",
                 Path(self.temporary.name) / "data/runtime/sing-box",
                 "sing-box-test.tar.gz",
                 "a" * 64,
@@ -178,22 +178,6 @@ class ApiTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(add.json()["code"], "route_conflict")
         self.assertEqual(add.json()["existing"], "10.0.0.0/24")
 
-    async def test_vpn_summary_reports_whether_internal_dns_is_configured(self):
-        document = configuration()
-        document["clients"][0]["internal_dns"] = "10.0.0.53"
-        self.config.write_text(json.dumps(document), encoding="utf-8")
-
-        response = await self.client.get("/api/v1/vpns")
-
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(
-            {
-                item["name"]: item["internal_dns_configured"]
-                for item in response.json()["items"]
-            },
-            {"alpha": True, "beta": False},
-        )
-
     async def test_ip_route_accepts_a_local_dns_alias(self):
         payload = {
             "kind": "ip",
@@ -224,6 +208,24 @@ class ApiTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(added.status_code, 200)
         routes = (await self.client.get("/api/v1/vpns/beta/routes")).json()["items"]
         self.assertEqual(routes[0]["alias"], "database.internal")
+
+    async def test_exact_and_wildcard_domain_routes_keep_their_identity(self):
+        for value in ("portal.internal", "*.apps.internal"):
+            response = await self.client.post(
+                "/api/v1/vpns/beta/routes",
+                json={"kind": "domain", "value": value},
+                headers=self.mutable_headers,
+            )
+            self.assertEqual(response.status_code, 200)
+
+        routes = (await self.client.get("/api/v1/vpns/beta/routes")).json()["items"]
+        self.assertEqual(
+            routes,
+            [
+                {"kind": "domain", "value": "portal.internal"},
+                {"kind": "domain", "value": "*.apps.internal"},
+            ],
+        )
 
     async def test_route_can_be_previewed_and_edited_atomically(self):
         added = await self.client.post(
@@ -308,7 +310,7 @@ class ApiTestCase(unittest.IsolatedAsyncioTestCase):
 
         response = await self.client.post(
             "/api/v1/prerequisites/install-sing-box",
-            json={"confirm_version": "1.13.12"},
+            json={"confirm_version": "1.13.14"},
             headers=self.mutable_headers,
         )
         self.assertEqual(response.status_code, 202)
@@ -319,7 +321,7 @@ class ApiTestCase(unittest.IsolatedAsyncioTestCase):
                 break
             await asyncio.sleep(0.01)
         self.assertEqual(operation.json()["status"], "succeeded")
-        self.assertEqual(operation.json()["result"]["version"], "1.13.12")
+        self.assertEqual(operation.json()["result"]["version"], "1.13.14")
         self.assertEqual(self.install_calls, [self.config])
 
     async def test_pending_routes_can_be_applied_asynchronously(self):

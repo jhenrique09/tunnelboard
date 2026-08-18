@@ -10,7 +10,7 @@ from vpnhub.singbox import InstallationResult
 
 CONFIG = {
     "sing_box": {
-        "version": "1.13.12",
+        "version": "1.13.14",
         "tun_address": "172.19.0.1/30",
         "tun_mtu": 1500,
         "public_dns": "https://1.1.1.1/dns-query",
@@ -30,7 +30,7 @@ class ConfiguredInstallationTestCase(unittest.TestCase):
             calls.append(list(arguments))
             if arguments[-1] == "version":
                 return subprocess.CompletedProcess(
-                    arguments, 0, "sing-box version 1.13.12\n", ""
+                    arguments, 0, "sing-box version 1.13.14\n", ""
                 )
             generated = Path(arguments[-1])
             self.assertEqual(json.loads(generated.read_text())["route"]["rules"][0]["action"], "sniff")
@@ -49,7 +49,7 @@ class ConfiguredInstallationTestCase(unittest.TestCase):
                 config, installer=installer, runner=runner
             )
 
-        self.assertEqual(result.version, "1.13.12")
+        self.assertEqual(result.version, "1.13.14")
         self.assertEqual(calls[0][-1], "version")
         self.assertEqual(calls[1][1:3], ["check", "-c"])
 

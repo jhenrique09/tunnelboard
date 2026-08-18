@@ -111,11 +111,11 @@ describe('VpnHubClient', () => {
   it('sends the pinned version confirmation for sing-box installation', async () => {
     const transport = new RecordingTransport();
     const client = new VpnHubClient(transport);
-    const operation = await client.installSingBox('1.13.12');
+    const operation = await client.installSingBox('1.13.14');
     expect(operation.id).toBe('install-1');
     expect(transport.calls[0]).toMatchObject({
       path: '/api/v1/prerequisites/install-sing-box',
-      init: { method: 'POST', body: JSON.stringify({ confirm_version: '1.13.12' }) }
+      init: { method: 'POST', body: JSON.stringify({ confirm_version: '1.13.14' }) }
     });
   });
 

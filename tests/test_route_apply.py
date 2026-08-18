@@ -12,7 +12,7 @@ from vpnhub.route_apply import RouteApplyService
 def config(install_path: Path):
     return {
         "sing_box": {
-            "version": "1.13.12",
+            "version": "1.13.14",
             "tun_address": "172.19.0.1/30",
             "tun_mtu": 1500,
             "public_dns": "https://1.1.1.1/dns-query",

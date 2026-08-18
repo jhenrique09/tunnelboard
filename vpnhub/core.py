@@ -48,7 +48,7 @@ ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_CONFIG = ROOT / "clients.json"
 DEFAULT_CONFIG_TEMPLATE = ROOT / "clients.example.json"
 TEMPLATES_DIR = ROOT / "templates"
-SUPPORTED_SING_BOX_VERSION = "1.13.12"
+SUPPORTED_SING_BOX_VERSION = "1.13.14"
 DRIVER_CONFIG_NAME = "driver.json"
 # Every driver image mounts the client bundle read-only here, so a profile that
 # references a certificate by relative name is rewritten to this prefix.
@@ -155,11 +155,34 @@ def default_install_path(project_root: Path = ROOT) -> Path:
 
 def normalized_domain(value: Any, label: str) -> str:
     domain = require_string(value, label).lower().rstrip(".")
-    if domain.startswith("*."):
-        domain = domain[2:]
     if not DOMAIN_RE.fullmatch(domain):
         raise VpnHubError(f"{label} is not a valid domain: {value!r}")
     return domain
+
+
+def normalized_domain_pattern(value: Any, label: str) -> str:
+    pattern = require_string(value, label).lower().rstrip(".")
+    wildcard = pattern.startswith("*.")
+    domain = normalized_domain(pattern[2:] if wildcard else pattern, label)
+    return f"*.{domain}" if wildcard else domain
+
+
+def domain_patterns_overlap(first: str, second: str) -> bool:
+    first_wildcard = first.startswith("*.")
+    second_wildcard = second.startswith("*.")
+    first_domain = first[2:] if first_wildcard else first
+    second_domain = second[2:] if second_wildcard else second
+    if not first_wildcard and not second_wildcard:
+        return first_domain == second_domain
+    if first_wildcard and second_wildcard:
+        return (
+            first_domain == second_domain
+            or first_domain.endswith(f".{second_domain}")
+            or second_domain.endswith(f".{first_domain}")
+        )
+    wildcard_domain = first_domain if first_wildcard else second_domain
+    exact_domain = second_domain if first_wildcard else first_domain
+    return exact_domain.endswith(f".{wildcard_domain}")
 
 
 def validate_relative_path(value: Any, label: str) -> str:
@@ -378,7 +401,7 @@ def parse_clients(items: list[Any]) -> tuple[Client, ...]:
                 )
 
         domains = tuple(
-            normalized_domain(value, f"{label}.domains[{offset}]")
+            normalized_domain_pattern(value, f"{label}.domains[{offset}]")
             for offset, value in enumerate(require_list(item.get("domains", []), f"{label}.domains"))
         )
         if len(domains) != len(set(domains)):
@@ -468,10 +491,6 @@ def parse_clients(items: list[Any]) -> tuple[Client, ...]:
         if len(test_hosts) != len(set(test_hosts)):
             raise VpnHubError(f"{label}.test_hosts contains duplicates")
 
-        if (test_hosts or any(not is_ip_address(database.host) for database in databases)) and not internal_dns:
-            raise VpnHubError(
-                f"{label}.internal_dns is required for database hostnames"
-            )
         for database in databases:
             if not is_ip_address(database.host):
                 continue
@@ -522,7 +541,7 @@ def validate_domain_overlap(clients: Sequence[Client]) -> None:
         for right_name, right in entries[offset + 1 :]:
             if left_name == right_name:
                 continue
-            if left == right or left.endswith(f".{right}") or right.endswith(f".{left}"):
+            if domain_patterns_overlap(left, right):
                 raise VpnHubError(
                     f"ambiguous domain overlap: {left_name} {left} conflicts with "
                     f"{right_name} {right}"
@@ -542,11 +561,7 @@ def validate_alias_overlap(clients: Sequence[Client]) -> None:
     ]
     for alias_owner, alias_name in aliases:
         for domain_owner, domain in routed_domains:
-            if (
-                alias_name == domain
-                or alias_name.endswith(f".{domain}")
-                or domain.endswith(f".{alias_name}")
-            ):
+            if domain_patterns_overlap(alias_name, domain):
                 raise VpnHubError(
                     f"local alias overlap: {alias_owner} {alias_name} conflicts with "
                     f"{domain_owner} {domain}"
@@ -631,6 +646,19 @@ def build_sing_box_config(
             }
         )
 
+    if any(
+        client_routing_domains(client) and not client.internal_dns
+        for client in settings.clients
+    ):
+        dns_servers.append(
+            {
+                "type": "fakeip",
+                "tag": "dns-vpn-domains",
+                "inet4_range": "198.18.0.0/15",
+                "inet6_range": "fc00::/18",
+            }
+        )
+
     for client in settings.clients:
         domains = client_routing_domains(client)
         outbounds.append(
@@ -653,10 +681,13 @@ def build_sing_box_config(
                 {**alias_rule, "action": "route", "outbound": client.tag}
             )
         if domains:
-            domain_rule = {
-                "domain": list(domains),
-                "domain_suffix": [f".{domain}" for domain in domains],
-            }
+            exact_domains = [domain for domain in domains if not domain.startswith("*.")]
+            suffix_domains = [f".{domain[2:]}" for domain in domains if domain.startswith("*.")]
+            domain_rule: dict[str, Any] = {}
+            if exact_domains:
+                domain_rule["domain"] = exact_domains
+            if suffix_domains:
+                domain_rule["domain_suffix"] = suffix_domains
             if client.internal_dns:
                 dns_tag = f"dns-{client.name}"
                 dns_servers.append(
@@ -670,6 +701,14 @@ def build_sing_box_config(
                 )
                 dns_rules.append(
                     {**domain_rule, "action": "route", "server": dns_tag}
+                )
+            else:
+                dns_rules.append(
+                    {
+                        **domain_rule,
+                        "action": "route",
+                        "server": "dns-vpn-domains",
+                    }
                 )
             route_rules.append(
                 {**domain_rule, "action": "route", "outbound": client.tag}

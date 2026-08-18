@@ -30,7 +30,7 @@ from pathlib import Path
 from typing import Any
 
 
-HELPER_VERSION = "4"
+HELPER_VERSION = "5"
 HELPER_LABEL = "io.vpnhub.helper"
 INSTALL_ROOT = Path("/Library/Application Support/VPNHub")
 HELPER_PATH = Path("/Library/PrivilegedHelperTools/io.vpnhub.helper.py")
@@ -295,6 +295,17 @@ def validate_config_document(document: Any) -> dict[str, Any]:
             )
             if server.get("detour") not in socks_tags:
                 raise HelperError("internal DNS must detour through a VPN SOCKS outbound")
+        elif server_type == "fakeip":
+            _require_keys(
+                server,
+                {"type", "tag", "inet4_range", "inet6_range"},
+                f"dns.servers[{index}]",
+            )
+            if (
+                server.get("inet4_range") != "198.18.0.0/15"
+                or server.get("inet6_range") != "fc00::/18"
+            ):
+                raise HelperError("the FakeIP DNS ranges are invalid")
         else:
             raise HelperError(f"unsupported privileged DNS server type: {server_type}")
         tag = server.get("tag")

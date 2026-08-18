@@ -143,7 +143,6 @@ export interface VpnSummary {
   // operation that ended is still answerable from the connection itself.
   challenge: AuthChallenge | null;
   socks_port: number;
-  internal_dns_configured: boolean;
   credentials_configured: boolean;
   status: VpnStatus;
   health: string | null;

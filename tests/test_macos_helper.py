@@ -22,7 +22,7 @@ from vpnhub.macos_helper import install_macos_privileged_helper
 
 CONFIG = {
     "sing_box": {
-        "version": "1.13.12",
+        "version": "1.13.14",
         "tun_address": "172.19.0.1/30",
         "tun_mtu": 1500,
         "public_dns": "https://1.1.1.1/dns-query",
@@ -102,7 +102,7 @@ class MacOSPrivilegedHelperTestCase(unittest.TestCase):
             settings = load_settings(config_path)
             helper_source = root / "macos_privileged_helper.py"
             helper_source.write_text("print('helper')\n", encoding="utf-8")
-            binary = root / "data/runtime/sing-box/1.13.12/sing-box"
+            binary = root / "data/runtime/sing-box/1.13.14/sing-box"
             binary.parent.mkdir(parents=True)
             binary.write_bytes(b"binary")
             binary.chmod(0o755)
@@ -198,7 +198,7 @@ class MacOSPrivilegedHelperTestCase(unittest.TestCase):
                 calls.append(arguments)
                 if arguments[-1:] == ["version"]:
                     return subprocess.CompletedProcess(
-                        arguments, 0, "sing-box version 1.13.12\n", ""
+                        arguments, 0, "sing-box version 1.13.14\n", ""
                     )
                 if arguments[:2] == ["launchctl", "print"]:
                     return subprocess.CompletedProcess(arguments, 1, "", "not loaded")
@@ -208,7 +208,7 @@ class MacOSPrivilegedHelperTestCase(unittest.TestCase):
                 source_helper=str(source_helper),
                 source_binary=str(source_binary),
                 python=str(python_path),
-                version="1.13.12",
+                version="1.13.14",
                 uid=501,
             )
             with (
@@ -383,6 +383,19 @@ class ResolverDomainsTestCase(unittest.TestCase):
 
     def test_suffix_rules_drop_the_leading_dot(self):
         self.assertEqual(HELPER.resolver_domain(".corp.example.com"), "corp.example.com")
+
+    def test_fakeip_server_for_container_side_dns_is_accepted(self):
+        config = self.generated_config()
+        config["dns"]["servers"].append(
+            {
+                "type": "fakeip",
+                "tag": "dns-vpn-domains",
+                "inet4_range": "198.18.0.0/15",
+                "inet6_range": "fc00::/18",
+            }
+        )
+
+        HELPER.validate_config_document(config)
 
 
 class ResolverFilesTestCase(unittest.TestCase):
