@@ -555,6 +555,18 @@ class ChallengeLifecycleTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(observation.challenge and observation.challenge.id, challenge.id)
         self.assertEqual(observation.challenge and observation.challenge.callback_port, 8020)
 
+    async def test_a_browser_challenge_clears_when_the_plugin_stops_reporting_it(self):
+        agent = self.build()
+        await self.raise_challenge(agent)
+
+        # Browser flows complete through their callback, not through auth-submit.
+        self.plugin.next_state = VendorState(TunnelState.CONNECTING)
+        await agent._cycle()
+
+        observation = agent.observation()
+        self.assertIs(observation.state, TunnelState.CONNECTING)
+        self.assertIsNone(observation.challenge)
+
     async def test_the_observation_carries_the_time_the_request_has_left(self):
         # The window a plugin declares is the initial one. What a poller can act on is
         # what is left, and only this process knows the deadline.

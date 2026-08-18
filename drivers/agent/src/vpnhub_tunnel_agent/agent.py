@@ -358,8 +358,10 @@ class DriverAgent:
 
     def _record_challenge(self, vendor: VendorState) -> None:
         if vendor.challenge is None:
-            if self._challenge is not None and self._challenge.answered:
-                self._challenge = None
+            # The plugin owns whether its question is still pending. Browser-based
+            # flows can complete through a callback without an auth-submit command,
+            # so `answered` is not the authority for their lifecycle.
+            self._challenge = None
             return
         if self._challenge and self._challenge.challenge.id == vendor.challenge.id:
             if self._clock().time() > self._challenge.deadline:
