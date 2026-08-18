@@ -212,17 +212,23 @@ class AzurePlugin(TunnelPlugin):
             elif code and self._exchange.matches(state):
                 self._code = code
                 body = REDIRECT_BODY
-            else:
-                # A mismatched state is the one thing this listener must refuse: it
-                # means the code did not come from the request we started. The pending
-                # sign-in is left alone on purpose — an old link being opened must not
-                # be able to fail the sign-in the operator is in the middle of.
+            elif code:
+                # A mismatched state is the one thing this listener must refuse: the
+                # code did not come from the request we started. The pending sign-in is
+                # left alone on purpose — an old link being opened must not be able to
+                # fail the one the operator is in the middle of.
                 body = REDIRECT_STALE
                 self._stale_redirect = True
                 self.context.log(
                     "discarded a redirect from an earlier sign-in attempt; the link "
                     "that was opened is not the current one"
                 )
+            else:
+                # No code at all: the browser asking for a favicon after rendering the
+                # page, or something probing the port. Calling that a stale sign-in
+                # link was actively misleading — it is the message that sent this
+                # investigation after the wrong thing.
+                self.context.log("ignored a request to the callback with no sign-in code")
         except (asyncio.TimeoutError, OSError, IndexError, UnicodeDecodeError):
             pass
         finally:

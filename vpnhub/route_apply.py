@@ -25,6 +25,7 @@ from .core import (
     tun_interface_state,
 )
 from .errors import ServiceSetupError, VpnHubError
+from .routes import client_routes
 from .services import native_service_logs
 
 
@@ -140,19 +141,26 @@ class RouteApplyService:
 
         Built from the current source rather than from ``generated/``, because a
         route edit changes ``clients.json`` without regenerating anything.
+
+        A connection with no routes is never pending. Its outbound is missing from the
+        installed configuration, which is a true difference and a useless one: there is
+        no routing of its own to be in or out of effect, and saying otherwise invites a
+        privileged service restart that changes nothing the operator can observe. The
+        outbound installs with the connection's first route.
         """
         settings = load_settings(config_path)
+        routed = [client for client in settings.clients if client_routes(client)]
         try:
             desired = build_sing_box_config(settings)
         except VpnHubError:
-            return tuple(client.name for client in settings.clients)
+            return tuple(client.name for client in routed)
         try:
             installed = json.loads(settings.install_path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
             installed = {}
         return tuple(
             client.name
-            for client in settings.clients
+            for client in routed
             if client_config_slice(desired, client)
             != client_config_slice(installed, client)
         )

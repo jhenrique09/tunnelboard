@@ -244,6 +244,23 @@ class PendingClientsTestCase(unittest.TestCase):
 
             self.assertEqual(RouteApplyService().pending_clients(source), ("beta",))
 
+    def test_a_connection_with_no_routes_is_never_pending(self):
+        # Its outbound is missing from the installed configuration, which is true and
+        # useless: there is no routing of its own to be in or out of effect, and saying
+        # otherwise asks the operator to restart a privileged service for nothing.
+        with tempfile.TemporaryDirectory() as temporary:
+            source, target = self.build(
+                temporary, [vpn_client("alpha", 1, subnets=["10.1.0.0/24"])]
+            )
+            self.install_current(source, target)
+            document = json.loads(source.read_text(encoding="utf-8"))
+            document["clients"].append(vpn_client("beta", 2, subnets=[]))
+            source.write_text(json.dumps(document), encoding="utf-8")
+            (Path(temporary) / "clients/beta").mkdir(parents=True, exist_ok=True)
+            (Path(temporary) / "clients/beta/beta.ovpn").write_text("c\n", encoding="utf-8")
+
+            self.assertEqual(RouteApplyService().pending_clients(source), ())
+
     def test_every_client_is_pending_without_an_installed_configuration(self):
         with tempfile.TemporaryDirectory() as temporary:
             source, _target = self.build(
