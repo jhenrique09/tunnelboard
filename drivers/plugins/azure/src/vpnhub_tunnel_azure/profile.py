@@ -150,6 +150,7 @@ def render_openvpn(
     profile: AzureProfile,
     *,
     management_socket: str,
+    tmp_dir: str,
 ) -> str:
     """Emit a complete OpenVPN profile. Nothing needs appending by hand."""
     certificate_name = profile.certificate_name
@@ -167,7 +168,8 @@ dev tun
 remote {profile.fqdn} 443 {remote_protocol}
 resolv-retry infinite
 nobind
-persist-key
+# The container root is read-only. Runtime state belongs to its private tmpfs.
+tmp-dir {tmp_dir}
 persist-tun
 
 # Server identity. The certificate is issued to the gateway's guid, not to the

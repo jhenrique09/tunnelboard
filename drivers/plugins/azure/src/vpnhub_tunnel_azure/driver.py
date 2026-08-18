@@ -71,6 +71,7 @@ KIND = "azure"
 BINARY = "openvpn"
 TUN_PREFIXES = ("tun",)
 GENERATED_PROFILE = f"{RUNTIME_DIRECTORY}/azure.ovpn"
+RUNTIME_TMP = f"{RUNTIME_DIRECTORY}/tmp"
 MANAGEMENT_SOCKET = f"{RUNTIME_DIRECTORY}/management.sock"
 SIGN_IN_EXPIRY = 600
 REDIRECT_BODY = (
@@ -327,8 +328,14 @@ class AzurePlugin(TunnelPlugin):
         assert self._profile is not None
         generated = Path(GENERATED_PROFILE)
         generated.parent.mkdir(parents=True, exist_ok=True)
+        Path(RUNTIME_TMP).mkdir(parents=True, exist_ok=True)
+        Path(RUNTIME_TMP).chmod(0o700)
         generated.write_text(
-            profiles.render_openvpn(self._profile, management_socket=MANAGEMENT_SOCKET),
+            profiles.render_openvpn(
+                self._profile,
+                management_socket=MANAGEMENT_SOCKET,
+                tmp_dir=RUNTIME_TMP,
+            ),
             encoding="utf-8",
         )
         generated.chmod(0o600)

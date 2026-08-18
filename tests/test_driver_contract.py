@@ -252,6 +252,33 @@ class DependencyDirectionTest(unittest.TestCase):
                 with self.subTest(image=dockerfile.parent.name, forbidden=name):
                     self.assertNotIn(name, source)
 
+    def test_openvpn_images_share_the_same_runtime_envelope(self):
+        common = (
+            "PIP_NO_INDEX=1",
+            "PYTHONDONTWRITEBYTECODE=1",
+            "ca-certificates",
+            "iproute2",
+            "nftables",
+            "python3",
+            "tini",
+            "mkdir -p /vpnhub/config /run/vpnhub",
+            "chmod 700 /run/vpnhub",
+            'io.vpnhub.driver.contract="1"',
+            'io.vpnhub.driver.publishable="false"',
+            'ENTRYPOINT ["/usr/bin/tini", "--", "vpnhub-driver"]',
+            'CMD ["serve", "--config", "/vpnhub/config/driver.json"]',
+            "HEALTHCHECK --interval=10s --timeout=5s --start-period=30s --retries=3",
+            'CMD ["vpnhub-driver", "health"]',
+        )
+        for kind in ("openvpn", "azure"):
+            source = (
+                ROOT / "drivers/images" / kind / "Dockerfile"
+            ).read_text(encoding="utf-8")
+            runtime = source.split(" AS runtime", 1)[1]
+            for requirement in common:
+                with self.subTest(image=kind, requirement=requirement):
+                    self.assertIn(requirement, runtime)
+
 
 if __name__ == "__main__":
     unittest.main()

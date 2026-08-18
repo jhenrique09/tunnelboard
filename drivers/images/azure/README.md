@@ -47,12 +47,33 @@ authentication meets the same 2 KB ceiling.
 
 ## What it needs from the container runtime
 
-- `NET_ADMIN`, with every other capability dropped.
+- `NET_ADMIN`, with every other capability dropped, `no-new-privileges` on and a
+  read-only root filesystem.
 - `/dev/net/tun`.
 - Published ports: `127.0.0.1:<assigned>:1080/tcp` for the endpoint, and
   `127.0.0.1:2023:2023/tcp` for the Entra sign-in redirect.
 
 No `--privileged`, and none of the PPP device-cgroup work the Fortinet driver needs.
+The generated OpenVPN profile points temporary files at `/run/vpnhub/tmp`, a private
+directory on the container's ephemeral `/run` tmpfs, because the root filesystem
+remains read-only.
+
+This is the same runtime envelope as the generic `openvpn` image: Ubuntu base,
+offline-built agent/contract/plugin wheels, `tini`, `nftables`, `iproute2`, a Unix
+management socket under `/run/vpnhub`, the agent-owned healthcheck, and no compiler,
+package cache, HTTP framework or database in the final stage. The intentional
+differences are the locally compiled OpenVPN binary, its two reviewed patches, and
+the Azure plugin that owns Entra authentication.
+
+## Building
+
+```sh
+python3 vpn.py drivers build azure
+```
+
+As with the generic image, the build works without overrides and records the image
+it produced locally. `digests.lock` can pin the base, source version and source
+checksum when exact reproduction is required.
 
 ## The sign-in, and the port that is not ours to choose
 

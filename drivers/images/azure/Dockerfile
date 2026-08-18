@@ -1,7 +1,12 @@
 # VPN Hub tunnel driver image: Azure point-to-site with Microsoft Entra ID.
 #
-# Build context is `drivers/`. It builds as-is; every version below can be
-# overridden from `digests.lock` when a build has to be reproduced exactly.
+# Build context is `drivers/`, so the contract, the agent and this plugin are all
+# reachable without a package index.
+#
+# It builds as-is and tracks security updates from the base suite. Build arguments
+# can be overridden from `digests.lock` when a particular build has to be reproduced
+# exactly. OpenVPN itself stays on the released version below until its two patches
+# are reviewed against a newer release.
 #
 # Nothing here is Microsoft's. The gateway speaks stock OpenVPN with the Entra
 # access token as the password, so this builds released OpenVPN source with two
@@ -20,7 +25,7 @@ ARG OPENVPN_VERSION=2.7.6
 # Optional. The release tarball is served over HTTPS from the project's own update
 # host; supply a checksum when a build has to be reproduced exactly.
 ARG OPENVPN_SHA256=
-ENV DEBIAN_FRONTEND=noninteractive
+ENV DEBIAN_FRONTEND=noninteractive PIP_NO_INDEX=1 PIP_DISABLE_PIP_VERSION_CHECK=1
 
 RUN apt-get update \
  && apt-get install --yes --no-install-recommends \
@@ -56,6 +61,8 @@ RUN set -eu; \
 COPY contract /pkg/contract
 COPY agent /pkg/agent
 COPY plugins/azure /pkg/plugin
+# These three Python packages have no third-party runtime dependencies. Their wheel
+# build therefore follows the same offline path as the generic OpenVPN image.
 # Build isolation is off because it is the one thing here that would reach for an
 # index: it installs the build requirement itself, ignoring the setuptools the
 # stage already installed from the distribution. That one does the build instead.
@@ -77,8 +84,9 @@ ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
 
-RUN apt-get update \
- && apt-get install --yes --no-install-recommends \
+RUN set -eu; \
+    apt-get update; \
+    apt-get install --yes --no-install-recommends \
       ca-certificates \
       iproute2 \
       libcap-ng0 \
@@ -88,8 +96,8 @@ RUN apt-get update \
       libssl3 \
       nftables \
       python3 \
-      tini \
- && rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*.deb
+      tini; \
+    rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*.deb
 
 COPY --from=builder /opt/openvpn-azure /opt/openvpn-azure
 # Installed from the verified wheelhouse only. No index is reachable at any point,
@@ -98,9 +106,13 @@ COPY --from=builder /pyroot /
 
 ENV PATH="/opt/openvpn-azure/sbin:${PATH}"
 
+# Read-only mounts and ephemeral state. Nothing durable lives in the image, and the
+# derived profile the driver renders is written under /run.
 RUN mkdir -p /vpnhub/config /run/vpnhub \
  && chmod 700 /run/vpnhub
 
+# Record what this build actually produced, so a running container can be asked
+# what it is without trusting the tag it was started from.
 RUN set -eu; \
     { \
       echo "openvpn=$(openvpn --version | head -n 1)"; \
@@ -115,8 +127,12 @@ LABEL io.vpnhub.driver.kind="azure" \
       io.vpnhub.driver.contract="1" \
       io.vpnhub.driver.publishable="false"
 
+# tini reaps whatever the client leaves behind. The agent runs as PID 2 rather than
+# PID 1 for exactly that reason.
 ENTRYPOINT ["/usr/bin/tini", "--", "vpnhub-driver"]
 CMD ["serve", "--config", "/vpnhub/config/driver.json"]
 
+# Health is the agent's own conjunction: connected, kill switch loaded, endpoint
+# accepting. It contacts no third-party service.
 HEALTHCHECK --interval=10s --timeout=5s --start-period=30s --retries=3 \
   CMD ["vpnhub-driver", "health"]

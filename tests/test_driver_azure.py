@@ -127,7 +127,9 @@ class ProfileParsingTest(unittest.TestCase):
         parsed = profiles.parse(azure_xml(fqdn="gateway.example.com"))
         self.assertIsNone(parsed.certificate_name)
         rendered = profiles.render_openvpn(
-            parsed, management_socket="/run/vpnhub/management.sock"
+            parsed,
+            management_socket="/run/vpnhub/management.sock",
+            tmp_dir="/run/vpnhub/tmp",
         )
         self.assertNotIn("verify-x509-name", rendered)
 
@@ -161,7 +163,13 @@ class RenderedProfileTest(unittest.TestCase):
         return profiles.render_openvpn(
             profiles.parse(azure_xml(**overrides)),
             management_socket="/run/vpnhub/management.sock",
+            tmp_dir="/run/vpnhub/tmp",
         )
+
+    def test_the_client_uses_the_private_runtime_tmpfs(self):
+        rendered = self.rendered()
+        self.assertIn("tmp-dir /run/vpnhub/tmp", rendered)
+        self.assertNotIn("persist-key", rendered)
 
     def test_the_control_channel_options_the_gateway_requires_are_present(self):
         # Either one wrong and the gateway resets before answering, which reads as
