@@ -70,6 +70,12 @@
   }
 </script>
 
+<svelte:window
+  onkeydown={(event) => {
+    if (event.key === 'Escape' && !submitting) close();
+  }}
+/>
+
 <div class="scrim" role="presentation">
   <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="auth-title">
     <header>
@@ -77,6 +83,9 @@
         <p class="eyebrow">{challenge.client}</p>
         <h2 id="auth-title">Sign in to continue</h2>
       </div>
+      <!-- Closing is not cancelling: the sign-in stays pending and the connection
+           card offers it again. Cancelling it is the other button, and says so. -->
+      <button class="close" aria-label="Close" disabled={submitting} onclick={close}>×</button>
     </header>
 
     <section>
@@ -86,7 +95,8 @@
         <div class="sso">
           <p>
             This sign-in happens in your own browser. Open the link, complete it, and the
-            connection continues on its own.
+            connection continues on its own. You can close this window meanwhile; the
+            connection card brings it back.
           </p>
           {#if challenge.sign_in_url}
             <!-- Opened only by an explicit operator action: the web interface never
@@ -138,8 +148,6 @@
       <button class="button secondary" disabled={submitting} onclick={cancel}>Cancel sign-in</button>
       {#if !browserSignIn}
         <button class="button" disabled={!complete || submitting} onclick={submit}>Sign in</button>
-      {:else}
-        <button class="button secondary" disabled={submitting} onclick={close}>Hide</button>
       {/if}
     </footer>
   </div>
@@ -149,7 +157,10 @@
   .scrim { position: fixed; inset: 0; z-index: 40; display: grid; place-items: center; padding: 1rem; background: rgba(2, 7, 12, 0.94); }
   .dialog { width: min(30rem, 100%); border: 1px solid var(--line-strong); background: var(--panel); box-shadow: 0 1.5rem 6rem rgba(0, 0, 0, 0.55); }
   header, footer { padding: 1.1rem 1.35rem; }
-  header { border-bottom: 1px solid var(--line); }
+  header { display: flex; align-items: flex-start; justify-content: space-between; gap: 0.9rem; border-bottom: 1px solid var(--line); }
+  .close { padding: 0 0.35rem; border: 0; background: none; color: var(--muted); font-size: 1.35rem; line-height: 1; cursor: pointer; }
+  .close:hover:not(:disabled) { color: var(--text); }
+  .close:disabled { cursor: default; opacity: 0.5; }
   footer { display: flex; justify-content: flex-end; gap: 0.6rem; border-top: 1px solid var(--line); }
   h2 { margin: 0.15rem 0 0; font-size: 1.05rem; }
   section { display: grid; gap: 1rem; padding: 1.4rem 1.35rem; }
