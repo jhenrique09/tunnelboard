@@ -101,15 +101,27 @@
           {#if challenge.sign_in_url}
             <!-- Opened only by an explicit operator action: the web interface never
                  opens a browser on its own. -->
-            <a
-              class="button"
-              href={challenge.sign_in_url}
-              target="_blank"
-              rel="noreferrer noopener"
-              onclick={() => (opened = true)}
-            >Open the sign-in page</a>
             {#if opened}
-              <p class="waiting" aria-live="polite">Waiting for the gateway to confirm…</p>
+              <p class="waiting" aria-live="polite">
+                <span class="spinner" aria-hidden="true"></span>
+                Waiting for the gateway to confirm…
+              </p>
+              <!-- Kept available: a browser window closed too early, or a sign-in
+                   that was abandoned halfway, needs the page again. -->
+              <a
+                class="button secondary"
+                href={challenge.sign_in_url}
+                target="_blank"
+                rel="noreferrer noopener"
+              >Open the sign-in page again</a>
+            {:else}
+              <a
+                class="button"
+                href={challenge.sign_in_url}
+                target="_blank"
+                rel="noreferrer noopener"
+                onclick={() => (opened = true)}
+              >Open the sign-in page</a>
             {/if}
           {:else}
             <p class="error">This connection has no sign-in address configured.</p>
@@ -168,7 +180,10 @@
   .sso { display: grid; gap: 0.7rem; }
   .sso p { margin: 0; color: var(--muted); font-size: 0.76rem; line-height: 1.5; }
   .sso a.button { justify-self: start; text-decoration: none; }
-  .waiting { color: var(--mint) !important; }
+  .waiting { display: flex; align-items: center; gap: 0.5rem; color: var(--mint) !important; }
+  .spinner { width: 0.8rem; height: 0.8rem; border: 2px solid rgba(73, 229, 180, 0.25); border-top-color: var(--mint); border-radius: 50%; animation: spin 0.8s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 2.4s; } }
   form { display: grid; gap: 0.8rem; }
   label { display: grid; gap: 0.4rem; color: var(--muted); font-size: 0.74rem; font-weight: 750; }
   small { color: #60727e; font-size: 0.7rem; font-weight: 400; line-height: 1.45; }

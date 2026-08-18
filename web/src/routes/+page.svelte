@@ -90,6 +90,25 @@
     }
   }
 
+  // A dialog opened from a card carries whatever challenge that poll reported, and the
+  // driver can issue a new one underneath it: a restart, an expiry, a cancelled
+  // attempt. The link in a stale dialog is then refused every single time it is
+  // opened — the state it carries belongs to a sign-in that no longer exists — so the
+  // open dialog follows the connection instead of holding a snapshot.
+  //
+  // Only while no operation is running: an operation is the source of its own
+  // challenge, and the connection list is not refreshed while one is in flight.
+  $effect(() => {
+    if (!challenge || activeOperation) return;
+    const current = vpns.find((item) => item.id === challenge?.client)?.challenge ?? null;
+    if (!current) {
+      challenge = null;
+    } else if (current.id !== challenge.id) {
+      hiddenChallenge = null;
+      challenge = current;
+    }
+  });
+
   async function check(deep: boolean) {
     checking = true;
     failure = '';
@@ -542,12 +561,16 @@
 {/if}
 
 {#if challenge}
-  <AuthChallengeDialog
-    {challenge}
-    {client}
-    onclose={() => {
-      hiddenChallenge = challenge?.id ?? null;
-      challenge = null;
-    }}
-  />
+  <!-- Keyed, so a challenge replaced underneath gets a fresh dialog rather than one
+       still showing what the operator did with the previous request. -->
+  {#key challenge.id}
+    <AuthChallengeDialog
+      {challenge}
+      {client}
+      onclose={() => {
+        hiddenChallenge = challenge?.id ?? null;
+        challenge = null;
+      }}
+    />
+  {/key}
 {/if}
