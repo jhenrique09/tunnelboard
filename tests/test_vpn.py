@@ -281,6 +281,7 @@ class VpnHubTestCase(unittest.TestCase):
         compose = (self.root / "generated/clients/acme/compose.yaml").read_text()
         self.assertIn('127.0.0.1:1081:1080/tcp', compose)
         self.assertIn('./config:/vpnhub/config:ro', compose)
+        self.assertIn('./resolv.conf:/etc/resolv.conf:rw', compose)
         self.assertIn('vpnhub-driver", "health"', compose)
         self.assertIn('cap_drop:\n      - ALL', compose)
         self.assertIn('restart: "on-failure:3"', compose)
@@ -293,6 +294,10 @@ class VpnHubTestCase(unittest.TestCase):
         )
         self.assertEqual(driver["kind"], "openvpn")
         self.assertEqual(driver["options"]["profile"], "acme.ovpn")
+        resolver = self.root / "generated/clients/acme/resolv.conf"
+        self.assertEqual(resolver.stat().st_mode & 0o777, 0o666)
+        self.assertEqual(resolver.parent.parent.parent.stat().st_mode & 0o777, 0o700)
+        self.assertIn("nameserver 127.0.0.11", resolver.read_text())
 
         generated = json.loads(
             (self.root / "generated/sing-box/config.json").read_text(encoding="utf-8")

@@ -263,6 +263,8 @@ class RuntimePreparationTest(unittest.TestCase):
         self.assertTrue((self.destination / "driver.json").is_file())
         compose = self.root / "generated/clients/customer-a/compose.yaml"
         self.assertIn("container_name: vpnhub-customer-a", compose.read_text())
+        resolver = self.root / "generated/clients/customer-a/resolv.conf"
+        self.assertEqual(resolver.stat().st_mode & 0o777, 0o666)
         # The generated tree holds client profiles and stays private, exactly as the
         # full generator leaves it.
         self.assertEqual((self.root / "generated").stat().st_mode & 0o777, 0o700)
@@ -272,6 +274,16 @@ class RuntimePreparationTest(unittest.TestCase):
             self.settings, self.client, lambda _host: ["203.0.113.10"]
         )
         self.assertEqual((self.destination / "driver.json").stat().st_mode & 0o777, 0o600)
+
+    def test_a_symlink_cannot_be_mounted_as_the_container_resolver(self):
+        output = self.root / "generated/clients/customer-a"
+        resolver = output / "resolv.conf"
+        resolver.symlink_to(self.root / "clients.json")
+
+        with self.assertRaisesRegex(VpnHubError, "not a regular file"):
+            prepare_runtime_configuration(
+                self.settings, self.client, lambda _host: ["203.0.113.10"]
+            )
 
     def test_a_literal_address_needs_no_resolver(self):
         settings = load_settings(self.root / "clients.json")

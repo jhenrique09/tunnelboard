@@ -131,8 +131,10 @@ Para domínios de uma VPN sem override manual, o sing-box responde com FakeIP e
 preserva a associação com o hostname. A conexão subsequente chega ao SOCKS5 com o
 nome original, e o container a resolve usando os servidores DNS fornecidos pelo
 perfil ou pelo gateway da própria VPN. Esses servidores alteram somente o
-`/etc/resolv.conf` do container isolado; nunca o resolvedor do host. O DNS público
-usa DNS-over-HTTPS pela conexão direta.
+arquivo gerado montado em `/etc/resolv.conf` no container isolado; nunca o
+resolvedor do host. Essa montagem é o único arquivo gravável fora do `tmpfs` de
+runtime; o restante do filesystem continua somente leitura. O DNS público usa
+DNS-over-HTTPS pela conexão direta.
 
 O campo opcional `internal_dns` mantém um override explícito para gateways que não
 anunciam DNS. Nesse caso, as consultas são enviadas por TCP ao endereço configurado,

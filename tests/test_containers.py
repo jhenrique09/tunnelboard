@@ -116,10 +116,15 @@ class ContainerServiceTestCase(unittest.TestCase):
             rendered = compose.read_text()
             self.assertIn("container_name: vpnhub-alpha", rendered)
             self.assertIn("127.0.0.1:1081:1080/tcp", rendered)
+            resolver = compose.parent / "resolv.conf"
+            resolver.write_text("nameserver 10.20.0.10\n", encoding="utf-8")
 
             compose.unlink()
             service.stop(settings, client)
             self.assertEqual(compose.read_text(), rendered)
+            self.assertEqual(
+                resolver.read_text(encoding="utf-8"), "nameserver 10.20.0.10\n"
+            )
 
     def test_start_and_restart_refresh_runtime_profile(self):
         with tempfile.TemporaryDirectory() as temporary:

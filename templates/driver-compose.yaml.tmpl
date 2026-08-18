@@ -15,6 +15,9 @@ $device_block
 $extra_port_block
     volumes:
       - ./config:/vpnhub/config:ro
+      # The root filesystem remains read-only. OpenVPN may update only this
+      # generated resolver file when tunnel DNS becomes available.
+      - ./resolv.conf:/etc/resolv.conf:rw
     tmpfs:
       # Ephemeral runtime state only. The control socket lives here and is never
       # published; nothing durable survives the container.

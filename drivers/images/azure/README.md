@@ -69,7 +69,9 @@ directory on the container's ephemeral `/run` tmpfs, because the root filesystem
 remains read-only. Its only OpenVPN hook is the image-owned `vpnhub-dns-hook`, which
 applies validated DNS addresses from the downloaded Azure profile or pushed by the
 gateway inside the container, and restores Docker's resolver when the tunnel goes
-down.
+down. The generated Compose project mounts only its `resolv.conf` file as writable;
+it remains protected by the private `generated/` tree on the host, and the image
+root remains read-only.
 
 This is the same runtime envelope as the generic `openvpn` image: Ubuntu base,
 offline-built agent/contract/plugin wheels, `tini`, `nftables`, `iproute2`, a Unix

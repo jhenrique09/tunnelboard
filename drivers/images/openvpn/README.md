@@ -66,7 +66,9 @@ line by line: what is dropped stays in the file as a comment.
   imported script hooks: a profile that arrives from outside must not be able to run
   a program. The derived profile enables only the image-owned `vpnhub-dns-hook`,
   which validates DNS addresses exposed by OpenVPN and changes only the isolated
-  container resolver.
+  container resolver. Compose mounts that file from the private generated tree as
+  the sole writable path outside the runtime `tmpfs`; the image root remains
+  read-only.
 
 ## Profiles it will refuse
 

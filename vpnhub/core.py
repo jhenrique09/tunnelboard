@@ -50,6 +50,12 @@ DEFAULT_CONFIG_TEMPLATE = ROOT / "clients.example.json"
 TEMPLATES_DIR = ROOT / "templates"
 SUPPORTED_SING_BOX_VERSION = "1.13.14"
 DRIVER_CONFIG_NAME = "driver.json"
+CONTAINER_RESOLV_CONF_NAME = "resolv.conf"
+DEFAULT_CONTAINER_RESOLV_CONF = (
+    "# Managed by VPN Hub for this driver container.\n"
+    "nameserver 127.0.0.11\n"
+    "options ndots:0\n"
+)
 # Every driver image mounts the client bundle read-only here, so a profile that
 # references a certificate by relative name is rewritten to this prefix.
 DRIVER_MOUNT_PREFIX = "/vpnhub/config"
@@ -1052,6 +1058,22 @@ def client_output_directory(settings: Settings, client: Client) -> Path:
     return output
 
 
+def ensure_container_resolver(destination: Path) -> Path:
+    """Create the one writable container file without replacing live DNS state."""
+    target = destination / CONTAINER_RESOLV_CONF_NAME
+    if target.is_symlink() or (target.exists() and not target.is_file()):
+        raise VpnHubError(f"generated resolver path is not a regular file: {target}")
+    if not target.exists():
+        target.write_text(
+            DEFAULT_CONTAINER_RESOLV_CONF, encoding="utf-8", newline="\n"
+        )
+    # The container runs without DAC_OVERRIDE and may not share the host user's
+    # UID. The enclosing generated tree is 0700; broad file bits are therefore
+    # visible only inside that private tree and let the isolated root process write.
+    target.chmod(0o666)
+    return target
+
+
 def write_client_compose(settings: Settings, client: Client) -> Path:
     """Render this client's Compose file, and return where it was written.
 
@@ -1061,7 +1083,9 @@ def write_client_compose(settings: Settings, client: Client) -> Path:
     once: a generated tree that was never created, and one written by an older build
     whose capabilities or published ports no longer match this code.
     """
-    compose = client_output_directory(settings, client) / "compose.yaml"
+    output = client_output_directory(settings, client)
+    ensure_container_resolver(output)
+    compose = output / "compose.yaml"
     compose.write_text(
         render_driver_compose(client), encoding="utf-8", newline="\n"
     )
@@ -1111,6 +1135,7 @@ def generate(settings: Settings, skip_host_checks: bool = False) -> list[str]:
             # container starts: the firewall needs the addresses that are current
             # then, not the ones that were current at generation time.
             write_driver_config(client_output / "config", client)
+            ensure_container_resolver(client_output)
             (client_output / "compose.yaml").write_text(
                 render_driver_compose(client),
                 encoding="utf-8",
