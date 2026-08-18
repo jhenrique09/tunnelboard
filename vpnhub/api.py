@@ -14,8 +14,9 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.staticfiles import StaticFiles
+from vpnhub_tunnel_contract import Challenge, ContractError
 
-from .auth import AuthCoordinator, has_stored_credentials
+from .auth import AuthCoordinator, challenge_view, has_stored_credentials
 from .build import ensure_image
 from .clients import (
     MAX_BUNDLE_BYTES,
@@ -382,6 +383,23 @@ def create_app(
 
         return {"operation": executor.submit("install_sing_box", work).to_dict()}
 
+    def pending_sign_in(observation, client):
+        """The challenge on a connection, in the one shape the interface renders.
+
+        The same view the operation record carries, so a sign-in left pending by an
+        operation that ended — a restart, a timeout, a closed browser — is still
+        answerable from the connection itself rather than only from the operation
+        that happened to publish it first.
+        """
+        payload = observation.challenge
+        if not payload:
+            return None
+        try:
+            challenge = Challenge.from_dict(payload)
+        except ContractError:
+            return None
+        return challenge_view(challenge, client, tunnels.sign_in_url(client)).to_dict()
+
     @app.get(f"/api/{API_VERSION}/vpns")
     def list_vpns():
         settings = load_settings(config_path)
@@ -401,6 +419,7 @@ def create_app(
                     ),
                     **states.observe(client.name, observations[client.name]).to_dict(),
                     **observations[client.name].driver_details(),
+                    "challenge": pending_sign_in(observations[client.name], client),
                     "routes": [route.to_dict() for route in client_routes(client)],
                     "routes_pending_apply": client.name in pending_clients,
                 }

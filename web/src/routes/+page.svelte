@@ -434,6 +434,7 @@
                   }}
                   onaction={runAction}
                   onremove={(item) => (vpnToRemove = item)}
+                  onsignin={(item) => (challenge = item.challenge)}
                 />
               {/each}
             </div>

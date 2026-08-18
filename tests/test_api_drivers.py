@@ -335,6 +335,36 @@ class DriverApiTestCase(unittest.IsolatedAsyncioTestCase):
             tunnel_interface="ppp0",
         )
 
+    async def test_a_pending_sign_in_is_answerable_from_the_connection_itself(self):
+        # The operation that first published a challenge can end while the driver is
+        # still holding it: a restart, a timeout, a closed browser. The connection
+        # carries the same view so the interface can still offer the sign-in.
+        await self.create_saml_client()
+        self.containers.observation = ContainerObservation(
+            "auth_required",
+            None,
+            False,
+            None,
+            0,
+            driver="fortinet",
+            challenge=Challenge("s" * 22, AuthMethod.SAML, "Sign in", 300, 8020).to_dict(),
+        )
+
+        items = (await self.client.get("/api/v1/vpns")).json()["items"]
+        challenge = next(item for item in items if item["name"] == "customer-a")["challenge"]
+        self.assertEqual(challenge["id"], "s" * 22)
+        self.assertEqual(challenge["client"], "customer-a")
+        self.assertEqual(challenge["method"], "saml")
+        # A browser method has nothing to type and an address to open, and both are
+        # decided by the host rather than guessed by the interface.
+        self.assertEqual(challenge["fields"], [])
+        self.assertTrue(challenge["sign_in_url"])
+
+    async def test_a_connection_with_nothing_pending_carries_no_challenge(self):
+        await self.create_saml_client()
+        items = (await self.client.get("/api/v1/vpns")).json()["items"]
+        self.assertIsNone(next(item for item in items if item["name"] == "customer-a")["challenge"])
+
     async def test_a_pending_sign_in_pauses_the_start_operation_with_the_link(self):
         await self.create_saml_client()
         self.tunnels.status_queue = [self.pending()] * 2 + [self.connected()]
