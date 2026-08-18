@@ -111,7 +111,7 @@
         <!-- Said out loud rather than letting the window vanish: a completed sign-in
              and an expired one looked identical from here. -->
         <p class="error" role="alert">
-          This sign-in window has closed. Start the connection again to sign in.
+          The sign-in time limit expired. Start the connection again to sign in.
         </p>
       {:else if browserSignIn}
         <div class="sso">
