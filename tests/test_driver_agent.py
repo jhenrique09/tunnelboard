@@ -27,6 +27,7 @@ if str(AGENT_SOURCE) not in sys.path:
     sys.path.insert(0, str(AGENT_SOURCE))
 
 from vpnhub_tunnel_agent.agent import DriverAgent  # noqa: E402
+from vpnhub_tunnel_agent.bridge import LoopbackBridge  # noqa: E402
 from vpnhub_tunnel_agent.cli import read_response_fields  # noqa: E402
 from vpnhub_tunnel_agent.control import ControlServer, request  # noqa: E402
 from vpnhub_tunnel_agent.firewall import (  # noqa: E402
@@ -324,6 +325,74 @@ async def _socks_connect(
             await writer.wait_closed()
         raise ConnectionError(f"SOCKS5 reply code {reply[1]}")
     return reader, writer
+
+
+class LoopbackBridgeTest(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self) -> None:
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            self.port = probe.getsockname()[1]
+        self.lines: list[str] = []
+        self.bridge = LoopbackBridge(
+            self.port, address="::1", logger=self.lines.append
+        )
+        self.target: asyncio.AbstractServer | None = None
+        await self.bridge.start()
+
+    async def asyncTearDown(self) -> None:
+        await self.bridge.stop()
+        if self.target is not None:
+            self.target.close()
+            await self.target.wait_closed()
+
+    @staticmethod
+    async def _echo(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        try:
+            while chunk := await reader.read(4096):
+                writer.write(chunk)
+                await writer.drain()
+        finally:
+            writer.close()
+
+    async def test_a_callback_waits_for_the_vendor_listener(self):
+        reader, writer = await asyncio.open_connection("::1", self.port)
+        writer.write(b"callback")
+        await writer.drain()
+
+        # The published bridge must exist before the vendor starts. A request in
+        # this window is retained until the loopback-only listener appears.
+        await asyncio.sleep(0.1)
+        self.target = await asyncio.start_server(
+            self._echo, "127.0.0.1", self.port
+        )
+
+        self.assertEqual(await asyncio.wait_for(reader.readexactly(8), 1), b"callback")
+        writer.close()
+        await writer.wait_closed()
+
+    async def test_auxiliary_requests_after_a_one_shot_callback_are_silent(self):
+        self.target = await asyncio.start_server(
+            self._echo, "127.0.0.1", self.port
+        )
+        reader, writer = await asyncio.open_connection("::1", self.port)
+        writer.write(b"callback")
+        await writer.drain()
+        self.assertEqual(await asyncio.wait_for(reader.readexactly(8), 1), b"callback")
+        writer.close()
+        await writer.wait_closed()
+
+        self.target.close()
+        await self.target.wait_closed()
+        self.target = None
+        auxiliary_reader, auxiliary_writer = await asyncio.open_connection(
+            "::1", self.port
+        )
+        auxiliary_writer.write(b"GET /favicon.ico HTTP/1.0\r\n\r\n")
+        await auxiliary_writer.drain()
+        self.assertEqual(await asyncio.wait_for(auxiliary_reader.read(), 1), b"")
+        auxiliary_writer.close()
+        await auxiliary_writer.wait_closed()
+        self.assertFalse(any("session ended" in line for line in self.lines))
 
 
 class Socks5ProxyTest(unittest.IsolatedAsyncioTestCase):
@@ -628,6 +697,25 @@ class DriverAgentTest(unittest.IsolatedAsyncioTestCase):
 
         self.assertFalse(self.firewall.installed)
         self.assertIs(agent.observation().state, TunnelState.STOPPED)
+
+    async def test_an_operator_action_failure_does_not_restart_the_container(self):
+        agent = self.build()
+        self.plugin.next_state = VendorState(
+            TunnelState.FAILED,
+            error_code=ErrorCode.CERTIFICATE_REJECTED,
+            message="certificate pin required",
+        )
+        with patch("vpnhub_tunnel_agent.agent.OPERATOR_FAILURE_GRACE", 0.01):
+            self.assertEqual(await agent.run(), 0)
+
+    async def test_a_transient_failure_still_uses_the_bounded_restart_policy(self):
+        agent = self.build()
+        self.plugin.next_state = VendorState(
+            TunnelState.FAILED,
+            error_code=ErrorCode.ENDPOINT_UNREACHABLE,
+            message="gateway unavailable",
+        )
+        self.assertEqual(await agent.run(), 1)
 
 
 class FailureLoggingTest(unittest.IsolatedAsyncioTestCase):

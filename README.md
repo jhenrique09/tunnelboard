@@ -246,6 +246,16 @@ oferece o link e nunca abre um navegador sozinha; o gateway redireciona de volta
 porta é escolhida pelo gateway, não por nós, então dois logins simultâneos podem
 colidir nela — o host serializa os logins interativos por isso.
 
+O bridge tolera o pequeno intervalo entre a publicação da porta e a abertura do
+listener do cliente. Depois que o callback de uso único é entregue, requisições
+auxiliares do navegador são descartadas silenciosamente. Se o certificado do gateway
+não estiver na CA pública da imagem, o erro mostra sua impressão digital SHA-256;
+a UI abre uma revisão, exige que o operador confirme a comparação com o valor do
+administrador e só então prepara `trusted_cert` para salvar. Nada é confiado
+automaticamente e não existe modo de ignorar a identidade do gateway por padrão.
+Falhas que exigem essa correção encerram o container sem acionar
+`restart: on-failure`.
+
 O método e a porta são configurados no botão **Configure** do card Fortinet, com a
 conexão parada. Ao escolher **Single sign-on in your browser**, `sso_port` passa a ser
 obrigatório; rotas e credenciais locais existentes são preservadas. Fechar o diálogo

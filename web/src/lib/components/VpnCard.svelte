@@ -15,6 +15,7 @@
     busy = false,
     stopping = false,
     allowStopWhileBusy = false,
+    certificateReview = false,
     onroutes,
     onlogs,
     onaction,
@@ -26,6 +27,7 @@
     busy?: boolean;
     stopping?: boolean;
     allowStopWhileBusy?: boolean;
+    certificateReview?: boolean;
     onroutes: (vpn: VpnSummary) => void;
     onlogs: (vpn: VpnSummary) => void;
     onaction: (vpn: VpnSummary, action: 'start' | 'stop' | 'restart' | 'test' | 'remove-container') => void;
@@ -119,7 +121,7 @@
         disabled={busy || vpn.status !== 'stopped'}
         title={vpn.status !== 'stopped' ? 'Stop the connection before changing its gateway or sign-in method.' : undefined}
         onclick={() => onconfigure(vpn)}
-      >Configure</button>
+      >{certificateReview ? 'Review certificate' : 'Configure'}</button>
     {/if}
     <button
       class="remove"

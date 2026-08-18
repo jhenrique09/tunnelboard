@@ -84,10 +84,22 @@ reason; it is a real constraint, not one this design introduced.
 
 Many corporate gateways are not in the public CA store, and this one was not. The
 first connection fails and `openfortivpn` prints the digest to trust; record it as
-the connection's `trusted_cert` option. Note that a successful pinned run still logs
+the connection's `trusted_cert` option. The driver reports that public SHA-256
+fingerprint with colon separators while keeping all other raw vendor output behind
+the redaction boundary. The UI requires the operator to confirm that it was compared
+with an administrator-supplied value before it normalizes and saves the pin; it never
+edits local JSON or trusts a newly observed certificate automatically. A certificate
+rejection exits cleanly because replaying immutable configuration cannot fix it, so
+the bounded on-failure restart policy does not reopen the same sign-in. Note that a
+successful pinned run still logs
 `Gateway certificate validation failed` at debug level, immediately followed by
 `Gateway certificate digest found in white list` — that is the whitelist path
 working, and the driver deliberately does not treat the first line as a failure.
+
+The callback bridge starts before `openfortivpn`, because its inbound firewall hole
+must exist from the first packet. It retries a callback until the vendor's loopback
+listener appears. After the one-shot callback succeeds, browser requests for icons or
+other auxiliary resources are closed silently instead of logged as connection errors.
 
 ## Building
 

@@ -10,6 +10,8 @@ from vpnhub.core import load_settings
 from vpnhub.errors import VpnHubError
 from vpnhub.images import record_store
 from vpnhub.runtime import RuntimeAdapter
+from vpnhub.tunnel import DriverStatus
+from vpnhub_tunnel_contract import ErrorCode, Observation, TunnelState
 
 
 TRUSTED_IMAGE = "sha256:" + "a" * 64
@@ -240,6 +242,36 @@ class ContainerServiceTestCase(unittest.TestCase):
 
             self.assertEqual(result["Health"]["Status"], "healthy")
             self.assertEqual(probe.call_count, 2)
+
+    def test_wait_ready_surfaces_a_typed_driver_failure_before_exit(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            settings, client = self.make_settings(temporary)
+            state = inspection(
+                {"Status": "running", "Running": True, "Health": {"Status": "starting"}}
+            )
+            runner = RecordingRunner(
+                [subprocess.CompletedProcess([], 0, state, "")]
+            )
+            runtime = RuntimeAdapter("docker", "docker", "docker-engine")
+            service = ContainerService(runner, lambda _preference: runtime)
+            fingerprint = "37:ee:ce:cd"
+            service.tunnels.status = lambda _settings, _client: DriverStatus(
+                Observation(
+                    state=TunnelState.FAILED,
+                    kind="fortinet",
+                    client="alpha",
+                    killswitch_active=True,
+                    proxy_listening=False,
+                    error_code=ErrorCode.CERTIFICATE_REJECTED,
+                    message=f"gateway fingerprint {fingerprint}",
+                )
+            )
+
+            with (
+                patch("vpnhub.containers.socks5_reachable", return_value=False),
+                self.assertRaisesRegex(VpnHubError, fingerprint),
+            ):
+                service.wait_ready(settings, client, timeout=1, interval=0)
 
     def test_a_container_removed_while_waiting_is_not_waited_out(self):
         # Deleting the container under a running operation used to be invisible: the

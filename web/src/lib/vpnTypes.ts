@@ -33,6 +33,16 @@ export function isBrowserSignIn(method: AuthMethod): boolean {
   return BROWSER_METHODS.has(method);
 }
 
+const CERTIFICATE_FINGERPRINT_RE = /\b(?:[0-9a-f]{2}:){31}[0-9a-f]{2}\b/i;
+
+export function certificateFingerprint(message: string | null | undefined): string | null {
+  return message?.match(CERTIFICATE_FINGERPRINT_RE)?.[0].toLowerCase() ?? null;
+}
+
+export function certificateDigest(fingerprint: string): string {
+  return fingerprint.replaceAll(':', '').toLowerCase();
+}
+
 /**
  * The statuses in which this connection's container is up.
  *
@@ -178,10 +188,10 @@ const GATEWAY_FIELDS: Record<string, GatewayField[]> = {
     },
     {
       name: 'trusted_cert',
-      label: 'Trusted certificate digest',
+      label: 'Pinned gateway certificate SHA-256',
       hint:
-        'Many corporate gateways are not in the public CA store. The first attempt ' +
-        'prints the digest to trust; paste it here.',
+        'Set this only after comparing the fingerprint presented by the gateway ' +
+        'with a value from your administrator.',
       required: false,
       kind: 'text'
     },

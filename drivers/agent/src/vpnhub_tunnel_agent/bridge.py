@@ -22,6 +22,7 @@ from .redact import redact_line
 
 RELAY_CHUNK = 32 * 1024
 CONNECT_TIMEOUT = 10.0
+CONNECT_RETRY_INTERVAL = 0.05
 
 
 class BridgeError(RuntimeError):
@@ -59,6 +60,7 @@ class LoopbackBridge:
         self._log = logger or (lambda _message: None)
         self._server: asyncio.AbstractServer | None = None
         self._sessions: set[asyncio.Task[None]] = set()
+        self._relayed = False
 
     @property
     def listening(self) -> bool:
@@ -99,9 +101,11 @@ class LoopbackBridge:
             self._sessions.add(session)
         target_writer: asyncio.StreamWriter | None = None
         try:
-            target_reader, target_writer = await asyncio.wait_for(
-                asyncio.open_connection("127.0.0.1", self.port), CONNECT_TIMEOUT
-            )
+            target = await self._connect_target()
+            if target is None:
+                return
+            target_reader, target_writer = target
+            self._relayed = True
             await asyncio.gather(
                 _pump(reader, target_writer), _pump(target_reader, writer)
             )
@@ -120,6 +124,36 @@ class LoopbackBridge:
                     await stream.wait_closed()
                 except OSError:
                     pass
+
+    async def _connect_target(
+        self,
+    ) -> tuple[asyncio.StreamReader, asyncio.StreamWriter] | None:
+        """Wait for a late vendor listener and ignore one-shot browser extras.
+
+        The bridge has to bind before the vendor starts so its firewall hole exists
+        from the first packet. The vendor listener can therefore appear a moment
+        later. Conversely, SAML listeners commonly accept exactly one callback and
+        close while the browser is still requesting an icon or another auxiliary
+        resource. Retry the former; silently drop the latter after one relay worked.
+        """
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + CONNECT_TIMEOUT
+        last_error: OSError | asyncio.TimeoutError | None = None
+        while True:
+            remaining = deadline - loop.time()
+            if remaining <= 0:
+                if last_error is not None:
+                    raise last_error
+                raise asyncio.TimeoutError
+            try:
+                return await asyncio.wait_for(
+                    asyncio.open_connection("127.0.0.1", self.port), remaining
+                )
+            except (OSError, asyncio.TimeoutError) as error:
+                if self._relayed:
+                    return None
+                last_error = error
+                await asyncio.sleep(min(CONNECT_RETRY_INTERVAL, remaining))
 
 
 async def _pump(source: asyncio.StreamReader, sink: asyncio.StreamWriter) -> None:

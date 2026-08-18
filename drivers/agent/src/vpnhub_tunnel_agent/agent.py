@@ -48,6 +48,19 @@ STARTUP_TIMEOUT = 180.0
 # already have their own bounded process termination, and this outer bound also
 # covers callback bridges and management sockets around that process.
 PLUGIN_STOP_TIMEOUT = 25.0
+OPERATOR_FAILURE_GRACE = 5.0
+# These failures cannot improve by replaying the same immutable container config or
+# rejected operator input. Exit cleanly so Compose's bounded on-failure policy does
+# not reopen the same prompt; an explicit start after correction is the retry.
+OPERATOR_ACTION_ERRORS = frozenset(
+    {
+        ErrorCode.CONFIG_INVALID,
+        ErrorCode.CERTIFICATE_REJECTED,
+        ErrorCode.CREDENTIALS_REJECTED,
+        ErrorCode.AUTH_TIMEOUT,
+        ErrorCode.UNSUPPORTED_PROFILE,
+    }
+)
 
 
 def _now() -> str:
@@ -183,13 +196,30 @@ class DriverAgent:
         try:
             await self._startup()
             await self._supervise()
+            if (
+                self._state is TunnelState.FAILED
+                and self._error_code in OPERATOR_ACTION_ERRORS
+            ):
+                # Keep the typed final observation reachable briefly. The host can
+                # then surface a certificate fingerprint or rejected credential
+                # instead of reducing a clean, non-restarting exit to "container
+                # stopped". A termination signal changes the state and cuts this
+                # grace short on the next small tick.
+                deadline = self._clock().time() + OPERATOR_FAILURE_GRACE
+                while (
+                    self._state is TunnelState.FAILED
+                    and self._clock().time() < deadline
+                ):
+                    await asyncio.sleep(0.1)
         except asyncio.CancelledError:
             raise
         except Exception as error:  # noqa: BLE001 - every failure must fail closed
             self._fail(ErrorCode.INTERNAL, str(error))
         finally:
             await self._shutdown()
-        return 0 if self._state in {TunnelState.STOPPED, TunnelState.STOPPING} else 1
+        if self._state in {TunnelState.STOPPED, TunnelState.STOPPING}:
+            return 0
+        return 0 if self._error_code in OPERATOR_ACTION_ERRORS else 1
 
     async def _startup(self) -> None:
         self._enter(TunnelState.STARTING, message="Validating driver configuration")

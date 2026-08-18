@@ -67,6 +67,9 @@ PPP_MINOR = 0
 HOSTNAME_RE = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$")
 CERT_DIGEST_RE = re.compile(r"^[0-9a-fA-F]{40,128}$")
 REALM_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+TRUSTED_CERT_OUTPUT_RE = re.compile(
+    r"^\s*--trusted-cert\s+([0-9a-fA-F]{64})\s*$"
+)
 
 # Output markers, used to classify a failure rather than to decide success.
 _FAILURE_MARKERS: tuple[tuple[str, ErrorCode, str], ...] = (
@@ -349,7 +352,10 @@ class FortinetPlugin(TunnelPlugin):
                 ]
                 pass_fds = (config_fd,)
             self._process = SupervisedProcess(
-                arguments, on_line=self._on_line, pass_fds=pass_fds
+                arguments,
+                on_line=self._on_line,
+                on_raw_line=self._on_raw_line,
+                pass_fds=pass_fds,
             )
             await self._process.start()
         except Exception:
@@ -375,6 +381,21 @@ class FortinetPlugin(TunnelPlugin):
                     return
                 self._failure = (code, message)
                 return
+
+    def _on_raw_line(self, line: str) -> None:
+        """Retain only the public certificate fingerprint from vendor output."""
+        match = TRUSTED_CERT_OUTPUT_RE.fullmatch(line)
+        if match is None:
+            return
+        digest = match.group(1).lower()
+        fingerprint = ":".join(
+            digest[offset : offset + 2] for offset in range(0, len(digest), 2)
+        )
+        self._failure = (
+            ErrorCode.CERTIFICATE_REJECTED,
+            "the gateway certificate SHA-256 fingerprint is "
+            f"{fingerprint}; review it in the connection settings before trusting it",
+        )
 
     # ---------------------------------------------------------------- observe
 

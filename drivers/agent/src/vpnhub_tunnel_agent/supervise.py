@@ -16,6 +16,7 @@ from .redact import redact_line
 
 
 LineHandler = Callable[[str], None | Awaitable[None]]
+RawLineHandler = Callable[[str], None | Awaitable[None]]
 TERMINATE_GRACE = 10.0
 
 
@@ -31,6 +32,7 @@ class SupervisedProcess:
         arguments: Sequence[str],
         *,
         on_line: LineHandler | None = None,
+        on_raw_line: RawLineHandler | None = None,
         env: Mapping[str, str] | None = None,
         cwd: str | None = None,
         pass_fds: Sequence[int] = (),
@@ -39,6 +41,7 @@ class SupervisedProcess:
             raise ProcessError("a vendor command needs at least one argument")
         self.arguments = list(arguments)
         self._on_line = on_line
+        self._on_raw_line = on_raw_line
         self._env = dict(env) if env is not None else None
         self._cwd = cwd
         self._pass_fds = tuple(pass_fds)
@@ -160,7 +163,16 @@ class SupervisedProcess:
                 return
             if not raw:
                 return
-            line = redact_line(raw.decode("utf-8", "replace"))
+            decoded = raw.decode("utf-8", "replace")
+            # A vendor plugin may need to recognize one tightly constrained value
+            # before generic opaque-blob redaction, such as a public certificate
+            # fingerprint. Raw text stays inside the driver boundary and is never
+            # logged by this supervisor.
+            if self._on_raw_line is not None:
+                raw_result = self._on_raw_line(decoded.rstrip("\r\n"))
+                if asyncio.iscoroutine(raw_result):
+                    await raw_result
+            line = redact_line(decoded)
             if not line or self._on_line is None:
                 continue
             result = self._on_line(line)

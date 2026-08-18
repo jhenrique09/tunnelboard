@@ -19,6 +19,7 @@
   import ServiceLogsDialog from '$lib/components/ServiceLogsDialog.svelte';
   import VpnCard from '$lib/components/VpnCard.svelte';
   import { VPN_STATUS_POLL_INTERVAL_MS, shouldPollVpnStatus } from '$lib/statusPolling';
+  import { certificateFingerprint } from '$lib/vpnTypes';
 
   const client = new VpnHubClient();
   let prerequisites = $state<PrerequisiteReport | null>(null);
@@ -43,6 +44,7 @@
   let vpnOperations = $state<Record<string, OperationRecord>>({});
   let stoppingVpns = $state<Record<string, boolean>>({});
   let interruptedVpnOperations = $state<Record<string, boolean>>({});
+  let certificateSuggestions = $state<Record<string, string>>({});
   let failure = $state('');
   let failureTitle = $state('Something went wrong');
   let refreshingVpns = false;
@@ -331,9 +333,20 @@
           if (challenge?.client === vpnName) challenge = null;
           if (!interruptedVpnOperations[vpnName]) {
             const operationError = current.error ?? 'Container operation failed.';
-            failureTitle = operationFailureTitle;
-            failure = operationError;
-            await onfailure?.(operationError);
+            const fingerprint = certificateFingerprint(operationError);
+            if (fingerprint) {
+              certificateSuggestions = {
+                ...certificateSuggestions,
+                [vpnName]: fingerprint
+              };
+              failureTitle = 'Gateway certificate requires review';
+              failure = 'Compare the fingerprint with the gateway administrator before trusting it.';
+              await openCertificateReviewWhenStopped(vpnName);
+            } else {
+              failureTitle = operationFailureTitle;
+              failure = operationError;
+              await onfailure?.(operationError);
+            }
           }
           return;
         }
@@ -345,6 +358,28 @@
       const { [vpnName]: _interrupted, ...uninterrupted } = interruptedVpnOperations;
       interruptedVpnOperations = uninterrupted;
     }
+  }
+
+  async function openCertificateReviewWhenStopped(vpnName: string) {
+    // A deterministic driver failure stays observable for a few seconds so the
+    // operation can retain its typed reason. Configuration is intentionally blocked
+    // while the container is running, so wait for that observation window to close
+    // before presenting a form the operator can save.
+    for (let attempt = 0; attempt < 40; attempt += 1) {
+      try {
+        vpns = await client.vpns();
+      } catch {
+        return;
+      }
+      const current = vpns.find((vpn) => vpn.id === vpnName) ?? null;
+      if (!current) return;
+      if (current.status === 'stopped') {
+        vpnToConfigure = current;
+        return;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+    failure += ' Stop the connection, then select Review certificate on its card.';
   }
 
   async function stopDuringOperation(vpn: VpnSummary) {
@@ -418,6 +453,11 @@
   }
 
   async function configurationSaved() {
+    const configured = vpnToConfigure?.id;
+    if (configured) {
+      const { [configured]: _reviewed, ...remaining } = certificateSuggestions;
+      certificateSuggestions = remaining;
+    }
     vpnToConfigure = null;
     await refreshVpns();
   }
@@ -559,6 +599,7 @@
                   busy={activeOperation !== null || Boolean(vpnOperations[vpn.id])}
                   stopping={Boolean(stoppingVpns[vpn.id])}
                   allowStopWhileBusy={Boolean(vpnOperations[vpn.id])}
+                  certificateReview={Boolean(certificateSuggestions[vpn.id])}
                   onroutes={(item) => {
                     selectedVpn = item;
                   }}
@@ -634,6 +675,7 @@
       vpn={vpnToConfigure}
       driver={configurationDriver}
       {client}
+      suggestedFingerprint={certificateSuggestions[vpnToConfigure.id] ?? null}
       onclose={() => (vpnToConfigure = null)}
       onsaved={configurationSaved}
     />

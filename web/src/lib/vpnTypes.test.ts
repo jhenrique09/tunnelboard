@@ -12,6 +12,8 @@ import {
   canRemoveContainer,
   canStart,
   canStop,
+  certificateDigest,
+  certificateFingerprint,
   formatCountdown,
   identityWarning,
   isBrowserSignIn,
@@ -49,6 +51,23 @@ describe('gatewayFields', () => {
       (field) => field.name === 'sso_port'
     );
     expect(callback?.required).toBe(true);
+  });
+});
+
+describe('gateway certificate fingerprints', () => {
+  const fingerprint = Array.from({ length: 32 }, (_, index) =>
+    index.toString(16).padStart(2, '0')
+  ).join(':');
+
+  it('extracts only a complete colon-separated SHA-256 fingerprint', () => {
+    expect(certificateFingerprint(`Gateway SHA-256 ${fingerprint}; verify it.`)).toBe(
+      fingerprint
+    );
+    expect(certificateFingerprint('certificate rejected without a fingerprint')).toBeNull();
+  });
+
+  it('normalizes a reviewed fingerprint for the driver option', () => {
+    expect(certificateDigest(fingerprint)).toBe(fingerprint.replaceAll(':', ''));
   });
 });
 

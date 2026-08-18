@@ -10,6 +10,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Sequence
 
+from vpnhub_tunnel_contract import TunnelState
+
 from .core import (
     Client,
     Settings,
@@ -253,6 +255,15 @@ class ContainerService:
                     and self._socks_reachable(client, bypass_cache=True)
                 ):
                     return last_state
+                if running:
+                    driver_status = self.tunnels.status(settings, client)
+                    driver = driver_status.observation
+                    if driver is not None and driver.state is TunnelState.FAILED:
+                        raise VpnHubError(
+                            operator_message(driver)
+                            or driver.message
+                            or "the tunnel driver failed before becoming ready"
+                        )
                 if last_state.get("Status") == "restarting":
                     restart_result = self.runner(
                         runtime.restart_count_command(f"vpnhub-{client.name}")

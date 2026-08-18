@@ -187,6 +187,23 @@ class OutputClassificationTest(unittest.TestCase):
         )
         self.assertEqual(failure[0], ErrorCode.CERTIFICATE_REJECTED)
 
+    def test_the_public_certificate_fingerprint_is_reported_safely(self):
+        driver = plugin()
+        digest = "37eececd8dd48d28e1077cf8c84cf05636e75febf0bef9b7c1c1fa25c359d4e9"
+        driver._on_line(
+            "ERROR: the certificate digest is not in the local whitelist"
+        )
+        driver._on_raw_line(f"    --trusted-cert {digest}")
+
+        self.assertEqual(driver._failure[0], ErrorCode.CERTIFICATE_REJECTED)
+        self.assertIn("37:ee:ce:cd", driver._failure[1])
+        self.assertIn("review it in the connection settings", driver._failure[1])
+
+    def test_raw_vendor_output_other_than_a_certificate_pin_is_discarded(self):
+        driver = plugin()
+        driver._on_raw_line("SVPNCOOKIE=secret material")
+        self.assertIsNone(driver._failure)
+
     def test_the_benign_whitelist_debug_line_is_not_a_failure(self):
         # A correctly pinned connection logs a validation failure immediately
         # before saying the digest was found. Reacting to the first line would

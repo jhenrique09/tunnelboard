@@ -2,18 +2,25 @@
   import { untrack } from 'svelte';
   import { VpnHubClient } from '$lib/api/client';
   import type { AuthMethod, DriverInfo, VpnSummary } from '$lib/api/types';
-  import { authLabel, gatewayFields, isBrowserSignIn } from '$lib/vpnTypes';
+  import {
+    authLabel,
+    certificateDigest,
+    gatewayFields,
+    isBrowserSignIn
+  } from '$lib/vpnTypes';
 
   let {
     vpn,
     driver,
     client,
+    suggestedFingerprint = null,
     onclose,
     onsaved
   }: {
     vpn: VpnSummary;
     driver: DriverInfo;
     client: VpnHubClient;
+    suggestedFingerprint?: string | null;
     onclose: () => void;
     onsaved: () => void | Promise<void>;
   } = $props();
@@ -30,6 +37,7 @@
   );
   let saving = $state(false);
   let error = $state('');
+  let fingerprintVerified = $state(false);
 
   const fields = $derived(gatewayFields(driver, authentication));
   const requiredOptions = $derived(
@@ -52,6 +60,17 @@
       })
       .map((field) => field.name)
   );
+  const suggestedDigest = $derived(
+    suggestedFingerprint ? certificateDigest(suggestedFingerprint) : null
+  );
+  const suggestionApplied = $derived(
+    suggestedDigest !== null && options.trusted_cert === suggestedDigest
+  );
+
+  function useVerifiedFingerprint() {
+    if (!fingerprintVerified || !suggestedDigest) return;
+    options = { ...options, trusted_cert: suggestedDigest };
+  }
 
   function driverConfig(): Record<string, string | number> {
     const config: Record<string, string | number> = {};
@@ -99,6 +118,28 @@
     </header>
 
     <form onsubmit={save}>
+      {#if suggestedFingerprint}
+        <section class="certificate-review" aria-labelledby="certificate-review-title">
+          <p class="eyebrow">Gateway identity</p>
+          <h3 id="certificate-review-title">Review the certificate before trusting it</h3>
+          <p>
+            The gateway presented this public SHA-256 fingerprint. VPN Hub has not trusted it
+            automatically.
+          </p>
+          <code>{suggestedFingerprint}</code>
+          <label class="verification">
+            <input type="checkbox" bind:checked={fingerprintVerified} disabled={saving} />
+            I compared this fingerprint with a value supplied by the gateway administrator.
+          </label>
+          <button
+            class="button secondary"
+            type="button"
+            disabled={saving || !fingerprintVerified || suggestionApplied}
+            onclick={useVerifiedFingerprint}
+          >{suggestionApplied ? 'Fingerprint ready to save' : 'Use verified fingerprint'}</button>
+        </section>
+      {/if}
+
       <label>
         How you sign in
         <select bind:value={authentication} disabled={saving}>
@@ -160,6 +201,14 @@
   h2 { margin: 0.15rem 0 0; font-size: 1.05rem; }
   .close { padding: 0 0.35rem; border: 0; background: none; color: var(--muted); font-size: 1.35rem; line-height: 1; cursor: pointer; }
   form { display: grid; gap: 1rem; padding: 1.35rem; }
+  .certificate-review { display: grid; gap: 0.7rem; padding: 1rem; border: 1px solid rgba(255, 183, 77, 0.45); background: rgba(255, 183, 77, 0.06); }
+  .certificate-review h3, .certificate-review p { margin: 0; }
+  .certificate-review h3 { font-size: 0.92rem; }
+  .certificate-review p:not(.eyebrow) { color: var(--muted); font-size: 0.74rem; line-height: 1.5; }
+  .certificate-review code { overflow-wrap: anywhere; color: var(--amber); font-size: 0.7rem; }
+  .certificate-review .verification { grid-template-columns: auto 1fr; align-items: start; }
+  .certificate-review .verification input { margin-top: 0.15rem; }
+  .certificate-review .button { justify-self: start; }
   label { display: grid; gap: 0.4rem; color: var(--muted); font-size: 0.74rem; font-weight: 750; }
   label span { font-weight: 400; }
   small { color: #60727e; font-size: 0.7rem; font-weight: 400; line-height: 1.45; }
