@@ -296,7 +296,7 @@ vpnhub/
   plugins/            # um cliente VPN por plugin
   images/             # um Dockerfile e seus pins por imagem
 templates/
-│   ├── client-compose.yaml.tmpl
+│   ├── driver-compose.yaml.tmpl
 │   └── sing-box.json.tmpl
 ├── clients/
 │   ├── README.md
