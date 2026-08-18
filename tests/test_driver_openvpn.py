@@ -75,7 +75,17 @@ def plugin(**overrides) -> OpenvpnPlugin:
     )
 
 
+def rendered_profile(text: str = None) -> str:
+    return render_runtime_profile(
+        text if text is not None else ROUTED_PROFILE,
+        management_host="127.0.0.1",
+        management_port=7505,
+        tmp_dir="/run/vpnhub/tmp",
+    )
+
+
 class ProfileInspectionTest(unittest.TestCase):
+    rendered_profile = staticmethod(rendered_profile)
     def test_a_routed_profile_is_accepted_with_notes(self):
         codes = {warning.code for warning in inspect_profile(ROUTED_PROFILE)}
         self.assertIn("remote_hostname", codes)
@@ -95,16 +105,17 @@ class ProfileInspectionTest(unittest.TestCase):
         # directive. A parser that reads it refuses a perfectly good profile, and one
         # that rewrites it corrupts the certificate.
         inspect_profile(ROUTED_PROFILE)
-        rendered = render_runtime_profile(
-            ROUTED_PROFILE, management_host="127.0.0.1", management_port=7505
-        )
+        rendered = self.rendered_profile()
         self.assertIn("\ndev tap\n", rendered)
 
 
 class RuntimeProfileTest(unittest.TestCase):
     def rendered(self) -> str:
         return render_runtime_profile(
-            ROUTED_PROFILE, management_host="127.0.0.1", management_port=7505
+            ROUTED_PROFILE,
+            management_host="127.0.0.1",
+            management_port=7505,
+            tmp_dir="/run/vpnhub/tmp",
         )
 
     def test_what_the_container_cannot_honour_is_commented_not_obeyed(self):
@@ -127,6 +138,16 @@ class RuntimeProfileTest(unittest.TestCase):
         self.assertIn("management-query-passwords", rendered)
         # Without this a gateway challenge ends the session instead of asking again.
         self.assertIn("auth-retry interact", rendered)
+
+    def test_the_client_is_given_a_writable_temporary_directory(self):
+        # Without this OpenVPN refuses to start at all: it checks that it has
+        # somewhere to write, and the root filesystem is read-only by design.
+        self.assertIn("tmp-dir /run/vpnhub/tmp", self.rendered())
+
+    def test_an_imported_temporary_directory_is_not_used(self):
+        rendered = rendered_profile(ROUTED_PROFILE + "tmp-dir /var/tmp\n")
+        self.assertIn("not applied in this container: tmp-dir /var/tmp", rendered)
+        self.assertEqual(rendered.count("tmp-dir /run/vpnhub/tmp"), 1)
 
     def test_the_tunnel_configuration_is_left_alone(self):
         rendered = self.rendered()

@@ -31,11 +31,13 @@ UNSUPPORTED_DEVICE_MODES = {"tap"}
 PRIVILEGE_DIRECTIVES = frozenset({"user", "group", "chroot", "cd", "setcon"})
 
 # Dropped because the driver owns them. The management interface is the control
-# channel, and a client that daemonises or redirects its own output cannot be
-# supervised or read.
+# channel, a client that daemonises or redirects its own output cannot be supervised
+# or read, and the only writable path in this container is the one the driver hands
+# it.
 CONTROL_DIRECTIVES = frozenset(
     {
         "daemon",
+        "tmp-dir",
         "log",
         "log-append",
         "status",
@@ -182,7 +184,7 @@ def inspect_profile(text: str) -> list[ProfileWarning]:
 
 
 def render_runtime_profile(
-    text: str, *, management_host: str, management_port: int
+    text: str, *, management_host: str, management_port: int, tmp_dir: str
 ) -> str:
     """Derive the profile the client is given, from the imported one.
 
@@ -209,6 +211,10 @@ def render_runtime_profile(
             f"management {management_host} {management_port}",
             "management-hold",
             "management-query-passwords",
+            # OpenVPN checks at startup that it has somewhere to write, and refuses
+            # to run when it does not. The root filesystem is read-only on purpose,
+            # so it is pointed at the one ephemeral directory it may use.
+            f"tmp-dir {tmp_dir}",
             # Without this, a gateway that answers a credential with a challenge
             # ends the session instead of asking again, and a one-time code can
             # never be delivered.

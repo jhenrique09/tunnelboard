@@ -67,6 +67,10 @@ KIND = "openvpn"
 BINARY = "openvpn"
 TUN_PREFIXES = ("tun",)
 RUNTIME_PROFILE = f"{RUNTIME_DIRECTORY}/openvpn.ovpn"
+# The client needs somewhere to write before it will start at all, and the root
+# filesystem is read-only. This is on the tmpfs that holds the rest of the
+# connection's ephemeral state, and it does not outlive the container.
+RUNTIME_TMP = f"{RUNTIME_DIRECTORY}/tmp"
 MANAGEMENT_HOST = "127.0.0.1"
 MANAGEMENT_PORT = 7505
 
@@ -132,11 +136,14 @@ class OpenvpnPlugin(TunnelPlugin):
         assert self._profile is not None
         generated = Path(RUNTIME_PROFILE)
         generated.parent.mkdir(parents=True, exist_ok=True)
+        Path(RUNTIME_TMP).mkdir(parents=True, exist_ok=True)
+        Path(RUNTIME_TMP).chmod(0o700)
         generated.write_text(
             render_runtime_profile(
                 self._profile,
                 management_host=MANAGEMENT_HOST,
                 management_port=MANAGEMENT_PORT,
+                tmp_dir=RUNTIME_TMP,
             ),
             encoding="utf-8",
         )
