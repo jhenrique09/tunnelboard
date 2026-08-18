@@ -487,10 +487,8 @@ class DriverTest(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(driver._code)
         self.assertIsNone(driver._failure)
 
-    async def test_a_request_with_no_code_is_not_called_a_stale_link(self):
-        # A browser asks for /favicon.ico after rendering the page. Reporting that as a
-        # sign-in link from an earlier attempt is a false statement about the
-        # operator's own click, and it is what sent a real diagnosis off course.
+    async def test_a_request_with_no_code_is_ignored_silently(self):
+        # Browsers commonly request /favicon.ico after rendering the callback page.
         driver = plugin()
         logged: list[str] = []
         driver.context.log = logged.append  # type: ignore[method-assign]
@@ -498,7 +496,7 @@ class DriverTest(unittest.IsolatedAsyncioTestCase):
             request_reader("GET /favicon.ico HTTP/1.1"), RecordingWriter()
         )
         self.assertFalse(driver._stale_redirect)
-        self.assertNotIn("earlier", " ".join(logged))
+        self.assertEqual(logged, [])
 
     async def test_a_matching_redirect_takes_the_code(self):
         driver = plugin()

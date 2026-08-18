@@ -225,11 +225,9 @@ class AzurePlugin(TunnelPlugin):
                     "that was opened is not the current one"
                 )
             else:
-                # No code at all: the browser asking for a favicon after rendering the
-                # page, or something probing the port. Calling that a stale sign-in
-                # link was actively misleading — it is the message that sent this
-                # investigation after the wrong thing.
-                self.context.log("ignored a request to the callback with no sign-in code")
+                # Browsers may request auxiliary resources such as /favicon.ico after
+                # the callback page loads. These requests are expected and silent.
+                pass
         except (asyncio.TimeoutError, OSError, IndexError, UnicodeDecodeError):
             pass
         finally:
