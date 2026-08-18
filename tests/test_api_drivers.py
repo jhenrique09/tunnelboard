@@ -479,6 +479,9 @@ class CoordinatorTest(unittest.TestCase):
     def setUp(self) -> None:
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         (self.root / "clients" / "customer-a").mkdir(parents=True)
+        self.write_env = lambda text: (
+            self.root / "clients" / "customer-a" / ".env"
+        ).write_text(text, encoding="utf-8")
         self.tunnels = FakeTunnelAdapter()
         self.tunnels.settled = None
         self.updates: list[tuple] = []
@@ -514,8 +517,34 @@ class CoordinatorTest(unittest.TestCase):
             challenge=challenge,
         )
 
-    def test_a_driver_that_asks_for_nothing_returns_immediately(self):
-        self.tunnels.status_queue = [self.observation(TunnelState.CONNECTING)]
+    def test_a_driver_that_asks_for_nothing_returns_once_it_is_connected(self):
+        self.tunnels.status_queue = [self.observation(TunnelState.CONNECTED)]
+        self.coordinator.await_authentication(None, self.client, self.update)
+        self.assertEqual(self.updates, [])
+
+    def test_a_credential_asked_for_after_the_connection_starts_is_still_answered(self):
+        # The vendor client asks when it gets that far, which is a moment after the
+        # attempt begins. Treating the first `connecting` as "nothing pending" left
+        # the driver holding a closed endpoint and waiting for a credential that the
+        # readiness wait then timed out on.
+        self.write_env("VPN_USERNAME=ana\nVPN_PASSWORD=s3cret\n")
+        challenge = Challenge("p" * 22, AuthMethod.PASSWORD, "Sign in")
+        self.tunnels.status_queue = [
+            self.observation(TunnelState.STARTING),
+            self.observation(TunnelState.CONNECTING),
+            self.observation(TunnelState.CONNECTING),
+            self.observation(TunnelState.AUTH_REQUIRED, challenge),
+            self.observation(TunnelState.CONNECTED),
+        ]
+        self.coordinator.await_authentication(None, self.client, self.update)
+        self.assertEqual([step for step, _m, _c in self.updates], ["authenticating"])
+        self.assertEqual(self.tunnels.submitted[0][0], challenge.id)
+        self.assertEqual(self.tunnels.submitted[0][1]["password"], "s3cret")
+
+    def test_a_driver_that_only_ever_connects_is_not_waited_on_forever(self):
+        # Still connecting after the grace period and never a word about a
+        # credential: that is readiness, and the caller's wait diagnoses it.
+        self.tunnels.status_queue = [self.observation(TunnelState.CONNECTING)] * 5000
         self.coordinator.await_authentication(None, self.client, self.update)
         self.assertEqual(self.updates, [])
 

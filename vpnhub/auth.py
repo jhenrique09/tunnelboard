@@ -35,11 +35,18 @@ MAX_ENV_BYTES = 64 * 1024
 
 CHALLENGE_POLL_INTERVAL = 1.0
 DEFAULT_CHALLENGE_TIMEOUT = 300.0
-# How long to give a freshly started container to answer at all before concluding
-# that no sign-in is pending. A driver that never answers is a readiness problem,
-# not an authentication one, so it belongs to the caller's own wait rather than
-# holding a start operation open for the full challenge timeout.
-UNREACHABLE_GRACE = 30.0
+# How long to keep waiting while the driver has not asked for anything yet, whether
+# because it is not answering or because it is still deciding. A driver that never
+# asks and never connects is a readiness problem, not an authentication one, so it
+# belongs to the caller's own wait rather than holding a start operation open for the
+# full challenge timeout.
+SETTLE_GRACE = 30.0
+# The states in which the driver has not finished deciding whether it needs anything.
+# A credential request arrives when the vendor client asks for it, which is a moment
+# *after* the connection attempt begins, so treating the first `connecting` as "no
+# sign-in pending" is how a start hands over to the readiness wait while a credential
+# nobody is going to deliver holds the endpoint closed.
+UNSETTLED_STATES = frozenset({TunnelState.STARTING, TunnelState.CONNECTING})
 
 
 def read_env_credentials(project_root: Path, client: Client) -> dict[str, str]:
@@ -190,8 +197,7 @@ class AuthCoordinator:
         """
         started = self._clock()
         deadline = started + timeout
-        unreachable_deadline = started + min(UNREACHABLE_GRACE, timeout)
-        seen_challenge = False
+        settle_deadline = started + min(SETTLE_GRACE, timeout)
         answered: set[str] = set()
         holding_lock = False
         lock = interactive_sign_in_lock()
@@ -199,21 +205,25 @@ class AuthCoordinator:
             while self._clock() < deadline:
                 status = self.tunnels.status(settings, client)
                 observation = status.observation
-                if observation is None:
-                    # Not answering yet. Give it a bounded grace period, then hand
-                    # the problem to the caller's readiness wait, which is where a
-                    # container that never comes up is actually diagnosed.
-                    if not seen_challenge and self._clock() >= unreachable_deadline:
+                if observation is None or observation.state in UNSETTLED_STATES:
+                    # Not answering yet, or still deciding. Bounded, then handed to
+                    # the caller's readiness wait, which is where a container that
+                    # never comes up is actually diagnosed.
+                    if self._clock() >= settle_deadline:
                         return
                     self._sleep(CHALLENGE_POLL_INTERVAL)
                     continue
                 if observation.state is not TunnelState.AUTH_REQUIRED:
                     return
-                seen_challenge = True
                 challenge = observation.challenge
                 if challenge is None:
                     self._sleep(CHALLENGE_POLL_INTERVAL)
                     continue
+                # A sign-in is pending, so the grace period is pushed out: while the
+                # driver keeps asking, the bound is the operator's own timeout, and
+                # after an answer there is another window for the follow-up question
+                # a gateway may ask — a one-time code after a password, typically.
+                settle_deadline = min(self._clock() + SETTLE_GRACE, deadline)
                 if challenge.id in answered:
                     self._sleep(CHALLENGE_POLL_INTERVAL)
                     continue
