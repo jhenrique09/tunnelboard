@@ -1,6 +1,12 @@
 <script lang="ts">
   import type { VpnSummary } from '$lib/api/types';
-  import { authLabel, canStart, canStop, identityWarning } from '$lib/vpnTypes';
+  import {
+    authLabel,
+    canStart,
+    canStop,
+    identityWarning,
+    pendingOperatorSignIn
+  } from '$lib/vpnTypes';
   import StatusBadge from './StatusBadge.svelte';
 
   let {
@@ -78,14 +84,14 @@
     <p class="last-error">{vpn.error}</p>
   {/if}
 
-  {#if vpn.challenge}
-    <!-- The connection is waiting for the operator, so the way to answer belongs on
-         the connection. The operation that first published this challenge may be long
-         gone; the driver is still holding it. -->
+  {#if pendingOperatorSignIn(vpn)}
+    <!-- Only when the operator is the one who can answer. The way to answer belongs on
+         the connection, because the operation that first published this challenge may
+         be long gone while the driver still holds it. -->
     <div class="sign-in">
-      <p>{vpn.challenge.prompt || 'This connection is waiting for you to sign in.'}</p>
+      <p>{vpn.challenge?.prompt || 'This connection is waiting for you to sign in.'}</p>
       <button class="button" onclick={() => onsignin(vpn)}>
-        {vpn.challenge.fields.length === 0 ? 'Open the sign-in page' : 'Sign in'}
+        {vpn.challenge?.fields.length === 0 ? 'Open the sign-in page' : 'Sign in'}
       </button>
     </div>
   {/if}

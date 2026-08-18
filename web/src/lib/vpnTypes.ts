@@ -2,7 +2,7 @@
 //
 // Everything renderable arrives as data, so a backend that gains a driver is usable
 // before the frontend is taught anything about it.
-import type { AuthMethod, DriverInfo, VpnStatus, VpnSummary } from '$lib/api/types';
+import type { AuthChallenge, AuthMethod, DriverInfo, VpnStatus, VpnSummary } from '$lib/api/types';
 
 const AUTH_LABELS: Record<AuthMethod, string> = {
   password: 'Username and password',
@@ -55,6 +55,23 @@ export function canStart(vpn: VpnSummary): boolean {
 
 export function canStop(vpn: VpnSummary): boolean {
   return vpn.status !== 'untrusted' && vpn.status !== 'stopped';
+}
+
+/**
+ * A pending sign-in that actually needs the operator, or null.
+ *
+ * Mirrors `AuthCoordinator._answer_from_store`: a password request on a connection
+ * with a credential stored locally is answered by the host, with nobody asked
+ * anything. Offering it to the operator invites them to duplicate work the host is
+ * already doing — and to doubt whether the credential they saved is really there.
+ * Everything else — a one-time code, a key passphrase, a browser sign-in — is by
+ * definition theirs to produce.
+ */
+export function pendingOperatorSignIn(vpn: VpnSummary): AuthChallenge | null {
+  const challenge = vpn.challenge;
+  if (!challenge) return null;
+  if (challenge.method === 'password' && vpn.credentials_configured) return null;
+  return challenge;
 }
 
 /**

@@ -1,12 +1,19 @@
 import { describe, expect, it } from 'vitest';
 
-import type { ContainerIdentity, VpnStatus, VpnSummary } from './api/types';
+import type {
+  AuthChallenge,
+  AuthMethod,
+  ContainerIdentity,
+  VpnStatus,
+  VpnSummary
+} from './api/types';
 import {
   canStart,
   canStop,
   formatCountdown,
   identityWarning,
-  isBrowserSignIn
+  isBrowserSignIn,
+  pendingOperatorSignIn
 } from './vpnTypes';
 
 describe('isBrowserSignIn', () => {
@@ -84,5 +91,32 @@ describe('identityWarning', () => {
   it('says nothing about a container that is ours or absent', () => {
     expect(identityWarning(vpn('ours'))).toBeNull();
     expect(identityWarning(vpn('missing'))).toBeNull();
+  });
+});
+
+describe('pendingOperatorSignIn', () => {
+  const challenge = (method: AuthMethod) =>
+    ({ id: 'c'.repeat(22), method, prompt: '', expires_in: 300, client: 'a', interactive: true, fields: [], sign_in_url: null, callback_port: null }) as AuthChallenge;
+  const vpn = (method: AuthMethod, credentials_configured: boolean) =>
+    ({ challenge: challenge(method), credentials_configured }) as VpnSummary;
+
+  it('does not ask for a password the host answers from the store', () => {
+    // The coordinator answers this one without anyone being asked; offering it invites
+    // the operator to duplicate the work and to doubt their stored credential.
+    expect(pendingOperatorSignIn(vpn('password', true))).toBeNull();
+  });
+
+  it('asks for a password when nothing is stored', () => {
+    expect(pendingOperatorSignIn(vpn('password', false))).not.toBeNull();
+  });
+
+  it('always asks for what only the operator can produce', () => {
+    for (const method of ['otp', 'certificate', 'saml', 'oidc'] as const) {
+      expect(pendingOperatorSignIn(vpn(method, true))).not.toBeNull();
+    }
+  });
+
+  it('asks nothing when nothing is pending', () => {
+    expect(pendingOperatorSignIn({ challenge: null } as VpnSummary)).toBeNull();
   });
 });
