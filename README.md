@@ -248,8 +248,10 @@ colidir nela — o host serializa os logins interativos por isso.
 
 O bridge tolera o pequeno intervalo entre a publicação da porta e a abertura do
 listener do cliente. Depois que o callback de uso único é entregue, requisições
-auxiliares do navegador são descartadas silenciosamente. Se o certificado do gateway
-não estiver na CA pública da imagem, o erro mostra sua impressão digital SHA-256;
+auxiliares do navegador são descartadas silenciosamente. O retorno de sucesso usa a
+mesma página para Fortinet e Azure e tenta fechar a aba automaticamente após três
+segundos. Se o certificado do gateway não estiver na CA pública da imagem, o erro
+mostra sua impressão digital SHA-256;
 a UI abre uma revisão, exige que o operador confirme a comparação com o valor do
 administrador e só então prepara `trusted_cert` para salvar. Nada é confiado
 automaticamente e não existe modo de ignorar a identidade do gateway por padrão.

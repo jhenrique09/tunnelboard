@@ -26,6 +26,7 @@ for _source in ("drivers/agent/src", "drivers/plugins/azure/src"):
         sys.path.insert(0, _path)
 
 from vpnhub_tunnel_agent.plugin import PluginContext  # noqa: E402
+from vpnhub_tunnel_agent.callback import SUCCESS_CALLBACK_BODY  # noqa: E402
 from vpnhub_tunnel_azure import entra, profile as profiles  # noqa: E402
 from vpnhub_tunnel_azure.driver import AzurePlugin  # noqa: E402
 from vpnhub_tunnel_agent.management import ManagementClient, quote  # noqa: E402
@@ -535,8 +536,10 @@ class DriverTest(unittest.IsolatedAsyncioTestCase):
             ),
             writer,
         )
-        self.assertIn(b"Signed in", writer.written)
-        self.assertIn(b"<script>window.close()</script>", writer.written)
+        self.assertIn(SUCCESS_CALLBACK_BODY, writer.written)
+        self.assertIn(
+            b"window.setTimeout(() => window.close(), 3000)", writer.written
+        )
         self.assertEqual(driver._code, "abc")
 
     async def test_the_code_exchange_runs_off_the_control_event_loop(self):

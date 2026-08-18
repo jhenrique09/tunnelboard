@@ -23,6 +23,8 @@ from .redact import redact_line
 RELAY_CHUNK = 32 * 1024
 CONNECT_TIMEOUT = 10.0
 CONNECT_RETRY_INTERVAL = 0.05
+MAX_TRANSFORM_RESPONSE = 256 * 1024
+ResponseTransform = Callable[[bytes], bytes]
 
 
 class BridgeError(RuntimeError):
@@ -54,10 +56,12 @@ class LoopbackBridge:
         *,
         address: str | None = None,
         logger: Callable[[str], None] | None = None,
+        response_transform: ResponseTransform | None = None,
     ) -> None:
         self.port = port
         self._address = address
         self._log = logger or (lambda _message: None)
+        self._response_transform = response_transform
         self._server: asyncio.AbstractServer | None = None
         self._sessions: set[asyncio.Task[None]] = set()
         self._relayed = False
@@ -106,12 +110,17 @@ class LoopbackBridge:
                 return
             target_reader, target_writer = target
             self._relayed = True
-            await asyncio.gather(
-                _pump(reader, target_writer), _pump(target_reader, writer)
-            )
+            if self._response_transform is None:
+                await asyncio.gather(
+                    _pump(reader, target_writer), _pump(target_reader, writer)
+                )
+            else:
+                await self._forward_with_response_transform(
+                    reader, writer, target_reader, target_writer
+                )
         except asyncio.CancelledError:
             raise
-        except (OSError, asyncio.TimeoutError) as error:
+        except (BridgeError, OSError, asyncio.TimeoutError) as error:
             self._log(f"callback bridge session ended: {redact_line(str(error))}")
         finally:
             if session is not None:
@@ -154,6 +163,32 @@ class LoopbackBridge:
                     return None
                 last_error = error
                 await asyncio.sleep(min(CONNECT_RETRY_INTERVAL, remaining))
+
+    async def _forward_with_response_transform(
+        self,
+        reader: asyncio.StreamReader,
+        writer: asyncio.StreamWriter,
+        target_reader: asyncio.StreamReader,
+        target_writer: asyncio.StreamWriter,
+    ) -> None:
+        """Relay the request, then replace only a recognized vendor response."""
+        request = asyncio.create_task(_pump(reader, target_writer))
+        response = bytearray()
+        try:
+            while chunk := await asyncio.wait_for(
+                target_reader.read(RELAY_CHUNK), CONNECT_TIMEOUT
+            ):
+                response.extend(chunk)
+                if len(response) > MAX_TRANSFORM_RESPONSE:
+                    raise BridgeError(
+                        "callback response exceeded the safe transform limit"
+                    )
+        finally:
+            request.cancel()
+            await asyncio.gather(request, return_exceptions=True)
+        transformed = self._response_transform(bytes(response))
+        writer.write(transformed)
+        await writer.drain()
 
 
 async def _pump(source: asyncio.StreamReader, sink: asyncio.StreamWriter) -> None:

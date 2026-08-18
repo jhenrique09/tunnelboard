@@ -28,6 +28,10 @@ if str(AGENT_SOURCE) not in sys.path:
 
 from vpnhub_tunnel_agent.agent import DriverAgent  # noqa: E402
 from vpnhub_tunnel_agent.bridge import LoopbackBridge  # noqa: E402
+from vpnhub_tunnel_agent.callback import (  # noqa: E402
+    SUCCESS_CALLBACK_BODY,
+    SUCCESS_CALLBACK_RESPONSE,
+)
 from vpnhub_tunnel_agent.cli import read_response_fields  # noqa: E402
 from vpnhub_tunnel_agent.control import ControlServer, request  # noqa: E402
 from vpnhub_tunnel_agent.firewall import (  # noqa: E402
@@ -354,6 +358,17 @@ class LoopbackBridgeTest(unittest.IsolatedAsyncioTestCase):
         finally:
             writer.close()
 
+    @staticmethod
+    async def _respond(
+        reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+    ) -> None:
+        try:
+            await reader.read(4096)
+            writer.write(b"vendor response")
+            await writer.drain()
+        finally:
+            writer.close()
+
     async def test_a_callback_waits_for_the_vendor_listener(self):
         reader, writer = await asyncio.open_connection("::1", self.port)
         writer.write(b"callback")
@@ -393,6 +408,38 @@ class LoopbackBridgeTest(unittest.IsolatedAsyncioTestCase):
         auxiliary_writer.close()
         await auxiliary_writer.wait_closed()
         self.assertFalse(any("session ended" in line for line in self.lines))
+
+    async def test_a_vendor_callback_response_can_be_replaced_after_delivery(self):
+        await self.bridge.stop()
+        self.bridge = LoopbackBridge(
+            self.port,
+            address="::1",
+            response_transform=lambda response: (
+                b"shared page" if response == b"vendor response" else response
+            ),
+        )
+        await self.bridge.start()
+        self.target = await asyncio.start_server(
+            self._respond, "127.0.0.1", self.port
+        )
+
+        reader, writer = await asyncio.open_connection("::1", self.port)
+        writer.write(b"GET /callback HTTP/1.1\r\n\r\n")
+        await writer.drain()
+
+        self.assertEqual(await asyncio.wait_for(reader.read(), 1), b"shared page")
+        writer.close()
+        await writer.wait_closed()
+
+
+class CallbackPageTest(unittest.TestCase):
+    def test_the_shared_success_page_closes_after_three_seconds(self):
+        self.assertIn(b"close automatically in 3 seconds", SUCCESS_CALLBACK_BODY)
+        self.assertIn(
+            b"window.setTimeout(() => window.close(), 3000)",
+            SUCCESS_CALLBACK_BODY,
+        )
+        self.assertTrue(SUCCESS_CALLBACK_RESPONSE.endswith(SUCCESS_CALLBACK_BODY))
 
 
 class Socks5ProxyTest(unittest.IsolatedAsyncioTestCase):

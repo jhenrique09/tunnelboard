@@ -24,6 +24,7 @@ for _source in ("drivers/agent/src", "drivers/plugins/fortinet/src"):
         sys.path.insert(0, _path)
 
 from vpnhub_tunnel_agent.plugin import PluginContext  # noqa: E402
+from vpnhub_tunnel_agent.callback import SUCCESS_CALLBACK_RESPONSE  # noqa: E402
 from vpnhub_tunnel_contract import (  # noqa: E402
     AuthMethod,
     ChallengeResponse,
@@ -35,6 +36,7 @@ from vpnhub_tunnel_contract import (  # noqa: E402
 from vpnhub_tunnel_fortinet.driver import (  # noqa: E402
     FortinetPlugin,
     _SecretBroker,
+    _fortinet_callback_response,
     find_ppp_interface,
 )
 from vpnhub_tunnel_fortinet.pinentry import PINENTRY_BINARY, run as run_pinentry  # noqa: E402
@@ -193,7 +195,7 @@ class OutputClassificationTest(unittest.TestCase):
         driver._on_line(
             "ERROR: the certificate digest is not in the local whitelist"
         )
-        driver._on_raw_line(f"    --trusted-cert {digest}")
+        driver._on_raw_line(f"ERROR:      --trusted-cert {digest}")
 
         self.assertEqual(driver._failure[0], ErrorCode.CERTIFICATE_REJECTED)
         self.assertIn("37:ee:ce:cd", driver._failure[1])
@@ -203,6 +205,19 @@ class OutputClassificationTest(unittest.TestCase):
         driver = plugin()
         driver._on_raw_line("SVPNCOOKIE=secret material")
         self.assertIsNone(driver._failure)
+
+    def test_the_successful_saml_callback_uses_the_shared_page(self):
+        vendor = (
+            b"HTTP/1.1 200 OK\r\n\r\n"
+            b"SAML session id received from Fortinet server. VPN will be established."
+        )
+        self.assertEqual(
+            _fortinet_callback_response(vendor), SUCCESS_CALLBACK_RESPONSE
+        )
+
+    def test_a_rejected_saml_callback_keeps_the_vendor_explanation(self):
+        vendor = b"HTTP/1.1 200 OK\r\n\r\nInvalid redirect response"
+        self.assertIs(_fortinet_callback_response(vendor), vendor)
 
     def test_the_benign_whitelist_debug_line_is_not_a_failure(self):
         # A correctly pinned connection logs a validation failure immediately

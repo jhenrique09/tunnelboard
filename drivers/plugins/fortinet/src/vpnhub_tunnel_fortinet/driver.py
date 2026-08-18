@@ -38,6 +38,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from vpnhub_tunnel_agent.bridge import BridgeError, LoopbackBridge
+from vpnhub_tunnel_agent.callback import SUCCESS_CALLBACK_RESPONSE
 from vpnhub_tunnel_agent.interfaces import NET_CLASS, find_interface
 from vpnhub_tunnel_agent.plugin import (
     PluginContext,
@@ -68,8 +69,9 @@ HOSTNAME_RE = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$")
 CERT_DIGEST_RE = re.compile(r"^[0-9a-fA-F]{40,128}$")
 REALM_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 TRUSTED_CERT_OUTPUT_RE = re.compile(
-    r"^\s*--trusted-cert\s+([0-9a-fA-F]{64})\s*$"
+    r"^\s*(?:ERROR:\s*)?--trusted-cert\s+([0-9a-fA-F]{64})\s*$"
 )
+FORTINET_CALLBACK_SUCCESS = b"SAML session id received from Fortinet server."
 
 # Output markers, used to classify a failure rather than to decide success.
 _FAILURE_MARKERS: tuple[tuple[str, ErrorCode, str], ...] = (
@@ -111,6 +113,14 @@ _FAILURE_MARKERS: tuple[tuple[str, ErrorCode, str], ...] = (
     ),
     ("could not resolve", ErrorCode.ENDPOINT_UNREACHABLE, "the gateway name did not resolve"),
 )
+
+
+def _fortinet_callback_response(response: bytes) -> bytes:
+    """Replace only the success page returned after the vendor accepted the id."""
+    if FORTINET_CALLBACK_SUCCESS in response:
+        return SUCCESS_CALLBACK_RESPONSE
+    return response
+
 
 _SAML_LISTENING = "listening for saml login"
 MAX_SECRET_REQUEST_BYTES = 1024
@@ -295,7 +305,11 @@ class FortinetPlugin(TunnelPlugin):
 
     async def _start_saml(self) -> None:
         sso_port = int(self.context.config.require_option("sso_port"))
-        self._bridge = LoopbackBridge(sso_port, logger=self.context.log)
+        self._bridge = LoopbackBridge(
+            sso_port,
+            logger=self.context.log,
+            response_transform=_fortinet_callback_response,
+        )
         try:
             await self._bridge.start()
         except BridgeError as error:

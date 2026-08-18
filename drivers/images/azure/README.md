@@ -109,6 +109,11 @@ the host resolves both the VPN gateway and the profile's Entra tenant; the kill 
 allows the token service on TCP 443 so the driver can exchange the authorization code
 before a tunnel interface exists.
 
+A successful redirect uses the agent's shared callback page, also used after a
+Fortinet SAML callback. It tells the operator to return to VPN Hub and closes the
+browser tab after three seconds. Failure and stale-link pages remain visible so their
+explanation is not lost.
+
 ## The token lifecycle, which is the interesting part
 
 The tunnel is ordinary; the credential is not. An access token lasts about an hour,

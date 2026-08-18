@@ -32,6 +32,10 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from vpnhub_tunnel_agent.bridge import BridgeError, LoopbackBridge
+from vpnhub_tunnel_agent.callback import (
+    SUCCESS_CALLBACK_BODY,
+    html_response,
+)
 from vpnhub_tunnel_agent.interfaces import find_interface
 from vpnhub_tunnel_agent.management import (
     AUTH_REALM,
@@ -75,11 +79,7 @@ GENERATED_PROFILE = f"{RUNTIME_DIRECTORY}/azure.ovpn"
 RUNTIME_TMP = f"{RUNTIME_DIRECTORY}/tmp"
 MANAGEMENT_SOCKET = f"{RUNTIME_DIRECTORY}/management.sock"
 SIGN_IN_EXPIRY = 600
-REDIRECT_BODY = (
-    b"<!doctype html><meta charset=utf-8><title>Signed in</title>"
-    b"<script>window.close()</script>"
-    b"<h2>Signed in. You can close this window and return to VPN Hub.</h2>"
-)
+REDIRECT_BODY = SUCCESS_CALLBACK_BODY
 REDIRECT_FAILED = (
     b"<!doctype html><meta charset=utf-8><title>Sign-in failed</title>"
     b"<h2>No authorization code was received. Return to VPN Hub and try again.</h2>"
@@ -234,13 +234,7 @@ class AzurePlugin(TunnelPlugin):
             pass
         finally:
             with contextlib.suppress(OSError):
-                writer.write(
-                    b"HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n"
-                    b"Connection: close\r\nContent-Length: "
-                    + str(len(body)).encode("ascii")
-                    + b"\r\n\r\n"
-                    + body
-                )
+                writer.write(html_response(body))
                 await writer.drain()
             writer.close()
             with contextlib.suppress(OSError):

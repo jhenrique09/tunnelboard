@@ -100,6 +100,9 @@ The callback bridge starts before `openfortivpn`, because its inbound firewall h
 must exist from the first packet. It retries a callback until the vendor's loopback
 listener appears. After the one-shot callback succeeds, browser requests for icons or
 other auxiliary resources are closed silently instead of logged as connection errors.
+Only after `openfortivpn` accepts the SAML session id, the bridge replaces its success
+response with the same callback page the Azure driver uses. That page closes after
+three seconds; rejected callback responses keep the vendor's explanation.
 
 ## Building
 
