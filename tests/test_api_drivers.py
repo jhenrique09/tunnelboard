@@ -7,6 +7,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from httpx import ASGITransport, AsyncClient
 
@@ -191,7 +192,15 @@ class DriverApiTestCase(unittest.IsolatedAsyncioTestCase):
     async def test_a_driver_whose_image_is_missing_is_still_selectable(self):
         # Starting it builds the image, so reporting it as unavailable would be
         # wrong: what the operator needs to know is that a build comes first.
-        drivers = (await self.client.get("/api/v1/drivers")).json()["items"]
+        #
+        # The runtime is refused here rather than consulted. Without that, the
+        # answer depends on which images happen to exist on the machine running
+        # the suite, and a developer with a driver image built reads a different
+        # reason than CI does.
+        with patch(
+            "vpnhub.api.resolve_runtime", side_effect=VpnHubError("no runtime here")
+        ):
+            drivers = (await self.client.get("/api/v1/drivers")).json()["items"]
         fortinet = next(item for item in drivers if item["kind"] == "fortinet")
         self.assertTrue(fortinet["available"])
         self.assertTrue(fortinet["needs_build"])
