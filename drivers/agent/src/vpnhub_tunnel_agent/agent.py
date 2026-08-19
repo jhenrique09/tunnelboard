@@ -113,6 +113,7 @@ class DriverAgent:
         self._connected_since: str | None = None
         self._last_health_at: str | None = None
         self._challenge: _ActiveChallenge | None = None
+        self._interactive_auth_started = False
         self._auth_rejected = False
         self._reconnect_started_at: float | None = None
         self._stopping = asyncio.Event()
@@ -199,10 +200,7 @@ class DriverAgent:
         try:
             await self._startup()
             await self._supervise()
-            if (
-                self._state is TunnelState.FAILED
-                and self._error_code in OPERATOR_ACTION_ERRORS
-            ):
+            if self._state is TunnelState.FAILED and self._needs_explicit_retry():
                 # Keep the typed final observation reachable briefly. The host can
                 # then surface a certificate fingerprint or rejected credential
                 # instead of reducing a clean, non-restarting exit to "container
@@ -222,7 +220,21 @@ class DriverAgent:
             await self._shutdown()
         if self._state in {TunnelState.STOPPED, TunnelState.STOPPING}:
             return 0
-        return 0 if self._error_code in OPERATOR_ACTION_ERRORS else 1
+        return 0 if self._needs_explicit_retry() else 1
+
+    def _needs_explicit_retry(self) -> bool:
+        """Return whether replaying this container would require the operator.
+
+        Interactive material lives only in this process or its tmpfs. Restarting
+        after a later tunnel failure therefore cannot be an unattended retry: it
+        discards the authorized session and opens a fresh sign-in while the host is
+        still waiting on the original attempt. Keep that failure observable and let
+        the next Start action create the next challenge explicitly.
+        """
+        return (
+            self._error_code in OPERATOR_ACTION_ERRORS
+            or self._interactive_auth_started
+        )
 
     async def _startup(self) -> None:
         self._enter(TunnelState.STARTING, message="Validating driver configuration")
@@ -436,6 +448,7 @@ class DriverAgent:
             challenge=vendor.challenge,
             deadline=self._clock().time() + vendor.challenge.expires_in,
         )
+        self._interactive_auth_started = True
         self._enter(
             TunnelState.AUTH_REQUIRED,
             message=vendor.challenge.prompt or "Waiting for the operator to sign in",

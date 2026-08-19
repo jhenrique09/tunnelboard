@@ -257,8 +257,11 @@ com o código público e o login termina no navegador, sem listener de callback.
 sessão e as credenciais Olm vivem apenas no tmpfs `/run` do container. Em seguida o
 driver executa `pangolin up --attach`: o modo anexado é obrigatório porque o modo
 destacado replica `id` e `secret` em argumentos de outro processo e o deixa fora da
-supervisão direta. O hole punching fica desativado para que o kill switch abra apenas
-os relays UDP observados na API Unix local do Olm; o tráfego das aplicações continua
+supervisão direta. O hole punching padrão do CLI permanece habilitado para alcançar
+instalações sem relay utilizável: o host resolve previamente o endpoint público e
+libera também seu transporte de bootstrap em UDP 21820; depois do registro, os
+endpoints UDP de peers descobertos na API Unix local do Olm são sincronizados no kill
+switch. O tráfego das aplicações continua
 saindo exclusivamente pela interface `pangolin` e pelo SOCKS5 do agente.
 
 Para gateways SAML da Fortinet, o navegador é o seu, na sua máquina. A interface
@@ -281,7 +284,10 @@ na UI. Falhas determinísticas encerram o container sem acionar
 `restart: on-failure`.
 
 Os logins de navegador do Azure, Fortinet e Pangolin têm uma janela comum de três
-minutos.
+minutos. Depois que uma tentativa apresenta qualquer desafio interativo, uma falha
+posterior permanece parada e visível para diagnóstico: o `restart: on-failure` não
+abre outro login automaticamente, pois a sessão autorizada vivia apenas no processo
+e no tmpfs. Uma nova tentativa começa somente por uma ação explícita **Start**.
 No Fortinet, a imagem aplica um patch versionado ao listener SAML do `openfortivpn`
 para mantê-lo aberto pelo mesmo prazo mostrado na interface. Se nenhum callback
 válido chegar, a tentativa termina como `auth_timeout` e permanece parada até uma

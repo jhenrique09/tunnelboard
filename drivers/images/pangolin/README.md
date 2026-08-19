@@ -13,7 +13,10 @@ The container requires `NET_ADMIN` and `/dev/net/tun`, but it is not privileged.
 Pangolin session data is written only below `/run/vpnhub`, which is the container's
 tmpfs runtime directory. The tunnel process is always attached so its generated
 client secret is neither copied into an argument list nor left in an unsupervised
-background process.
+background process. Pangolin's default hole punching remains enabled; peer transport
+endpoints reported by Olm are synchronized into the agent-owned default-deny policy.
+Before Olm can report them, the host resolves the configured public endpoint and
+allows its documented UDP 21820 bootstrap transport through that policy.
 
 Build it through the host command so the resulting content ID is recorded locally:
 

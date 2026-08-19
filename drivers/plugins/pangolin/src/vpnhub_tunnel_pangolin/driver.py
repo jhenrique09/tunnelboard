@@ -32,6 +32,7 @@ from vpnhub_tunnel_agent.plugin import (
     VendorState,
     new_challenge_id,
 )
+from vpnhub_tunnel_agent.redact import redact_line
 from vpnhub_tunnel_agent.supervise import SupervisedProcess
 from vpnhub_tunnel_contract import (
     RUNTIME_DIRECTORY,
@@ -122,6 +123,7 @@ class PangolinPlugin(TunnelPlugin):
         self._tunnel: SupervisedProcess | None = None
         self._challenge: Challenge | None = None
         self._failure: tuple[ErrorCode, str] | None = None
+        self._last_process_error = ""
         self._transport_endpoints: tuple[Endpoint, ...] = ()
         self._resolved_peers: dict[str, tuple[Endpoint, ...]] = {}
 
@@ -176,6 +178,8 @@ class PangolinPlugin(TunnelPlugin):
 
     def _on_line(self, line: str) -> None:
         lowered = line.lower()
+        if "error" in lowered or "failed" in lowered:
+            self._last_process_error = redact_line(line)
         for marker, code, message in _FAILURE_MARKERS:
             if marker in lowered:
                 self._failure = (code, message)
@@ -208,10 +212,15 @@ class PangolinPlugin(TunnelPlugin):
                 )
 
         if not self._tunnel.running:
+            detail = (
+                f": {self._last_process_error}" if self._last_process_error else ""
+            )
             return VendorState(
                 TunnelState.FAILED,
                 error_code=ErrorCode.VENDOR_PROCESS_FAILED,
-                message=f"{BINARY} exited with status {self._tunnel.returncode}",
+                message=(
+                    f"{BINARY} exited with status {self._tunnel.returncode}{detail}"
+                ),
                 transport_endpoints=self._transport_endpoints,
             )
 
@@ -222,16 +231,23 @@ class PangolinPlugin(TunnelPlugin):
                 message="Waiting for the Pangolin status socket",
                 transport_endpoints=self._transport_endpoints,
             )
+        # Olm may publish the peer that just failed and its error in the same
+        # response. Preserve that endpoint in the final observation so the agent
+        # can synchronize the narrow transport hole before it records the failure.
+        # This also keeps the useful peer set available in diagnostics and retries.
+        self._transport_endpoints = await self._peer_endpoints(status)
         failure = status.get("error")
         if isinstance(failure, Mapping) and failure.get("message"):
+            message = redact_line(str(failure["message"]), limit=320)
+            code = redact_line(str(failure.get("code", "")), limit=80)
+            detail = f"{code}: {message}" if code else message
             return VendorState(
                 TunnelState.FAILED,
                 error_code=ErrorCode.TUNNEL_SETUP_FAILED,
-                message="Pangolin reported a tunnel error",
+                message=f"Pangolin tunnel error: {detail}",
                 transport_endpoints=self._transport_endpoints,
             )
 
-        self._transport_endpoints = await self._peer_endpoints(status)
         interface = find_interface((INTERFACE,))
         if (
             status.get("connected") is True
@@ -264,6 +280,7 @@ class PangolinPlugin(TunnelPlugin):
         self._protect_session_files()
         self._challenge = None
         self._login = None
+        self.context.log("Pangolin device authorization completed")
         environment = os.environ.copy()
         environment.update(
             {
@@ -277,7 +294,6 @@ class PangolinPlugin(TunnelPlugin):
                 BINARY,
                 "up",
                 "--attach",
-                "--holepunch=false",
                 f"--interface-name={INTERFACE}",
             ],
             on_line=self._on_line,

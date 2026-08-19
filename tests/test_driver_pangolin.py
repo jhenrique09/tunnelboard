@@ -88,6 +88,12 @@ class LoginTest(unittest.TestCase):
         self.assertNotIn('"--secret"', source)
         self.assertNotIn('"--id"', source)
 
+    def test_the_tunnel_keeps_the_cli_holepunch_default_enabled(self):
+        source = Path(
+            "drivers/plugins/pangolin/src/vpnhub_tunnel_pangolin/driver.py"
+        ).read_text(encoding="utf-8")
+        self.assertNotIn('"--holepunch=false"', source)
+
 
 class StatusTest(unittest.IsolatedAsyncioTestCase):
     async def test_literal_peer_endpoints_become_udp_transport_holes(self):
@@ -148,3 +154,40 @@ class StatusTest(unittest.IsolatedAsyncioTestCase):
         ):
             state = await driver.observe()
         self.assertIs(state.state, TunnelState.CONNECTING)
+
+    async def test_a_status_error_preserves_its_peer_and_safe_reason(self):
+        driver = plugin()
+        driver._tunnel = unittest.mock.Mock(running=True, returncode=None)
+        driver._read_status = AsyncMock(
+            return_value={
+                "connected": False,
+                "registered": False,
+                "peers": {"5": {"endpoint": "198.51.100.20:21820"}},
+                "error": {
+                    "code": "relay_unavailable",
+                    "message": "token=secret-value could not reach a peer",
+                },
+            }
+        )
+
+        state = await driver.observe()
+
+        self.assertIs(state.state, TunnelState.FAILED)
+        self.assertEqual(
+            state.transport_endpoints,
+            (Endpoint("198.51.100.20", 21820, "udp"),),
+        )
+        self.assertIn("relay_unavailable", state.message)
+        self.assertIn("token=[redacted]", state.message)
+        self.assertNotIn("secret-value", state.message)
+
+    async def test_a_process_exit_includes_its_last_sanitized_error(self):
+        driver = plugin()
+        driver._on_line("ERROR token=secret-value failed to create interface")
+        driver._tunnel = unittest.mock.Mock(running=False, returncode=1)
+
+        state = await driver.observe()
+
+        self.assertIs(state.state, TunnelState.FAILED)
+        self.assertIn("failed to create interface", state.message)
+        self.assertNotIn("secret-value", state.message)

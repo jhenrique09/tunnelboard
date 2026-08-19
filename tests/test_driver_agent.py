@@ -816,6 +816,28 @@ class DriverAgentTest(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(await agent.run(), 1)
 
+    async def test_a_failure_after_interactive_auth_needs_an_explicit_retry(self):
+        agent = self.build(authentication=AuthMethod.SAML)
+        agent._record_challenge(
+            VendorState(
+                TunnelState.AUTH_REQUIRED,
+                challenge=Challenge(
+                    id=new_challenge_id(),
+                    method=AuthMethod.SAML,
+                    prompt="Sign in in the browser",
+                    expires_in=180,
+                ),
+            )
+        )
+        self.plugin.next_state = VendorState(
+            TunnelState.FAILED,
+            error_code=ErrorCode.TUNNEL_SETUP_FAILED,
+            message="peer connection failed",
+        )
+
+        with patch("vpnhub_tunnel_agent.agent.OPERATOR_FAILURE_GRACE", 0.01):
+            self.assertEqual(await agent.run(), 0)
+
 
 class FailureLoggingTest(unittest.IsolatedAsyncioTestCase):
     async def test_a_failure_says_why_in_the_log(self):

@@ -137,6 +137,11 @@ def resolve_endpoints(
         )
         for address in _addresses(host, resolver):
             endpoints.append(Endpoint(address, port, protocol))
+            for (
+                extra_port,
+                extra_protocol,
+            ) in descriptor.additional_endpoint_transports:
+                endpoints.append(Endpoint(address, extra_port, extra_protocol))
     unique: list[Endpoint] = []
     for endpoint in endpoints:
         if endpoint not in unique:

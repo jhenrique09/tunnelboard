@@ -54,6 +54,10 @@ class DriverDescriptor:
     endpoint_option: str | None = None
     endpoint_is_url: bool = False
     endpoint_default_port: int = 443
+    # Some field-based protocols need more than their control-plane transport
+    # before they can report dynamic peers. Each entry reuses the resolved address
+    # of endpoint_option and remains a narrow literal-IP firewall hole.
+    additional_endpoint_transports: tuple[tuple[int, str], ...] = ()
     contract_version: str = CONTRACT_VERSION
     # Container requirements, documented per driver as the image contract demands.
     # They are rendered into Compose rather than granted broadly, so no driver ends
@@ -174,6 +178,10 @@ DRIVERS: tuple[DriverDescriptor, ...] = (
         required_options=("endpoint",),
         endpoint_option="endpoint",
         endpoint_is_url=True,
+        # Olm must announce its NAT mapping to Gerbil before Pangolin will return
+        # the peer configuration exposed by the status socket. The self-hosted
+        # server's documented/default client hole-punch port is UDP 21820.
+        additional_endpoint_transports=((21820, "udp"),),
         devices=("/dev/net/tun:/dev/net/tun",),
     ),
     DriverDescriptor(

@@ -45,8 +45,12 @@ say so rather than start a different one.
 Pangolin is the scoped exception to generic WireGuard being future work. The
 official CLI owns the WireGuard transport inside the same container boundary. Its
 device session stays on tmpfs, `up` always runs attached so credentials never enter
-a child argument list, and relay endpoints discovered through the private Olm Unix
-socket are atomically synchronized into the default-deny policy.
+a child argument list, and peer endpoints discovered through the private Olm Unix
+socket are atomically synchronized into the default-deny policy. The CLI's default
+hole punching remains enabled so deployments without a usable relay can connect.
+The host resolves the configured public endpoint before startup and grants its
+documented UDP 21820 bootstrap transport; Olm-reported peer endpoints replace
+guesswork once registration makes them available.
 
 None of these images is published. They are built locally with `python3 vpn.py drivers build
 <kind>`, which works with no preparation: `digests.lock` records what the build
@@ -54,6 +58,12 @@ produced, so the host can report an image that was never built rather than faili
 start time, and its `build_args` are optional overrides for when a build has to be
 reproduced exactly. See each image's README for what it contains and what it needs
 from the container runtime.
+
+After an interactive challenge has been presented, any later failure exits cleanly
+instead of activating Compose's restart policy. The authorized material exists only
+in the process or tmpfs, so replaying the container would discard it and open a new
+sign-in while the host is still waiting on the original attempt. A new Start action
+is the explicit retry.
 
 ## What every driver owes the host
 
