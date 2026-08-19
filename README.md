@@ -285,8 +285,9 @@ listener do cliente. Depois que o callback de uso único é entregue, requisiç�
 auxiliares do navegador são descartadas silenciosamente. O retorno de sucesso usa a
 mesma página para Fortinet e Azure e tenta fechar a aba automaticamente após três
 segundos. Se o certificado do gateway não estiver na CA pública da imagem e ainda
-não existir um pin, o host salva automaticamente a primeira impressão digital
-SHA-256 observada, regenera a configuração e recria o container uma única vez. Esse
+não existir um pin, o cliente aceita somente a primeira impressão digital SHA-256
+observada na execução atual e a publica para o host persistir. O cookie SAML permanece
+em memória no mesmo processo, portanto o usuário não precisa repetir o login. Esse
 TOFU (*trust on first use*) não desabilita a validação: nas conexões seguintes, um
 certificado diferente nunca substitui o pin em silêncio e exige confirmação explícita
 na UI. Falhas determinísticas encerram o container sem acionar

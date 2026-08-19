@@ -119,6 +119,7 @@ class DriverAgent:
         self._stopping = asyncio.Event()
         self._fatal: str | None = None
         self._transport_endpoints: tuple[Endpoint, ...] = tuple(config.endpoints)
+        self._gateway_certificate_sha256: str | None = None
 
     # ------------------------------------------------------------------ logging
 
@@ -148,6 +149,7 @@ class DriverAgent:
             error_code=self._error_code,
             message=self._message,
             challenge=self._pending_challenge(),
+            gateway_certificate_sha256=self._gateway_certificate_sha256,
             contract_version=CONTRACT_VERSION,
         )
 
@@ -308,6 +310,9 @@ class DriverAgent:
             await self._close_proxy()
             self._fail(ErrorCode.VENDOR_PROCESS_FAILED, str(error))
             return
+
+        if vendor.gateway_certificate_sha256 is not None:
+            self._gateway_certificate_sha256 = vendor.gateway_certificate_sha256
 
         try:
             await self._sync_transport_endpoints(vendor.transport_endpoints)

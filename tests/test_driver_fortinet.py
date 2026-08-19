@@ -142,7 +142,13 @@ class ArgumentTest(unittest.TestCase):
         )
 
     def test_a_pinned_certificate_reaches_the_client(self):
-        self.assertIn(f"--trusted-cert={'a' * 64}", plugin()._arguments())
+        arguments = plugin()._arguments()
+        self.assertIn(f"--trusted-cert={'a' * 64}", arguments)
+        self.assertNotIn("--trust-on-first-use", arguments)
+
+    def test_an_unpinned_certificate_uses_the_bounded_first_use_mode(self):
+        arguments = plugin(options={"trusted_cert": None})._arguments()
+        self.assertIn("--trust-on-first-use", arguments)
 
 
 class InterfaceDetectionTest(unittest.TestCase):
@@ -208,6 +214,15 @@ class OutputClassificationTest(unittest.TestCase):
 
         self.assertEqual(driver._failure[0], ErrorCode.CERTIFICATE_REJECTED)
         self.assertIn("37:ee:ce:cd", driver._failure[1])
+
+    def test_a_first_use_fingerprint_is_metadata_not_a_failure(self):
+        driver = plugin(options={"trusted_cert": None})
+        digest = "b" * 64
+        driver._on_line("DEBUG: Gateway certificate validation failed")
+        driver._on_raw_line(f"INFO:       --trusted-cert {digest}")
+
+        self.assertIsNone(driver._failure)
+        self.assertEqual(driver._gateway_certificate_sha256, digest)
 
     def test_raw_vendor_output_other_than_a_certificate_pin_is_discarded(self):
         driver = plugin()

@@ -71,6 +71,9 @@ REALM_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 TRUSTED_CERT_OUTPUT_RE = re.compile(
     r"^\s*(?:ERROR:\s*)?--trusted-cert\s+([0-9a-fA-F]{64})\s*$"
 )
+FIRST_USE_CERT_OUTPUT_RE = re.compile(
+    r"^\s*(?:INFO:\s*)?--trusted-cert\s+([0-9a-fA-F]{64})\s*$"
+)
 FORTINET_CALLBACK_SUCCESS = b"SAML session id received from Fortinet server."
 SAML_CALLBACK_TIMEOUT = 180
 DEFAULT_SAML_CALLBACK_PORT = 8020
@@ -245,6 +248,7 @@ class FortinetPlugin(TunnelPlugin):
         self._failure: tuple[ErrorCode, str] | None = None
         self._interface: str | None = None
         self._saml_announced = False
+        self._gateway_certificate_sha256: str | None = None
         self._secrets = _SecretBroker()
 
     # ------------------------------------------------------------- validation
@@ -348,6 +352,8 @@ class FortinetPlugin(TunnelPlugin):
             arguments.append(f"--realm={str(config.option('realm'))}")
         if config.option("trusted_cert"):
             arguments.append(f"--trusted-cert={str(config.option('trusted_cert'))}")
+        else:
+            arguments.append("--trust-on-first-use")
         # Routes are needed for the tunnel to carry anything. DNS is set inside the
         # container so names the proxy is asked to reach resolve through the tunnel;
         # it does not touch the host resolver, which sing-box owns.
@@ -409,6 +415,11 @@ class FortinetPlugin(TunnelPlugin):
 
     def _on_raw_line(self, line: str) -> None:
         """Retain only the public certificate fingerprint from vendor output."""
+        first_use = FIRST_USE_CERT_OUTPUT_RE.fullmatch(line)
+        if first_use is not None and "ERROR:" not in line:
+            self._gateway_certificate_sha256 = first_use.group(1).lower()
+            self._failure = None
+            return
         match = TRUSTED_CERT_OUTPUT_RE.fullmatch(line)
         if match is None:
             return
@@ -458,7 +469,12 @@ class FortinetPlugin(TunnelPlugin):
             self._interface = interface
             self._challenge = None
             await self._close_bridge()
-            return VendorState(TunnelState.CONNECTED, interface, message="Tunnel is up")
+            return VendorState(
+                TunnelState.CONNECTED,
+                interface,
+                message="Tunnel is up",
+                gateway_certificate_sha256=self._gateway_certificate_sha256,
+            )
 
         if self._secrets.awaiting_otp:
             if self._challenge is None or self._challenge.method is not AuthMethod.OTP:

@@ -1,0 +1,47 @@
+diff --git a/src/config.c b/src/config.c
+--- a/src/config.c
++++ b/src/config.c
+@@ -87,0 +88 @@ const struct vpn_config invalid_cfg = {
++	.trust_on_first_use = -1,
+@@ -640,0 +642,2 @@ void merge_config(struct vpn_config *dst, struct vpn_config *src)
++	if (src->trust_on_first_use != invalid_cfg.trust_on_first_use)
++		dst->trust_on_first_use = src->trust_on_first_use;
+diff --git a/src/config.h b/src/config.h
+--- a/src/config.h
++++ b/src/config.h
+@@ -136,0 +137 @@ struct vpn_config {
++	int			trust_on_first_use;
+diff --git a/src/main.c b/src/main.c
+--- a/src/main.c
++++ b/src/main.c
+@@ -155 +155,4 @@ static const char *usage =
+-"                                several certificates.\n"
++"                                several certificates.\n" \
++"  --trust-on-first-use          Continue the current process with the first observed\n" \
++"                                gateway certificate and report its SHA-256 digest.\n" \
++"                                A caller must persist that exact digest as a pin.\n"
+@@ -277,0 +281 @@ int main(int argc, char *argv[])
++		.trust_on_first_use = 0,
+@@ -311,0 +316 @@ int main(int argc, char *argv[])
++		{"trust-on-first-use",   no_argument, &cli_cfg.trust_on_first_use, 1},
+diff --git a/src/tunnel.c b/src/tunnel.c
+--- a/src/tunnel.c
++++ b/src/tunnel.c
+@@ -897,0 +898,17 @@ static int ssl_verify_cert(struct tunnel *tunnel)
++	if (tunnel->config->trust_on_first_use) {
++		/* The exact digest is reported for the supervising host to persist. The
++		 * current process already owns any SAML cookie, so accepting this one
++		 * certificate here avoids discarding that short-lived session merely to
++		 * restart with the same digest on the command line. */
++		if (add_trusted_cert(tunnel->config, digest_str)) {
++			log_error("Could not pin the first gateway certificate.\n");
++			goto free_cert;
++		}
++		/* Exactly one certificate may enter through TOFU. Any later TLS
++		 * connection in this process must match the resulting in-memory pin. */
++		tunnel->config->trust_on_first_use = 0;
++		log_info("Gateway certificate accepted on first use:\n");
++		log_info("    --trusted-cert %s\n", digest_str);
++		ret = 0;
++		goto free_cert;
++	}

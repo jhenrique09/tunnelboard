@@ -26,6 +26,7 @@ CONTROL_SOCKET = f"{RUNTIME_DIRECTORY}/control.sock"
 CLIENT_NAME_RE = re.compile(r"^[a-z][a-z0-9-]{0,62}$")
 DRIVER_KIND_RE = re.compile(r"^[a-z][a-z0-9-]{0,62}$")
 CHALLENGE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{16,128}$")
+SHA256_DIGEST_RE = re.compile(r"^[0-9a-f]{64}$")
 
 
 class ContractError(ValueError):
@@ -448,6 +449,7 @@ class Observation:
     error_code: ErrorCode = ErrorCode.NONE
     message: str = ""
     challenge: Challenge | None = None
+    gateway_certificate_sha256: str | None = None
     contract_version: str = CONTRACT_VERSION
 
     @property
@@ -478,6 +480,7 @@ class Observation:
             "error_code": self.error_code.value,
             "message": self.message,
             "challenge": self.challenge.to_dict() if self.challenge else None,
+            "gateway_certificate_sha256": self.gateway_certificate_sha256,
             "healthy": self.healthy,
         }
 
@@ -512,6 +515,15 @@ class Observation:
             challenge=Challenge.from_dict(challenge, f"{label}.challenge")
             if challenge
             else None,
+            gateway_certificate_sha256=(
+                _require_str(
+                    data.get("gateway_certificate_sha256"),
+                    f"{label}.gateway_certificate_sha256",
+                    SHA256_DIGEST_RE,
+                )
+                if data.get("gateway_certificate_sha256") is not None
+                else None
+            ),
             contract_version=_require_version(
                 data.get("contract_version"), f"{label}.contract_version"
             ),

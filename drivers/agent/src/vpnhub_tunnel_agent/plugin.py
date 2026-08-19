@@ -51,6 +51,9 @@ class VendorState:
     error_code: ErrorCode = ErrorCode.NONE
     message: str = ""
     challenge: Challenge | None = None
+    # A public, non-secret identity discovered while establishing the tunnel. The
+    # host may persist it as a pin; session cookies and tokens never belong here.
+    gateway_certificate_sha256: str | None = None
     # Vendor-discovered transport addresses, such as Pangolin's current WireGuard
     # peers. They widen only the outer transport policy; application traffic still
     # leaves exclusively through tunnel_interface and the agent-owned proxy.

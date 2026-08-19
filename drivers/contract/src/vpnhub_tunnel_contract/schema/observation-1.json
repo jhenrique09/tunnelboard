@@ -49,6 +49,11 @@
       "description": "A stable code. Raw vendor, D-Bus, pppd, nftables, and proxy errors are sanitized into one of these before leaving the container."
     },
     "message": { "type": "string", "maxLength": 500 },
+    "gateway_certificate_sha256": {
+      "type": ["string", "null"],
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "A public gateway certificate fingerprint discovered by the driver. It is not session material and may be persisted as an explicit certificate pin."
+    },
     "healthy": {
       "type": "boolean",
       "description": "Derived: connected AND kill switch active AND proxy listening. A running process is never sufficient."

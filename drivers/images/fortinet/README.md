@@ -85,11 +85,12 @@ reason; it is a real constraint, not one this design introduced.
 ## Certificate pinning
 
 Many corporate gateways are not in the public CA store, and this one was not. The
-first connection fails and `openfortivpn` prints the digest accepted by its
-`--trusted-cert` option. The driver reports only that public SHA-256 fingerprint with
-colon separators while keeping all other raw vendor output behind the redaction
-boundary. When no pin exists, the host saves that first observation and recreates the
-container once. This is trust on first use, not disabled validation: a later,
+first connection discovers the digest accepted by its `--trusted-cert` option. A
+bounded patch lets that same process continue with exactly the observed certificate,
+so the in-memory SAML cookie is not discarded. The driver reports only that public
+SHA-256 fingerprint while keeping all other raw vendor output behind the redaction
+boundary, and the host persists it after the tunnel becomes healthy. This is trust on
+first use, not disabled validation: a later,
 different fingerprint never replaces the saved pin until the operator explicitly
 confirms it in the web interface. A certificate rejection exits cleanly, so the
 bounded on-failure restart policy does not reopen the same sign-in on its own. Note

@@ -136,9 +136,19 @@ class ObservationTest(unittest.TestCase):
 
     def test_round_trip(self):
         original = self.observation(
-            challenge=Challenge("a" * 22, AuthMethod.OTP, "Enter the code")
+            challenge=Challenge("a" * 22, AuthMethod.OTP, "Enter the code"),
+            gateway_certificate_sha256="a" * 64,
         )
         self.assertEqual(Observation.from_dict(original.to_dict()), original)
+
+    def test_gateway_certificate_fingerprint_is_bounded(self):
+        with self.assertRaises(ContractError):
+            Observation.from_dict(
+                {
+                    **self.observation().to_dict(),
+                    "gateway_certificate_sha256": "not-a-digest",
+                }
+            )
 
     def test_health_is_the_conjunction_not_the_process(self):
         self.assertTrue(self.observation().healthy)
@@ -207,6 +217,10 @@ class SchemaTest(unittest.TestCase):
 
     def test_observation_schema_covers_every_state_and_error_code(self):
         schema = self.schema("observation")
+        self.assertEqual(
+            sorted(schema["properties"]),
+            sorted(Observation(TunnelState.STARTING, "openvpn", "customer-a").to_dict()),
+        )
         self.assertEqual(
             sorted(schema["properties"]["state"]["enum"]),
             sorted(state.value for state in TunnelState),
@@ -346,6 +360,18 @@ class DependencyDirectionTest(unittest.TestCase):
         dockerfile = (image / "Dockerfile").read_text(encoding="utf-8")
         self.assertIn("COPY images/fortinet/patches/ /tmp/patches/", dockerfile)
         self.assertIn('grep -q "int max_tries = 18;"', dockerfile)
+
+    def test_fortinet_image_preserves_the_first_saml_session_during_tofu(self):
+        image = ROOT / "drivers/images/fortinet"
+        patch_source = (
+            image / "patches" / "0002-preserve-saml-session-on-first-use.patch"
+        ).read_text(encoding="utf-8")
+        self.assertIn("+\tint\t\t\ttrust_on_first_use;", patch_source)
+        self.assertIn("+\t\tif (add_trusted_cert", patch_source)
+        self.assertIn("+\t\ttunnel->config->trust_on_first_use = 0;", patch_source)
+
+        dockerfile = (image / "Dockerfile").read_text(encoding="utf-8")
+        self.assertIn("grep -q 'trust_on_first_use' src/tunnel.c", dockerfile)
 
 
 if __name__ == "__main__":

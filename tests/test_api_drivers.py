@@ -264,24 +264,17 @@ class DriverApiTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("config", stored)
         self.assertEqual(stored["driver_config"]["gateway"], "vpn.example")
 
-    async def test_the_first_fortinet_certificate_is_saved_and_retried_once(self):
+    async def test_the_first_fortinet_certificate_is_saved_without_another_sign_in(self):
         digest = "37eececd8dd48d28e1077cf8c84cf05636e75febf0bef9b7c1c1fa25c359d4e9"
-        fingerprint = ":".join(
-            digest[offset : offset + 2] for offset in range(0, len(digest), 2)
+        self.tunnels.settled = Observation(
+            state=TunnelState.CONNECTED,
+            kind="fortinet",
+            client="customer-a",
+            killswitch_active=True,
+            proxy_listening=True,
+            tunnel_interface="ppp0",
+            gateway_certificate_sha256=digest,
         )
-        self.containers.wait_errors = [
-            DriverReportedFailure(
-                Observation(
-                    state=TunnelState.FAILED,
-                    kind="fortinet",
-                    client="customer-a",
-                    killswitch_active=True,
-                    error_code=ErrorCode.CERTIFICATE_REJECTED,
-                    message=f"the gateway certificate SHA-256 fingerprint is {fingerprint}",
-                )
-            ),
-            None,
-        ]
 
         response = await self.client.post(
             "/api/v1/vpns",
@@ -302,9 +295,6 @@ class DriverApiTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             self.containers.calls,
             [
-                ("start", "customer-a"),
-                ("wait_ready", "customer-a"),
-                ("stop", "customer-a"),
                 ("start", "customer-a"),
                 ("wait_ready", "customer-a"),
             ],

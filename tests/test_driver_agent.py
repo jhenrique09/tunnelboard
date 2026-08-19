@@ -681,6 +681,19 @@ class DriverAgentTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(observation.tunnel_interface, "tun0")
         self.assertIn('oifname "tun0"', self.firewall.transactions[-1])
 
+    async def test_a_public_gateway_fingerprint_reaches_the_host_observation(self):
+        agent = self.build()
+        await agent._startup()
+        self.plugin.next_state = VendorState(
+            TunnelState.CONNECTED,
+            "tun0",
+            gateway_certificate_sha256="a" * 64,
+        )
+
+        await agent._cycle()
+
+        self.assertEqual(agent.observation().gateway_certificate_sha256, "a" * 64)
+
     async def test_vendor_discovered_transport_endpoints_join_the_base_policy(self):
         agent = self.build()
         await agent._startup()
