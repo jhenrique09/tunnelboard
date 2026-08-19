@@ -1,0 +1,114 @@
+"""Read the public bootstrap endpoints declared by tunnel configurations."""
+
+from __future__ import annotations
+
+import re
+import shlex
+import urllib.parse
+from pathlib import Path
+
+from .drivers import DriverDescriptor
+from .errors import VpnHubError
+
+
+DEFAULT_OPENVPN_PORT = 1194
+DEFAULT_FORTINET_PORT = 443
+# Azure point-to-site gateways are OpenVPN over TCP 443, from
+# `<transportprotocol>` in the client configuration package.
+DEFAULT_AZURE_PORT = 443
+AZURE_FQDN_RE = re.compile(r"<fqdn>(.*?)</fqdn>", re.S)
+AZURE_PROTOCOL_RE = re.compile(r"<transportprotocol>(.*?)</transportprotocol>", re.S)
+AZURE_TENANT_RE = re.compile(r"<tenant>(.*?)</tenant>", re.S)
+
+
+def profile_endpoints(profile: Path) -> tuple[tuple[str, int, str], ...]:
+    """Read every `remote` from an OpenVPN profile."""
+    try:
+        text = profile.read_text(encoding="utf-8-sig")
+    except FileNotFoundError as error:
+        raise VpnHubError(f"OpenVPN profile not found: {profile}") from error
+    found: list[tuple[str, int, str]] = []
+    inline = False
+    for raw in text.splitlines():
+        stripped = raw.strip()
+        if (
+            stripped.startswith("<")
+            and not stripped.startswith("</")
+            and stripped.endswith(">")
+        ):
+            inline = True
+            continue
+        if stripped.startswith("</") and stripped.endswith(">"):
+            inline = False
+            continue
+        if inline or not stripped or stripped.startswith(("#", ";")):
+            continue
+        try:
+            parts = shlex.split(stripped, comments=False, posix=True)
+        except ValueError:
+            continue
+        if len(parts) >= 2 and parts[0].lower() == "remote":
+            port = DEFAULT_OPENVPN_PORT
+            if len(parts) >= 3 and parts[2].isdigit():
+                port = int(parts[2])
+            protocol = parts[3].lower() if len(parts) >= 4 else "udp"
+            found.append(
+                (
+                    parts[1],
+                    port,
+                    "tcp" if protocol.startswith("tcp") else "udp",
+                )
+            )
+    if not found:
+        raise VpnHubError(f"OpenVPN profile has no remote directive: {profile}")
+    return tuple(found)
+
+
+def azure_endpoints(profile: Path) -> tuple[tuple[str, int, str], ...]:
+    """Read the VPN gateway and Entra service from an Azure profile."""
+    try:
+        raw = profile.read_text(encoding="utf-8-sig")
+    except FileNotFoundError as error:
+        raise VpnHubError(f"Azure profile not found: {profile}") from error
+    match = AZURE_FQDN_RE.search(raw)
+    if not match or not match.group(1).strip():
+        raise VpnHubError(f"Azure profile has no <fqdn>: {profile}")
+    protocol = AZURE_PROTOCOL_RE.search(raw)
+    transport = protocol.group(1).strip().lower() if protocol else "tcp"
+    tenant = AZURE_TENANT_RE.search(raw)
+    if not tenant or not tenant.group(1).strip():
+        raise VpnHubError(f"Azure profile has no <tenant>: {profile}")
+    identity = urllib.parse.urlsplit(tenant.group(1).strip())
+    try:
+        identity_port = identity.port or 443
+    except ValueError as error:
+        raise VpnHubError(f"Azure profile has an invalid <tenant>: {profile}") from error
+    if (
+        identity.scheme.lower() != "https"
+        or not identity.hostname
+        or identity.username is not None
+        or identity.password is not None
+    ):
+        raise VpnHubError(f"Azure profile has an invalid <tenant>: {profile}")
+    return (
+        (
+            match.group(1).strip(),
+            DEFAULT_AZURE_PORT,
+            "tcp" if transport.startswith("tcp") else "udp",
+        ),
+        (identity.hostname, identity_port, "tcp"),
+    )
+
+
+def azure_endpoint(profile: Path) -> tuple[str, int, str]:
+    """Return the Azure VPN gateway for callers needing only that value."""
+    return azure_endpoints(profile)[0]
+
+
+def profile_gateways(
+    descriptor: DriverDescriptor, profile: Path
+) -> tuple[tuple[str, int, str], ...]:
+    """Read endpoints using the profile format declared by the driver."""
+    if descriptor.profile_format == "openvpn":
+        return profile_endpoints(profile)
+    return azure_endpoints(profile)

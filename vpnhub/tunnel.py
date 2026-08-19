@@ -12,12 +12,9 @@ from __future__ import annotations
 import contextlib
 import ipaddress
 import json
-import re
-import shlex
 import socket
 import subprocess
 import threading
-import urllib.parse
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
@@ -43,20 +40,18 @@ from .core import (
     write_client_runtime,
     write_driver_config,
 )
-from .drivers import DriverDescriptor
+from .endpoints import (
+    DEFAULT_FORTINET_PORT,
+    azure_endpoint,
+    azure_endpoints,
+    profile_endpoints,
+    profile_gateways,
+)
 from .errors import VpnHubError
 from .images import identify_container, record_store
 from .runtime import RuntimeAdapter, resolve_runtime
 
 
-DEFAULT_OPENVPN_PORT = 1194
-DEFAULT_FORTINET_PORT = 443
-# Azure point-to-site gateways are OpenVPN over TCP 443, from `<transportprotocol>`
-# in the client configuration package.
-DEFAULT_AZURE_PORT = 443
-AZURE_FQDN_RE = re.compile(r"<fqdn>(.*?)</fqdn>", re.S)
-AZURE_PROTOCOL_RE = re.compile(r"<transportprotocol>(.*?)</transportprotocol>", re.S)
-AZURE_TENANT_RE = re.compile(r"<tenant>(.*?)</tenant>", re.S)
 STATUS_TIMEOUT = 15.0
 AUTH_TIMEOUT = 30.0
 MAX_ADDRESSES_PER_HOST = 8
@@ -112,94 +107,6 @@ def resolve_host(hostname: str) -> tuple[str, ...]:
     return tuple(
         sorted(addresses, key=lambda item: ipaddress.ip_address(item).version)
     )[:MAX_ADDRESSES_PER_HOST]
-
-
-def profile_endpoints(profile: Path) -> tuple[tuple[str, int, str], ...]:
-    """Read every `remote` from an OpenVPN profile, as host, port and protocol."""
-    try:
-        text = profile.read_text(encoding="utf-8-sig")
-    except FileNotFoundError as error:
-        raise VpnHubError(f"OpenVPN profile not found: {profile}") from error
-    found: list[tuple[str, int, str]] = []
-    inline = False
-    for raw in text.splitlines():
-        stripped = raw.strip()
-        if stripped.startswith("<") and not stripped.startswith("</") and stripped.endswith(">"):
-            inline = True
-            continue
-        if stripped.startswith("</") and stripped.endswith(">"):
-            inline = False
-            continue
-        if inline or not stripped or stripped.startswith(("#", ";")):
-            continue
-        try:
-            parts = shlex.split(stripped, comments=False, posix=True)
-        except ValueError:
-            continue
-        if len(parts) >= 2 and parts[0].lower() == "remote":
-            port = DEFAULT_OPENVPN_PORT
-            if len(parts) >= 3 and parts[2].isdigit():
-                port = int(parts[2])
-            protocol = parts[3].lower() if len(parts) >= 4 else "udp"
-            found.append((parts[1], port, "tcp" if protocol.startswith("tcp") else "udp"))
-    if not found:
-        raise VpnHubError(f"OpenVPN profile has no remote directive: {profile}")
-    return tuple(found)
-
-
-def azure_endpoints(profile: Path) -> tuple[tuple[str, int, str], ...]:
-    """Read the VPN gateway and Entra token service from an Azure profile."""
-    try:
-        raw = profile.read_text(encoding="utf-8-sig")
-    except FileNotFoundError as error:
-        raise VpnHubError(f"Azure profile not found: {profile}") from error
-    match = AZURE_FQDN_RE.search(raw)
-    if not match or not match.group(1).strip():
-        raise VpnHubError(f"Azure profile has no <fqdn>: {profile}")
-    protocol = AZURE_PROTOCOL_RE.search(raw)
-    transport = (protocol.group(1).strip().lower() if protocol else "tcp")
-    tenant = AZURE_TENANT_RE.search(raw)
-    if not tenant or not tenant.group(1).strip():
-        raise VpnHubError(f"Azure profile has no <tenant>: {profile}")
-    identity = urllib.parse.urlsplit(tenant.group(1).strip())
-    try:
-        identity_port = identity.port or 443
-    except ValueError as error:
-        raise VpnHubError(f"Azure profile has an invalid <tenant>: {profile}") from error
-    if (
-        identity.scheme.lower() != "https"
-        or not identity.hostname
-        or identity.username is not None
-        or identity.password is not None
-    ):
-        raise VpnHubError(f"Azure profile has an invalid <tenant>: {profile}")
-    return (
-        (
-            match.group(1).strip(),
-            DEFAULT_AZURE_PORT,
-            "tcp" if transport.startswith("tcp") else "udp",
-        ),
-        (identity.hostname, identity_port, "tcp"),
-    )
-
-
-def azure_endpoint(profile: Path) -> tuple[str, int, str]:
-    """Return the Azure VPN gateway, retained for callers needing only that value."""
-    return azure_endpoints(profile)[0]
-
-
-def profile_gateways(
-    descriptor: DriverDescriptor, profile: Path
-) -> tuple[tuple[str, int, str], ...]:
-    """Read the endpoints a driver's own profile format declares.
-
-    Which reader applies is declared by the format, not decided by the driver name,
-    and the same reader is used when the profile is imported and when the kill
-    switch is rendered. A profile that names no gateway is rejected by both.
-    """
-    if descriptor.profile_format == "openvpn":
-        return profile_endpoints(profile)
-    return azure_endpoints(profile)
 
 
 def resolve_endpoints(

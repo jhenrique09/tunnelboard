@@ -39,6 +39,7 @@ from .drivers import (
     resolve_driver_kind,
 )
 from .errors import VpnHubError
+from .endpoints import profile_gateways
 from .host_tun import host_tun_provider
 from .runtime import RuntimeAdapter, default_runner, resolve_runtime
 from .services import native_service_manager, uninstall_native_service
@@ -626,6 +627,58 @@ def client_routing_domains(client: Client) -> tuple[str, ...]:
     return tuple(sorted(domains))
 
 
+def bootstrap_domains(settings: Settings) -> tuple[str, ...]:
+    """Return routed public names that must remain reachable before a tunnel is up.
+
+    A gateway or browser identity endpoint can be covered by one of the operator's
+    wildcard routes. Sending that name to the tunnel's own closed SOCKS endpoint
+    would make authentication impossible, so captured endpoint names take the
+    public DNS and direct route before per-client ownership rules are considered.
+    """
+    route_patterns = tuple(
+        pattern
+        for client in settings.clients
+        for pattern in client_routing_domains(client)
+    )
+
+    def is_captured(domain: str) -> bool:
+        return any(
+            domain.endswith(f".{pattern[2:]}")
+            if pattern.startswith("*.")
+            else domain == pattern
+            for pattern in route_patterns
+        )
+
+    found: list[str] = []
+    for client in settings.clients:
+        descriptor = client.descriptor
+        if descriptor.needs_profile and client.config:
+            profile = (
+                settings.source.parent
+                / "clients"
+                / client.name
+                / client.config
+            )
+            # A direct unit caller can construct Settings without its local bundle.
+            # Full generation validates and copies that bundle separately.
+            if not profile.is_file():
+                continue
+            endpoints = profile_gateways(descriptor, profile)
+            hosts = (host for host, _port, _protocol in endpoints)
+        else:
+            hosts = (str(client.driver_options.get("gateway", "")),)
+        for host in hosts:
+            domain = host.strip().lower().rstrip(".")
+            if not domain or not is_captured(domain):
+                continue
+            try:
+                ipaddress.ip_address(domain)
+            except ValueError:
+                if domain not in found:
+                    found.append(domain)
+    return tuple(found)
+
+
 def build_public_dns_server(url: str) -> dict[str, Any]:
     parsed = urlparse(url)
     return {
@@ -651,6 +704,12 @@ def build_sing_box_config(
         route_rules.append(
             {"network": "udp", "port": 443, "action": "reject", "method": "drop"}
         )
+
+    direct_domains = bootstrap_domains(settings)
+    if direct_domains:
+        direct_rule = {"domain": list(direct_domains), "action": "route"}
+        dns_rules.append({**direct_rule, "server": "dns-public"})
+        route_rules.append({**direct_rule, "outbound": "direct"})
 
     local_aliases = {
         alias.name: str(alias.address)

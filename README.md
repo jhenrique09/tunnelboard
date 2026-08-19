@@ -136,6 +136,12 @@ resolvedor do host. Essa montagem é o único arquivo gravável fora do `tmpfs` 
 runtime; o restante do filesystem continua somente leitura. O DNS público usa
 DNS-over-HTTPS pela conexão direta.
 
+Quando uma rota captura um hostname público declarado como gateway ou endpoint de
+autenticação, ele recebe regras exatas de bootstrap com `dns-public` e outbound
+`direct`, posicionadas antes das regras de domínio das VPNs. Assim, um wildcard como
+`*.department.example` continua enviando os sistemas internos ao túnel, mas não captura
+`vpn.department.example` antes que o SSO tenha conseguido estabelecer a própria conexão.
+
 O campo opcional `internal_dns` mantém um override explícito para gateways que não
 anunciam DNS. Nesse caso, as consultas são enviadas por TCP ao endereço configurado,
 através do mesmo outbound SOCKS5 usado pelo tráfego da aplicação.

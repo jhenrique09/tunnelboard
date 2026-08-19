@@ -191,7 +191,9 @@ class PendingClientsTestCase(unittest.TestCase):
         for client in clients:
             profile = root / "clients" / client["name"] / client["config"]
             profile.parent.mkdir(parents=True, exist_ok=True)
-            profile.write_text("client\n", encoding="utf-8")
+            profile.write_text(
+                "client\nremote 192.0.2.1 1194\n", encoding="utf-8"
+            )
         return source, target
 
     def install_current(self, source, target):
@@ -224,7 +226,9 @@ class PendingClientsTestCase(unittest.TestCase):
             document["clients"].append(vpn_client("beta", 2, subnets=["10.2.0.0/24"]))
             source.write_text(json.dumps(document), encoding="utf-8")
             (Path(temporary) / "clients/beta").mkdir(parents=True, exist_ok=True)
-            (Path(temporary) / "clients/beta/beta.ovpn").write_text("c\n", encoding="utf-8")
+            (Path(temporary) / "clients/beta/beta.ovpn").write_text(
+                "client\nremote 192.0.2.2 1194\n", encoding="utf-8"
+            )
 
             self.assertEqual(RouteApplyService().pending_clients(source), ("beta",))
 
@@ -257,7 +261,9 @@ class PendingClientsTestCase(unittest.TestCase):
             document["clients"].append(vpn_client("beta", 2, subnets=[]))
             source.write_text(json.dumps(document), encoding="utf-8")
             (Path(temporary) / "clients/beta").mkdir(parents=True, exist_ok=True)
-            (Path(temporary) / "clients/beta/beta.ovpn").write_text("c\n", encoding="utf-8")
+            (Path(temporary) / "clients/beta/beta.ovpn").write_text(
+                "client\nremote 192.0.2.2 1194\n", encoding="utf-8"
+            )
 
             self.assertEqual(RouteApplyService().pending_clients(source), ())
 

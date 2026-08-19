@@ -10,6 +10,7 @@ from pathlib import Path
 
 from vpnhub.core import (
     Client,
+    bootstrap_domains,
     build_driver_config,
     load_settings,
     parse_clients,
@@ -363,6 +364,35 @@ class AzureEndpointTest(unittest.TestCase):
         self.assertEqual(
             azure_endpoints(self.profile(AZURE_XML))[1],
             ("login.microsoftonline.com", 443, "tcp"),
+        )
+
+    def test_azure_gateway_and_identity_service_are_direct_bootstrap_domains(self):
+        client = parse_clients(
+            [
+                {
+                    "name": "azure",
+                    "index": 4,
+                    "driver": "azure",
+                    "config": "azurevpnconfig.xml",
+                    "domains": ["*.vpn.azure.com", "*.microsoftonline.com"],
+                }
+            ]
+        )[0]
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        profile = root / "clients/azure/azurevpnconfig.xml"
+        profile.parent.mkdir(parents=True)
+        profile.write_text(AZURE_XML, encoding="utf-8")
+
+        class Stub:
+            source = root / "clients.json"
+            clients = (client,)
+
+        self.assertEqual(
+            bootstrap_domains(Stub()),
+            (
+                "azuregateway-11111111-2222-3333-4444-555555555555-a.vpn.azure.com",
+                "login.microsoftonline.com",
+            ),
         )
 
     def test_a_udp_profile_is_read_as_udp(self):

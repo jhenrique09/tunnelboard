@@ -22,8 +22,8 @@ from .core import (
 )
 from .drivers import DriverDescriptor, driver_for, parse_authentication, resolve_driver_kind
 from .errors import VpnHubError
+from .endpoints import profile_gateways
 from .storage import ConfigDocument, ConfigRepository
-from .tunnel import profile_gateways
 
 
 MAX_PROFILE_BYTES = 10 * 1024 * 1024

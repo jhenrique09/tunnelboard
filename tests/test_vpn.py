@@ -416,6 +416,76 @@ class VpnHubTestCase(unittest.TestCase):
         self.assertEqual(domain_route["domain_suffix"], [".service.example.com"])
         self.assertNotIn("domain", domain_route)
 
+    def test_fortinet_gateway_bypasses_its_own_wildcard_before_sign_in(self):
+        client = {
+            "name": "customer-a",
+            "index": 3,
+            "driver": "fortinet",
+            "authentication": "saml",
+            "driver_config": {
+                "gateway": "vpn.department.example",
+                "sso_port": 8020,
+            },
+            "domains": ["*.department.example"],
+            "internal_dns": None,
+            "subnets": [],
+        }
+        settings = self.write_config(base_config([client]))
+
+        generated = vpn.build_sing_box_config(settings)
+        dns_rules = generated["dns"]["rules"]
+        route_rules = generated["route"]["rules"]
+        direct_dns = next(
+            index
+            for index, rule in enumerate(dns_rules)
+            if rule.get("domain") == ["vpn.department.example"]
+        )
+        wildcard_dns = next(
+            index for index, rule in enumerate(dns_rules) if "domain_suffix" in rule
+        )
+        direct_route = next(
+            index
+            for index, rule in enumerate(route_rules)
+            if rule.get("domain") == ["vpn.department.example"]
+        )
+        wildcard_route = next(
+            index for index, rule in enumerate(route_rules) if "domain_suffix" in rule
+        )
+
+        self.assertEqual(dns_rules[direct_dns]["server"], "dns-public")
+        self.assertEqual(route_rules[direct_route]["outbound"], "direct")
+        self.assertLess(direct_dns, wildcard_dns)
+        self.assertLess(direct_route, wildcard_route)
+
+    def test_profile_gateway_uses_the_same_direct_bootstrap_rule(self):
+        self.write_client_files(
+            profile="client\nremote vpn.service.example.com 443 tcp\n"
+        )
+        client = valid_client()
+        client["domains"] = ["*.service.example.com"]
+        client["internal_dns"] = None
+        client["databases"] = []
+        settings = self.write_config(base_config([client]))
+
+        generated = vpn.build_sing_box_config(settings)
+
+        self.assertIn(
+            {
+                "domain": ["vpn.service.example.com"],
+                "action": "route",
+                "server": "dns-public",
+            },
+            generated["dns"]["rules"],
+        )
+        self.assertIn(
+            {
+                "domain": ["vpn.service.example.com"],
+                "action": "route",
+                "outbound": "direct",
+            },
+            generated["route"]["rules"],
+        )
+
     def test_macos_lets_the_operating_system_select_the_tun_name(self):
         settings = self.write_config(base_config())
 
