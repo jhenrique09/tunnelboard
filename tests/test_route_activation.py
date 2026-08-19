@@ -1,0 +1,133 @@
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+
+from vpnhub.errors import VpnHubError
+from vpnhub.route_activation import RouteActivationCoordinator
+from vpnhub.route_apply import RouteApplyStatus
+
+
+class FakeContainers:
+    def __init__(self, events, *, running=("alpha", "beta"), stop_error=None):
+        self.events = events
+        self.running = set(running)
+        self.stop_error = stop_error
+
+    def is_managed_running(self, _settings, client):
+        self.events.append(("inspect", client.name))
+        return client.name in self.running
+
+    def stop(self, _settings, client):
+        self.events.append(("stop", client.name))
+        if self.stop_error == client.name:
+            raise VpnHubError("stop failed")
+        self.running.discard(client.name)
+
+
+class FakeRouteApply:
+    def __init__(self, events, error=None):
+        self.events = events
+        self.error = error
+
+    def apply(self, _config_path, update):
+        self.events.append(("apply", None))
+        update("reloading_sing_box", "Reloading sing-box")
+        if self.error is not None:
+            raise self.error
+        return RouteApplyStatus(False, True, "same", "same")
+
+
+class RouteActivationCoordinatorTestCase(unittest.TestCase):
+    def make_coordinator(
+        self,
+        *,
+        running=("alpha", "beta"),
+        stop_error=None,
+        apply_error=None,
+        start_error=None,
+    ):
+        events = []
+        settings = SimpleNamespace(
+            clients=(SimpleNamespace(name="alpha"), SimpleNamespace(name="beta"))
+        )
+        containers = FakeContainers(
+            events, running=running, stop_error=stop_error
+        )
+
+        def start(_settings, client, _update):
+            events.append(("start", client.name))
+            if start_error == client.name:
+                raise VpnHubError("start failed")
+            containers.running.add(client.name)
+
+        coordinator = RouteActivationCoordinator(
+            FakeRouteApply(events, apply_error),
+            containers,
+            start,
+            settings_loader=lambda _path: settings,
+        )
+        return coordinator, containers, events
+
+    def test_active_connections_are_stopped_applied_and_restarted(self):
+        coordinator, containers, events = self.make_coordinator()
+
+        result = coordinator.apply(Path("clients.json"))
+
+        self.assertEqual(
+            events,
+            [
+                ("inspect", "alpha"),
+                ("inspect", "beta"),
+                ("stop", "alpha"),
+                ("stop", "beta"),
+                ("apply", None),
+                ("start", "alpha"),
+                ("start", "beta"),
+            ],
+        )
+        self.assertEqual(containers.running, {"alpha", "beta"})
+        self.assertEqual(result["restarted_connections"], 2)
+        self.assertFalse(result["pending"])
+
+    def test_stopped_connections_are_not_started(self):
+        coordinator, containers, events = self.make_coordinator(running=("beta",))
+
+        result = coordinator.apply(Path("clients.json"))
+
+        self.assertNotIn(("stop", "alpha"), events)
+        self.assertNotIn(("start", "alpha"), events)
+        self.assertEqual(containers.running, {"beta"})
+        self.assertEqual(result["restarted_connections"], 1)
+
+    def test_apply_failure_still_restores_previously_active_connections(self):
+        coordinator, containers, events = self.make_coordinator(
+            apply_error=VpnHubError("validation failed")
+        )
+
+        with self.assertRaisesRegex(VpnHubError, "validation failed"):
+            coordinator.apply(Path("clients.json"))
+
+        self.assertEqual(containers.running, {"alpha", "beta"})
+        self.assertEqual(events[-2:], [("start", "alpha"), ("start", "beta")])
+
+    def test_stop_failure_prevents_apply_and_restores_connections_already_stopped(self):
+        coordinator, containers, events = self.make_coordinator(stop_error="beta")
+
+        with self.assertRaisesRegex(VpnHubError, "routes were not activated"):
+            coordinator.apply(Path("clients.json"))
+
+        self.assertNotIn(("apply", None), events)
+        self.assertEqual(containers.running, {"alpha", "beta"})
+        self.assertEqual(events[-1], ("start", "alpha"))
+
+    def test_restart_failure_reports_that_routes_were_activated(self):
+        coordinator, _containers, _events = self.make_coordinator(start_error="beta")
+
+        with self.assertRaisesRegex(
+            VpnHubError, "routes were activated, but.*beta: start failed"
+        ):
+            coordinator.apply(Path("clients.json"))
+
+
+if __name__ == "__main__":
+    unittest.main()

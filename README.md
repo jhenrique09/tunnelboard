@@ -508,7 +508,9 @@ Funcionalidades disponíveis nesta fase:
 - estado visível de rotas pendentes e aplicação explícita com geração, validação,
   instalação, reload, verificação de TUN/API local e rollback em caso de falha; a
   ação permanece visível, porém desabilitada com orientação quando o serviço
-  sing-box não está ativo;
+  sing-box não está ativo; antes do reload, a aplicação registra e para os
+  containers ativos, e depois reconecta exatamente esse conjunto, inclusive quando
+  precisa restaurar a configuração anterior após uma falha;
 - diagnóstico de portas capaz de reconhecer bindings SOCKS5 publicados pelos
   próprios projetos Compose do VPN Hub, sem tratá-los como conflitos externos.
 
@@ -591,12 +593,15 @@ No macOS, o launcher se desacopla do Terminal, grava a saída em
 `data/logs/tray.log` e mantém somente o ícone da barra de menus, sem ícone no Dock.
 Para diagnóstico em primeiro plano, use `./scripts/start-vpnhub.sh --foreground`.
 
-O tray oferece abertura da Web UI, início automático no login da sessão gráfica e
-parada de todos os componentes, somente do sing-box ou somente dos containers. Sair
-do tray encerra apenas o tray e o servidor Python; containers e sing-box permanecem
-no estado em que estavam. No macOS, depois da primeira aplicação de rotas, o helper
-privilegiado mantém o sing-box habilitado e o relança após o boot. Parar somente o
-sing-box desabilita esse relançamento até uma nova aplicação de rotas.
+O tray oferece abertura da Web UI, início automático no login da sessão gráfica e a
+ação única **Stop All Connections and Exit**. Essa ação para todos os containers,
+desativa o sing-box/TUN e suas rotas e só então encerra o tray e o servidor Python.
+Se a limpeza falhar, o tray permanece aberto para mostrar o erro. No macOS, depois
+da primeira aplicação de rotas, o helper privilegiado mantém o sing-box habilitado
+e o relança após o boot. O diálogo da falha permite tentar a limpeza novamente ou
+forçar a saída, deixando explícito que containers ou rotas podem continuar ativos;
+a desativação normal durante a saída desabilita o relançamento até uma nova aplicação
+de rotas.
 
 Para executar sem tray, use `.venv/bin/vpnhub-web --port 8844`. Ambos os launchers
 servem `http://127.0.0.1:8844/` e não oferecem opção para escutar na LAN.

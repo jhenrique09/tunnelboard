@@ -274,6 +274,68 @@ def configure_macos_accessory_application(
     return application
 
 
+def show_cleanup_failure_dialog(message: str) -> str:
+    """Ask whether a failed network cleanup should be retried or bypassed."""
+
+    try:
+        import tkinter as tk
+        from tkinter import ttk
+    except ImportError as error:  # pragma: no cover - platform packaging failure
+        raise VpnHubError(
+            "the cleanup failed and the retry dialog is unavailable"
+        ) from error
+
+    try:
+        root = tk.Tk()
+        root.title("VPN Hub cleanup failed")
+        root.resizable(False, False)
+        root.attributes("-topmost", True)
+        result = {"action": "cancel"}
+
+        frame = ttk.Frame(root, padding=20)
+        frame.grid()
+        ttk.Label(
+            frame,
+            text="VPN Hub could not stop every connection.",
+            font=("TkDefaultFont", 13, "bold"),
+        ).grid(row=0, column=0, columnspan=2, sticky="w")
+        ttk.Label(
+            frame,
+            text=message,
+            wraplength=460,
+            justify="left",
+        ).grid(row=1, column=0, columnspan=2, sticky="w", pady=(10, 8))
+        ttk.Label(
+            frame,
+            text=(
+                "Routes or VPN containers may still be active. Try cleanup again, "
+                "or force exit and leave their current state unchanged."
+            ),
+            wraplength=460,
+            justify="left",
+        ).grid(row=2, column=0, columnspan=2, sticky="w", pady=(0, 18))
+
+        def choose(action: str) -> None:
+            result["action"] = action
+            root.destroy()
+
+        ttk.Button(
+            frame, text="Try Again", command=lambda: choose("retry")
+        ).grid(row=3, column=0, sticky="e", padx=(0, 8))
+        ttk.Button(
+            frame, text="Force Exit", command=lambda: choose("force_exit")
+        ).grid(row=3, column=1, sticky="w")
+        root.protocol("WM_DELETE_WINDOW", root.destroy)
+        root.update_idletasks()
+        root.eval("tk::PlaceWindow . center")
+        root.mainloop()
+        return result["action"]
+    except tk.TclError as error:  # pragma: no cover - requires a broken GUI session
+        raise VpnHubError(
+            "the cleanup failed and the retry dialog could not be displayed"
+        ) from error
+
+
 class TrayApplication:
     def __init__(
         self,
@@ -285,6 +347,7 @@ class TrayApplication:
         autostart: AutostartManager | None = None,
         server_factory=create_server,
         browser_opener: Callable[[str], Any] = webbrowser.open,
+        cleanup_failure_dialog: Callable[[str], str] = show_cleanup_failure_dialog,
     ) -> None:
         self.config_path = config_path
         self.port = port
@@ -294,6 +357,7 @@ class TrayApplication:
         self.autostart = autostart or AutostartManager(config_path, port=port)
         self.server = server_factory(config_path, port=port)
         self.browser_opener = browser_opener
+        self.cleanup_failure_dialog = cleanup_failure_dialog
         self.icon: Any | None = None
         self.server_thread: threading.Thread | None = None
         self._busy = False
@@ -322,30 +386,36 @@ class TrayApplication:
         with self._busy_lock:
             return not self._busy
 
-    def _dispatch(self, label: str, action: Callable[[], str]) -> None:
+    def stop_all_connections_and_exit(
+        self, icon: Any | None = None, *_args: Any
+    ) -> None:
         if not self._is_idle():
             self._notify("Another tray action is still running.")
             return
         self._set_busy(True)
-
-        def work() -> None:
+        selected = icon or self.icon
+        while True:
             try:
-                self._notify(action())
+                self.controller.stop_all()
             except (OSError, VpnHubError) as error:
-                self._notify(str(error), title=f"VPN Hub — {label} failed")
-            finally:
+                try:
+                    decision = self.cleanup_failure_dialog(str(error))
+                except (OSError, VpnHubError) as dialog_error:
+                    self._notify(
+                        f"{error}; {dialog_error}",
+                        title="VPN Hub — cleanup failed",
+                    )
+                    self._set_busy(False)
+                    return
+                if decision == "retry":
+                    continue
+                if decision == "force_exit":
+                    self._quit(selected)
+                    return
                 self._set_busy(False)
-
-        threading.Thread(target=work, name=f"vpnhub-{label}", daemon=True).start()
-
-    def stop_all(self, *_args: Any) -> None:
-        self._dispatch("stop-all", self.controller.stop_all)
-
-    def stop_sing_box(self, *_args: Any) -> None:
-        self._dispatch("stop-sing-box", self.controller.stop_sing_box)
-
-    def stop_containers(self, *_args: Any) -> None:
-        self._dispatch("stop-containers", self.controller.stop_containers)
+                return
+            self._quit(selected)
+            return
 
     def toggle_autostart(self, *_args: Any) -> None:
         try:
@@ -361,8 +431,7 @@ class TrayApplication:
         if self.icon is not None:
             self.icon.update_menu()
 
-    def quit(self, icon: Any | None = None, *_args: Any) -> None:
-        """Stop only the unprivileged tray and web server process."""
+    def _quit(self, icon: Any | None = None) -> None:
         self.server.should_exit = True
         selected = icon or self.icon
         if selected is not None:
@@ -395,21 +464,10 @@ class TrayApplication:
             ),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem(
-                "Stop",
-                pystray.Menu(
-                    pystray.MenuItem("Everything", self.stop_all, enabled=self._is_idle),
-                    pystray.MenuItem(
-                        "Only sing-box", self.stop_sing_box, enabled=self._is_idle
-                    ),
-                    pystray.MenuItem(
-                        "Only VPN containers",
-                        self.stop_containers,
-                        enabled=self._is_idle,
-                    ),
-                ),
+                "Stop All Connections and Exit",
+                self.stop_all_connections_and_exit,
+                enabled=self._is_idle,
             ),
-            pystray.Menu.SEPARATOR,
-            pystray.MenuItem("Quit VPN Hub UI", self.quit),
         )
         icon_options = (
             {"darwin_nsapplication": macos_application}

@@ -105,6 +105,7 @@ class ApiTestCase(unittest.IsolatedAsyncioTestCase):
                 return RouteApplyStatus(False, True, "same", "same")
 
         self.route_apply = RouteApply()
+        self.containers = FakeContainerService()
 
         self.app = create_app(
             self.config,
@@ -112,8 +113,10 @@ class ApiTestCase(unittest.IsolatedAsyncioTestCase):
             csrf_token="test-csrf-token",
             prerequisite_checker=prerequisite_report,
             operation_executor=self.executor,
+            container_service=self.containers,
             sing_box_installer=install_sing_box,
             route_apply_service=self.route_apply,
+            image_builder=lambda *_args, **_kwargs: None,
         )
         self.client = AsyncClient(
             transport=ASGITransport(app=self.app),
@@ -395,6 +398,49 @@ class ApiTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(operation.json()["status"], "succeeded")
         self.assertEqual(self.route_apply.calls, [self.config])
 
+    async def test_route_apply_reconnects_only_containers_that_were_running(self):
+        self.containers.running = True
+        self.containers.calls.clear()
+
+        response = await self.client.post(
+            "/api/v1/routes/apply", headers=self.mutable_headers
+        )
+        operation_id = response.json()["operation"]["id"]
+        for _ in range(100):
+            operation = await self.client.get(f"/api/v1/operations/{operation_id}")
+            if operation.json()["status"] in {"succeeded", "failed"}:
+                break
+            await asyncio.sleep(0.01)
+
+        self.assertEqual(operation.json()["status"], "succeeded")
+        self.assertEqual(operation.json()["result"]["restarted_connections"], 2)
+        self.assertEqual(
+            self.containers.calls,
+            [
+                ("is_running", "alpha"),
+                ("is_running", "beta"),
+                ("stop", "alpha"),
+                ("stop", "beta"),
+                ("start", "alpha"),
+                ("wait_ready", "alpha"),
+                ("start", "beta"),
+                ("wait_ready", "beta"),
+            ],
+        )
+
+    async def test_route_apply_is_rejected_before_queueing_when_runtime_is_down(self):
+        self.containers.runtime = RuntimeAvailability(
+            "stopped", "docker", "test-runtime", "test runtime is stopped", "Start it"
+        )
+
+        response = await self.client.post(
+            "/api/v1/routes/apply", headers=self.mutable_headers
+        )
+
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.json()["code"], "container_runtime_unavailable")
+        self.assertEqual(self.route_apply.calls, [])
+
     async def test_routing_service_setup_has_a_dedicated_operation(self):
         response = await self.client.post(
             "/api/v1/routing-service/setup", headers=self.mutable_headers
@@ -520,6 +566,9 @@ class FakeContainerService:
     def is_running(self, _settings, client):
         self.calls.append(("is_running", client.name))
         return self.running
+
+    def is_managed_running(self, settings, client):
+        return self.is_running(settings, client)
 
     def logs(self, _settings, client, tail=500):
         self.calls.append(("logs", client.name, tail))

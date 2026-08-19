@@ -54,6 +54,7 @@ from .prerequisites import PrerequisiteReport, check_prerequisites
 from .operations import OperationExecutor, OperationStore
 from .monitoring import VpnStateStore
 from .routes import RouteService, client_routes
+from .route_activation import RouteActivationCoordinator
 from .route_apply import RouteApplyService
 from .runtime import (
     ContainerRuntimeUnavailableError,
@@ -572,21 +573,29 @@ def create_app(
                 pass
             raise
 
+    def start_existing_connection(settings, client, update) -> None:
+        """Restore one connection through the same authenticated start flow."""
+
+        image_builder(settings, client, update)
+        update("starting_container", f"Starting {client.name}")
+        containers.start(settings, client)
+        auth.await_authentication(settings, client, update)
+        update("testing_connection", "Waiting for container health and local SOCKS")
+        wait_ready_or_stop(settings, client, update)
+
+    route_activation = RouteActivationCoordinator(
+        route_apply,
+        containers,
+        start_existing_connection,
+    )
+
     def lifecycle_operation(client_name: str, action: str):
         settings, selected = selected_client(client_name)
         require_container_runtime(settings)
 
         def work(update):
             if action == "start":
-                image_builder(settings, selected, update)
-                update("starting_container", f"Starting {client_name}")
-                containers.start(settings, selected)
-                # The pause, if there is one. It returns immediately when the driver
-                # asks for nothing, or when the host can answer from stored
-                # credentials without involving the operator at all.
-                auth.await_authentication(settings, selected, update)
-                update("testing_connection", "Waiting for health and local SOCKS")
-                wait_ready_or_stop(settings, selected, update)
+                start_existing_connection(settings, selected, update)
             elif action == "stop":
                 update("stopping_container", f"Stopping {client_name}")
                 containers.stop(settings, selected)
@@ -916,9 +925,12 @@ def create_app(
         status_code=status.HTTP_202_ACCEPTED,
     )
     def apply_routes(force: bool = Query(default=False)):
+        settings = load_settings(config_path)
+        if settings.clients:
+            require_container_runtime(settings)
+
         def work(update):
-            applied = route_apply.apply(config_path, update)
-            return applied.to_dict()
+            return route_activation.apply(config_path, update)
 
         operation_kind = "reapply_all_routes" if force else "apply_routes"
         return {"operation": executor.submit(operation_kind, work).to_dict()}

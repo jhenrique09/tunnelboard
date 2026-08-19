@@ -200,20 +200,24 @@
   async function applyRoutes(force = false) {
     if (!window.confirm(
       force
-        ? 'Regenerate, validate, and activate every route from the saved configuration now?'
-        : 'Activate pending routes and restart the VPN Hub routing service now?'
+        ? 'Regenerate, validate, and activate every route from the saved configuration now? Any running VPN connections will be stopped and reconnected safely around the routing reload. Interactive connections may ask you to sign in again.'
+        : 'Activate pending routes now? Any running VPN connections will be stopped and reconnected safely around the routing reload. Interactive connections may ask you to sign in again.'
     )) return;
     failure = '';
     notice = '';
     try {
-      const succeeded = await waitForOperation(
+      const completed = await waitForOperation(
         await client.applyRoutes(force),
         'Route activation failed'
       );
-      if (succeeded) {
-        notice = force
+      if (completed) {
+        const restarted = Number(completed.result?.restarted_connections ?? 0);
+        const activation = force
           ? 'All saved routes were regenerated, validated, and activated.'
           : 'Pending routes were validated and activated.';
+        notice = restarted > 0
+          ? `${activation} ${restarted} previously active connection(s) were reconnected.`
+          : activation;
       }
     } catch (reason) {
       activeOperation = null;
@@ -335,10 +339,11 @@
         challenge = pending;
       }
       if (activeOperation.status === 'succeeded') {
+        const completed = activeOperation;
         challenge = null;
         await refreshVpns();
         activeOperation = null;
-        return true;
+        return completed;
       }
       if (activeOperation.status === 'failed') {
         challenge = null;
@@ -347,7 +352,7 @@
         failure = operationError;
         activeOperation = null;
         await onfailure?.(operationError);
-        return false;
+        return null;
       }
       await new Promise((resolve) => setTimeout(resolve, 650));
     }

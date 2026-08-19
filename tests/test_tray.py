@@ -190,7 +190,7 @@ class TrayApplicationTestCase(unittest.TestCase):
 
     def test_macos_application_is_passed_to_the_pystray_backend(self):
         selected_application = object()
-        captured = {}
+        captured = {"labels": []}
 
         class Menu:
             SEPARATOR = object()
@@ -213,9 +213,13 @@ class TrayApplicationTestCase(unittest.TestCase):
             def update_menu(self):
                 pass
 
+        def menu_item(label, *_args, **_kwargs):
+            captured["labels"].append(label)
+            return object()
+
         backend = SimpleNamespace(
             Menu=Menu,
-            MenuItem=lambda *_args, **_kwargs: object(),
+            MenuItem=menu_item,
             Icon=Icon,
         )
         server = SimpleNamespace(
@@ -236,18 +240,20 @@ class TrayApplicationTestCase(unittest.TestCase):
             application.run()
 
         self.assertIs(captured["darwin_nsapplication"], selected_application)
+        self.assertIn("Stop All Connections and Exit", captured["labels"])
+        self.assertNotIn("Stop", captured["labels"])
+        self.assertNotIn("Quit VPN Hub UI", captured["labels"])
 
     def test_the_placeholder_icon_has_a_native_tray_size(self):
         self.assertEqual(generic_icon().size, (64, 64))
 
-    def test_quit_stops_only_the_python_server_and_icon(self):
+    def test_stop_all_connections_and_exit_cleans_network_before_quitting(self):
         server = SimpleNamespace(should_exit=False, force_exit=False)
         icon = SimpleNamespace(stopped=False)
         icon.stop = lambda: setattr(icon, "stopped", True)
+        cleaned = []
         controller = SimpleNamespace(
-            stop_all=lambda: self.fail("network lifecycle must not run"),
-            stop_sing_box=lambda: self.fail("network lifecycle must not run"),
-            stop_containers=lambda: self.fail("network lifecycle must not run"),
+            stop_all=lambda: cleaned.append(True) or "Network stopped",
         )
         application = TrayApplication(
             Path("clients.json"),
@@ -255,10 +261,76 @@ class TrayApplicationTestCase(unittest.TestCase):
             server_factory=lambda *_args, **_kwargs: server,
         )
 
-        application.quit(icon)
+        application.stop_all_connections_and_exit(icon)
+
+        self.assertEqual(cleaned, [True])
+        self.assertTrue(server.should_exit)
+        self.assertTrue(icon.stopped)
+
+    def test_cleanup_dialog_can_retry_until_shutdown_succeeds(self):
+        server = SimpleNamespace(should_exit=False, force_exit=False)
+        icon = SimpleNamespace(stopped=False, HAS_NOTIFICATION=False)
+        icon.stop = lambda: setattr(icon, "stopped", True)
+        attempts = []
+
+        def stop_all():
+            attempts.append(True)
+            if len(attempts) == 1:
+                raise VpnHubError("network cleanup failed")
+            return "Network stopped"
+
+        application = TrayApplication(
+            Path("clients.json"),
+            controller=SimpleNamespace(stop_all=stop_all),
+            server_factory=lambda *_args, **_kwargs: server,
+            cleanup_failure_dialog=lambda message: (
+                self.assertEqual(message, "network cleanup failed") or "retry"
+            ),
+        )
+
+        application.stop_all_connections_and_exit(icon)
+
+        self.assertEqual(attempts, [True, True])
+        self.assertTrue(server.should_exit)
+        self.assertTrue(icon.stopped)
+
+    def test_cleanup_dialog_can_force_exit_after_failure(self):
+        server = SimpleNamespace(should_exit=False, force_exit=False)
+        icon = SimpleNamespace(stopped=False, HAS_NOTIFICATION=False)
+        icon.stop = lambda: setattr(icon, "stopped", True)
+        application = TrayApplication(
+            Path("clients.json"),
+            controller=SimpleNamespace(
+                stop_all=lambda: (_ for _ in ()).throw(
+                    VpnHubError("network cleanup failed")
+                )
+            ),
+            server_factory=lambda *_args, **_kwargs: server,
+            cleanup_failure_dialog=lambda _message: "force_exit",
+        )
+
+        application.stop_all_connections_and_exit(icon)
 
         self.assertTrue(server.should_exit)
         self.assertTrue(icon.stopped)
+
+    def test_closing_cleanup_dialog_keeps_the_application_running(self):
+        server = SimpleNamespace(should_exit=False, force_exit=False)
+        icon = SimpleNamespace(stopped=False, HAS_NOTIFICATION=False)
+        icon.stop = lambda: setattr(icon, "stopped", True)
+        application = TrayApplication(
+            Path("clients.json"),
+            controller=SimpleNamespace(
+                stop_all=lambda: (_ for _ in ()).throw(VpnHubError("failed"))
+            ),
+            server_factory=lambda *_args, **_kwargs: server,
+            cleanup_failure_dialog=lambda _message: "cancel",
+        )
+
+        application.stop_all_connections_and_exit(icon)
+
+        self.assertFalse(server.should_exit)
+        self.assertFalse(icon.stopped)
 
     def test_open_web_ui_uses_the_loopback_url(self):
         opened = []

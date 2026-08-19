@@ -377,6 +377,46 @@ class ContainerServiceTestCase(unittest.TestCase):
             self.assertTrue(service.is_running(settings, client))
             self.assertFalse(service.is_running(settings, client))
 
+    def test_managed_running_requires_recorded_image_and_compose_project(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            settings, client = self.make_settings(temporary)
+            record_store(Path(temporary)).record(client.driver, TRUSTED_IMAGE)
+            runner = RecordingRunner(
+                [
+                    subprocess.CompletedProcess(
+                        [], 0, inspection({"Running": True}), ""
+                    )
+                ]
+            )
+            runtime = RuntimeAdapter("docker", "docker", "docker-engine")
+
+            self.assertTrue(
+                ContainerService(
+                    runner, lambda _preference: runtime
+                ).is_managed_running(settings, client)
+            )
+
+    def test_managed_running_refuses_a_foreign_container_without_stopping_it(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            settings, client = self.make_settings(temporary)
+            record_store(Path(temporary)).record(client.driver, TRUSTED_IMAGE)
+            runner = RecordingRunner(
+                [
+                    subprocess.CompletedProcess(
+                        [],
+                        0,
+                        inspection({"Running": True}, project="another-project"),
+                        "",
+                    )
+                ]
+            )
+            runtime = RuntimeAdapter("docker", "docker", "docker-engine")
+
+            with self.assertRaisesRegex(VpnHubError, "unidentified container"):
+                ContainerService(
+                    runner, lambda _preference: runtime
+                ).is_managed_running(settings, client)
+
     def test_logs_reads_the_complete_compose_project_with_a_bounded_tail(self):
         with tempfile.TemporaryDirectory() as temporary:
             settings, client = self.make_settings(temporary)
