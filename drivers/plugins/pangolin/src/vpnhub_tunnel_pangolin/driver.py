@@ -468,21 +468,38 @@ def _load_active_account() -> Mapping[str, Any]:
         raise ValueError("the Pangolin account store is invalid") from error
     if not isinstance(payload, Mapping):
         raise ValueError("the Pangolin account store is invalid")
-    active_user = payload.get("activeUserId")
-    accounts = payload.get("accounts")
+    active_user = _mapping_value(payload, "activeUserId")
+    accounts = _mapping_value(payload, "accounts")
     account = accounts.get(active_user) if isinstance(accounts, Mapping) else None
     if not isinstance(active_user, str) or not isinstance(account, Mapping):
         raise ValueError("the Pangolin account store has no active account")
-    credentials = account.get("olmCredentials")
+    credentials = _mapping_value(account, "olmCredentials")
     required = (
-        account.get("sessionToken"),
-        account.get("orgId"),
-        credentials.get("id") if isinstance(credentials, Mapping) else None,
-        credentials.get("secret") if isinstance(credentials, Mapping) else None,
+        _mapping_value(account, "sessionToken"),
+        _mapping_value(account, "orgId"),
+        _mapping_value(credentials, "id")
+        if isinstance(credentials, Mapping)
+        else None,
+        _mapping_value(credentials, "secret")
+        if isinstance(credentials, Mapping)
+        else None,
     )
     if not all(isinstance(value, str) and value for value in required):
         raise ValueError("the Pangolin active account is incomplete")
-    return account
+    return {
+        "sessionToken": required[0],
+        "orgId": required[1],
+        "olmCredentials": {"id": required[2], "secret": required[3]},
+    }
+
+
+def _mapping_value(mapping: Mapping[str, Any], name: str) -> Any:
+    """Read a Viper JSON key without depending on its emitted capitalization."""
+    wanted = name.casefold()
+    for key, value in mapping.items():
+        if isinstance(key, str) and key.casefold() == wanted:
+            return value
+    return None
 
 
 def _request_exit_nodes(

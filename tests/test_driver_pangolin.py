@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
@@ -25,6 +26,7 @@ from vpnhub_tunnel_pangolin.driver import (  # noqa: E402
     LOGIN_TIMEOUT,
     PangolinPlugin,
     _exit_node_host,
+    _load_active_account,
     _resolve_udp_endpoint,
 )
 
@@ -109,6 +111,37 @@ class LoginTest(unittest.TestCase):
 
 
 class BootstrapTest(unittest.IsolatedAsyncioTestCase):
+    async def test_viper_lowercase_account_keys_are_normalized(self):
+        with tempfile.TemporaryDirectory() as directory:
+            account_store = Path(directory) / "accounts.json"
+            account_store.write_text(
+                """{
+                    "activeuserid": "user-placeholder",
+                    "accounts": {
+                        "user-placeholder": {
+                            "sessiontoken": "session-placeholder",
+                            "orgid": "organization-placeholder",
+                            "olmcredentials": {
+                                "id": "device-placeholder",
+                                "secret": "secret-placeholder"
+                            }
+                        }
+                    }
+                }""",
+                encoding="utf-8",
+            )
+            with patch(
+                "vpnhub_tunnel_pangolin.driver.ACCOUNTS_PATH", account_store
+            ):
+                account = _load_active_account()
+
+        self.assertEqual(account["sessionToken"], "session-placeholder")
+        self.assertEqual(account["orgId"], "organization-placeholder")
+        self.assertEqual(account["olmCredentials"]["id"], "device-placeholder")
+        self.assertEqual(
+            account["olmCredentials"]["secret"], "secret-placeholder"
+        )
+
     async def test_authenticated_exit_nodes_are_resolved_before_olm_starts(self):
         driver = plugin()
         driver._login = unittest.mock.Mock(running=False, returncode=0)
