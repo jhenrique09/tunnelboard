@@ -50,6 +50,10 @@ class DriverDescriptor:
     profile_format: str | None = None
     image_directory: str | None = None
     required_options: tuple[str, ...] = ()
+    # Field-based drivers declare where their public bootstrap endpoint lives.
+    endpoint_option: str | None = None
+    endpoint_is_url: bool = False
+    endpoint_default_port: int = 443
     contract_version: str = CONTRACT_VERSION
     # Container requirements, documented per driver as the image contract demands.
     # They are rendered into Compose rather than granted broadly, so no driver ends
@@ -147,11 +151,30 @@ DRIVERS: tuple[DriverDescriptor, ...] = (
         profile_suffix=None,
         image_directory="fortinet",
         required_options=("gateway",),
+        endpoint_option="gateway",
         # No image ships /dev/ppp and the runtime denies the major even once the
         # node exists, so the driver creates the node with MKNOD and the operator
         # grants the device cgroup rule. Neither is privileged mode.
         capabilities_added=("NET_ADMIN", "MKNOD"),
         device_cgroup_rules=("c 108:* rmw",),
+    ),
+    DriverDescriptor(
+        kind="pangolin",
+        label="Pangolin",
+        description=(
+            "Pangolin private resources through the official, version-pinned CLI. "
+            "Device authorization is completed in the browser and the WireGuard "
+            "interface remains confined to the driver container behind the same "
+            "kill switch and SOCKS5 contract as every other tunnel."
+        ),
+        auth_methods=(AuthMethod.DEVICE,),
+        default_auth=AuthMethod.DEVICE,
+        profile_suffix=None,
+        image_directory="pangolin",
+        required_options=("endpoint",),
+        endpoint_option="endpoint",
+        endpoint_is_url=True,
+        devices=("/dev/net/tun:/dev/net/tun",),
     ),
     DriverDescriptor(
         kind="azure",

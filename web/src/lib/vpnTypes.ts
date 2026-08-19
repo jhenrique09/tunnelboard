@@ -9,7 +9,8 @@ const AUTH_LABELS: Record<AuthMethod, string> = {
   certificate: 'Certificate only',
   otp: 'Password and one-time code',
   saml: 'Single sign-on in your browser',
-  oidc: 'Microsoft account in your browser'
+  oidc: 'Microsoft account in your browser',
+  device: 'Device authorization in your browser'
 };
 
 const FIELD_LABELS: Record<string, string> = {
@@ -27,7 +28,11 @@ const FIELD_LABELS: Record<string, string> = {
  * field to render and there is nothing to submit. Treating only `saml` as such left
  * the Entra sign-in with an empty form and a Sign in button that posted no answer.
  */
-const BROWSER_METHODS: ReadonlySet<AuthMethod> = new Set<AuthMethod>(['saml', 'oidc']);
+const BROWSER_METHODS: ReadonlySet<AuthMethod> = new Set<AuthMethod>([
+  'saml',
+  'oidc',
+  'device'
+]);
 
 export function isBrowserSignIn(method: AuthMethod): boolean {
   return BROWSER_METHODS.has(method);
@@ -163,6 +168,16 @@ export interface GatewayField {
 }
 
 const GATEWAY_FIELDS: Record<string, GatewayField[]> = {
+  'pangolin': [
+    {
+      name: 'endpoint',
+      label: 'Pangolin server URL',
+      hint: 'The HTTPS URL used by your organization, without a login path.',
+      required: true,
+      kind: 'text',
+      placeholder: 'https://pangolin.company.example'
+    }
+  ],
   'fortinet': [
     {
       name: 'gateway',

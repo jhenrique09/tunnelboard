@@ -1,7 +1,7 @@
 export type CheckStatus = 'ready' | 'warning' | 'missing' | 'incompatible' | 'not_checked';
 export type RouteKind = 'domain' | 'ip' | 'network';
 
-export type AuthMethod = 'password' | 'certificate' | 'otp' | 'saml' | 'oidc';
+export type AuthMethod = 'password' | 'certificate' | 'otp' | 'saml' | 'oidc' | 'device';
 
 export type ContainerIdentity =
   | 'ours'

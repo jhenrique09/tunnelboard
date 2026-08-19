@@ -101,6 +101,18 @@ class RegistryTest(unittest.TestCase):
         }
         self.assertEqual(claiming, {"azure"})
 
+    def test_device_authorization_belongs_to_the_pangolin_driver_only(self):
+        claiming = {
+            driver.kind
+            for driver in DRIVERS
+            if AuthMethod.DEVICE in driver.auth_methods
+        }
+        self.assertEqual(claiming, {"pangolin"})
+        pangolin = DRIVERS_BY_KIND["pangolin"]
+        self.assertEqual(pangolin.required_options, ("endpoint",))
+        self.assertTrue(pangolin.endpoint_is_url)
+        self.assertEqual(pangolin.devices, ("/dev/net/tun:/dev/net/tun",))
+
     def test_the_azure_driver_imports_a_vendor_profile_it_converts_itself(self):
         azure = DRIVERS_BY_KIND["azure"]
         self.assertEqual(azure.profile_suffix, ".xml")

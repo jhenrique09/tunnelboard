@@ -39,7 +39,7 @@ from .drivers import (
     resolve_driver_kind,
 )
 from .errors import VpnHubError
-from .endpoints import profile_gateways
+from .endpoints import configured_endpoint, profile_gateways
 from .host_tun import host_tun_provider
 from .runtime import RuntimeAdapter, default_runner, resolve_runtime
 from .services import native_service_manager, uninstall_native_service
@@ -407,6 +407,8 @@ def parse_clients(items: list[Any]) -> tuple[Client, ...]:
                 raise VpnHubError(
                     f"{label}.driver_config.{required} is required by {driver_kind}"
                 )
+        if descriptor.endpoint_option:
+            configured_endpoint(descriptor, driver_options)
         if driver_kind == "fortinet" and authentication is AuthMethod.SAML:
             sso_port = driver_options.get("sso_port", DEFAULT_FORTINET_SAML_PORT)
             if (
@@ -666,7 +668,10 @@ def bootstrap_domains(settings: Settings) -> tuple[str, ...]:
             endpoints = profile_gateways(descriptor, profile)
             hosts = (host for host, _port, _protocol in endpoints)
         else:
-            hosts = (str(client.driver_options.get("gateway", "")),)
+            host, _port, _protocol = configured_endpoint(
+                descriptor, client.driver_options
+            )
+            hosts = (host,)
         for host in hosts:
             domain = host.strip().lower().rstrip(".")
             if not domain or not is_captured(domain):

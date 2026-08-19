@@ -91,6 +91,30 @@ class ClientConfigurationTest(unittest.TestCase):
         self.assertIsNone(client.config)
         self.assertEqual(client.driver_options["gateway"], "vpn.example")
 
+    def test_pangolin_is_configured_by_an_https_server_url(self):
+        client = self.parse(
+            {
+                "driver": "pangolin",
+                "driver_config": {"endpoint": "https://pangolin.example"},
+            }
+        )
+        self.assertIs(client.authentication, AuthMethod.DEVICE)
+        self.assertIsNone(client.config)
+        self.assertEqual(
+            client.driver_options["endpoint"], "https://pangolin.example"
+        )
+
+    def test_pangolin_rejects_a_login_page_instead_of_a_server_origin(self):
+        with self.assertRaisesRegex(VpnHubError, "HTTPS URL"):
+            self.parse(
+                {
+                    "driver": "pangolin",
+                    "driver_config": {
+                        "endpoint": "https://pangolin.example/auth/login/device"
+                    },
+                }
+            )
+
     def test_a_gateway_driver_that_is_given_a_profile_is_refused(self):
         with self.assertRaises(VpnHubError) as raised:
             self.parse(
@@ -280,6 +304,26 @@ class RuntimePreparationTest(unittest.TestCase):
             document["endpoints"],
             [{"address": "203.0.113.10", "port": 443, "protocol": "tcp"}],
         )
+
+    def test_a_pangolin_origin_is_resolved_without_its_url_syntax(self):
+        client = self.client.__class__(
+            **{
+                **self.client.__dict__,
+                "driver": "pangolin",
+                "authentication": AuthMethod.DEVICE,
+                "driver_options": {"endpoint": "https://pangolin.example"},
+            }
+        )
+        seen: list[str] = []
+
+        endpoints = resolve_endpoints(
+            self.settings,
+            client,
+            lambda host: seen.append(host) or ["203.0.113.30"],
+        )
+
+        self.assertEqual(seen, ["pangolin.example"])
+        self.assertEqual(endpoints, (Endpoint("203.0.113.30", 443, "tcp"),))
 
     def test_a_gateway_that_does_not_resolve_stops_the_start(self):
         # Starting anyway would mean a kill switch with nothing to allow, which is

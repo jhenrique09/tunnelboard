@@ -1,0 +1,409 @@
+"""Pangolin private-resource access through the official CLI.
+
+The login process performs OAuth device authorization and stores its short-lived
+session below the agent's tmpfs runtime directory. The tunnel always runs attached:
+detached mode starts a second process with client credentials in its argument list,
+which violates the driver contract and also escapes direct process supervision.
+
+Pangolin discovers WireGuard relay and peer endpoints after login. Those literal
+addresses are read from Olm's private Unix status socket and passed to the agent,
+which atomically adds them to its default-deny transport policy. They never become
+general application egress holes; application traffic still leaves only through
+the Pangolin interface and the agent-owned SOCKS endpoint.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import ipaddress
+import json
+import os
+import re
+import socket
+import urllib.parse
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+from typing import Any
+
+from vpnhub_tunnel_agent.interfaces import find_interface
+from vpnhub_tunnel_agent.plugin import (
+    PluginContext,
+    TunnelPlugin,
+    VendorState,
+    new_challenge_id,
+)
+from vpnhub_tunnel_agent.supervise import SupervisedProcess
+from vpnhub_tunnel_contract import (
+    RUNTIME_DIRECTORY,
+    AuthMethod,
+    Challenge,
+    ChallengeResponse,
+    DriverConfig,
+    Endpoint,
+    ErrorCode,
+    TunnelState,
+    ValidationWarning,
+)
+
+
+KIND = "pangolin"
+BINARY = "pangolin"
+INTERFACE = "pangolin"
+SOCKET_PATH = Path("/var/run/olm.sock")
+HOME = Path(RUNTIME_DIRECTORY) / "pangolin-home"
+LOGIN_TIMEOUT = 180
+STATUS_TIMEOUT = 2.0
+MAX_STATUS_BYTES = 1024 * 1024
+MAX_TRANSPORT_ENDPOINTS = 64
+USER_CODE_RE = re.compile(r"^First copy your one-time code:\s*([A-Z0-9-]{4,32})$")
+
+_FAILURE_MARKERS: tuple[tuple[str, ErrorCode, str], ...] = (
+    (
+        "device web auth code has expired",
+        ErrorCode.AUTH_TIMEOUT,
+        "the device authorization expired",
+    ),
+    (
+        "unauthorized",
+        ErrorCode.CREDENTIALS_REJECTED,
+        "the Pangolin sign-in was rejected",
+    ),
+    (
+        "failed to start device web auth",
+        ErrorCode.ENDPOINT_UNREACHABLE,
+        "the Pangolin server did not start device authorization",
+    ),
+    (
+        "failed to get user information",
+        ErrorCode.ENDPOINT_UNREACHABLE,
+        "Pangolin could not load the authorized account",
+    ),
+    (
+        "no organization",
+        ErrorCode.CONFIG_INVALID,
+        "the Pangolin account has no selectable organization",
+    ),
+)
+
+
+def _endpoint_url(config: DriverConfig) -> str:
+    raw = str(config.require_option("endpoint")).strip().rstrip("/")
+    parsed = urllib.parse.urlsplit(raw)
+    try:
+        port = parsed.port
+    except ValueError as error:
+        raise ValueError("options.endpoint has an invalid port") from error
+    if (
+        parsed.scheme.lower() != "https"
+        or not parsed.hostname
+        or parsed.username is not None
+        or parsed.password is not None
+        or parsed.query
+        or parsed.fragment
+        or parsed.path not in {"", "/"}
+    ):
+        raise ValueError(
+            "options.endpoint must be an HTTPS origin without credentials or a path"
+        )
+    if port is not None and not 1 <= port <= 65535:
+        raise ValueError("options.endpoint has an invalid port")
+    return raw
+
+
+class PangolinPlugin(TunnelPlugin):
+    """Supervise device login and one attached Pangolin tunnel process."""
+
+    kind = KIND
+    auth_methods = (AuthMethod.DEVICE,)
+
+    def __init__(self, context: PluginContext) -> None:
+        super().__init__(context)
+        self._login: SupervisedProcess | None = None
+        self._tunnel: SupervisedProcess | None = None
+        self._challenge: Challenge | None = None
+        self._failure: tuple[ErrorCode, str] | None = None
+        self._transport_endpoints: tuple[Endpoint, ...] = ()
+        self._resolved_peers: dict[str, tuple[Endpoint, ...]] = {}
+
+    @classmethod
+    def validate(cls, config: DriverConfig) -> Sequence[ValidationWarning]:
+        super().validate(config)
+        _endpoint_url(config)
+        return ()
+
+    async def prepare(self) -> None:
+        HOME.mkdir(parents=True, exist_ok=True, mode=0o700)
+        HOME.chmod(0o700)
+
+    async def start(self) -> None:
+        environment = os.environ.copy()
+        environment.update(
+            {
+                "HOME": str(HOME),
+                "BROWSER": "/bin/true",
+                "NO_COLOR": "1",
+                "PANGOLIN_CLI_DISABLE_UPDATE_CHECK": "true",
+            }
+        )
+        self._login = SupervisedProcess(
+            [BINARY, "login", _endpoint_url(self.context.config)],
+            on_line=self._on_line,
+            on_raw_line=self._on_raw_line,
+            env=environment,
+        )
+        await self._login.start()
+        # The CLI's browser goroutine is optional and polling starts immediately.
+        # EOF prevents it from waiting on a terminal that this image does not have.
+        self._login.close_stdin()
+        self.context.log("started Pangolin device authorization")
+
+    def _on_raw_line(self, line: str) -> None:
+        match = USER_CODE_RE.fullmatch(line.strip())
+        if match is None or self._challenge is not None:
+            return
+        code = match.group(1)
+        sign_in_url = (
+            f"{_endpoint_url(self.context.config)}/auth/login/device?"
+            + urllib.parse.urlencode({"code": code})
+        )
+        self._challenge = Challenge(
+            id=new_challenge_id(),
+            method=AuthMethod.DEVICE,
+            prompt="Authorize this Pangolin device in your browser",
+            expires_in=LOGIN_TIMEOUT,
+            sign_in_url=sign_in_url,
+        )
+
+    def _on_line(self, line: str) -> None:
+        lowered = line.lower()
+        for marker, code, message in _FAILURE_MARKERS:
+            if marker in lowered:
+                self._failure = (code, message)
+                return
+
+    async def observe(self) -> VendorState:
+        if self._failure is not None:
+            code, message = self._failure
+            return VendorState(TunnelState.FAILED, error_code=code, message=message)
+
+        if self._tunnel is None:
+            await self._advance_login()
+            if self._failure is not None:
+                code, message = self._failure
+                return VendorState(TunnelState.FAILED, error_code=code, message=message)
+            if self._tunnel is None:
+                state = (
+                    TunnelState.AUTH_REQUIRED
+                    if self._challenge
+                    else TunnelState.CONNECTING
+                )
+                return VendorState(
+                    state,
+                    challenge=self._challenge,
+                    message=(
+                        self._challenge.prompt
+                        if self._challenge
+                        else "Requesting Pangolin device authorization"
+                    ),
+                )
+
+        if not self._tunnel.running:
+            return VendorState(
+                TunnelState.FAILED,
+                error_code=ErrorCode.VENDOR_PROCESS_FAILED,
+                message=f"{BINARY} exited with status {self._tunnel.returncode}",
+                transport_endpoints=self._transport_endpoints,
+            )
+
+        status = await self._read_status()
+        if status is None:
+            return VendorState(
+                TunnelState.CONNECTING,
+                message="Waiting for the Pangolin status socket",
+                transport_endpoints=self._transport_endpoints,
+            )
+        failure = status.get("error")
+        if isinstance(failure, Mapping) and failure.get("message"):
+            return VendorState(
+                TunnelState.FAILED,
+                error_code=ErrorCode.TUNNEL_SETUP_FAILED,
+                message="Pangolin reported a tunnel error",
+                transport_endpoints=self._transport_endpoints,
+            )
+
+        self._transport_endpoints = await self._peer_endpoints(status)
+        interface = find_interface((INTERFACE,))
+        if (
+            status.get("connected") is True
+            and status.get("registered") is True
+            and interface
+        ):
+            self._challenge = None
+            return VendorState(
+                TunnelState.CONNECTED,
+                tunnel_interface=interface,
+                message="Tunnel is up",
+                transport_endpoints=self._transport_endpoints,
+            )
+        return VendorState(
+            TunnelState.CONNECTING,
+            message="Pangolin is establishing peer connectivity",
+            transport_endpoints=self._transport_endpoints,
+        )
+
+    async def _advance_login(self) -> None:
+        login = self._login
+        if login is None or login.running:
+            return
+        if login.returncode != 0:
+            self._failure = (
+                ErrorCode.VENDOR_PROCESS_FAILED,
+                f"{BINARY} login exited with status {login.returncode}",
+            )
+            return
+        self._protect_session_files()
+        self._challenge = None
+        self._login = None
+        environment = os.environ.copy()
+        environment.update(
+            {
+                "HOME": str(HOME),
+                "NO_COLOR": "1",
+                "PANGOLIN_CLI_DISABLE_UPDATE_CHECK": "true",
+            }
+        )
+        self._tunnel = SupervisedProcess(
+            [
+                BINARY,
+                "up",
+                "--attach",
+                "--holepunch=false",
+                f"--interface-name={INTERFACE}",
+            ],
+            on_line=self._on_line,
+            env=environment,
+        )
+        await self._tunnel.start()
+        self._tunnel.close_stdin()
+        self.context.log("started the attached Pangolin tunnel client")
+
+    def _protect_session_files(self) -> None:
+        for path in HOME.rglob("*"):
+            try:
+                path.chmod(0o700 if path.is_dir() else 0o600)
+            except OSError as error:
+                raise ValueError("could not protect the Pangolin session store") from error
+
+    async def _read_status(self) -> dict[str, Any] | None:
+        if not SOCKET_PATH.exists():
+            return None
+        try:
+            reader, writer = await asyncio.wait_for(
+                asyncio.open_unix_connection(str(SOCKET_PATH)), STATUS_TIMEOUT
+            )
+            writer.write(
+                b"GET /status HTTP/1.1\r\n"
+                b"Host: localhost\r\n"
+                b"Connection: close\r\n\r\n"
+            )
+            await writer.drain()
+            raw = await asyncio.wait_for(reader.read(MAX_STATUS_BYTES + 1), STATUS_TIMEOUT)
+            writer.close()
+            await writer.wait_closed()
+        except (OSError, asyncio.TimeoutError):
+            return None
+        if len(raw) > MAX_STATUS_BYTES:
+            raise ValueError("the Pangolin status response exceeded its size limit")
+        head, separator, body = raw.partition(b"\r\n\r\n")
+        if not separator or not head.startswith(b"HTTP/1.1 200"):
+            raise ValueError("the Pangolin status socket returned an invalid response")
+        try:
+            payload = json.loads(body)
+        except (UnicodeDecodeError, json.JSONDecodeError) as error:
+            raise ValueError("the Pangolin status socket returned invalid JSON") from error
+        if not isinstance(payload, dict):
+            raise ValueError("the Pangolin status response is not an object")
+        return payload
+
+    async def _peer_endpoints(self, status: Mapping[str, Any]) -> tuple[Endpoint, ...]:
+        peers = status.get("peers")
+        if not isinstance(peers, Mapping):
+            return self._transport_endpoints
+        found: list[Endpoint] = []
+        current: set[str] = set()
+        for peer in peers.values():
+            if not isinstance(peer, Mapping):
+                continue
+            raw = peer.get("endpoint")
+            if not isinstance(raw, str) or not raw.strip():
+                continue
+            value = raw.strip()
+            current.add(value)
+            resolved = await _resolve_udp_endpoint(value)
+            if resolved:
+                self._resolved_peers[value] = resolved
+            for endpoint in self._resolved_peers.get(value, ()):
+                if endpoint not in found:
+                    found.append(endpoint)
+                if len(found) >= MAX_TRANSPORT_ENDPOINTS:
+                    return tuple(found)
+        self._resolved_peers = {
+            value: endpoints
+            for value, endpoints in self._resolved_peers.items()
+            if value in current
+        }
+        return tuple(found)
+
+    async def submit_auth(self, response: ChallengeResponse) -> None:
+        raise ValueError("Pangolin device authorization is completed in the browser")
+
+    async def cancel_auth(self, challenge_id: str) -> None:
+        if self._challenge is not None and challenge_id != self._challenge.id:
+            raise ValueError("the Pangolin sign-in challenge is no longer active")
+        await self.stop()
+
+    async def stop(self) -> None:
+        tunnel, self._tunnel = self._tunnel, None
+        login, self._login = self._login, None
+        if tunnel is not None:
+            await tunnel.stop()
+        if login is not None:
+            await login.stop()
+        self._challenge = None
+        SOCKET_PATH.unlink(missing_ok=True)
+
+
+async def _resolve_udp_endpoint(value: str) -> tuple[Endpoint, ...]:
+    """Resolve one Olm `host:port` endpoint to bounded literal UDP holes."""
+    parsed = urllib.parse.urlsplit(f"//{value}")
+    try:
+        port = parsed.port
+    except ValueError:
+        return ()
+    host = parsed.hostname
+    if not host or port is None or not 1 <= port <= 65535:
+        return ()
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        try:
+            results = await asyncio.wait_for(
+                asyncio.get_running_loop().getaddrinfo(
+                    host, port, type=socket.SOCK_DGRAM
+                ),
+                STATUS_TIMEOUT,
+            )
+        except (OSError, asyncio.TimeoutError):
+            return ()
+        addresses = [result[4][0] for result in results]
+    else:
+        addresses = [host]
+    unique: list[Endpoint] = []
+    for address in addresses:
+        try:
+            endpoint = Endpoint(address, port, "udp")
+        except ValueError:
+            continue
+        if endpoint not in unique:
+            unique.append(endpoint)
+    return tuple(unique[:8])

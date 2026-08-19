@@ -1,0 +1,22 @@
+{
+  "$comment": [
+    "Reproducible Pangolin driver inputs.",
+    "",
+    "The official CLI is fixed to one audited release and each supported binary",
+    "is verified before it enters the runtime image. BASE_REF remains optional so",
+    "a local rebuild can continue to pick up distribution security fixes."
+  ],
+  "kind": "pangolin",
+  "contract_version": "1",
+  "publishable": false,
+  "platforms": [
+    "linux/amd64",
+    "linux/arm64"
+  ],
+  "build_args": {
+    "BASE_REF": "",
+    "PANGOLIN_VERSION": "0.15.1",
+    "PANGOLIN_SHA256_AMD64": "91b6a66af9da52152e49963af802f044c96e7b20e1e0299884ed951313aa9cb1",
+    "PANGOLIN_SHA256_ARM64": "a82def973202317acfc7360c1a42ee54a29912a0462818e1b78661ff5ff76f75"
+  }
+}

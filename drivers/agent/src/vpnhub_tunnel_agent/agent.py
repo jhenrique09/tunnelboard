@@ -25,6 +25,7 @@ from vpnhub_tunnel_contract import (
     ChallengeResponse,
     ContractError,
     DriverConfig,
+    Endpoint,
     ErrorCode,
     Observation,
     TunnelState,
@@ -49,6 +50,7 @@ STARTUP_TIMEOUT = 180.0
 # covers callback bridges and management sockets around that process.
 PLUGIN_STOP_TIMEOUT = 25.0
 OPERATOR_FAILURE_GRACE = 5.0
+MAX_DYNAMIC_ENDPOINTS = 64
 # These failures cannot improve by replaying the same immutable container config or
 # rejected operator input. Exit cleanly so Compose's bounded on-failure policy does
 # not reopen the same prompt; an explicit start after correction is the retry.
@@ -115,6 +117,7 @@ class DriverAgent:
         self._reconnect_started_at: float | None = None
         self._stopping = asyncio.Event()
         self._fatal: str | None = None
+        self._transport_endpoints: tuple[Endpoint, ...] = tuple(config.endpoints)
 
     # ------------------------------------------------------------------ logging
 
@@ -291,6 +294,13 @@ class DriverAgent:
             self._fail(ErrorCode.VENDOR_PROCESS_FAILED, str(error))
             return
 
+        try:
+            await self._sync_transport_endpoints(vendor.transport_endpoints)
+        except FirewallError as error:
+            await self._close_proxy()
+            self._fail(ErrorCode.KILLSWITCH_FAILED, str(error))
+            return
+
         self._record_challenge(vendor)
 
         if vendor.state is TunnelState.CONNECTED and vendor.tunnel_interface:
@@ -363,6 +373,20 @@ class DriverAgent:
             )
             return
         self._enter(vendor.state, error_code=vendor.error_code, message=vendor.message)
+
+    async def _sync_transport_endpoints(
+        self, dynamic: tuple[Endpoint, ...]
+    ) -> None:
+        """Keep vendor-discovered transport holes narrow and current."""
+        if len(dynamic) > MAX_DYNAMIC_ENDPOINTS:
+            raise FirewallError(
+                f"the driver reported more than {MAX_DYNAMIC_ENDPOINTS} transport endpoints"
+            )
+        combined = tuple(dict.fromkeys((*self.config.endpoints, *dynamic)))
+        if combined == self._transport_endpoints:
+            return
+        await self.firewall.replace_endpoints(combined)
+        self._transport_endpoints = combined
 
     async def _close_proxy(self) -> None:
         if self.proxy.listening:

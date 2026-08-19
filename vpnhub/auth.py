@@ -126,8 +126,12 @@ METHOD_FIELDS: dict[AuthMethod, tuple[str, ...]] = {
     # back and no field for the interface to render.
     AuthMethod.SAML: (),
     AuthMethod.OIDC: (),
+    AuthMethod.DEVICE: (),
 }
-BROWSER_METHODS = {AuthMethod.SAML, AuthMethod.OIDC}
+BROWSER_METHODS = {AuthMethod.SAML, AuthMethod.OIDC, AuthMethod.DEVICE}
+# Only callback listeners contend for a fixed loopback port. Device authorization
+# polls remotely and can run alongside any other sign-in.
+SERIALIZED_BROWSER_METHODS = {AuthMethod.SAML, AuthMethod.OIDC}
 
 
 def challenge_view(
@@ -248,7 +252,7 @@ class AuthCoordinator:
                     stored.clear()
                     continue
 
-                if challenge.method in BROWSER_METHODS and not holding_lock:
+                if challenge.method in SERIALIZED_BROWSER_METHODS and not holding_lock:
                     # Neither callback port is ours to choose: a Fortinet gateway
                     # dictates its own, and Entra's is fixed by the Microsoft
                     # application registration. Two sign-ins at once collide on it,

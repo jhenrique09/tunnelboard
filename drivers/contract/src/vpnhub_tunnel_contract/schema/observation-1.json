@@ -59,7 +59,7 @@
       "required": ["id", "method"],
       "properties": {
         "id": { "type": "string", "pattern": "^[A-Za-z0-9_-]{16,128}$" },
-        "method": { "enum": ["password", "certificate", "otp", "saml", "oidc"] },
+        "method": { "enum": ["password", "certificate", "otp", "saml", "oidc", "device"] },
         "prompt": { "type": "string", "maxLength": 200 },
         "expires_in": { "type": "integer", "minimum": 1, "maximum": 900 },
         "callback_port": { "type": ["integer", "null"], "minimum": 1, "maximum": 65535 },

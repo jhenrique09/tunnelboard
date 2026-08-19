@@ -148,6 +148,22 @@ class Firewall:
             )
         )
 
+    async def replace_endpoints(self, endpoints: Sequence[Endpoint]) -> None:
+        """Atomically replace approved outer transport endpoints."""
+        if self._policy is None:
+            raise FirewallError(
+                "the base policy must be installed before endpoints change"
+            )
+        await self.apply(
+            FirewallPolicy(
+                endpoints=tuple(endpoints),
+                tunnel_interface=self._policy.tunnel_interface,
+                proxy_port=self._policy.proxy_port,
+                pre_tunnel_dns=self._policy.pre_tunnel_dns,
+                extra_inbound_ports=self._policy.extra_inbound_ports,
+            )
+        )
+
     async def revoke_tunnel(self) -> None:
         """Narrow back to the pre-tunnel policy after the tunnel is gone."""
         if self._policy is None:

@@ -59,6 +59,10 @@ class AuthMethod(str, Enum):
     # calling an OAuth flow "saml" would be a durable factual error in the
     # operator's own configuration, for no gain.
     OIDC = "oidc"
+    # OAuth 2.0 device authorization. The browser receives a short-lived public
+    # user code while the client polls the authorization server inside its own
+    # container; no callback listener or submitted secret crosses the boundary.
+    DEVICE = "device"
 
     @property
     def interactive(self) -> bool:
@@ -67,7 +71,12 @@ class AuthMethod(str, Enum):
         Derived rather than declared: `interactive_auth` was removed from the
         capability declaration precisely because it is a property of the method.
         """
-        return self in {AuthMethod.OTP, AuthMethod.SAML, AuthMethod.OIDC}
+        return self in {
+            AuthMethod.OTP,
+            AuthMethod.SAML,
+            AuthMethod.OIDC,
+            AuthMethod.DEVICE,
+        }
 
 
 class ErrorCode(str, Enum):

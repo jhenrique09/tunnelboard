@@ -152,13 +152,16 @@ finding it missing.
 .venv/bin/python vpn.py drivers build openvpn
 .venv/bin/python vpn.py drivers build fortinet
 .venv/bin/python vpn.py drivers build azure
+.venv/bin/python vpn.py drivers build pangolin
 ```
 
 Your container runtime has to be running, since the build goes through it. `openvpn`
-is quick — it installs the distribution's own client — while both `fortinet` and
-`azure` compile theirs from source and take a few minutes: the first because
-`--saml-login` landed in 1.22 and the distributions ship older, the second because it
-needs OpenVPN's control-channel buffer patched to carry an Entra access token.
+is quick — it installs the distribution's own client. `pangolin` downloads the
+fixed official release asset and verifies its architecture-specific SHA-256 digest.
+Both `fortinet` and `azure` compile theirs from source and take a few minutes: the
+first because `--saml-login` landed in 1.22 and the distributions ship older, the
+second because it needs OpenVPN's control-channel buffer patched to carry an Entra
+access token.
 
 Building is an explicit operator action. It is never part of repository validation,
 and `bootstrap.py check` does not do it.

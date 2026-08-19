@@ -15,7 +15,7 @@
     },
     "client": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,62}$" },
     "authentication": {
-      "enum": ["password", "certificate", "otp", "saml", "oidc"],
+      "enum": ["password", "certificate", "otp", "saml", "oidc", "device"],
       "description": "The method this connection uses. Capability is what the driver can do; this is what it must do here."
     },
     "endpoints": {

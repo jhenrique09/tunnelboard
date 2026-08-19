@@ -6,6 +6,7 @@ import re
 import shlex
 import urllib.parse
 from pathlib import Path
+from typing import Any, Mapping
 
 from .drivers import DriverDescriptor
 from .errors import VpnHubError
@@ -19,6 +20,46 @@ DEFAULT_AZURE_PORT = 443
 AZURE_FQDN_RE = re.compile(r"<fqdn>(.*?)</fqdn>", re.S)
 AZURE_PROTOCOL_RE = re.compile(r"<transportprotocol>(.*?)</transportprotocol>", re.S)
 AZURE_TENANT_RE = re.compile(r"<tenant>(.*?)</tenant>", re.S)
+
+
+def configured_endpoint(
+    descriptor: DriverDescriptor, options: Mapping[str, Any]
+) -> tuple[str, int, str]:
+    """Validate a field-configured driver's public bootstrap endpoint."""
+    option = descriptor.endpoint_option
+    if not option:
+        raise VpnHubError(f"driver {descriptor.kind} does not declare an endpoint")
+    raw = str(options.get(option, "")).strip()
+    if not raw:
+        raise VpnHubError(f"driver {descriptor.kind} requires {option}")
+
+    if descriptor.endpoint_is_url:
+        parsed = urllib.parse.urlsplit(raw)
+        try:
+            port = parsed.port or descriptor.endpoint_default_port
+        except ValueError as error:
+            raise VpnHubError(f"driver {descriptor.kind} has an invalid {option}") from error
+        if (
+            parsed.scheme.lower() != "https"
+            or not parsed.hostname
+            or parsed.username is not None
+            or parsed.password is not None
+            or parsed.query
+            or parsed.fragment
+            or parsed.path not in {"", "/"}
+        ):
+            raise VpnHubError(
+                f"driver {descriptor.kind} requires {option} to be an HTTPS URL"
+            )
+        return parsed.hostname, port, "tcp"
+
+    raw_port = options.get("port", descriptor.endpoint_default_port)
+    port = (
+        raw_port
+        if isinstance(raw_port, int) and not isinstance(raw_port, bool)
+        else descriptor.endpoint_default_port
+    )
+    return raw, port, "tcp"
 
 
 def profile_endpoints(profile: Path) -> tuple[tuple[str, int, str], ...]:

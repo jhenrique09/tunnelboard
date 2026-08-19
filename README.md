@@ -1,7 +1,7 @@
 # VPN Hub
 
 O VPN Hub é um concentrador local de VPNs criado para permitir que várias conexões
-OpenVPN de clientes permaneçam ativas ao mesmo tempo, sem instalar cada perfil
+de clientes permaneçam ativas ao mesmo tempo, sem instalar cada cliente ou perfil
 diretamente no sistema operacional e sem deixar uma VPN interferir nas demais.
 
 Cada conexão roda em um projeto Compose isolado, com um container só: o agente dentro
@@ -14,7 +14,8 @@ Na prática, o operador continua abrindo navegador, cliente SQL, IDE e outras
 ferramentas normalmente. Não é necessário configurar proxy em cada aplicação nem
 conectar e desconectar VPNs manualmente a cada troca de contexto.
 
-> O escopo atual suporta somente OpenVPN. O planejamento, a arquitetura e os
+> O escopo atual suporta OpenVPN, Fortinet SSL VPN, Azure P2S com Entra ID e
+> Pangolin. O planejamento, a arquitetura e os
 > experimentos vivem no repositório de documentação `vpnhub-doc`, ao lado deste:
 > [`FUTURE_FEATURES.md`](../vpnhub-doc/FUTURE_FEATURES.md) para evoluções previstas,
 > [`IMPLEMENTATION_PLAN.md`](../vpnhub-doc/IMPLEMENTATION_PLAN.md) para o estado da
@@ -74,7 +75,8 @@ domínios e CIDRs declarados para um cliente são enviados à VPN correspondente
   trava em `Get DBUS session bus address` e cresce em memória sem limite, porque
   aquele build depende de uma sessão de desktop. Gateways Fortinet são atendidos
   pelo driver `fortinet`;
-- WireGuard como protocolo de conexão dos clientes;
+- perfis WireGuard genéricos; Pangolin é a exceção revisada, porque o CLI oficial
+  é dono do transporte WireGuard e o mantém dentro do contrato isolado do driver;
 - monitoramento em segundo plano e recuperação automática;
 - resolução automática de sobreposição por processo, usuário ou porta;
 - instalação silenciosa de dependências ou elevação automática de privilégio.
@@ -181,6 +183,7 @@ do contrato versionado descrito em
 | --- | --- | --- | --- |
 | `openvpn` | OpenVPN 2, pela management interface do próprio cliente | password, certificate, otp | perfil `.ovpn` importado |
 | `fortinet` | `openfortivpn` 1.23.1 compilado do fonte | password, otp, saml | campos do gateway |
+| `pangolin` | Pangolin CLI 0.15.1 oficial e verificado por SHA-256 | device | URL HTTPS do servidor |
 | `azure` | OpenVPN 2.7.6 com o buffer do canal de controle corrigido | oidc | `azurevpnconfig.xml` importado |
 
 Dois drivers anteriores foram removidos em vez de mantidos funcionando:
@@ -207,6 +210,7 @@ executá-la:
 ```bash
 python3 vpn.py drivers list
 python3 vpn.py drivers build openvpn
+python3 vpn.py drivers build pangolin
 ```
 
 Não há nada a preencher antes. O build funciona como está, e o
@@ -230,8 +234,9 @@ viaja no próprio registro da operação e a interface, que já faz polling nele
 renderiza a ação.
 
 O host responde o que puder sozinho: se a conexão usa senha e há credenciais
-guardadas em `clients/<cliente>/.env`, ninguém é perguntado. Só OTP e SAML pausam de
-verdade, porque só o operador consegue produzi-los.
+guardadas em `clients/<cliente>/.env`, ninguém é perguntado. OTP, SAML, OIDC e
+autorização de dispositivo pausam de verdade, porque só o operador consegue
+produzi-los.
 
 No driver Fortinet, o usuário segue por um descritor anônimo herdado e senha/OTP
 seguem pela interface `pinentry` do `openfortivpn`, ligada a um socket Unix `0600`
@@ -245,6 +250,16 @@ OpenVPN comum com o token de acesso no lugar da senha. O driver renova o token p
 refresh token e responde cada renegociação do OpenVPN pela interface de management,
 que é o que mantém o túnel de pé sem ninguém olhando. Se o Entra ID não for
 obrigatório, mudar o gateway para autenticação por certificado dispensa driver novo.
+
+Pangolin usa o fluxo de autorização de dispositivo do CLI oficial. A conexão pede
+somente a origem HTTPS, como `https://pangolin.company.example`; a UI recebe o link
+com o código público e o login termina no navegador, sem listener de callback. A
+sessão e as credenciais Olm vivem apenas no tmpfs `/run` do container. Em seguida o
+driver executa `pangolin up --attach`: o modo anexado é obrigatório porque o modo
+destacado replica `id` e `secret` em argumentos de outro processo e o deixa fora da
+supervisão direta. O hole punching fica desativado para que o kill switch abra apenas
+os relays UDP observados na API Unix local do Olm; o tráfego das aplicações continua
+saindo exclusivamente pela interface `pangolin` e pelo SOCKS5 do agente.
 
 Para gateways SAML da Fortinet, o navegador é o seu, na sua máquina. A interface
 oferece o link e nunca abre um navegador sozinha; o gateway redireciona de volta para
@@ -265,7 +280,8 @@ certificado diferente nunca substitui o pin em silêncio e exige confirmação e
 na UI. Falhas determinísticas encerram o container sem acionar
 `restart: on-failure`.
 
-Os logins de navegador do Azure e do Fortinet têm uma janela comum de três minutos.
+Os logins de navegador do Azure, Fortinet e Pangolin têm uma janela comum de três
+minutos.
 No Fortinet, a imagem aplica um patch versionado ao listener SAML do `openfortivpn`
 para mantê-lo aberto pelo mesmo prazo mostrado na interface. Se nenhum callback
 válido chegar, a tentativa termina como `auth_timeout` e permanece parada até uma
@@ -627,9 +643,9 @@ pode ser sobrescrito explicitamente, mas isso normalmente deixa de ser necessár
 | `name` | Identificador em letras minúsculas usado em caminhos, tags, projetos e containers. |
 | `index` | Inteiro positivo e único. A porta SOCKS local é `1080 + index`. |
 | `driver` | Driver do túnel. A lista vem do registro em `vpnhub/drivers.py`. |
-| `authentication` | Método usado por esta conexão: `password`, `certificate`, `otp` ou `saml`. Precisa estar entre os que o driver declara. |
+| `authentication` | Método usado por esta conexão: `password`, `certificate`, `otp`, `saml`, `oidc` ou `device`. Precisa estar entre os que o driver declara. |
 | `config` | Caminho seguro para o perfil, relativo a `clients/<name>/`. Só para drivers que importam perfil; a extensão exigida vem do driver. |
-| `driver_config` | Campos tipados do driver, como `gateway`, `port`, `realm`, `trusted_cert` e `sso_port` no caso Fortinet. Segredos nunca ficam aqui. |
+| `driver_config` | Campos tipados do driver, como `gateway`, `port`, `realm`, `trusted_cert` e `sso_port` no Fortinet, ou `endpoint` no Pangolin. Segredos nunca ficam aqui. |
 | `domains` | Domínios pertencentes ao cliente. Um nome sem prefixo corresponde somente ao domínio exato; `*.example.com` corresponde aos subdomínios, mas não a `example.com`. |
 | `internal_dns` | Override opcional do DNS interno para gateways que não anunciam servidores DNS. |
 | `subnets` | CIDRs reais usados exclusivamente para destinos acessados por IP. |

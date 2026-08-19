@@ -80,6 +80,7 @@ class CapabilitiesTest(unittest.TestCase):
         self.assertFalse(AuthMethod.CERTIFICATE.interactive)
         self.assertTrue(AuthMethod.OTP.interactive)
         self.assertTrue(AuthMethod.SAML.interactive)
+        self.assertTrue(AuthMethod.DEVICE.interactive)
 
 
 class DriverConfigTest(unittest.TestCase):
@@ -199,6 +200,10 @@ class SchemaTest(unittest.TestCase):
         emitted = Capabilities("openvpn", (AuthMethod.PASSWORD,)).to_dict()
         self.assertEqual(sorted(schema["properties"]), sorted(emitted))
         self.assertEqual(schema["properties"]["contract_version"]["const"], CONTRACT_VERSION)
+        self.assertEqual(
+            sorted(schema["properties"]["auth_methods"]["items"]["enum"]),
+            sorted(method.value for method in AuthMethod),
+        )
 
     def test_observation_schema_covers_every_state_and_error_code(self):
         schema = self.schema("observation")

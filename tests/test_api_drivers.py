@@ -196,6 +196,7 @@ class DriverApiTestCase(unittest.IsolatedAsyncioTestCase):
         kinds = [driver["kind"] for driver in drivers]
         self.assertIn("openvpn", kinds)
         self.assertIn("fortinet", kinds)
+        self.assertIn("pangolin", kinds)
 
         # There is no second list to drift from it.
         self.assertNotIn("supported_vpn_types", (await self.client.get("/api/v1/system")).json())
@@ -223,6 +224,10 @@ class DriverApiTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             response.json()["auth_methods"], ["password", "certificate", "otp"]
         )
+
+        pangolin = await self.client.get("/api/v1/drivers/pangolin/capabilities")
+        self.assertEqual(pangolin.status_code, 200)
+        self.assertEqual(pangolin.json()["auth_methods"], ["device"])
 
     async def test_an_unknown_driver_is_a_client_error(self):
         response = await self.client.get("/api/v1/drivers/wireguard/capabilities")

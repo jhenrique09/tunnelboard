@@ -31,6 +31,7 @@ The direction is one-way and it is the point of the split:
 | --- | --- | --- | --- |
 | `openvpn` | OpenVPN 2, over the client's own management interface | password, certificate, otp | `images/openvpn/` |
 | `fortinet` | `openfortivpn` 1.23.1 built from source, with `pppd` | password, otp, saml | `images/fortinet/` |
+| `pangolin` | Official Pangolin CLI 0.15.1, release assets verified by SHA-256 | device | `images/pangolin/` |
 | `azure` | Released OpenVPN 2.7.6 with Entra credential buffers patched | oidc | `images/azure/` |
 
 Every image carries the agent's own SOCKS5 server and kill switch, so there is one
@@ -40,6 +41,12 @@ than kept working: the Gluetun driver with its `go-socks5-proxy` sidecar, and th
 need most of what the container template withholds. Neither name resolves to
 anything, because a configuration that names a client this build does not run should
 say so rather than start a different one.
+
+Pangolin is the scoped exception to generic WireGuard being future work. The
+official CLI owns the WireGuard transport inside the same container boundary. Its
+device session stays on tmpfs, `up` always runs attached so credentials never enter
+a child argument list, and relay endpoints discovered through the private Olm Unix
+socket are atomically synchronized into the default-deny policy.
 
 None of these images is published. They are built locally with `python3 vpn.py drivers build
 <kind>`, which works with no preparation: `digests.lock` records what the build

@@ -20,6 +20,7 @@ from vpnhub_tunnel_contract import (
     Challenge,
     ChallengeResponse,
     DriverConfig,
+    Endpoint,
     ErrorCode,
     TunnelState,
     ValidationWarning,
@@ -48,6 +49,10 @@ class VendorState:
     error_code: ErrorCode = ErrorCode.NONE
     message: str = ""
     challenge: Challenge | None = None
+    # Vendor-discovered transport addresses, such as Pangolin's current WireGuard
+    # peers. They widen only the outer transport policy; application traffic still
+    # leaves exclusively through tunnel_interface and the agent-owned proxy.
+    transport_endpoints: tuple[Endpoint, ...] = ()
 
 
 @dataclass

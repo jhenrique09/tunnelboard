@@ -34,6 +34,7 @@ describe('isBrowserSignIn', () => {
     // rejected the request as malformed.
     expect(isBrowserSignIn('saml')).toBe(true);
     expect(isBrowserSignIn('oidc')).toBe(true);
+    expect(isBrowserSignIn('device')).toBe(true);
   });
 
   it('leaves a method the operator types to the form', () => {
@@ -44,6 +45,17 @@ describe('isBrowserSignIn', () => {
 });
 
 describe('gatewayFields', () => {
+  it('asks Pangolin for its HTTPS server origin', () => {
+    const driver = {
+      kind: 'pangolin',
+      needs_profile: false,
+      required_options: ['endpoint']
+    } as unknown as DriverInfo;
+    expect(gatewayFields(driver, 'device')).toEqual([
+      expect.objectContaining({ name: 'endpoint', required: true, kind: 'text' })
+    ]);
+  });
+
   it('defaults the gateway callback port only for Fortinet SAML', () => {
     expect(gatewayFields(fortinetDriver, 'password').some((field) => field.name === 'sso_port'))
       .toBe(false);
@@ -151,7 +163,7 @@ describe('pendingOperatorSignIn', () => {
   });
 
   it('always asks for what only the operator can produce', () => {
-    for (const method of ['otp', 'certificate', 'saml', 'oidc'] as const) {
+    for (const method of ['otp', 'certificate', 'saml', 'oidc', 'device'] as const) {
       expect(pendingOperatorSignIn(vpn(method, true))).not.toBeNull();
     }
   });

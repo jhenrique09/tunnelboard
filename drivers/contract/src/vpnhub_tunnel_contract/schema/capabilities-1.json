@@ -12,9 +12,9 @@
     "auth_methods": {
       "type": "array",
       "minItems": 1,
-      "maxItems": 5,
+      "maxItems": 6,
       "uniqueItems": true,
-      "items": { "enum": ["password", "certificate", "otp", "saml", "oidc"] },
+      "items": { "enum": ["password", "certificate", "otp", "saml", "oidc", "device"] },
       "description": "What the driver can perform. Whether a connection pauses for the operator is derived from the selected method, not declared separately."
     }
   }

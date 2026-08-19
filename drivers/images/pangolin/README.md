@@ -1,0 +1,22 @@
+# Pangolin driver image
+
+This image runs the official Pangolin CLI inside the common VPN Hub tunnel agent.
+It uses browser device authorization, starts the client in attached mode, and
+publishes only the agent-owned SOCKS5 endpoint.
+
+The Dockerfile pins Pangolin CLI 0.15.1 and verifies the upstream SHA-256 digest
+for both `linux/amd64` and `linux/arm64`. It explicitly installs `iproute2`; minimal
+Ubuntu and Debian images do not provide the `ip` command used while inspecting or
+configuring the WireGuard interface.
+
+The container requires `NET_ADMIN` and `/dev/net/tun`, but it is not privileged.
+Pangolin session data is written only below `/run/vpnhub`, which is the container's
+tmpfs runtime directory. The tunnel process is always attached so its generated
+client secret is neither copied into an argument list nor left in an unsupervised
+background process.
+
+Build it through the host command so the resulting content ID is recorded locally:
+
+```console
+python3 vpn.py drivers build pangolin
+```

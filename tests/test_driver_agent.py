@@ -274,6 +274,23 @@ class RecordingFirewall(Firewall):
 
 
 class FirewallTransitionTest(unittest.IsolatedAsyncioTestCase):
+    async def test_dynamic_transport_holes_replace_atomically_without_losing_state(self):
+        firewall = RecordingFirewall()
+        await firewall.apply(
+            FirewallPolicy(
+                endpoints=(Endpoint("203.0.113.10", 443),),
+                tunnel_interface="pangolin",
+            )
+        )
+        await firewall.replace_endpoints(
+            (
+                Endpoint("203.0.113.10", 443),
+                Endpoint("198.51.100.20", 21820, "udp"),
+            )
+        )
+        self.assertIn("198.51.100.20 udp dport 21820", firewall.transactions[-1])
+        self.assertIn('oifname "pangolin"', firewall.transactions[-1])
+
     async def test_widening_to_the_tunnel_keeps_the_endpoint_holes(self):
         firewall = RecordingFirewall()
         await firewall.apply(
@@ -635,6 +652,21 @@ class DriverAgentTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(observation.healthy)
         self.assertEqual(observation.tunnel_interface, "tun0")
         self.assertIn('oifname "tun0"', self.firewall.transactions[-1])
+
+    async def test_vendor_discovered_transport_endpoints_join_the_base_policy(self):
+        agent = self.build()
+        await agent._startup()
+        self.plugin.next_state = VendorState(
+            TunnelState.CONNECTING,
+            transport_endpoints=(Endpoint("198.51.100.20", 21820, "udp"),),
+        )
+
+        await agent._cycle()
+
+        ruleset = self.firewall.transactions[-1]
+        self.assertIn("203.0.113.10 tcp dport 443", ruleset)
+        self.assertIn("198.51.100.20 udp dport 21820", ruleset)
+        self.assertFalse(self.proxy.listening)
 
     async def test_connected_without_an_interface_is_not_connected(self):
         agent = self.build()

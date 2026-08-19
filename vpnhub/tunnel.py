@@ -44,6 +44,7 @@ from .endpoints import (
     DEFAULT_FORTINET_PORT,
     azure_endpoint,
     azure_endpoints,
+    configured_endpoint,
     profile_endpoints,
     profile_gateways,
 )
@@ -131,13 +132,11 @@ def resolve_endpoints(
             for address in _addresses(host, resolver):
                 endpoints.append(Endpoint(address, port, protocol))
     else:
-        gateway = str(client.driver_options.get("gateway", "")).strip()
-        if not gateway:
-            raise VpnHubError(f"client {client.name} has no configured gateway")
-        raw_port = client.driver_options.get("port", DEFAULT_FORTINET_PORT)
-        port = raw_port if isinstance(raw_port, int) and not isinstance(raw_port, bool) else DEFAULT_FORTINET_PORT
-        for address in _addresses(gateway, resolver):
-            endpoints.append(Endpoint(address, port, "tcp"))
+        host, port, protocol = configured_endpoint(
+            descriptor, client.driver_options
+        )
+        for address in _addresses(host, resolver):
+            endpoints.append(Endpoint(address, port, protocol))
     unique: list[Endpoint] = []
     for endpoint in endpoints:
         if endpoint not in unique:
