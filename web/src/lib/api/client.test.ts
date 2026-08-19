@@ -6,9 +6,6 @@ class RecordingTransport implements Transport {
 
   async send<T>(path: string, init?: RequestInit): Promise<T> {
     this.calls.push({ path, init });
-    if (path.endsWith('/routes/preview')) {
-      return { routes: [], conflicts: [] } as T;
-    }
     if (path === '/api/v1/vpns' && init?.method === 'POST') {
       return { operation: { id: 'operation-1' } } as T;
     }
@@ -44,12 +41,12 @@ describe('VpnHubClient', () => {
   it('keeps route mutations behind the transport abstraction', async () => {
     const transport = new RecordingTransport();
     const client = new VpnHubClient(transport);
-    await client.previewRoute('client one', {
+    await client.addRoute('client one', {
       kind: 'ip',
       value: '10.0.0.1',
       alias: 'servicename.internal'
     });
-    expect(transport.calls[0].path).toBe('/api/v1/vpns/client%20one/routes/preview');
+    expect(transport.calls[0].path).toBe('/api/v1/vpns/client%20one/routes');
     expect(transport.calls[0].init?.method).toBe('POST');
     expect(transport.calls[0].init?.body).toBe(
       JSON.stringify({ kind: 'ip', value: '10.0.0.1', alias: 'servicename.internal' })
@@ -164,27 +161,15 @@ describe('VpnHubClient', () => {
     });
   });
 
-  it('previews and saves route edits with the original identity', async () => {
+  it('saves route edits with the original identity', async () => {
     const transport = new RecordingTransport();
     const client = new VpnHubClient(transport);
     const original = { kind: 'ip' as const, value: '10.0.0.7/32', alias: 'old.internal' };
     const replacement = { kind: 'ip' as const, value: '10.0.0.8', alias: 'new.internal' };
 
-    await client.previewRoute('alpha', replacement, original);
     await client.updateRoute('alpha', original, replacement);
 
     expect(transport.calls[0]).toMatchObject({
-      path: '/api/v1/vpns/alpha/routes/preview',
-      init: {
-        method: 'PUT',
-        body: JSON.stringify({
-          ...replacement,
-          original_kind: 'ip',
-          original_value: '10.0.0.7/32'
-        })
-      }
-    });
-    expect(transport.calls[1]).toMatchObject({
       path: '/api/v1/vpns/alpha/routes',
       init: {
         method: 'PUT',

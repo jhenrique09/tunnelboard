@@ -1,14 +1,17 @@
 <script lang="ts">
   import { ApiError, VpnHubClient } from '$lib/api/client';
   import type { RouteConflict, RouteKind, RouteValue, VpnSummary } from '$lib/api/types';
+  import { validateRouteOwnership } from '$lib/routeValidation';
 
   let {
     vpn,
+    vpns,
     client,
     onclose,
     onsaved
   }: {
     vpn: VpnSummary;
+    vpns: VpnSummary[];
     client: VpnHubClient;
     onclose: () => void;
     onsaved: () => void | Promise<void>;
@@ -23,13 +26,11 @@
   let alias = $state('');
   let busy = $state(false);
   let error = $state('');
-  let normalized = $state<RouteValue[]>([]);
-  let conflicts = $state<RouteConflict[]>([]);
+  let serverConflicts = $state<RouteConflict[]>([]);
 
   function resetFeedback() {
     error = '';
-    normalized = [];
-    conflicts = [];
+    serverConflicts = [];
   }
 
   function routeValueChanged() {
@@ -85,19 +86,11 @@
     };
   }
 
-  async function preview() {
-    busy = true;
-    resetFeedback();
-    try {
-      const result = await client.previewRoute(vpn.id, input(), original ?? undefined);
-      normalized = result.routes;
-      conflicts = result.conflicts;
-    } catch (reason) {
-      error = reason instanceof Error ? reason.message : 'Could not validate this route.';
-    } finally {
-      busy = false;
-    }
-  }
+  const validation = $derived(
+    validateRouteOwnership(vpn, vpns, input(), original ?? undefined)
+  );
+  const normalized = $derived(validation.routes);
+  const conflicts = $derived([...validation.conflicts, ...serverConflicts]);
 
   async function save(transfer: boolean) {
     busy = true;
@@ -113,7 +106,7 @@
       backToRoutes();
     } catch (reason) {
       if (reason instanceof ApiError && reason.body.code === 'route_conflict') {
-        conflicts = [reason.body as RouteConflict];
+        serverConflicts = [reason.body as RouteConflict];
       } else {
         error = reason instanceof Error ? reason.message : 'Could not save this route.';
       }
@@ -187,19 +180,6 @@
           </label>
         {/if}
 
-        <button class="button secondary full" disabled={busy || !value.trim()} onclick={preview}>
-          {busy ? 'Checking…' : 'Preview ownership'}
-        </button>
-
-        {#if normalized.length}
-          <div class="preview">
-            <span>Normalized destination</span>
-            {#each normalized as route}
-              <code>{route.alias ? `${route.alias} → ${route.value}` : route.value}</code>
-            {/each}
-          </div>
-        {/if}
-
         {#if conflicts.length}
           <div class="conflict" role="alert">
             <strong>Route already owned</strong>
@@ -209,6 +189,7 @@
             <p>Transfer is explicit and can interrupt existing connections.</p>
           </div>
         {/if}
+        {#if validation.error}<p class="error" role="alert">{validation.error}</p>{/if}
         {#if error}<p class="error" role="alert">{error}</p>{/if}
       </div>
 
@@ -219,7 +200,7 @@
             {original ? 'Transfer and save' : 'Transfer route'}
           </button>
         {:else}
-          <button class="button" disabled={busy || !normalized.length} onclick={() => save(false)}>
+          <button class="button" disabled={busy || !normalized.length || Boolean(validation.error)} onclick={() => save(false)}>
             {original ? 'Save changes' : 'Add route'}
           </button>
         {/if}
@@ -274,9 +255,7 @@
   label { display: grid; gap: 0.45rem; color: var(--muted); font-size: 0.75rem; font-weight: 700; letter-spacing: 0.04em; }
   label span { font-weight: 400; }
   label small { color: var(--muted); font-size: 0.68rem; font-weight: 400; letter-spacing: 0; line-height: 1.4; }
-  .full { width: 100%; justify-content: center; }
-  .preview, .conflict { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; padding: 0.8rem; border: 1px solid var(--line); color: var(--muted); font-size: 0.76rem; }
-  .preview code { color: var(--blue); }
+  .conflict { padding: 0.8rem; border: 1px solid var(--line); color: var(--muted); font-size: 0.76rem; }
   .conflict { display: block; border-color: rgba(255, 183, 77, 0.35); background: rgba(255, 183, 77, 0.06); }
   .conflict strong { color: var(--amber); }
   .conflict p { margin: 0.45rem 0 0; }

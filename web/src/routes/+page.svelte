@@ -651,6 +651,7 @@
 {#if selectedVpn}
   <RouteDialog
     vpn={selectedVpn}
+    {vpns}
     {client}
     onclose={() => {
       selectedVpn = null;

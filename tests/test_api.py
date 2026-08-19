@@ -160,15 +160,8 @@ class ApiTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(missing_csrf.status_code, 403)
         self.assertEqual(missing_csrf.json()["code"], "invalid_csrf")
 
-    async def test_route_preview_and_conflict_are_structured(self):
+    async def test_route_conflict_is_structured(self):
         payload = {"kind": "ip", "value": "10.0.0.8"}
-        preview = await self.client.post(
-            "/api/v1/vpns/beta/routes/preview",
-            json=payload,
-            headers=self.mutable_headers,
-        )
-        self.assertEqual(preview.status_code, 200)
-        self.assertEqual(preview.json()["conflicts"][0]["owner"], "alpha")
         add = await self.client.post(
             "/api/v1/vpns/beta/routes",
             json=payload,
@@ -178,19 +171,27 @@ class ApiTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(add.json()["code"], "route_conflict")
         self.assertEqual(add.json()["existing"], "10.0.0.0/24")
 
+    async def test_route_preview_endpoint_is_not_exposed(self):
+        response = await self.client.post(
+            "/api/v1/vpns/beta/routes/preview",
+            json={"kind": "ip", "value": "10.1.0.8"},
+            headers=self.mutable_headers,
+        )
+        self.assertEqual(response.status_code, 405)
+
     async def test_ip_route_accepts_a_local_dns_alias(self):
         payload = {
             "kind": "ip",
             "value": "10.1.0.8",
             "alias": "Database.Internal",
         }
-        preview = await self.client.post(
-            "/api/v1/vpns/beta/routes/preview",
+        added = await self.client.post(
+            "/api/v1/vpns/beta/routes",
             json=payload,
             headers=self.mutable_headers,
         )
         self.assertEqual(
-            preview.json()["routes"],
+            added.json()["routes"],
             [
                 {
                     "kind": "ip",
@@ -198,12 +199,6 @@ class ApiTestCase(unittest.IsolatedAsyncioTestCase):
                     "alias": "database.internal",
                 }
             ],
-        )
-
-        added = await self.client.post(
-            "/api/v1/vpns/beta/routes",
-            json=payload,
-            headers=self.mutable_headers,
         )
         self.assertEqual(added.status_code, 200)
         routes = (await self.client.get("/api/v1/vpns/beta/routes")).json()["items"]
@@ -227,7 +222,7 @@ class ApiTestCase(unittest.IsolatedAsyncioTestCase):
             ],
         )
 
-    async def test_route_can_be_previewed_and_edited_atomically(self):
+    async def test_route_can_be_edited_atomically(self):
         added = await self.client.post(
             "/api/v1/vpns/beta/routes",
             json={
@@ -245,14 +240,6 @@ class ApiTestCase(unittest.IsolatedAsyncioTestCase):
             "value": "10.1.0.9",
             "alias": "new.internal",
         }
-
-        preview = await self.client.put(
-            "/api/v1/vpns/beta/routes/preview",
-            json=edit,
-            headers=self.mutable_headers,
-        )
-        self.assertEqual(preview.status_code, 200)
-        self.assertEqual(preview.json()["conflicts"], [])
 
         updated = await self.client.put(
             "/api/v1/vpns/beta/routes",

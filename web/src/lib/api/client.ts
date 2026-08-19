@@ -7,7 +7,6 @@ import type {
   NativeServiceLogs,
   PrerequisiteReport,
   OperationRecord,
-  RouteConflict,
   RouteInput,
   RouteValue,
   SystemInfo,
@@ -238,20 +237,6 @@ export class VpnHubClient {
       { method: 'DELETE', body: JSON.stringify({ confirm_name: confirmName }) }
     );
     return result.operation;
-  }
-
-  previewRoute(client: string, route: RouteInput, original?: RouteValue) {
-    const body = original
-      ? {
-          ...route,
-          original_kind: original.kind,
-          original_value: original.value
-        }
-      : route;
-    return this.transport.send<{ routes: RouteValue[]; conflicts: RouteConflict[] }>(
-      `/api/v1/vpns/${encodeURIComponent(client)}/routes/preview`,
-      { method: original ? 'PUT' : 'POST', body: JSON.stringify(body) }
-    );
   }
 
   addRoute(client: string, route: RouteInput) {

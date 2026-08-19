@@ -449,8 +449,9 @@ Funcionalidades disponíveis nesta fase:
   VPN com confirmação digitada;
 - edição do gateway e do método de autenticação nos cards Fortinet parados, com
   porta de callback SAML padrão `8020` e possibilidade de sobrescrita;
-- cadastro, prévia, edição atômica, transferência e remoção de rotas por domínio,
-  IP ou CIDR, com nome DNS local opcional para destinos IP;
+- cadastro com normalização e validação imediatas na própria UI, edição atômica,
+  transferência e remoção de rotas por domínio, IP ou CIDR, com nome DNS local
+  opcional para destinos IP; o backend repete a validação no salvamento;
 - gerenciamento das rotas de cada VPN em uma tabela dedicada, com ações explícitas
   de adição, edição e remoção;
 - indicação explícita do cliente proprietário quando existe conflito.

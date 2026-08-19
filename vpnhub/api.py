@@ -784,32 +784,6 @@ def create_app(
             raise VpnHubError(f"unknown client: {client}")
         return {"items": [route.to_dict() for route in client_routes(selected)]}
 
-    @app.post(f"/api/{API_VERSION}/vpns/{{client}}/routes/preview")
-    def preview_route(client: str, payload: RouteRequest):
-        preview = routes.preview(
-            client, payload.kind, payload.value, payload.end, payload.alias
-        )
-        return {
-            "routes": [route.to_dict() for route in preview.routes],
-            "conflicts": list(preview.conflicts),
-        }
-
-    @app.put(f"/api/{API_VERSION}/vpns/{{client}}/routes/preview")
-    def preview_route_edit(client: str, payload: RouteEditRequest):
-        preview = routes.preview_replace(
-            client,
-            payload.original_kind,
-            payload.original_value,
-            payload.kind,
-            payload.value,
-            payload.end,
-            payload.alias,
-        )
-        return {
-            "routes": [route.to_dict() for route in preview.routes],
-            "conflicts": list(preview.conflicts),
-        }
-
     @app.post(f"/api/{API_VERSION}/vpns/{{client}}/routes")
     def add_route(client: str, payload: RouteRequest):
         added = routes.add(
