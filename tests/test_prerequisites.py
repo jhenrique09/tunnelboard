@@ -299,6 +299,56 @@ class PrerequisiteTestCase(unittest.TestCase):
         )
         self.assertEqual(checks["tun_network"].status, "ready")
 
+    def test_fixed_and_range_routes_warn_when_they_overlap_a_local_network(self):
+        runtime = RuntimeAdapter("docker", "docker", "orbstack", "28", "28", "2")
+        runner = RecordingRunner()
+        with tempfile.TemporaryDirectory() as temporary:
+            config = self.make_project_with_client(temporary)
+            document = json.loads(config.read_text(encoding="utf-8"))
+            document["clients"][0]["subnets"] = [
+                "192.168.50.210/32",
+                "10.20.0.0/24",
+            ]
+            config.write_text(json.dumps(document), encoding="utf-8")
+            with (
+                patch(
+                    "vpnhub.prerequisites.find_sing_box_binary",
+                    return_value="/local/sing-box",
+                ),
+                patch(
+                    "vpnhub.prerequisites.local_interface_networks",
+                    return_value=(
+                        ipaddress.ip_network("192.168.50.0/24"),
+                        ipaddress.ip_network("10.20.0.128/25"),
+                    ),
+                ),
+                patch("vpnhub.prerequisites._port_available", return_value=True),
+            ):
+                report = check_prerequisites(
+                    config,
+                    runner=runner,
+                    runtime_resolver=lambda _preference: runtime,
+                )
+
+        check = next(item for item in report.checks if item.id == "vpn_route_networks")
+        self.assertEqual(check.status, "warning")
+        self.assertFalse(check.required)
+        self.assertEqual(
+            check.details["overlaps"],
+            [
+                {
+                    "client": "alpha",
+                    "route": "192.168.50.210/32",
+                    "local_network": "192.168.50.0/24",
+                },
+                {
+                    "client": "alpha",
+                    "route": "10.20.0.0/24",
+                    "local_network": "10.20.0.128/25",
+                },
+            ],
+        )
+
     def test_unmanaged_port_remains_a_conflict(self):
         runtime = RuntimeAdapter("docker", "docker", "docker-engine")
         runner = RecordingRunner()

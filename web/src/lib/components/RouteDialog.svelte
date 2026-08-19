@@ -6,12 +6,14 @@
   let {
     vpn,
     vpns,
+    localNetworks,
     client,
     onclose,
     onsaved
   }: {
     vpn: VpnSummary;
     vpns: VpnSummary[];
+    localNetworks: string[];
     client: VpnHubClient;
     onclose: () => void;
     onsaved: () => void | Promise<void>;
@@ -87,7 +89,7 @@
   }
 
   const validation = $derived(
-    validateRouteOwnership(vpn, vpns, input(), original ?? undefined)
+    validateRouteOwnership(vpn, vpns, input(), original ?? undefined, localNetworks)
   );
   const normalized = $derived(validation.routes);
   const conflicts = $derived([...validation.conflicts, ...serverConflicts]);
@@ -189,6 +191,24 @@
             <p>Transfer is explicit and can interrupt existing connections.</p>
           </div>
         {/if}
+        {#if validation.localOverlaps.length}
+          <div class="local-overlap" role="alert">
+            <strong>Route overlaps this host's local network</strong>
+            <p>
+              This destination overlaps <code>{validation.localOverlaps.join(', ')}</code>.
+              Direct IP access may stay on the LAN instead of entering the VPN.
+            </p>
+            {#if kind === 'ip'}
+              <p>
+                {alias.trim()
+                  ? 'Access the Local DNS name above; VPN Hub will use a non-conflicting FakeIP and translate it inside sing-box.'
+                  : 'Add a Local DNS name and access that alias to avoid the collision for this TCP destination.'}
+              </p>
+            {:else}
+              <p>Ranges cannot be disambiguated safely. Prefer domain routes or exact IP routes with local aliases.</p>
+            {/if}
+          </div>
+        {/if}
         {#if validation.error}<p class="error" role="alert">{validation.error}</p>{/if}
         {#if error}<p class="error" role="alert">{error}</p>{/if}
       </div>
@@ -260,6 +280,10 @@
   .conflict strong { color: var(--amber); }
   .conflict p { margin: 0.45rem 0 0; }
   .conflict code { color: var(--text); }
+  .local-overlap { padding: 0.8rem; border: 1px solid rgba(255, 183, 77, 0.35); background: rgba(255, 183, 77, 0.06); color: var(--muted); font-size: 0.76rem; }
+  .local-overlap strong { color: var(--amber); }
+  .local-overlap p { margin: 0.45rem 0 0; line-height: 1.5; }
+  .local-overlap code { color: var(--text); }
   .error { margin: 0; color: var(--coral); font-size: 0.8rem; }
   .route-list { display: grid; gap: 1rem; padding: 1.3rem; }
   .table-wrap { overflow-x: auto; border: 1px solid var(--line); }

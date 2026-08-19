@@ -101,4 +101,28 @@ describe('route validation', () => {
       }).error
     ).toContain('valid domain');
   });
+
+  it('warns for both fixed addresses and ranges overlapping a host network', () => {
+    const owner = vpn('alpha');
+    const localNetworks = ['192.168.50.0/24', '2001:db8:1::/64'];
+
+    expect(
+      validateRouteOwnership(
+        owner,
+        [owner],
+        { kind: 'ip', value: '192.168.50.210' },
+        undefined,
+        localNetworks
+      ).localOverlaps
+    ).toEqual(['192.168.50.0/24']);
+    expect(
+      validateRouteOwnership(
+        owner,
+        [owner],
+        { kind: 'network', value: '192.168.50.128/25' },
+        undefined,
+        localNetworks
+      ).localOverlaps
+    ).toEqual(['192.168.50.0/24']);
+  });
 });

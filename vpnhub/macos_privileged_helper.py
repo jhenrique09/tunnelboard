@@ -30,7 +30,7 @@ from pathlib import Path
 from typing import Any
 
 
-HELPER_VERSION = "5"
+HELPER_VERSION = "6"
 HELPER_LABEL = "io.vpnhub.helper"
 INSTALL_ROOT = Path("/Library/Application Support/VPNHub")
 HELPER_PATH = Path("/Library/PrivilegedHelperTools/io.vpnhub.helper.py")
@@ -338,14 +338,60 @@ def validate_config_document(document: Any) -> dict[str, Any]:
     rules = route.get("rules")
     if not isinstance(rules, list):
         raise HelperError("route rules must be a list")
+    routed_networks: dict[str, list[Any]] = {}
+    address_overrides: list[tuple[str, Any]] = []
     for index, value in enumerate(rules):
         rule = _require_object(value, f"route.rules[{index}]")
+        _require_keys(
+            rule,
+            {
+                "action",
+                "domain",
+                "domain_suffix",
+                "ip_cidr",
+                "ip_is_private",
+                "method",
+                "network",
+                "outbound",
+                "override_address",
+                "port",
+                "protocol",
+            },
+            f"route.rules[{index}]",
+        )
         action = rule.get("action")
         if action not in {"sniff", "hijack-dns", "route", "reject"}:
             raise HelperError(f"unsupported route action: {action}")
         outbound = rule.get("outbound")
         if outbound is not None and outbound not in outbound_tags:
             raise HelperError("route rule references an unknown outbound")
+        cidr_value = rule.get("ip_cidr")
+        if cidr_value is not None:
+            cidr_values = cidr_value if isinstance(cidr_value, list) else [cidr_value]
+            try:
+                parsed_networks = [ipaddress.ip_network(item) for item in cidr_values]
+            except (TypeError, ValueError) as error:
+                raise HelperError("route rule contains an invalid IP network") from error
+            if outbound in socks_tags:
+                routed_networks.setdefault(outbound, []).extend(parsed_networks)
+        override = rule.get("override_address")
+        if override is not None:
+            if action != "route" or outbound not in socks_tags:
+                raise HelperError(
+                    "address overrides require a routed loopback SOCKS outbound"
+                )
+            domains = _rule_domain_values(rule, "domain", f"route.rules[{index}]")
+            if len(domains) != 1 or rule.get("domain_suffix") is not None:
+                raise HelperError("address overrides require one exact domain")
+            try:
+                address_overrides.append((outbound, ipaddress.ip_address(override)))
+            except (TypeError, ValueError) as error:
+                raise HelperError("route address override must be a literal IP") from error
+    for outbound, address in address_overrides:
+        if not any(address in network for network in routed_networks.get(outbound, ())):
+            raise HelperError(
+                "route address override is not owned by its SOCKS outbound"
+            )
 
     experimental = _require_object(config.get("experimental"), "experimental")
     _require_keys(experimental, {"clash_api"}, "experimental")

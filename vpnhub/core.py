@@ -716,21 +716,7 @@ def build_sing_box_config(
         dns_rules.append({**direct_rule, "server": "dns-public"})
         route_rules.append({**direct_rule, "outbound": "direct"})
 
-    local_aliases = {
-        alias.name: str(alias.address)
-        for client in settings.clients
-        for alias in client.aliases
-    }
-    if local_aliases:
-        dns_servers.append(
-            {
-                "type": "hosts",
-                "tag": "dns-local-aliases",
-                "predefined": local_aliases,
-            }
-        )
-
-    if any(
+    if any(client.aliases for client in settings.clients) or any(
         client_routing_domains(client) and not client.internal_dns
         for client in settings.clients
     ):
@@ -756,14 +742,19 @@ def build_sing_box_config(
             }
         )
         if client.aliases:
-            alias_domains = [alias.name for alias in client.aliases]
-            alias_rule = {"domain": alias_domains}
-            dns_rules.append(
-                {**alias_rule, "action": "route", "server": "dns-local-aliases"}
-            )
-            route_rules.append(
-                {**alias_rule, "action": "route", "outbound": client.tag}
-            )
+            for alias in client.aliases:
+                alias_rule = {"domain": [alias.name]}
+                dns_rules.append(
+                    {**alias_rule, "action": "route", "server": "dns-vpn-domains"}
+                )
+                route_rules.append(
+                    {
+                        **alias_rule,
+                        "action": "route",
+                        "outbound": client.tag,
+                        "override_address": str(alias.address),
+                    }
+                )
         if domains:
             exact_domains = [domain for domain in domains if not domain.startswith("*.")]
             suffix_domains = [f".{domain[2:]}" for domain in domains if domain.startswith("*.")]

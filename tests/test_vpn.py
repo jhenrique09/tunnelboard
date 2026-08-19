@@ -500,7 +500,7 @@ class VpnHubTestCase(unittest.TestCase):
 
         self.assertEqual(generated["inbounds"][0]["interface_name"], "vpnhub0")
 
-    def test_local_ip_alias_uses_the_hosts_dns_server(self):
+    def test_local_ip_alias_uses_fakeip_then_overrides_the_socks_destination(self):
         client = valid_client()
         client["domains"] = []
         client["internal_dns"] = None
@@ -513,25 +513,25 @@ class VpnHubTestCase(unittest.TestCase):
 
         generated = vpn.build_sing_box_config(settings)
 
-        hosts = next(
+        fakeip = next(
             server
             for server in generated["dns"]["servers"]
-            if server["tag"] == "dns-local-aliases"
+            if server["tag"] == "dns-vpn-domains"
         )
-        self.assertEqual(hosts["type"], "hosts")
-        self.assertEqual(hosts["predefined"], {"database.internal": "10.20.0.8"})
+        self.assertEqual(fakeip["type"], "fakeip")
         dns_rule = next(
             rule
             for rule in generated["dns"]["rules"]
-            if rule.get("server") == "dns-local-aliases"
+            if rule.get("domain") == ["database.internal"]
         )
-        self.assertEqual(dns_rule["domain"], ["database.internal"])
+        self.assertEqual(dns_rule["server"], "dns-vpn-domains")
         alias_route = next(
             rule
             for rule in generated["route"]["rules"]
             if rule.get("domain") == ["database.internal"]
         )
         self.assertEqual(alias_route["outbound"], "vpn-acme")
+        self.assertEqual(alias_route["override_address"], "10.20.0.8")
         ip_route = next(
             rule
             for rule in generated["route"]["rules"]

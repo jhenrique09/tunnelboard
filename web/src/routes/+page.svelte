@@ -55,6 +55,14 @@
     prerequisites?.checks.find((check) => check.id === 'sing_box_binary')?.status === 'ready'
   );
   const hasPendingRoutes = $derived(vpns.some((vpn) => vpn.routes_pending_apply));
+  const localNetworks = $derived.by(() => {
+    const reported = prerequisites?.checks.find(
+      (check) => check.id === 'vpn_route_networks'
+    )?.details.local_networks;
+    return Array.isArray(reported) && reported.every((value) => typeof value === 'string')
+      ? reported
+      : [];
+  });
   const hasVpnOperations = $derived(Object.keys(vpnOperations).length > 0);
   const displayedOperation = $derived(
     activeOperation ?? Object.values(vpnOperations)[0] ?? null
@@ -652,6 +660,7 @@
   <RouteDialog
     vpn={selectedVpn}
     {vpns}
+    {localNetworks}
     {client}
     onclose={() => {
       selectedVpn = null;

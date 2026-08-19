@@ -22,6 +22,7 @@ interface Network extends Address {
 export interface RouteValidation {
   routes: RouteValue[];
   conflicts: RouteConflict[];
+  localOverlaps: string[];
   error: string;
 }
 
@@ -250,6 +251,22 @@ function networksOverlap(first: string, second: string): boolean {
   return left.bits === right.bits && left.first <= right.last && right.first <= left.last;
 }
 
+function overlappingLocalNetworks(routes: RouteValue[], localNetworks: string[]): string[] {
+  const overlaps = new Set<string>();
+  for (const route of routes) {
+    if (route.kind === 'domain') continue;
+    for (const network of localNetworks) {
+      try {
+        if (networksOverlap(route.value, network)) overlaps.add(network);
+      } catch {
+        // Host diagnostics are advisory. Ignore a malformed platform value instead
+        // of turning a valid route into a form error.
+      }
+    }
+  }
+  return [...overlaps];
+}
+
 function conflict(requested: string, owner: string, existing: string): RouteConflict {
   return { code: 'route_conflict', requested, owner, existing };
 }
@@ -287,9 +304,12 @@ export function validateRouteOwnership(
   owner: VpnSummary,
   vpns: VpnSummary[],
   input: RouteInput,
-  original?: RouteValue
+  original?: RouteValue,
+  localNetworks: string[] = []
 ): RouteValidation {
-  if (!input.value.trim()) return { routes: [], conflicts: [], error: '' };
+  if (!input.value.trim()) {
+    return { routes: [], conflicts: [], localOverlaps: [], error: '' };
+  }
   try {
     const routes = normalizeRoutes(input);
     validateTargetAlias(owner, routes, original);
@@ -321,11 +341,17 @@ export function validateRouteOwnership(
         }
       }
     }
-    return { routes, conflicts, error: '' };
+    return {
+      routes,
+      conflicts,
+      localOverlaps: overlappingLocalNetworks(routes, localNetworks),
+      error: ''
+    };
   } catch (reason) {
     return {
       routes: [],
       conflicts: [],
+      localOverlaps: [],
       error: reason instanceof Error ? reason.message : 'Could not validate this route.'
     };
   }

@@ -437,8 +437,9 @@ def check_prerequisites(
                 },
             )
         )
+        interface_networks = local_interface_networks()
         overlaps = []
-        for network in local_interface_networks():
+        for network in interface_networks:
             if (
                 network.version == settings.tun_address.network.version
                 and network.overlaps(settings.tun_address.network)
@@ -457,6 +458,40 @@ def check_prerequisites(
                 True,
                 f"TUN network {settings.tun_address.network} is available" if not overlaps else f"TUN network overlaps {', '.join(overlaps)}",
                 None if not overlaps else "Choose a non-overlapping sing_box.tun_address.",
+            )
+        )
+        route_overlaps = [
+            {
+                "client": client.name,
+                "route": str(route),
+                "local_network": str(network),
+            }
+            for client in settings.clients
+            for route in client.subnets
+            for network in interface_networks
+            if route.version == network.version and route.overlaps(network)
+        ]
+        checks.append(
+            CheckResult(
+                "vpn_route_networks",
+                "warning" if route_overlaps else "ready",
+                False,
+                (
+                    f"{len(route_overlaps)} VPN route overlap(s) a network attached "
+                    "to this host"
+                    if route_overlaps
+                    else "VPN routes do not overlap networks attached to this host"
+                ),
+                (
+                    "Use a local DNS alias for an exact TCP destination, or a domain "
+                    "route when available. Direct IP ranges cannot be disambiguated."
+                    if route_overlaps
+                    else None
+                ),
+                details={
+                    "local_networks": sorted({str(network) for network in interface_networks}),
+                    "overlaps": route_overlaps,
+                },
             )
         )
 

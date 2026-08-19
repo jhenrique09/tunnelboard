@@ -86,6 +86,40 @@ class MacOSPrivilegedHelperTestCase(unittest.TestCase):
         with self.assertRaisesRegex(HELPER.HelperError, "must bind to loopback"):
             HELPER.validate_config_document(config)
 
+    def test_alias_override_must_target_an_ip_owned_by_the_same_socks_outbound(self):
+        config = self.generated_config()
+        config["outbounds"].append(
+            {
+                "type": "socks",
+                "tag": "vpn-alpha",
+                "server": "127.0.0.1",
+                "server_port": 1081,
+                "version": "5",
+                "network": "tcp",
+            }
+        )
+        config["route"]["rules"].extend(
+            [
+                {
+                    "ip_cidr": ["10.20.0.8/32"],
+                    "action": "route",
+                    "outbound": "vpn-alpha",
+                },
+                {
+                    "domain": ["database.internal"],
+                    "action": "route",
+                    "outbound": "vpn-alpha",
+                    "override_address": "10.20.0.8",
+                },
+            ]
+        )
+
+        self.assertIs(HELPER.validate_config_document(config), config)
+
+        config["route"]["rules"][-1]["override_address"] = "10.20.0.9"
+        with self.assertRaisesRegex(HELPER.HelperError, "not owned"):
+            HELPER.validate_config_document(config)
+
     @unittest.skipUnless(hasattr(socket, "LOCAL_PEERCRED"), "requires macOS credentials")
     def test_peer_uid_is_read_from_the_unix_socket(self):
         left, right = socket.socketpair()
@@ -386,15 +420,13 @@ class ResolverDomainsTestCase(unittest.TestCase):
 
     def test_fakeip_server_for_container_side_dns_is_accepted(self):
         config = self.generated_config()
-        config["dns"]["servers"].append(
-            {
-                "type": "fakeip",
-                "tag": "dns-vpn-domains",
-                "inet4_range": "198.18.0.0/15",
-                "inet6_range": "fc00::/18",
-            }
+        fakeip = next(
+            server
+            for server in config["dns"]["servers"]
+            if server["tag"] == "dns-vpn-domains"
         )
 
+        self.assertEqual(fakeip["type"], "fakeip")
         HELPER.validate_config_document(config)
 
 

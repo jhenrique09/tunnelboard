@@ -710,21 +710,26 @@ sugere `servicename.internal`; o valor é armazenado junto ao cliente desta form
 O alias deve ser um domínio exato e globalmente não ambíguo. Seu endereço precisa
 ter uma rota IP exata no mesmo cliente. A remoção ou transferência dessa rota
 também remove o alias anterior. O recurso não altera `/etc/hosts` e não depende do
-DNS interno da VPN.
+DNS interno da VPN. O sing-box responde o alias com um FakeIP reservado e, depois
+que a conexão entra no TUN, troca esse destino pelo IP real com
+`override_address` antes de enviá-lo ao SOCKS5. Assim, o alias continua funcionando
+quando a rede remota coincide com uma rede ligada diretamente ao host.
 
 No macOS, a interceptação de DNS do sing-box só alcança consultas que atravessam o
 TUN. O resolvedor do sistema costuma ser o próprio roteador da LAN, que fica fora
-do túnel — então `ping alias.internal` falharia mesmo com o alias configurado. Para
-fechar essa lacuna, o helper privilegiado escreve um arquivo `/etc/resolver/<domínio>`
+do túnel. Para fechar essa lacuna, o helper privilegiado escreve um arquivo
+`/etc/resolver/<domínio>`
 apontando para o endereço do TUN a cada aplicação de rotas, e o remove ao parar o
 serviço. O escopo é restrito: apenas os nomes que só o túnel resolve — aliases e
 domínios de cliente. Todo o restante do DNS continua indo para o resolvedor original
 da máquina. Arquivos gravados por outras ferramentas no mesmo
 diretório (Docker, minikube) carregam conteúdo diferente e nunca são removidos.
 
-Redes iguais ou sobrepostas não podem ser diferenciadas quando a aplicação acessa
-somente o IP. Nessa situação, o projeto falha explicitamente em vez de escolher uma
-VPN de forma silenciosa.
+Quando uma rota IP fixa ou um range sobrepõe uma rede ligada diretamente ao host, a
+UI mostra um alerta antes de salvar. O acesso pelo IP real não pode ser diferenciado
+com segurança: o sistema pode preferir a LAN. Para um destino TCP exato, use o alias
+local; para ranges, prefira rotas de domínio ou rotas `/32` com aliases. `ping` não
+serve para validar esse caminho, pois o boundary SOCKS5 dos drivers transporta TCP.
 
 ### Adicionar um novo driver
 
@@ -827,7 +832,7 @@ A configuração gerada segue esta ordem:
 2. interceptar DNS e encaminhá-lo ao módulo interno do sing-box — o que só alcança
    consultas que passam pelo TUN, daí os arquivos `/etc/resolver` no macOS;
 3. opcionalmente rejeitar QUIC em UDP/443;
-4. responder aliases locais pelo servidor `hosts` interno do sing-box;
+4. responder aliases locais com FakeIP e substituir pelo IP real dentro do sing-box;
 5. rotear aliases e domínios de clientes para seus outbounds SOCKS5;
 6. rotear CIDRs declarados para seus outbounds SOCKS5;
 7. manter os demais destinos privados pela conexão direta;
