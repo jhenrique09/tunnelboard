@@ -416,7 +416,7 @@
   li:last-child { border-right: 0; }
   li span { display: grid; place-items: center; width: 1.25rem; height: 1.25rem; border: 1px solid currentColor; }
   li.active { color: var(--mint); background: rgba(73, 229, 180, 0.04); }
-  section { display: grid; min-height: 22rem; align-content: center; gap: 1.2rem; padding: 2rem 2.2rem; overflow-y: auto; max-height: 62vh; }
+  section { display: grid; min-height: 22rem; align-content: safe center; gap: 1.2rem; padding: 2rem 2.2rem; overflow-y: auto; max-height: 62vh; }
   label { display: grid; gap: 0.5rem; color: var(--muted); font-size: 0.76rem; font-weight: 750; }
   label > span { font-weight: 400; }
   label small, .hint { color: #60727e; font-weight: 400; line-height: 1.45; font-size: 0.72rem; }
