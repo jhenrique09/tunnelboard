@@ -30,7 +30,7 @@ from pathlib import Path
 from typing import Any
 
 
-HELPER_VERSION = "6"
+HELPER_VERSION = "7"
 HELPER_LABEL = "io.vpnhub.helper"
 INSTALL_ROOT = Path("/Library/Application Support/VPNHub")
 HELPER_PATH = Path("/Library/PrivilegedHelperTools/io.vpnhub.helper.py")
@@ -794,6 +794,20 @@ class HelperServer:
             process.kill()
             process.wait(timeout=2)
 
+    def _reload_or_start(self) -> None:
+        """Activate the installed configuration with the smallest network gap."""
+        process = self.process
+        if process is not None and process.poll() is None:
+            try:
+                process.send_signal(signal.SIGHUP)
+                return
+            except OSError:
+                # The process may have exited between poll() and send_signal().
+                # Fall back to the normal supervised startup path.
+                pass
+        self._stop()
+        self._start()
+
     def _observe(self) -> None:
         if self.process is not None:
             return_code = self.process.poll()
@@ -855,12 +869,11 @@ class HelperServer:
                 [str(BINARY_PATH), "check", "-c", str(temporary)],
                 "validating the protected sing-box configuration",
             )
-            self._stop()
             self._clear_logs()
             os.replace(temporary, CONFIG_PATH)
             self.enabled = True
             self._write_state()
-            self._start()
+            self._reload_or_start()
             time.sleep(0.35)
             if self.process is None or self.process.poll() is not None:
                 self._observe()

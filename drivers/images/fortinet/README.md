@@ -46,6 +46,16 @@ The host still owns the credential store and sends the challenge response over t
 driver control socket. No credential is copied into the image, environment, or a
 persistent configuration file.
 
+## Transient reconnects
+
+The driver runs openfortivpn with its documented `--persistent=<interval>` option. A
+lost PPP/TLS transport is retried by the existing vendor process every five seconds
+by default; the Fortinet connection UI accepts a value from 0 (disabled) through 60
+seconds. In openfortivpn 1.23.1, SAML is received before the persistent tunnel loop,
+so a reconnect reuses that authenticated session instead of reopening the browser
+callback. The agent still closes SOCKS immediately while the PPP interface is absent
+and fails closed if recovery exceeds its deadline.
+
 ## What it needs from the container runtime
 
 - `NET_ADMIN` and `NET_RAW`, with every other capability dropped. `NET_RAW` exists

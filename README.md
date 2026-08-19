@@ -245,6 +245,12 @@ dentro do container. Nenhum desses valores entra em argumentos, ambiente ou arqu
 persistente; o `driver_config` continua contendo apenas dados não secretos do
 gateway.
 
+O mesmo driver usa o laço documentado `--persistent=<interval>` do openfortivpn
+para recuperar perdas transitórias do transporte sem encerrar imediatamente o
+container. O intervalo padrão é 5 segundos e pode ser ajustado entre 0 (desativado)
+e 60 segundos no assistente ou no botão **Edit** da conexão. Durante a reconexão, o
+SOCKS permanece fechado e o agente continua impondo seu prazo máximo de recuperação.
+
 Azure ponto-a-site com Entra ID segue o mesmo desenho, e sem código da Microsoft: o
 cliente Linux deles é descontinuado em 31/08/2026, enquanto o protocolo do gateway é
 OpenVPN comum com o token de acesso no lugar da senha. O driver renova o token pelo
@@ -295,9 +301,11 @@ na UI. Falhas determinísticas encerram o container sem acionar
 
 Os logins de navegador do Azure, Fortinet e Pangolin têm uma janela comum de três
 minutos. Depois que uma tentativa apresenta qualquer desafio interativo, uma falha
-posterior permanece parada e visível para diagnóstico: o `restart: on-failure` não
-abre outro login automaticamente, pois a sessão autorizada vivia apenas no processo
-e no tmpfs. Uma nova tentativa começa somente por uma ação explícita **Start**.
+que encerre o processo permanece parada e visível para diagnóstico: o
+`restart: on-failure` não abre outro login automaticamente, pois a sessão autorizada
+vivia apenas no processo e no tmpfs. No Fortinet, o laço persistente pode recuperar
+uma perda transitória sem encerrar esse processo; depois que ele termina, uma nova
+tentativa começa somente por uma ação explícita **Start**.
 No Fortinet, a imagem aplica um patch versionado ao listener SAML do `openfortivpn`
 para mantê-lo aberto pelo mesmo prazo mostrado na interface. Se nenhum callback
 válido chegar, a tentativa termina como `auth_timeout` e permanece parada até uma
@@ -683,7 +691,7 @@ pode ser sobrescrito explicitamente, mas isso normalmente deixa de ser necessár
 | `driver` | Driver do túnel. A lista vem do registro em `vpnhub/drivers.py`. |
 | `authentication` | Método usado por esta conexão: `password`, `certificate`, `otp`, `saml`, `oidc` ou `device`. Precisa estar entre os que o driver declara. |
 | `config` | Caminho seguro para o perfil, relativo a `clients/<name>/`. Só para drivers que importam perfil; a extensão exigida vem do driver. |
-| `driver_config` | Campos tipados do driver, como `gateway`, `port`, `realm`, `trusted_cert` e `sso_port` no Fortinet, ou `endpoint` no Pangolin. Segredos nunca ficam aqui. |
+| `driver_config` | Campos tipados do driver, como `gateway`, `port`, `realm`, `trusted_cert`, `sso_port` e `persistent_interval` no Fortinet, ou `endpoint` no Pangolin. Segredos nunca ficam aqui. |
 | `routes` | Lista ordenada de rotas. Cada item persiste explicitamente `type` (`domain`, `ip` ou `network`), `value` e, para IP, o `alias` opcional. Os campos antigos `domains`, `subnets` e `aliases` não são aceitos. |
 | `internal_dns` | Override opcional do DNS interno para gateways que não anunciam servidores DNS. |
 | `test_hosts` | Nomes internos resolvidos por `test` e roteados por este cliente. |

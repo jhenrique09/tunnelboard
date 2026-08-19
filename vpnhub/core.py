@@ -51,6 +51,8 @@ DEFAULT_CONFIG_TEMPLATE = ROOT / "clients.example.json"
 TEMPLATES_DIR = ROOT / "templates"
 SUPPORTED_SING_BOX_VERSION = "1.13.14"
 DEFAULT_FORTINET_SAML_PORT = 8020
+DEFAULT_FORTINET_RECONNECT_INTERVAL = 5
+MAX_FORTINET_RECONNECT_INTERVAL = 60
 DRIVER_CONFIG_NAME = "driver.json"
 CONTAINER_RESOLV_CONF_NAME = "resolv.conf"
 DEFAULT_CONTAINER_RESOLV_CONF = (
@@ -419,19 +421,35 @@ def parse_clients(items: list[Any]) -> tuple[Client, ...]:
                 )
         if descriptor.endpoint_option:
             configured_endpoint(descriptor, driver_options)
-        if driver_kind == "fortinet" and authentication is AuthMethod.SAML:
-            sso_port = driver_options.get("sso_port", DEFAULT_FORTINET_SAML_PORT)
+        if driver_kind == "fortinet":
+            reconnect_interval = driver_options.get(
+                "persistent_interval", DEFAULT_FORTINET_RECONNECT_INTERVAL
+            )
             if (
-                not isinstance(sso_port, int)
-                or isinstance(sso_port, bool)
-                or not 1 <= sso_port <= 65535
+                not isinstance(reconnect_interval, int)
+                or isinstance(reconnect_interval, bool)
+                or reconnect_interval < 0
+                or reconnect_interval > MAX_FORTINET_RECONNECT_INTERVAL
             ):
                 raise VpnHubError(
-                    f"{label}.driver_config.sso_port must be a port between 1 and "
-                    "65535 for Fortinet SAML"
+                    f"{label}.driver_config.persistent_interval must be a whole "
+                    f"number between 0 and {MAX_FORTINET_RECONNECT_INTERVAL}"
                 )
-            driver_options = dict(driver_options)
-            driver_options.setdefault("sso_port", DEFAULT_FORTINET_SAML_PORT)
+            if authentication is AuthMethod.SAML:
+                sso_port = driver_options.get(
+                    "sso_port", DEFAULT_FORTINET_SAML_PORT
+                )
+                if (
+                    not isinstance(sso_port, int)
+                    or isinstance(sso_port, bool)
+                    or not 1 <= sso_port <= 65535
+                ):
+                    raise VpnHubError(
+                        f"{label}.driver_config.sso_port must be a port between 1 and "
+                        "65535 for Fortinet SAML"
+                    )
+                driver_options = dict(driver_options)
+                driver_options.setdefault("sso_port", DEFAULT_FORTINET_SAML_PORT)
 
         for legacy_key in ("domains", "subnets", "aliases"):
             if legacy_key in item:

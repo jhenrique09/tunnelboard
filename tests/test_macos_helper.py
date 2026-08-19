@@ -523,6 +523,65 @@ class ServiceLogsTestCase(unittest.TestCase):
         self.assertIn("open connection to 10.255.7.139:1451", logs["last_error"])
 
 
+class ServiceActivationTestCase(unittest.TestCase):
+    class Process:
+        pid = 1234
+
+        def __init__(self, *, returncode=None, signal_error=None):
+            self.returncode = returncode
+            self.signal_error = signal_error
+            self.signals = []
+
+        def poll(self):
+            return self.returncode
+
+        def send_signal(self, value):
+            if self.signal_error is not None:
+                raise self.signal_error
+            self.signals.append(value)
+
+    def test_running_service_is_reloaded_without_a_process_restart(self):
+        server = HELPER.HelperServer.__new__(HELPER.HelperServer)
+        process = self.Process()
+        server.process = process
+
+        with (
+            patch.object(server, "_stop") as stop,
+            patch.object(server, "_start") as start,
+        ):
+            server._reload_or_start()
+
+        self.assertEqual(process.signals, [HELPER.signal.SIGHUP])
+        stop.assert_not_called()
+        start.assert_not_called()
+
+    def test_stopped_service_uses_the_normal_startup_path(self):
+        server = HELPER.HelperServer.__new__(HELPER.HelperServer)
+        server.process = self.Process(returncode=1)
+
+        with (
+            patch.object(server, "_stop") as stop,
+            patch.object(server, "_start") as start,
+        ):
+            server._reload_or_start()
+
+        stop.assert_called_once_with()
+        start.assert_called_once_with()
+
+    def test_reload_race_falls_back_to_a_process_restart(self):
+        server = HELPER.HelperServer.__new__(HELPER.HelperServer)
+        server.process = self.Process(signal_error=ProcessLookupError())
+
+        with (
+            patch.object(server, "_stop") as stop,
+            patch.object(server, "_start") as start,
+        ):
+            server._reload_or_start()
+
+        stop.assert_called_once_with()
+        start.assert_called_once_with()
+
+
 class UninstallTestCase(unittest.TestCase):
     def test_unprivileged_removal_stops_first_then_prompts(self):
         with tempfile.TemporaryDirectory() as temporary:

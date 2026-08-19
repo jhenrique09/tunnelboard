@@ -166,6 +166,32 @@ class ClientConfigurationTest(unittest.TestCase):
                     }
                 )
 
+    def test_fortinet_reconnect_interval_is_validated_for_every_authentication(self):
+        accepted = self.parse(
+            {
+                "driver": "fortinet",
+                "driver_config": {
+                    "gateway": "vpn.example",
+                    "persistent_interval": 0,
+                },
+            }
+        )
+        self.assertEqual(accepted.driver_options["persistent_interval"], 0)
+
+        for interval in (-1, 61, "5", True):
+            with self.subTest(interval=interval), self.assertRaisesRegex(
+                VpnHubError, "persistent_interval"
+            ):
+                self.parse(
+                    {
+                        "driver": "fortinet",
+                        "driver_config": {
+                            "gateway": "vpn.example",
+                            "persistent_interval": interval,
+                        },
+                    }
+                )
+
     def test_an_authentication_method_outside_the_driver_is_refused(self):
         with self.assertRaises(VpnHubError):
             self.parse(

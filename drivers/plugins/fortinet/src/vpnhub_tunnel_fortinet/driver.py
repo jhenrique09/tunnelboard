@@ -77,6 +77,8 @@ FIRST_USE_CERT_OUTPUT_RE = re.compile(
 FORTINET_CALLBACK_SUCCESS = b"SAML session id received from Fortinet server."
 SAML_CALLBACK_TIMEOUT = 180
 DEFAULT_SAML_CALLBACK_PORT = 8020
+DEFAULT_RECONNECT_INTERVAL_SECONDS = 5
+MAX_RECONNECT_INTERVAL_SECONDS = 60
 
 # Output markers, used to classify a failure rather than to decide success.
 _FAILURE_MARKERS: tuple[tuple[str, ErrorCode, str], ...] = (
@@ -286,6 +288,18 @@ class FortinetPlugin(TunnelPlugin):
                 raise ValueError(
                     "options.sso_port must be a port between 1 and 65535"
                 )
+        reconnect_interval = config.option(
+            "persistent_interval", DEFAULT_RECONNECT_INTERVAL_SECONDS
+        )
+        if (
+            not isinstance(reconnect_interval, int)
+            or isinstance(reconnect_interval, bool)
+            or not 0 <= reconnect_interval <= MAX_RECONNECT_INTERVAL_SECONDS
+        ):
+            raise ValueError(
+                "options.persistent_interval must be a whole number between 0 and "
+                f"{MAX_RECONNECT_INTERVAL_SECONDS}"
+            )
         return warnings
 
     # ---------------------------------------------------------------- prepare
@@ -359,6 +373,13 @@ class FortinetPlugin(TunnelPlugin):
         arguments.append(f"--set-dns={1 if config.option('set_dns', True) else 0}")
         if config.option("pppd_use_peerdns", False):
             arguments.append("--pppd-use-peerdns=1")
+        # openfortivpn receives SAML once before entering its documented persistent
+        # run loop, so a transient transport loss can reuse the authenticated
+        # session while the agent's bounded reconnect window remains authoritative.
+        reconnect_interval = config.option(
+            "persistent_interval", DEFAULT_RECONNECT_INTERVAL_SECONDS
+        )
+        arguments.append(f"--persistent={reconnect_interval}")
         return arguments
 
     async def _launch(

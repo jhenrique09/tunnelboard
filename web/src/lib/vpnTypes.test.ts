@@ -65,6 +65,21 @@ describe('gatewayFields', () => {
     expect(callback?.required).toBe(true);
     expect(callback?.defaultValue).toBe('8020');
   });
+
+  it('offers the bounded Fortinet reconnect interval for every authentication method', () => {
+    for (const authentication of ['password', 'saml'] as const) {
+      const interval = gatewayFields(fortinetDriver, authentication).find(
+        (field) => field.name === 'persistent_interval'
+      );
+      expect(interval).toEqual(
+        expect.objectContaining({
+          defaultValue: '5',
+          minimum: 0,
+          maximum: 60
+        })
+      );
+    }
+  });
 });
 
 describe('gateway certificate fingerprints', () => {

@@ -88,7 +88,11 @@
       .filter((field) => field.kind === 'number' && (options[field.name] ?? '').trim())
       .some((field) => {
         const value = Number(options[field.name]);
-        return !Number.isInteger(value) || value < 1 || value > 65535;
+        return (
+          !Number.isInteger(value) ||
+          value < (field.minimum ?? 1) ||
+          value > (field.maximum ?? 65535)
+        );
       })
   );
   const readyToImport = $derived(
@@ -283,8 +287,8 @@
                 placeholder={field.placeholder ?? ''}
                 bind:value={options[field.name]}
                 autocomplete="off"
-                min={field.kind === 'number' ? 1 : undefined}
-                max={field.kind === 'number' ? 65535 : undefined}
+                min={field.kind === 'number' ? (field.minimum ?? 1) : undefined}
+                max={field.kind === 'number' ? (field.maximum ?? 65535) : undefined}
                 step={field.kind === 'number' ? 1 : undefined}
               />
               <small>{field.hint}</small>
@@ -294,7 +298,7 @@
             <p class="error">Fill in: {missingRequired.join(', ')}.</p>
           {/if}
           {#if invalidNumbers}
-            <p class="error">Ports must be whole numbers between 1 and 65535.</p>
+            <p class="error">Use whole numbers within the limits shown for each field.</p>
           {/if}
         {/if}
 

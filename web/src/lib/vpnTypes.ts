@@ -164,6 +164,8 @@ export interface GatewayField {
   kind: 'text' | 'number';
   placeholder?: string;
   defaultValue?: string;
+  minimum?: number;
+  maximum?: number;
   authentication?: readonly AuthMethod[];
 }
 
@@ -220,6 +222,18 @@ const GATEWAY_FIELDS: Record<string, GatewayField[]> = {
       placeholder: '8020',
       defaultValue: '8020',
       authentication: ['saml']
+    },
+    {
+      name: 'persistent_interval',
+      label: 'Reconnect interval',
+      hint:
+        'Seconds between reconnect attempts. Use 0 to disable; the allowed range is 0 to 60 seconds.',
+      required: true,
+      kind: 'number',
+      placeholder: '5',
+      defaultValue: '5',
+      minimum: 0,
+      maximum: 60
     }
   ]
 };

@@ -80,7 +80,11 @@
       .filter((field) => field.kind === 'number' && (options[field.name] ?? '').trim())
       .filter((field) => {
         const value = Number(options[field.name]);
-        return !Number.isInteger(value) || value < 1 || value > 65535;
+        return (
+          !Number.isInteger(value) ||
+          value < (field.minimum ?? 1) ||
+          value > (field.maximum ?? 65535)
+        );
       })
       .map((field) => field.name)
   );
@@ -233,8 +237,8 @@
             bind:value={options[field.name]}
             autocomplete="off"
             disabled={saving}
-            min={field.kind === 'number' ? 1 : undefined}
-            max={field.kind === 'number' ? 65535 : undefined}
+            min={field.kind === 'number' ? (field.minimum ?? 1) : undefined}
+            max={field.kind === 'number' ? (field.maximum ?? 65535) : undefined}
             step={field.kind === 'number' ? 1 : undefined}
           />
           <small>{field.hint}</small>
@@ -281,7 +285,7 @@
         <p class="error">Fill in: {missingRequired.join(', ')}.</p>
       {/if}
       {#if invalidNumbers.length}
-        <p class="error">Use a port between 1 and 65535 for: {invalidNumbers.join(', ')}.</p>
+        <p class="error">Use whole numbers within the displayed limits for: {invalidNumbers.join(', ')}.</p>
       {/if}
       {#if error}<p class="error" role="alert">{error}</p>{/if}
       <p class="notice">

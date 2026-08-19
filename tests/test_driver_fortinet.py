@@ -111,6 +111,13 @@ class ValidationTest(unittest.TestCase):
                     config(authentication=AuthMethod.SAML, options={"sso_port": port})
                 )
 
+    def test_the_persistent_reconnect_interval_must_be_bounded(self):
+        for interval in (-1, 61, "5", True):
+            with self.subTest(interval=interval), self.assertRaises(ValueError):
+                FortinetPlugin.validate(
+                    config(options={"persistent_interval": interval})
+                )
+
     def test_certificate_only_authentication_is_not_claimed(self):
         self.assertNotIn(AuthMethod.CERTIFICATE, FortinetPlugin.auth_methods)
 
@@ -139,6 +146,21 @@ class ArgumentTest(unittest.TestCase):
         self.assertIn("--set-dns=1", plugin()._arguments())
         self.assertIn(
             "--set-dns=0", plugin(options={"set_dns": False})._arguments()
+        )
+
+    def test_transport_loss_is_retried_inside_the_vendor_client(self):
+        self.assertIn("--persistent=5", plugin()._arguments())
+        self.assertIn(
+            "--persistent=5",
+            plugin(authentication=AuthMethod.SAML)._arguments(),
+        )
+        self.assertIn(
+            "--persistent=12",
+            plugin(options={"persistent_interval": 12})._arguments(),
+        )
+        self.assertIn(
+            "--persistent=0",
+            plugin(options={"persistent_interval": 0})._arguments(),
         )
 
     def test_a_pinned_certificate_reaches_the_client(self):
