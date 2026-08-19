@@ -75,8 +75,7 @@ class ClientServiceTestCase(unittest.TestCase):
             self.assertIn('VPN_PASSWORD="secret value"', credentials.read_text())
             self.assertEqual(stat.S_IMODE(credentials.stat().st_mode), 0o600)
             document = json.loads(config.read_text(encoding="utf-8"))
-            self.assertEqual(document["clients"][0]["subnets"], [])
-            self.assertEqual(document["clients"][0]["aliases"], [])
+            self.assertEqual(document["clients"][0]["routes"], [])
             self.assertTrue((root / "generated/clients/alpha/compose.yaml").is_file())
 
     def test_azure_profile_is_stored_verbatim_rather_than_normalised(self):
@@ -232,7 +231,9 @@ class ClientServiceTestCase(unittest.TestCase):
                 )
             )
             document = json.loads(config.read_text(encoding="utf-8"))
-            document["clients"][0]["domains"] = ["service.internal.example"]
+            document["clients"][0]["routes"] = [
+                {"type": "domain", "value": "service.internal.example"}
+            ]
             config.write_text(json.dumps(document), encoding="utf-8")
             credentials = root / "clients/customer-a/.env"
             before_credentials = credentials.read_bytes()
@@ -294,7 +295,9 @@ class ClientServiceTestCase(unittest.TestCase):
                 )
             )
             document = json.loads(config.read_text(encoding="utf-8"))
-            document["clients"][0]["domains"] = ["service.internal.example"]
+            document["clients"][0]["routes"] = [
+                {"type": "domain", "value": "service.internal.example"}
+            ]
             config.write_text(json.dumps(document), encoding="utf-8")
 
             updated, warnings = service.update(

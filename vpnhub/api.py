@@ -913,12 +913,13 @@ def create_app(
         f"/api/{API_VERSION}/routes/apply",
         status_code=status.HTTP_202_ACCEPTED,
     )
-    def apply_routes():
+    def apply_routes(force: bool = Query(default=False)):
         def work(update):
             applied = route_apply.apply(config_path, update)
             return applied.to_dict()
 
-        return {"operation": executor.submit("apply_routes", work).to_dict()}
+        operation_kind = "reapply_all_routes" if force else "apply_routes"
+        return {"operation": executor.submit(operation_kind, work).to_dict()}
 
     @app.get(f"/api/{API_VERSION}/operations/{{operation_id}}")
     def get_operation(operation_id: str):

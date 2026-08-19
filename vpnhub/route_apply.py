@@ -142,28 +142,38 @@ class RouteApplyService:
         Built from the current source rather than from ``generated/``, because a
         route edit changes ``clients.json`` without regenerating anything.
 
-        A connection with no routes is never pending. Its outbound is missing from the
-        installed configuration, which is a true difference and a useless one: there is
-        no routing of its own to be in or out of effect, and saying otherwise invites a
-        privileged service restart that changes nothing the operator can observe. The
-        outbound installs with the connection's first route.
+        A newly added connection with no routes is not pending merely because its
+        unused outbound is absent. A connection whose last route was removed is
+        pending because its installed slice still contains routing material.
         """
         settings = load_settings(config_path)
-        routed = [client for client in settings.clients if client_routes(client)]
         try:
             desired = build_sing_box_config(settings)
         except VpnHubError:
-            return tuple(client.name for client in routed)
+            return tuple(
+                client.name for client in settings.clients if client_routes(client)
+            )
         try:
             installed = json.loads(settings.install_path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
             installed = {}
-        return tuple(
-            client.name
-            for client in routed
-            if client_config_slice(desired, client)
-            != client_config_slice(installed, client)
-        )
+        pending: list[str] = []
+        for client in settings.clients:
+            desired_slice = client_config_slice(desired, client)
+            installed_slice = client_config_slice(installed, client)
+            desired_routes = {
+                key: desired_slice[key]
+                for key in ("dns_servers", "dns_rules", "route_rules", "aliases")
+            }
+            installed_routes = {
+                key: installed_slice[key]
+                for key in ("dns_servers", "dns_rules", "route_rules", "aliases")
+            }
+            if not any(desired_routes.values()) and not any(installed_routes.values()):
+                continue
+            if desired_slice != installed_slice:
+                pending.append(client.name)
+        return tuple(pending)
 
     def apply(self, config_path: Path, update=lambda _step, _message: None) -> RouteApplyStatus:
         settings = load_settings(config_path)

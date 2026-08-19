@@ -581,10 +581,8 @@ class ClientService:
             if descriptor.needs_profile
             else None,
             "driver_config": dict(imported.driver_options),
-            "domains": [],
+            "routes": [],
             "internal_dns": None,
-            "subnets": [],
-            "aliases": [],
             "test_hosts": [],
             "databases": [],
         }

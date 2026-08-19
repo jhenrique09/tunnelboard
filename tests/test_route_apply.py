@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from vpnhub.core import load_settings
+from vpnhub.core import build_sing_box_config, load_settings, sha256_file
 from vpnhub.errors import ServiceSetupError, VpnHubError
 from vpnhub.route_apply import RouteApplyService
 
@@ -26,6 +26,116 @@ def config(install_path: Path):
 
 
 class RouteApplyTestCase(unittest.TestCase):
+    def test_apply_rebuilds_validates_installs_reloads_and_records_current_source(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            target = root / "installed/config.json"
+            source = root / "clients.json"
+            document = config(target)
+            document["clients"] = [
+                {
+                    "name": "alpha",
+                    "index": 1,
+                    "driver": "openvpn",
+                    "config": "alpha.ovpn",
+                    "routes": [{"type": "network", "value": "198.51.100.0/24"}],
+                    "internal_dns": None,
+                    "test_hosts": [],
+                    "databases": [],
+                }
+            ]
+            source.write_text(json.dumps(document), encoding="utf-8")
+            profile = root / "clients/alpha/alpha.ovpn"
+            profile.parent.mkdir(parents=True)
+            profile.write_text("client\nremote 192.0.2.1 1194\n", encoding="utf-8")
+            calls: list[str] = []
+
+            def generator(settings, skip_host_checks):
+                self.assertFalse(skip_host_checks)
+                self.assertEqual(settings.clients[0].routes[0].type, "network")
+                calls.append("generate")
+                generated = root / "generated/sing-box/config.json"
+                generated.parent.mkdir(parents=True)
+                generated.write_text(
+                    json.dumps(build_sing_box_config(settings)), encoding="utf-8"
+                )
+                (root / "generated/manifest.json").write_text(
+                    json.dumps(
+                        {
+                            "source_sha256": sha256_file(source),
+                            "host_checks_passed": True,
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+
+            def installer(settings):
+                calls.append("install")
+                settings.install_path.parent.mkdir(parents=True)
+                settings.install_path.write_bytes(
+                    (root / "generated/sing-box/config.json").read_bytes()
+                )
+
+            service = RouteApplyService(
+                generator=generator,
+                installer=installer,
+                reloader=lambda _settings: calls.append("reload"),
+                verifier=lambda _settings: calls.append("verify"),
+            )
+
+            applied = service.apply(source)
+
+            self.assertEqual(calls, ["generate", "install", "reload", "verify"])
+            self.assertFalse(applied.pending)
+            self.assertTrue(applied.source_current)
+
+    def test_explicit_route_type_change_marks_the_source_pending(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            target = root / "installed/config.json"
+            target.parent.mkdir(parents=True)
+            source = root / "clients.json"
+            document = config(target)
+            document["clients"] = [
+                {
+                    "name": "alpha",
+                    "index": 1,
+                    "driver": "openvpn",
+                    "config": "alpha.ovpn",
+                    "routes": [{"type": "ip", "value": "198.51.100.0"}],
+                    "internal_dns": None,
+                    "test_hosts": [],
+                    "databases": [],
+                }
+            ]
+            source.write_text(json.dumps(document), encoding="utf-8")
+            profile = root / "clients/alpha/alpha.ovpn"
+            profile.parent.mkdir(parents=True)
+            profile.write_text("client\nremote 192.0.2.1 1194\n", encoding="utf-8")
+            rendered = json.dumps(build_sing_box_config(load_settings(source)))
+            target.write_text(rendered, encoding="utf-8")
+            generated = root / "generated/sing-box/config.json"
+            generated.parent.mkdir(parents=True)
+            generated.write_text(rendered, encoding="utf-8")
+            (root / "generated/manifest.json").write_text(
+                json.dumps(
+                    {
+                        "source_sha256": sha256_file(source),
+                        "host_checks_passed": True,
+                    }
+                ),
+                encoding="utf-8",
+            )
+            service = RouteApplyService()
+            self.assertFalse(service.status(source).pending)
+
+            document["clients"][0]["routes"] = [
+                {"type": "network", "value": "198.51.100.0/32"}
+            ]
+            source.write_text(json.dumps(document), encoding="utf-8")
+
+            self.assertTrue(service.status(source).pending)
+
     def test_reload_failure_restores_previous_configuration(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -266,6 +376,18 @@ class PendingClientsTestCase(unittest.TestCase):
             )
 
             self.assertEqual(RouteApplyService().pending_clients(source), ())
+
+    def test_removing_the_last_route_marks_the_connection_pending(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            source, target = self.build(
+                temporary, [vpn_client("alpha", 1, subnets=["10.1.0.0/24"])]
+            )
+            self.install_current(source, target)
+            document = json.loads(source.read_text(encoding="utf-8"))
+            document["clients"][0]["subnets"] = []
+            source.write_text(json.dumps(document), encoding="utf-8")
+
+            self.assertEqual(RouteApplyService().pending_clients(source), ("alpha",))
 
     def test_every_client_is_pending_without_an_installed_configuration(self):
         with tempfile.TemporaryDirectory() as temporary:

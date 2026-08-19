@@ -7,6 +7,7 @@
     HostTunProvider,
     OperationRecord,
     PrerequisiteReport,
+    RouteApplyStatus,
     VpnSummary
   } from '$lib/api/types';
   import AuthChallengeDialog from '$lib/components/AuthChallengeDialog.svelte';
@@ -24,6 +25,7 @@
   const client = new VpnHubClient();
   let prerequisites = $state<PrerequisiteReport | null>(null);
   let vpns = $state<VpnSummary[]>([]);
+  let routeApplyStatus = $state<RouteApplyStatus | null>(null);
   let selectedVpn = $state<VpnSummary | null>(null);
   let vpnToRemove = $state<VpnSummary | null>(null);
   let vpnToConfigure = $state<VpnSummary | null>(null);
@@ -47,6 +49,7 @@
   let certificateSuggestions = $state<Record<string, string>>({});
   let failure = $state('');
   let failureTitle = $state('Something went wrong');
+  let notice = $state('');
   let refreshingVpns = false;
   const singBoxServiceReady = $derived(
     prerequisites?.checks.find((check) => check.id === 'sing_box_service')?.status === 'ready'
@@ -54,7 +57,9 @@
   const singBoxBinaryReady = $derived(
     prerequisites?.checks.find((check) => check.id === 'sing_box_binary')?.status === 'ready'
   );
-  const hasPendingRoutes = $derived(vpns.some((vpn) => vpn.routes_pending_apply));
+  const hasPendingRoutes = $derived(
+    routeApplyStatus?.pending ?? vpns.some((vpn) => vpn.routes_pending_apply)
+  );
   const localNetworks = $derived.by(() => {
     const reported = prerequisites?.checks.find(
       (check) => check.id === 'vpn_route_networks'
@@ -81,11 +86,12 @@
     failure = '';
     try {
       await client.system();
-      [prerequisites, vpns, drivers, hostTun] = await Promise.all([
+      [prerequisites, vpns, drivers, hostTun, routeApplyStatus] = await Promise.all([
         client.prerequisites(),
         client.vpns(),
         client.drivers(),
-        client.hostTunProvider()
+        client.hostTunProvider(),
+        client.routeApplyStatus()
       ]);
     } catch (reason) {
       failureTitle = 'Local API unavailable';
@@ -99,7 +105,10 @@
     if (refreshingVpns) return;
     refreshingVpns = true;
     try {
-      vpns = await client.vpns();
+      [vpns, routeApplyStatus] = await Promise.all([
+        client.vpns(),
+        client.routeApplyStatus()
+      ]);
     } catch (reason) {
       failureTitle = 'VPN status refresh failed';
       failure = reason instanceof Error ? reason.message : 'Could not refresh VPN status.';
@@ -173,13 +182,24 @@
     }
   }
 
-  async function applyRoutes() {
+  async function applyRoutes(force = false) {
     if (!window.confirm(
-      'Activate pending routes and restart the VPN Hub routing service now?'
+      force
+        ? 'Regenerate, validate, and activate every route from the saved configuration now?'
+        : 'Activate pending routes and restart the VPN Hub routing service now?'
     )) return;
     failure = '';
+    notice = '';
     try {
-      await waitForOperation(await client.applyRoutes(), 'Route activation failed');
+      const succeeded = await waitForOperation(
+        await client.applyRoutes(force),
+        'Route activation failed'
+      );
+      if (succeeded) {
+        notice = force
+          ? 'All saved routes were regenerated, validated, and activated.'
+          : 'Pending routes were validated and activated.';
+      }
     } catch (reason) {
       activeOperation = null;
       failureTitle = 'Route activation failed';
@@ -270,7 +290,10 @@
 
   async function routeSaved() {
     const selectedId = selectedVpn?.id;
-    vpns = await client.vpns();
+    [vpns, routeApplyStatus] = await Promise.all([
+      client.vpns(),
+      client.routeApplyStatus()
+    ]);
     selectedVpn = vpns.find((vpn) => vpn.id === selectedId) ?? null;
   }
 
@@ -300,7 +323,7 @@
         challenge = null;
         await refreshVpns();
         activeOperation = null;
-        return;
+        return true;
       }
       if (activeOperation.status === 'failed') {
         challenge = null;
@@ -309,7 +332,7 @@
         failure = operationError;
         activeOperation = null;
         await onfailure?.(operationError);
-        return;
+        return false;
       }
       await new Promise((resolve) => setTimeout(resolve, 650));
     }
@@ -532,6 +555,12 @@
           <button class="button secondary" onclick={load}>Try again</button>
         </div>
       {/if}
+      {#if notice}
+        <div class="banner success" role="status">
+          <div><strong>Routes activated</strong><p>{notice}</p></div>
+          <button class="button secondary" onclick={() => (notice = '')}>Dismiss</button>
+        </div>
+      {/if}
       {#if hostTun && !hostTun.intercepts_host_applications}
         <div class="banner provider" role="alert">
           <div>
@@ -585,7 +614,7 @@
                   class="button apply"
                   disabled={activeOperation !== null || !singBoxServiceReady}
                   title={!singBoxServiceReady ? 'The Sing-box Service must be running before routes can be applied.' : undefined}
-                  onclick={applyRoutes}
+                  onclick={() => applyRoutes(false)}
                 >Apply pending routes</button>
                 {#if !singBoxServiceReady}
                   <small class="route-recommendation">
@@ -596,6 +625,12 @@
                   </small>
                 {/if}
               {/if}
+              <button
+                class="button secondary"
+                disabled={activeOperation !== null || !singBoxServiceReady}
+                title={!singBoxServiceReady ? 'The Sing-box Service must be running before routes can be reapplied.' : undefined}
+                onclick={() => applyRoutes(true)}
+              >Reapply all routes</button>
             </div>
           </div>
 
@@ -718,6 +753,8 @@
   }
   .banner.provider { border-color: rgba(255, 183, 77, 0.35); }
   .banner.provider strong { color: var(--amber); }
+  .banner.success { border-color: rgba(73, 229, 180, 0.35); }
+  .banner.success strong { color: var(--mint); }
   .route-actions { display: flex; align-items: end; flex-direction: column; gap: 0.65rem; }
   .route-actions p { max-width: 24rem; margin: 0; color: var(--muted); font-size: 0.76rem; text-align: right; }
   .route-recommendation { max-width: 27rem; color: var(--amber); font-size: 0.7rem; line-height: 1.4; text-align: right; }

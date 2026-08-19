@@ -5,7 +5,7 @@ from pathlib import Path
 
 from vpnhub.core import load_settings
 from vpnhub.errors import RouteConflictError, VpnHubError
-from vpnhub.routes import RouteService, normalize_routes
+from vpnhub.routes import RouteService, client_routes, normalize_routes
 from vpnhub.storage import ConfigRepository
 
 
@@ -82,13 +82,33 @@ class RouteServiceTestCase(unittest.TestCase):
             self.assertEqual(route.routes[0].alias, "database.internal")
             self.assertEqual(settings.clients[0].aliases[0].name, "database.internal")
             self.assertEqual(
-                json.loads(path.read_text(encoding="utf-8"))["clients"][0]["aliases"],
-                [{"name": "database.internal", "address": "10.0.0.7"}],
+                json.loads(path.read_text(encoding="utf-8"))["clients"][0]["routes"],
+                [
+                    {
+                        "type": "ip",
+                        "value": "10.0.0.7",
+                        "alias": "database.internal",
+                    }
+                ],
             )
 
             service.remove("alpha", "ip", "10.0.0.7")
             document = json.loads(path.read_text(encoding="utf-8"))
-            self.assertEqual(document["clients"][0]["aliases"], [])
+            self.assertEqual(document["clients"][0]["routes"], [])
+
+    def test_network_type_is_persisted_even_for_one_address(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path, service = self.make_service(temporary, [client("alpha", 1)])
+
+            service.add("alpha", "network", "198.51.100.0")
+
+            document = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(
+                document["clients"][0]["routes"],
+                [{"type": "network", "value": "198.51.100.0/32"}],
+            )
+            parsed = load_settings(path).clients[0]
+            self.assertEqual(client_routes(parsed)[0].kind, "network")
 
     def test_ip_alias_conflicts_with_another_clients_domain(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -173,8 +193,12 @@ class RouteServiceTestCase(unittest.TestCase):
             document = json.loads(path.read_text(encoding="utf-8"))
             alpha = document["clients"][0]
             beta = document["clients"][1]
-            self.assertEqual(alpha["subnets"], ["10.0.0.128/25"])
-            self.assertEqual(beta["subnets"], ["10.0.0.0/25"])
+            self.assertEqual(
+                alpha["routes"], [{"type": "network", "value": "10.0.0.128/25"}]
+            )
+            self.assertEqual(
+                beta["routes"], [{"type": "network", "value": "10.0.0.0/25"}]
+            )
 
     def test_explicit_ip_transfer_removes_the_previous_alias(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -200,10 +224,37 @@ class RouteServiceTestCase(unittest.TestCase):
             )
             document = json.loads(path.read_text(encoding="utf-8"))
 
-            self.assertEqual(document["clients"][0]["aliases"], [])
+            self.assertEqual(document["clients"][0]["routes"], [])
             self.assertEqual(
-                document["clients"][1]["aliases"],
-                [{"name": "new.internal", "address": "10.0.0.8"}],
+                document["clients"][1]["routes"],
+                [{"type": "ip", "value": "10.0.0.8", "alias": "new.internal"}],
+            )
+
+    def test_alias_transfer_preserves_an_unrelated_ip_route(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path, service = self.make_service(
+                temporary,
+                [
+                    client(
+                        "alpha",
+                        1,
+                        subnets=["10.0.0.8/32"],
+                        aliases=[{"name": "service.internal", "address": "10.0.0.8"}],
+                    ),
+                    client("beta", 2),
+                ],
+            )
+
+            service.add("beta", "domain", "service.internal", transfer=True)
+
+            document = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(
+                document["clients"][0]["routes"],
+                [{"type": "ip", "value": "10.0.0.8"}],
+            )
+            self.assertEqual(
+                document["clients"][1]["routes"],
+                [{"type": "domain", "value": "service.internal"}],
             )
 
     def test_remove_requires_exact_ownership(self):
@@ -213,7 +264,7 @@ class RouteServiceTestCase(unittest.TestCase):
             )
             service.remove("alpha", "ip", "10.0.0.7")
             document = json.loads(path.read_text(encoding="utf-8"))
-            self.assertEqual(document["clients"][0]["subnets"], [])
+            self.assertEqual(document["clients"][0]["routes"], [])
             with self.assertRaisesRegex(VpnHubError, "not owned"):
                 service.remove("alpha", "ip", "10.0.0.7")
 
@@ -250,11 +301,31 @@ class RouteServiceTestCase(unittest.TestCase):
                 alias="new.internal",
             )
             document = json.loads(path.read_text(encoding="utf-8"))
-            self.assertEqual(document["clients"][0]["subnets"], ["10.0.0.8/32"])
             self.assertEqual(
-                document["clients"][0]["aliases"],
-                [{"name": "new.internal", "address": "10.0.0.8"}],
+                document["clients"][0]["routes"],
+                [{"type": "ip", "value": "10.0.0.8", "alias": "new.internal"}],
             )
+
+    def test_route_edit_persists_a_type_change_and_new_prefix(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path, service = self.make_service(
+                temporary, [client("alpha", 1, subnets=["198.51.100.0/32"])]
+            )
+
+            service.replace(
+                "alpha",
+                "ip",
+                "198.51.100.0",
+                "network",
+                "198.51.100.0/24",
+            )
+
+            document = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(
+                document["clients"][0]["routes"],
+                [{"type": "network", "value": "198.51.100.0/24"}],
+            )
+            self.assertEqual(client_routes(load_settings(path).clients[0])[0].kind, "network")
 
     def test_conflicting_route_edit_preserves_the_original(self):
         with tempfile.TemporaryDirectory() as temporary:

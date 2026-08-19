@@ -633,8 +633,10 @@ somente a biblioteca padrão do Python, sem introduzir uma dependência de YAML.
       "index": 1,
       "driver": "openvpn",
       "config": "acme.ovpn",
-      "domains": ["*.internal.acme.example"],
-      "subnets": ["10.20.0.0/24"],
+      "routes": [
+        {"type": "domain", "value": "*.internal.acme.example"},
+        {"type": "network", "value": "10.20.0.0/24"}
+      ],
       "test_hosts": ["api.internal.acme.example"],
       "databases": [
         {
@@ -681,10 +683,8 @@ pode ser sobrescrito explicitamente, mas isso normalmente deixa de ser necessár
 | `authentication` | Método usado por esta conexão: `password`, `certificate`, `otp`, `saml`, `oidc` ou `device`. Precisa estar entre os que o driver declara. |
 | `config` | Caminho seguro para o perfil, relativo a `clients/<name>/`. Só para drivers que importam perfil; a extensão exigida vem do driver. |
 | `driver_config` | Campos tipados do driver, como `gateway`, `port`, `realm`, `trusted_cert` e `sso_port` no Fortinet, ou `endpoint` no Pangolin. Segredos nunca ficam aqui. |
-| `domains` | Domínios pertencentes ao cliente. Um nome sem prefixo corresponde somente ao domínio exato; `*.example.com` corresponde aos subdomínios, mas não a `example.com`. |
+| `routes` | Lista ordenada de rotas. Cada item persiste explicitamente `type` (`domain`, `ip` ou `network`), `value` e, para IP, o `alias` opcional. Configurações antigas com `domains`, `subnets` e `aliases` continuam legíveis e são migradas na primeira edição. |
 | `internal_dns` | Override opcional do DNS interno para gateways que não anunciam servidores DNS. |
-| `subnets` | CIDRs reais usados exclusivamente para destinos acessados por IP. |
-| `aliases` | Nomes DNS locais opcionais associados a rotas de IP exatas. Cada item contém `name` e `address`. |
 | `test_hosts` | Nomes internos resolvidos por `test` e roteados por este cliente. |
 | `databases` | Alvos TCP verificados por `test`; hostnames também viram rotas exatas. |
 | `enabled` | Booleano opcional. Quando `false`, o cliente não participa da geração. |
@@ -698,11 +698,11 @@ Uma rota do tipo IP pode receber um nome DNS local opcional pela interface. A UI
 sugere `servicename.internal`; o valor é armazenado junto ao cliente desta forma:
 
 ```json
-"subnets": ["10.20.0.80/32"],
-"aliases": [
+"routes": [
   {
-    "name": "servicename.internal",
-    "address": "10.20.0.80"
+    "type": "ip",
+    "value": "10.20.0.80",
+    "alias": "servicename.internal"
   }
 ]
 ```

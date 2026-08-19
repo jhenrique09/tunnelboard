@@ -119,6 +119,13 @@ export interface RouteValue {
   alias?: string;
 }
 
+export interface RouteApplyStatus {
+  pending: boolean;
+  source_current: boolean;
+  generated_sha256: string | null;
+  installed_sha256: string | null;
+}
+
 export interface RouteConflict {
   code: 'route_conflict';
   requested: string;

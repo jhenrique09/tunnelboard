@@ -80,19 +80,14 @@ def normalize_routes(
 
 
 def client_routes(client: Client) -> tuple[RouteValue, ...]:
-    domains = (RouteValue("domain", value) for value in client.domains)
-    aliases = {str(alias.address): alias.name for alias in client.aliases}
-    networks = (
+    return tuple(
         RouteValue(
-            "ip" if network.prefixlen == network.max_prefixlen else "network",
-            str(network),
-            aliases.get(str(network.network_address))
-            if network.prefixlen == network.max_prefixlen
-            else None,
+            route.type,
+            str(ipaddress.ip_network(route.value)) if route.type == "ip" else route.value,
+            route.alias,
         )
-        for network in client.subnets
+        for route in client.routes
     )
-    return tuple((*domains, *networks))
 
 
 def _conflicts(
@@ -199,6 +194,7 @@ class RouteService:
         alias: str | None = None,
     ) -> RoutePreview:
         document = self.repository.read()
+        self._migrate_routes(document)
         original = self._single_route(original_kind, original_value, "edit")
         owner = self._owner(document, target)
         self._remove_owned_route(owner, original, target)
@@ -225,6 +221,7 @@ class RouteService:
             clients = document.get("clients")
             if not isinstance(clients, list):
                 raise VpnHubError("clients must be a JSON array")
+            self._migrate_routes(document)
             if transfer:
                 self._remove_conflicts(clients, target, requested)
             owner = self._owner(document, target)
@@ -253,6 +250,7 @@ class RouteService:
             clients = document.get("clients")
             if not isinstance(clients, list):
                 raise VpnHubError("clients must be a JSON array")
+            self._migrate_routes(document)
             owner = self._owner(document, target)
             self._remove_owned_route(owner, original, target)
             conflicts = _conflicts(document, target, requested)
@@ -277,6 +275,7 @@ class RouteService:
             clients = document.get("clients")
             if not isinstance(clients, list):
                 raise VpnHubError("clients must be a JSON array")
+            self._migrate_routes(document)
             owner = self._owner(document, target)
             self._remove_owned_route(owner, route, target)
             parse_clients(clients)
@@ -310,24 +309,50 @@ class RouteService:
         return owner
 
     @staticmethod
+    def _migrate_routes(document: ConfigDocument) -> None:
+        """Move legacy route arrays to the explicit, ordered route model on write."""
+        clients = document.get("clients")
+        if not isinstance(clients, list):
+            raise VpnHubError("clients must be a JSON array")
+        parsed = {client.name: client for client in parse_clients(clients)}
+        for item in clients:
+            if not isinstance(item, dict) or "routes" in item:
+                continue
+            client = parsed.get(item.get("name"))
+            if client is None:
+                continue
+            item["routes"] = [
+                {
+                    "type": route.type,
+                    "value": route.value,
+                    **({"alias": route.alias} if route.alias else {}),
+                }
+                for route in client.routes
+            ]
+            item.pop("domains", None)
+            item.pop("subnets", None)
+            item.pop("aliases", None)
+
+    @staticmethod
     def _remove_owned_route(
         owner: dict[str, object], route: RouteValue, target: str
     ) -> None:
-        key = "domains" if route.kind == "domain" else "subnets"
-        values = owner.get(key, [])
-        if not isinstance(values, list) or route.value not in values:
+        values = owner.get("routes", [])
+        if not isinstance(values, list):
+            raise VpnHubError(f"client {target} has invalid route storage")
+        found = next(
+            (
+                entry
+                for entry in values
+                if isinstance(entry, dict)
+                and entry.get("type") == route.kind
+                and RouteService._stored_route_value(entry) == route.value
+            ),
+            None,
+        )
+        if found is None:
             raise VpnHubError(f"route {route.value} is not owned by {target}")
-        values.remove(route.value)
-        if route.kind == "ip":
-            aliases = owner.get("aliases", [])
-            if isinstance(aliases, list):
-                removed_address = str(ipaddress.ip_network(route.value).network_address)
-                aliases[:] = [
-                    alias_entry
-                    for alias_entry in aliases
-                    if not isinstance(alias_entry, dict)
-                    or alias_entry.get("address") != removed_address
-                ]
+        values.remove(found)
 
     @staticmethod
     def _add_owned_routes(
@@ -337,24 +362,34 @@ class RouteService:
         requested: tuple[RouteValue, ...],
         alias: str | None,
     ) -> None:
-        key = "domains" if kind == "domain" else "subnets"
-        values = owner.setdefault(key, [])
+        values = owner.setdefault("routes", [])
         if not isinstance(values, list):
             raise VpnHubError(f"client {target} has invalid route storage")
         for route in requested:
-            if route.value not in values:
-                values.append(route.value)
-        if alias is None:
-            return
-        aliases = owner.setdefault("aliases", [])
-        if not isinstance(aliases, list):
-            raise VpnHubError(f"client {target} has invalid alias storage")
-        alias_entry = {
-            "name": requested[0].alias,
-            "address": str(ipaddress.ip_network(requested[0].value).network_address),
-        }
-        if alias_entry not in aliases:
-            aliases.append(alias_entry)
+            entry = {
+                "type": route.kind,
+                "value": (
+                    str(ipaddress.ip_network(route.value).network_address)
+                    if route.kind == "ip"
+                    else route.value
+                ),
+            }
+            if route.alias:
+                entry["alias"] = route.alias
+            if entry not in values:
+                values.append(entry)
+
+    @staticmethod
+    def _stored_route_value(entry: dict[str, object]) -> str | None:
+        value = entry.get("value")
+        if not isinstance(value, str):
+            return None
+        if entry.get("type") == "ip":
+            try:
+                return str(ipaddress.ip_network(value))
+            except ValueError:
+                return None
+        return value
 
     @staticmethod
     def _remove_conflicts(
@@ -363,57 +398,51 @@ class RouteService:
         for item in clients:
             if not isinstance(item, dict) or item.get("name") == target:
                 continue
-            domains = item.get("domains", [])
-            subnets = item.get("subnets", [])
-            aliases = item.get("aliases", [])
+            routes = item.get("routes", [])
+            if not isinstance(routes, list):
+                raise VpnHubError(f"client {item.get('name')} has invalid route storage")
             for route in requested:
                 requested_domain = route.value if route.kind == "domain" else route.alias
-                if requested_domain and isinstance(domains, list):
-                    domains[:] = [
-                        existing
-                        for existing in domains
-                        if not isinstance(existing, str)
-                        or not domain_patterns_overlap(requested_domain, existing)
-                    ]
-                if isinstance(aliases, list):
-                    requested_network = (
-                        ipaddress.ip_network(route.value) if route.kind != "domain" else None
-                    )
-                    aliases[:] = [
-                        existing
-                        for existing in aliases
-                        if not isinstance(existing, dict)
-                        or (
-                            not (
-                                requested_domain
-                                and isinstance(existing.get("name"), str)
-                                and domain_patterns_overlap(
-                                    requested_domain, existing["name"]
-                                )
-                            )
-                            and not (
-                                requested_network is not None
-                                and isinstance(existing.get("address"), str)
-                                and ipaddress.ip_address(existing["address"])
-                                in requested_network
-                            )
-                        )
-                    ]
-                if route.kind != "domain" and isinstance(subnets, list):
-                    requested_network = ipaddress.ip_network(route.value)
-                    remaining: list[str] = []
-                    for existing in subnets:
-                        existing_network = ipaddress.ip_network(existing)
-                        if (
-                            existing_network.version != requested_network.version
-                            or not existing_network.overlaps(requested_network)
+                requested_network = (
+                    ipaddress.ip_network(route.value) if route.kind != "domain" else None
+                )
+                remaining: list[object] = []
+                for existing in routes:
+                    if not isinstance(existing, dict):
+                        remaining.append(existing)
+                        continue
+                    existing_type = existing.get("type")
+                    existing_value = existing.get("value")
+                    existing_alias = existing.get("alias")
+                    if existing_type == "domain" and isinstance(existing_value, str):
+                        if requested_domain and domain_patterns_overlap(
+                            requested_domain, existing_value
                         ):
-                            remaining.append(str(existing_network))
-                        elif requested_network.subnet_of(existing_network):
-                            remaining.extend(
-                                str(network)
-                                for network in existing_network.address_exclude(
-                                    requested_network
-                                )
-                            )
-                    subnets[:] = remaining
+                            continue
+                        remaining.append(existing)
+                        continue
+                    if (
+                        requested_domain
+                        and isinstance(existing_alias, str)
+                        and domain_patterns_overlap(requested_domain, existing_alias)
+                    ):
+                        existing = dict(existing)
+                        existing.pop("alias", None)
+                        if requested_network is None:
+                            remaining.append(existing)
+                            continue
+                    if requested_network is None or not isinstance(existing_value, str):
+                        remaining.append(existing)
+                        continue
+                    existing_network = ipaddress.ip_network(existing_value)
+                    if (
+                        existing_network.version != requested_network.version
+                        or not existing_network.overlaps(requested_network)
+                    ):
+                        remaining.append(existing)
+                    elif requested_network.subnet_of(existing_network):
+                        remaining.extend(
+                            {"type": "network", "value": str(network)}
+                            for network in existing_network.address_exclude(requested_network)
+                        )
+                routes[:] = remaining

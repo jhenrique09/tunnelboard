@@ -268,6 +268,50 @@ class ApiTestCase(unittest.IsolatedAsyncioTestCase):
             ],
         )
 
+    async def test_route_type_change_is_listed_and_persisted_explicitly(self):
+        added = await self.client.post(
+            "/api/v1/vpns/beta/routes",
+            json={"kind": "ip", "value": "198.51.100.0"},
+            headers=self.mutable_headers,
+        )
+        self.assertEqual(added.status_code, 200)
+
+        updated = await self.client.put(
+            "/api/v1/vpns/beta/routes",
+            json={
+                "original_kind": "ip",
+                "original_value": "198.51.100.0/32",
+                "kind": "network",
+                "value": "198.51.100.0/24",
+            },
+            headers=self.mutable_headers,
+        )
+
+        self.assertEqual(updated.status_code, 200)
+        self.assertTrue(updated.json()["pending_apply"])
+        routes = (await self.client.get("/api/v1/vpns/beta/routes")).json()["items"]
+        self.assertEqual(
+            routes, [{"kind": "network", "value": "198.51.100.0/24"}]
+        )
+        persisted = json.loads(self.config.read_text(encoding="utf-8"))
+        self.assertEqual(
+            persisted["clients"][1]["routes"],
+            [{"type": "network", "value": "198.51.100.0/24"}],
+        )
+
+    async def test_single_address_network_keeps_its_selected_type(self):
+        response = await self.client.post(
+            "/api/v1/vpns/beta/routes",
+            json={"kind": "network", "value": "198.51.100.0"},
+            headers=self.mutable_headers,
+        )
+
+        self.assertEqual(response.status_code, 200)
+        routes = (await self.client.get("/api/v1/vpns/beta/routes")).json()["items"]
+        self.assertEqual(
+            routes, [{"kind": "network", "value": "198.51.100.0/32"}]
+        )
+
     async def test_explicit_transfer_and_remove_are_persisted(self):
         transfer = await self.client.post(
             "/api/v1/vpns/beta/routes",
@@ -335,6 +379,21 @@ class ApiTestCase(unittest.IsolatedAsyncioTestCase):
             await asyncio.sleep(0.01)
         self.assertEqual(operation.json()["status"], "succeeded")
         self.assertFalse(operation.json()["result"]["pending"])
+        self.assertEqual(self.route_apply.calls, [self.config])
+
+    async def test_all_routes_can_be_forced_through_the_same_apply_service(self):
+        response = await self.client.post(
+            "/api/v1/routes/apply?force=true", headers=self.mutable_headers
+        )
+        self.assertEqual(response.status_code, 202)
+        self.assertEqual(response.json()["operation"]["kind"], "reapply_all_routes")
+        operation_id = response.json()["operation"]["id"]
+        for _ in range(100):
+            operation = await self.client.get(f"/api/v1/operations/{operation_id}")
+            if operation.json()["status"] in {"succeeded", "failed"}:
+                break
+            await asyncio.sleep(0.01)
+        self.assertEqual(operation.json()["status"], "succeeded")
         self.assertEqual(self.route_apply.calls, [self.config])
 
     async def test_routing_service_setup_has_a_dedicated_operation(self):

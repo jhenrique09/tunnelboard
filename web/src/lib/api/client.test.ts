@@ -18,7 +18,7 @@ class RecordingTransport implements Transport {
     if (path.endsWith('/prerequisites/install-sing-box')) {
       return { operation: { id: 'install-1' } } as T;
     }
-    if (path === '/api/v1/routes/apply') {
+    if (path.startsWith('/api/v1/routes/apply')) {
       return { operation: { id: 'apply-1' } } as T;
     }
     if (path === '/api/v1/routing-service/setup') {
@@ -123,6 +123,25 @@ describe('VpnHubClient', () => {
     expect(operation.id).toBe('apply-1');
     expect(transport.calls[0]).toMatchObject({
       path: '/api/v1/routes/apply',
+      init: { method: 'POST' }
+    });
+  });
+
+  it('reads the global pending route state independently of connection cards', async () => {
+    const transport = new RecordingTransport();
+    const client = new VpnHubClient(transport);
+    await client.routeApplyStatus();
+    expect(transport.calls[0].path).toBe('/api/v1/routes/apply-status');
+    expect(transport.calls[0].init).toBeUndefined();
+  });
+
+  it('marks a full route reapply explicitly while using the same endpoint', async () => {
+    const transport = new RecordingTransport();
+    const client = new VpnHubClient(transport);
+    const operation = await client.applyRoutes(true);
+    expect(operation.id).toBe('apply-1');
+    expect(transport.calls[0]).toMatchObject({
+      path: '/api/v1/routes/apply?force=true',
       init: { method: 'POST' }
     });
   });

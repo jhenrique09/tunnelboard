@@ -9,6 +9,7 @@ import type {
   PrerequisiteReport,
   OperationRecord,
   RouteInput,
+  RouteApplyStatus,
   RouteValue,
   SystemInfo,
   VpnSummary
@@ -112,9 +113,14 @@ export class VpnHubClient {
     return result.operation;
   }
 
-  async applyRoutes(): Promise<OperationRecord> {
+  routeApplyStatus(): Promise<RouteApplyStatus> {
+    return this.transport.send('/api/v1/routes/apply-status');
+  }
+
+  async applyRoutes(force = false): Promise<OperationRecord> {
+    const params = force ? '?force=true' : '';
     const result = await this.transport.send<{ operation: OperationRecord }>(
-      '/api/v1/routes/apply',
+      `/api/v1/routes/apply${params}`,
       { method: 'POST' }
     );
     return result.operation;
