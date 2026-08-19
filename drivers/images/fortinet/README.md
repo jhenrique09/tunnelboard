@@ -104,10 +104,11 @@ Only after `openfortivpn` accepts the SAML session id, the bridge replaces its s
 response with the same callback page the Azure driver uses. That page closes after
 three seconds; rejected callback responses keep the vendor's explanation.
 
-The upstream listener waits five times for ten seconds. The challenge reports that
-same 50-second window, and exhaustion is an operator authentication timeout rather
-than a generic process failure. It exits without the on-failure restart policy
-opening a new sign-in. Acceptance or rejection is logged without the session id.
+The image patches the upstream listener to wait eighteen times for ten seconds. The
+challenge reports that same three-minute window, shared with Azure browser sign-in,
+and exhaustion is an operator authentication timeout rather than a generic process
+failure. It exits without the on-failure restart policy opening a new sign-in.
+Acceptance or rejection is logged without the session id.
 
 ## Building
 

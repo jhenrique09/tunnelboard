@@ -258,10 +258,12 @@ automaticamente e não existe modo de ignorar a identidade do gateway por padrã
 Falhas que exigem essa correção encerram o container sem acionar
 `restart: on-failure`.
 
-O listener SAML do `openfortivpn` aceita o retorno durante 50 segundos. A interface
-mostra esse mesmo prazo; se nenhum callback válido chegar, a tentativa termina como
-`auth_timeout` e permanece parada até uma nova ação do operador. O log registra se o
-gateway aceitou ou recusou o callback, sem registrar o identificador da sessão.
+Os logins de navegador do Azure e do Fortinet têm uma janela comum de três minutos.
+No Fortinet, a imagem aplica um patch versionado ao listener SAML do `openfortivpn`
+para mantê-lo aberto pelo mesmo prazo mostrado na interface. Se nenhum callback
+válido chegar, a tentativa termina como `auth_timeout` e permanece parada até uma
+nova ação do operador. O log registra se o gateway aceitou ou recusou o callback,
+sem registrar o identificador da sessão.
 
 O método e a porta são configurados no botão **Configure** do card Fortinet, com a
 conexão parada. Ao escolher **Single sign-on in your browser**, `sso_port` passa a ser

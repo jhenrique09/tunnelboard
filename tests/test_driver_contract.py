@@ -315,6 +315,17 @@ class DependencyDirectionTest(unittest.TestCase):
             with self.subTest(verification=verification):
                 self.assertIn(verification, dockerfile)
 
+    def test_fortinet_image_extends_and_verifies_the_saml_callback_window(self):
+        image = ROOT / "drivers/images/fortinet"
+        patch_source = (
+            image / "patches" / "0001-saml-callback-window.patch"
+        ).read_text(encoding="utf-8")
+        self.assertIn("+\tint max_tries = 18;", patch_source)
+
+        dockerfile = (image / "Dockerfile").read_text(encoding="utf-8")
+        self.assertIn("COPY images/fortinet/patches/ /tmp/patches/", dockerfile)
+        self.assertIn('grep -q "int max_tries = 18;"', dockerfile)
+
 
 if __name__ == "__main__":
     unittest.main()

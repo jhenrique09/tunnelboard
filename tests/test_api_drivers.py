@@ -12,7 +12,11 @@ from unittest.mock import patch
 from httpx import ASGITransport, AsyncClient
 
 from vpnhub.api import create_app
-from vpnhub.auth import AuthCoordinator, read_env_credentials
+from vpnhub.auth import (
+    DEFAULT_CHALLENGE_TIMEOUT,
+    AuthCoordinator,
+    read_env_credentials,
+)
 from vpnhub.clients import ClientFileStore, ClientImport, ClientService
 from vpnhub.containers import ContainerObservation
 from vpnhub.core import parse_clients
@@ -616,6 +620,9 @@ class StoredCredentialTest(unittest.TestCase):
 
 
 class CoordinatorTest(unittest.TestCase):
+    def test_the_host_waits_for_the_shared_three_minute_sign_in_window(self):
+        self.assertEqual(DEFAULT_CHALLENGE_TIMEOUT, 180.0)
+
     def setUp(self) -> None:
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         (self.root / "clients" / "customer-a").mkdir(parents=True)

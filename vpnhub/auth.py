@@ -34,7 +34,7 @@ PASSWORD_KEYS = ("OPENVPN_PASSWORD", "VPN_PASSWORD", "FORTIVPN_PASSWORD")
 MAX_ENV_BYTES = 64 * 1024
 
 CHALLENGE_POLL_INTERVAL = 1.0
-DEFAULT_CHALLENGE_TIMEOUT = 300.0
+DEFAULT_CHALLENGE_TIMEOUT = 180.0
 # How long to keep waiting while the driver has not asked for anything yet, whether
 # because it is not answering or because it is still deciding. A driver that never
 # asks and never connects is a readiness problem, not an authentication one, so it

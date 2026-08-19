@@ -25,7 +25,7 @@ ENV DEBIAN_FRONTEND=noninteractive
 # without it and fails with "C compiler cannot create executables".
 RUN apt-get update \
  && apt-get install --yes --no-install-recommends \
-      autoconf automake build-essential ca-certificates curl libssl-dev \
+      autoconf automake build-essential ca-certificates curl libssl-dev patch \
       pkg-config python3-pip python3-setuptools python3-venv python3-wheel \
  && rm -rf /var/lib/apt/lists/*
 
@@ -40,7 +40,15 @@ RUN set -eu; \
     tar --extract --file /tmp/openfortivpn.tar.gz --directory /tmp/openfortivpn --strip-components=1
 
 WORKDIR /tmp/openfortivpn
-RUN ./autogen.sh \
+COPY images/fortinet/patches/ /tmp/patches/
+# Keep the browser sign-in window aligned with the challenge shown by the host.
+# Fail the build if an upstream change prevents the patch from landing cleanly.
+RUN set -eu; \
+    for patch_file in /tmp/patches/*.patch; do \
+      echo "applying ${patch_file}"; patch -p1 --forward < "${patch_file}"; \
+    done; \
+    grep -q "int max_tries = 18;" src/http_server.c; \
+    ./autogen.sh \
  && ./configure --prefix=/usr --sysconfdir=/etc \
  && make -j"$(nproc)" \
  && make install DESTDIR=/staging

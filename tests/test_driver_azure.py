@@ -28,7 +28,7 @@ for _source in ("drivers/agent/src", "drivers/plugins/azure/src"):
 from vpnhub_tunnel_agent.plugin import PluginContext  # noqa: E402
 from vpnhub_tunnel_agent.callback import SUCCESS_CALLBACK_BODY  # noqa: E402
 from vpnhub_tunnel_azure import entra, profile as profiles  # noqa: E402
-from vpnhub_tunnel_azure.driver import AzurePlugin  # noqa: E402
+from vpnhub_tunnel_azure.driver import SIGN_IN_EXPIRY, AzurePlugin  # noqa: E402
 from vpnhub_tunnel_agent.management import ManagementClient, quote  # noqa: E402
 from vpnhub_tunnel_contract import (  # noqa: E402
     AuthMethod,
@@ -477,6 +477,9 @@ class ManagementProtocolTest(unittest.IsolatedAsyncioTestCase):
 
 
 class DriverTest(unittest.IsolatedAsyncioTestCase):
+    def test_the_browser_sign_in_window_is_three_minutes(self):
+        self.assertEqual(SIGN_IN_EXPIRY, 180)
+
     def test_only_the_browser_method_is_claimed(self):
         self.assertEqual(AzurePlugin.auth_methods, (AuthMethod.OIDC,))
 

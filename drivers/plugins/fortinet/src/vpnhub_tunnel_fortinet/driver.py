@@ -72,7 +72,7 @@ TRUSTED_CERT_OUTPUT_RE = re.compile(
     r"^\s*(?:ERROR:\s*)?--trusted-cert\s+([0-9a-fA-F]{64})\s*$"
 )
 FORTINET_CALLBACK_SUCCESS = b"SAML session id received from Fortinet server."
-SAML_CALLBACK_TIMEOUT = 50
+SAML_CALLBACK_TIMEOUT = 180
 
 # Output markers, used to classify a failure rather than to decide success.
 _FAILURE_MARKERS: tuple[tuple[str, ErrorCode, str], ...] = (
@@ -98,7 +98,7 @@ _FAILURE_MARKERS: tuple[tuple[str, ErrorCode, str], ...] = (
     (
         "finally failed to retrieve saml authentication token",
         ErrorCode.AUTH_TIMEOUT,
-        "the browser callback was not accepted within the gateway's 50-second window",
+        "the browser callback was not accepted within the gateway's 3-minute window",
     ),
     (
         "lacks ppp kernel support",

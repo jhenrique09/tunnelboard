@@ -284,6 +284,8 @@ class OutputClassificationTest(unittest.TestCase):
 
 class SignInFlowTest(unittest.IsolatedAsyncioTestCase):
     async def test_the_saml_challenge_matches_the_vendor_listener_window(self):
+        self.assertEqual(SAML_CALLBACK_TIMEOUT, 180)
+
         class RecordingBridge:
             def __init__(self, _port, **_options):
                 pass
