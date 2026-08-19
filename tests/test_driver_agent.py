@@ -487,8 +487,12 @@ class Socks5ProxyTest(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:
         self.echo = await asyncio.start_server(self._echo, "127.0.0.1", 0)
         self.echo_port = self.echo.sockets[0].getsockname()[1]
-        self.proxy = Socks5Proxy(port=self._free_port(), host="127.0.0.1")
+        self.lines: list[str] = []
+        self.proxy = Socks5Proxy(
+            port=self._free_port(), host="127.0.0.1", logger=self.lines.append
+        )
         await self.proxy.start()
+        self.lines.clear()
 
     async def asyncTearDown(self) -> None:
         await self.proxy.stop()
@@ -566,6 +570,35 @@ class Socks5ProxyTest(unittest.IsolatedAsyncioTestCase):
         await writer.drain()
         self.assertEqual((await reader.readexactly(10))[1], 0x07)
         writer.close()
+
+    async def test_clean_eof_after_method_selection_is_not_logged(self):
+        reader, writer = await asyncio.open_connection("127.0.0.1", self.proxy.port)
+        writer.write(b"\x05\x01\x00")
+        await writer.drain()
+        self.assertEqual(await reader.readexactly(2), b"\x05\x00")
+
+        writer.close()
+        await writer.wait_closed()
+        while self.proxy._sessions:
+            await asyncio.sleep(0)
+
+        self.assertEqual(self.lines, [])
+
+    async def test_partial_request_before_eof_is_logged(self):
+        reader, writer = await asyncio.open_connection("127.0.0.1", self.proxy.port)
+        writer.write(b"\x05\x01\x00")
+        await writer.drain()
+        self.assertEqual(await reader.readexactly(2), b"\x05\x00")
+        writer.write(b"\x05\x01")
+        await writer.drain()
+
+        writer.close()
+        await writer.wait_closed()
+        while self.proxy._sessions:
+            await asyncio.sleep(0)
+
+        self.assertEqual(len(self.lines), 1)
+        self.assertIn("2 bytes read on a total of 4 expected bytes", self.lines[0])
 
 
 class FakePlugin(TunnelPlugin):

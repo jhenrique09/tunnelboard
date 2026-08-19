@@ -140,7 +140,13 @@ class Socks5Proxy:
             raise
         except asyncio.TimeoutError:
             self._log("SOCKS5 session timed out during negotiation")
-        except (OSError, ValueError, asyncio.IncompleteReadError) as error:
+        except asyncio.IncompleteReadError as error:
+            # A readiness probe deliberately stops after the method-selection
+            # response. EOF at a protocol boundary is therefore a normal session
+            # close; partial fields remain useful evidence of a malformed client.
+            if error.partial:
+                self._log(f"SOCKS5 session ended: {redact_line(str(error))}")
+        except (OSError, ValueError) as error:
             self._log(f"SOCKS5 session ended: {redact_line(str(error))}")
         finally:
             if session is not None:
