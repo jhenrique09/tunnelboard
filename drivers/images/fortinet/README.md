@@ -62,8 +62,9 @@ persistent configuration file.
 
 ## The SAML callback, and why it is shaped this way
 
-The gateway redirects the operator's browser to `http://127.0.0.1:<sso_port>/?id=…`,
-where `sso_port` comes from the gateway's own `/remote/info`. Two consequences:
+The gateway redirects the operator's browser to `http://127.0.0.1:<sso_port>/?id=…`.
+VPN Hub defaults `sso_port` to 8020 and lets `/remote/info`-specific deployments
+override it. Two consequences:
 
 - **The port is not ours to choose.** The architecture document preferred a host-side
   listener on an ephemeral port with the cookie handed to the container on stdin. The
@@ -83,15 +84,15 @@ reason; it is a real constraint, not one this design introduced.
 ## Certificate pinning
 
 Many corporate gateways are not in the public CA store, and this one was not. The
-first connection fails and `openfortivpn` prints the digest to trust; record it as
-the connection's `trusted_cert` option. The driver reports that public SHA-256
-fingerprint with colon separators while keeping all other raw vendor output behind
-the redaction boundary. The UI requires the operator to confirm that it was compared
-with an administrator-supplied value before it normalizes and saves the pin; it never
-edits local JSON or trusts a newly observed certificate automatically. A certificate
-rejection exits cleanly because replaying immutable configuration cannot fix it, so
-the bounded on-failure restart policy does not reopen the same sign-in. Note that a
-successful pinned run still logs
+first connection fails and `openfortivpn` prints the digest accepted by its
+`--trusted-cert` option. The driver reports only that public SHA-256 fingerprint with
+colon separators while keeping all other raw vendor output behind the redaction
+boundary. When no pin exists, the host saves that first observation and recreates the
+container once. This is trust on first use, not disabled validation: a later,
+different fingerprint never replaces the saved pin until the operator explicitly
+confirms it in the web interface. A certificate rejection exits cleanly, so the
+bounded on-failure restart policy does not reopen the same sign-in on its own. Note
+that a successful pinned run still logs
 `Gateway certificate validation failed` at debug level, immediately followed by
 `Gateway certificate digest found in white list` — that is the whitelist path
 working, and the driver deliberately does not treat the first line as a failure.
@@ -109,6 +110,10 @@ challenge reports that same three-minute window, shared with Azure browser sign-
 and exhaustion is an operator authentication timeout rather than a generic process
 failure. It exits without the on-failure restart policy opening a new sign-in.
 Acceptance or rejection is logged without the session id.
+
+Fortinet SAML callback port 8020 is the default in both the host and the driver. A
+gateway-specific value remains configurable when `/remote/info` advertises another
+port.
 
 ## Building
 

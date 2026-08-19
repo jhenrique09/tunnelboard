@@ -40,6 +40,14 @@
   let fingerprintVerified = $state(false);
 
   const fields = $derived(gatewayFields(driver, authentication));
+  $effect(() => {
+    const defaults = Object.fromEntries(
+      fields
+        .filter((field) => field.defaultValue !== undefined && options[field.name] === undefined)
+        .map((field) => [field.name, field.defaultValue as string])
+    );
+    if (Object.keys(defaults).length) options = { ...options, ...defaults };
+  });
   const requiredOptions = $derived(
     Array.from(
       new Set([
@@ -121,22 +129,22 @@
       {#if suggestedFingerprint}
         <section class="certificate-review" aria-labelledby="certificate-review-title">
           <p class="eyebrow">Gateway identity</p>
-          <h3 id="certificate-review-title">Review the certificate before trusting it</h3>
+          <h3 id="certificate-review-title">Confirm the gateway certificate change</h3>
           <p>
-            The gateway presented this public SHA-256 fingerprint. VPN Hub has not trusted it
-            automatically.
+            This gateway previously used another certificate. VPN Hub will keep the saved
+            fingerprint until you explicitly approve this replacement.
           </p>
           <code>{suggestedFingerprint}</code>
           <label class="verification">
             <input type="checkbox" bind:checked={fingerprintVerified} disabled={saving} />
-            I compared this fingerprint with a value supplied by the gateway administrator.
+            I recognize this gateway and want to replace its saved fingerprint.
           </label>
           <button
             class="button secondary"
             type="button"
             disabled={saving || !fingerprintVerified || suggestionApplied}
             onclick={useVerifiedFingerprint}
-          >{suggestionApplied ? 'Fingerprint ready to save' : 'Use verified fingerprint'}</button>
+          >{suggestionApplied ? 'Fingerprint ready to save' : 'Use new fingerprint'}</button>
         </section>
       {/if}
 

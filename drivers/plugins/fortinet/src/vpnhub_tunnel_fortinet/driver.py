@@ -73,6 +73,7 @@ TRUSTED_CERT_OUTPUT_RE = re.compile(
 )
 FORTINET_CALLBACK_SUCCESS = b"SAML session id received from Fortinet server."
 SAML_CALLBACK_TIMEOUT = 180
+DEFAULT_SAML_CALLBACK_PORT = 8020
 
 # Output markers, used to classify a failure rather than to decide success.
 _FAILURE_MARKERS: tuple[tuple[str, ErrorCode, str], ...] = (
@@ -270,18 +271,16 @@ class FortinetPlugin(TunnelPlugin):
             warnings.append(
                 ValidationWarning(
                     "no_pinned_certificate",
-                    "no gateway certificate digest is pinned; the connection relies on "
-                    "the public CA store, which many corporate gateways are not in",
+                    "no gateway certificate digest is pinned; VPN Hub will save the "
+                    "first fingerprint reported by the client",
                 )
             )
 
         if config.authentication is AuthMethod.SAML:
-            sso_port = config.option("sso_port")
+            sso_port = config.option("sso_port", DEFAULT_SAML_CALLBACK_PORT)
             if not isinstance(sso_port, int) or isinstance(sso_port, bool) or not 1 <= sso_port <= 65535:
                 raise ValueError(
-                    "options.sso_port is required for a SAML gateway; it is the port "
-                    "the gateway redirects the browser to and it comes from the "
-                    "gateway's own /remote/info"
+                    "options.sso_port must be a port between 1 and 65535"
                 )
         return warnings
 
@@ -292,7 +291,9 @@ class FortinetPlugin(TunnelPlugin):
         if self.context.config.authentication is AuthMethod.SAML:
             # Declared before the firewall is rendered, so the inbound hole for the
             # callback exists in the very first policy rather than being added later.
-            self.context.request_inbound_port(int(self.context.config.require_option("sso_port")))
+            self.context.request_inbound_port(
+                int(self.context.config.option("sso_port", DEFAULT_SAML_CALLBACK_PORT))
+            )
 
     # ------------------------------------------------------------------ start
 
@@ -310,7 +311,9 @@ class FortinetPlugin(TunnelPlugin):
         )
 
     async def _start_saml(self) -> None:
-        sso_port = int(self.context.config.require_option("sso_port"))
+        sso_port = int(
+            self.context.config.option("sso_port", DEFAULT_SAML_CALLBACK_PORT)
+        )
         self._bridge = LoopbackBridge(
             sso_port,
             logger=self.context.log,
@@ -335,7 +338,8 @@ class FortinetPlugin(TunnelPlugin):
         port = int(config.option("port", 443))
         arguments = [BINARY, f"{gateway}:{port}"]
         if config.authentication is AuthMethod.SAML:
-            arguments.append(f"--saml-login={int(config.require_option('sso_port'))}")
+            sso_port = int(config.option("sso_port", DEFAULT_SAML_CALLBACK_PORT))
+            arguments.append(f"--saml-login={sso_port}")
         else:
             # Username and password arrive later through the driver's protected
             # challenge channel. Neither may appear in this argument list.
@@ -414,8 +418,7 @@ class FortinetPlugin(TunnelPlugin):
         )
         self._failure = (
             ErrorCode.CERTIFICATE_REJECTED,
-            "the gateway certificate SHA-256 fingerprint is "
-            f"{fingerprint}; review it in the connection settings before trusting it",
+            f"the gateway certificate SHA-256 fingerprint is {fingerprint}",
         )
 
     def _on_callback_response(self, response: bytes) -> bytes:

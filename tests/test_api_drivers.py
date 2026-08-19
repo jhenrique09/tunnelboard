@@ -18,7 +18,7 @@ from vpnhub.auth import (
     read_env_credentials,
 )
 from vpnhub.clients import ClientFileStore, ClientImport, ClientService
-from vpnhub.containers import ContainerObservation
+from vpnhub.containers import ContainerObservation, DriverReportedFailure
 from vpnhub.core import parse_clients
 from vpnhub.errors import VpnHubError
 from vpnhub.operations import OperationExecutor, OperationStore
@@ -28,6 +28,7 @@ from vpnhub.tunnel import DriverStatus
 from vpnhub_tunnel_contract import (
     AuthMethod,
     Challenge,
+    ErrorCode,
     Observation,
     TunnelState,
 )
@@ -95,6 +96,7 @@ class FakeContainerService:
         self.tunnels = tunnels
         self.running = True
         self.calls: list[tuple] = []
+        self.wait_errors: list[Exception | None] = []
         self.observation = ContainerObservation(
             "connected", "healthy", True, None, 0, driver="fortinet"
         )
@@ -113,6 +115,10 @@ class FakeContainerService:
 
     def wait_ready(self, _settings, client, timeout=90):
         self.calls.append(("wait_ready", client.name))
+        if self.wait_errors:
+            error = self.wait_errors.pop(0)
+            if error is not None:
+                raise error
         return {}
 
     def is_running(self, _settings, _client):
@@ -253,6 +259,102 @@ class DriverApiTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("config", stored)
         self.assertEqual(stored["driver_config"]["gateway"], "vpn.example")
 
+    async def test_the_first_fortinet_certificate_is_saved_and_retried_once(self):
+        digest = "37eececd8dd48d28e1077cf8c84cf05636e75febf0bef9b7c1c1fa25c359d4e9"
+        fingerprint = ":".join(
+            digest[offset : offset + 2] for offset in range(0, len(digest), 2)
+        )
+        self.containers.wait_errors = [
+            DriverReportedFailure(
+                Observation(
+                    state=TunnelState.FAILED,
+                    kind="fortinet",
+                    client="customer-a",
+                    killswitch_active=True,
+                    error_code=ErrorCode.CERTIFICATE_REJECTED,
+                    message=f"the gateway certificate SHA-256 fingerprint is {fingerprint}",
+                )
+            ),
+            None,
+        ]
+
+        response = await self.client.post(
+            "/api/v1/vpns",
+            data={
+                "name": "customer-a",
+                "driver": "fortinet",
+                "authentication": "saml",
+                "driver_config": json.dumps({"gateway": "vpn.example"}),
+            },
+            headers=self.headers,
+        )
+        record = await self.wait_for(response.json()["operation"]["id"])
+
+        self.assertEqual(record["status"], "succeeded", record)
+        stored = json.loads(self.config.read_text(encoding="utf-8"))["clients"][0]
+        self.assertEqual(stored["driver_config"]["trusted_cert"], digest)
+        self.assertEqual(stored["driver_config"]["sso_port"], 8020)
+        self.assertEqual(
+            self.containers.calls,
+            [
+                ("start", "customer-a"),
+                ("wait_ready", "customer-a"),
+                ("stop", "customer-a"),
+                ("start", "customer-a"),
+                ("wait_ready", "customer-a"),
+            ],
+        )
+
+    async def test_a_changed_fortinet_certificate_still_needs_confirmation(self):
+        await self.create_saml_client()
+        self.containers.running = False
+        old_digest = "a" * 64
+        response = await self.client.put(
+            "/api/v1/vpns/customer-a/configuration",
+            json={
+                "authentication": "saml",
+                "driver_config": {
+                    "gateway": "vpn.example",
+                    "sso_port": 8020,
+                    "trusted_cert": old_digest,
+                },
+            },
+            headers=self.headers,
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        new_digest = "b" * 64
+        fingerprint = ":".join(
+            new_digest[offset : offset + 2]
+            for offset in range(0, len(new_digest), 2)
+        )
+        self.containers.calls.clear()
+        self.containers.wait_errors = [
+            DriverReportedFailure(
+                Observation(
+                    state=TunnelState.FAILED,
+                    kind="fortinet",
+                    client="customer-a",
+                    killswitch_active=True,
+                    error_code=ErrorCode.CERTIFICATE_REJECTED,
+                    message=f"the gateway certificate SHA-256 fingerprint is {fingerprint}",
+                )
+            )
+        ]
+
+        started = await self.client.post(
+            "/api/v1/vpns/customer-a/start", headers=self.headers
+        )
+        record = await self.wait_for(started.json()["operation"]["id"])
+
+        self.assertEqual(record["status"], "failed", record)
+        self.assertIn(fingerprint, record["error"])
+        stored = json.loads(self.config.read_text(encoding="utf-8"))["clients"][0]
+        self.assertEqual(stored["driver_config"]["trusted_cert"], old_digest)
+        self.assertEqual(
+            self.containers.calls,
+            [("start", "customer-a"), ("wait_ready", "customer-a"), ("stop", "customer-a")],
+        )
+
     async def test_a_gateway_connection_can_be_changed_to_saml_from_the_api(self):
         response = await self.client.post(
             "/api/v1/vpns",
@@ -287,7 +389,7 @@ class DriverApiTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(item["authentication"], "saml")
         self.assertEqual(item["driver_config"]["sso_port"], 8020)
 
-    async def test_fortinet_saml_configuration_refuses_a_missing_callback_port(self):
+    async def test_fortinet_saml_configuration_defaults_a_missing_callback_port(self):
         response = await self.client.post(
             "/api/v1/vpns",
             data={
@@ -309,9 +411,12 @@ class DriverApiTestCase(unittest.IsolatedAsyncioTestCase):
             headers=self.headers,
         )
 
-        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.status_code, 200, response.text)
         stored = json.loads(self.config.read_text(encoding="utf-8"))["clients"][0]
-        self.assertEqual(stored["authentication"], "password")
+        self.assertEqual(stored["authentication"], "saml")
+        self.assertNotIn("sso_port", stored["driver_config"])
+        item = (await self.client.get("/api/v1/vpns")).json()["items"][0]
+        self.assertEqual(item["driver_config"]["sso_port"], 8020)
 
     async def test_a_running_gateway_connection_must_be_stopped_before_configuration(self):
         response = await self.client.post(

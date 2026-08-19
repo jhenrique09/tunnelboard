@@ -44,13 +44,14 @@ describe('isBrowserSignIn', () => {
 });
 
 describe('gatewayFields', () => {
-  it('requires the gateway callback port only for Fortinet SAML', () => {
+  it('defaults the gateway callback port only for Fortinet SAML', () => {
     expect(gatewayFields(fortinetDriver, 'password').some((field) => field.name === 'sso_port'))
       .toBe(false);
     const callback = gatewayFields(fortinetDriver, 'saml').find(
       (field) => field.name === 'sso_port'
     );
     expect(callback?.required).toBe(true);
+    expect(callback?.defaultValue).toBe('8020');
   });
 });
 

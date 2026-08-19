@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import secrets
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -14,7 +15,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.staticfiles import StaticFiles
-from vpnhub_tunnel_contract import Challenge, ContractError
+from vpnhub_tunnel_contract import Challenge, ContractError, ErrorCode
 
 from .auth import AuthCoordinator, challenge_view, has_stored_credentials
 from .build import ensure_image
@@ -26,8 +27,14 @@ from .clients import (
     ClientImport,
     ClientService,
 )
-from .containers import DEFAULT_LOG_TAIL, MAX_LOG_TAIL, ContainerService
+from .containers import (
+    DEFAULT_LOG_TAIL,
+    MAX_LOG_TAIL,
+    ContainerService,
+    DriverReportedFailure,
+)
 from .core import (
+    Client,
     DEFAULT_CONFIG,
     DEFAULT_DRIVER,
     ROOT,
@@ -73,6 +80,24 @@ SECURITY_HEADERS = {
     "X-Content-Type-Options": "nosniff",
     "X-Frame-Options": "DENY",
 }
+CERTIFICATE_FINGERPRINT_RE = re.compile(
+    r"\b(?:[0-9a-f]{2}:){31}[0-9a-f]{2}\b", re.IGNORECASE
+)
+
+
+def _first_use_fortinet_digest(
+    client: Client, error: Exception
+) -> str | None:
+    """Return a new first-use pin, never a replacement for an existing pin."""
+    if (
+        client.driver != "fortinet"
+        or client.driver_options.get("trusted_cert") is not None
+        or not isinstance(error, DriverReportedFailure)
+        or error.observation.error_code is not ErrorCode.CERTIFICATE_REJECTED
+    ):
+        return None
+    match = CERTIFICATE_FINGERPRINT_RE.search(error.observation.message)
+    return match.group(0).replace(":", "").lower() if match else None
 
 
 class RouteRequest(BaseModel):
@@ -474,7 +499,7 @@ def create_app(
             containers.start(settings, client)
             auth.await_authentication(settings, client, update)
             update("testing_connection", "Waiting for container health and local SOCKS")
-            wait_ready_or_stop(settings, client)
+            wait_ready_or_stop(settings, client, update)
             return {
                 "client": client.name,
                 "driver": client.driver,
@@ -484,10 +509,59 @@ def create_app(
 
         return work
 
-    def wait_ready_or_stop(settings, client):
+    def wait_ready_or_stop(
+        settings,
+        client,
+        update,
+        *,
+        timeout: float = 90,
+        allow_first_use_trust: bool = True,
+    ):
         try:
-            return containers.wait_ready(settings, client)
-        except Exception:
+            return containers.wait_ready(settings, client, timeout=timeout)
+        except Exception as error:
+            digest = (
+                _first_use_fortinet_digest(client, error)
+                if allow_first_use_trust
+                else None
+            )
+            if digest is not None:
+                # The container cannot edit host configuration. Stop the failed
+                # attempt, persist the first observed identity atomically, and
+                # recreate it once with the resulting pin. An existing pin never
+                # reaches this branch, so a changed certificate still needs the
+                # operator's explicit confirmation.
+                containers.stop(settings, client)
+                update(
+                    "trusting_gateway_certificate",
+                    "Saving the gateway certificate on first use",
+                )
+                options = dict(client.driver_options)
+                options["trusted_cert"] = digest
+                trusted, _warnings = clients.update_gateway(
+                    client.name, client.authentication.value, options
+                )
+                trusted_settings = load_settings(config_path)
+                update(
+                    "restarting_container",
+                    f"Restarting {client.name} with its saved gateway identity",
+                )
+                try:
+                    containers.start(trusted_settings, trusted)
+                    auth.await_authentication(trusted_settings, trusted, update)
+                except Exception:
+                    try:
+                        containers.stop(trusted_settings, trusted)
+                    except Exception:
+                        pass
+                    raise
+                return wait_ready_or_stop(
+                    trusted_settings,
+                    trusted,
+                    update,
+                    timeout=timeout,
+                    allow_first_use_trust=False,
+                )
             try:
                 containers.stop(settings, client)
             except Exception:
@@ -507,7 +581,7 @@ def create_app(
                 # credentials without involving the operator at all.
                 auth.await_authentication(settings, selected, update)
                 update("testing_connection", "Waiting for health and local SOCKS")
-                wait_ready_or_stop(settings, selected)
+                wait_ready_or_stop(settings, selected, update)
             elif action == "stop":
                 update("stopping_container", f"Stopping {client_name}")
                 containers.stop(settings, selected)
@@ -520,7 +594,7 @@ def create_app(
                 # sign-in nobody would answer while the readiness wait timed out.
                 auth.await_authentication(settings, selected, update)
                 update("testing_connection", "Waiting for health and local SOCKS")
-                wait_ready_or_stop(settings, selected)
+                wait_ready_or_stop(settings, selected, update)
             elif action == "test":
                 started_for_test = not containers.is_running(settings, selected)
                 if started_for_test:
@@ -529,19 +603,10 @@ def create_app(
                     containers.start(settings, selected)
                     auth.await_authentication(settings, selected, update)
                 update("testing_connection", "Checking container health and local SOCKS")
-                try:
-                    containers.wait_ready(
-                        settings,
-                        selected,
-                        timeout=90 if started_for_test else 15,
-                    )
-                except Exception:
-                    if started_for_test:
-                        try:
-                            containers.stop(settings, selected)
-                        except Exception:
-                            pass
-                    raise
+                if started_for_test:
+                    wait_ready_or_stop(settings, selected, update, timeout=90)
+                else:
+                    containers.wait_ready(settings, selected, timeout=15)
             elif action == "remove_container":
                 update("removing_container", f"Removing the {client_name} container")
                 containers.remove(settings, selected)

@@ -49,6 +49,7 @@ DEFAULT_CONFIG = ROOT / "clients.json"
 DEFAULT_CONFIG_TEMPLATE = ROOT / "clients.example.json"
 TEMPLATES_DIR = ROOT / "templates"
 SUPPORTED_SING_BOX_VERSION = "1.13.14"
+DEFAULT_FORTINET_SAML_PORT = 8020
 DRIVER_CONFIG_NAME = "driver.json"
 CONTAINER_RESOLV_CONF_NAME = "resolv.conf"
 DEFAULT_CONTAINER_RESOLV_CONF = (
@@ -406,7 +407,7 @@ def parse_clients(items: list[Any]) -> tuple[Client, ...]:
                     f"{label}.driver_config.{required} is required by {driver_kind}"
                 )
         if driver_kind == "fortinet" and authentication is AuthMethod.SAML:
-            sso_port = driver_options.get("sso_port")
+            sso_port = driver_options.get("sso_port", DEFAULT_FORTINET_SAML_PORT)
             if (
                 not isinstance(sso_port, int)
                 or isinstance(sso_port, bool)
@@ -416,6 +417,8 @@ def parse_clients(items: list[Any]) -> tuple[Client, ...]:
                     f"{label}.driver_config.sso_port must be a port between 1 and "
                     "65535 for Fortinet SAML"
                 )
+            driver_options = dict(driver_options)
+            driver_options.setdefault("sso_port", DEFAULT_FORTINET_SAML_PORT)
 
         domains = tuple(
             normalized_domain_pattern(value, f"{label}.domains[{offset}]")
@@ -972,10 +975,10 @@ ENTRA_REDIRECT_PORT = 2023
 def driver_callback_ports(client: Client) -> tuple[int, ...]:
     """Loopback ports a driver needs published for an interactive sign-in.
 
-    Neither of these is VPN Hub's to pick. A Fortinet gateway dictates its port
-    through its own `/remote/info`, and Entra's is fixed by the application
-    registration. That is why simultaneous interactive sign-ins are serialised
-    rather than given separate ports.
+    Fortinet commonly uses 8020, which is the default unless its `/remote/info`
+    advertises another port. Entra's port is fixed by the application registration.
+    That is why simultaneous interactive sign-ins are serialised rather than given
+    separate ports.
     """
     if client.authentication is AuthMethod.OIDC:
         return (ENTRA_REDIRECT_PORT,)

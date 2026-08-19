@@ -106,23 +106,40 @@ class ClientConfigurationTest(unittest.TestCase):
             self.parse({"driver": "fortinet", "driver_config": {}})
         self.assertIn("gateway", str(raised.exception))
 
-    def test_fortinet_saml_requires_the_gateway_callback_port(self):
-        with self.assertRaisesRegex(VpnHubError, "sso_port"):
-            self.parse(
-                {
-                    "driver": "fortinet",
-                    "authentication": "saml",
-                    "driver_config": {"gateway": "vpn.example"},
-                }
-            )
-        client = self.parse(
+    def test_fortinet_saml_defaults_its_gateway_callback_port(self):
+        defaulted = self.parse(
             {
                 "driver": "fortinet",
                 "authentication": "saml",
-                "driver_config": {"gateway": "vpn.example", "sso_port": 8020},
+                "driver_config": {"gateway": "vpn.example"},
             }
         )
-        self.assertEqual(client.driver_options["sso_port"], 8020)
+        self.assertEqual(defaulted.driver_options["sso_port"], 8020)
+
+        overridden = self.parse(
+            {
+                "driver": "fortinet",
+                "authentication": "saml",
+                "driver_config": {"gateway": "vpn.example", "sso_port": 8021},
+            }
+        )
+        self.assertEqual(overridden.driver_options["sso_port"], 8021)
+
+    def test_fortinet_saml_rejects_an_invalid_callback_port_override(self):
+        for port in (0, 65536, "8020", True):
+            with self.subTest(port=port), self.assertRaisesRegex(
+                VpnHubError, "sso_port"
+            ):
+                self.parse(
+                    {
+                        "driver": "fortinet",
+                        "authentication": "saml",
+                        "driver_config": {
+                            "gateway": "vpn.example",
+                            "sso_port": port,
+                        },
+                    }
+                )
 
     def test_an_authentication_method_outside_the_driver_is_refused(self):
         with self.assertRaises(VpnHubError):

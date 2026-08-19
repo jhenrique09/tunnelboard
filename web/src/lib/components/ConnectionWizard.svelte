@@ -54,6 +54,14 @@
       : (driver?.default_auth ?? 'password')
   );
   const fields = $derived(gatewayFields(driver, method));
+  $effect(() => {
+    const defaults = Object.fromEntries(
+      fields
+        .filter((field) => field.defaultValue !== undefined && options[field.name] === undefined)
+        .map((field) => [field.name, field.defaultValue as string])
+    );
+    if (Object.keys(defaults).length) options = { ...options, ...defaults };
+  });
   // Credentials are only asked for here when the method actually uses them and the
   // driver has no interactive flow of its own to ask through.
   const wantsStoredCredentials = $derived(method === 'password' || method === 'otp');

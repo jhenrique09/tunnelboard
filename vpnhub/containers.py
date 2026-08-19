@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Sequence
 
-from vpnhub_tunnel_contract import TunnelState
+from vpnhub_tunnel_contract import Observation, TunnelState
 
 from .core import (
     Client,
@@ -37,6 +37,18 @@ SOCKS_PROBE_CACHE_TTL = 10.0
 # How many consecutive inspections may fail before a container is called gone. One
 # failure can be a busy daemon; several in a row is an absent container.
 MISSING_TOLERANCE = 3
+
+
+class DriverReportedFailure(VpnHubError):
+    """A typed driver failure retained for host-side recovery decisions."""
+
+    def __init__(self, observation: Observation) -> None:
+        self.observation = observation
+        super().__init__(
+            operator_message(observation)
+            or observation.message
+            or "the tunnel driver failed before becoming ready"
+        )
 
 
 @dataclass(frozen=True)
@@ -259,11 +271,7 @@ class ContainerService:
                     driver_status = self.tunnels.status(settings, client)
                     driver = driver_status.observation
                     if driver is not None and driver.state is TunnelState.FAILED:
-                        raise VpnHubError(
-                            operator_message(driver)
-                            or driver.message
-                            or "the tunnel driver failed before becoming ready"
-                        )
+                        raise DriverReportedFailure(driver)
                 if last_state.get("Status") == "restarting":
                     restart_result = self.runner(
                         runtime.restart_count_command(f"vpnhub-{client.name}")

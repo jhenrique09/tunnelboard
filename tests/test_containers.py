@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from vpnhub.containers import ContainerService
+from vpnhub.containers import ContainerService, DriverReportedFailure
 from vpnhub.core import load_settings
 from vpnhub.errors import VpnHubError
 from vpnhub.images import record_store
@@ -267,11 +267,16 @@ class ContainerServiceTestCase(unittest.TestCase):
                 )
             )
 
-            with (
-                patch("vpnhub.containers.socks5_reachable", return_value=False),
-                self.assertRaisesRegex(VpnHubError, fingerprint),
-            ):
+            with patch(
+                "vpnhub.containers.socks5_reachable", return_value=False
+            ), self.assertRaisesRegex(
+                DriverReportedFailure, fingerprint
+            ) as raised:
                 service.wait_ready(settings, client, timeout=1, interval=0)
+            self.assertIs(
+                raised.exception.observation.error_code,
+                ErrorCode.CERTIFICATE_REJECTED,
+            )
 
     def test_a_container_removed_while_waiting_is_not_waited_out(self):
         # Deleting the container under a running operation used to be invisible: the

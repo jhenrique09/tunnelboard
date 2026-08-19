@@ -242,20 +242,21 @@ obrigatório, mudar o gateway para autenticação por certificado dispensa drive
 
 Para gateways SAML da Fortinet, o navegador é o seu, na sua máquina. A interface
 oferece o link e nunca abre um navegador sozinha; o gateway redireciona de volta para
-`127.0.0.1:<sso_port>`, que a porta publicada do container entrega ao cliente VPN. A
-porta é escolhida pelo gateway, não por nós, então dois logins simultâneos podem
-colidir nela — o host serializa os logins interativos por isso.
+`127.0.0.1:<sso_port>`, que a porta publicada do container entrega ao cliente VPN.
+VPN Hub usa `8020` por padrão; se o gateway anunciar outra porta, ela deve ser
+configurada. Dois logins simultâneos ainda podem colidir nela — o host serializa os
+logins interativos por isso.
 
 O bridge tolera o pequeno intervalo entre a publicação da porta e a abertura do
 listener do cliente. Depois que o callback de uso único é entregue, requisições
 auxiliares do navegador são descartadas silenciosamente. O retorno de sucesso usa a
 mesma página para Fortinet e Azure e tenta fechar a aba automaticamente após três
-segundos. Se o certificado do gateway não estiver na CA pública da imagem, o erro
-mostra sua impressão digital SHA-256; a UI abre uma revisão, exige que o operador
-confirme a comparação com o valor do administrador e só então prepara `trusted_cert`
-para salvar. Nada é confiado
-automaticamente e não existe modo de ignorar a identidade do gateway por padrão.
-Falhas que exigem essa correção encerram o container sem acionar
+segundos. Se o certificado do gateway não estiver na CA pública da imagem e ainda
+não existir um pin, o host salva automaticamente a primeira impressão digital
+SHA-256 observada, regenera a configuração e recria o container uma única vez. Esse
+TOFU (*trust on first use*) não desabilita a validação: nas conexões seguintes, um
+certificado diferente nunca substitui o pin em silêncio e exige confirmação explícita
+na UI. Falhas determinísticas encerram o container sem acionar
 `restart: on-failure`.
 
 Os logins de navegador do Azure e do Fortinet têm uma janela comum de três minutos.
@@ -266,8 +267,9 @@ nova ação do operador. O log registra se o gateway aceitou ou recusou o callba
 sem registrar o identificador da sessão.
 
 O método e a porta são configurados no botão **Configure** do card Fortinet, com a
-conexão parada. Ao escolher **Single sign-on in your browser**, `sso_port` passa a ser
-obrigatório; rotas e credenciais locais existentes são preservadas. Fechar o diálogo
+conexão parada. Ao escolher **Single sign-on in your browser**, `sso_port` usa `8020`
+por padrão e só precisa ser alterado se o gateway anunciar outro valor; rotas e
+credenciais locais existentes são preservadas. Fechar o diálogo
 de autenticação cancela a tentativa em vez de deixar o container aguardando, e uma
 operação pendente bloqueia apenas as ações do próprio card. O botão **Stop** desse
 card continua disponível como saída de emergência enquanto início, autenticação ou
@@ -445,8 +447,8 @@ Funcionalidades disponíveis nesta fase:
   `tunnel` e `socks`, com atualização manual;
 - start, stop, restart, teste, exclusão somente do container e remoção completa da
   VPN com confirmação digitada;
-- edição do gateway e do método de autenticação nos cards Fortinet parados, com a
-  porta de callback obrigatória para SAML;
+- edição do gateway e do método de autenticação nos cards Fortinet parados, com
+  porta de callback SAML padrão `8020` e possibilidade de sobrescrita;
 - cadastro, prévia, edição atômica, transferência e remoção de rotas por domínio,
   IP ou CIDR, com nome DNS local opcional para destinos IP;
 - gerenciamento das rotas de cada VPN em uma tabela dedicada, com ações explícitas

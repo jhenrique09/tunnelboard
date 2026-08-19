@@ -158,6 +158,7 @@ export interface GatewayField {
   required: boolean;
   kind: 'text' | 'number';
   placeholder?: string;
+  defaultValue?: string;
   authentication?: readonly AuthMethod[];
 }
 
@@ -188,10 +189,9 @@ const GATEWAY_FIELDS: Record<string, GatewayField[]> = {
     },
     {
       name: 'trusted_cert',
-      label: 'Pinned gateway certificate SHA-256',
+      label: 'Saved gateway certificate SHA-256',
       hint:
-        'Set this only after comparing the fingerprint presented by the gateway ' +
-        'with a value from your administrator.',
+        'Saved automatically on first use. Changing it later requires explicit confirmation.',
       required: false,
       kind: 'text'
     },
@@ -199,11 +199,11 @@ const GATEWAY_FIELDS: Record<string, GatewayField[]> = {
       name: 'sso_port',
       label: 'Single sign-on callback port',
       hint:
-        'Required for single sign-on. The gateway dictates this port and redirects ' +
-        'your browser to it; read it from the gateway rather than choosing one.',
+        'Defaults to 8020. Change it only when the gateway advertises another callback port.',
       required: true,
       kind: 'number',
       placeholder: '8020',
+      defaultValue: '8020',
       authentication: ['saml']
     }
   ]

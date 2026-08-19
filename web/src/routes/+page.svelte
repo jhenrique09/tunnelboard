@@ -339,8 +339,8 @@
                 ...certificateSuggestions,
                 [vpnName]: fingerprint
               };
-              failureTitle = 'Gateway certificate requires review';
-              failure = 'Compare the fingerprint with the gateway administrator before trusting it.';
+              failureTitle = 'Gateway certificate changed';
+              failure = 'Confirm the new fingerprint before replacing the certificate saved on first use.';
               await openCertificateReviewWhenStopped(vpnName);
             } else {
               failureTitle = operationFailureTitle;

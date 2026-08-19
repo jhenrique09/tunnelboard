@@ -70,11 +70,12 @@ class ValidationTest(unittest.TestCase):
     def test_a_valid_password_connection_is_accepted(self):
         self.assertEqual(FortinetPlugin.validate(config()), [])
 
-    def test_an_unpinned_certificate_is_reported_rather_than_silently_accepted(self):
+    def test_an_unpinned_certificate_declares_first_use_trust(self):
         warnings = FortinetPlugin.validate(
             config(options={"trusted_cert": None})
         )
         self.assertEqual([warning.code for warning in warnings], ["no_pinned_certificate"])
+        self.assertIn("save the first fingerprint", warnings[0].message)
 
     def test_a_gateway_that_could_be_an_argument_injection_is_refused(self):
         for gateway in ("vpn.example --set-routes=0", "vpn example", "-flag", ""):
@@ -93,15 +94,22 @@ class ValidationTest(unittest.TestCase):
     def test_a_password_connection_receives_its_username_only_at_challenge_time(self):
         self.assertEqual(FortinetPlugin.validate(config()), [])
 
-    def test_a_saml_connection_requires_the_gateway_callback_port(self):
-        with self.assertRaises(ValueError) as raised:
-            FortinetPlugin.validate(config(authentication=AuthMethod.SAML))
-        self.assertIn("remote/info", str(raised.exception))
+    def test_a_saml_connection_defaults_the_gateway_callback_port(self):
+        FortinetPlugin.validate(config(authentication=AuthMethod.SAML))
+        arguments = plugin(authentication=AuthMethod.SAML)._arguments()
+        self.assertIn("--saml-login=8020", arguments)
 
     def test_a_saml_connection_with_the_callback_port_is_accepted(self):
         FortinetPlugin.validate(
             config(authentication=AuthMethod.SAML, options={"sso_port": 8020})
         )
+
+    def test_a_saml_callback_port_override_must_be_valid(self):
+        for port in (0, 65536, "8020", True):
+            with self.subTest(port=port), self.assertRaises(ValueError):
+                FortinetPlugin.validate(
+                    config(authentication=AuthMethod.SAML, options={"sso_port": port})
+                )
 
     def test_certificate_only_authentication_is_not_claimed(self):
         self.assertNotIn(AuthMethod.CERTIFICATE, FortinetPlugin.auth_methods)
@@ -200,7 +208,6 @@ class OutputClassificationTest(unittest.TestCase):
 
         self.assertEqual(driver._failure[0], ErrorCode.CERTIFICATE_REJECTED)
         self.assertIn("37:ee:ce:cd", driver._failure[1])
-        self.assertIn("review it in the connection settings", driver._failure[1])
 
     def test_raw_vendor_output_other_than_a_certificate_pin_is_discarded(self):
         driver = plugin()
