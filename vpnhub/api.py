@@ -624,19 +624,41 @@ def create_app(
             return
 
         async def send_output() -> None:
-            assert process.stdout is not None
             while True:
-                chunk = await asyncio.to_thread(process.stdout.read, 4096)
+                chunk = await asyncio.to_thread(process.read, 4096)
                 if not chunk:
                     break
-                await websocket.send_text(chunk.decode("utf-8", "replace"))
+                await websocket.send_bytes(chunk)
 
         async def receive_input() -> None:
-            assert process.stdin is not None
             while True:
-                data = await websocket.receive_text()
-                await asyncio.to_thread(process.stdin.write, data.encode("utf-8"))
-                await asyncio.to_thread(process.stdin.flush)
+                message = await websocket.receive()
+                if message["type"] == "websocket.disconnect":
+                    raise WebSocketDisconnect(message.get("code", 1000))
+                data = message.get("bytes")
+                if data is not None:
+                    await asyncio.to_thread(process.write, data)
+                    continue
+                text = message.get("text")
+                if not text:
+                    continue
+                try:
+                    control = json.loads(text)
+                except json.JSONDecodeError:
+                    continue
+                if not isinstance(control, dict) or control.get("type") != "resize":
+                    continue
+                rows = control.get("rows")
+                columns = control.get("columns")
+                if (
+                    isinstance(rows, int)
+                    and not isinstance(rows, bool)
+                    and 5 <= rows <= 200
+                    and isinstance(columns, int)
+                    and not isinstance(columns, bool)
+                    and 10 <= columns <= 500
+                ):
+                    await asyncio.to_thread(process.resize, rows, columns)
 
         output_task = asyncio.create_task(send_output())
         input_task = asyncio.create_task(receive_input())
@@ -653,19 +675,9 @@ def create_app(
         finally:
             for task in (output_task, input_task):
                 task.cancel()
-            if process.stdin is not None:
-                try:
-                    process.stdin.close()
-                except OSError:
-                    pass
-            if process.poll() is None:
-                try:
-                    process.terminate()
-                except OSError:
-                    pass
             try:
-                await asyncio.to_thread(process.wait)
-            except OSError:
+                await asyncio.to_thread(process.close)
+            except (EOFError, OSError):
                 pass
 
     def _creation(imported: ClientImport):

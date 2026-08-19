@@ -277,6 +277,7 @@ class DependencyDirectionTest(unittest.TestCase):
                 " AS runtime", 1
             )[1]
             for package in (
+                "bash",
                 "curl",
                 "dnsutils",
                 "iputils-ping",

@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import base64
+import os
 import re
 import subprocess
 from dataclasses import asdict, dataclass
 from pathlib import PurePosixPath
-from typing import Callable, Sequence
+from typing import Callable, Protocol, Sequence
 from urllib.parse import urlparse
 
 from .containers import ContainerService
@@ -22,9 +23,78 @@ CURL_METADATA_MARKER = "__VPNHUB_CURL_METADATA__"
 
 
 BinaryRunner = Callable[[Sequence[str], float], subprocess.CompletedProcess[bytes]]
+TerminalFactory = Callable[[Sequence[str], int, int], "TerminalProcess"]
 
 
-def run_binary(arguments: Sequence[str], timeout: float) -> subprocess.CompletedProcess[bytes]:
+class TerminalProcess(Protocol):
+    def read(self, size: int = 4096) -> bytes: ...
+    def write(self, data: bytes) -> None: ...
+    def resize(self, rows: int, columns: int) -> None: ...
+    def close(self) -> None: ...
+
+
+class PosixTerminalProcess:
+    def __init__(self, arguments: Sequence[str], rows: int, columns: int) -> None:
+        from ptyprocess import PtyProcess
+
+        self.process = PtyProcess.spawn(
+            list(arguments), dimensions=(rows, columns), echo=True
+        )
+
+    def read(self, size: int = 4096) -> bytes:
+        try:
+            return self.process.read(size)
+        except EOFError:
+            return b""
+
+    def write(self, data: bytes) -> None:
+        self.process.write(data)
+
+    def resize(self, rows: int, columns: int) -> None:
+        self.process.setwinsize(rows, columns)
+
+    def close(self) -> None:
+        if self.process.isalive():
+            self.process.terminate(force=True)
+        self.process.close(force=True)
+
+
+class WindowsTerminalProcess:
+    def __init__(self, arguments: Sequence[str], rows: int, columns: int) -> None:
+        from winpty import PtyProcess
+
+        self.process = PtyProcess.spawn(list(arguments), dimensions=(rows, columns))
+
+    def read(self, size: int = 4096) -> bytes:
+        try:
+            value = self.process.read(size)
+        except EOFError:
+            return b""
+        return value.encode("utf-8") if isinstance(value, str) else value
+
+    def write(self, data: bytes) -> None:
+        self.process.write(data.decode("utf-8", "replace"))
+
+    def resize(self, rows: int, columns: int) -> None:
+        self.process.setwinsize(rows, columns)
+
+    def close(self) -> None:
+        if self.process.isalive():
+            self.process.terminate(force=True)
+        self.process.close(force=True)
+
+
+def spawn_terminal(
+    arguments: Sequence[str], rows: int, columns: int
+) -> TerminalProcess:
+    if os.name == "nt":
+        return WindowsTerminalProcess(arguments, rows, columns)
+    return PosixTerminalProcess(arguments, rows, columns)
+
+
+def run_binary(
+    arguments: Sequence[str], timeout: float
+) -> subprocess.CompletedProcess[bytes]:
     try:
         return subprocess.run(
             list(arguments),
@@ -35,7 +105,10 @@ def run_binary(arguments: Sequence[str], timeout: float) -> subprocess.Completed
         )
     except subprocess.TimeoutExpired as error:
         return subprocess.CompletedProcess(
-            list(arguments), 124, error.stdout or b"", error.stderr or b"Diagnostic timed out"
+            list(arguments),
+            124,
+            error.stdout or b"",
+            error.stderr or b"Diagnostic timed out",
         )
     except OSError as error:
         return subprocess.CompletedProcess(list(arguments), 127, b"", str(error).encode())
@@ -61,31 +134,40 @@ class DiagnosticResult:
 def _target(value: str) -> str:
     candidate = value.strip()
     if not candidate or len(candidate) > 253:
-        raise VpnHubError("diagnostic target must contain between 1 and 253 characters")
+        raise VpnHubError(
+            "Diagnostic target must contain between 1 and 253 characters"
+        )
     if not re.fullmatch(r"[A-Za-z0-9_.:%-]+", candidate):
-        raise VpnHubError("diagnostic target contains unsupported characters")
+        raise VpnHubError("Diagnostic target contains unsupported characters")
     return candidate
 
 
 def _url(value: str) -> str:
     candidate = value.strip()
     if len(candidate) > 2048 or any(ord(character) < 32 for character in candidate):
-        raise VpnHubError("diagnostic URL is invalid")
+        raise VpnHubError("Diagnostic URL is invalid")
     try:
         parsed = urlparse(candidate)
     except ValueError as error:
-        raise VpnHubError("diagnostic URL is invalid") from error
+        raise VpnHubError("Diagnostic URL is invalid") from error
     if parsed.scheme not in {"http", "https"} or not parsed.hostname:
-        raise VpnHubError("diagnostic URL must use http or https")
+        raise VpnHubError("Diagnostic URL must use HTTP or HTTPS")
     if parsed.username is not None or parsed.password is not None:
-        raise VpnHubError("credentials are not accepted in a diagnostic URL")
+        raise VpnHubError("Credentials are not accepted in a diagnostic URL")
     return candidate
 
 
 def _is_text(content_type: str | None, body: bytes) -> bool:
     media_type = (content_type or "").split(";", 1)[0].strip().lower()
+    text_media_tokens = (
+        "json",
+        "xml",
+        "javascript",
+        "svg",
+        "x-www-form-urlencoded",
+    )
     if media_type.startswith("text/") or any(
-        token in media_type for token in ("json", "xml", "javascript", "svg", "x-www-form-urlencoded")
+        token in media_type for token in text_media_tokens
     ):
         return True
     if not media_type and b"\x00" not in body:
@@ -103,13 +185,20 @@ class ContainerDiagnosticService:
         containers: ContainerService,
         *,
         binary_runner: BinaryRunner = run_binary,
-        process_factory=subprocess.Popen,
+        terminal_factory: TerminalFactory = spawn_terminal,
     ) -> None:
         self.containers = containers
         self.binary_runner = binary_runner
-        self.process_factory = process_factory
+        self.terminal_factory = terminal_factory
 
-    def _command(self, settings: Settings, client: Client, command: Sequence[str], *, stdin: bool = False) -> list[str]:
+    def _command(
+        self,
+        settings: Settings,
+        client: Client,
+        command: Sequence[str],
+        *,
+        stdin: bool = False,
+    ) -> list[str]:
         runtime = self.containers.runtime_resolver(settings.container_runtime)
         if not self.containers.is_running(settings, client):
             raise VpnHubError("diagnostics are available only while the container is running")
@@ -130,18 +219,50 @@ class ContainerDiagnosticService:
         show_headers: bool = False,
     ) -> DiagnosticResult:
         if tool == "ping":
-            return self._run_text(settings, client, tool, ["ping", "-c", "4", "-W", "3", _target(target)])
+            return self._run_text(
+                settings,
+                client,
+                tool,
+                ["ping", "-c", "4", "-W", "3", _target(target)],
+            )
         if tool == "traceroute":
-            return self._run_text(settings, client, tool, ["traceroute", "-n", "-m", "20", "-w", "2", _target(target)], timeout=50)
+            return self._run_text(
+                settings,
+                client,
+                tool,
+                [
+                    "traceroute",
+                    "-n",
+                    "-m",
+                    "20",
+                    "-w",
+                    "2",
+                    _target(target),
+                ],
+                timeout=50,
+            )
         if tool == "curl":
             return self._run_curl(settings, client, _url(target), show_headers)
         raise VpnHubError(f"unsupported diagnostic tool: {tool}")
 
     def _run_text(
-        self, settings: Settings, client: Client, tool: str, command: Sequence[str], *, timeout: float = 20
+        self,
+        settings: Settings,
+        client: Client,
+        tool: str,
+        command: Sequence[str],
+        *,
+        timeout: float = 20,
     ) -> DiagnosticResult:
         result = self.binary_runner(self._command(settings, client, command), timeout)
-        output = (result.stdout + result.stderr)[:MAX_DIAGNOSTIC_OUTPUT].decode("utf-8", "replace")
+        output = (result.stdout + result.stderr)[:MAX_DIAGNOSTIC_OUTPUT].decode(
+            "utf-8", "replace"
+        )
+        if "Temporary failure in name resolution" in output:
+            output = (
+                f"DNS resolution failed inside the container for {command[-1]}. "
+                "Check the VPN-provided DNS servers and /etc/resolv.conf.\n"
+            )
         return DiagnosticResult(tool, result.returncode, output)
 
     def _run_curl(
@@ -149,9 +270,18 @@ class ContainerDiagnosticService:
     ) -> DiagnosticResult:
         write_out = f"%{{stderr}}\n{CURL_METADATA_MARKER}%{{http_code}}\t%{{content_type}}"
         command = [
-            "curl", "--verbose", "--location", "--max-time", "30",
-            "--max-filesize", str(MAX_CURL_BODY), "--output", "-",
-            "--write-out", write_out, url,
+            "curl",
+            "--verbose",
+            "--location",
+            "--max-time",
+            "30",
+            "--max-filesize",
+            str(MAX_CURL_BODY),
+            "--output",
+            "-",
+            "--write-out",
+            write_out,
+            url,
         ]
         result = self.binary_runner(self._command(settings, client, command), 35)
         stderr = result.stderr.decode("utf-8", "replace")
@@ -193,12 +323,33 @@ class ContainerDiagnosticService:
             download_base64=base64.b64encode(body).decode("ascii"),
         )
 
-    def open_shell(self, settings: Settings, client: Client):
-        command = self._command(settings, client, ["/bin/sh", "-i"], stdin=True)
-        return self.process_factory(
-            command,
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            bufsize=0,
+    def open_shell(
+        self,
+        settings: Settings,
+        client: Client,
+        *,
+        rows: int = 24,
+        columns: int = 80,
+    ) -> TerminalProcess:
+        runtime = self.containers.runtime_resolver(settings.container_runtime)
+        if not self.containers.is_running(settings, client):
+            raise VpnHubError(
+                "diagnostics are available only while the container is running"
+            )
+        identity = self.containers.identify(settings, client, runtime)
+        if not identity.ours:
+            raise VpnHubError(
+                identity.reason or "the container identity could not be verified"
+            )
+        command = runtime.exec_command(
+            f"vpnhub-{client.name}",
+            [
+                "/usr/bin/env",
+                "TERM=xterm-256color",
+                "COLORTERM=truecolor",
+                "/bin/bash",
+                "-l",
+            ],
+            True,
         )
+        return self.terminal_factory(command, rows, columns)

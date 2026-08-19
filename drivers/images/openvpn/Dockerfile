@@ -66,6 +66,7 @@ RUN set -eu; \
     apt-get update; \
     apt-get install --yes --no-install-recommends \
       "openvpn${OPENVPN_VERSION:+=${OPENVPN_VERSION}}" \
+      bash \
       ca-certificates \
       curl \
       dnsutils \

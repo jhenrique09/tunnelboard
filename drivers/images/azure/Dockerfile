@@ -90,6 +90,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
 RUN set -eu; \
     apt-get update; \
     apt-get install --yes --no-install-recommends \
+      bash \
       ca-certificates \
       curl \
       dnsutils \

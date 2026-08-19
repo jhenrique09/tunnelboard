@@ -1,5 +1,8 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { Terminal } from '@xterm/xterm';
+  import { FitAddon } from '@xterm/addon-fit';
+  import '@xterm/xterm/css/xterm.css';
   import type { VpnHubClient } from '$lib/api/client';
   import type { DiagnosticResult, DiagnosticTool, VpnSummary } from '$lib/api/types';
 
@@ -11,41 +14,68 @@
   let running = $state(false);
   let result = $state<DiagnosticResult | null>(null);
   let error = $state('');
-  let shellOutput = $state('');
-  let shellCommand = $state('');
   let shellState = $state<'connecting' | 'open' | 'closed' | 'failed'>('connecting');
   let socket: WebSocket | null = null;
+  let terminalElement: HTMLDivElement;
+  let terminal: Terminal | null = null;
+  let fitAddon: FitAddon | null = null;
+  let resizeObserver: ResizeObserver | null = null;
 
-  function appendShell(value: string) {
-    shellOutput = (shellOutput + value).slice(-128 * 1024);
+  function writeTerminal(value: string | Uint8Array) {
+    terminal?.write(value);
+  }
+
+  function sendTerminalSize() {
+    if (socket?.readyState !== WebSocket.OPEN || !terminal) return;
+    socket.send(JSON.stringify({
+      type: 'resize',
+      rows: terminal.rows,
+      columns: terminal.cols
+    }));
   }
 
   async function connectShell() {
     try {
       const connection = await client.shellConnection(vpn.id);
       socket = new WebSocket(connection.url, connection.protocols);
+      socket.binaryType = 'arraybuffer';
       socket.onopen = () => {
         shellState = 'open';
-        appendShell('Interactive /bin/sh session opened.\n');
+        sendTerminalSize();
+        terminal?.focus();
       };
-      socket.onmessage = (event) => appendShell(String(event.data));
+      socket.onmessage = (event) => {
+        if (typeof event.data === 'string') {
+          writeTerminal(event.data);
+        } else if (event.data instanceof ArrayBuffer) {
+          writeTerminal(new Uint8Array(event.data));
+        }
+      };
       socket.onerror = () => {
         shellState = 'failed';
-        appendShell('\nThe shell connection failed.\n');
+        writeTerminal('\r\nThe shell connection failed.\r\n');
       };
       socket.onclose = () => {
         if (shellState !== 'failed') shellState = 'closed';
       };
     } catch (reason) {
       shellState = 'failed';
-      appendShell(reason instanceof Error ? reason.message : 'Could not open the container shell.');
+      writeTerminal(
+        reason instanceof Error ? reason.message : 'Could not open the container shell.'
+      );
     }
   }
 
-  function sendShell() {
-    if (!shellCommand.trim() || socket?.readyState !== WebSocket.OPEN) return;
-    socket.send(`${shellCommand}\n`);
-    shellCommand = '';
+  function selectTool(next: DiagnosticTool | 'shell') {
+    tool = next;
+    result = null;
+    error = '';
+    if (next === 'shell') {
+      requestAnimationFrame(() => {
+        fitAddon?.fit();
+        terminal?.focus();
+      });
+    }
   }
 
   async function runDiagnostic() {
@@ -80,8 +110,39 @@
   }
 
   onMount(() => {
+    terminal = new Terminal({
+      cursorBlink: true,
+      cursorStyle: 'block',
+      fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
+      fontSize: 13,
+      scrollback: 5000,
+      theme: {
+        background: '#050a0f',
+        foreground: '#c7d4dc',
+        cursor: '#49e5b4',
+        selectionBackground: '#315b67'
+      }
+    });
+    fitAddon = new FitAddon();
+    terminal.loadAddon(fitAddon);
+    terminal.open(terminalElement);
+    fitAddon.fit();
+    const input = terminal.onData((data) => {
+      if (socket?.readyState === WebSocket.OPEN) {
+        socket.send(new TextEncoder().encode(data));
+      }
+    });
+    const resized = terminal.onResize(sendTerminalSize);
+    resizeObserver = new ResizeObserver(() => fitAddon?.fit());
+    resizeObserver.observe(terminalElement);
     void connectShell();
-    return () => socket?.close();
+    return () => {
+      socket?.close();
+      resizeObserver?.disconnect();
+      input.dispose();
+      resized.dispose();
+      terminal?.dispose();
+    };
   });
 </script>
 
@@ -96,28 +157,23 @@
 
     <nav aria-label="Debug tool">
       {#each [['shell', 'Shell'], ['ping', 'Ping'], ['traceroute', 'Trace route'], ['curl', 'Curl']] as entry}
-        <button class:active={tool === entry[0]} onclick={() => (tool = entry[0] as typeof tool)}>{entry[1]}</button>
+        <button class:active={tool === entry[0]} onclick={() => selectTool(entry[0] as typeof tool)}>{entry[1]}</button>
       {/each}
     </nav>
 
-    {#if tool === 'shell'}
-      <section class="shell">
-        <div class="terminal" aria-live="polite"><pre>{shellOutput || 'Opening container shell…'}</pre></div>
-        <form onsubmit={(event) => { event.preventDefault(); sendShell(); }}>
-          <span>$</span>
-          <input aria-label="Shell command" bind:value={shellCommand} disabled={shellState !== 'open'} autocomplete="off" />
-          <button class="button" disabled={shellState !== 'open' || !shellCommand.trim()}>Run</button>
-        </form>
-        <small>Session: {shellState}. Closing this dialog closes the attached shell.</small>
-      </section>
-    {:else}
+    <section class="shell" class:hidden={tool !== 'shell'}>
+      <div class="terminal" bind:this={terminalElement} aria-label="Interactive container terminal"></div>
+      <small>Session: {shellState} · Ctrl+C, history, completion and terminal control sequences are supported.</small>
+    </section>
+
+    {#if tool !== 'shell'}
       <section class="command">
         <label>
           <span>{tool === 'curl' ? 'HTTP or HTTPS URL' : 'Host or IP address'}</span>
           <input bind:value={target} placeholder={tool === 'curl' ? 'https://example.com/' : '10.0.0.1'} />
         </label>
         {#if tool === 'curl'}
-          <label class="check"><input type="checkbox" bind:checked={showHeaders} /> Show received response headers</label>
+          <label class="check" title="Show received response headers"><input type="checkbox" bind:checked={showHeaders} /> Headers</label>
         {/if}
         <button class="button" disabled={running || !target.trim()} onclick={runDiagnostic}>
           {running ? 'Running…' : `Run ${tool}`}
@@ -133,7 +189,7 @@
             {#if result.content_type}<span>{result.content_type}</span>{/if}
             {#if result.body_bytes}<span>{result.body_bytes} bytes</span>{/if}
           </div>
-          {#if result.output}<h3>Verbose output</h3><pre>{result.output}</pre>{/if}
+          {#if result.output}<h3>{tool === 'curl' ? 'Verbose output' : 'Command output'}</h3><pre>{result.output}</pre>{/if}
           {#if result.body !== null}
             <h3>Response body{result.body_truncated ? ' · first 1000 characters' : ''}</h3>
             <pre>{result.body}</pre>
@@ -160,15 +216,18 @@
   nav button { padding: 0.4rem 0.65rem; border: 1px solid var(--line-strong); color: var(--muted); background: transparent; }
   nav button.active { border-color: var(--mint); color: var(--mint); background: rgba(73, 229, 180, 0.06); }
   .shell, .result { min-height: 0; overflow: auto; }
-  .shell { display: grid; grid-template-rows: 1fr auto auto; }
-  .terminal, .result pre { overflow: auto; background: #050a0f; }
+  .shell { display: grid; grid-template-rows: minmax(0, 1fr) auto; background: #050a0f; }
+  .shell.hidden { display: none; }
+  .terminal { min-height: 0; padding: 0.75rem; overflow: hidden; }
+  .terminal :global(.xterm) { height: 100%; }
+  .terminal :global(.xterm-viewport) { scrollbar-color: var(--line-strong) #050a0f; }
+  .result pre { overflow: auto; background: #050a0f; }
   pre { margin: 0; padding: 1rem; color: #b8c8d1; font: 0.72rem/1.55 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
-  .shell form { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 0.6rem; padding: 0.7rem 1rem; border-top: 1px solid var(--line); }
-  .shell small { padding: 0 1rem 0.7rem; color: var(--muted); }
+  .shell small { padding: 0.5rem 1rem 0.7rem; border-top: 1px solid var(--line); color: var(--muted); }
   .command { display: flex; align-items: end; gap: 0.8rem; padding: 1rem; border-bottom: 1px solid var(--line); }
   .command label:not(.check) { flex: 1; } label span { display: block; margin-bottom: 0.35rem; color: var(--muted); font-size: 0.7rem; }
   input:not([type='checkbox']) { width: 100%; min-height: 2.35rem; border: 1px solid var(--line-strong); color: var(--text); background: #071019; padding: 0.45rem 0.6rem; }
-  .check { display: flex; align-items: center; gap: 0.4rem; color: var(--muted); font-size: 0.7rem; }
+  .check { display: flex; flex: 0 0 auto; align-items: center; gap: 0.35rem; min-height: 2.35rem; color: var(--muted); font-size: 0.68rem; white-space: nowrap; }
   .metadata { display: flex; flex-wrap: wrap; gap: 0.5rem; padding: 0.75rem 1rem; border-bottom: 1px solid var(--line); }
   .metadata span { padding: 0.25rem 0.4rem; border: 1px solid var(--line-strong); color: var(--muted); font-size: 0.66rem; }
   .download, .placeholder, .error { margin: 0; padding: 1rem; } .download p, .placeholder { color: var(--muted); } .error { color: var(--coral); }

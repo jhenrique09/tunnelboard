@@ -88,6 +88,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
 # provides the same kernel path for our own policy through the nft frontend.
 RUN apt-get update \
  && apt-get install --yes --no-install-recommends \
+      bash \
       ca-certificates \
       curl \
       dnsutils \

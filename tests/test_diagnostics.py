@@ -86,6 +86,57 @@ class DiagnosticServiceTestCase(unittest.TestCase):
         with self.assertRaisesRegex(VpnHubError, "unsupported characters"):
             service.run(self.settings, self.client, "ping", "10.0.0.1 --help")
 
+    def test_dns_failure_replaces_repeated_tool_noise(self):
+        service = self.service_with(
+            subprocess.CompletedProcess(
+                [],
+                2,
+                b"example.internal: Temporary failure in name resolution\n",
+                b'Cannot handle "host" cmdline arg `example.internal\'\n',
+            )
+        )
+        result = service.run(
+            self.settings, self.client, "traceroute", "example.internal"
+        )
+        self.assertEqual(result.exit_code, 2)
+        self.assertEqual(
+            result.output,
+            "DNS resolution failed inside the container for example.internal. "
+            "Check the VPN-provided DNS servers and /etc/resolv.conf.\n",
+        )
+
+    def test_shell_uses_an_interactive_tty_and_fixed_bash_command(self):
+        spawned = []
+
+        def terminal_factory(arguments, rows, columns):
+            terminal = SimpleNamespace(arguments=list(arguments))
+            spawned.append((terminal, rows, columns))
+            return terminal
+
+        service = ContainerDiagnosticService(
+            self.containers,
+            terminal_factory=terminal_factory,
+        )
+        terminal = service.open_shell(
+            self.settings, self.client, rows=31, columns=97
+        )
+        self.assertIs(terminal, spawned[0][0])
+        self.assertEqual(spawned[0][1:], (31, 97))
+        self.assertEqual(
+            terminal.arguments,
+            [
+                "docker",
+                "exec",
+                "-it",
+                "vpnhub-alpha",
+                "/usr/bin/env",
+                "TERM=xterm-256color",
+                "COLORTERM=truecolor",
+                "/bin/bash",
+                "-l",
+            ],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,7 +1,9 @@
-import json
 import asyncio
 import io
+import json
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -958,22 +960,37 @@ class OnboardingApiTestCase(unittest.IsolatedAsyncioTestCase):
 
 class FakeShellProcess:
     def __init__(self):
-        self.stdin = io.BytesIO()
-        self.stdout = io.BytesIO(b"shell ready\n")
+        self.output = io.BytesIO(b"shell ready\n")
+        self.input = bytearray()
+        self.sizes = []
+        self.closed = False
+        self.closed_event = threading.Event()
 
-    def poll(self):
-        return 0
+    def read(self, size=4096):
+        output = self.output.read(size)
+        if output:
+            return output
+        self.closed_event.wait(5)
+        return b""
 
-    def terminate(self):
-        return None
+    def write(self, data):
+        self.input.extend(data)
 
-    def wait(self):
-        return 0
+    def resize(self, rows, columns):
+        self.sizes.append((rows, columns))
+
+    def close(self):
+        self.closed = True
+        self.closed_event.set()
 
 
 class FakeDiagnosticService:
+    def __init__(self):
+        self.process = None
+
     def open_shell(self, _settings, _client):
-        return FakeShellProcess()
+        self.process = FakeShellProcess()
+        return self.process
 
 
 class ShellWebSocketTestCase(unittest.TestCase):
@@ -981,13 +998,14 @@ class ShellWebSocketTestCase(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             config = Path(temporary) / "clients.json"
             config.write_text(json.dumps(configuration()), encoding="utf-8")
+            diagnostics = FakeDiagnosticService()
             app = create_app(
                 config,
                 static_directory=None,
                 csrf_token="shell-token",
                 prerequisite_checker=prerequisite_report,
                 container_service=FakeContainerService(),
-                diagnostic_service=FakeDiagnosticService(),
+                diagnostic_service=diagnostics,
             )
             with TestClient(app, base_url="http://127.0.0.1:8844") as client:
                 with self.assertRaises(WebSocketDisconnect):
@@ -1010,7 +1028,20 @@ class ShellWebSocketTestCase(unittest.TestCase):
                     subprotocols=["vpnhub", "shell-token"],
                 ) as websocket:
                     self.assertEqual(websocket.accepted_subprotocol, "vpnhub")
-                    self.assertEqual(websocket.receive_text(), "shell ready\n")
+                    self.assertEqual(websocket.receive_bytes(), b"shell ready\n")
+                    websocket.send_bytes(b"\x03")
+                    websocket.send_text(
+                        json.dumps({"type": "resize", "rows": 31, "columns": 97})
+                    )
+                    for _ in range(100):
+                        if (
+                            diagnostics.process.input
+                            and diagnostics.process.sizes
+                        ):
+                            break
+                        time.sleep(0.001)
+                    self.assertEqual(diagnostics.process.input, b"\x03")
+                    self.assertEqual(diagnostics.process.sizes, [(31, 97)])
 
 
 if __name__ == "__main__":

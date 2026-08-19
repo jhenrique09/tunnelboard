@@ -498,9 +498,11 @@ Funcionalidades disponíveis nesta fase:
   `tunnel` e `socks`, com atualização manual;
 - start, stop, restart, exclusão somente do container e remoção completa da VPN com
   confirmação digitada;
-- painel **Debug** disponível somente para containers em execução, com shell
-  interativo, ping, traceroute e curl verboso; respostas textuais do curl são
-  limitadas a 1.000 caracteres na tela e respostas binárias podem ser baixadas;
+- painel **Debug** disponível somente para containers em execução, com terminal
+  xterm.js ligado a um PTY/ConPTY real, ping, traceroute e curl verboso; o terminal
+  suporta sinais como `Ctrl+C`, redimensionamento, histórico e autocompletar, as
+  respostas textuais do curl são limitadas a 1.000 caracteres na tela e respostas
+  binárias podem ser baixadas;
 - edição de qualquer conexão parada, incluindo renomeação, método de autenticação,
   manutenção, substituição ou remoção de credenciais e campos declarados pelo
   driver; a porta de callback SAML do Fortinet usa `8020` por padrão;
