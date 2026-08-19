@@ -116,13 +116,11 @@
     <button disabled={busy} onclick={() => onaction(vpn, 'restart')}>Restart</button>
     <button disabled={busy} onclick={() => onaction(vpn, 'test')}>Test</button>
     <button disabled={busy} onclick={() => onlogs(vpn)}>Logs</button>
-    {#if vpn.driver === 'fortinet'}
-      <button
-        disabled={busy || vpn.status !== 'stopped'}
-        title={vpn.status !== 'stopped' ? 'Stop the connection before changing its gateway or sign-in method.' : undefined}
-        onclick={() => onconfigure(vpn)}
-      >{certificateReview ? 'Review certificate' : 'Configure'}</button>
-    {/if}
+    <button
+      disabled={busy || vpn.status !== 'stopped'}
+      title={vpn.status !== 'stopped' ? 'Stop the connection before editing it.' : undefined}
+      onclick={() => onconfigure(vpn)}
+    >{certificateReview ? 'Review certificate' : 'Edit'}</button>
     <button
       class="remove"
       disabled={busy || !canRemoveContainer(vpn)}

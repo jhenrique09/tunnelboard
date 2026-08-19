@@ -2,6 +2,7 @@ import type {
   AuthMethod,
   ApiErrorBody,
   ComposeLogs,
+  CredentialUpdate,
   DriverInfo,
   HostTunProvider,
   NativeServiceLogs,
@@ -192,13 +193,19 @@ export class VpnHubClient {
   updateVpnConfiguration(
     client: string,
     input: {
+      name: string;
       authentication: AuthMethod;
       driverConfig: Record<string, string | number | boolean | null>;
+      credentials: CredentialUpdate;
+      username?: string;
+      password?: string;
     }
   ): Promise<{
+    previous_client: string;
     client: string;
     authentication: AuthMethod;
     driver_config: Record<string, string | number | boolean | null>;
+    profile_name: string | null;
     warnings: string[];
   }> {
     return this.transport.send(
@@ -206,8 +213,12 @@ export class VpnHubClient {
       {
         method: 'PUT',
         body: JSON.stringify({
+          name: input.name,
           authentication: input.authentication,
-          driver_config: input.driverConfig
+          driver_config: input.driverConfig,
+          credentials: input.credentials,
+          username: input.username ?? '',
+          password: input.password ?? ''
         })
       }
     );

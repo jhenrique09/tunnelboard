@@ -235,6 +235,13 @@ configured VPN containers and sing-box, stop only sing-box, or stop only the VPN
 containers. **Quit VPN Hub UI** stops only the tray and Python web server; it does
 not stop containers or host routing.
 
+Every stopped connection has an **Edit** action. The shared editor can rename the
+connection, choose any authentication method declared by its driver, update the
+driver's field-based settings, and keep, replace, or remove protected credentials.
+Its driver and allocated SOCKS port do not change. Saving removes the stopped
+container so the next **Start** recreates it with the edited configuration; routes
+and the imported bundle remain local and are preserved.
+
 On macOS, an installed privileged helper starts under `launchd`. After routes have
 been applied once, its enabled state persists and it relaunches sing-box after a
 restart. Choosing **Only sing-box** disables that persisted state until routes are

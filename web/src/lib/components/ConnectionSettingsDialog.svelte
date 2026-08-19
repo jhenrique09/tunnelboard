@@ -1,7 +1,12 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import { VpnHubClient } from '$lib/api/client';
-  import type { AuthMethod, DriverInfo, VpnSummary } from '$lib/api/types';
+  import type {
+    AuthMethod,
+    CredentialUpdate,
+    DriverInfo,
+    VpnSummary
+  } from '$lib/api/types';
   import {
     authLabel,
     certificateDigest,
@@ -25,6 +30,7 @@
     onsaved: () => void | Promise<void>;
   } = $props();
 
+  let name = $state(untrack(() => vpn.name));
   let authentication = $state<AuthMethod>(untrack(() => vpn.authentication));
   let options = $state<Record<string, string>>(
     untrack(() =>
@@ -38,8 +44,18 @@
   let saving = $state(false);
   let error = $state('');
   let fingerprintVerified = $state(false);
+  let credentials = $state<CredentialUpdate>('keep');
+  let username = $state('');
+  let password = $state('');
 
   const fields = $derived(gatewayFields(driver, authentication));
+  const supportsStoredCredentials = $derived(
+    driver.auth_methods.includes('password') || driver.auth_methods.includes('otp')
+  );
+  const validName = $derived(/^[a-z][a-z0-9-]{0,62}$/.test(name));
+  const validCredentials = $derived(
+    credentials !== 'replace' || (username.length > 0 && password.length > 0)
+  );
   $effect(() => {
     const defaults = Object.fromEntries(
       fields
@@ -80,7 +96,10 @@
     options = { ...options, trusted_cert: suggestedDigest };
   }
 
-  function driverConfig(): Record<string, string | number> {
+  function driverConfig(): Record<string, string | number | boolean | null> {
+    if (driver.needs_profile) {
+      return { ...vpn.driver_config };
+    }
     const config: Record<string, string | number> = {};
     for (const field of fields) {
       const value = (options[field.name] ?? '').trim();
@@ -92,14 +111,25 @@
 
   async function save(event: Event) {
     event.preventDefault();
-    if (saving || missingRequired.length || invalidNumbers.length) return;
+    if (
+      saving ||
+      !validName ||
+      !validCredentials ||
+      missingRequired.length ||
+      invalidNumbers.length
+    ) return;
     saving = true;
     error = '';
     try {
       await client.updateVpnConfiguration(vpn.id, {
+        name,
         authentication,
-        driverConfig: driverConfig()
+        driverConfig: driverConfig(),
+        credentials,
+        username: credentials === 'replace' ? username : '',
+        password: credentials === 'replace' ? password : ''
       });
+      password = '';
       await onsaved();
     } catch (reason) {
       error = reason instanceof Error ? reason.message : 'Could not save the connection.';
@@ -119,8 +149,8 @@
   <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="settings-title">
     <header>
       <div>
-        <p class="eyebrow">{vpn.name}</p>
-        <h2 id="settings-title">Connection configuration</h2>
+        <p class="eyebrow">{driver.label}</p>
+        <h2 id="settings-title">Edit connection</h2>
       </div>
       <button class="close" aria-label="Close" disabled={saving} onclick={onclose}>×</button>
     </header>
@@ -146,6 +176,38 @@
             onclick={useVerifiedFingerprint}
           >{suggestionApplied ? 'Fingerprint ready to save' : 'Use new fingerprint'}</button>
         </section>
+      {/if}
+
+      <label>
+        Connection identifier
+        <input
+          bind:value={name}
+          autocomplete="off"
+          disabled={saving}
+          maxlength="63"
+          placeholder="company-vpn"
+        />
+        <small>
+          Lowercase letters, numbers and hyphens. Renaming preserves the SOCKS port and
+          routes, and renames the managed profile file when one exists.
+        </small>
+      </label>
+      {#if name && !validName}
+        <p class="error">Use a safe identifier such as company-vpn.</p>
+      {/if}
+
+      <div class="read-only-field">
+        <span>Connection driver</span>
+        <strong>{driver.label}</strong>
+        <small>The driver cannot be changed because it determines the profile format and container image.</small>
+      </div>
+
+      {#if vpn.profile_name}
+        <div class="read-only-field">
+          <span>Imported profile</span>
+          <code>{vpn.profile_name}</code>
+          <small>The managed filename follows the connection identifier when you rename it.</small>
+        </div>
       {/if}
 
       <label>
@@ -179,6 +241,42 @@
         </label>
       {/each}
 
+      {#if supportsStoredCredentials || vpn.credentials_configured}
+        <fieldset>
+          <legend>Stored credentials</legend>
+          <label>
+            Credential action
+            <select bind:value={credentials} disabled={saving}>
+              <option value="keep">
+                {vpn.credentials_configured ? 'Keep current credentials' : 'Keep without stored credentials'}
+              </option>
+              {#if supportsStoredCredentials}
+                <option value="replace">
+                  {vpn.credentials_configured ? 'Replace credentials' : 'Store credentials'}
+                </option>
+              {/if}
+              {#if vpn.credentials_configured}
+                <option value="remove">Remove stored credentials</option>
+              {/if}
+            </select>
+            <small>Stored values are never displayed. They are used only when the driver requests them.</small>
+          </label>
+          {#if credentials === 'replace'}
+            <label>
+              Username
+              <input bind:value={username} autocomplete="username" disabled={saving} maxlength="1024" />
+            </label>
+            <label>
+              Password
+              <input type="password" bind:value={password} autocomplete="new-password" disabled={saving} maxlength="1024" />
+            </label>
+            {#if !validCredentials}
+              <p class="error">Fill in both username and password.</p>
+            {/if}
+          {/if}
+        </fieldset>
+      {/if}
+
       {#if missingRequired.length}
         <p class="error">Fill in: {missingRequired.join(', ')}.</p>
       {/if}
@@ -187,15 +285,15 @@
       {/if}
       {#if error}<p class="error" role="alert">{error}</p>{/if}
       <p class="notice">
-        Saving preserves routes and local credentials. Start the stopped connection to use the
-        new configuration.
+        Saving preserves routes and the allocated SOCKS port. The stopped container is removed
+        so the next Start recreates it with this configuration.
       </p>
     </form>
 
     <footer>
       <button class="button secondary" disabled={saving} onclick={onclose}>Cancel</button>
-      <button class="button" disabled={saving || missingRequired.length > 0 || invalidNumbers.length > 0} onclick={save}>
-        Save configuration
+      <button class="button" disabled={saving || !validName || !validCredentials || missingRequired.length > 0 || invalidNumbers.length > 0} onclick={save}>
+        Save changes
       </button>
     </footer>
   </div>
@@ -219,6 +317,12 @@
   .certificate-review .button { justify-self: start; }
   label { display: grid; gap: 0.4rem; color: var(--muted); font-size: 0.74rem; font-weight: 750; }
   label span { font-weight: 400; }
+  .read-only-field { display: grid; gap: 0.4rem; padding: 0.8rem; border: 1px solid var(--line); }
+  .read-only-field > span, legend { color: var(--muted); font-size: 0.74rem; font-weight: 750; }
+  .read-only-field strong { font-size: 0.82rem; }
+  .read-only-field code { color: var(--text); font-size: 0.75rem; }
+  fieldset { display: grid; gap: 0.85rem; margin: 0; padding: 1rem; border: 1px solid var(--line); }
+  legend { padding: 0 0.35rem; }
   small { color: #60727e; font-size: 0.7rem; font-weight: 400; line-height: 1.45; }
   .notice { margin: 0; padding: 0.8rem; border: 1px solid var(--line); color: var(--muted); font-size: 0.72rem; line-height: 1.5; }
   .error { margin: 0; color: var(--coral); font-size: 0.76rem; }

@@ -247,7 +247,11 @@ describe('driver and sign-in endpoints', () => {
     const transport = new RecordingTransport();
     const client = new VpnHubClient(transport);
     await client.updateVpnConfiguration('customer a', {
+      name: 'department-vpn',
       authentication: 'saml',
+      credentials: 'replace',
+      username: 'alice',
+      password: 'secret',
       driverConfig: {
         gateway: 'vpn.department.example',
         port: 443,
@@ -259,12 +263,16 @@ describe('driver and sign-in endpoints', () => {
     expect(transport.calls[0].init?.method).toBe('PUT');
     expect(transport.calls[0].init?.body).toBe(
       JSON.stringify({
+        name: 'department-vpn',
         authentication: 'saml',
         driver_config: {
           gateway: 'vpn.department.example',
           port: 443,
           sso_port: 8020
-        }
+        },
+        credentials: 'replace',
+        username: 'alice',
+        password: 'secret'
       })
     );
   });

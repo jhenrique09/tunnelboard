@@ -288,10 +288,13 @@ válido chegar, a tentativa termina como `auth_timeout` e permanece parada até 
 nova ação do operador. O log registra se o gateway aceitou ou recusou o callback,
 sem registrar o identificador da sessão.
 
-O método e a porta são configurados no botão **Configure** do card Fortinet, com a
-conexão parada. Ao escolher **Single sign-on in your browser**, `sso_port` usa `8020`
-por padrão e só precisa ser alterado se o gateway anunciar outro valor; rotas e
-credenciais locais existentes são preservadas. Fechar o diálogo
+O método e a porta são configurados no botão **Edit** do card, com a conexão parada.
+Ao escolher **Single sign-on in your browser** no Fortinet, `sso_port` usa `8020` por
+padrão e só precisa ser alterado se o gateway anunciar outro valor. O mesmo diálogo
+permite renomear qualquer conexão, trocar seu método entre os declarados pelo driver
+e manter, substituir ou remover as credenciais protegidas. O índice e a porta SOCKS
+são preservados; o driver não é editável porque determina o formato do perfil e a
+imagem. Fechar o diálogo
 de autenticação cancela a tentativa em vez de deixar o container aguardando, e uma
 operação pendente bloqueia apenas as ações do próprio card. O botão **Stop** desse
 card continua disponível como saída de emergência enquanto início, autenticação ou
@@ -469,8 +472,9 @@ Funcionalidades disponíveis nesta fase:
   `tunnel` e `socks`, com atualização manual;
 - start, stop, restart, teste, exclusão somente do container e remoção completa da
   VPN com confirmação digitada;
-- edição do gateway e do método de autenticação nos cards Fortinet parados, com
-  porta de callback SAML padrão `8020` e possibilidade de sobrescrita;
+- edição de qualquer conexão parada, incluindo renomeação, método de autenticação,
+  manutenção, substituição ou remoção de credenciais e campos declarados pelo
+  driver; a porta de callback SAML do Fortinet usa `8020` por padrão;
 - cadastro com normalização e validação imediatas na própria UI, edição atômica,
   transferência e remoção de rotas por domínio, IP ou CIDR, com nome DNS local
   opcional para destinos IP; o backend repete a validação no salvamento;

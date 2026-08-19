@@ -133,6 +133,8 @@ export interface VpnSummary {
   driver_label: string;
   authentication: AuthMethod;
   driver_config: Record<string, string | number | boolean | null>;
+  /** Managed primary profile filename, or null for field-configured drivers. */
+  profile_name: string | null;
   driver_state: string | null;
   error_code: string | null;
   tunnel_interface: string | null;
@@ -179,6 +181,8 @@ export interface RouteInput {
   alias?: string;
   transfer?: boolean;
 }
+
+export type CredentialUpdate = 'keep' | 'replace' | 'remove';
 
 export interface ApiErrorBody {
   code: string;

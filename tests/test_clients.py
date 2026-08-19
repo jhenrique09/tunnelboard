@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from vpnhub.clients import ClientFileStore, ClientImport, ClientService
+from vpnhub.clients import ClientFileStore, ClientImport, ClientService, ClientUpdate
 from vpnhub.errors import VpnHubError
 from vpnhub.storage import ConfigRepository
 
@@ -279,6 +279,156 @@ class ClientServiceTestCase(unittest.TestCase):
                 )
 
             self.assertEqual(config.read_bytes(), before)
+
+    def test_connection_edit_renames_profile_and_replaces_credentials(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root, config, service = self.make_service(temporary)
+            created, _warnings = service.create(
+                ClientImport(
+                    "alpha",
+                    "company.ovpn",
+                    PROFILE + b"ca support.pem\n",
+                    "alice",
+                    "old secret",
+                    support_files=(("support.pem", b"certificate authority"),),
+                )
+            )
+            document = json.loads(config.read_text(encoding="utf-8"))
+            document["clients"][0]["domains"] = ["service.internal.example"]
+            config.write_text(json.dumps(document), encoding="utf-8")
+
+            updated, warnings = service.update(
+                "alpha",
+                ClientUpdate(
+                    name="renamed",
+                    authentication="otp",
+                    credentials="replace",
+                    username="bob",
+                    password="new secret",
+                ),
+            )
+
+            self.assertEqual(updated.name, "renamed")
+            self.assertEqual(updated.index, created.index)
+            self.assertEqual(updated.socks_port, created.socks_port)
+            self.assertEqual(updated.authentication.value, "otp")
+            self.assertEqual(updated.domains, ("service.internal.example",))
+            self.assertEqual(updated.config, "renamed.ovpn")
+            self.assertEqual(warnings, [])
+            self.assertFalse((root / "clients/alpha").exists())
+            self.assertTrue((root / "clients/renamed/renamed.ovpn").is_file())
+            self.assertTrue((root / "clients/renamed/support.pem").is_file())
+            credentials = (root / "clients/renamed/.env").read_text(encoding="utf-8")
+            self.assertIn('VPN_USERNAME="bob"', credentials)
+            self.assertIn('VPN_PASSWORD="new secret"', credentials)
+            self.assertNotIn("old secret", credentials)
+            self.assertFalse((root / "generated/clients/alpha").exists())
+            self.assertTrue((root / "generated/clients/renamed/compose.yaml").is_file())
+
+    def test_connection_edit_can_remove_credentials_without_renaming(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root, _config, service = self.make_service(temporary)
+            service.create(
+                ClientImport("alpha", "alpha.ovpn", PROFILE, "alice", "secret")
+            )
+
+            service.update(
+                "alpha",
+                ClientUpdate(
+                    name="alpha",
+                    authentication="certificate",
+                    credentials="remove",
+                ),
+            )
+
+            self.assertFalse((root / "clients/alpha/.env").exists())
+
+    def test_connection_edit_validates_before_runtime_cleanup(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            _root, _config, service = self.make_service(temporary)
+            service.create(ClientImport("alpha", "alpha.ovpn", PROFILE))
+            cleanup_calls = []
+
+            with self.assertRaisesRegex(VpnHubError, "cannot perform"):
+                service.update(
+                    "alpha",
+                    ClientUpdate(name="alpha", authentication="saml"),
+                    before_commit=lambda client: cleanup_calls.append(client.name),
+                )
+
+            self.assertEqual(cleanup_calls, [])
+
+    def test_manually_registered_field_connection_can_be_renamed(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root, config, service = self.make_service(temporary)
+            document = json.loads(config.read_text(encoding="utf-8"))
+            document["clients"] = [
+                {
+                    "name": "gateway-a",
+                    "index": 1,
+                    "driver": "fortinet",
+                    "authentication": "password",
+                    "driver_config": {"gateway": "vpn.example"},
+                    "domains": [],
+                    "internal_dns": None,
+                    "subnets": [],
+                    "aliases": [],
+                    "test_hosts": [],
+                    "databases": [],
+                }
+            ]
+            config.write_text(json.dumps(document), encoding="utf-8")
+
+            updated, _warnings = service.update(
+                "gateway-a",
+                ClientUpdate(
+                    name="gateway-renamed",
+                    authentication="password",
+                    driver_options={"gateway": "vpn.example"},
+                ),
+            )
+
+            self.assertEqual(updated.name, "gateway-renamed")
+            self.assertTrue((root / "clients/gateway-renamed").is_dir())
+
+    def test_connection_edit_rolls_back_name_profile_and_credentials(self):
+        calls = 0
+
+        def fail_update(settings, skip_host_checks):
+            nonlocal calls
+            calls += 1
+            if calls == 2:
+                raise VpnHubError("generation failed")
+            from vpnhub.core import generate
+
+            return generate(settings, skip_host_checks=skip_host_checks)
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root, config, service = self.make_service(temporary, fail_update)
+            service.create(
+                ClientImport("alpha", "alpha.ovpn", PROFILE, "alice", "old secret")
+            )
+            before = config.read_bytes()
+
+            with self.assertRaisesRegex(VpnHubError, "generation failed"):
+                service.update(
+                    "alpha",
+                    ClientUpdate(
+                        name="renamed",
+                        authentication="otp",
+                        credentials="replace",
+                        username="bob",
+                        password="new secret",
+                    ),
+                )
+
+            self.assertEqual(config.read_bytes(), before)
+            self.assertTrue((root / "clients/alpha/alpha.ovpn").is_file())
+            self.assertFalse((root / "clients/renamed").exists())
+            credentials = (root / "clients/alpha/.env").read_text(encoding="utf-8")
+            self.assertIn("old secret", credentials)
+            self.assertNotIn("new secret", credentials)
+            self.assertTrue((root / "generated/clients/alpha/compose.yaml").is_file())
 
     def test_imported_profile_configuration_cannot_be_replaced_by_fields(self):
         with tempfile.TemporaryDirectory() as temporary:

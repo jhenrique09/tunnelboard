@@ -26,6 +26,7 @@ from .clients import (
     ClientFileStore,
     ClientImport,
     ClientService,
+    ClientUpdate,
 )
 from .containers import (
     DEFAULT_LOG_TAIL,
@@ -151,10 +152,14 @@ class AuthSubmitRequest(BaseModel):
 class ConnectionConfigurationRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    name: str | None = Field(default=None, min_length=1, max_length=63)
     authentication: str = Field(min_length=1, max_length=32)
     driver_config: dict[str, str | int | float | bool | None] = Field(
         max_length=MAX_DRIVER_OPTIONS
     )
+    credentials: Literal["keep", "replace", "remove"] = "keep"
+    username: str = Field(default="", max_length=1024)
+    password: str = Field(default="", max_length=1024)
 
 
 PrerequisiteChecker = Callable[..., PrerequisiteReport]
@@ -454,6 +459,7 @@ def create_app(
                     "driver_label": client.descriptor.label,
                     "authentication": client.authentication.value,
                     "driver_config": dict(client.driver_options),
+                    "profile_name": client.config,
                     "socks_port": client.socks_port,
                     "credentials_configured": has_stored_credentials(
                         config_path.resolve().parent, client
@@ -693,22 +699,35 @@ def create_app(
         client: str, payload: ConnectionConfigurationRequest
     ):
         settings, selected = selected_client(client)
-        if selected.descriptor.needs_profile:
-            raise VpnHubError(
-                f"{selected.descriptor.label} is configured by an imported profile"
-            )
         if containers.is_running(settings, selected):
             raise VpnHubError(
-                "stop the connection before changing its gateway or sign-in method"
+                "stop the connection before editing its configuration"
             )
         options = _validated_driver_options(payload.driver_config)
-        updated, warnings = clients.update_gateway(
-            client, payload.authentication, options
+        updated, warnings = clients.update(
+            client,
+            ClientUpdate(
+                name=payload.name or selected.name,
+                authentication=payload.authentication,
+                driver_options=options,
+                credentials=payload.credentials,
+                username=payload.username,
+                password=payload.password,
+            ),
+            # Configuration files are mounted into an isolated container. Removing
+            # the stopped instance after validation ensures its next Start recreates
+            # that mount and a rename cannot leave an old Compose project behind.
+            before_commit=lambda _current: containers.remove(settings, selected),
         )
+        states.delete(client)
+        if updated.name != client:
+            states.delete(updated.name)
         return {
+            "previous_client": client,
             "client": updated.name,
             "authentication": updated.authentication.value,
             "driver_config": dict(updated.driver_options),
+            "profile_name": updated.config,
             "warnings": warnings,
         }
 

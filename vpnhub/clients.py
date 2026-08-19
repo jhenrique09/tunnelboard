@@ -5,11 +5,12 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import stat
 import tempfile
 import threading
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Callable, Mapping
 
 from .core import (
     CLIENT_NAME_RE,
@@ -46,6 +47,24 @@ class ClientImport:
     @property
     def descriptor(self):
         return driver_for(self.driver)
+
+
+@dataclass(frozen=True)
+class ClientUpdate:
+    """Editable connection metadata and credential-store intent.
+
+    The driver itself and the allocated index are deliberately absent. Changing
+    either would turn an edit into a different connection or silently move its
+    loopback endpoint. Credentials use an explicit action so an empty browser
+    field can never erase the existing protected store by accident.
+    """
+
+    name: str
+    authentication: str
+    driver_options: Mapping[str, Any] = field(default_factory=dict)
+    credentials: str = "keep"
+    username: str = ""
+    password: str = ""
 
 
 def _safe_bundle_filename(filename: str) -> str:
@@ -207,6 +226,117 @@ class ClientFileStore:
         os.replace(staging, target)
         return target
 
+    def rename_bundle(
+        self,
+        current_name: str,
+        new_name: str,
+        current_config: str | None,
+        new_config: str | None,
+    ) -> bool:
+        """Rename one managed client directory and its primary profile atomically.
+
+        Supporting certificates and keys keep their names because the imported
+        profile can refer to them. Only the primary profile is named after the
+        connection by the importer and follows a connection rename.
+        """
+        if current_name == new_name:
+            return True
+        if not CLIENT_NAME_RE.fullmatch(new_name):
+            raise VpnHubError(
+                "client name must start with a lowercase letter and contain only "
+                "lowercase letters, digits, and hyphens"
+            )
+        source = self.clients_root / current_name
+        target = self.clients_root / new_name
+        if source.is_symlink():
+            raise VpnHubError(f"client directory is missing or unsafe: {current_name}")
+        if target.exists() or target.is_symlink():
+            raise VpnHubError(f"client directory already exists: {new_name}")
+        if not source.exists() and current_config is None and new_config is None:
+            target.mkdir(parents=True, mode=0o700)
+            return False
+        if not source.is_dir():
+            raise VpnHubError(f"client directory is missing or unsafe: {current_name}")
+        os.replace(source, target)
+        profile_renamed = False
+        try:
+            if current_config != new_config:
+                if current_config is None or new_config is None:
+                    raise VpnHubError("a profile-backed connection must keep its profile")
+                current_profile = target / current_config
+                new_profile = target / new_config
+                target_root = target.resolve()
+                if (
+                    not current_profile.resolve().is_relative_to(target_root)
+                    or current_profile.is_symlink()
+                    or not current_profile.is_file()
+                ):
+                    raise VpnHubError(
+                        f"client profile is missing or unsafe: {current_config}"
+                    )
+                if (
+                    not new_profile.resolve().is_relative_to(target_root)
+                    or new_profile.exists()
+                    or new_profile.is_symlink()
+                ):
+                    raise VpnHubError(
+                        f"the renamed profile would replace an existing file: {new_config}"
+                    )
+                new_profile.parent.mkdir(parents=True, exist_ok=True)
+                os.replace(current_profile, new_profile)
+                profile_renamed = True
+        except Exception:
+            if profile_renamed and current_config is not None and new_config is not None:
+                os.replace(target / new_config, target / current_config)
+            os.replace(target, source)
+            raise
+        return True
+
+    def credentials_snapshot(self, name: str) -> tuple[bytes, int] | None:
+        directory = self.clients_root / name
+        if directory.is_symlink():
+            raise VpnHubError(f"client directory is missing or unsafe: {name}")
+        if not directory.exists():
+            return None
+        if not directory.is_dir():
+            raise VpnHubError(f"client directory is missing or unsafe: {name}")
+        credentials = directory / ".env"
+        if credentials.is_symlink():
+            raise VpnHubError(f"refusing to read symlinked credentials for {name}")
+        if not credentials.exists():
+            return None
+        if not credentials.is_file():
+            raise VpnHubError(f"credentials path is not a regular file for {name}")
+        return credentials.read_bytes(), stat.S_IMODE(credentials.stat().st_mode)
+
+    def replace_credentials(self, name: str, content: bytes | None) -> None:
+        directory = self.clients_root / name
+        if directory.is_symlink():
+            raise VpnHubError(f"client directory is missing or unsafe: {name}")
+        if not directory.exists():
+            directory.mkdir(parents=True, mode=0o700)
+        if not directory.is_dir():
+            raise VpnHubError(f"client directory is missing or unsafe: {name}")
+        credentials = directory / ".env"
+        if credentials.is_symlink():
+            raise VpnHubError(f"refusing to replace symlinked credentials for {name}")
+        if content is None:
+            credentials.unlink(missing_ok=True)
+            return
+        descriptor, temporary_name = tempfile.mkstemp(
+            prefix=".credentials-", dir=directory
+        )
+        temporary = Path(temporary_name)
+        try:
+            with os.fdopen(descriptor, "wb") as stream:
+                stream.write(content)
+                stream.flush()
+                os.fsync(stream.fileno())
+            temporary.chmod(0o600)
+            os.replace(temporary, credentials)
+        finally:
+            temporary.unlink(missing_ok=True)
+
     def discard(self, staging: Path) -> None:
         if staging.parent.resolve() != self.staging_root.resolve():
             raise VpnHubError("refusing to discard an unexpected staging directory")
@@ -297,6 +427,127 @@ class ClientService:
                 self.repository.replace(original)
                 # Generation may have replaced part of the ignored runtime tree
                 # before it failed. Restore it from the source of truth as well.
+                try:
+                    self.generator(
+                        load_settings(self.repository.path), skip_host_checks=True
+                    )
+                except Exception:
+                    pass
+                raise
+            return updated, warnings
+
+    def update(
+        self,
+        current_name: str,
+        update: ClientUpdate,
+        before_commit: Callable[[Client], None] | None = None,
+    ) -> tuple[Client, list[str]]:
+        """Update one stopped connection's editable local registration.
+
+        The API owns the runtime precondition. This transaction owns the source of
+        truth, protected credential file, imported bundle name and generated tree;
+        if validation or generation fails, all four return to their prior state.
+        """
+        with self._lock:
+            original = self.repository.read()
+            parsed = parse_clients(original.get("clients", []))
+            current = next(
+                (client for client in parsed if client.name == current_name), None
+            )
+            if current is None:
+                raise VpnHubError(f"unknown client: {current_name}")
+            if not CLIENT_NAME_RE.fullmatch(update.name):
+                raise VpnHubError(
+                    "client name must start with a lowercase letter and contain only "
+                    "lowercase letters, digits, and hyphens"
+                )
+            if update.credentials not in {"keep", "replace", "remove"}:
+                raise VpnHubError("credentials must be keep, replace, or remove")
+            if update.credentials == "replace":
+                if not update.username or not update.password:
+                    raise VpnHubError(
+                        "username and password must both be provided when replacing credentials"
+                    )
+                credential_content = (
+                    f"VPN_USERNAME={_dotenv_value(update.username, 'username')}\n"
+                    f"VPN_PASSWORD={_dotenv_value(update.password, 'password')}\n"
+                ).encode("utf-8")
+            else:
+                if update.username or update.password:
+                    raise VpnHubError(
+                        "username and password are accepted only when replacing credentials"
+                    )
+                credential_content = None
+
+            method = parse_authentication(
+                update.authentication, current.driver, "authentication"
+            )
+            candidate = json.loads(json.dumps(original))
+            entry = next(
+                item
+                for item in candidate["clients"]
+                if isinstance(item, dict) and item.get("name") == current_name
+            )
+            new_config = current.config
+            if current.descriptor.needs_profile and current_name != update.name:
+                new_config = f"{update.name}{current.descriptor.profile_suffix}"
+                entry["config"] = new_config
+            entry["name"] = update.name
+            entry["authentication"] = method.value
+            entry["driver_config"] = dict(update.driver_options)
+            updated_clients = parse_clients(candidate["clients"])
+            updated = next(
+                client for client in updated_clients if client.name == update.name
+            )
+
+            credentials_before = self.files.credentials_snapshot(current_name)
+            directory_existed = (self.files.clients_root / current_name).is_dir()
+            if before_commit is not None:
+                # Runtime cleanup belongs to the caller, but happens only after the
+                # complete candidate and protected store have passed validation.
+                # A failure here leaves every persistent source untouched.
+                before_commit(current)
+            renamed = current_name != update.name
+            credentials_changed = update.credentials != "keep"
+            bundle_renamed = False
+            bundle_source_moved = False
+            credentials_applied = False
+            try:
+                if renamed:
+                    bundle_source_moved = self.files.rename_bundle(
+                        current_name, update.name, current.config, new_config
+                    )
+                    bundle_renamed = True
+                if update.credentials == "replace":
+                    self.files.replace_credentials(update.name, credential_content)
+                    credentials_applied = True
+                elif update.credentials == "remove":
+                    self.files.replace_credentials(update.name, None)
+                    credentials_applied = True
+                self.repository.replace(candidate)
+                warnings = self.generator(
+                    load_settings(self.repository.path), skip_host_checks=True
+                )
+            except Exception:
+                self.repository.replace(original)
+                if credentials_changed and credentials_applied:
+                    restore_content = (
+                        credentials_before[0] if credentials_before is not None else None
+                    )
+                    self.files.replace_credentials(update.name, restore_content)
+                    if credentials_before is not None:
+                        (self.files.clients_root / update.name / ".env").chmod(
+                            credentials_before[1]
+                        )
+                if bundle_renamed:
+                    if bundle_source_moved:
+                        self.files.rename_bundle(
+                            update.name, current_name, new_config, current.config
+                        )
+                    else:
+                        (self.files.clients_root / update.name).rmdir()
+                elif not directory_existed and credentials_applied:
+                    (self.files.clients_root / current_name).rmdir()
                 try:
                     self.generator(
                         load_settings(self.repository.path), skip_host_checks=True

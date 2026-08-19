@@ -394,6 +394,55 @@ class DriverApiTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(item["authentication"], "saml")
         self.assertEqual(item["driver_config"]["sso_port"], 8020)
 
+    async def test_a_stopped_connection_can_be_renamed_and_change_credentials(self):
+        response = await self.client.post(
+            "/api/v1/vpns",
+            data={
+                "name": "customer-a",
+                "driver": "fortinet",
+                "username": "alice",
+                "password": "old secret",
+                "driver_config": json.dumps({"gateway": "vpn.department.example"}),
+            },
+            headers=self.headers,
+        )
+        await self.wait_for(response.json()["operation"]["id"])
+        self.containers.running = False
+        self.containers.calls.clear()
+
+        response = await self.client.put(
+            "/api/v1/vpns/customer-a/configuration",
+            json={
+                "name": "department-vpn",
+                "authentication": "saml",
+                "driver_config": {
+                    "gateway": "vpn.department.example",
+                    "sso_port": 8020,
+                },
+                "credentials": "replace",
+                "username": "bob",
+                "password": "new secret",
+            },
+            headers=self.headers,
+        )
+
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["previous_client"], "customer-a")
+        self.assertEqual(response.json()["client"], "department-vpn")
+        self.assertIn(("remove", "customer-a"), self.containers.calls)
+        stored = json.loads(self.config.read_text(encoding="utf-8"))["clients"][0]
+        self.assertEqual(stored["name"], "department-vpn")
+        self.assertEqual(stored["index"], 1)
+        self.assertFalse((self.root / "clients/customer-a").exists())
+        credentials = (self.root / "clients/department-vpn/.env").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn('VPN_USERNAME="bob"', credentials)
+        self.assertIn('VPN_PASSWORD="new secret"', credentials)
+        items = (await self.client.get("/api/v1/vpns")).json()["items"]
+        self.assertEqual(items[0]["id"], "department-vpn")
+        self.assertIsNone(items[0]["profile_name"])
+
     async def test_fortinet_saml_configuration_defaults_a_missing_callback_port(self):
         response = await self.client.post(
             "/api/v1/vpns",
@@ -449,6 +498,34 @@ class DriverApiTestCase(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(response.status_code, 400)
         self.assertIn("stop the connection", response.json()["message"])
+
+    async def test_an_invalid_edit_does_not_remove_the_stopped_container(self):
+        response = await self.client.post(
+            "/api/v1/vpns",
+            data={
+                "name": "customer-a",
+                "driver": "fortinet",
+                "driver_config": json.dumps({"gateway": "vpn.department.example"}),
+            },
+            headers=self.headers,
+        )
+        await self.wait_for(response.json()["operation"]["id"])
+        self.containers.running = False
+        self.containers.calls.clear()
+
+        response = await self.client.put(
+            "/api/v1/vpns/customer-a/configuration",
+            json={
+                "name": "customer-a",
+                "authentication": "saml",
+                "driver_config": {},
+                "credentials": "keep",
+            },
+            headers=self.headers,
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertNotIn(("remove", "customer-a"), self.containers.calls)
 
     async def test_a_gateway_driver_refuses_an_uploaded_profile(self):
         response = await self.client.post(
