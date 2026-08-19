@@ -109,7 +109,12 @@ class AutostartManager:
         self.port = port
         self.system = system or platform.system()
         self.home = (home or Path.home()).resolve()
-        self.python_executable = (python_executable or Path(sys.executable)).resolve()
+        # A virtual environment's Python is commonly a symlink to the base
+        # interpreter. Keep that path intact: resolving it would make a login entry
+        # bypass the environment and lose the dependencies installed there.
+        self.python_executable = Path(
+            os.path.abspath(python_executable or sys.executable)
+        )
         self.project_root = project_root.resolve()
 
     @property

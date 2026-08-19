@@ -138,6 +138,27 @@ class AutostartManagerTestCase(unittest.TestCase):
             with self.assertRaisesRegex(VpnHubError, "unmanaged autostart entry"):
                 manager.disable()
 
+    def test_virtual_environment_executable_symlink_is_preserved(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            base_python = root / "base/bin/python"
+            base_python.parent.mkdir(parents=True)
+            base_python.touch()
+            virtualenv_python = root / ".venv/bin/python"
+            virtualenv_python.parent.mkdir(parents=True)
+            virtualenv_python.symlink_to(base_python)
+
+            manager = AutostartManager(
+                root / "clients.json",
+                port=8844,
+                system="Darwin",
+                home=root / "home",
+                python_executable=virtualenv_python,
+                project_root=root,
+            )
+
+            self.assertEqual(manager.arguments[0], str(virtualenv_python))
+
     def test_linux_arguments_use_desktop_entry_quoting(self):
         command = desktop_exec(["/Project Root/python", "value$with`characters"])
         self.assertEqual(
