@@ -683,7 +683,7 @@ pode ser sobrescrito explicitamente, mas isso normalmente deixa de ser necessár
 | `authentication` | Método usado por esta conexão: `password`, `certificate`, `otp`, `saml`, `oidc` ou `device`. Precisa estar entre os que o driver declara. |
 | `config` | Caminho seguro para o perfil, relativo a `clients/<name>/`. Só para drivers que importam perfil; a extensão exigida vem do driver. |
 | `driver_config` | Campos tipados do driver, como `gateway`, `port`, `realm`, `trusted_cert` e `sso_port` no Fortinet, ou `endpoint` no Pangolin. Segredos nunca ficam aqui. |
-| `routes` | Lista ordenada de rotas. Cada item persiste explicitamente `type` (`domain`, `ip` ou `network`), `value` e, para IP, o `alias` opcional. Configurações antigas com `domains`, `subnets` e `aliases` continuam legíveis e são migradas na primeira edição. |
+| `routes` | Lista ordenada de rotas. Cada item persiste explicitamente `type` (`domain`, `ip` ou `network`), `value` e, para IP, o `alias` opcional. Os campos antigos `domains`, `subnets` e `aliases` não são aceitos. |
 | `internal_dns` | Override opcional do DNS interno para gateways que não anunciam servidores DNS. |
 | `test_hosts` | Nomes internos resolvidos por `test` e roteados por este cliente. |
 | `databases` | Alvos TCP verificados por `test`; hostnames também viram rotas exatas. |

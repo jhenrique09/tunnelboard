@@ -433,141 +433,80 @@ def parse_clients(items: list[Any]) -> tuple[Client, ...]:
             driver_options = dict(driver_options)
             driver_options.setdefault("sso_port", DEFAULT_FORTINET_SAML_PORT)
 
-        route_items = item.get("routes")
+        for legacy_key in ("domains", "subnets", "aliases"):
+            if legacy_key in item:
+                raise VpnHubError(
+                    f"{label}.{legacy_key} is no longer supported; use {label}.routes"
+                )
+        route_items = require_list(item.get("routes", []), f"{label}.routes")
         configured_routes: list[ConfiguredRoute] = []
         parsed_domains: list[str] = []
         subnets: list[ipaddress.IPv4Network | ipaddress.IPv6Network] = []
         aliases: list[LocalAlias] = []
-
-        if route_items is not None:
-            for legacy_key in ("domains", "subnets", "aliases"):
-                legacy_value = item.get(legacy_key, [])
-                if legacy_value not in (None, []):
-                    raise VpnHubError(
-                        f"{label}.routes cannot be combined with {label}.{legacy_key}"
-                    )
-            alias_names: set[str] = set()
-            alias_addresses: set[ipaddress.IPv4Address | ipaddress.IPv6Address] = set()
-            for offset, raw_route in enumerate(require_list(route_items, f"{label}.routes")):
-                route_label = f"{label}.routes[{offset}]"
-                route = require_object(raw_route, route_label)
-                unsupported = set(route) - {"type", "value", "alias"}
-                if unsupported:
-                    raise VpnHubError(
-                        f"{route_label} contains unsupported fields: "
-                        + ", ".join(sorted(unsupported))
-                    )
-                route_type = require_string(route.get("type"), f"{route_label}.type")
-                route_value = require_string(route.get("value"), f"{route_label}.value")
-                alias_value = route.get("alias")
-                if route_type == "domain":
-                    if alias_value is not None:
-                        raise VpnHubError(f"{route_label}.alias is supported only for IP routes")
-                    value = normalized_domain_pattern(route_value, f"{route_label}.value")
-                    parsed_domains.append(value)
-                    configured_routes.append(ConfiguredRoute("domain", value))
-                    continue
-                if route_type == "ip":
-                    try:
-                        raw_address = route_value.strip()
-                        if "/" in raw_address:
-                            network = ipaddress.ip_network(raw_address, strict=True)
-                            if network.prefixlen != network.max_prefixlen:
-                                raise ValueError("an IP route must identify exactly one address")
-                            address = network.network_address
-                        else:
-                            address = ipaddress.ip_address(raw_address)
-                    except ValueError as error:
-                        raise VpnHubError(
-                            f"invalid {route_label}.value: {error}"
-                        ) from error
-                    alias_name = (
-                        normalized_domain(alias_value, f"{route_label}.alias")
-                        if alias_value is not None
-                        else None
-                    )
-                    subnet = ipaddress.ip_network(address)
-                    if alias_name:
-                        if alias_name in alias_names:
-                            raise VpnHubError(f"{label}.routes contains duplicate alias {alias_name}")
-                        if address in alias_addresses:
-                            raise VpnHubError(
-                                f"{label}.routes contains more than one alias for {address}"
-                            )
-                        alias_names.add(alias_name)
-                        alias_addresses.add(address)
-                        aliases.append(LocalAlias(alias_name, address))
-                    subnets.append(subnet)
-                    configured_routes.append(ConfiguredRoute("ip", str(address), alias_name))
-                    continue
-                if route_type != "network":
-                    raise VpnHubError(
-                        f"{route_label}.type must be domain, ip, or network"
-                    )
+        alias_names: set[str] = set()
+        alias_addresses: set[ipaddress.IPv4Address | ipaddress.IPv6Address] = set()
+        for offset, raw_route in enumerate(route_items):
+            route_label = f"{label}.routes[{offset}]"
+            route = require_object(raw_route, route_label)
+            unsupported = set(route) - {"type", "value", "alias"}
+            if unsupported:
+                raise VpnHubError(
+                    f"{route_label} contains unsupported fields: "
+                    + ", ".join(sorted(unsupported))
+                )
+            route_type = require_string(route.get("type"), f"{route_label}.type")
+            route_value = require_string(route.get("value"), f"{route_label}.value")
+            alias_value = route.get("alias")
+            if route_type == "domain":
                 if alias_value is not None:
                     raise VpnHubError(f"{route_label}.alias is supported only for IP routes")
+                value = normalized_domain_pattern(route_value, f"{route_label}.value")
+                parsed_domains.append(value)
+                configured_routes.append(ConfiguredRoute("domain", value))
+                continue
+            if route_type == "ip":
                 try:
-                    subnet = ipaddress.ip_network(route_value.strip(), strict=True)
+                    raw_address = route_value.strip()
+                    if "/" in raw_address:
+                        network = ipaddress.ip_network(raw_address, strict=True)
+                        if network.prefixlen != network.max_prefixlen:
+                            raise ValueError("an IP route must identify exactly one address")
+                        address = network.network_address
+                    else:
+                        address = ipaddress.ip_address(raw_address)
                 except ValueError as error:
-                    raise VpnHubError(
-                        f"invalid {route_label}.value: {error}"
-                    ) from error
-                subnets.append(subnet)
-                configured_routes.append(ConfiguredRoute("network", str(subnet)))
-        else:
-            parsed_domains = [
-                normalized_domain_pattern(value, f"{label}.domains[{offset}]")
-                for offset, value in enumerate(
-                    require_list(item.get("domains", []), f"{label}.domains")
+                    raise VpnHubError(f"invalid {route_label}.value: {error}") from error
+                alias_name = (
+                    normalized_domain(alias_value, f"{route_label}.alias")
+                    if alias_value is not None
+                    else None
                 )
-            ]
-            subnet_values = require_list(item.get("subnets", []), f"{label}.subnets")
-            for offset, value in enumerate(subnet_values):
-                try:
-                    subnet = ipaddress.ip_network(
-                        require_string(value, f"{label}.subnets[{offset}]"), strict=True
-                    )
-                except ValueError as error:
-                    raise VpnHubError(f"invalid {label}.subnets[{offset}]: {error}") from error
+                subnet = ipaddress.ip_network(address)
+                if alias_name:
+                    if alias_name in alias_names:
+                        raise VpnHubError(
+                            f"{label}.routes contains duplicate alias {alias_name}"
+                        )
+                    if address in alias_addresses:
+                        raise VpnHubError(
+                            f"{label}.routes contains more than one alias for {address}"
+                        )
+                    alias_names.add(alias_name)
+                    alias_addresses.add(address)
+                    aliases.append(LocalAlias(alias_name, address))
                 subnets.append(subnet)
-
-            alias_items = require_list(item.get("aliases", []), f"{label}.aliases")
-            alias_by_address: dict[
-                ipaddress.IPv4Address | ipaddress.IPv6Address, str
-            ] = {}
-            alias_names: set[str] = set()
-            for offset, raw_alias in enumerate(alias_items):
-                alias_label = f"{label}.aliases[{offset}]"
-                alias = require_object(raw_alias, alias_label)
-                alias_name = normalized_domain(alias.get("name"), f"{alias_label}.name")
-                try:
-                    alias_address = ipaddress.ip_address(
-                        require_string(alias.get("address"), f"{alias_label}.address")
-                    )
-                except ValueError as error:
-                    raise VpnHubError(f"invalid {alias_label}.address: {error}") from error
-                if alias_name in alias_names:
-                    raise VpnHubError(f"{label}.aliases contains duplicate name {alias_name}")
-                if alias_address in alias_by_address:
-                    raise VpnHubError(
-                        f"{label}.aliases contains more than one name for {alias_address}"
-                    )
-                alias_names.add(alias_name)
-                alias_by_address[alias_address] = alias_name
-                aliases.append(LocalAlias(alias_name, alias_address))
-            configured_routes.extend(
-                ConfiguredRoute("domain", value) for value in parsed_domains
-            )
-            configured_routes.extend(
-                ConfiguredRoute(
-                    "ip" if subnet.prefixlen == subnet.max_prefixlen else "network",
-                    str(subnet.network_address)
-                    if subnet.prefixlen == subnet.max_prefixlen
-                    else str(subnet),
-                    alias_by_address.get(subnet.network_address),
-                )
-                for subnet in subnets
-            )
+                configured_routes.append(ConfiguredRoute("ip", str(address), alias_name))
+                continue
+            if route_type != "network":
+                raise VpnHubError(f"{route_label}.type must be domain, ip, or network")
+            if alias_value is not None:
+                raise VpnHubError(f"{route_label}.alias is supported only for IP routes")
+            try:
+                subnet = ipaddress.ip_network(route_value.strip(), strict=True)
+            except ValueError as error:
+                raise VpnHubError(f"invalid {route_label}.value: {error}") from error
+            subnets.append(subnet)
+            configured_routes.append(ConfiguredRoute("network", str(subnet)))
 
         domains = tuple(parsed_domains)
         if len(domains) != len(set(domains)):

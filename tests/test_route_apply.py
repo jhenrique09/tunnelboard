@@ -273,15 +273,29 @@ if __name__ == "__main__":
 
 
 def vpn_client(name, index, *, subnets, aliases=None):
+    alias_by_address = {
+        item["address"]: item["name"] for item in (aliases or [])
+    }
     return {
         "name": name,
         "index": index,
         "driver": "openvpn",
         "config": f"{name}.ovpn",
-        "domains": [],
+        "routes": [
+            {
+                "type": "ip" if value.endswith(("/32", "/128")) else "network",
+                "value": value.split("/", 1)[0]
+                if value.endswith(("/32", "/128"))
+                else value,
+                **(
+                    {"alias": alias_by_address[value.split("/", 1)[0]]}
+                    if value.split("/", 1)[0] in alias_by_address
+                    else {}
+                ),
+            }
+            for value in subnets
+        ],
         "internal_dns": None,
-        "subnets": subnets,
-        "aliases": aliases or [],
         "test_hosts": [],
         "databases": [],
     }
@@ -353,7 +367,10 @@ class PendingClientsTestCase(unittest.TestCase):
             )
             self.install_current(source, target)
             document = json.loads(source.read_text(encoding="utf-8"))
-            document["clients"][1]["subnets"] = ["10.2.0.0/24", "10.9.0.0/24"]
+            document["clients"][1]["routes"] = [
+                {"type": "network", "value": "10.2.0.0/24"},
+                {"type": "network", "value": "10.9.0.0/24"},
+            ]
             source.write_text(json.dumps(document), encoding="utf-8")
 
             self.assertEqual(RouteApplyService().pending_clients(source), ("beta",))
@@ -384,7 +401,7 @@ class PendingClientsTestCase(unittest.TestCase):
             )
             self.install_current(source, target)
             document = json.loads(source.read_text(encoding="utf-8"))
-            document["clients"][0]["subnets"] = []
+            document["clients"][0]["routes"] = []
             source.write_text(json.dumps(document), encoding="utf-8")
 
             self.assertEqual(RouteApplyService().pending_clients(source), ("alpha",))

@@ -68,9 +68,8 @@ class ContainerServiceTestCase(unittest.TestCase):
                     "index": 1,
                     "driver": "openvpn",
                     "config": "alpha.ovpn",
-                    "domains": [],
+                    "routes": [],
                     "internal_dns": None,
-                    "subnets": [],
                     "test_hosts": [],
                     "databases": [],
                 }

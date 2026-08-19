@@ -25,15 +25,33 @@ def configuration(clients):
 
 
 def client(name, index, domains=None, subnets=None, aliases=None):
+    alias_by_address = {
+        item["address"]: item["name"] for item in (aliases or [])
+    }
+    routes = [
+        {"type": "domain", "value": value} for value in (domains or [])
+    ]
+    routes.extend(
+        {
+            "type": "ip" if value.endswith(("/32", "/128")) else "network",
+            "value": value.split("/", 1)[0]
+            if value.endswith(("/32", "/128"))
+            else value,
+            **(
+                {"alias": alias_by_address[value.split("/", 1)[0]]}
+                if value.split("/", 1)[0] in alias_by_address
+                else {}
+            ),
+        }
+        for value in (subnets or [])
+    )
     return {
         "name": name,
         "index": index,
         "driver": "openvpn",
         "config": f"{name}.ovpn",
-        "domains": domains or [],
+        "routes": routes,
         "internal_dns": "10.0.0.53" if domains else None,
-        "subnets": subnets or [],
-        "aliases": aliases or [],
         "test_hosts": [],
         "databases": [],
     }
@@ -51,6 +69,17 @@ class RouteServiceTestCase(unittest.TestCase):
             settings = load_settings(path)
             self.assertEqual(settings.clients[0].domains, ())
             self.assertEqual(settings.clients[0].subnets, ())
+
+    def test_legacy_route_arrays_are_rejected_instead_of_migrated(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "clients.json"
+            legacy = client("alpha", 1)
+            legacy.pop("routes")
+            legacy["subnets"] = ["198.51.100.0/24"]
+            path.write_text(json.dumps(configuration([legacy])), encoding="utf-8")
+
+            with self.assertRaisesRegex(VpnHubError, "subnets is no longer supported"):
+                load_settings(path)
 
     def test_ip_and_range_are_normalized(self):
         self.assertEqual(normalize_routes("ip", "10.0.0.7")[0].value, "10.0.0.7/32")

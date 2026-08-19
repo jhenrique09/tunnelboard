@@ -367,10 +367,15 @@ RESOLVER_CONFIG = {
             "index": 1,
             "driver": "openvpn",
             "config": "customer-a.ovpn",
-            "domains": ["corp.example.com"],
+            "routes": [
+                {"type": "domain", "value": "corp.example.com"},
+                {
+                    "type": "ip",
+                    "value": "192.168.5.64",
+                    "alias": "service.internal",
+                },
+            ],
             "internal_dns": "10.0.0.53",
-            "subnets": ["192.168.5.64/32"],
-            "aliases": [{"name": "pdmgproxy.internal", "address": "192.168.5.64"}],
             "test_hosts": [],
             "databases": [],
         }
@@ -395,7 +400,7 @@ class ResolverDomainsTestCase(unittest.TestCase):
 
         self.assertEqual(
             HELPER.routed_resolver_domains(config),
-            ("corp.example.com", "pdmgproxy.internal"),
+            ("corp.example.com", "service.internal"),
         )
 
     def test_nameserver_is_the_tun_address(self):

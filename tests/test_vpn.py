@@ -99,9 +99,11 @@ def valid_client(name="acme", index=1):
         "index": index,
         "driver": "openvpn",
         "config": f"{name}.ovpn",
-        "domains": [f"internal.{name}.example"],
+        "routes": [
+            {"type": "domain", "value": f"internal.{name}.example"},
+            {"type": "network", "value": "10.20.0.0/24"},
+        ],
         "internal_dns": "10.20.0.10",
-        "subnets": ["10.20.0.0/24"],
         "databases": [
             {
                 "name": "postgres-main",
@@ -352,23 +354,25 @@ class VpnHubTestCase(unittest.TestCase):
     def test_overlapping_cidrs_are_rejected(self):
         first = valid_client("alpha", 1)
         second = valid_client("beta", 2)
-        second["subnets"] = ["10.20.0.128/25"]
+        second["routes"][-1] = {"type": "network", "value": "10.20.0.128/25"}
         with self.assertRaisesRegex(vpn.VpnHubError, "ambiguous CIDR overlap"):
             self.write_config(base_config([first, second]))
 
     def test_parent_and_child_domains_across_clients_are_rejected(self):
         first = valid_client("alpha", 1)
         second = valid_client("beta", 2)
-        first["domains"] = ["*.example.internal"]
-        second["domains"] = ["api.example.internal"]
-        second["subnets"] = ["10.30.0.0/24"]
+        first["routes"][0] = {"type": "domain", "value": "*.example.internal"}
+        second["routes"] = [
+            {"type": "domain", "value": "api.example.internal"},
+            {"type": "network", "value": "10.30.0.0/24"},
+        ]
         second["internal_dns"] = "10.30.0.10"
         with self.assertRaisesRegex(vpn.VpnHubError, "ambiguous domain overlap"):
             self.write_config(base_config([first, second]))
 
     def test_domain_route_uses_fakeip_without_a_manual_internal_resolver(self):
         client = valid_client()
-        client["domains"] = ["service.example.com"]
+        client["routes"] = [{"type": "domain", "value": "service.example.com"}]
         client["internal_dns"] = None
         client["databases"] = []
         settings = self.write_config(base_config([client]))
@@ -391,7 +395,9 @@ class VpnHubTestCase(unittest.TestCase):
 
     def test_database_hostname_needs_no_manual_internal_resolver(self):
         client = valid_client()
-        client["domains"] = []
+        client["routes"] = [
+            route for route in client["routes"] if route["type"] != "domain"
+        ]
         client["internal_dns"] = None
 
         settings = self.write_config(base_config([client]))
@@ -404,7 +410,10 @@ class VpnHubTestCase(unittest.TestCase):
 
     def test_wildcard_domain_routes_only_subdomains(self):
         client = valid_client()
-        client["domains"] = ["*.service.example.com"]
+        client["routes"] = [
+            {"type": "domain", "value": "*.service.example.com"},
+            {"type": "network", "value": "10.20.0.0/24"},
+        ]
         client["databases"] = []
         settings = self.write_config(base_config([client]))
 
@@ -426,9 +435,10 @@ class VpnHubTestCase(unittest.TestCase):
                 "gateway": "vpn.department.example",
                 "sso_port": 8020,
             },
-            "domains": ["*.department.example"],
+            "routes": [
+                {"type": "domain", "value": "*.department.example"}
+            ],
             "internal_dns": None,
-            "subnets": [],
         }
         settings = self.write_config(base_config([client]))
 
@@ -462,7 +472,10 @@ class VpnHubTestCase(unittest.TestCase):
             profile="client\nremote vpn.service.example.com 443 tcp\n"
         )
         client = valid_client()
-        client["domains"] = ["*.service.example.com"]
+        client["routes"] = [
+            {"type": "domain", "value": "*.service.example.com"},
+            {"type": "network", "value": "10.20.0.0/24"},
+        ]
         client["internal_dns"] = None
         client["databases"] = []
         settings = self.write_config(base_config([client]))
@@ -502,12 +515,14 @@ class VpnHubTestCase(unittest.TestCase):
 
     def test_local_ip_alias_uses_fakeip_then_overrides_the_socks_destination(self):
         client = valid_client()
-        client["domains"] = []
         client["internal_dns"] = None
         client["databases"] = []
-        client["subnets"] = ["10.20.0.8/32"]
-        client["aliases"] = [
-            {"name": "database.internal", "address": "10.20.0.8"}
+        client["routes"] = [
+            {
+                "type": "ip",
+                "value": "10.20.0.8",
+                "alias": "database.internal",
+            }
         ]
         settings = self.write_config(base_config([client]))
 

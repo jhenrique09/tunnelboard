@@ -372,10 +372,8 @@ class ClientServiceTestCase(unittest.TestCase):
                     "driver": "fortinet",
                     "authentication": "password",
                     "driver_config": {"gateway": "vpn.example"},
-                    "domains": [],
+                    "routes": [],
                     "internal_dns": None,
-                    "subnets": [],
-                    "aliases": [],
                     "test_hosts": [],
                     "databases": [],
                 }

@@ -84,9 +84,8 @@ class PrerequisiteTestCase(unittest.TestCase):
                 "index": 1,
                 "driver": "openvpn",
                 "config": "alpha.ovpn",
-                "domains": [],
+                "routes": [],
                 "internal_dns": None,
-                "subnets": [],
                 "test_hosts": [],
                 "databases": [],
             }
@@ -305,9 +304,9 @@ class PrerequisiteTestCase(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             config = self.make_project_with_client(temporary)
             document = json.loads(config.read_text(encoding="utf-8"))
-            document["clients"][0]["subnets"] = [
-                "192.168.50.210/32",
-                "10.20.0.0/24",
+            document["clients"][0]["routes"] = [
+                {"type": "ip", "value": "192.0.2.210"},
+                {"type": "network", "value": "10.20.0.0/24"},
             ]
             config.write_text(json.dumps(document), encoding="utf-8")
             with (
@@ -318,7 +317,7 @@ class PrerequisiteTestCase(unittest.TestCase):
                 patch(
                     "vpnhub.prerequisites.local_interface_networks",
                     return_value=(
-                        ipaddress.ip_network("192.168.50.0/24"),
+                        ipaddress.ip_network("192.0.2.0/24"),
                         ipaddress.ip_network("10.20.0.128/25"),
                     ),
                 ),
@@ -338,8 +337,8 @@ class PrerequisiteTestCase(unittest.TestCase):
             [
                 {
                     "client": "alpha",
-                    "route": "192.168.50.210/32",
-                    "local_network": "192.168.50.0/24",
+                    "route": "192.0.2.210/32",
+                    "local_network": "192.0.2.0/24",
                 },
                 {
                     "client": "alpha",

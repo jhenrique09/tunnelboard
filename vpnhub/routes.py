@@ -194,7 +194,6 @@ class RouteService:
         alias: str | None = None,
     ) -> RoutePreview:
         document = self.repository.read()
-        self._migrate_routes(document)
         original = self._single_route(original_kind, original_value, "edit")
         owner = self._owner(document, target)
         self._remove_owned_route(owner, original, target)
@@ -221,7 +220,6 @@ class RouteService:
             clients = document.get("clients")
             if not isinstance(clients, list):
                 raise VpnHubError("clients must be a JSON array")
-            self._migrate_routes(document)
             if transfer:
                 self._remove_conflicts(clients, target, requested)
             owner = self._owner(document, target)
@@ -250,7 +248,6 @@ class RouteService:
             clients = document.get("clients")
             if not isinstance(clients, list):
                 raise VpnHubError("clients must be a JSON array")
-            self._migrate_routes(document)
             owner = self._owner(document, target)
             self._remove_owned_route(owner, original, target)
             conflicts = _conflicts(document, target, requested)
@@ -275,7 +272,6 @@ class RouteService:
             clients = document.get("clients")
             if not isinstance(clients, list):
                 raise VpnHubError("clients must be a JSON array")
-            self._migrate_routes(document)
             owner = self._owner(document, target)
             self._remove_owned_route(owner, route, target)
             parse_clients(clients)
@@ -307,31 +303,6 @@ class RouteService:
         if owner is None:
             raise VpnHubError(f"unknown client: {target}")
         return owner
-
-    @staticmethod
-    def _migrate_routes(document: ConfigDocument) -> None:
-        """Move legacy route arrays to the explicit, ordered route model on write."""
-        clients = document.get("clients")
-        if not isinstance(clients, list):
-            raise VpnHubError("clients must be a JSON array")
-        parsed = {client.name: client for client in parse_clients(clients)}
-        for item in clients:
-            if not isinstance(item, dict) or "routes" in item:
-                continue
-            client = parsed.get(item.get("name"))
-            if client is None:
-                continue
-            item["routes"] = [
-                {
-                    "type": route.type,
-                    "value": route.value,
-                    **({"alias": route.alias} if route.alias else {}),
-                }
-                for route in client.routes
-            ]
-            item.pop("domains", None)
-            item.pop("subnets", None)
-            item.pop("aliases", None)
 
     @staticmethod
     def _remove_owned_route(

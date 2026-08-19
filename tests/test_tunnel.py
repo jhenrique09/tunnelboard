@@ -200,7 +200,10 @@ class DriverDocumentTest(unittest.TestCase):
         self.assertEqual(payload["contract_version"], CONTRACT_VERSION)
 
     def test_the_internal_dns_server_becomes_the_in_tunnel_health_probe(self):
-        client = self.client(internal_dns="10.20.0.10", subnets=["10.20.0.0/24"])
+        client = self.client(
+            internal_dns="10.20.0.10",
+            routes=[{"type": "network", "value": "10.20.0.0/24"}],
+        )
         payload = build_driver_config(client).to_dict()
         self.assertEqual(payload["internal_probe"], {"host": "10.20.0.10", "port": 53})
 
@@ -283,7 +286,9 @@ class RuntimePreparationTest(unittest.TestCase):
                                 "sso_port": 8020,
                             },
                             "internal_dns": "10.20.0.10",
-                            "subnets": ["10.20.0.0/24"],
+                            "routes": [
+                                {"type": "network", "value": "10.20.0.0/24"}
+                            ],
                         }
                     ],
                 }
@@ -418,7 +423,10 @@ class AzureEndpointTest(unittest.TestCase):
                     "index": 4,
                     "driver": "azure",
                     "config": "azurevpnconfig.xml",
-                    "domains": ["*.vpn.azure.com", "*.microsoftonline.com"],
+                    "routes": [
+                        {"type": "domain", "value": "*.vpn.azure.com"},
+                        {"type": "domain", "value": "*.microsoftonline.com"},
+                    ],
                 }
             ]
         )[0]
