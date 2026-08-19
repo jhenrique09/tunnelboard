@@ -48,7 +48,7 @@ RUN set -eu; \
       echo "applying ${patch_file}"; patch -p1 --forward < "${patch_file}"; \
     done; \
     grep -q "int max_tries = 18;" src/http_server.c; \
-    grep -q 'trust_on_first_use' src/tunnel.c; \
+    grep -q 'cert_whitelist == NULL' src/tunnel.c; \
     ./autogen.sh \
  && ./configure --prefix=/usr --sysconfdir=/etc \
  && make -j"$(nproc)" \

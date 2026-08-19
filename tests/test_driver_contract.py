@@ -366,12 +366,13 @@ class DependencyDirectionTest(unittest.TestCase):
         patch_source = (
             image / "patches" / "0002-preserve-saml-session-on-first-use.patch"
         ).read_text(encoding="utf-8")
-        self.assertIn("+\tint\t\t\ttrust_on_first_use;", patch_source)
         self.assertIn("+\t\tif (add_trusted_cert", patch_source)
-        self.assertIn("+\t\ttunnel->config->trust_on_first_use = 0;", patch_source)
+        self.assertIn(
+            "+\tif (tunnel->config->cert_whitelist == NULL)", patch_source
+        )
 
         dockerfile = (image / "Dockerfile").read_text(encoding="utf-8")
-        self.assertIn("grep -q 'trust_on_first_use' src/tunnel.c", dockerfile)
+        self.assertIn("grep -q 'cert_whitelist == NULL' src/tunnel.c", dockerfile)
 
 
 if __name__ == "__main__":

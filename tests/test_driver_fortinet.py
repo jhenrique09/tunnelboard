@@ -144,11 +144,6 @@ class ArgumentTest(unittest.TestCase):
     def test_a_pinned_certificate_reaches_the_client(self):
         arguments = plugin()._arguments()
         self.assertIn(f"--trusted-cert={'a' * 64}", arguments)
-        self.assertNotIn("--trust-on-first-use", arguments)
-
-    def test_an_unpinned_certificate_uses_the_bounded_first_use_mode(self):
-        arguments = plugin(options={"trusted_cert": None})._arguments()
-        self.assertIn("--trust-on-first-use", arguments)
 
 
 class InterfaceDetectionTest(unittest.TestCase):

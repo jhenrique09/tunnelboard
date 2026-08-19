@@ -352,8 +352,6 @@ class FortinetPlugin(TunnelPlugin):
             arguments.append(f"--realm={str(config.option('realm'))}")
         if config.option("trusted_cert"):
             arguments.append(f"--trusted-cert={str(config.option('trusted_cert'))}")
-        else:
-            arguments.append("--trust-on-first-use")
         # Routes are needed for the tunnel to carry anything. DNS is set inside the
         # container so names the proxy is asked to reach resolve through the tunnel;
         # it does not touch the host resolver, which sing-box owns.
