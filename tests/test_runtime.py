@@ -117,6 +117,13 @@ class RuntimeAdapterTestCase(unittest.TestCase):
         self.assertIn("ping -c 1 -W 1 127.0.0.1", command[-1])
         self.assertNotIn("--privileged", command)
 
+    def test_a_driver_state_volume_can_be_removed_explicitly(self):
+        adapter = RuntimeAdapter("docker", "docker", "docker-engine")
+        self.assertEqual(
+            adapter.volume_remove_command("vpnhub-pangolin-3-state"),
+            ["docker", "volume", "rm", "vpnhub-pangolin-3-state"],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

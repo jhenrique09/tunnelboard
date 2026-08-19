@@ -61,6 +61,9 @@ class DriverDescriptor:
     capabilities_added: tuple[str, ...] = ("NET_ADMIN", "NET_RAW")
     devices: tuple[str, ...] = ()
     device_cgroup_rules: tuple[str, ...] = ()
+    # Persist only vendor session state that is explicitly reviewed. Compose uses
+    # a root-owned named volume so credentials never enter generated files.
+    persistent_state: bool = False
 
     @property
     def needs_profile(self) -> bool:
@@ -114,6 +117,7 @@ class DriverDescriptor:
             "capabilities_added": list(self.capabilities_added),
             "devices": list(self.devices),
             "device_cgroup_rules": list(self.device_cgroup_rules),
+            "persistent_state": self.persistent_state,
         }
 
 
@@ -176,6 +180,7 @@ DRIVERS: tuple[DriverDescriptor, ...] = (
         endpoint_option="endpoint",
         endpoint_is_url=True,
         devices=("/dev/net/tun:/dev/net/tun",),
+        persistent_state=True,
     ),
     DriverDescriptor(
         kind="azure",

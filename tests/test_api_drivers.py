@@ -110,7 +110,7 @@ class FakeContainerService:
     def restart(self, _settings, client):
         self.calls.append(("restart", client.name))
 
-    def remove(self, _settings, client):
+    def remove(self, _settings, client, *, purge_state=False):
         self.calls.append(("remove", client.name))
 
     def wait_ready(self, _settings, client, timeout=90):

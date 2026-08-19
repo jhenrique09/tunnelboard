@@ -25,6 +25,7 @@ from vpnhub_tunnel_contract import (  # noqa: E402
 from vpnhub_tunnel_pangolin.driver import (  # noqa: E402
     LOGIN_TIMEOUT,
     PangolinPlugin,
+    _active_account_matches_endpoint,
     _exit_node_host,
     _load_active_account,
     _resolve_udp_endpoint,
@@ -136,6 +137,7 @@ class BootstrapTest(unittest.IsolatedAsyncioTestCase):
                     "activeuserid": "user-placeholder",
                     "accounts": {
                         "user-placeholder": {
+                            "host": "https://pangolin.example/",
                             "sessiontoken": "session-placeholder",
                             "orgid": "organization-placeholder",
                             "olmcredentials": {
@@ -153,11 +155,78 @@ class BootstrapTest(unittest.IsolatedAsyncioTestCase):
                 account = _load_active_account()
 
         self.assertEqual(account["sessionToken"], "session-placeholder")
+        self.assertEqual(account["host"], "https://pangolin.example/")
         self.assertEqual(account["orgId"], "organization-placeholder")
         self.assertEqual(account["olmCredentials"]["id"], "device-placeholder")
         self.assertEqual(
             account["olmCredentials"]["secret"], "secret-placeholder"
         )
+
+    async def test_only_an_account_for_the_configured_origin_is_reused(self):
+        account = {
+            "host": "https://pangolin.example/",
+            "sessionToken": "session-placeholder",
+            "orgId": "organization-placeholder",
+            "olmCredentials": {
+                "id": "device-placeholder",
+                "secret": "secret-placeholder",
+            },
+        }
+        with patch(
+            "vpnhub_tunnel_pangolin.driver._load_active_account",
+            return_value=account,
+        ):
+            self.assertTrue(_active_account_matches_endpoint(config()))
+            self.assertFalse(
+                _active_account_matches_endpoint(
+                    config(options={"endpoint": "https://other.example"})
+                )
+            )
+
+    async def test_a_stored_account_approves_bootstrap_before_starting_olm(self):
+        driver = plugin()
+        endpoints = (Endpoint("198.51.100.20", 21820, "udp"),)
+        driver._bootstrap_endpoints = AsyncMock(return_value=endpoints)
+        driver._start_tunnel = AsyncMock()
+
+        with patch(
+            "vpnhub_tunnel_pangolin.driver._active_account_matches_endpoint",
+            return_value=True,
+        ):
+            await driver.start()
+
+        first = await driver.observe()
+        self.assertIs(first.state, TunnelState.CONNECTING)
+        self.assertEqual(first.transport_endpoints, endpoints)
+        driver._start_tunnel.assert_not_awaited()
+
+        await driver.observe()
+        driver._start_tunnel.assert_awaited_once_with()
+
+    async def test_an_unusable_stored_account_falls_back_to_device_login(self):
+        driver = plugin()
+        driver._bootstrap_endpoints = AsyncMock(
+            side_effect=ValueError("cached session rejected")
+        )
+        process = Mock()
+        process.start = AsyncMock()
+
+        with (
+            patch(
+                "vpnhub_tunnel_pangolin.driver._active_account_matches_endpoint",
+                return_value=True,
+            ),
+            patch(
+                "vpnhub_tunnel_pangolin.driver.SupervisedProcess",
+                return_value=process,
+            ) as supervised,
+        ):
+            await driver.start()
+
+        supervised.assert_called_once()
+        self.assertEqual(supervised.call_args.args[0][:2], ["pangolin", "login"])
+        process.start.assert_awaited_once_with()
+        process.close_stdin.assert_called_once_with()
 
     async def test_authenticated_exit_nodes_are_resolved_before_olm_starts(self):
         driver = plugin()

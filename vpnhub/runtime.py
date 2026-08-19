@@ -132,6 +132,9 @@ class RuntimeAdapter:
     def force_remove_command(self, name: str) -> list[str]:
         return [self.executable, "rm", "--force", name]
 
+    def volume_remove_command(self, name: str) -> list[str]:
+        return [self.executable, "volume", "rm", name]
+
 
 def _command_version(result: RunResult) -> str | None:
     output = (result.stdout or result.stderr or "").strip()

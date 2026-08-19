@@ -4,6 +4,7 @@ services:
   tunnel:
     image: $driver_image
     container_name: vpnhub-$client_name
+    hostname: $container_hostname
     # Everything dropped, then only what this driver's README documents as needed.
     cap_drop:
       - ALL
@@ -18,9 +19,10 @@ $extra_port_block
       # The root filesystem remains read-only. OpenVPN may update only this
       # generated resolver file when tunnel DNS becomes available.
       - ./resolv.conf:/etc/resolv.conf:rw
+$state_volume_mount
     tmpfs:
-      # Ephemeral runtime state only. The control socket lives here and is never
-      # published; nothing durable survives the container.
+      # Ephemeral control sockets and process state live here and are never
+      # published. A reviewed driver may receive a separate state volume above.
       - /run:size=32m,mode=0755
     read_only: true
     security_opt:
@@ -34,3 +36,4 @@ $extra_port_block
       start_period: 30s
       retries: 3
     restart: "on-failure:3"
+$state_volume_definition

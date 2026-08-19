@@ -401,6 +401,7 @@ class FakeTunnelAdapter:
 class FakeContainerService:
     def __init__(self):
         self.calls = []
+        self.purged = []
         self.wait_error = None
         self.running = False
         self.tunnels = FakeTunnelAdapter()
@@ -435,8 +436,10 @@ class FakeContainerService:
         self.calls.append(("restart", client.name))
         self.running = True
 
-    def remove(self, _settings, client):
+    def remove(self, _settings, client, *, purge_state=False):
         self.calls.append(("remove", client.name))
+        if purge_state:
+            self.purged.append(client.name)
         self.running = False
 
     def is_running(self, _settings, client):
@@ -734,6 +737,7 @@ class OnboardingApiTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(removed.json()["status"], "succeeded")
         self.assertEqual(removed.json()["result"]["client"], "alpha")
         self.assertIn(("remove", "alpha"), self.containers.calls)
+        self.assertIn("alpha", self.containers.purged)
         self.assertFalse((Path(self.temporary.name) / "clients/alpha").exists())
         self.assertEqual((await self.client.get("/api/v1/vpns")).json()["items"], [])
 

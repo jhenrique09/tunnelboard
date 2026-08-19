@@ -161,6 +161,41 @@ class ContainerServiceTestCase(unittest.TestCase):
             self.assertEqual(len(runner.calls), 1)
             self.assertIn("inspect", runner.calls[0])
 
+    def test_removing_a_connection_purges_its_persistent_driver_volume(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            settings, _client = self.make_settings(temporary)
+            payload = json.loads(settings.source.read_text(encoding="utf-8"))
+            entry = payload["clients"][0]
+            entry.pop("config")
+            entry.update(
+                {
+                    "driver": "pangolin",
+                    "authentication": "device",
+                    "driver_config": {"endpoint": "https://pangolin.example"},
+                }
+            )
+            settings.source.write_text(json.dumps(payload), encoding="utf-8")
+            settings = load_settings(settings.source)
+            client = settings.clients[0]
+            record_store(Path(temporary)).record(client.driver, TRUSTED_IMAGE)
+            runner = RecordingRunner(
+                [
+                    subprocess.CompletedProcess(
+                        [], 0, inspection({"Status": "exited", "Running": False}), ""
+                    ),
+                    subprocess.CompletedProcess([], 0, "", ""),
+                ]
+            )
+            runtime = RuntimeAdapter("docker", "docker", "docker-engine")
+
+            ContainerService(runner, lambda _preference: runtime).remove(
+                settings, client, purge_state=True
+            )
+
+            self.assertEqual(
+                runner.calls[-1][-3:], ["down", "--remove-orphans", "--volumes"]
+            )
+
     def test_a_container_compose_cannot_take_down_is_removed_by_name(self):
         with tempfile.TemporaryDirectory() as temporary:
             settings, client = self.make_settings(temporary)

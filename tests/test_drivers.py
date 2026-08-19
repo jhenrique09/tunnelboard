@@ -113,6 +113,12 @@ class RegistryTest(unittest.TestCase):
         self.assertTrue(pangolin.endpoint_is_url)
         self.assertEqual(pangolin.devices, ("/dev/net/tun:/dev/net/tun",))
 
+    def test_only_pangolin_persists_reviewed_vendor_session_state(self):
+        persistent = {
+            driver.kind for driver in DRIVERS if driver.persistent_state
+        }
+        self.assertEqual(persistent, {"pangolin"})
+
     def test_the_azure_driver_imports_a_vendor_profile_it_converts_itself(self):
         azure = DRIVERS_BY_KIND["azure"]
         self.assertEqual(azure.profile_suffix, ".xml")

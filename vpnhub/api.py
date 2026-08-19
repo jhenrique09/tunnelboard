@@ -686,7 +686,7 @@ def create_app(
 
         def work(update):
             update("removing_container", f"Removing the {client} container")
-            containers.remove(settings, selected)
+            containers.remove(settings, selected, purge_state=True)
             update("removing_registration", "Removing local profile, credentials and routes")
             removed, warnings = clients.remove(client)
             states.delete(client)

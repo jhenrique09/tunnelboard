@@ -15,6 +15,7 @@ from vpnhub_tunnel_contract import Observation, TunnelState
 from .core import (
     Client,
     Settings,
+    driver_state_volume_name,
     socks5_reachable,
     write_client_compose,
 )
@@ -328,7 +329,9 @@ class ContainerService:
         state, _image, _labels = parse_inspection(result.stdout)
         return state.get("Running") is True
 
-    def remove(self, settings: Settings, client: Client) -> None:
+    def remove(
+        self, settings: Settings, client: Client, *, purge_state: bool = False
+    ) -> None:
         """Take the container down, treating one that is already gone as removed.
 
         This is the operation an operator reaches for when something is wrong, so it
@@ -336,19 +339,28 @@ class ContainerService:
         succeed?". Nothing answering to the name is success, and a container Compose
         could not take down is removed by name instead. A container VPN Hub did not
         start is never removed: the name is not proof that it is ours.
+
+        Ordinary recreation preserves reviewed vendor state. ``purge_state`` is
+        reserved for deleting the VPN registration itself.
         """
         self._invalidate_socks_probe(client)
         runtime = self.runtime_resolver(settings.container_runtime)
         name = f"vpnhub-{client.name}"
         identity = self.identify(settings, client, runtime)
-        if identity.state == "missing":
+        state_volume = driver_state_volume_name(client) if purge_state else None
+        if identity.state == "missing" and state_volume is None:
             return
+        down = ["down", "--remove-orphans"]
+        if state_volume is not None:
+            down.append("--volumes")
         result = self.runner(
-            self._compose_command(settings, client, ["down", "--remove-orphans"])
+            self._compose_command(settings, client, down)
         )
         if result.returncode == 0:
             return
         detail = (result.stderr or result.stdout or "container removal failed").strip()
+        if identity.state == "missing":
+            raise VpnHubError(detail)
         if not identity.ours:
             raise VpnHubError(
                 f"a container named {name} is present that VPN Hub did not start; "
@@ -357,6 +369,11 @@ class ContainerService:
         forced = self.runner(runtime.force_remove_command(name))
         if forced.returncode != 0:
             raise VpnHubError((forced.stderr or forced.stdout or detail).strip())
+        if state_volume is not None:
+            volume = self.runner(runtime.volume_remove_command(state_volume))
+            volume_detail = (volume.stderr or volume.stdout or "").strip()
+            if volume.returncode != 0 and "no such volume" not in volume_detail.lower():
+                raise VpnHubError(volume_detail or "driver state volume removal failed")
 
     def logs(
         self,

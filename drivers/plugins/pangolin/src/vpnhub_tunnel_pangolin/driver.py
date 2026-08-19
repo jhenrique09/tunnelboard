@@ -39,7 +39,6 @@ from vpnhub_tunnel_agent.plugin import (
 from vpnhub_tunnel_agent.redact import redact_line
 from vpnhub_tunnel_agent.supervise import SupervisedProcess
 from vpnhub_tunnel_contract import (
-    RUNTIME_DIRECTORY,
     AuthMethod,
     Challenge,
     ChallengeResponse,
@@ -56,7 +55,7 @@ BINARY = "pangolin"
 INTERFACE = "pangolin"
 BOOTSTRAP_DNS = "127.0.0.11"
 SOCKET_PATH = Path("/var/run/olm.sock")
-HOME = Path(RUNTIME_DIRECTORY) / "pangolin-home"
+HOME = Path("/vpnhub/state")
 ACCOUNTS_PATH = HOME / ".config" / "pangolin" / "accounts.json"
 LOGIN_TIMEOUT = 180
 STATUS_TIMEOUT = 2.0
@@ -137,6 +136,7 @@ class PangolinPlugin(TunnelPlugin):
         self._transport_endpoints: tuple[Endpoint, ...] = ()
         self._resolved_peers: dict[str, tuple[Endpoint, ...]] = {}
         self._bootstrap_ready = False
+        self._bootstrap_approval_pending = False
         self._dns_proxy: str | None = None
         self._dns_configured = False
 
@@ -155,6 +155,20 @@ class PangolinPlugin(TunnelPlugin):
         self.context.request_pre_tunnel_dns(BOOTSTRAP_DNS)
 
     async def start(self) -> None:
+        if _active_account_matches_endpoint(self.context.config):
+            try:
+                self._bootstrap_transport_endpoints = await self._bootstrap_endpoints()
+            except ValueError:
+                # An expired or revoked cached session falls back to the normal
+                # device authorization instead of becoming a restart loop.
+                pass
+            else:
+                self._transport_endpoints = self._bootstrap_transport_endpoints
+                self._bootstrap_ready = True
+                self._bootstrap_approval_pending = True
+                self.context.log("reusing stored Pangolin device authorization")
+                return
+
         environment = os.environ.copy()
         environment.update(
             {
@@ -214,6 +228,13 @@ class PangolinPlugin(TunnelPlugin):
             return VendorState(TunnelState.FAILED, error_code=code, message=message)
 
         if self._tunnel is None:
+            if self._bootstrap_approval_pending:
+                self._bootstrap_approval_pending = False
+                return VendorState(
+                    TunnelState.CONNECTING,
+                    message="Approving Pangolin bootstrap transport endpoints",
+                    transport_endpoints=self._transport_endpoints,
+                )
             await self._advance_login()
             if self._failure is not None:
                 code, message = self._failure
@@ -515,6 +536,7 @@ class PangolinPlugin(TunnelPlugin):
             self._dns_proxy = None
             self._challenge = None
             self._bootstrap_ready = False
+            self._bootstrap_approval_pending = False
             self._bootstrap_transport_endpoints = ()
             self._transport_endpoints = ()
             self._resolved_peers.clear()
@@ -567,10 +589,21 @@ def _load_active_account() -> Mapping[str, Any]:
     if not all(isinstance(value, str) and value for value in required):
         raise ValueError("the Pangolin active account is incomplete")
     return {
+        "host": _mapping_value(account, "host"),
         "sessionToken": required[0],
         "orgId": required[1],
         "olmCredentials": {"id": required[2], "secret": required[3]},
     }
+
+
+def _active_account_matches_endpoint(config: DriverConfig) -> bool:
+    """Reuse only a complete account issued by the configured Pangolin origin."""
+    try:
+        account = _load_active_account()
+    except ValueError:
+        return False
+    host = account.get("host")
+    return isinstance(host, str) and host.rstrip("/") == _endpoint_url(config)
 
 
 def _mapping_value(mapping: Mapping[str, Any], name: str) -> Any:

@@ -134,9 +134,9 @@ preserva a associação com o hostname. A conexão subsequente chega ao SOCKS5 c
 nome original, e o container a resolve usando os servidores DNS fornecidos pelo
 perfil ou pelo gateway da própria VPN. Esses servidores alteram somente o
 arquivo gerado montado em `/etc/resolv.conf` no container isolado; nunca o
-resolvedor do host. Essa montagem é o único arquivo gravável fora do `tmpfs` de
-runtime; o restante do filesystem continua somente leitura. O DNS público usa
-DNS-over-HTTPS pela conexão direta.
+resolvedor do host. O restante do filesystem continua somente leitura. O Pangolin
+é a única exceção revisada: recebe também um volume nomeado, limitado ao estado de
+autorização do CLI. O DNS público usa DNS-over-HTTPS pela conexão direta.
 
 Quando uma rota captura um hostname público declarado como gateway ou endpoint de
 autenticação, ele recebe regras exatas de bootstrap com `dns-public` e outbound
@@ -254,9 +254,14 @@ obrigatório, mudar o gateway para autenticação por certificado dispensa drive
 
 Pangolin usa o fluxo de autorização de dispositivo do CLI oficial. A conexão pede
 somente a origem HTTPS, como `https://pangolin.company.example`; a UI recebe o link
-com o código público e o login termina no navegador, sem listener de callback. A
-sessão e as credenciais Olm vivem apenas no tmpfs `/run` do container. Em seguida o
-driver executa `pangolin up --attach`: o modo anexado é obrigatório porque o modo
+com o código público e o login termina no navegador, sem listener de callback. O
+container recebe o mesmo hostname estável do container, como `vpnhub-customer-a`;
+a sessão e as credenciais Olm ficam em um volume nomeado
+`vpnhub-pangolin-3-state`, com diretório
+raiz `0700`. Reiniciar, recriar ou renomear a conexão preserva a autorização; excluir
+a VPN pela aplicação remove também o volume. Uma sessão ausente, revogada ou emitida
+por outra origem volta de forma segura ao login de dispositivo. Em seguida o driver
+executa `pangolin up --attach`: o modo anexado é obrigatório porque o modo
 destacado replica `id` e `secret` em argumentos de outro processo e o deixa fora da
 supervisão direta. O hole punching padrão do CLI permanece habilitado para alcançar
 instalações sem relay utilizável. Depois da autorização, o driver usa a mesma troca

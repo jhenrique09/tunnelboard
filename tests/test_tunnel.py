@@ -569,6 +569,23 @@ class ComposeRenderingTest(unittest.TestCase):
     def test_the_configuration_mount_is_read_only(self):
         self.assertIn("./config:/vpnhub/config:ro", render_driver_compose(self.client()))
 
+    def test_every_container_hostname_matches_its_stable_container_name(self):
+        rendered = render_driver_compose(self.client())
+        self.assertIn("container_name: vpnhub-customer-a", rendered)
+        self.assertIn("hostname: vpnhub-customer-a", rendered)
+
+    def test_only_pangolin_mounts_persistent_driver_state(self):
+        pangolin = self.client(
+            driver="pangolin",
+            authentication="device",
+            driver_config={"endpoint": "https://pangolin.example"},
+        )
+        rendered = render_driver_compose(pangolin)
+        self.assertIn("driver-state:/vpnhub/state:rw", rendered)
+        self.assertIn('name: "vpnhub-pangolin-3-state"', rendered)
+
+        self.assertNotIn("driver-state", render_driver_compose(self.client()))
+
 
 TRUSTED_IMAGE = "sha256:" + "e" * 64
 

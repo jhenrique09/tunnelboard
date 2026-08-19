@@ -12,8 +12,12 @@ configuring the WireGuard interface.
 The container requires `NET_ADMIN`, diagnostic-only `NET_RAW`, and `/dev/net/tun`,
 but it is not privileged. `NET_RAW` lets the bundled `ping` and `traceroute` tools
 perform ICMP diagnostics without restoring any other capability.
-Pangolin session data is written only below `/run/vpnhub`, which is the container's
-tmpfs runtime directory. The tunnel process is always attached so its generated
+The host assigns the same stable hostname as the container, such as
+`vpnhub-customer-a`. Pangolin session data is written below `/vpnhub/state`, mounted
+from the root-owned named volume `vpnhub-pangolin-3-state`; its directory is kept
+mode `0700`. Container restarts and recreation reuse a complete account only when
+its recorded origin matches the configured server. Removing the VPN registration
+also removes the volume. The tunnel process is always attached so its generated
 client secret is neither copied into an argument list nor left in an unsupervised
 background process. Pangolin's default hole punching remains enabled; peer transport
 endpoints reported by Olm are synchronized into the agent-owned default-deny policy.

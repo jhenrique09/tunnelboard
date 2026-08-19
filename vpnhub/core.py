@@ -1054,6 +1054,13 @@ def driver_callback_ports(client: Client) -> tuple[int, ...]:
     return ()
 
 
+def driver_state_volume_name(client: Client) -> str | None:
+    """Return the stable, non-customer identifier for reviewed driver state."""
+    if not client.descriptor.persistent_state:
+        return None
+    return f"vpnhub-{client.descriptor.kind}-{client.index}-state"
+
+
 def render_driver_compose(client: Client) -> str:
     descriptor = client.descriptor
     capability_block = "\n".join(
@@ -1073,14 +1080,27 @@ def render_driver_compose(client: Client) -> str:
     extra_ports = "\n".join(
         f'      - "127.0.0.1:{port}:{port}/tcp"' for port in driver_callback_ports(client)
     )
+    state_volume_mount = ""
+    state_volume_definition = ""
+    volume_name = driver_state_volume_name(client)
+    if volume_name is not None:
+        state_volume_mount = "      - driver-state:/vpnhub/state:rw"
+        state_volume_definition = (
+            "\nvolumes:\n"
+            "  driver-state:\n"
+            f'    name: "{volume_name}"'
+        )
     template = Template((TEMPLATES_DIR / "driver-compose.yaml.tmpl").read_text(encoding="utf-8"))
     return template.substitute(
         client_name=client.name,
+        container_hostname=f"vpnhub-{client.name}",
         driver_image=local_image_reference(descriptor.kind),
         socks_port=str(client.socks_port),
         capability_block=capability_block,
         device_block="\n".join(blocks),
         extra_port_block=extra_ports,
+        state_volume_mount=state_volume_mount,
+        state_volume_definition=state_volume_definition,
     ).rstrip() + "\n"
 
 
