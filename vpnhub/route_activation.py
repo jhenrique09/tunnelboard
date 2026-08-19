@@ -45,7 +45,7 @@ class RouteActivationCoordinator:
         active = tuple(
             client
             for client in settings.clients
-            if self.containers.is_managed_running(settings, client)
+            if self.containers.is_running(settings, client)
         )
         stopped: list[Client] = []
         if active:
@@ -55,7 +55,7 @@ class RouteActivationCoordinator:
             )
         try:
             for client in active:
-                self.containers.stop(settings, client)
+                self.containers.stop_named(settings, client)
                 stopped.append(client)
         except Exception as error:
             restart_failures = self._restart(settings, stopped, update)

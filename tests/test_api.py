@@ -567,8 +567,8 @@ class FakeContainerService:
         self.calls.append(("is_running", client.name))
         return self.running
 
-    def is_managed_running(self, settings, client):
-        return self.is_running(settings, client)
+    def stop_named(self, settings, client):
+        return self.stop(settings, client)
 
     def logs(self, _settings, client, tail=500):
         self.calls.append(("logs", client.name, tail))

@@ -13,11 +13,11 @@ class FakeContainers:
         self.running = set(running)
         self.stop_error = stop_error
 
-    def is_managed_running(self, _settings, client):
+    def is_running(self, _settings, client):
         self.events.append(("inspect", client.name))
         return client.name in self.running
 
-    def stop(self, _settings, client):
+    def stop_named(self, _settings, client):
         self.events.append(("stop", client.name))
         if self.stop_error == client.name:
             raise VpnHubError("stop failed")

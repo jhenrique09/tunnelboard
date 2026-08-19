@@ -508,9 +508,10 @@ Funcionalidades disponíveis nesta fase:
 - estado visível de rotas pendentes e aplicação explícita com geração, validação,
   instalação, reload, verificação de TUN/API local e rollback em caso de falha; a
   ação permanece visível, porém desabilitada com orientação quando o serviço
-  sing-box não está ativo; antes do reload, a aplicação registra e para os
-  containers ativos, e depois reconecta exatamente esse conjunto, inclusive quando
-  precisa restaurar a configuração anterior após uma falha;
+  sing-box não está ativo; antes do reload, a aplicação registra e para pelo nome
+  exato os containers ativos, incluindo imagens antigas ou modificadas localmente,
+  e depois reconecta exatamente esse conjunto, inclusive quando precisa restaurar a
+  configuração anterior após uma falha;
 - diagnóstico de portas capaz de reconhecer bindings SOCKS5 publicados pelos
   próprios projetos Compose do VPN Hub, sem tratá-los como conflitos externos.
 

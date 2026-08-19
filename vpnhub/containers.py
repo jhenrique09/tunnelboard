@@ -342,34 +342,22 @@ class ContainerService:
         state, _image, _labels = parse_inspection(result.stdout)
         return state.get("Running") is True
 
-    def is_managed_running(self, settings: Settings, client: Client) -> bool:
-        """Return running state only after proving the container is ours.
+    def stop_named(self, settings: Settings, client: Client) -> None:
+        """Stop the exact configured name without trusting its image contents.
 
-        Route activation may stop a container automatically. A matching name alone
-        never grants authority for that mutation, so a running but unidentified
-        container blocks activation instead of being touched.
+        This intentionally supports containers left on an older or locally modified
+        driver image. It never enters the container or sends it credentials; those
+        operations retain their stricter image and Compose-project identity checks.
         """
 
+        self._invalidate_socks_probe(client)
         runtime = self.runtime_resolver(settings.container_runtime)
         name = f"vpnhub-{client.name}"
-        result = self.runner(runtime.inspect_command(name))
+        result = self.runner(runtime.stop_command(name))
         if result.returncode != 0:
-            return False
-        state, image_id, labels = parse_inspection(result.stdout)
-        if not state:
             raise VpnHubError(
-                f"cannot safely activate routes because {name} returned invalid state"
+                (result.stderr or result.stdout or f"could not stop {name}").strip()
             )
-        if state.get("Running") is not True:
-            return False
-        trusted, _ = record_store(settings.source.parent).recorded(client.driver)
-        identity = identify_container(name, labels, image_id, trusted)
-        if not identity.ours:
-            raise VpnHubError(
-                "cannot safely activate routes while an unidentified container is "
-                f"running: {identity.reason}"
-            )
-        return True
 
     def remove(
         self, settings: Settings, client: Client, *, purge_state: bool = False

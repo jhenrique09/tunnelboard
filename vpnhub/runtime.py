@@ -140,6 +140,9 @@ class RuntimeAdapter:
     def restart_count_command(self, container: str) -> list[str]:
         return [self.executable, "inspect", "--format", "{{.RestartCount}}", container]
 
+    def stop_command(self, container: str) -> list[str]:
+        return [self.executable, "stop", container]
+
     def published_port_command(
         self, container: str, container_port: int
     ) -> list[str]:
