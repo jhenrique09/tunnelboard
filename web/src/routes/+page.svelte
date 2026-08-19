@@ -751,9 +751,9 @@
   @media (prefers-reduced-motion: reduce) {
     .operation-banner > span { animation: none; }
   }
-  .banner.provider { border-color: rgba(255, 183, 77, 0.35); }
+  .banner.provider { border-color: rgba(255, 183, 77, 0.35); background: rgba(255, 183, 77, 0.06); }
   .banner.provider strong { color: var(--amber); }
-  .banner.success { border-color: rgba(73, 229, 180, 0.35); }
+  .banner.success { border-color: rgba(73, 229, 180, 0.35); background: rgba(73, 229, 180, 0.06); }
   .banner.success strong { color: var(--mint); }
   .route-actions { display: flex; align-items: end; flex-direction: column; gap: 0.65rem; }
   .route-actions p { max-width: 24rem; margin: 0; color: var(--muted); font-size: 0.76rem; text-align: right; }
