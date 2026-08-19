@@ -48,9 +48,10 @@ device session stays on tmpfs, `up` always runs attached so credentials never en
 a child argument list, and peer endpoints discovered through the private Olm Unix
 socket are atomically synchronized into the default-deny policy. The CLI's default
 hole punching remains enabled so deployments without a usable relay can connect.
-The host resolves the configured public endpoint before startup and grants its
-documented UDP 21820 bootstrap transport; Olm-reported peer endpoints replace
-guesswork once registration makes them available.
+After authorization, the plugin performs Olm's authenticated token exchange first,
+resolves only the returned exit nodes, and asks the agent to approve those UDP
+transports before Olm starts. Peer endpoints reported after registration then keep
+that policy current.
 
 None of these images is published. They are built locally with `python3 vpn.py drivers build
 <kind>`, which works with no preparation: `digests.lock` records what the build

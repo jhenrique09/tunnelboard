@@ -15,8 +15,10 @@ tmpfs runtime directory. The tunnel process is always attached so its generated
 client secret is neither copied into an argument list nor left in an unsupervised
 background process. Pangolin's default hole punching remains enabled; peer transport
 endpoints reported by Olm are synchronized into the agent-owned default-deny policy.
-Before Olm can report them, the host resolves the configured public endpoint and
-allows its documented UDP 21820 bootstrap transport through that policy.
+Before Olm starts, the plugin performs its authenticated token exchange, resolves
+only the exit nodes returned by the server, and adds their UDP transports to that
+policy. This avoids assuming that the dashboard and transport endpoints share an
+address.
 
 Build it through the host command so the resulting content ID is recorded locally:
 

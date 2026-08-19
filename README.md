@@ -258,10 +258,11 @@ sessão e as credenciais Olm vivem apenas no tmpfs `/run` do container. Em segui
 driver executa `pangolin up --attach`: o modo anexado é obrigatório porque o modo
 destacado replica `id` e `secret` em argumentos de outro processo e o deixa fora da
 supervisão direta. O hole punching padrão do CLI permanece habilitado para alcançar
-instalações sem relay utilizável: o host resolve previamente o endpoint público e
-libera também seu transporte de bootstrap em UDP 21820; depois do registro, os
-endpoints UDP de peers descobertos na API Unix local do Olm são sincronizados no kill
-switch. O tráfego das aplicações continua
+instalações sem relay utilizável. Depois da autorização, o driver usa a mesma troca
+autenticada de token do Olm para obter e resolver os `exitNodes` do servidor; o kill
+switch libera somente esses transportes UDP antes de iniciar o túnel. Depois do
+registro, os endpoints UDP de peers descobertos na API Unix local do Olm continuam
+sincronizados no kill switch. O tráfego das aplicações continua
 saindo exclusivamente pela interface `pangolin` e pelo SOCKS5 do agente.
 
 Para gateways SAML da Fortinet, o navegador é o seu, na sua máquina. A interface

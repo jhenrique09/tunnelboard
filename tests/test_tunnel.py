@@ -323,13 +323,7 @@ class RuntimePreparationTest(unittest.TestCase):
         )
 
         self.assertEqual(seen, ["pangolin.example"])
-        self.assertEqual(
-            endpoints,
-            (
-                Endpoint("203.0.113.30", 443, "tcp"),
-                Endpoint("203.0.113.30", 21820, "udp"),
-            ),
-        )
+        self.assertEqual(endpoints, (Endpoint("203.0.113.30", 443, "tcp"),))
 
     def test_a_gateway_that_does_not_resolve_stops_the_start(self):
         # Starting anyway would mean a kill switch with nothing to allow, which is

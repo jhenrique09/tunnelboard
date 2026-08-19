@@ -5,11 +5,12 @@ session below the agent's tmpfs runtime directory. The tunnel always runs attach
 detached mode starts a second process with client credentials in its argument list,
 which violates the driver contract and also escapes direct process supervision.
 
-Pangolin discovers WireGuard relay and peer endpoints after login. Those literal
-addresses are read from Olm's private Unix status socket and passed to the agent,
-which atomically adds them to its default-deny transport policy. They never become
-general application egress holes; application traffic still leaves only through
-the Pangolin interface and the agent-owned SOCKS endpoint.
+After login, the plugin performs Olm's authenticated token exchange before starting
+the tunnel and passes its resolved exit nodes to the agent. Later peer endpoints are
+read from Olm's private Unix status socket. The agent atomically adds both sets to
+its default-deny transport policy. They never become general application egress
+holes; application traffic still leaves only through the Pangolin interface and the
+agent-owned SOCKS endpoint.
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ import os
 import re
 import socket
 import urllib.parse
+import urllib.request
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -52,9 +54,12 @@ BINARY = "pangolin"
 INTERFACE = "pangolin"
 SOCKET_PATH = Path("/var/run/olm.sock")
 HOME = Path(RUNTIME_DIRECTORY) / "pangolin-home"
+ACCOUNTS_PATH = HOME / ".config" / "pangolin" / "accounts.json"
 LOGIN_TIMEOUT = 180
 STATUS_TIMEOUT = 2.0
+BOOTSTRAP_TIMEOUT = 15.0
 MAX_STATUS_BYTES = 1024 * 1024
+MAX_BOOTSTRAP_BYTES = 1024 * 1024
 MAX_TRANSPORT_ENDPOINTS = 64
 USER_CODE_RE = re.compile(r"^First copy your one-time code:\s*([A-Z0-9-]{4,32})$")
 
@@ -126,6 +131,7 @@ class PangolinPlugin(TunnelPlugin):
         self._last_process_error = ""
         self._transport_endpoints: tuple[Endpoint, ...] = ()
         self._resolved_peers: dict[str, tuple[Endpoint, ...]] = {}
+        self._bootstrap_ready = False
 
     @classmethod
     def validate(cls, config: DriverConfig) -> Sequence[ValidationWarning]:
@@ -205,10 +211,15 @@ class PangolinPlugin(TunnelPlugin):
                     state,
                     challenge=self._challenge,
                     message=(
-                        self._challenge.prompt
-                        if self._challenge
-                        else "Requesting Pangolin device authorization"
+                        "Approving Pangolin bootstrap transport endpoints"
+                        if self._bootstrap_ready
+                        else (
+                            self._challenge.prompt
+                            if self._challenge
+                            else "Requesting Pangolin device authorization"
+                        )
                     ),
+                    transport_endpoints=self._transport_endpoints,
                 )
 
         if not self._tunnel.running:
@@ -269,7 +280,12 @@ class PangolinPlugin(TunnelPlugin):
 
     async def _advance_login(self) -> None:
         login = self._login
-        if login is None or login.running:
+        if login is None:
+            if self._bootstrap_ready:
+                self._bootstrap_ready = False
+                await self._start_tunnel()
+            return
+        if login.running:
             return
         if login.returncode != 0:
             self._failure = (
@@ -281,6 +297,15 @@ class PangolinPlugin(TunnelPlugin):
         self._challenge = None
         self._login = None
         self.context.log("Pangolin device authorization completed")
+        try:
+            self._transport_endpoints = await self._bootstrap_endpoints()
+        except ValueError as error:
+            self._failure = (ErrorCode.ENDPOINT_UNREACHABLE, str(error))
+            return
+        self._bootstrap_ready = True
+        self.context.log("approved Pangolin bootstrap transport endpoints")
+
+    async def _start_tunnel(self) -> None:
         environment = os.environ.copy()
         environment.update(
             {
@@ -302,6 +327,46 @@ class PangolinPlugin(TunnelPlugin):
         await self._tunnel.start()
         self._tunnel.close_stdin()
         self.context.log("started the attached Pangolin tunnel client")
+
+    async def _bootstrap_endpoints(self) -> tuple[Endpoint, ...]:
+        """Fetch the authenticated exit nodes before Olm attempts hole punching."""
+        account = _load_active_account()
+        try:
+            payload = await asyncio.wait_for(
+                asyncio.to_thread(
+                    _request_exit_nodes,
+                    _endpoint_url(self.context.config),
+                    account,
+                ),
+                BOOTSTRAP_TIMEOUT,
+            )
+        except (OSError, ValueError, TimeoutError) as error:
+            raise ValueError(
+                "Pangolin bootstrap endpoints could not be retrieved"
+            ) from error
+
+        data = payload.get("data")
+        nodes = data.get("exitNodes") if isinstance(data, Mapping) else None
+        if not isinstance(nodes, list):
+            raise ValueError("Pangolin returned no bootstrap endpoints")
+
+        found: list[Endpoint] = []
+        for node in nodes:
+            if not isinstance(node, Mapping):
+                continue
+            host = _exit_node_host(node.get("endpoint"))
+            port = node.get("relayPort")
+            if host is None or isinstance(port, bool) or not isinstance(port, int):
+                continue
+            value = f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
+            for endpoint in await _resolve_udp_endpoint(value):
+                if endpoint not in found:
+                    found.append(endpoint)
+                if len(found) >= MAX_TRANSPORT_ENDPOINTS:
+                    return tuple(found)
+        if not found:
+            raise ValueError("Pangolin returned no usable bootstrap endpoints")
+        return tuple(found)
 
     def _protect_session_files(self) -> None:
         for path in HOME.rglob("*"):
@@ -386,7 +451,101 @@ class PangolinPlugin(TunnelPlugin):
         if login is not None:
             await login.stop()
         self._challenge = None
+        self._bootstrap_ready = False
         SOCKET_PATH.unlink(missing_ok=True)
+
+
+def _load_active_account() -> Mapping[str, Any]:
+    """Read only the protected account selected by the completed CLI login."""
+    if ACCOUNTS_PATH.is_symlink() or not ACCOUNTS_PATH.is_file():
+        raise ValueError("the Pangolin account store is unavailable")
+    raw = ACCOUNTS_PATH.read_bytes()
+    if len(raw) > MAX_BOOTSTRAP_BYTES:
+        raise ValueError("the Pangolin account store is too large")
+    try:
+        payload = json.loads(raw)
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise ValueError("the Pangolin account store is invalid") from error
+    if not isinstance(payload, Mapping):
+        raise ValueError("the Pangolin account store is invalid")
+    active_user = payload.get("activeUserId")
+    accounts = payload.get("accounts")
+    account = accounts.get(active_user) if isinstance(accounts, Mapping) else None
+    if not isinstance(active_user, str) or not isinstance(account, Mapping):
+        raise ValueError("the Pangolin account store has no active account")
+    credentials = account.get("olmCredentials")
+    required = (
+        account.get("sessionToken"),
+        account.get("orgId"),
+        credentials.get("id") if isinstance(credentials, Mapping) else None,
+        credentials.get("secret") if isinstance(credentials, Mapping) else None,
+    )
+    if not all(isinstance(value, str) and value for value in required):
+        raise ValueError("the Pangolin active account is incomplete")
+    return account
+
+
+def _request_exit_nodes(
+    endpoint: str, account: Mapping[str, Any]
+) -> Mapping[str, Any]:
+    """Use Pangolin's Olm token exchange without exposing its returned token."""
+    credentials = account["olmCredentials"]
+    assert isinstance(credentials, Mapping)
+    body = json.dumps(
+        {
+            "olmId": credentials["id"],
+            "secret": credentials["secret"],
+            "userToken": account["sessionToken"],
+            "orgId": account["orgId"],
+        }
+    ).encode("utf-8")
+    request = urllib.request.Request(
+        f"{endpoint}/api/v1/auth/olm/get-token",
+        data=body,
+        headers={
+            "Content-Type": "application/json",
+            "X-CSRF-Token": "x-csrf-protection",
+        },
+        method="POST",
+    )
+    opener = urllib.request.build_opener(
+        urllib.request.ProxyHandler({}), _RejectRedirects()
+    )
+    with opener.open(request, timeout=BOOTSTRAP_TIMEOUT) as response:
+        raw = response.read(MAX_BOOTSTRAP_BYTES + 1)
+    if len(raw) > MAX_BOOTSTRAP_BYTES:
+        raise ValueError("the Pangolin bootstrap response is too large")
+    try:
+        payload = json.loads(raw)
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise ValueError("the Pangolin bootstrap response is invalid") from error
+    if not isinstance(payload, Mapping) or payload.get("success") is not True:
+        raise ValueError("the Pangolin bootstrap request was rejected")
+    return payload
+
+
+class _RejectRedirects(urllib.request.HTTPRedirectHandler):
+    """Keep the protected token request on the configured HTTPS origin."""
+
+    def redirect_request(self, request, file_pointer, code, message, headers, url):
+        del request, file_pointer, code, message, headers, url
+        return None
+
+
+def _exit_node_host(value: Any) -> str | None:
+    if not isinstance(value, str) or not value.strip():
+        return None
+    parsed = urllib.parse.urlsplit(f"//{value.strip()}")
+    if (
+        not parsed.hostname
+        or parsed.username is not None
+        or parsed.password is not None
+        or parsed.query
+        or parsed.fragment
+        or parsed.path not in {"", "/"}
+    ):
+        return None
+    return parsed.hostname
 
 
 async def _resolve_udp_endpoint(value: str) -> tuple[Endpoint, ...]:

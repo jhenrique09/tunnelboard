@@ -24,6 +24,7 @@ from vpnhub_tunnel_contract import (  # noqa: E402
 from vpnhub_tunnel_pangolin.driver import (  # noqa: E402
     LOGIN_TIMEOUT,
     PangolinPlugin,
+    _exit_node_host,
     _resolve_udp_endpoint,
 )
 
@@ -93,6 +94,101 @@ class LoginTest(unittest.TestCase):
             "drivers/plugins/pangolin/src/vpnhub_tunnel_pangolin/driver.py"
         ).read_text(encoding="utf-8")
         self.assertNotIn('"--holepunch=false"', source)
+
+    def test_only_plain_exit_node_hosts_are_accepted(self):
+        self.assertEqual(_exit_node_host("relay.example"), "relay.example")
+        self.assertEqual(_exit_node_host("[2001:db8::20]"), "2001:db8::20")
+        for value in (
+            "https://relay.example",
+            "user@relay.example",
+            "relay.example/path",
+            "relay.example?token=public",
+        ):
+            with self.subTest(value=value):
+                self.assertIsNone(_exit_node_host(value))
+
+
+class BootstrapTest(unittest.IsolatedAsyncioTestCase):
+    async def test_authenticated_exit_nodes_are_resolved_before_olm_starts(self):
+        driver = plugin()
+        driver._login = unittest.mock.Mock(running=False, returncode=0)
+        driver._protect_session_files = unittest.mock.Mock()
+        endpoints = (Endpoint("198.51.100.20", 21820, "udp"),)
+        driver._bootstrap_endpoints = AsyncMock(return_value=endpoints)
+        driver._start_tunnel = AsyncMock()
+
+        first = await driver.observe()
+
+        self.assertIs(first.state, TunnelState.CONNECTING)
+        self.assertEqual(first.transport_endpoints, endpoints)
+        driver._start_tunnel.assert_not_awaited()
+
+        await driver.observe()
+
+        driver._start_tunnel.assert_awaited_once_with()
+
+    async def test_the_token_response_selects_only_bounded_udp_exit_nodes(self):
+        driver = plugin()
+        account = {
+            "sessionToken": "session-placeholder",
+            "orgId": "organization-placeholder",
+            "olmCredentials": {
+                "id": "device-placeholder",
+                "secret": "secret-placeholder",
+            },
+        }
+        payload = {
+            "success": True,
+            "data": {
+                "exitNodes": [
+                    {"endpoint": "relay.example", "relayPort": 21820},
+                    {"endpoint": "https://ignored.example", "relayPort": 21820},
+                    {"endpoint": "wrong-port.example", "relayPort": True},
+                ]
+            },
+        }
+        resolved = (Endpoint("198.51.100.20", 21820, "udp"),)
+        with (
+            patch(
+                "vpnhub_tunnel_pangolin.driver._load_active_account",
+                return_value=account,
+            ),
+            patch(
+                "vpnhub_tunnel_pangolin.driver._request_exit_nodes",
+                return_value=payload,
+            ),
+            patch(
+                "vpnhub_tunnel_pangolin.driver._resolve_udp_endpoint",
+                new=AsyncMock(return_value=resolved),
+            ) as resolver,
+        ):
+            endpoints = await driver._bootstrap_endpoints()
+
+        self.assertEqual(endpoints, resolved)
+        resolver.assert_awaited_once_with("relay.example:21820")
+
+    async def test_olm_never_starts_without_an_approved_bootstrap_endpoint(self):
+        driver = plugin()
+        account = {
+            "sessionToken": "session-placeholder",
+            "orgId": "organization-placeholder",
+            "olmCredentials": {
+                "id": "device-placeholder",
+                "secret": "secret-placeholder",
+            },
+        }
+        with (
+            patch(
+                "vpnhub_tunnel_pangolin.driver._load_active_account",
+                return_value=account,
+            ),
+            patch(
+                "vpnhub_tunnel_pangolin.driver._request_exit_nodes",
+                return_value={"success": True, "data": {"exitNodes": []}},
+            ),
+        ):
+            with self.assertRaisesRegex(ValueError, "no usable bootstrap endpoints"):
+                await driver._bootstrap_endpoints()
 
 
 class StatusTest(unittest.IsolatedAsyncioTestCase):
