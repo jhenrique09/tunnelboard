@@ -257,6 +257,22 @@ class DependencyDirectionTest(unittest.TestCase):
                 with self.subTest(image=dockerfile.parent.name, forbidden=name):
                     self.assertNotIn(name, source)
 
+    def test_driver_images_include_runtime_diagnostic_tools(self):
+        for dockerfile in sorted((ROOT / "drivers/images").glob("*/Dockerfile")):
+            runtime = dockerfile.read_text(encoding="utf-8").split(
+                " AS runtime", 1
+            )[1]
+            for package in (
+                "curl",
+                "dnsutils",
+                "iputils-ping",
+                "netcat-openbsd",
+                "traceroute",
+                "wget",
+            ):
+                with self.subTest(image=dockerfile.parent.name, package=package):
+                    self.assertIn(package, runtime)
+
     def test_fortinet_wheel_installs_the_private_pinentry_helper(self):
         manifest = tomllib.loads(
             (ROOT / "drivers/plugins/fortinet/pyproject.toml").read_text(

@@ -67,10 +67,16 @@ RUN set -eu; \
     apt-get install --yes --no-install-recommends \
       "openvpn${OPENVPN_VERSION:+=${OPENVPN_VERSION}}" \
       ca-certificates \
+      curl \
+      dnsutils \
       iproute2 \
+      iputils-ping \
+      netcat-openbsd \
       nftables \
       python3 \
-      tini; \
+      tini \
+      traceroute \
+      wget; \
     rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*.deb
 
 # Installed from the verified wheelhouse only. No index is reachable at any point,

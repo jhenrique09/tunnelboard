@@ -91,15 +91,21 @@ RUN set -eu; \
     apt-get update; \
     apt-get install --yes --no-install-recommends \
       ca-certificates \
+      curl \
+      dnsutils \
       iproute2 \
+      iputils-ping \
       libcap-ng0 \
       liblzo2-2 \
       libnl-genl-3-200 \
       libpam0g \
       libssl3 \
+      netcat-openbsd \
       nftables \
       python3 \
-      tini; \
+      tini \
+      traceroute \
+      wget; \
     rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*.deb
 
 COPY --from=builder /opt/openvpn-azure /opt/openvpn-azure

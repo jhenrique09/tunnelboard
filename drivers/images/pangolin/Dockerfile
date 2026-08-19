@@ -53,7 +53,8 @@ ENV DEBIAN_FRONTEND=noninteractive \
 # because the official CLI creates and configures the WireGuard interface itself.
 RUN apt-get update \
  && apt-get install --yes --no-install-recommends \
-      ca-certificates iproute2 nftables python3 tini \
+      ca-certificates curl dnsutils iproute2 iputils-ping netcat-openbsd \
+      nftables python3 tini traceroute wget \
  && rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*.deb
 
 COPY --from=builder /usr/local/bin/pangolin /usr/local/bin/pangolin
