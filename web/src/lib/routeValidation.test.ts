@@ -12,7 +12,7 @@ describe('route validation', () => {
     expect(
       validateRouteOwnership(owner, [owner], {
         kind: 'domain',
-        value: 'portal.department.example.'
+        value: 'Portal.Department.Example.'
       }).routes
     ).toEqual([{ kind: 'domain', value: 'portal.department.example' }]);
     expect(

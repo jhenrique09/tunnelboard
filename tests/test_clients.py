@@ -97,7 +97,8 @@ class ClientServiceTestCase(unittest.TestCase):
             stored = root / "clients/customer-a/customer-a.xml"
             self.assertEqual(stored.read_bytes(), AZURE_PROFILE)
             self.assertEqual(stat.S_IMODE(stored.stat().st_mode), 0o600)
-            self.assertFalse((root / "clients/customer-a/Customer A - Azure VPN v1.4.xml").exists())
+            original = root / "clients/customer-a/Customer A - Azure VPN v1.4.xml"
+            self.assertFalse(original.exists())
             self.assertEqual(
                 (root / "generated/clients/customer-a/config/customer-a.xml").read_bytes(),
                 AZURE_PROFILE,
@@ -109,7 +110,12 @@ class ClientServiceTestCase(unittest.TestCase):
             before = config.read_bytes()
             with self.assertRaisesRegex(VpnHubError, "no <fqdn>"):
                 service.create(
-                    ClientImport("customer-a", "customer-a.xml", b"<AzVpnProfile/>\n", driver="azure")
+                    ClientImport(
+                        "customer-a",
+                        "customer-a.xml",
+                        b"<AzVpnProfile/>\n",
+                        driver="azure",
+                    )
                 )
             self.assertEqual(config.read_bytes(), before)
             self.assertFalse((root / "clients/customer-a").exists())

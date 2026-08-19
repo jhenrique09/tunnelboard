@@ -587,7 +587,9 @@ class DriverApiTestCase(unittest.IsolatedAsyncioTestCase):
     async def test_a_connection_with_nothing_pending_carries_no_challenge(self):
         await self.create_saml_client()
         items = (await self.client.get("/api/v1/vpns")).json()["items"]
-        self.assertIsNone(next(item for item in items if item["name"] == "customer-a")["challenge"])
+        self.assertIsNone(
+            next(item for item in items if item["name"] == "customer-a")["challenge"]
+        )
 
     async def test_a_pending_sign_in_pauses_the_start_operation_with_the_link(self):
         await self.create_saml_client()

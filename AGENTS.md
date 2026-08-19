@@ -85,6 +85,19 @@ evidence; it belongs to the future desktop shell, under its own review.
 
 ## Security rules
 
+- Never place real customer or operator identifiers in any tracked file in this
+  repository. This includes names, brands, abbreviations, domains, hostnames, URLs,
+  tenant identifiers, email addresses, gateway names, test fixtures, snapshots,
+  examples, documentation, commit messages, tags, and branch names.
+- Use neutral identifiers such as `customer-a` and IANA-reserved example domains
+  (`example.com`, `example.net`, and `example.org`) in every tracked artifact.
+- Real customer identifiers may exist only in ignored local inputs and runtime data
+  under `clients/`, `clients.json`, `generated/`, and `data/`. The separately
+  versioned `vpnhub-doc` repository is exempt only when the project owner explicitly
+  chooses to record operational customer context there.
+- Before every commit, scan the complete staged content and proposed commit message
+  for customer identifiers. Do not create the checkpoint while any such identifier
+  remains.
 - Treat every `.ovpn`, `.env`, certificate, private key, and authentication helper
   as sensitive, even when it appears to contain only public configuration.
 - Keep sensitive inputs under `clients/<client>/`; this directory is local input,
