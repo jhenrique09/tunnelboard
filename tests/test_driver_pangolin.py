@@ -6,7 +6,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import vpnhub  # noqa: F401  installs the contract source path in a bare checkout
 
@@ -90,6 +90,12 @@ class LoginTest(unittest.TestCase):
         self.assertIn('"--attach"', source)
         self.assertNotIn('"--secret"', source)
         self.assertNotIn('"--id"', source)
+
+    def test_the_agent_owns_dns_without_widening_the_read_only_root(self):
+        source = Path(
+            "drivers/plugins/pangolin/src/vpnhub_tunnel_pangolin/driver.py"
+        ).read_text(encoding="utf-8")
+        self.assertIn('"--override-dns=false"', source)
 
     def test_the_tunnel_keeps_the_cli_holepunch_default_enabled(self):
         source = Path(
@@ -225,6 +231,15 @@ class BootstrapTest(unittest.IsolatedAsyncioTestCase):
 
 
 class StatusTest(unittest.IsolatedAsyncioTestCase):
+    def test_the_olm_dns_proxy_address_is_strictly_parsed(self):
+        driver = plugin()
+
+        driver._on_line("INFO: DNS proxy started on 100.96.0.2:53 (tunnelDNS=false)")
+        self.assertEqual(driver._dns_proxy, "100.96.0.2")
+
+        driver._on_line("INFO: DNS proxy started on not-an-address:53")
+        self.assertEqual(driver._dns_proxy, "100.96.0.2")
+
     async def test_literal_peer_endpoints_become_udp_transport_holes(self):
         endpoints = await _resolve_udp_endpoint("198.51.100.20:21820")
         self.assertEqual(endpoints, (Endpoint("198.51.100.20", 21820, "udp"),))
@@ -244,6 +259,7 @@ class StatusTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_health_needs_registered_connected_and_a_live_interface(self):
         driver = plugin()
+        driver._dns_proxy = "100.96.0.2"
         driver._tunnel = unittest.mock.Mock(running=True, returncode=None)
         driver._read_status = AsyncMock(
             return_value={
@@ -258,9 +274,14 @@ class StatusTest(unittest.IsolatedAsyncioTestCase):
             }
         )
 
-        with patch(
-            "vpnhub_tunnel_pangolin.driver.find_interface",
-            return_value="pangolin",
+        with (
+            patch(
+                "vpnhub_tunnel_pangolin.driver.find_interface",
+                return_value="pangolin",
+            ),
+            patch(
+                "vpnhub_tunnel_pangolin.driver.activate_dns", return_value=True
+            ) as dns,
         ):
             state = await driver.observe()
 
@@ -270,6 +291,58 @@ class StatusTest(unittest.IsolatedAsyncioTestCase):
             state.transport_endpoints,
             (Endpoint("198.51.100.20", 21820, "udp"),),
         )
+        dns.assert_called_once_with(("100.96.0.2",))
+        self.assertTrue(driver._dns_configured)
+
+    async def test_registration_waits_for_the_olm_dns_proxy(self):
+        driver = plugin()
+        driver._tunnel = Mock(running=True, returncode=None)
+        driver._read_status = AsyncMock(
+            return_value={"connected": True, "registered": True, "peers": {}}
+        )
+
+        with patch(
+            "vpnhub_tunnel_pangolin.driver.find_interface",
+            return_value="pangolin",
+        ):
+            state = await driver.observe()
+
+        self.assertIs(state.state, TunnelState.CONNECTING)
+        self.assertEqual(state.message, "Waiting for the Pangolin DNS proxy")
+
+    async def test_a_dns_install_failure_fails_closed(self):
+        driver = plugin()
+        driver._dns_proxy = "100.96.0.2"
+        driver._tunnel = Mock(running=True, returncode=None)
+        driver._read_status = AsyncMock(
+            return_value={"connected": True, "registered": True, "peers": {}}
+        )
+
+        with (
+            patch(
+                "vpnhub_tunnel_pangolin.driver.find_interface",
+                return_value="pangolin",
+            ),
+            patch(
+                "vpnhub_tunnel_pangolin.driver.activate_dns", return_value=False
+            ),
+        ):
+            state = await driver.observe()
+
+        self.assertIs(state.state, TunnelState.FAILED)
+        self.assertEqual(state.error_code.value, "tunnel_setup_failed")
+
+    async def test_stop_restores_agent_owned_dns(self):
+        driver = plugin()
+        driver._dns_proxy = "100.96.0.2"
+        driver._dns_configured = True
+
+        with patch("vpnhub_tunnel_pangolin.driver.restore_dns") as restore:
+            await driver.stop()
+
+        restore.assert_called_once_with()
+        self.assertFalse(driver._dns_configured)
+        self.assertIsNone(driver._dns_proxy)
 
     async def test_a_process_and_interface_without_registration_are_not_healthy(self):
         driver = plugin()

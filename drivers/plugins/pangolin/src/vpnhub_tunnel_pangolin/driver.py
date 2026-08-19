@@ -27,6 +27,8 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from vpnhub_tunnel_agent.dns_hook import activate as activate_dns
+from vpnhub_tunnel_agent.dns_hook import restore as restore_dns
 from vpnhub_tunnel_agent.interfaces import find_interface
 from vpnhub_tunnel_agent.plugin import (
     PluginContext,
@@ -62,6 +64,7 @@ MAX_STATUS_BYTES = 1024 * 1024
 MAX_BOOTSTRAP_BYTES = 1024 * 1024
 MAX_TRANSPORT_ENDPOINTS = 64
 USER_CODE_RE = re.compile(r"^First copy your one-time code:\s*([A-Z0-9-]{4,32})$")
+DNS_PROXY_RE = re.compile(r"\bDNS proxy started on (?P<address>[0-9.]+):53\b")
 
 _FAILURE_MARKERS: tuple[tuple[str, ErrorCode, str], ...] = (
     (
@@ -132,6 +135,8 @@ class PangolinPlugin(TunnelPlugin):
         self._transport_endpoints: tuple[Endpoint, ...] = ()
         self._resolved_peers: dict[str, tuple[Endpoint, ...]] = {}
         self._bootstrap_ready = False
+        self._dns_proxy: str | None = None
+        self._dns_configured = False
 
     @classmethod
     def validate(cls, config: DriverConfig) -> Sequence[ValidationWarning]:
@@ -184,6 +189,12 @@ class PangolinPlugin(TunnelPlugin):
 
     def _on_line(self, line: str) -> None:
         lowered = line.lower()
+        match = DNS_PROXY_RE.search(line)
+        if match is not None:
+            try:
+                self._dns_proxy = str(ipaddress.IPv4Address(match.group("address")))
+            except ipaddress.AddressValueError:
+                pass
         if "error" in lowered or "failed" in lowered:
             self._last_process_error = redact_line(line)
         for marker, code, message in _FAILURE_MARKERS:
@@ -265,6 +276,26 @@ class PangolinPlugin(TunnelPlugin):
             and status.get("registered") is True
             and interface
         ):
+            if self._dns_proxy is None:
+                return VendorState(
+                    TunnelState.CONNECTING,
+                    message="Waiting for the Pangolin DNS proxy",
+                    transport_endpoints=self._transport_endpoints,
+                )
+            if not self._dns_configured:
+                try:
+                    configured = activate_dns((self._dns_proxy,))
+                except OSError:
+                    configured = False
+                if not configured:
+                    return VendorState(
+                        TunnelState.FAILED,
+                        error_code=ErrorCode.TUNNEL_SETUP_FAILED,
+                        message="Pangolin tunnel DNS could not be installed",
+                        transport_endpoints=self._transport_endpoints,
+                    )
+                self._dns_configured = True
+                self.context.log("installed Pangolin tunnel DNS")
             self._challenge = None
             return VendorState(
                 TunnelState.CONNECTED,
@@ -320,6 +351,7 @@ class PangolinPlugin(TunnelPlugin):
                 "up",
                 "--attach",
                 f"--interface-name={INTERFACE}",
+                "--override-dns=false",
             ],
             on_line=self._on_line,
             env=environment,
@@ -446,13 +478,19 @@ class PangolinPlugin(TunnelPlugin):
     async def stop(self) -> None:
         tunnel, self._tunnel = self._tunnel, None
         login, self._login = self._login, None
-        if tunnel is not None:
-            await tunnel.stop()
-        if login is not None:
-            await login.stop()
-        self._challenge = None
-        self._bootstrap_ready = False
-        SOCKET_PATH.unlink(missing_ok=True)
+        try:
+            if tunnel is not None:
+                await tunnel.stop()
+            if login is not None:
+                await login.stop()
+        finally:
+            if self._dns_configured:
+                restore_dns()
+            self._dns_configured = False
+            self._dns_proxy = None
+            self._challenge = None
+            self._bootstrap_ready = False
+            SOCKET_PATH.unlink(missing_ok=True)
 
 
 def _load_active_account() -> Mapping[str, Any]:

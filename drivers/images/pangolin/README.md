@@ -20,6 +20,13 @@ only the exit nodes returned by the server, and adds their UDP transports to tha
 policy. This avoids assuming that the dashboard and transport endpoints share an
 address.
 
+The CLI's host-wide DNS override is disabled inside this image. Its Linux
+implementation writes a backup beside `/etc/resolv.conf`, which is incompatible
+with the read-only container root. Olm still creates its tunnel DNS proxy; the
+plugin accepts only the literal proxy address from the pinned client's lifecycle
+output and installs it through the agent's protected DNS hook. That hook backs up
+the container resolver below `/run/vpnhub` and restores it during shutdown.
+
 Build it through the host command so the resulting content ID is recorded locally:
 
 ```console
