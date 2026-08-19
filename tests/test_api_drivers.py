@@ -23,6 +23,7 @@ from vpnhub.core import parse_clients
 from vpnhub.errors import VpnHubError
 from vpnhub.operations import OperationExecutor, OperationStore
 from vpnhub.prerequisites import CheckResult, PrerequisiteReport
+from vpnhub.runtime import RuntimeAvailability
 from vpnhub.storage import ConfigRepository
 from vpnhub.tunnel import DriverStatus
 from vpnhub_tunnel_contract import (
@@ -126,6 +127,14 @@ class FakeContainerService:
 
     def inspect_all(self, settings):
         return {client.name: self.observation for client in settings.clients}
+
+    def runtime_availability(self, _settings):
+        return RuntimeAvailability(
+            "ready", "docker", "test-runtime", "test runtime is ready", None
+        )
+
+    def inspect_all_with_runtime(self, settings):
+        return self.runtime_availability(settings), self.inspect_all(settings)
 
     def logs(self, _settings, _client, tail=500):
         return ""

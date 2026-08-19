@@ -1,4 +1,10 @@
-export type CheckStatus = 'ready' | 'warning' | 'missing' | 'incompatible' | 'not_checked';
+export type CheckStatus =
+  | 'ready'
+  | 'stopped'
+  | 'warning'
+  | 'missing'
+  | 'incompatible'
+  | 'not_checked';
 export type RouteKind = 'domain' | 'ip' | 'network';
 
 export type AuthMethod = 'password' | 'certificate' | 'otp' | 'saml' | 'oidc' | 'device';
@@ -113,6 +119,15 @@ export interface PrerequisiteReport {
   checks: CheckResult[];
 }
 
+export interface ContainerRuntimeStatus {
+  state: 'ready' | 'stopped' | 'missing' | 'incompatible';
+  kind: 'docker' | 'podman' | null;
+  provider: string | null;
+  message: string;
+  remediation: string | null;
+  ready: boolean;
+}
+
 export interface RouteValue {
   kind: RouteKind;
   value: string;
@@ -167,6 +182,11 @@ export interface VpnSummary {
   updated_at: string;
   routes: RouteValue[];
   routes_pending_apply: boolean;
+}
+
+export interface VpnSnapshot {
+  runtime: ContainerRuntimeStatus;
+  items: VpnSummary[];
 }
 
 export interface ComposeLogs {

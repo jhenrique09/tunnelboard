@@ -7,7 +7,7 @@ import shutil
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Sequence
+from typing import Callable, Literal, Sequence
 
 from .errors import VpnHubError
 
@@ -15,6 +15,69 @@ from .errors import VpnHubError
 RunResult = subprocess.CompletedProcess[str]
 Runner = Callable[[Sequence[str]], RunResult]
 SUPPORTED_RUNTIMES = {"auto", "docker", "podman"}
+RuntimeState = Literal["ready", "stopped", "missing", "incompatible"]
+
+
+@dataclass(frozen=True)
+class RuntimeFailure:
+    """One rejected runtime candidate without exposing it as application state."""
+
+    kind: str
+    state: RuntimeState
+    message: str
+    provider: str
+
+
+@dataclass(frozen=True)
+class RuntimeAvailability:
+    """Operator-facing availability of the configured container runtime."""
+
+    state: RuntimeState
+    kind: str | None
+    provider: str | None
+    message: str
+    remediation: str | None
+
+    @property
+    def ready(self) -> bool:
+        return self.state == "ready"
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "state": self.state,
+            "kind": self.kind,
+            "provider": self.provider,
+            "message": self.message,
+            "remediation": self.remediation,
+            "ready": self.ready,
+        }
+
+
+class ContainerRuntimeUnavailableError(VpnHubError):
+    """A container-dependent API action was refused before it was queued."""
+
+    def __init__(self, availability: RuntimeAvailability) -> None:
+        self.availability = availability
+        super().__init__(availability.message)
+
+
+class RuntimeProbeError(VpnHubError):
+    """A runtime executable was found but failed at a known discovery stage."""
+
+    def __init__(self, state: RuntimeState, message: str) -> None:
+        self.state = state
+        super().__init__(message)
+
+
+class RuntimeUnavailableError(VpnHubError):
+    """No configured runtime candidate is currently usable."""
+
+    def __init__(self, failures: Sequence[RuntimeFailure]) -> None:
+        self.failures = tuple(failures)
+        super().__init__(
+            "no compatible container runtime is ready; "
+            + "; ".join(f"{failure.kind}: {failure.message}" for failure in failures)
+        )
 
 
 def default_runner(arguments: Sequence[str]) -> RunResult:
@@ -159,23 +222,35 @@ def _docker_provider(info: dict[str, object], context: str) -> str:
 def inspect_docker(executable: str, runner: Runner = default_runner) -> RuntimeAdapter:
     version = runner([executable, "version", "--format", "{{json .}}"])
     if version.returncode != 0:
-        raise VpnHubError((version.stderr or "Docker is not responding").strip())
+        raise RuntimeProbeError(
+            "stopped", (version.stderr or "Docker is not responding").strip()
+        )
     try:
         version_data = json.loads(version.stdout)
     except json.JSONDecodeError as error:
-        raise VpnHubError("Docker returned invalid version metadata") from error
+        raise RuntimeProbeError(
+            "incompatible", "Docker returned invalid version metadata"
+        ) from error
 
     info_result = runner([executable, "info", "--format", "{{json .}}"])
     if info_result.returncode != 0:
-        raise VpnHubError((info_result.stderr or "Docker daemon is not responding").strip())
+        raise RuntimeProbeError(
+            "stopped",
+            (info_result.stderr or "Docker daemon is not responding").strip(),
+        )
     try:
         info = json.loads(info_result.stdout)
     except json.JSONDecodeError as error:
-        raise VpnHubError("Docker returned invalid daemon metadata") from error
+        raise RuntimeProbeError(
+            "incompatible", "Docker returned invalid daemon metadata"
+        ) from error
 
     compose = runner([executable, "compose", "version", "--short"])
     if compose.returncode != 0:
-        raise VpnHubError((compose.stderr or "Docker Compose v2 is unavailable").strip())
+        raise RuntimeProbeError(
+            "incompatible",
+            (compose.stderr or "Docker Compose v2 is unavailable").strip(),
+        )
     context_result = runner([executable, "context", "show"])
     context = context_result.stdout.strip() if context_result.returncode == 0 else ""
     client = version_data.get("Client", {}) if isinstance(version_data, dict) else {}
@@ -193,23 +268,34 @@ def inspect_docker(executable: str, runner: Runner = default_runner) -> RuntimeA
 def inspect_podman(executable: str, runner: Runner = default_runner) -> RuntimeAdapter:
     info_result = runner([executable, "info", "--format", "json"])
     if info_result.returncode != 0:
-        raise VpnHubError((info_result.stderr or "Podman is not responding").strip())
+        raise RuntimeProbeError(
+            "stopped", (info_result.stderr or "Podman is not responding").strip()
+        )
     try:
         info = json.loads(info_result.stdout)
     except json.JSONDecodeError as error:
-        raise VpnHubError("Podman returned invalid runtime metadata") from error
+        raise RuntimeProbeError(
+            "incompatible", "Podman returned invalid runtime metadata"
+        ) from error
 
     version = runner([executable, "version", "--format", "json"])
     if version.returncode != 0:
-        raise VpnHubError((version.stderr or "Podman version check failed").strip())
+        raise RuntimeProbeError(
+            "incompatible", (version.stderr or "Podman version check failed").strip()
+        )
     try:
         version_data = json.loads(version.stdout)
     except json.JSONDecodeError as error:
-        raise VpnHubError("Podman returned invalid version metadata") from error
+        raise RuntimeProbeError(
+            "incompatible", "Podman returned invalid version metadata"
+        ) from error
 
     compose = runner([executable, "compose", "version"])
     if compose.returncode != 0:
-        raise VpnHubError((compose.stderr or "Podman Compose provider is unavailable").strip())
+        raise RuntimeProbeError(
+            "incompatible",
+            (compose.stderr or "Podman Compose provider is unavailable").strip(),
+        )
     host = info.get("host", {}) if isinstance(info, dict) else {}
     client = version_data.get("Client", {}) if isinstance(version_data, dict) else {}
     server = version_data.get("Server", {}) if isinstance(version_data, dict) else {}
@@ -232,6 +318,12 @@ def inspect_podman(executable: str, runner: Runner = default_runner) -> RuntimeA
     )
 
 
+def _provider_hint(kind: str, message: str) -> str:
+    if kind == "docker" and "orbstack" in message.lower():
+        return "orbstack"
+    return kind
+
+
 def resolve_runtime(preference: str = "auto", runner: Runner = default_runner) -> RuntimeAdapter:
     """Resolve a healthy Docker-compatible or Podman runtime."""
     if preference not in SUPPORTED_RUNTIMES:
@@ -239,16 +331,93 @@ def resolve_runtime(preference: str = "auto", runner: Runner = default_runner) -
             f"container_runtime must be one of: {', '.join(sorted(SUPPORTED_RUNTIMES))}"
         )
     candidates = [preference] if preference != "auto" else ["docker", "podman"]
-    failures: list[str] = []
+    failures: list[RuntimeFailure] = []
     for kind in candidates:
         executable = shutil.which(kind)
         if not executable:
-            failures.append(f"{kind}: command not found")
+            failures.append(RuntimeFailure(kind, "missing", "command not found", kind))
             continue
         try:
             if kind == "docker":
                 return inspect_docker(executable, runner)
             return inspect_podman(executable, runner)
+        except RuntimeProbeError as error:
+            message = str(error)
+            failures.append(
+                RuntimeFailure(kind, error.state, message, _provider_hint(kind, message))
+            )
         except VpnHubError as error:
-            failures.append(f"{kind}: {error}")
-    raise VpnHubError("no compatible container runtime is ready; " + "; ".join(failures))
+            message = str(error)
+            failures.append(
+                RuntimeFailure(kind, "incompatible", message, _provider_hint(kind, message))
+            )
+    raise RuntimeUnavailableError(failures)
+
+
+def inspect_runtime_availability(
+    preference: str = "auto",
+    resolver: Callable[[str], RuntimeAdapter] = resolve_runtime,
+) -> tuple[RuntimeAvailability, RuntimeAdapter | None]:
+    """Return a stable UI/API state without leaking daemon diagnostics to cards."""
+
+    try:
+        runtime = resolver(preference)
+    except RuntimeUnavailableError as error:
+        installed = [failure for failure in error.failures if failure.state != "missing"]
+        selected = installed[0] if installed else (error.failures[0] if error.failures else None)
+        if any(failure.state == "stopped" for failure in installed):
+            selected = next(failure for failure in installed if failure.state == "stopped")
+            label = "OrbStack" if selected.provider == "orbstack" else selected.kind.title()
+            return (
+                RuntimeAvailability(
+                    "stopped",
+                    selected.kind,
+                    selected.provider,
+                    f"{label} is installed but not running.",
+                    f"Start {label}, then check again.",
+                ),
+                None,
+            )
+        if installed:
+            label = installed[0].kind.title()
+            return (
+                RuntimeAvailability(
+                    "incompatible",
+                    installed[0].kind,
+                    installed[0].provider,
+                    f"{label} is installed but is not compatible with VPN Hub.",
+                    "Install or enable its Compose provider, then check again.",
+                ),
+                None,
+            )
+        return (
+            RuntimeAvailability(
+                "missing",
+                selected.kind if selected else None,
+                selected.provider if selected else None,
+                "No compatible container runtime is installed.",
+                "Install Docker, OrbStack, or Podman with Compose, then check again.",
+            ),
+            None,
+        )
+    except VpnHubError:
+        return (
+            RuntimeAvailability(
+                "incompatible",
+                None,
+                None,
+                "The configured container runtime is unavailable.",
+                "Check the configured runtime and its Compose provider, then try again.",
+            ),
+            None,
+        )
+    return (
+        RuntimeAvailability(
+            "ready",
+            runtime.kind,
+            runtime.provider,
+            f"{runtime.provider} is ready through {runtime.kind}.",
+            None,
+        ),
+        runtime,
+    )

@@ -7,7 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from vpnhub.prerequisites import check_prerequisites, json_report
-from vpnhub.runtime import RuntimeAdapter
+from vpnhub.runtime import RuntimeAdapter, RuntimeFailure, RuntimeUnavailableError
 from vpnhub.services import NativeServiceInspection
 
 
@@ -93,6 +93,35 @@ class PrerequisiteTestCase(unittest.TestCase):
         config = root / "clients.json"
         config.write_text(json.dumps(document), encoding="utf-8")
         return config
+
+    def test_a_stopped_runtime_is_blocking_without_exposing_daemon_diagnostics(self):
+        failure = RuntimeUnavailableError(
+            (
+                RuntimeFailure(
+                    "docker",
+                    "stopped",
+                    "failed to connect to /example/docker.sock",
+                    "docker",
+                ),
+                RuntimeFailure("podman", "missing", "command not found", "podman"),
+            )
+        )
+
+        def unavailable(_preference):
+            raise failure
+
+        with tempfile.TemporaryDirectory() as temporary:
+            report = check_prerequisites(
+                self.make_project(temporary), runtime_resolver=unavailable
+            )
+
+        runtime_check = next(
+            check for check in report.checks if check.id == "container_runtime"
+        )
+        self.assertEqual(runtime_check.status, "stopped")
+        self.assertEqual(runtime_check.message, "Docker is installed but not running.")
+        self.assertNotIn("docker.sock", runtime_check.message)
+        self.assertFalse(report.ready)
 
     def test_default_check_is_read_only_and_omits_the_optional_deep_probe(self):
         runtime = RuntimeAdapter("docker", "docker", "orbstack", "28", "28", "2")

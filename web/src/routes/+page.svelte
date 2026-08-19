@@ -3,6 +3,7 @@
   import { VpnHubClient } from '$lib/api/client';
   import type {
     AuthChallenge,
+    ContainerRuntimeStatus,
     DriverInfo,
     HostTunProvider,
     OperationRecord,
@@ -25,6 +26,7 @@
   const client = new VpnHubClient();
   let prerequisites = $state<PrerequisiteReport | null>(null);
   let vpns = $state<VpnSummary[]>([]);
+  let containerRuntime = $state<ContainerRuntimeStatus | null>(null);
   let routeApplyStatus = $state<RouteApplyStatus | null>(null);
   let selectedVpn = $state<VpnSummary | null>(null);
   let vpnToRemove = $state<VpnSummary | null>(null);
@@ -50,10 +52,11 @@
   let failure = $state('');
   let failureTitle = $state('Something went wrong');
   let notice = $state('');
-  let refreshingVpns = false;
+  let refreshingVpns = $state(false);
   const singBoxServiceReady = $derived(
     prerequisites?.checks.find((check) => check.id === 'sing_box_service')?.status === 'ready'
   );
+  const containerRuntimeReady = $derived(containerRuntime?.ready === true);
   const singBoxBinaryReady = $derived(
     prerequisites?.checks.find((check) => check.id === 'sing_box_binary')?.status === 'ready'
   );
@@ -86,13 +89,19 @@
     failure = '';
     try {
       await client.system();
-      [prerequisites, vpns, drivers, hostTun, routeApplyStatus] = await Promise.all([
+      const [nextPrerequisites, vpnSnapshot, nextDrivers, nextHostTun, nextRouteStatus] = await Promise.all([
         client.prerequisites(),
-        client.vpns(),
+        client.vpnSnapshot(),
         client.drivers(),
         client.hostTunProvider(),
         client.routeApplyStatus()
       ]);
+      prerequisites = nextPrerequisites;
+      vpns = vpnSnapshot.items;
+      containerRuntime = vpnSnapshot.runtime;
+      drivers = nextDrivers;
+      hostTun = nextHostTun;
+      routeApplyStatus = nextRouteStatus;
     } catch (reason) {
       failureTitle = 'Local API unavailable';
       failure = reason instanceof Error ? reason.message : 'Could not reach the local VPN Hub API.';
@@ -105,10 +114,13 @@
     if (refreshingVpns) return;
     refreshingVpns = true;
     try {
-      [vpns, routeApplyStatus] = await Promise.all([
-        client.vpns(),
+      const [vpnSnapshot, nextRouteStatus] = await Promise.all([
+        client.vpnSnapshot(),
         client.routeApplyStatus()
       ]);
+      vpns = vpnSnapshot.items;
+      containerRuntime = vpnSnapshot.runtime;
+      routeApplyStatus = nextRouteStatus;
     } catch (reason) {
       failureTitle = 'VPN status refresh failed';
       failure = reason instanceof Error ? reason.message : 'Could not refresh VPN status.';
@@ -153,6 +165,9 @@
     failure = '';
     try {
       prerequisites = await client.checkPrerequisites(deep);
+      const vpnSnapshot = await client.vpnSnapshot();
+      vpns = vpnSnapshot.items;
+      containerRuntime = vpnSnapshot.runtime;
     } catch (reason) {
       failureTitle = 'Prerequisite check failed';
       failure = reason instanceof Error ? reason.message : 'Prerequisite check failed.';
@@ -543,7 +558,12 @@
         <p class="eyebrow">Local control plane</p>
         <h1>Connections</h1>
       </div>
-      <button class="button" onclick={() => (showWizard = true)}>
+      <button
+        class="button"
+        disabled={!containerRuntimeReady}
+        title={!containerRuntimeReady ? (containerRuntime?.message ?? 'Container runtime is unavailable.') : undefined}
+        onclick={() => (showWizard = true)}
+      >
         <span>+</span> Add connection
       </button>
     </header>
@@ -559,6 +579,21 @@
         <div class="banner success" role="status">
           <div><strong>Routes activated</strong><p>{notice}</p></div>
           <button class="button secondary" onclick={() => (notice = '')}>Dismiss</button>
+        </div>
+      {/if}
+      {#if containerRuntime && !containerRuntimeReady}
+        <div class="banner runtime" role="status">
+          <div>
+            <strong>
+              {containerRuntime.state === 'stopped'
+                ? 'Container runtime is not running'
+                : 'Container runtime is unavailable'}
+            </strong>
+            <p>{containerRuntime.message} {containerRuntime.remediation ?? ''}</p>
+          </div>
+          <button class="button secondary" disabled={refreshingVpns} onclick={refreshVpns}>
+            Check again
+          </button>
         </div>
       {/if}
       {#if hostTun && !hostTun.intercepts_host_applications}
@@ -639,6 +674,7 @@
               {#each vpns as vpn (vpn.id)}
                 <VpnCard
                   {vpn}
+                  runtimeAvailable={containerRuntimeReady}
                   busy={activeOperation !== null || Boolean(vpnOperations[vpn.id])}
                   stopping={Boolean(stoppingVpns[vpn.id])}
                   allowStopWhileBusy={Boolean(vpnOperations[vpn.id])}
@@ -753,6 +789,8 @@
   }
   .banner.provider { border-color: rgba(255, 183, 77, 0.35); background: rgba(255, 183, 77, 0.06); }
   .banner.provider strong { color: var(--amber); }
+  .banner.runtime { border-color: var(--line-strong); background: rgba(89, 169, 255, 0.05); }
+  .banner.runtime strong { color: var(--blue); }
   .banner.success { border-color: rgba(73, 229, 180, 0.35); background: rgba(73, 229, 180, 0.06); }
   .banner.success strong { color: var(--mint); }
   .route-actions { display: flex; align-items: end; flex-direction: column; gap: 0.65rem; }

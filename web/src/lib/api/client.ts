@@ -12,6 +12,7 @@ import type {
   RouteApplyStatus,
   RouteValue,
   SystemInfo,
+  VpnSnapshot,
   VpnSummary
 } from './types';
 
@@ -150,8 +151,12 @@ export class VpnHubClient {
     return result.operation;
   }
 
+  vpnSnapshot(): Promise<VpnSnapshot> {
+    return this.transport.send('/api/v1/vpns');
+  }
+
   async vpns(): Promise<VpnSummary[]> {
-    const result = await this.transport.send<{ items: VpnSummary[] }>('/api/v1/vpns');
+    const result = await this.vpnSnapshot();
     return result.items;
   }
 

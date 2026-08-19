@@ -55,7 +55,11 @@ from .operations import OperationExecutor, OperationStore
 from .monitoring import VpnStateStore
 from .routes import RouteService, client_routes
 from .route_apply import RouteApplyService
-from .runtime import default_runner, resolve_runtime
+from .runtime import (
+    ContainerRuntimeUnavailableError,
+    default_runner,
+    resolve_runtime,
+)
 from .services import (
     DEFAULT_SERVICE_LOG_TAIL,
     MAX_SERVICE_LOG_TAIL,
@@ -327,6 +331,19 @@ def create_app(
     async def route_conflict_handler(_request: Request, error: RouteConflictError):
         return JSONResponse(status_code=409, content=error.to_dict())
 
+    @app.exception_handler(ContainerRuntimeUnavailableError)
+    async def runtime_unavailable_handler(
+        _request: Request, error: ContainerRuntimeUnavailableError
+    ):
+        return JSONResponse(
+            status_code=503,
+            content={
+                "code": "container_runtime_unavailable",
+                "message": str(error),
+                "runtime": error.availability.to_dict(),
+            },
+        )
+
     @app.exception_handler(VpnHubError)
     async def vpn_hub_error_handler(_request: Request, error: VpnHubError):
         return _error(400, "invalid_request", str(error))
@@ -443,9 +460,10 @@ def create_app(
     @app.get(f"/api/{API_VERSION}/vpns")
     def list_vpns():
         settings = load_settings(config_path)
-        observations = containers.inspect_all(settings)
+        runtime, observations = containers.inspect_all_with_runtime(settings)
         pending_clients = set(route_apply.pending_clients(config_path))
         return {
+            "runtime": runtime.to_dict(),
             "items": [
                 {
                     "id": client.name,
@@ -478,12 +496,18 @@ def create_app(
             raise VpnHubError(f"unknown client: {client_name}")
         return settings, selected
 
+    def require_container_runtime(settings) -> None:
+        availability = containers.runtime_availability(settings)
+        if not availability.ready:
+            raise ContainerRuntimeUnavailableError(availability)
+
     @app.get(f"/api/{API_VERSION}/vpns/{{client}}/logs")
     def compose_logs(
         client: str,
         tail: int = Query(default=DEFAULT_LOG_TAIL, ge=1, le=MAX_LOG_TAIL),
     ):
         settings, selected = selected_client(client)
+        require_container_runtime(settings)
         return {
             "client": selected.name,
             "tail": tail,
@@ -550,6 +574,7 @@ def create_app(
 
     def lifecycle_operation(client_name: str, action: str):
         settings, selected = selected_client(client_name)
+        require_container_runtime(settings)
 
         def work(update):
             if action == "start":
@@ -638,12 +663,14 @@ def create_app(
         reaches this endpoint. The response body is never echoed back.
         """
         settings, selected = selected_client(client)
+        require_container_runtime(settings)
         auth.submit(settings, selected, challenge, payload.fields)
         return {"accepted": True, "client": selected.name}
 
     @app.post(f"/api/{API_VERSION}/vpns/{{client}}/auth/{{challenge}}/cancel")
     def cancel_auth(client: str, challenge: str):
         settings, selected = selected_client(client)
+        require_container_runtime(settings)
         auth.cancel(settings, selected, challenge)
         return {"cancelled": True, "client": selected.name}
 
@@ -653,6 +680,7 @@ def create_app(
     )
     def remove_vpn(client: str, payload: RemoveVpnRequest):
         settings, selected = selected_client(client)
+        require_container_runtime(settings)
         if payload.confirm_name != client:
             raise VpnHubError("confirm_name must exactly match the client name")
 
@@ -671,6 +699,7 @@ def create_app(
         client: str, payload: ConnectionConfigurationRequest
     ):
         settings, selected = selected_client(client)
+        require_container_runtime(settings)
         if containers.is_running(settings, selected):
             raise VpnHubError(
                 "stop the connection before editing its configuration"
@@ -714,6 +743,7 @@ def create_app(
         profile: UploadFile | None = File(default=None),
         support_files: list[UploadFile] | None = File(default=None),
     ):
+        require_container_runtime(load_settings(config_path))
         kind = resolve_driver_kind(driver)
         descriptor = driver_for(kind)
         options = _driver_options(driver_config)

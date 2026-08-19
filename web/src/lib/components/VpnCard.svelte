@@ -12,6 +12,7 @@
 
   let {
     vpn,
+    runtimeAvailable = true,
     busy = false,
     stopping = false,
     allowStopWhileBusy = false,
@@ -24,6 +25,7 @@
     onsignin
   }: {
     vpn: VpnSummary;
+    runtimeAvailable?: boolean;
     busy?: boolean;
     stopping?: boolean;
     allowStopWhileBusy?: boolean;
@@ -48,7 +50,7 @@
   }
 </script>
 
-<article>
+<article class:runtime-unavailable={!runtimeAvailable}>
   <div class="card-head">
     <div class="mark">{vpn.name.slice(0, 2).toUpperCase()}</div>
     <div>
@@ -59,7 +61,11 @@
     </div>
     <div class="card-status">
       {#if vpn.routes_pending_apply}<span class="pending">Pending apply</span>{/if}
-      <StatusBadge status={vpn.status} />
+      {#if runtimeAvailable}
+        <StatusBadge status={vpn.status} />
+      {:else}
+        <StatusBadge status="stopped" label="Runtime stopped" />
+      {/if}
     </div>
   </div>
 
@@ -80,20 +86,20 @@
   </div>
   <!-- Losing leak protection changes what the product guarantees, so it sits on the
        card rather than in a diagnostics panel. -->
-  {#if identityWarning(vpn)}
+  {#if runtimeAvailable && identityWarning(vpn)}
     <p class="last-error">{identityWarning(vpn)}</p>
-  {:else if vpn.killswitch_active === false}
+  {:else if runtimeAvailable && vpn.killswitch_active === false}
     <p class="last-error">
       Leak protection is not active. The local endpoint is closed until it is restored.
     </p>
   {/if}
   <!-- The identity warning above already carries the reason; printing it again as a
        fault said the same thing twice, in more words. -->
-  {#if vpn.error && vpn.error !== vpn.container_identity_reason}
+  {#if runtimeAvailable && vpn.error && vpn.error !== vpn.container_identity_reason}
     <p class="last-error">{vpn.error}</p>
   {/if}
 
-  {#if pendingOperatorSignIn(vpn)}
+  {#if runtimeAvailable && pendingOperatorSignIn(vpn)}
     <!-- Only when the operator is the one who can answer. The way to answer belongs on
          the connection, because the operation that first published this challenge may
          be long gone while the driver still holds it. -->
@@ -106,27 +112,27 @@
   {/if}
 
   <div class="controls">
-    <button disabled={busy || !canStart(vpn)} onclick={() => onaction(vpn, 'start')}>Start</button>
+    <button disabled={!runtimeAvailable || busy || !canStart(vpn)} onclick={() => onaction(vpn, 'start')}>Start</button>
     <!-- Stop remains an escape hatch while start/test is waiting for authentication
          or health. Only a stop already in flight disables it. -->
     <button
-      disabled={stopping || (busy && !allowStopWhileBusy) || !canStop(vpn)}
+      disabled={!runtimeAvailable || stopping || (busy && !allowStopWhileBusy) || !canStop(vpn)}
       onclick={() => onaction(vpn, 'stop')}
     >Stop</button>
-    <button disabled={busy} onclick={() => onaction(vpn, 'restart')}>Restart</button>
-    <button disabled={busy} onclick={() => onaction(vpn, 'test')}>Test</button>
-    <button disabled={busy} onclick={() => onlogs(vpn)}>Logs</button>
+    <button disabled={!runtimeAvailable || busy} onclick={() => onaction(vpn, 'restart')}>Restart</button>
+    <button disabled={!runtimeAvailable || busy} onclick={() => onaction(vpn, 'test')}>Test</button>
+    <button disabled={!runtimeAvailable || busy} onclick={() => onlogs(vpn)}>Logs</button>
     <button
-      disabled={busy || vpn.status !== 'stopped'}
+      disabled={!runtimeAvailable || busy || vpn.status !== 'stopped'}
       title={vpn.status !== 'stopped' ? 'Stop the connection before editing it.' : undefined}
       onclick={() => onconfigure(vpn)}
     >{certificateReview ? 'Review certificate' : 'Edit'}</button>
     <button
       class="remove"
-      disabled={busy || !canRemoveContainer(vpn)}
+      disabled={!runtimeAvailable || busy || !canRemoveContainer(vpn)}
       onclick={() => onaction(vpn, 'remove-container')}
     >Delete container</button>
-    <button class="remove-vpn" disabled={busy} onclick={() => onremove(vpn)}>Remove VPN</button>
+    <button class="remove-vpn" disabled={!runtimeAvailable || busy} onclick={() => onremove(vpn)}>Remove VPN</button>
   </div>
 
   <footer>
@@ -134,12 +140,13 @@
       {authLabel(vpn.authentication)} ·
       {vpn.credentials_configured ? 'credentials stored locally' : 'no stored credentials'}
     </span>
-    <button class="text-button" disabled={busy} onclick={() => onroutes(vpn)}>Manage routes →</button>
+    <button class="text-button" disabled={!runtimeAvailable || busy} onclick={() => onroutes(vpn)}>Manage routes →</button>
   </footer>
 </article>
 
 <style>
   article { border: 1px solid var(--line); background: linear-gradient(145deg, rgba(15, 26, 37, 0.95), rgba(8, 15, 22, 0.95)); }
+  article.runtime-unavailable { opacity: 0.52; filter: saturate(0.45); }
   .card-head { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 0.9rem; padding: 1.2rem; border-bottom: 1px solid var(--line); }
   .mark { display: grid; place-items: center; width: 2.6rem; height: 2.6rem; border: 1px solid rgba(73, 229, 180, 0.4); color: var(--mint); font-weight: 800; font-size: 0.82rem; background: rgba(73, 229, 180, 0.06); }
   h3 { margin: 0; font-size: 1.05rem; }

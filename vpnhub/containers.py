@@ -21,7 +21,12 @@ from .core import (
 )
 from .errors import VpnHubError
 from .images import ContainerIdentity, identify_container, record_store, verify
-from .runtime import RuntimeAdapter, resolve_runtime
+from .runtime import (
+    RuntimeAdapter,
+    RuntimeAvailability,
+    inspect_runtime_availability,
+    resolve_runtime,
+)
 from .tunnel import (
     TunnelAdapter,
     container_status_from_driver,
@@ -148,6 +153,14 @@ class ContainerService:
     def _invalidate_socks_probe(self, client: Client) -> None:
         with self._socks_probe_lock:
             self._socks_probe_cache.pop(("127.0.0.1", client.socks_port), None)
+
+    def runtime_availability(self, settings: Settings) -> RuntimeAvailability:
+        """Inspect the configured runtime without acting on any container."""
+
+        availability, _runtime = inspect_runtime_availability(
+            settings.container_runtime, self.runtime_resolver
+        )
+        return availability
 
     def _socks_reachable(self, client: Client, *, bypass_cache: bool = False) -> bool:
         key = ("127.0.0.1", client.socks_port)
@@ -519,15 +532,31 @@ class ContainerService:
     def inspect_all(
         self, settings: Settings
     ) -> dict[str, ContainerObservation]:
-        try:
-            runtime = self.runtime_resolver(settings.container_runtime)
-        except VpnHubError as error:
-            unavailable = ContainerObservation(
-                "unknown", None, False, None, 0, str(error)
-            )
+        _availability, observations = self.inspect_all_with_runtime(settings)
+        return observations
 
-            return {client.name: unavailable for client in settings.clients}
-        return {
+    def inspect_all_with_runtime(
+        self, settings: Settings
+    ) -> tuple[RuntimeAvailability, dict[str, ContainerObservation]]:
+        """Inspect every connection and report runtime availability once per poll."""
+
+        availability, runtime = inspect_runtime_availability(
+            settings.container_runtime, self.runtime_resolver
+        )
+        if runtime is None:
+            return availability, {
+                client.name: ContainerObservation(
+                    "stopped",
+                    None,
+                    False,
+                    None,
+                    0,
+                    driver=client.driver,
+                    identity="unknown",
+                )
+                for client in settings.clients
+            }
+        return availability, {
             client.name: self.inspect(settings, client, runtime)
             for client in settings.clients
         }

@@ -15,6 +15,7 @@ from vpnhub.prerequisites import CheckResult, PrerequisiteReport
 from vpnhub.singbox import InstallationResult
 from vpnhub.storage import ConfigRepository
 from vpnhub.route_apply import RouteApplyStatus
+from vpnhub.runtime import RuntimeAvailability
 
 
 def configuration():
@@ -462,6 +463,9 @@ class FakeContainerService:
         self.wait_error = None
         self.running = False
         self.tunnels = FakeTunnelAdapter()
+        self.runtime = RuntimeAvailability(
+            "ready", "docker", "test-runtime", "test runtime is ready", None
+        )
 
     def start(self, _settings, client):
         self.calls.append(("start", client.name))
@@ -484,6 +488,20 @@ class FakeContainerService:
             )
             for client in settings.clients
         }
+
+    def runtime_availability(self, _settings):
+        return self.runtime
+
+    def inspect_all_with_runtime(self, settings):
+        runtime = self.runtime_availability(settings)
+        if not runtime.ready:
+            return runtime, {
+                client.name: ContainerObservation(
+                    "stopped", None, False, None, 0, driver=client.driver
+                )
+                for client in settings.clients
+            }
+        return runtime, self.inspect_all(settings)
 
     def stop(self, _settings, client):
         self.calls.append(("stop", client.name))
@@ -570,6 +588,76 @@ class OnboardingApiTestCase(unittest.IsolatedAsyncioTestCase):
         vpns = await self.client.get("/api/v1/vpns")
         self.assertTrue(vpns.json()["items"][0]["credentials_configured"])
         self.assertEqual(vpns.json()["items"][0]["status"], "connected")
+
+    async def test_stopped_runtime_keeps_status_readable_and_rejects_onboarding(self):
+        self.containers.runtime = RuntimeAvailability(
+            "stopped",
+            "docker",
+            "orbstack",
+            "OrbStack is installed but not running.",
+            "Start OrbStack, then check again.",
+        )
+
+        listed = await self.client.get("/api/v1/vpns")
+        rejected = await self.client.post(
+            "/api/v1/vpns",
+            data={"name": "alpha", "username": "", "password": ""},
+            files={
+                "profile": (
+                    "alpha.ovpn",
+                    b"client\nremote 203.0.113.10 1194\n",
+                )
+            },
+            headers=self.headers,
+        )
+
+        self.assertEqual(listed.status_code, 200)
+        self.assertEqual(listed.json()["runtime"]["state"], "stopped")
+        self.assertEqual(rejected.status_code, 503)
+        self.assertEqual(rejected.json()["code"], "container_runtime_unavailable")
+        self.assertEqual(self.containers.calls, [])
+        self.assertEqual(json.loads(self.config.read_text())["clients"], [])
+
+    async def test_stopped_runtime_rejects_container_mutations_before_queueing(self):
+        self.config.write_text(json.dumps(configuration()), encoding="utf-8")
+        self.containers.runtime = RuntimeAvailability(
+            "stopped",
+            "docker",
+            "docker",
+            "Docker is installed but not running.",
+            "Start Docker, then check again.",
+        )
+        requests = [
+            await self.client.post("/api/v1/vpns/alpha/start", headers=self.headers),
+            await self.client.put(
+                "/api/v1/vpns/alpha/configuration",
+                json={
+                    "name": "alpha",
+                    "authentication": "password",
+                    "driver_config": {},
+                    "credentials": "keep",
+                },
+                headers=self.headers,
+            ),
+            await self.client.delete(
+                "/api/v1/vpns/alpha/container", headers=self.headers
+            ),
+            await self.client.request(
+                "DELETE",
+                "/api/v1/vpns/alpha",
+                json={"confirm_name": "alpha"},
+                headers=self.headers,
+            ),
+        ]
+
+        self.assertTrue(all(response.status_code == 503 for response in requests))
+        self.assertTrue(
+            all(
+                response.json()["code"] == "container_runtime_unavailable"
+                for response in requests
+            )
+        )
+        self.assertEqual(self.containers.calls, [])
 
     async def test_create_openvpn_accepts_external_bundle_files(self):
         response = await self.client.post(

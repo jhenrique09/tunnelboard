@@ -23,7 +23,7 @@ from .core import (
 )
 from .errors import VpnHubError
 from .macos_helper import trusted_system_python
-from .runtime import RuntimeAdapter, resolve_runtime
+from .runtime import RuntimeAdapter, inspect_runtime_availability, resolve_runtime
 from .services import native_service_logs, native_service_manager
 from .singbox import find_sing_box_binary
 
@@ -49,7 +49,7 @@ class PrerequisiteReport:
 
     @property
     def ready(self) -> bool:
-        blocking = {"missing", "incompatible", "not_checked"}
+        blocking = {"stopped", "missing", "incompatible", "not_checked"}
         return not any(check.required and check.status in blocking for check in self.checks)
 
     @property
@@ -249,8 +249,15 @@ def check_prerequisites(
 
     runtime: RuntimeAdapter | None = None
     resolver = runtime_resolver or (lambda preference: resolve_runtime(preference))
-    try:
-        runtime = resolver(runtime_preference if runtime_preference != "auto" else (settings.container_runtime if settings else "auto"))
+    runtime_preference = (
+        runtime_preference
+        if runtime_preference != "auto"
+        else (settings.container_runtime if settings else "auto")
+    )
+    availability, runtime = inspect_runtime_availability(
+        runtime_preference, resolver
+    )
+    if runtime is not None:
         checks.append(
             CheckResult(
                 "container_runtime",
@@ -261,14 +268,15 @@ def check_prerequisites(
                 details=_runtime_metadata(runtime),
             )
         )
-    except VpnHubError as error:
+    else:
         checks.append(
             CheckResult(
                 "container_runtime",
-                "missing",
+                availability.state,
                 True,
-                str(error),
-                "Start Docker, OrbStack, or a compatible Podman machine with Compose.",
+                availability.message,
+                availability.remediation,
+                details=availability.to_dict(),
             )
         )
 
@@ -506,6 +514,7 @@ def check_prerequisites(
 def human_report(report: PrerequisiteReport) -> str:
     labels = {
         "ready": "OK",
+        "stopped": "STOPPED",
         "warning": "WARN",
         "missing": "MISSING",
         "incompatible": "ERROR",

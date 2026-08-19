@@ -4,7 +4,15 @@ import unittest
 from pathlib import Path
 
 from vpnhub.errors import VpnHubError
-from vpnhub.runtime import RuntimeAdapter, inspect_docker, inspect_podman
+from vpnhub.runtime import (
+    RuntimeAdapter,
+    RuntimeFailure,
+    RuntimeProbeError,
+    RuntimeUnavailableError,
+    inspect_docker,
+    inspect_podman,
+    inspect_runtime_availability,
+)
 
 
 class FakeRunner:
@@ -26,6 +34,44 @@ def response(arguments, stdout="", returncode=0, stderr=""):
 
 
 class RuntimeAdapterTestCase(unittest.TestCase):
+    def test_a_stopped_orbstack_daemon_is_a_calm_runtime_state(self):
+        failure = RuntimeUnavailableError(
+            (
+                RuntimeFailure(
+                    "docker",
+                    "stopped",
+                    "dial unix /example/orbstack/run/docker.sock: connect failed",
+                    "orbstack",
+                ),
+                RuntimeFailure("podman", "missing", "command not found", "podman"),
+            )
+        )
+
+        def unavailable(_preference):
+            raise failure
+
+        availability, runtime = inspect_runtime_availability("auto", unavailable)
+
+        self.assertIsNone(runtime)
+        self.assertEqual(availability.state, "stopped")
+        self.assertEqual(availability.provider, "orbstack")
+        self.assertEqual(availability.message, "OrbStack is installed but not running.")
+        self.assertNotIn("docker.sock", availability.message)
+
+    def test_docker_daemon_connection_failure_is_typed_as_stopped(self):
+        runner = FakeRunner(
+            {
+                ("version", "--format", "{{json .}}"): response(
+                    [], returncode=1, stderr="cannot connect to daemon"
+                )
+            }
+        )
+
+        with self.assertRaises(RuntimeProbeError) as raised:
+            inspect_docker("docker", runner)
+
+        self.assertEqual(raised.exception.state, "stopped")
+
     def test_docker_discovery_identifies_orbstack(self):
         runner = FakeRunner(
             {

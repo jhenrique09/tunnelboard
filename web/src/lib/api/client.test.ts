@@ -9,6 +9,19 @@ class RecordingTransport implements Transport {
     if (path === '/api/v1/vpns' && init?.method === 'POST') {
       return { operation: { id: 'operation-1' } } as T;
     }
+    if (path === '/api/v1/vpns' && !init) {
+      return {
+        runtime: {
+          state: 'stopped',
+          kind: 'docker',
+          provider: 'orbstack',
+          message: 'OrbStack is installed but not running.',
+          remediation: 'Start OrbStack, then check again.',
+          ready: false
+        },
+        items: []
+      } as T;
+    }
     if (path.endsWith('/restart')) {
       return { operation: { id: 'restart-1' } } as T;
     }
@@ -38,6 +51,16 @@ class RecordingTransport implements Transport {
 }
 
 describe('VpnHubClient', () => {
+  it('retains container runtime availability with the connection snapshot', async () => {
+    const transport = new RecordingTransport();
+    const client = new VpnHubClient(transport);
+
+    const snapshot = await client.vpnSnapshot();
+
+    expect(snapshot.runtime).toMatchObject({ state: 'stopped', ready: false });
+    expect(snapshot.items).toEqual([]);
+  });
+
   it('keeps route mutations behind the transport abstraction', async () => {
     const transport = new RecordingTransport();
     const client = new VpnHubClient(transport);
