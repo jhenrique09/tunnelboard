@@ -13,6 +13,7 @@ already decides who may reach it.
 from __future__ import annotations
 
 import asyncio
+import errno
 import ipaddress
 import socket
 import struct
@@ -58,9 +59,9 @@ def _reply_for(error: OSError) -> int:
         return REPLY_CONNECTION_REFUSED
     if isinstance(error, asyncio.TimeoutError | TimeoutError):
         return REPLY_TTL_EXPIRED
-    if error.errno in {socket.EHOSTUNREACH}:
+    if isinstance(error, socket.gaierror) or error.errno == errno.EHOSTUNREACH:
         return REPLY_HOST_UNREACHABLE
-    if error.errno in {socket.ENETUNREACH}:
+    if error.errno == errno.ENETUNREACH:
         return REPLY_NETWORK_UNREACHABLE
     return REPLY_GENERAL_FAILURE
 

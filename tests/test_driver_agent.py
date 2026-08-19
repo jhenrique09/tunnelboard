@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import errno
 import json
 import os
 import socket
@@ -48,7 +49,12 @@ from vpnhub_tunnel_agent.plugin import (  # noqa: E402
     new_challenge_id,
 )
 from vpnhub_tunnel_agent.redact import redact, redact_command, redact_line  # noqa: E402
-from vpnhub_tunnel_agent.socks import Socks5Proxy  # noqa: E402
+from vpnhub_tunnel_agent.socks import (  # noqa: E402
+    REPLY_HOST_UNREACHABLE,
+    REPLY_NETWORK_UNREACHABLE,
+    Socks5Proxy,
+    _reply_for,
+)
 from vpnhub_tunnel_agent.dns_hook import activate, pushed_dns, restore  # noqa: E402
 from vpnhub_tunnel_agent.supervise import SupervisedProcess  # noqa: E402
 from vpnhub_tunnel_contract import (  # noqa: E402
@@ -483,6 +489,20 @@ class Socks5ProxyTest(unittest.IsolatedAsyncioTestCase):
     async def test_an_unreachable_target_is_answered_not_dropped(self):
         with self.assertRaises(ConnectionError):
             await _socks_connect(self.proxy.port, "127.0.0.1", self._free_port())
+
+    async def test_resolution_and_route_errors_have_portable_socks_replies(self):
+        self.assertEqual(
+            _reply_for(socket.gaierror(socket.EAI_AGAIN, "temporary DNS failure")),
+            REPLY_HOST_UNREACHABLE,
+        )
+        self.assertEqual(
+            _reply_for(OSError(errno.EHOSTUNREACH, "host unreachable")),
+            REPLY_HOST_UNREACHABLE,
+        )
+        self.assertEqual(
+            _reply_for(OSError(errno.ENETUNREACH, "network unreachable")),
+            REPLY_NETWORK_UNREACHABLE,
+        )
 
     async def test_stopping_drops_connections_that_were_already_established(self):
         reader, writer = await _socks_connect(
