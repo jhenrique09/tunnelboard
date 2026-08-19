@@ -12,7 +12,7 @@ This file defines the working rules for automated contributors in this repositor
 
 - Support tunnels through the versioned tunnel driver contract in
   `TUNNEL_DRIVER_ARCHITECTURE.md` (in `vpnhub-doc`). Registered drivers are `openvpn`,
-  `fortinet`, and `azure`.
+  `fortinet`, `azure`, and `pangolin`.
 - Run each tunnel in its own isolated container, with no native-runtime exception.
 - Expose one SOCKS5 endpoint per client on host loopback, served by the agent inside
   the driver image. One container per connection; there is no proxy sidecar.
@@ -25,9 +25,11 @@ This file defines the working rules for automated contributors in this repositor
 - Provide a SvelteKit static SPA as the required local user interface.
 - Keep the frontend transport compatible with a future Tauri desktop shell.
 
-WireGuard, remote administration, and dynamic route discovery are future work.
-Record ideas for them in `FUTURE_FEATURES.md` (in `vpnhub-doc`); do not add partial
-implementations.
+Generic WireGuard profiles, remote administration, and dynamic route discovery are
+future work. Record ideas for them in `FUTURE_FEATURES.md` (in `vpnhub-doc`); do not
+add partial implementations. Pangolin is the reviewed exception: its official CLI
+owns the WireGuard transport behind the same isolated driver contract, kill switch,
+and loopback-only SOCKS5 boundary as every other registered driver.
 
 Microsoft's Azure VPN Client is **not** a driver either, and for a different reason:
 it is retired on 31 August 2026 and never left public preview. The gateway protocol is
