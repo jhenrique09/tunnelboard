@@ -517,8 +517,9 @@ Funcionalidades disponíveis nesta fase:
   ação permanece visível, porém desabilitada com orientação quando o serviço
   sing-box não está ativo; antes do reload, a aplicação registra e para pelo nome
   exato os containers ativos, incluindo imagens antigas ou modificadas localmente,
-  e depois reconecta exatamente esse conjunto, inclusive quando precisa restaurar a
-  configuração anterior após uma falha;
+  e depois recria exatamente esse conjunto pelo fluxo normal de autenticação,
+  renovando os bind mounts dos artefatos gerados, inclusive quando precisa restaurar
+  a configuração anterior após uma falha;
 - diagnóstico de portas capaz de reconhecer bindings SOCKS5 publicados pelos
   próprios projetos Compose do VPN Hub, sem tratá-los como conflitos externos.
 

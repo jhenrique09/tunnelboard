@@ -420,7 +420,7 @@ class ApiTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(operation.json()["status"], "succeeded")
         self.assertEqual(self.route_apply.calls, [self.config])
 
-    async def test_route_apply_reconnects_only_containers_that_were_running(self):
+    async def test_route_apply_recreates_only_containers_that_were_running(self):
         self.containers.running = True
         self.containers.calls.clear()
 
@@ -443,9 +443,9 @@ class ApiTestCase(unittest.IsolatedAsyncioTestCase):
                 ("is_running", "beta"),
                 ("stop", "alpha"),
                 ("stop", "beta"),
-                ("start", "alpha"),
+                ("restart", "alpha"),
                 ("wait_ready", "alpha"),
-                ("start", "beta"),
+                ("restart", "beta"),
                 ("wait_ready", "beta"),
             ],
         )

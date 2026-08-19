@@ -738,20 +738,31 @@ def create_app(
                 pass
             raise
 
-    def start_existing_connection(settings, client, update) -> None:
+    def start_existing_connection(
+        settings, client, update, *, force_recreate: bool = False
+    ) -> None:
         """Restore one connection through the same authenticated start flow."""
 
         image_builder(settings, client, update)
-        update("starting_container", f"Starting {client.name}")
-        containers.start(settings, client)
+        if force_recreate:
+            update("recreating_container", f"Recreating {client.name}")
+            containers.restart(settings, client)
+        else:
+            update("starting_container", f"Starting {client.name}")
+            containers.start(settings, client)
         auth.await_authentication(settings, client, update)
         update("testing_connection", "Waiting for container health and local SOCKS")
         wait_ready_or_stop(settings, client, update)
 
+    def recreate_existing_connection(settings, client, update) -> None:
+        """Recreate a stopped container after generated bind sources changed."""
+
+        start_existing_connection(settings, client, update, force_recreate=True)
+
     route_activation = RouteActivationCoordinator(
         route_apply,
         containers,
-        start_existing_connection,
+        recreate_existing_connection,
     )
 
     def lifecycle_operation(client_name: str, action: str):
