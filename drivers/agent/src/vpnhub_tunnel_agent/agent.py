@@ -262,7 +262,10 @@ class DriverAgent:
         await self.plugin.start()
 
     def _pre_tunnel_dns(self) -> tuple[str, ...]:
-        """Only when the host could not resolve the endpoints for us."""
+        """Return only the DNS holes explicitly required before the tunnel."""
+        requested = tuple(self.context.pre_tunnel_dns)
+        if requested:
+            return requested
         if self.config.endpoints:
             return ()
         servers = self.config.option("pre_tunnel_dns", [])

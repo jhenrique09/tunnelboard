@@ -9,6 +9,7 @@ subtly wrong.
 
 from __future__ import annotations
 
+import ipaddress
 import secrets
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -28,6 +29,7 @@ from vpnhub_tunnel_contract import (
 
 
 CHALLENGE_ID_BYTES = 24
+MAX_PRE_TUNNEL_DNS_SERVERS = 8
 
 
 def new_challenge_id() -> str:
@@ -65,10 +67,26 @@ class PluginContext:
     # loopback listener. Declared here so the firewall stays the single place
     # that decides what may enter, and so the hole is visible in the ruleset.
     inbound_ports: list[int] = field(default_factory=list)
+    # A vendor that must resolve server-issued transport hostnames before its
+    # tunnel exists may request narrowly scoped access to a literal DNS server.
+    pre_tunnel_dns: list[str] = field(default_factory=list)
 
     def request_inbound_port(self, port: int) -> None:
         if port not in self.inbound_ports:
             self.inbound_ports.append(port)
+
+    def request_pre_tunnel_dns(self, address: str) -> None:
+        try:
+            normalized = str(ipaddress.ip_address(address))
+        except ValueError as error:
+            raise ValueError(
+                "a pre-tunnel DNS server must be a literal IP address"
+            ) from error
+        if normalized in self.pre_tunnel_dns:
+            return
+        if len(self.pre_tunnel_dns) >= MAX_PRE_TUNNEL_DNS_SERVERS:
+            raise ValueError("too many pre-tunnel DNS servers were requested")
+        self.pre_tunnel_dns.append(normalized)
 
 
 class TunnelPlugin:

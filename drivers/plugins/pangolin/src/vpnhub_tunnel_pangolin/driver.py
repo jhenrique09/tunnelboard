@@ -54,6 +54,7 @@ from vpnhub_tunnel_contract import (
 KIND = "pangolin"
 BINARY = "pangolin"
 INTERFACE = "pangolin"
+BOOTSTRAP_DNS = "127.0.0.11"
 SOCKET_PATH = Path("/var/run/olm.sock")
 HOME = Path(RUNTIME_DIRECTORY) / "pangolin-home"
 ACCOUNTS_PATH = HOME / ".config" / "pangolin" / "accounts.json"
@@ -147,6 +148,10 @@ class PangolinPlugin(TunnelPlugin):
     async def prepare(self) -> None:
         HOME.mkdir(parents=True, exist_ok=True, mode=0o700)
         HOME.chmod(0o700)
+        # Olm excludes loopback resolvers from automatic host-DNS discovery and
+        # otherwise falls back to a public resolver that the kill switch blocks.
+        # Pin its pre-tunnel lookup to Docker's configured embedded resolver.
+        self.context.request_pre_tunnel_dns(BOOTSTRAP_DNS)
 
     async def start(self) -> None:
         environment = os.environ.copy()
@@ -352,6 +357,7 @@ class PangolinPlugin(TunnelPlugin):
                 "--attach",
                 f"--interface-name={INTERFACE}",
                 "--override-dns=false",
+                f"--netstack-dns={BOOTSTRAP_DNS}",
             ],
             on_line=self._on_line,
             env=environment,

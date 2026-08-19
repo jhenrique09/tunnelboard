@@ -13,6 +13,7 @@ half a policy is loaded.
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import shutil
 from dataclasses import dataclass
 from typing import Sequence
@@ -37,9 +38,8 @@ class FirewallPolicy:
     endpoints: tuple[Endpoint, ...] = ()
     tunnel_interface: str | None = None
     proxy_port: int = CONTAINER_SOCKS_PORT
-    # Only set when the driver cannot receive resolved endpoint addresses from the
-    # host and must therefore look them up itself. It is a hole, so it is narrow
-    # and it is visible in the rendered ruleset.
+    # Set only when a vendor must resolve a server-issued transport hostname
+    # before its tunnel exists. It is a hole, so it is narrow and visible here.
     pre_tunnel_dns: tuple[str, ...] = ()
     # Extra loopback-published inbound ports, such as a vendor client's own SAML
     # callback listener. Inbound only; it never widens what may leave.
@@ -79,9 +79,20 @@ def render(policy: FirewallPolicy) -> str:
             f"dport {endpoint.port} accept"
         )
     for server in policy.pre_tunnel_dns:
-        family = "ip" if ":" not in server else "ip6"
-        lines.append(f"    {family} daddr {server} udp dport 53 accept")
-        lines.append(f"    {family} daddr {server} tcp dport 53 accept")
+        address = ipaddress.ip_address(server)
+        family = "ip" if address.version == 4 else "ip6"
+        if address.is_loopback:
+            # Docker redirects its embedded 127.0.0.11 resolver to an ephemeral
+            # port before the filter hook. Match the original tuple so the policy
+            # still means exactly DNS to the requested resolver and port 53.
+            for protocol in ("udp", "tcp"):
+                lines.append(
+                    f"    meta l4proto {protocol} ct original {family} daddr "
+                    f"{server} ct original proto-dst 53 accept"
+                )
+        else:
+            lines.append(f"    {family} daddr {server} udp dport 53 accept")
+            lines.append(f"    {family} daddr {server} tcp dport 53 accept")
     if policy.tunnel_interface:
         # The only rule that lets ordinary traffic out, and it names the tunnel
         # explicitly. If the interface disappears, this rule stops matching and the

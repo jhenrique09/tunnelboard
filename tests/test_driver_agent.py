@@ -237,6 +237,24 @@ class FirewallRenderTest(unittest.TestCase):
             if "dport 53" in line:
                 self.assertIn("daddr 192.0.2.53", line)
 
+    def test_docker_dns_matches_its_original_redirected_tuple(self):
+        ruleset = render(FirewallPolicy(pre_tunnel_dns=("127.0.0.11",)))
+        self.assertIn(
+            "meta l4proto udp ct original ip daddr 127.0.0.11 "
+            "ct original proto-dst 53 accept",
+            ruleset,
+        )
+        self.assertIn(
+            "meta l4proto tcp ct original ip daddr 127.0.0.11 "
+            "ct original proto-dst 53 accept",
+            ruleset,
+        )
+        self.assertNotIn("udp dport 21820", ruleset)
+
+    def test_pre_tunnel_dns_requires_a_literal_address(self):
+        with self.assertRaises(ValueError):
+            render(FirewallPolicy(pre_tunnel_dns=("resolver.example",)))
+
     def test_a_vendor_callback_port_is_inbound_only(self):
         ruleset = render(FirewallPolicy(extra_inbound_ports=(8020,)))
         input_chain, output_chain = ruleset.split("chain output")
@@ -628,6 +646,16 @@ class DriverAgentTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.plugin.started)
         # And the endpoint is still shut at that point.
         self.assertFalse(self.proxy.listening)
+
+    async def test_a_vendor_can_request_narrow_pre_tunnel_dns(self):
+        agent = self.build()
+        agent.context.request_pre_tunnel_dns("127.0.0.11")
+
+        await agent._startup()
+
+        ruleset = self.firewall.transactions[0]
+        self.assertIn("ct original ip daddr 127.0.0.11", ruleset)
+        self.assertIn("ct original proto-dst 53", ruleset)
 
     async def test_the_proxy_never_opens_without_a_kill_switch(self):
         agent = self.build()

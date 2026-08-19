@@ -26,6 +26,10 @@ with the read-only container root. Olm still creates its tunnel DNS proxy; the
 plugin accepts only the literal proxy address from the pinned client's lifecycle
 output and installs it through the agent's protected DNS hook. That hook backs up
 the container resolver below `/run/vpnhub` and restores it during shutdown.
+For bootstrap, the plugin pins Olm to Docker's embedded resolver and requests only
+DNS access to that literal address. The firewall matches the original port-53
+conntrack tuple because Docker redirects the resolver to an ephemeral port before
+the filter hook. The DNS hole is removed as soon as the Pangolin interface is up.
 
 Build it through the host command so the resulting content ID is recorded locally:
 
