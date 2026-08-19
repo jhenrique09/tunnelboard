@@ -4,6 +4,8 @@ import type {
   ComposeLogs,
   CredentialUpdate,
   DriverInfo,
+  DiagnosticResult,
+  DiagnosticTool,
   HostTunProvider,
   NativeServiceLogs,
   PrerequisiteReport,
@@ -165,6 +167,27 @@ export class VpnHubClient {
     return this.transport.send(
       `/api/v1/vpns/${encodeURIComponent(client)}/logs?${params}`
     );
+  }
+
+  diagnostic(
+    client: string,
+    tool: DiagnosticTool,
+    target: string,
+    showHeaders = false
+  ): Promise<DiagnosticResult> {
+    return this.transport.send(`/api/v1/vpns/${encodeURIComponent(client)}/diagnostics`, {
+      method: 'POST',
+      body: JSON.stringify({ tool, target, show_headers: showHeaders })
+    });
+  }
+
+  async shellConnection(client: string): Promise<{ url: string; protocols: string[] }> {
+    const system = await this.system();
+    const scheme = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    return {
+      url: `${scheme}//${window.location.host}/api/v1/vpns/${encodeURIComponent(client)}/shell`,
+      protocols: ['vpnhub', system.csrf_token]
+    };
   }
 
   serviceLogs(tail = 500): Promise<NativeServiceLogs> {

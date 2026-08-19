@@ -1,11 +1,14 @@
 import json
 import asyncio
+import io
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 from httpx import ASGITransport, AsyncClient
+from starlette.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
 
 from vpnhub.api import create_app
 from vpnhub.clients import ClientFileStore, ClientService
@@ -79,6 +82,7 @@ class ApiTestCase(unittest.IsolatedAsyncioTestCase):
             max_workers=1,
         )
         self.install_calls = []
+        self.notifications = []
 
         def install_sing_box(config_path):
             self.install_calls.append(config_path)
@@ -117,6 +121,9 @@ class ApiTestCase(unittest.IsolatedAsyncioTestCase):
             sing_box_installer=install_sing_box,
             route_apply_service=self.route_apply,
             image_builder=lambda *_args, **_kwargs: None,
+            notification_sink=lambda title, message: self.notifications.append(
+                (title, message)
+            ),
         )
         self.client = AsyncClient(
             transport=ASGITransport(app=self.app),
@@ -138,6 +145,19 @@ class ApiTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.json()["csrf_token"], "test-csrf-token")
         self.assertEqual(response.headers["x-frame-options"], "DENY")
         self.assertEqual(response.headers["cache-control"], "no-store")
+
+    async def test_vpn_transitions_emit_deduplicated_named_notifications(self):
+        first = await self.client.get("/api/v1/vpns")
+        self.assertEqual(first.status_code, 200)
+        self.assertIn(("alpha · OpenVPN", "Connected"), self.notifications)
+        count = len(self.notifications)
+
+        await self.client.get("/api/v1/vpns")
+        self.assertEqual(len(self.notifications), count)
+
+        self.containers.observation_status = "degraded"
+        await self.client.get("/api/v1/vpns")
+        self.assertIn(("alpha · OpenVPN", "Connection lost"), self.notifications)
 
     async def test_static_frontend_uses_hashed_csp_without_conflicting_header(self):
         response = await self.client.get("/")
@@ -512,6 +532,7 @@ class FakeContainerService:
         self.runtime = RuntimeAvailability(
             "ready", "docker", "test-runtime", "test runtime is ready", None
         )
+        self.observation_status = "connected"
 
     def start(self, _settings, client):
         self.calls.append(("start", client.name))
@@ -526,7 +547,7 @@ class FakeContainerService:
     def inspect_all(self, settings):
         return {
             client.name: ContainerObservation(
-                "connected",
+                self.observation_status,
                 "healthy",
                 True,
                 "2026-08-13T12:00:00Z",
@@ -934,6 +955,62 @@ class OnboardingApiTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertIn("alpha", self.containers.purged)
         self.assertFalse((Path(self.temporary.name) / "clients/alpha").exists())
         self.assertEqual((await self.client.get("/api/v1/vpns")).json()["items"], [])
+
+class FakeShellProcess:
+    def __init__(self):
+        self.stdin = io.BytesIO()
+        self.stdout = io.BytesIO(b"shell ready\n")
+
+    def poll(self):
+        return 0
+
+    def terminate(self):
+        return None
+
+    def wait(self):
+        return 0
+
+
+class FakeDiagnosticService:
+    def open_shell(self, _settings, _client):
+        return FakeShellProcess()
+
+
+class ShellWebSocketTestCase(unittest.TestCase):
+    def test_shell_requires_loopback_origin_and_csrf_subprotocol(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            config = Path(temporary) / "clients.json"
+            config.write_text(json.dumps(configuration()), encoding="utf-8")
+            app = create_app(
+                config,
+                static_directory=None,
+                csrf_token="shell-token",
+                prerequisite_checker=prerequisite_report,
+                container_service=FakeContainerService(),
+                diagnostic_service=FakeDiagnosticService(),
+            )
+            with TestClient(app, base_url="http://127.0.0.1:8844") as client:
+                with self.assertRaises(WebSocketDisconnect):
+                    with client.websocket_connect(
+                        "/api/v1/vpns/alpha/shell",
+                        headers={
+                            "Host": "127.0.0.1:8844",
+                            "Origin": "http://127.0.0.1:8844",
+                        },
+                        subprotocols=["vpnhub", "wrong-token"],
+                    ):
+                        pass
+
+                with client.websocket_connect(
+                    "/api/v1/vpns/alpha/shell",
+                    headers={
+                        "Host": "127.0.0.1:8844",
+                        "Origin": "http://127.0.0.1:8844",
+                    },
+                    subprotocols=["vpnhub", "shell-token"],
+                ) as websocket:
+                    self.assertEqual(websocket.accepted_subprotocol, "vpnhub")
+                    self.assertEqual(websocket.receive_text(), "shell ready\n")
 
 
 if __name__ == "__main__":

@@ -64,6 +64,10 @@ const RUNNING_STATUSES: ReadonlySet<VpnStatus> = new Set<VpnStatus>([
   'degraded'
 ]);
 
+export function isContainerRunning(vpn: VpnSummary): boolean {
+  return vpn.container_identity === 'ours' && RUNNING_STATUSES.has(vpn.status);
+}
+
 export function canStart(vpn: VpnSummary): boolean {
   return vpn.status !== 'untrusted' && !RUNNING_STATUSES.has(vpn.status);
 }

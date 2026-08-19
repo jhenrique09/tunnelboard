@@ -77,7 +77,7 @@ domínios e CIDRs declarados para um cliente são enviados à VPN correspondente
   pelo driver `fortinet`;
 - perfis WireGuard genéricos; Pangolin é a exceção revisada, porque o CLI oficial
   é dono do transporte WireGuard e o mantém dentro do contrato isolado do driver;
-- monitoramento em segundo plano e recuperação automática;
+- recuperação automática persistente de túneis;
 - resolução automática de sobreposição por processo, usuário ou porta;
 - instalação silenciosa de dependências ou elevação automática de privilégio.
 
@@ -491,11 +491,16 @@ Funcionalidades disponíveis nesta fase:
 - criação assíncrona, início do container e teste de health/SOCKS;
 - resolução do domínio do endpoint OpenVPN antes de cada início ou reinício;
 - dashboard com polling visível a cada dez segundos, status, uptimes, health,
-  reinícios e último erro;
+  reinícios e último erro; o processo da bandeja continua monitorando transições em
+  segundo plano e notifica conexão, queda, reconexão e nova autenticação, sempre com
+  o nome da conexão e o driver;
 - leitor local das últimas 500 linhas por serviço do projeto Compose, reunindo
   `tunnel` e `socks`, com atualização manual;
-- start, stop, restart, teste, exclusão somente do container e remoção completa da
-  VPN com confirmação digitada;
+- start, stop, restart, exclusão somente do container e remoção completa da VPN com
+  confirmação digitada;
+- painel **Debug** disponível somente para containers em execução, com shell
+  interativo, ping, traceroute e curl verboso; respostas textuais do curl são
+  limitadas a 1.000 caracteres na tela e respostas binárias podem ser baixadas;
 - edição de qualquer conexão parada, incluindo renomeação, método de autenticação,
   manutenção, substituição ou remoção de credenciais e campos declarados pelo
   driver; a porta de callback SAML do Fortinet usa `8020` por padrão;
@@ -825,7 +830,7 @@ Não há loop infinito de reinicialização.
 O botão **Logs** de cada conexão lê o projeto Compose completo, incluindo os
 serviços `tunnel` e `socks`, mesmo quando os containers estão parados. A API limita
 a consulta a 500 linhas por serviço por padrão e a interface não mantém um stream
-em segundo plano. Quando um teste de conexão falha, o leitor é aberto
+em segundo plano. Quando o teste de conexão do assistente falha, o leitor é aberto
 automaticamente após a parada de segurança, preservando o diagnóstico do container
 finalizado.
 
@@ -834,6 +839,9 @@ segundo plano. Ao voltar para a aba, a atualização é retomada imediatamente. 
 mantém por dez segundos o resultado de cada sonda SOCKS5 usada pelo dashboard, de
 modo que abas simultâneas não repitam a mesma conexão ao proxy. Start, restart,
 onboarding e testes explícitos ignoram esse cache e sempre verificam o estado atual.
+Quando a aplicação é executada pela bandeja, um monitor independente consulta as
+transições a cada cinco segundos para que notificações do sistema continuem
+funcionando com a interface fechada.
 
 `FIREWALL_OUTBOUND_SUBNETS` não é usado para as redes internas. Essa opção pode
 criar uma rota pela interface padrão do container, contornando justamente o túnel

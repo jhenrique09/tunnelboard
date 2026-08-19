@@ -29,12 +29,17 @@ def create_server(
     *,
     port: int = 8844,
     static_directory: Path = DEFAULT_STATIC_DIRECTORY,
+    notification_sink=None,
 ) -> uvicorn.Server:
     if not 1 <= port <= 65535:
         raise VpnHubError("port must be between 1 and 65535")
     compiled = compiled_web_directory(static_directory)
     config = uvicorn.Config(
-        create_app(config_path, static_directory=compiled),
+        create_app(
+            config_path,
+            static_directory=compiled,
+            notification_sink=notification_sink,
+        ),
         host="127.0.0.1",
         port=port,
         access_log=False,

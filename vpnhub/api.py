@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import asyncio
 import re
 import secrets
 from contextlib import asynccontextmanager
@@ -10,7 +11,7 @@ from pathlib import Path
 from typing import Callable, Literal
 from urllib.parse import urlparse
 
-from fastapi import FastAPI, File, Form, Query, Request, UploadFile, status
+from fastapi import FastAPI, File, Form, Query, Request, UploadFile, WebSocket, WebSocketDisconnect, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
@@ -46,6 +47,7 @@ from .core import (
 )
 from .drivers import catalogue, driver_for, resolve_driver_kind
 from .drivers import trust as driver_trust
+from .diagnostics import ContainerDiagnosticService
 from .images import record_store
 from .errors import RouteConflictError, VpnHubError
 from .host_tun import host_tun_provider
@@ -162,7 +164,16 @@ class ConnectionConfigurationRequest(BaseModel):
     password: str = Field(default="", max_length=1024)
 
 
+class DiagnosticRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    tool: Literal["ping", "traceroute", "curl"]
+    target: str = Field(min_length=1, max_length=2048)
+    show_headers: bool = False
+
+
 PrerequisiteChecker = Callable[..., PrerequisiteReport]
+NotificationSink = Callable[[str, str], None]
 
 
 def _host_name(host_header: str) -> str | None:
@@ -251,6 +262,8 @@ def create_app(
     sing_box_installer=install_configured_sing_box,
     route_apply_service: RouteApplyService | None = None,
     image_builder=ensure_image,
+    diagnostic_service: ContainerDiagnosticService | None = None,
+    notification_sink: NotificationSink | None = None,
 ) -> FastAPI:
     ensure_local_config(config_path)
     repository = ConfigRepository(config_path)
@@ -262,6 +275,7 @@ def create_app(
         repository, ClientFileStore(project_root)
     )
     containers = container_service or ContainerService()
+    diagnostics = diagnostic_service or ContainerDiagnosticService(containers)
     # The container service owns one, but a caller may supply a service that does
     # not; the adapter is stateless, so building one here costs nothing.
     tunnels = getattr(containers, "tunnels", None) or TunnelAdapter()
@@ -277,6 +291,46 @@ def create_app(
         executor = operation_executor
         abandoned = 0
     states = state_store or VpnStateStore(project_root / "data" / "vpnhub.sqlite3")
+    transition_messages = {
+        "connected": "Connected",
+        "disconnected": "Connection lost",
+        "reconnected": "Reconnected successfully",
+        "authentication_required": "Authentication required",
+    }
+
+    def observe_statuses(settings, observations):
+        current = {}
+        for client in settings.clients:
+            state, transition = states.observe_with_transition(
+                client.name, observations[client.name]
+            )
+            current[client.name] = state
+            if transition is not None and notification_sink is not None:
+                try:
+                    notification_sink(
+                        f"{client.name} · {client.descriptor.label}",
+                        transition_messages[transition.kind],
+                    )
+                except Exception:
+                    # Desktop notification support must never make monitoring fail.
+                    pass
+        return current
+
+    async def monitor_connections() -> None:
+        while True:
+            try:
+                settings = await asyncio.to_thread(load_settings, config_path)
+                _runtime, observations = await asyncio.to_thread(
+                    containers.inspect_all_with_runtime, settings
+                )
+                await asyncio.to_thread(observe_statuses, settings, observations)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                # A stopped runtime is already surfaced by the API. Monitoring it
+                # must remain retryable and must not take the local server down.
+                pass
+            await asyncio.sleep(5)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -285,9 +339,22 @@ def create_app(
                 f"{abandoned} operation(s) left running by a previous process were "
                 "marked as interrupted"
             )
-        yield
-        if owns_executor:
-            executor.shutdown()
+        monitor_task = (
+            asyncio.create_task(monitor_connections())
+            if notification_sink is not None
+            else None
+        )
+        try:
+            yield
+        finally:
+            if monitor_task is not None:
+                monitor_task.cancel()
+                try:
+                    await monitor_task
+                except asyncio.CancelledError:
+                    pass
+            if owns_executor:
+                executor.shutdown()
 
     app = FastAPI(
         title="VPN Hub local API",
@@ -463,9 +530,11 @@ def create_app(
         settings = load_settings(config_path)
         runtime, observations = containers.inspect_all_with_runtime(settings)
         pending_clients = set(route_apply.pending_clients(config_path))
-        return {
-            "runtime": runtime.to_dict(),
-            "items": [
+        items = []
+        current_states = observe_statuses(settings, observations)
+        for client in settings.clients:
+            state = current_states[client.name]
+            items.append(
                 {
                     "id": client.name,
                     "name": client.name,
@@ -478,15 +547,14 @@ def create_app(
                     "credentials_configured": has_stored_credentials(
                         config_path.resolve().parent, client
                     ),
-                    **states.observe(client.name, observations[client.name]).to_dict(),
+                    **state.to_dict(),
                     **observations[client.name].driver_details(),
                     "challenge": pending_sign_in(observations[client.name], client),
                     "routes": [route.to_dict() for route in client_routes(client)],
                     "routes_pending_apply": client.name in pending_clients,
                 }
-                for client in settings.clients
-            ]
-        }
+            )
+        return {"runtime": runtime.to_dict(), "items": items}
 
     def selected_client(client_name: str):
         settings = load_settings(config_path)
@@ -514,6 +582,91 @@ def create_app(
             "tail": tail,
             "output": containers.logs(settings, selected, tail),
         }
+
+    @app.post(f"/api/{API_VERSION}/vpns/{{client}}/diagnostics")
+    def run_diagnostic(client: str, payload: DiagnosticRequest):
+        settings, selected = selected_client(client)
+        require_container_runtime(settings)
+        return diagnostics.run(
+            settings,
+            selected,
+            payload.tool,
+            payload.target,
+            show_headers=payload.show_headers,
+        ).to_dict()
+
+    @app.websocket(f"/api/{API_VERSION}/vpns/{{client}}/shell")
+    async def container_shell(websocket: WebSocket, client: str):
+        host = _host_name(websocket.headers.get("host", ""))
+        origin = websocket.headers.get("origin")
+        protocols = [
+            value.strip()
+            for value in websocket.headers.get("sec-websocket-protocol", "").split(",")
+            if value.strip()
+        ]
+        supplied = protocols[1] if len(protocols) == 2 and protocols[0] == "vpnhub" else ""
+        if (
+            host not in LOOPBACK_HOSTS
+            or not _origin_is_loopback(origin)
+            or not supplied
+            or not secrets.compare_digest(supplied, token)
+        ):
+            await websocket.close(code=1008)
+            return
+        await websocket.accept(subprotocol="vpnhub")
+        try:
+            settings, selected = selected_client(client)
+            require_container_runtime(settings)
+            process = diagnostics.open_shell(settings, selected)
+        except (OSError, VpnHubError) as error:
+            await websocket.send_text(f"Could not open the container shell: {error}\n")
+            await websocket.close(code=1011)
+            return
+
+        async def send_output() -> None:
+            assert process.stdout is not None
+            while True:
+                chunk = await asyncio.to_thread(process.stdout.read, 4096)
+                if not chunk:
+                    break
+                await websocket.send_text(chunk.decode("utf-8", "replace"))
+
+        async def receive_input() -> None:
+            assert process.stdin is not None
+            while True:
+                data = await websocket.receive_text()
+                await asyncio.to_thread(process.stdin.write, data.encode("utf-8"))
+                await asyncio.to_thread(process.stdin.flush)
+
+        output_task = asyncio.create_task(send_output())
+        input_task = asyncio.create_task(receive_input())
+        try:
+            done, pending = await asyncio.wait(
+                {output_task, input_task}, return_when=asyncio.FIRST_COMPLETED
+            )
+            for task in done:
+                task.result()
+            for task in pending:
+                task.cancel()
+        except (OSError, RuntimeError, WebSocketDisconnect):
+            pass
+        finally:
+            for task in (output_task, input_task):
+                task.cancel()
+            if process.stdin is not None:
+                try:
+                    process.stdin.close()
+                except OSError:
+                    pass
+            if process.poll() is None:
+                try:
+                    process.terminate()
+                except OSError:
+                    pass
+            try:
+                await asyncio.to_thread(process.wait)
+            except OSError:
+                pass
 
     def _creation(imported: ClientImport):
         """The create-and-connect operation, identical for every driver."""

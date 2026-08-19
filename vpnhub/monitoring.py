@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
+import threading
 from contextlib import closing
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
@@ -30,12 +31,18 @@ class VpnState:
         return asdict(self)
 
 
+@dataclass(frozen=True)
+class VpnTransition:
+    kind: str
+
+
 class VpnStateStore:
     def __init__(self, path: Path) -> None:
         self.path = path.resolve()
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.path.touch(mode=0o600, exist_ok=True)
         self.path.chmod(0o600)
+        self._lock = threading.Lock()
         with closing(self._connect()) as connection:
             with connection:
                 connection.execute(
@@ -63,6 +70,20 @@ class VpnStateStore:
         return connection
 
     def observe(self, client: str, observation: ContainerObservation) -> VpnState:
+        state, _transition = self.observe_with_transition(client, observation)
+        return state
+
+    def observe_with_transition(
+        self, client: str, observation: ContainerObservation
+    ) -> tuple[VpnState, VpnTransition | None]:
+        """Persist one snapshot and report a deduplicated operator event."""
+
+        with self._lock:
+            return self._observe_with_transition(client, observation)
+
+    def _observe_with_transition(
+        self, client: str, observation: ContainerObservation
+    ) -> tuple[VpnState, VpnTransition | None]:
         previous = self.get(client)
         now = datetime.now(UTC).isoformat()
         connected = observation.status == "connected"
@@ -78,6 +99,20 @@ class VpnStateStore:
         )
         failures = 0 if connected else (previous.consecutive_failures + 1 if previous else 1)
         error = " ".join((observation.error or "").splitlines())[:500] or None
+        state = VpnState(
+            client=client,
+            status=observation.status,
+            health=observation.health,
+            socks_reachable=observation.socks_reachable,
+            container_started_at=observation.container_started_at,
+            connected_since=connected_since,
+            last_healthy_at=last_healthy,
+            last_disconnected_at=last_disconnected,
+            consecutive_failures=failures,
+            restart_count=observation.restart_count,
+            error=error,
+            updated_at=now,
+        )
         with closing(self._connect()) as connection:
             with connection:
                 connection.execute(
@@ -115,7 +150,20 @@ class VpnStateStore:
                         now,
                     ),
                 )
-        return self.get(client)  # type: ignore[return-value]
+        transition = None
+        if observation.status == "auth_required" and (
+            previous is None or previous.status != "auth_required"
+        ):
+            transition = VpnTransition("authentication_required")
+        elif connected and not was_connected:
+            transition = VpnTransition(
+                "reconnected"
+                if previous is not None and previous.last_healthy_at is not None
+                else "connected"
+            )
+        elif was_connected and observation.status in {"degraded", "failed", "unknown"}:
+            transition = VpnTransition("disconnected")
+        return state, transition
 
     def get(self, client: str) -> VpnState | None:
         with closing(self._connect()) as connection:

@@ -15,6 +15,7 @@
   import PrerequisitePanel from '$lib/components/PrerequisitePanel.svelte';
   import ComposeLogsDialog from '$lib/components/ComposeLogsDialog.svelte';
   import ConnectionSettingsDialog from '$lib/components/ConnectionSettingsDialog.svelte';
+  import DiagnosticsDialog from '$lib/components/DiagnosticsDialog.svelte';
   import ConnectionWizard from '$lib/components/ConnectionWizard.svelte';
   import RouteDialog from '$lib/components/RouteDialog.svelte';
   import RemoveVpnDialog from '$lib/components/RemoveVpnDialog.svelte';
@@ -31,6 +32,7 @@
   let selectedVpn = $state<VpnSummary | null>(null);
   let vpnToRemove = $state<VpnSummary | null>(null);
   let vpnToConfigure = $state<VpnSummary | null>(null);
+  let vpnToDebug = $state<VpnSummary | null>(null);
   let logVpnName = $state('');
   let logReason = $state('');
   let showServiceLogs = $state(false);
@@ -80,7 +82,6 @@
     start: 'VPN start failed',
     stop: 'VPN stop failed',
     restart: 'VPN restart failed',
-    test: 'VPN connection test failed',
     'remove-container': 'Container removal failed'
   } as const;
 
@@ -463,7 +464,7 @@
 
   async function runAction(
     vpn: VpnSummary,
-    action: 'start' | 'stop' | 'restart' | 'test' | 'remove-container'
+    action: 'start' | 'stop' | 'restart' | 'remove-container'
   ) {
     if (vpnOperations[vpn.id]) {
       if (action === 'stop') await stopDuringOperation(vpn);
@@ -477,13 +478,7 @@
       await waitForVpnOperation(
         vpn.id,
         await client.lifecycle(vpn.id, action),
-        actionFailureTitles[action],
-        action === 'test'
-          ? (message) => {
-              logVpnName = vpn.id;
-              logReason = message;
-            }
-          : undefined
+        actionFailureTitles[action]
       );
     } catch (reason) {
       failureTitle = actionFailureTitles[action];
@@ -691,6 +686,7 @@
                     logVpnName = item.id;
                     logReason = '';
                   }}
+                  ondebug={(item) => (vpnToDebug = item)}
                   onaction={runAction}
                   onconfigure={(item) => (vpnToConfigure = item)}
                   onremove={(item) => (vpnToRemove = item)}
@@ -743,6 +739,10 @@
     }}
     onsaved={routeSaved}
   />
+{/if}
+
+{#if vpnToDebug}
+  <DiagnosticsDialog vpn={vpnToDebug} {client} onclose={() => (vpnToDebug = null)} />
 {/if}
 
 {#if vpnToRemove}

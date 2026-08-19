@@ -10,7 +10,7 @@ const config = {
         'default-src': ['self'],
         'script-src': ['self'],
         'style-src': ['self'],
-        'connect-src': ['self'],
+        'connect-src': ['self', 'ws://127.0.0.1:*', 'ws://localhost:*'],
         'img-src': ['self', 'data:'],
         'font-src': ['self'],
         'base-uri': ['none'],

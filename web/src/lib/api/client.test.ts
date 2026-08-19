@@ -117,6 +117,23 @@ describe('VpnHubClient', () => {
     expect(transport.calls[0].init).toBeUndefined();
   });
 
+  it('runs an explicit container diagnostic', async () => {
+    const transport = new RecordingTransport();
+    const client = new VpnHubClient(transport);
+    await client.diagnostic('alpha', 'curl', 'https://example.com/', true);
+    expect(transport.calls[0]).toMatchObject({
+      path: '/api/v1/vpns/alpha/diagnostics',
+      init: {
+        method: 'POST',
+        body: JSON.stringify({
+          tool: 'curl',
+          target: 'https://example.com/',
+          show_headers: true
+        })
+      }
+    });
+  });
+
   it('requires the client name in the full removal request', async () => {
     const transport = new RecordingTransport();
     const client = new VpnHubClient(transport);

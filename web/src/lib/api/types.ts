@@ -195,6 +195,21 @@ export interface ComposeLogs {
   output: string;
 }
 
+export type DiagnosticTool = 'ping' | 'traceroute' | 'curl';
+
+export interface DiagnosticResult {
+  tool: DiagnosticTool;
+  exit_code: number;
+  output: string;
+  body: string | null;
+  body_bytes: number;
+  body_truncated: boolean;
+  content_type: string | null;
+  status_code: number | null;
+  download_name: string | null;
+  download_base64: string | null;
+}
+
 export interface NativeServiceLogs {
   tail: number;
   output: string;

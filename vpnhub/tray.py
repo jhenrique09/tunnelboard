@@ -355,7 +355,11 @@ class TrayApplication:
         self.open_browser_on_start = open_browser
         self.controller = controller or LifecycleController(config_path)
         self.autostart = autostart or AutostartManager(config_path, port=port)
-        self.server = server_factory(config_path, port=port)
+        self.server = server_factory(
+            config_path,
+            port=port,
+            notification_sink=lambda title, message: self._notify(message, title=title),
+        )
         self.browser_opener = browser_opener
         self.cleanup_failure_dialog = cleanup_failure_dialog
         self.icon: Any | None = None

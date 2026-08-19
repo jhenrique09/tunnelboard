@@ -13,6 +13,7 @@ dependencies = [
   "pystray==0.19.5",
   "python-multipart==0.0.32",
   "uvicorn==0.51.0",
+  "websockets==17.0.1",
 ]
 
 [project.optional-dependencies]

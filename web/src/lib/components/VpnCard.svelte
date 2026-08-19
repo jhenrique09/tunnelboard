@@ -6,6 +6,7 @@
     canStart,
     canStop,
     identityWarning,
+    isContainerRunning,
     pendingOperatorSignIn
   } from '$lib/vpnTypes';
   import StatusBadge from './StatusBadge.svelte';
@@ -19,6 +20,7 @@
     certificateReview = false,
     onroutes,
     onlogs,
+    ondebug,
     onaction,
     onconfigure,
     onremove,
@@ -32,7 +34,8 @@
     certificateReview?: boolean;
     onroutes: (vpn: VpnSummary) => void;
     onlogs: (vpn: VpnSummary) => void;
-    onaction: (vpn: VpnSummary, action: 'start' | 'stop' | 'restart' | 'test' | 'remove-container') => void;
+    ondebug: (vpn: VpnSummary) => void;
+    onaction: (vpn: VpnSummary, action: 'start' | 'stop' | 'restart' | 'remove-container') => void;
     onconfigure: (vpn: VpnSummary) => void;
     onremove: (vpn: VpnSummary) => void;
     onsignin: (vpn: VpnSummary) => void;
@@ -113,14 +116,18 @@
 
   <div class="controls">
     <button disabled={!runtimeAvailable || busy || !canStart(vpn)} onclick={() => onaction(vpn, 'start')}>Start</button>
-    <!-- Stop remains an escape hatch while start/test is waiting for authentication
+    <!-- Stop remains an escape hatch while start is waiting for authentication
          or health. Only a stop already in flight disables it. -->
     <button
       disabled={!runtimeAvailable || stopping || (busy && !allowStopWhileBusy) || !canStop(vpn)}
       onclick={() => onaction(vpn, 'stop')}
     >Stop</button>
     <button disabled={!runtimeAvailable || busy} onclick={() => onaction(vpn, 'restart')}>Restart</button>
-    <button disabled={!runtimeAvailable || busy} onclick={() => onaction(vpn, 'test')}>Test</button>
+    <button
+      disabled={!runtimeAvailable || busy || !isContainerRunning(vpn)}
+      title={!isContainerRunning(vpn) ? 'Debug tools are available only while the container is running.' : undefined}
+      onclick={() => ondebug(vpn)}
+    >Debug</button>
     <button disabled={!runtimeAvailable || busy} onclick={() => onlogs(vpn)}>Logs</button>
     <button
       disabled={!runtimeAvailable || busy || vpn.status !== 'stopped'}
