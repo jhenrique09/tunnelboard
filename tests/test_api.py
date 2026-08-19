@@ -68,6 +68,13 @@ class ApiTestCase(unittest.IsolatedAsyncioTestCase):
         self.temporary = tempfile.TemporaryDirectory()
         self.config = Path(self.temporary.name) / "clients.json"
         self.config.write_text(json.dumps(configuration()), encoding="utf-8")
+        self.static_directory = Path(self.temporary.name) / "web-build"
+        self.static_directory.mkdir()
+        (self.static_directory / "index.html").write_text(
+            '<meta http-equiv="content-security-policy" content="script-src '
+            "'sha256-dGVzdA=='\">",
+            encoding="utf-8",
+        )
         self.executor = OperationExecutor(
             OperationStore(Path(self.temporary.name) / "data/vpnhub.sqlite3"),
             max_workers=1,
@@ -102,6 +109,7 @@ class ApiTestCase(unittest.IsolatedAsyncioTestCase):
 
         self.app = create_app(
             self.config,
+            static_directory=self.static_directory,
             csrf_token="test-csrf-token",
             prerequisite_checker=prerequisite_report,
             operation_executor=self.executor,

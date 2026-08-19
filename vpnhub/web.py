@@ -1,4 +1,4 @@
-"""Development entry point for the loopback-only VPN Hub server."""
+"""Integrated entry point for the loopback-only API and compiled web UI."""
 
 from __future__ import annotations
 
@@ -7,12 +7,46 @@ from pathlib import Path
 
 import uvicorn
 
-from .api import create_app
+from .api import DEFAULT_STATIC_DIRECTORY, create_app
 from .core import DEFAULT_CONFIG
+from .errors import VpnHubError
+
+
+def compiled_web_directory(
+    directory: Path = DEFAULT_STATIC_DIRECTORY,
+) -> Path:
+    """Return a complete static build or fail before opening the API port."""
+    selected = directory.resolve()
+    if not selected.is_dir() or not (selected / "index.html").is_file():
+        raise VpnHubError(
+            f"compiled web UI not found at {selected}; run scripts/build-web.sh first"
+        )
+    return selected
+
+
+def create_server(
+    config_path: Path = DEFAULT_CONFIG,
+    *,
+    port: int = 8844,
+    static_directory: Path = DEFAULT_STATIC_DIRECTORY,
+) -> uvicorn.Server:
+    if not 1 <= port <= 65535:
+        raise VpnHubError("port must be between 1 and 65535")
+    compiled = compiled_web_directory(static_directory)
+    config = uvicorn.Config(
+        create_app(config_path, static_directory=compiled),
+        host="127.0.0.1",
+        port=port,
+        access_log=False,
+        server_header=False,
+    )
+    return uvicorn.Server(config)
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Run the local VPN Hub web API.")
+    parser = argparse.ArgumentParser(
+        description="Run the local VPN Hub API and compiled web UI."
+    )
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
     parser.add_argument("--port", type=int, default=8844)
     return parser
@@ -20,15 +54,14 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main() -> None:
     options = build_parser().parse_args()
-    if not 1 <= options.port <= 65535:
-        raise SystemExit("port must be between 1 and 65535")
-    uvicorn.run(
-        create_app(options.config),
-        host="127.0.0.1",
-        port=options.port,
-        access_log=False,
-        server_header=False,
-    )
+    try:
+        server = create_server(options.config, port=options.port)
+    except VpnHubError as error:
+        raise SystemExit(f"Error: {error}") from error
+    try:
+        server.run()
+    except KeyboardInterrupt:
+        pass
 
 
 if __name__ == "__main__":

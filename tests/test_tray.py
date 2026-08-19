@@ -1,0 +1,187 @@
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+
+from vpnhub.errors import VpnHubError
+from vpnhub.tray import (
+    AutostartManager,
+    LifecycleController,
+    TrayApplication,
+    desktop_exec,
+    generic_icon,
+)
+
+
+class FakeContainers:
+    def __init__(self, failing=()):
+        self.failing = set(failing)
+        self.calls = []
+
+    def stop(self, _settings, client):
+        self.calls.append(client.name)
+        if client.name in self.failing:
+            raise VpnHubError("container stop failed")
+
+
+class FakeProvider:
+    def __init__(self, error=None):
+        self.error = error
+        self.calls = 0
+
+    def deactivate(self):
+        self.calls += 1
+        if self.error:
+            raise self.error
+
+
+class LifecycleControllerTestCase(unittest.TestCase):
+    def make_controller(self, *, failing=(), provider_error=None):
+        settings = SimpleNamespace(
+            clients=(SimpleNamespace(name="alpha"), SimpleNamespace(name="beta"))
+        )
+        containers = FakeContainers(failing)
+        provider = FakeProvider(provider_error)
+        controller = LifecycleController(
+            Path("clients.json"),
+            settings_loader=lambda _path: settings,
+            container_service_factory=lambda: containers,
+            provider_factory=lambda _settings: provider,
+        )
+        return controller, containers, provider
+
+    def test_only_containers_stops_every_configured_connection(self):
+        controller, containers, provider = self.make_controller()
+
+        message = controller.stop_containers()
+
+        self.assertEqual(containers.calls, ["alpha", "beta"])
+        self.assertEqual(provider.calls, 0)
+        self.assertIn("2 configured VPN container", message)
+
+    def test_only_sing_box_leaves_containers_untouched(self):
+        controller, containers, provider = self.make_controller()
+
+        controller.stop_sing_box()
+
+        self.assertEqual(containers.calls, [])
+        self.assertEqual(provider.calls, 1)
+
+    def test_stop_all_attempts_every_target_and_aggregates_failures(self):
+        controller, containers, provider = self.make_controller(
+            failing=("alpha",), provider_error=VpnHubError("service stop failed")
+        )
+
+        with self.assertRaisesRegex(
+            VpnHubError, "alpha: container stop failed; sing-box: service stop failed"
+        ):
+            controller.stop_all()
+
+        self.assertEqual(containers.calls, ["alpha", "beta"])
+        self.assertEqual(provider.calls, 1)
+
+
+class AutostartManagerTestCase(unittest.TestCase):
+    def manager(self, root: Path, system: str) -> AutostartManager:
+        return AutostartManager(
+            root / "clients.json",
+            port=8844,
+            system=system,
+            home=root / "home",
+            python_executable=root / ".venv/bin/python",
+            project_root=root,
+        )
+
+    def test_each_platform_entry_is_owned_enabled_and_removable(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            for system in ("Darwin", "Linux", "Windows"):
+                with self.subTest(system=system):
+                    manager = self.manager(root / system, system)
+                    manager.enable()
+
+                    self.assertTrue(manager.enabled())
+                    self.assertIn(b"VPNHubManaged", manager.path.read_bytes())
+                    self.assertEqual(manager.path.stat().st_mode & 0o777, 0o600)
+                    self.assertIn("vpnhub.tray", manager.path.read_text())
+
+                    manager.disable()
+                    self.assertFalse(manager.path.exists())
+
+    def test_an_unmanaged_entry_is_never_replaced_or_removed(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            manager = self.manager(Path(temporary), "Linux")
+            manager.path.parent.mkdir(parents=True)
+            manager.path.write_text("foreign entry\n", encoding="utf-8")
+
+            with self.assertRaisesRegex(VpnHubError, "unmanaged autostart entry"):
+                manager.enable()
+            with self.assertRaisesRegex(VpnHubError, "unmanaged autostart entry"):
+                manager.disable()
+
+            self.assertEqual(manager.path.read_text(), "foreign entry\n")
+
+    def test_a_symlink_is_not_treated_as_an_owned_entry(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            manager = self.manager(root, "Linux")
+            target = root / "foreign.desktop"
+            target.write_text("VPNHubManaged\n", encoding="utf-8")
+            manager.path.parent.mkdir(parents=True)
+            manager.path.symlink_to(target)
+
+            self.assertFalse(manager.enabled())
+            with self.assertRaisesRegex(VpnHubError, "unmanaged autostart entry"):
+                manager.enable()
+            with self.assertRaisesRegex(VpnHubError, "unmanaged autostart entry"):
+                manager.disable()
+
+    def test_linux_arguments_use_desktop_entry_quoting(self):
+        command = desktop_exec(["/Project Root/python", "value$with`characters"])
+        self.assertEqual(
+            command,
+            '"/Project Root/python" "value\\$with\\`characters"',
+        )
+
+
+class TrayApplicationTestCase(unittest.TestCase):
+    def test_the_placeholder_icon_has_a_native_tray_size(self):
+        self.assertEqual(generic_icon().size, (64, 64))
+
+    def test_quit_stops_only_the_python_server_and_icon(self):
+        server = SimpleNamespace(should_exit=False, force_exit=False)
+        icon = SimpleNamespace(stopped=False)
+        icon.stop = lambda: setattr(icon, "stopped", True)
+        controller = SimpleNamespace(
+            stop_all=lambda: self.fail("network lifecycle must not run"),
+            stop_sing_box=lambda: self.fail("network lifecycle must not run"),
+            stop_containers=lambda: self.fail("network lifecycle must not run"),
+        )
+        application = TrayApplication(
+            Path("clients.json"),
+            controller=controller,
+            server_factory=lambda *_args, **_kwargs: server,
+        )
+
+        application.quit(icon)
+
+        self.assertTrue(server.should_exit)
+        self.assertTrue(icon.stopped)
+
+    def test_open_web_ui_uses_the_loopback_url(self):
+        opened = []
+        server = SimpleNamespace(should_exit=False, force_exit=False)
+        application = TrayApplication(
+            Path("clients.json"),
+            port=9000,
+            server_factory=lambda *_args, **_kwargs: server,
+            browser_opener=opened.append,
+        )
+
+        application.open_web_ui()
+
+        self.assertEqual(opened, ["http://127.0.0.1:9000/"])
+
+
+if __name__ == "__main__":
+    unittest.main()

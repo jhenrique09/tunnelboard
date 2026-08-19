@@ -510,7 +510,7 @@ execução:
 python3 -m venv .venv
 .venv/bin/python -m pip install -e '.[dev]'
 npm --prefix web ci
-npm --prefix web run build
+./scripts/build-web.sh
 ```
 
 O diagnóstico padrão é somente leitura:
@@ -547,15 +547,27 @@ A alternativa recomendada é usar **Set up routing service** na UI, que
 explica o motivo da autorização e executa instalação e primeira ativação como uma
 única operação explícita.
 
-### Executar a interface
+### Executar a interface e o tray
 
-Depois do build, um único processo serve API e SPA em `127.0.0.1`:
+O build Svelte é gravado em `web/build/`, que continua ignorado pelo Git. O servidor
+integrado serve exatamente esse diretório e recusa a inicialização quando
+`web/build/index.html` não existe. Para compilar e iniciar o tray junto com o servidor
+loopback:
 
 ```bash
-.venv/bin/vpnhub-web --port 8844
+./scripts/build-web.sh
+./scripts/start-vpnhub.sh
 ```
 
-Abra `http://127.0.0.1:8844/`. O servidor não oferece opção para escutar na LAN.
+O tray oferece abertura da Web UI, início automático no login da sessão gráfica e
+parada de todos os componentes, somente do sing-box ou somente dos containers. Sair
+do tray encerra apenas o tray e o servidor Python; containers e sing-box permanecem
+no estado em que estavam. No macOS, depois da primeira aplicação de rotas, o helper
+privilegiado mantém o sing-box habilitado e o relança após o boot. Parar somente o
+sing-box desabilita esse relançamento até uma nova aplicação de rotas.
+
+Para executar sem tray, use `.venv/bin/vpnhub-web --port 8844`. Ambos os launchers
+servem `http://127.0.0.1:8844/` e não oferecem opção para escutar na LAN.
 
 Durante desenvolvimento, o Vite pode rodar separadamente com proxy local para a
 API. Use dois terminais:

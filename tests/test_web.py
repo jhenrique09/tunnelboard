@@ -1,0 +1,65 @@
+import json
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from vpnhub.errors import VpnHubError
+from vpnhub.web import compiled_web_directory, create_server, main
+
+
+CONFIGURATION = {
+    "sing_box": {
+        "version": "1.13.14",
+        "tun_address": "172.19.0.1/30",
+        "tun_mtu": 1500,
+        "public_dns": "https://1.1.1.1/dns-query",
+        "clash_api": "127.0.0.1:9090",
+        "block_quic": True,
+    },
+    "container_runtime": "auto",
+    "clients": [],
+}
+
+
+class IntegratedWebServerTestCase(unittest.TestCase):
+    def test_a_missing_compiled_entry_point_stops_the_integrated_server(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            with self.assertRaisesRegex(VpnHubError, "scripts/build-web.sh"):
+                compiled_web_directory(Path(temporary))
+
+    def test_the_server_is_created_with_the_selected_compiled_directory(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            config = root / "clients.json"
+            config.write_text(json.dumps(CONFIGURATION), encoding="utf-8")
+            build = root / "build"
+            build.mkdir()
+            (build / "index.html").write_text("<html>compiled</html>", encoding="utf-8")
+
+            server = create_server(config, port=9000, static_directory=build)
+
+            self.assertEqual(server.config.host, "127.0.0.1")
+            self.assertEqual(server.config.port, 9000)
+            static = next(route for route in server.config.app.routes if route.name == "web")
+            self.assertEqual(Path(static.app.directory), build.resolve())
+
+    def test_repository_launchers_are_executable_and_the_build_stays_ignored(self):
+        root = Path(__file__).resolve().parent.parent
+        for name in ("build-web.sh", "start-vpnhub.sh"):
+            self.assertTrue(os.access(root / "scripts" / name, os.X_OK))
+        self.assertIn("web/build/", (root / ".gitignore").read_text(encoding="utf-8"))
+
+    def test_keyboard_interrupt_is_a_clean_server_shutdown(self):
+        server = SimpleNamespace(run=lambda: (_ for _ in ()).throw(KeyboardInterrupt()))
+        with patch("vpnhub.web.create_server", return_value=server), patch.object(
+            sys, "argv", ["vpnhub-web"]
+        ):
+            self.assertIsNone(main())
+
+
+if __name__ == "__main__":
+    unittest.main()

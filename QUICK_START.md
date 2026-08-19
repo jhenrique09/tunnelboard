@@ -214,19 +214,39 @@ real vendor client in the loop, not on every edit.
 
 ## 3. Run the production-like application
 
-Build the Svelte frontend:
+Build the Svelte frontend through the repository launcher:
 
 ```bash
-npm --prefix web run build
+./scripts/build-web.sh
 ```
 
-Start the loopback-only API and compiled frontend in one process:
+The script writes `web/build/index.html`. The complete `web/build/` directory is
+generated and ignored by Git. The integrated Python server serves that directory
+and refuses to start if the compiled entry point is absent.
+
+Start the system tray and loopback-only API in one process:
+
+```bash
+./scripts/start-vpnhub.sh
+```
+
+The tray can open the web UI, enable per-user startup at graphical login, stop all
+configured VPN containers and sing-box, stop only sing-box, or stop only the VPN
+containers. **Quit VPN Hub UI** stops only the tray and Python web server; it does
+not stop containers or host routing.
+
+On macOS, an installed privileged helper starts under `launchd`. After routes have
+been applied once, its enabled state persists and it relaunches sing-box after a
+restart. Choosing **Only sing-box** disables that persisted state until routes are
+applied again. Tray autostart is independent and starts only at graphical login.
+
+To run the integrated server without a tray:
 
 ```bash
 .venv/bin/vpnhub-web --port 8844
 ```
 
-On Windows:
+On Windows, the server-only command is:
 
 ```powershell
 .venv\Scripts\vpnhub-web.exe --port 8844
@@ -234,8 +254,8 @@ On Windows:
 
 Open <http://127.0.0.1:8844/>. Stop the server with `Ctrl+C`.
 
-Rebuild the frontend whenever Svelte source files change. The integrated server
-does not watch frontend files.
+Rebuild the frontend whenever Svelte source files change. The tray and integrated
+server do not watch frontend files.
 
 ## 4. Local development with hot reload
 

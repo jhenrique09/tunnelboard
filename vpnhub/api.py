@@ -83,6 +83,7 @@ SECURITY_HEADERS = {
 CERTIFICATE_FINGERPRINT_RE = re.compile(
     r"\b(?:[0-9a-f]{2}:){31}[0-9a-f]{2}\b", re.IGNORECASE
 )
+DEFAULT_STATIC_DIRECTORY = ROOT / "web" / "build"
 
 
 def _first_use_fortinet_digest(
@@ -235,6 +236,7 @@ def _secure(response: Response) -> Response:
 def create_app(
     config_path: Path = DEFAULT_CONFIG,
     *,
+    static_directory: Path | None = DEFAULT_STATIC_DIRECTORY,
     csrf_token: str | None = None,
     prerequisite_checker: PrerequisiteChecker = check_prerequisites,
     client_service: ClientService | None = None,
@@ -903,8 +905,7 @@ def create_app(
     def get_operation(operation_id: str):
         return executor.store.get(operation_id).to_dict()
 
-    static_directory = ROOT / "web" / "build"
-    if static_directory.is_dir():
+    if static_directory is not None and static_directory.is_dir():
         app.mount("/", StaticFiles(directory=static_directory, html=True), name="web")
 
     return app
