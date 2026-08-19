@@ -112,7 +112,9 @@ class RuntimeAdapterTestCase(unittest.TestCase):
         command = adapter.deep_probe_command("vpnhub-prereq-123")
         self.assertIn("--rm", command)
         self.assertIn("NET_ADMIN", command)
+        self.assertIn("NET_RAW", command)
         self.assertIn("/dev/net/tun:/dev/net/tun", command)
+        self.assertIn("ping -c 1 -W 1 127.0.0.1", command[-1])
         self.assertNotIn("--privileged", command)
 
 

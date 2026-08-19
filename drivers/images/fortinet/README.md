@@ -48,7 +48,8 @@ persistent configuration file.
 
 ## What it needs from the container runtime
 
-- `NET_ADMIN`, with every other capability dropped.
+- `NET_ADMIN` and `NET_RAW`, with every other capability dropped. `NET_RAW` exists
+  only so the bundled `ping` and `traceroute` diagnostics work inside the container.
 - **The PPP device cgroup rule**, `c 108:* rmw`. This is the part that is easy to get
   wrong. The kernel may well support PPP — under OrbStack the driver is built in —
   but no image ships the `/dev/ppp` node and the runtime denies the major even once

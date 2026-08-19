@@ -194,8 +194,9 @@ Linux é um cliente de desktop, cujos serviços D-Bus esperam um system bus, um
 Rodá-lo aqui exigia devolver `SETPCAP`, `SETUID`, `SETGID`, `DAC_OVERRIDE`,
 `DAC_READ_SEARCH` e `SYS_PTRACE`, e desligar o `no-new-privileges` — quase tudo o que
 o template de segurança existe para impedir — e ainda assim o túnel não subia. O
-OpenVPN 2 é um binário só, que abre `/dev/net/tun` e configura a interface: ele roda
-com `NET_ADMIN` e mais nada.
+OpenVPN 2 é um binário só, que abre `/dev/net/tun` e configura a interface. Sua
+imagem recebe apenas `NET_ADMIN` para o túnel e `NET_RAW` para os comandos de
+diagnóstico ICMP incluídos nas imagens.
 
 Nenhum dos dois nomes resolve para coisa alguma: uma configuração que nomeia um
 cliente que este build não executa deve dizer isso, em vez de subir outro no lugar.
@@ -419,7 +420,7 @@ Nunca use `git add -f` para incluir perfis, credenciais, chaves ou artefatos ger
 
 ## Pré-requisitos
 
-- Docker com Compose v2, containers Linux, `NET_ADMIN` e `/dev/net/tun`;
+- Docker com Compose v2, containers Linux, `NET_ADMIN`, `NET_RAW` e `/dev/net/tun`;
 - Python 3.10 ou superior;
 - sing-box na versão exata configurada, instalado pelo bootstrap no armazenamento
   local do projeto;
@@ -532,7 +533,7 @@ python3 bootstrap.py check --json
 ```
 
 A sonda profunda cria e remove um container Alpine efêmero. Ela exige aprovação
-explícita e valida `NET_ADMIN` e `/dev/net/tun`:
+explícita e valida `NET_ADMIN`, `NET_RAW`, um ping de loopback e `/dev/net/tun`:
 
 ```bash
 python3 bootstrap.py check --deep --yes

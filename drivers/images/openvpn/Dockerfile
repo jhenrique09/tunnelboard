@@ -12,8 +12,8 @@
 # There is no D-Bus here, and that is the point. The OpenVPN 3 Linux client this
 # replaced is a desktop client whose backend services need a system bus, an
 # activatable hostname service and a setuid launch helper; a container that grants
-# those is no longer running with least privilege. This image needs NET_ADMIN and
-# `/dev/net/tun`.
+# those is no longer running with least privilege. This image needs NET_ADMIN,
+# diagnostic-only NET_RAW, and `/dev/net/tun`.
 
 ARG BASE_REF=ubuntu:24.04
 

@@ -58,7 +58,7 @@ class DriverDescriptor:
     # Container requirements, documented per driver as the image contract demands.
     # They are rendered into Compose rather than granted broadly, so no driver ends
     # up privileged because another one needed something.
-    capabilities_added: tuple[str, ...] = ("NET_ADMIN",)
+    capabilities_added: tuple[str, ...] = ("NET_ADMIN", "NET_RAW")
     devices: tuple[str, ...] = ()
     device_cgroup_rules: tuple[str, ...] = ()
 
@@ -124,8 +124,9 @@ DRIVERS: tuple[DriverDescriptor, ...] = (
         label="OpenVPN",
         description=(
             "OpenVPN 2, driven over the client's own management interface. It is one "
-            "binary that opens /dev/net/tun, so it runs with NET_ADMIN and nothing "
-            "else — where OpenVPN 3 Linux is a desktop client whose D-Bus services "
+            "binary that opens /dev/net/tun, so it runs with NET_ADMIN plus NET_RAW "
+            "for the bundled network diagnostics. OpenVPN 3 Linux is a desktop "
+            "client whose D-Bus services "
             "need most of what the container template withholds. The image carries "
             "its own kill switch and SOCKS5 endpoint, so a connection is one "
             "container and no proxy sidecar."
@@ -155,7 +156,7 @@ DRIVERS: tuple[DriverDescriptor, ...] = (
         # No image ships /dev/ppp and the runtime denies the major even once the
         # node exists, so the driver creates the node with MKNOD and the operator
         # grants the device cgroup rule. Neither is privileged mode.
-        capabilities_added=("NET_ADMIN", "MKNOD"),
+        capabilities_added=("NET_ADMIN", "NET_RAW", "MKNOD"),
         device_cgroup_rules=("c 108:* rmw",),
     ),
     DriverDescriptor(

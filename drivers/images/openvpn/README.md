@@ -10,8 +10,8 @@ back `SETPCAP`, `SETUID`, `SETGID`, `DAC_OVERRIDE`, `DAC_READ_SEARCH` and
 template exists to prevent, `SYS_PTRACE` would let a compromised vendor process read
 the agent's memory while a credential is in it, and the tunnel still did not come up.
 
-OpenVPN 2 is one binary that opens `/dev/net/tun` and configures an interface. It
-needs `NET_ADMIN` and nothing else.
+OpenVPN 2 is one binary that opens `/dev/net/tun` and configures an interface. The
+tunnel needs `NET_ADMIN`; the bundled ICMP diagnostics need `NET_RAW`.
 
 ## What it contains
 
@@ -29,8 +29,9 @@ The web application never ships inside a container that holds `NET_ADMIN`.
 
 ## What it needs from the container runtime
 
-- `NET_ADMIN`, with every other capability dropped, `no-new-privileges` on and a
-  read-only root filesystem.
+- `NET_ADMIN` and `NET_RAW`, with every other capability dropped,
+  `no-new-privileges` on and a read-only root filesystem. `NET_RAW` exists only so
+  the bundled `ping` and `traceroute` diagnostics work inside the container.
 - `/dev/net/tun`.
 - One published port: `127.0.0.1:<assigned>:1080/tcp`. Nothing else is exposed, and
   the client's management interface is a Unix socket on the container's own tmpfs

@@ -280,7 +280,14 @@ def check_prerequisites(
         finally:
             runner(runtime.force_remove_command(probe_name))
         if result and result.returncode == 0:
-            checks.append(CheckResult("container_capabilities", "ready", True, "NET_ADMIN and /dev/net/tun are available"))
+            checks.append(
+                CheckResult(
+                    "container_capabilities",
+                    "ready",
+                    True,
+                    "NET_ADMIN, NET_RAW, and /dev/net/tun are available",
+                )
+            )
         else:
             detail = (result.stderr or result.stdout or "runtime probe failed").strip() if result else "runtime probe failed"
             checks.append(
@@ -289,7 +296,7 @@ def check_prerequisites(
                     "incompatible",
                     True,
                     detail,
-                    "Enable Linux containers, NET_ADMIN, and /dev/net/tun in the selected runtime.",
+                    "Enable Linux containers, NET_ADMIN, NET_RAW, and /dev/net/tun in the selected runtime.",
                 )
             )
     elif runtime and deep:

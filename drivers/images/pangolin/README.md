@@ -9,7 +9,9 @@ for both `linux/amd64` and `linux/arm64`. It explicitly installs `iproute2`; min
 Ubuntu and Debian images do not provide the `ip` command used while inspecting or
 configuring the WireGuard interface.
 
-The container requires `NET_ADMIN` and `/dev/net/tun`, but it is not privileged.
+The container requires `NET_ADMIN`, diagnostic-only `NET_RAW`, and `/dev/net/tun`,
+but it is not privileged. `NET_RAW` lets the bundled `ping` and `traceroute` tools
+perform ICMP diagnostics without restoring any other capability.
 Pangolin session data is written only below `/run/vpnhub`, which is the container's
 tmpfs runtime directory. The tunnel process is always attached so its generated
 client secret is neither copied into an argument list nor left in an unsupervised
