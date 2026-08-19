@@ -247,6 +247,28 @@ def load_tray_backend() -> Any:
     return pystray
 
 
+def configure_macos_accessory_application(
+    *, system: str | None = None, appkit: Any | None = None
+) -> Any | None:
+    """Keep the unbundled tray in the menu bar and out of the macOS Dock."""
+    if (system or platform.system()) != "Darwin":
+        return None
+    if appkit is None:
+        try:
+            import AppKit as appkit
+        except ImportError as error:  # pragma: no cover - dependency installation
+            raise VpnHubError(
+                "macOS tray support is missing; install the project dependencies"
+            ) from error
+    application = appkit.NSApplication.sharedApplication()
+    accepted = application.setActivationPolicy_(
+        appkit.NSApplicationActivationPolicyAccessory
+    )
+    if accepted is False:
+        raise VpnHubError("macOS refused the tray accessory activation policy")
+    return application
+
+
 class TrayApplication:
     def __init__(
         self,
@@ -357,6 +379,7 @@ class TrayApplication:
         raise VpnHubError(f"the loopback web server did not start at {self.url}")
 
     def run(self) -> int:
+        macos_application = configure_macos_accessory_application()
         pystray = load_tray_backend()
         menu = pystray.Menu(
             pystray.MenuItem("Open Web UI", self.open_web_ui, default=True),
@@ -383,7 +406,14 @@ class TrayApplication:
             pystray.Menu.SEPARATOR,
             pystray.MenuItem("Quit VPN Hub UI", self.quit),
         )
-        self.icon = pystray.Icon("vpnhub", generic_icon(), "VPN Hub", menu)
+        icon_options = (
+            {"darwin_nsapplication": macos_application}
+            if macos_application is not None
+            else {}
+        )
+        self.icon = pystray.Icon(
+            "vpnhub", generic_icon(), "VPN Hub", menu, **icon_options
+        )
         self.server_thread = threading.Thread(
             target=self._serve, name="vpnhub-web", daemon=True
         )

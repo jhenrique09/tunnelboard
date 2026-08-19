@@ -230,6 +230,11 @@ Start the system tray and loopback-only API in one process:
 ./scripts/start-vpnhub.sh
 ```
 
+On macOS, this command detaches from the terminal, writes output to
+`data/logs/tray.log`, and runs as a menu-bar accessory without a Dock icon. Use
+`./scripts/start-vpnhub.sh --foreground` when terminal output is useful for
+diagnosis.
+
 The tray can open the web UI, enable per-user startup at graphical login, stop all
 configured VPN containers and sing-box, stop only sing-box, or stop only the VPN
 containers. **Quit VPN Hub UI** stops only the tray and Python web server; it does

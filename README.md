@@ -563,6 +563,10 @@ loopback:
 ./scripts/start-vpnhub.sh
 ```
 
+No macOS, o launcher se desacopla do Terminal, grava a saída em
+`data/logs/tray.log` e mantém somente o ícone da barra de menus, sem ícone no Dock.
+Para diagnóstico em primeiro plano, use `./scripts/start-vpnhub.sh --foreground`.
+
 O tray oferece abertura da Web UI, início automático no login da sessão gráfica e
 parada de todos os componentes, somente do sing-box ou somente dos containers. Sair
 do tray encerra apenas o tray e o servidor Python; containers e sing-box permanecem

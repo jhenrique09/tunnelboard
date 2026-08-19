@@ -53,6 +53,14 @@ class IntegratedWebServerTestCase(unittest.TestCase):
             self.assertTrue(os.access(root / "scripts" / name, os.X_OK))
         self.assertIn("web/build/", (root / ".gitignore").read_text(encoding="utf-8"))
 
+    def test_macos_launcher_detaches_without_holding_a_terminal(self):
+        root = Path(__file__).resolve().parent.parent
+        launcher = (root / "scripts/start-vpnhub.sh").read_text(encoding="utf-8")
+        self.assertIn('\"$(uname -s)\" = \"Darwin\"', launcher)
+        self.assertIn("nohup", launcher)
+        self.assertIn("</dev/null", launcher)
+        self.assertIn("--foreground", launcher)
+
     def test_keyboard_interrupt_is_a_clean_server_shutdown(self):
         server = SimpleNamespace(run=lambda: (_ for _ in ()).throw(KeyboardInterrupt()))
         with patch("vpnhub.web.create_server", return_value=server), patch.object(

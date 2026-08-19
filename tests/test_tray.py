@@ -2,12 +2,14 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from vpnhub.errors import VpnHubError
 from vpnhub.tray import (
     AutostartManager,
     LifecycleController,
     TrayApplication,
+    configure_macos_accessory_application,
     desktop_exec,
     generic_icon,
 )
@@ -145,6 +147,75 @@ class AutostartManagerTestCase(unittest.TestCase):
 
 
 class TrayApplicationTestCase(unittest.TestCase):
+    def test_macos_uses_an_accessory_application_without_a_dock_icon(self):
+        application = SimpleNamespace(policy=None)
+        application.setActivationPolicy_ = lambda policy: (
+            setattr(application, "policy", policy) or True
+        )
+        appkit = SimpleNamespace(
+            NSApplication=SimpleNamespace(sharedApplication=lambda: application),
+            NSApplicationActivationPolicyAccessory="accessory",
+        )
+
+        selected = configure_macos_accessory_application(
+            system="Darwin", appkit=appkit
+        )
+
+        self.assertIs(selected, application)
+        self.assertEqual(application.policy, "accessory")
+
+    def test_non_macos_does_not_create_an_appkit_application(self):
+        self.assertIsNone(configure_macos_accessory_application(system="Linux"))
+
+    def test_macos_application_is_passed_to_the_pystray_backend(self):
+        selected_application = object()
+        captured = {}
+
+        class Menu:
+            SEPARATOR = object()
+
+            def __init__(self, *_items):
+                pass
+
+        class Icon:
+            HAS_NOTIFICATION = False
+
+            def __init__(self, *_args, **kwargs):
+                captured.update(kwargs)
+
+            def run(self):
+                pass
+
+            def stop(self):
+                pass
+
+            def update_menu(self):
+                pass
+
+        backend = SimpleNamespace(
+            Menu=Menu,
+            MenuItem=lambda *_args, **_kwargs: object(),
+            Icon=Icon,
+        )
+        server = SimpleNamespace(
+            started=True,
+            should_exit=False,
+            force_exit=False,
+            run=lambda: None,
+        )
+        application = TrayApplication(
+            Path("clients.json"),
+            server_factory=lambda *_args, **_kwargs: server,
+        )
+
+        with patch(
+            "vpnhub.tray.configure_macos_accessory_application",
+            return_value=selected_application,
+        ), patch("vpnhub.tray.load_tray_backend", return_value=backend):
+            application.run()
+
+        self.assertIs(captured["darwin_nsapplication"], selected_application)
+
     def test_the_placeholder_icon_has_a_native_tray_size(self):
         self.assertEqual(generic_icon().size, (64, 64))
 

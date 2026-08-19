@@ -2,6 +2,17 @@
 
 set -eu
 
+foreground=false
+case "${1-}" in
+    --foreground)
+        foreground=true
+        shift
+        ;;
+    -h|--help)
+        foreground=true
+        ;;
+esac
+
 script_directory=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 project_root=$(CDPATH= cd -- "$script_directory/.." && pwd)
 python="$project_root/.venv/bin/python"
@@ -20,4 +31,14 @@ if [ ! -f "$compiled_index" ]; then
 fi
 
 cd "$project_root"
+
+if [ "$(uname -s)" = "Darwin" ] && [ "$foreground" = false ]; then
+    log_directory="$project_root/data/logs"
+    log_file="$log_directory/tray.log"
+    umask 077
+    mkdir -p "$log_directory"
+    nohup "$python" -m vpnhub.tray "$@" </dev/null >>"$log_file" 2>&1 &
+    exit 0
+fi
+
 exec "$python" -m vpnhub.tray "$@"
