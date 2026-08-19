@@ -19,8 +19,11 @@ background process. Pangolin's default hole punching remains enabled; peer trans
 endpoints reported by Olm are synchronized into the agent-owned default-deny policy.
 Before Olm starts, the plugin performs its authenticated token exchange, resolves
 only the exit nodes returned by the server, and adds their UDP transports to that
-policy. This avoids assuming that the dashboard and transport endpoints share an
-address.
+policy. Those coordination endpoints remain approved while peer endpoints rotate;
+replacing them would strand Olm after its first status response. Health additionally
+requires at least one reported peer to be connected when peers exist. This avoids
+assuming that the dashboard and transport endpoints share an address or that an
+empty WireGuard interface is a working tunnel.
 
 The CLI's host-wide DNS override is disabled inside this image. Its Linux
 implementation writes a backup beside `/etc/resolv.conf`, which is incompatible

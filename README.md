@@ -262,8 +262,10 @@ supervisão direta. O hole punching padrão do CLI permanece habilitado para alc
 instalações sem relay utilizável. Depois da autorização, o driver usa a mesma troca
 autenticada de token do Olm para obter e resolver os `exitNodes` do servidor; o kill
 switch libera somente esses transportes UDP antes de iniciar o túnel. Depois do
-registro, os endpoints UDP de peers descobertos na API Unix local do Olm continuam
-sincronizados no kill switch. O tráfego das aplicações continua
+registro, esses exit nodes permanecem liberados para a coordenação e os endpoints
+UDP de peers descobertos na API Unix local do Olm são acrescentados e sincronizados
+no kill switch. O driver só considera o túnel saudável quando ao menos um peer
+reportado está conectado. O tráfego das aplicações continua
 saindo exclusivamente pela interface `pangolin` e pelo SOCKS5 do agente.
 
 Para gateways SAML da Fortinet, o navegador é o seu, na sua máquina. A interface

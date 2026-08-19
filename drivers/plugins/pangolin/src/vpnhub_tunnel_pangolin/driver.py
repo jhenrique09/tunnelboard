@@ -133,6 +133,7 @@ class PangolinPlugin(TunnelPlugin):
         self._challenge: Challenge | None = None
         self._failure: tuple[ErrorCode, str] | None = None
         self._last_process_error = ""
+        self._bootstrap_transport_endpoints: tuple[Endpoint, ...] = ()
         self._transport_endpoints: tuple[Endpoint, ...] = ()
         self._resolved_peers: dict[str, tuple[Endpoint, ...]] = {}
         self._bootstrap_ready = False
@@ -262,7 +263,10 @@ class PangolinPlugin(TunnelPlugin):
         # response. Preserve that endpoint in the final observation so the agent
         # can synchronize the narrow transport hole before it records the failure.
         # This also keeps the useful peer set available in diagnostics and retries.
-        self._transport_endpoints = await self._peer_endpoints(status)
+        peer_endpoints = await self._peer_endpoints(status)
+        self._transport_endpoints = _merge_transport_endpoints(
+            self._bootstrap_transport_endpoints, peer_endpoints
+        )
         failure = status.get("error")
         if isinstance(failure, Mapping) and failure.get("message"):
             message = redact_line(str(failure["message"]), limit=320)
@@ -302,6 +306,20 @@ class PangolinPlugin(TunnelPlugin):
                 self._dns_configured = True
                 self.context.log("installed Pangolin tunnel DNS")
             self._challenge = None
+            peers = status.get("peers")
+            peer_states = (
+                tuple(peer for peer in peers.values() if isinstance(peer, Mapping))
+                if isinstance(peers, Mapping)
+                else ()
+            )
+            if peer_states and not any(
+                peer.get("connected") is True for peer in peer_states
+            ):
+                return VendorState(
+                    TunnelState.CONNECTING,
+                    message="Waiting for Pangolin peer connectivity",
+                    transport_endpoints=self._transport_endpoints,
+                )
             return VendorState(
                 TunnelState.CONNECTED,
                 tunnel_interface=interface,
@@ -334,7 +352,8 @@ class PangolinPlugin(TunnelPlugin):
         self._login = None
         self.context.log("Pangolin device authorization completed")
         try:
-            self._transport_endpoints = await self._bootstrap_endpoints()
+            self._bootstrap_transport_endpoints = await self._bootstrap_endpoints()
+            self._transport_endpoints = self._bootstrap_transport_endpoints
         except ValueError as error:
             self._failure = (ErrorCode.ENDPOINT_UNREACHABLE, str(error))
             return
@@ -496,7 +515,24 @@ class PangolinPlugin(TunnelPlugin):
             self._dns_proxy = None
             self._challenge = None
             self._bootstrap_ready = False
+            self._bootstrap_transport_endpoints = ()
+            self._transport_endpoints = ()
+            self._resolved_peers.clear()
             SOCKET_PATH.unlink(missing_ok=True)
+
+
+def _merge_transport_endpoints(
+    *groups: Sequence[Endpoint],
+) -> tuple[Endpoint, ...]:
+    """Keep bootstrap coordination reachable while peer endpoints rotate."""
+    merged: list[Endpoint] = []
+    for group in groups:
+        for endpoint in group:
+            if endpoint not in merged:
+                merged.append(endpoint)
+            if len(merged) >= MAX_TRANSPORT_ENDPOINTS:
+                return tuple(merged)
+    return tuple(merged)
 
 
 def _load_active_account() -> Mapping[str, Any]:

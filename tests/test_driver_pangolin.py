@@ -271,6 +271,10 @@ class StatusTest(unittest.IsolatedAsyncioTestCase):
     async def test_health_needs_registered_connected_and_a_live_interface(self):
         driver = plugin()
         driver._dns_proxy = "100.96.0.2"
+        driver._bootstrap_transport_endpoints = (
+            Endpoint("198.51.100.10", 21820, "udp"),
+        )
+        driver._transport_endpoints = driver._bootstrap_transport_endpoints
         driver._tunnel = unittest.mock.Mock(running=True, returncode=None)
         driver._read_status = AsyncMock(
             return_value={
@@ -300,9 +304,42 @@ class StatusTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(state.tunnel_interface, "pangolin")
         self.assertEqual(
             state.transport_endpoints,
-            (Endpoint("198.51.100.20", 21820, "udp"),),
+            (
+                Endpoint("198.51.100.10", 21820, "udp"),
+                Endpoint("198.51.100.20", 21820, "udp"),
+            ),
         )
         dns.assert_called_once_with(("100.96.0.2",))
+        self.assertTrue(driver._dns_configured)
+
+    async def test_disconnected_peers_do_not_report_a_healthy_tunnel(self):
+        driver = plugin()
+        driver._dns_proxy = "100.96.0.2"
+        driver._tunnel = Mock(running=True, returncode=None)
+        driver._read_status = AsyncMock(
+            return_value={
+                "connected": True,
+                "registered": True,
+                "peers": {
+                    "5": {
+                        "endpoint": "198.51.100.20:21820",
+                        "connected": False,
+                    }
+                },
+            }
+        )
+
+        with (
+            patch(
+                "vpnhub_tunnel_pangolin.driver.find_interface",
+                return_value="pangolin",
+            ),
+            patch("vpnhub_tunnel_pangolin.driver.activate_dns", return_value=True),
+        ):
+            state = await driver.observe()
+
+        self.assertIs(state.state, TunnelState.CONNECTING)
+        self.assertEqual(state.message, "Waiting for Pangolin peer connectivity")
         self.assertTrue(driver._dns_configured)
 
     async def test_registration_waits_for_the_olm_dns_proxy(self):
