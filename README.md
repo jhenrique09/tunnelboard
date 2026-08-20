@@ -525,7 +525,8 @@ Funcionalidades disponíveis nesta fase:
 - dashboard com polling visível a cada dez segundos, status, uptimes, health,
   reinícios e último erro; o processo da bandeja continua monitorando transições em
   segundo plano e notifica conexão, queda, reconexão e nova autenticação, sempre com
-  o nome da conexão e o driver;
+  o nome da conexão e o driver; quando o runtime de containers muda de estado, o
+  mesmo polling atualiza os checks da aba Troubleshooting sem recarregar a página;
 - leitor local das últimas 500 linhas por serviço do projeto Compose, reunindo
   `tunnel` e `socks`, com atualização manual;
 - start, stop, restart, exclusão somente do container e remoção completa da VPN com

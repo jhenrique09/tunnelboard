@@ -30,7 +30,11 @@
   import RemoveVpnDialog from '$lib/components/RemoveVpnDialog.svelte';
   import ServiceLogsDialog from '$lib/components/ServiceLogsDialog.svelte';
   import VpnCard from '$lib/components/VpnCard.svelte';
-  import { VPN_STATUS_POLL_INTERVAL_MS, shouldPollVpnStatus } from '$lib/statusPolling';
+  import {
+    VPN_STATUS_POLL_INTERVAL_MS,
+    shouldPollVpnStatus,
+    shouldRefreshTroubleshooting
+  } from '$lib/statusPolling';
   import { openExternalUrl } from '$lib/api/pywebviewTransport';
   import { userFacingError } from '$lib/userError';
 
@@ -271,10 +275,11 @@
     }
   }
 
-  async function refreshVpns() {
+  async function refreshVpns(refreshTroubleshooting = false) {
     if (refreshingVpns) return;
     refreshingVpns = true;
     try {
+      const previousRuntimeState = containerRuntime?.state ?? null;
       const [vpnSnapshot, nextRouteStatus] = await Promise.all([
         client.vpnSnapshot(),
         client.routeApplyStatus()
@@ -282,6 +287,12 @@
       vpns = vpnSnapshot.items;
       containerRuntime = vpnSnapshot.runtime;
       routeApplyStatus = nextRouteStatus;
+      if (
+        refreshTroubleshooting ||
+        shouldRefreshTroubleshooting(previousRuntimeState, vpnSnapshot.runtime.state)
+      ) {
+        prerequisites = await client.prerequisites();
+      }
     } catch (reason) {
       failureTitle = 'VPN status refresh failed';
       failure = userFacingError(reason, 'Could not refresh connection status.');
@@ -814,7 +825,7 @@
             </strong>
             <p>{containerRuntime.message} {containerRuntime.remediation ?? ''}</p>
           </div>
-          <button class="button secondary" disabled={refreshingVpns} onclick={refreshVpns}>
+          <button class="button secondary" disabled={refreshingVpns} onclick={() => refreshVpns(true)}>
             Check again
           </button>
         </div>
