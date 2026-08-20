@@ -1,4 +1,5 @@
 import io
+import plistlib
 import tempfile
 import unittest
 from contextlib import redirect_stderr
@@ -61,6 +62,39 @@ class FakeProvider:
         self.calls += 1
         if self.error:
             raise self.error
+
+
+class FakeLaunchctl:
+    def __init__(self):
+        self.arguments = None
+        self.calls = []
+        self.bootstrap_failures = 0
+
+    def __call__(self, arguments, **_kwargs):
+        self.calls.append(arguments)
+        action = arguments[1]
+        if action == "print":
+            if self.arguments is None:
+                return SimpleNamespace(returncode=113, stdout="", stderr="not found")
+            output = "\n".join(
+                ["arguments = {", *(f"\t{item}" for item in self.arguments), "}"]
+            )
+            return SimpleNamespace(returncode=0, stdout=output, stderr="")
+        if action == "bootout":
+            self.arguments = None
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+        if action == "bootstrap":
+            if self.bootstrap_failures:
+                self.bootstrap_failures -= 1
+                return SimpleNamespace(
+                    returncode=5,
+                    stdout="",
+                    stderr="Bootstrap failed: 5: Input/output error",
+                )
+            document = plistlib.loads(Path(arguments[3]).read_bytes())
+            self.arguments = document["ProgramArguments"]
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+        raise AssertionError(f"unexpected launchctl action: {action}")
 
 
 class LifecycleControllerTestCase(unittest.TestCase):
@@ -130,6 +164,7 @@ class AutostartManagerTestCase(unittest.TestCase):
             home=root / "home",
             python_executable=root / ".venv/bin/python",
             project_root=root,
+            launchctl_runner=FakeLaunchctl(),
         )
 
     def test_each_platform_entry_is_owned_enabled_and_removable(self):
@@ -145,6 +180,19 @@ class AutostartManagerTestCase(unittest.TestCase):
                     self.assertEqual(manager.path.stat().st_mode & 0o777, 0o600)
                     self.assertIn("vpnhub.desktop", manager.path.read_text())
                     self.assertIn("--tray-only", manager.path.read_text())
+                    if system == "Darwin":
+                        document = plistlib.loads(manager.path.read_bytes())
+                        self.assertEqual(
+                            document["StandardOutPath"],
+                            str(
+                                manager.home
+                                / "Library/Logs/VPN Hub/tray.log"
+                            ),
+                        )
+                        self.assertIn(
+                            "/usr/local/bin",
+                            document["EnvironmentVariables"]["PATH"],
+                        )
 
                     manager.disable()
                     self.assertFalse(manager.path.exists())
@@ -179,11 +227,38 @@ class AutostartManagerTestCase(unittest.TestCase):
                 home=root / "home",
                 python_executable=root / "old/bin/python",
                 project_root=root,
+                launchctl_runner=manager.launchctl_runner,
             )
             stale.enable()
 
             self.assertTrue(manager.reconcile())
             self.assertEqual(manager.path.read_bytes(), manager._content())
+
+    def test_reconcile_reloads_a_stale_launchd_definition(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            manager = self.manager(Path(temporary), "Darwin")
+            manager.enable()
+            manager.launchctl_runner.arguments = [
+                manager.arguments[0],
+                "-m",
+                "vpnhub.tray",
+            ]
+
+            self.assertTrue(manager.reconcile())
+
+            self.assertEqual(manager.launchctl_runner.arguments, manager.arguments)
+            self.assertEqual(manager.path.read_bytes(), manager._content())
+
+    def test_macos_registration_retries_while_launchd_releases_the_label(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            manager = self.manager(Path(temporary), "Darwin")
+            manager.launchctl_runner.bootstrap_failures = 1
+
+            with patch("vpnhub.tray.time.sleep") as sleeper:
+                manager.enable()
+
+            self.assertEqual(manager.launchctl_runner.arguments, manager.arguments)
+            sleeper.assert_called_once_with(0.1)
 
     def test_a_symlink_is_not_treated_as_an_owned_entry(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -436,7 +511,7 @@ class TrayApplicationTestCase(unittest.TestCase):
 
     def test_bundled_notification_relies_on_the_application_bundle_icon(self):
         root = Path(__file__).resolve().parent.parent
-        paths = ApplicationPaths(RuntimeEnvironment.FROZEN, root, root)
+        paths = ApplicationPaths(RuntimeEnvironment.BUNDLED, root, root)
 
         with patch("vpnhub.tray.sys.frozen", True, create=True):
             self.assertIsNone(notification_content_icon_path(paths))

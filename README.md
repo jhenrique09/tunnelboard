@@ -593,7 +593,10 @@ removido no momento em que a preferência é salva. A intenção de iniciar no l
 persistida separadamente; em cada startup, uma entrada gerenciada ausente ou
 desatualizada é recriada, sem substituir arquivos externos. O autostart usa o mesmo
 executável com `--tray-only`; abrir pelo tray mostra e focaliza a janela. Desabilitar
-o tray o remove da sessão atual; habilitá-lo o inicia sem reiniciar o aplicativo. Com
+o autostart no macOS descarrega o LaunchAgent da sessão atual; seus diagnósticos ficam
+em `~/Library/Logs/VPN Hub/tray.log`, fora de diretórios protegidos pelo TCC.
+Desabilitar o tray o remove da sessão atual; habilitá-lo o inicia sem reiniciar o
+aplicativo. Com
 o tray habilitado, fechar a janela apenas a esconde; sem ele, a janela fecha
 normalmente.
 **Quit** encerra a apresentação, monitores e terminais próprios, mas não para

@@ -7,6 +7,7 @@ import os
 import platform
 import plistlib
 import secrets
+import subprocess
 import sys
 import threading
 import time
@@ -24,6 +25,7 @@ from .host_tun import host_tun_provider
 
 AUTOSTART_MARKER = "VPNHubManaged"
 AUTOSTART_LABEL = "io.vpnhub.tray"
+MACOS_LOGIN_PATH = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 EXIT_ANIMATION_INTERVAL_SECONDS = 0.24
 EXIT_ANIMATION_MINIMUM_SECONDS = 2.0
 
@@ -136,6 +138,9 @@ class AutostartManager:
         python_executable: Path | None = None,
         project_root: Path = ROOT,
         installed_executable: Path | None = None,
+        launchctl_runner: Callable[
+            ..., subprocess.CompletedProcess[str]
+        ] = subprocess.run,
     ) -> None:
         self.config_path = config_path.resolve()
         self.port = port
@@ -149,6 +154,7 @@ class AutostartManager:
         )
         self.project_root = project_root.resolve()
         self.installed_executable = installed_executable
+        self.launchctl_runner = launchctl_runner
 
     @property
     def path(self) -> Path:
@@ -179,15 +185,16 @@ class AutostartManager:
 
     def _content(self) -> bytes:
         if self.system == "Darwin":
-            logs = self.project_root / "data/logs"
+            log_path = self.home / "Library/Logs/VPN Hub/tray.log"
             document = {
                 "Label": AUTOSTART_LABEL,
                 "ProgramArguments": self.arguments,
                 "RunAtLoad": True,
                 "KeepAlive": False,
                 "WorkingDirectory": str(self.project_root),
-                "StandardOutPath": str(logs / "tray.log"),
-                "StandardErrorPath": str(logs / "tray.log"),
+                "EnvironmentVariables": {"PATH": MACOS_LOGIN_PATH},
+                "StandardOutPath": str(log_path),
+                "StandardErrorPath": str(log_path),
                 AUTOSTART_MARKER: True,
             }
             return plistlib.dumps(document, sort_keys=True)
@@ -222,6 +229,72 @@ class AutostartManager:
     def enabled(self) -> bool:
         return self._is_owned()
 
+    @property
+    def _launchd_domain(self) -> str:
+        return f"gui/{os.getuid()}"
+
+    @property
+    def _launchd_service(self) -> str:
+        return f"{self._launchd_domain}/{AUTOSTART_LABEL}"
+
+    def _launchctl(self, *arguments: str) -> subprocess.CompletedProcess[str]:
+        return self.launchctl_runner(
+            ["launchctl", *arguments],
+            check=False,
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+
+    def _loaded_macos_arguments(self) -> list[str] | None:
+        result = self._launchctl("print", self._launchd_service)
+        if result.returncode != 0:
+            return None
+        lines = result.stdout.splitlines()
+        try:
+            start = next(
+                index
+                for index, line in enumerate(lines)
+                if line.strip() == "arguments = {"
+            )
+        except StopIteration:
+            return None
+        loaded: list[str] = []
+        for line in lines[start + 1 :]:
+            value = line.strip()
+            if value == "}":
+                return loaded
+            if value:
+                loaded.append(value)
+        return None
+
+    def _reload_macos_agent(self) -> None:
+        self._launchctl("bootout", self._launchd_service)
+        loaded = None
+        for attempt in range(20):
+            loaded = self._launchctl(
+                "bootstrap",
+                self._launchd_domain,
+                str(self.path),
+            )
+            if loaded.returncode == 0:
+                return
+            if attempt < 19:
+                time.sleep(0.1)
+        detail = (loaded.stderr or loaded.stdout or "launchctl failed").strip()
+        raise VpnHubError(f"could not register login startup: {detail}")
+
+    def _unload_macos_agent(self) -> None:
+        result = self._launchctl("bootout", self._launchd_service)
+        if result.returncode == 0:
+            return
+        detail = (result.stderr or result.stdout or "").strip()
+        if "No such process" in detail or "Could not find service" in detail:
+            return
+        raise VpnHubError(
+            f"could not unregister login startup: {detail or 'launchctl failed'}"
+        )
+
     def reconcile(self) -> bool:
         path = self.path
         if not path.exists() and not path.is_symlink():
@@ -233,10 +306,13 @@ class AutostartManager:
             current = path.read_bytes()
         except OSError as error:
             raise VpnHubError(f"could not read the autostart entry: {path}") from error
-        if current == self._content():
-            return False
-        self.enable()
-        return True
+        if current != self._content():
+            self.enable()
+            return True
+        if self.system == "Darwin" and self._loaded_macos_arguments() != self.arguments:
+            self._reload_macos_agent()
+            return True
+        return False
 
     def enable(self) -> None:
         path = self.path
@@ -244,7 +320,10 @@ class AutostartManager:
             raise VpnHubError(f"refusing to replace an unmanaged autostart entry: {path}")
         path.parent.mkdir(parents=True, exist_ok=True)
         if self.system == "Darwin":
-            (self.project_root / "data/logs").mkdir(parents=True, exist_ok=True)
+            (self.home / "Library/Logs/VPN Hub").mkdir(
+                parents=True,
+                exist_ok=True,
+            )
         temporary = path.with_name(
             f".{path.name}.vpnhub-{os.getpid()}-{secrets.token_hex(4)}"
         )
@@ -257,6 +336,8 @@ class AutostartManager:
             os.replace(temporary, path)
         finally:
             temporary.unlink(missing_ok=True)
+        if self.system == "Darwin":
+            self._reload_macos_agent()
 
     def disable(self) -> None:
         path = self.path
@@ -264,13 +345,13 @@ class AutostartManager:
             return
         if not self._is_owned():
             raise VpnHubError(f"refusing to remove an unmanaged autostart entry: {path}")
+        if self.system == "Darwin":
+            self._unload_macos_agent()
         path.unlink()
 
 
 def subprocess_list2cmdline(arguments: list[str]) -> str:
     """Use the standard Windows quoting implementation without importing a shell."""
-    import subprocess
-
     return subprocess.list2cmdline(arguments)
 
 

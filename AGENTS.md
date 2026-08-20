@@ -145,6 +145,10 @@ evidence; it belongs to the future desktop shell, under its own review.
 8. When desktop packaging changes, run the focused bundle tests and, on a supported
    native host, `python scripts/build-desktop.py --version <version> --output-dir
    <directory> --unsigned`; never use a target override to simulate cross-build.
+   Never launch the macOS pywebview/AppKit entry point directly from an automated
+   terminal or agent process. Use focused non-GUI tests for automation; when native
+   launch validation is explicitly required, start it through its LaunchAgent or a
+   built application bundle in the logged-in graphical session.
 9. Inspect `git status --short` and ensure no sensitive file is tracked.
 10. Create an atomic Git commit for the completed operation.
 
