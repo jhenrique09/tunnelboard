@@ -480,6 +480,19 @@ class DriverTest(unittest.IsolatedAsyncioTestCase):
     def test_the_browser_sign_in_window_is_three_minutes(self):
         self.assertEqual(SIGN_IN_EXPIRY, 180)
 
+    async def test_the_browser_challenge_leaves_presentation_copy_to_the_ui(self):
+        driver = plugin()
+        driver._profile = profiles.AzureProfile(
+            fqdn="gateway.example",
+            server_secret="unused",
+            tenant="https://login.example",
+            audience="api://vpn",
+        )
+        with patch.object(driver, "_open_redirect", new=AsyncMock()):
+            await driver.start()
+
+        self.assertEqual(driver._challenge.prompt, "")
+
     def test_only_the_browser_method_is_claimed(self):
         self.assertEqual(AzurePlugin.auth_methods, (AuthMethod.OIDC,))
 

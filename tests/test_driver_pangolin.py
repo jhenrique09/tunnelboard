@@ -78,6 +78,7 @@ class LoginTest(unittest.TestCase):
         challenge = driver._challenge
         self.assertIsNotNone(challenge)
         self.assertIs(challenge.method, AuthMethod.DEVICE)
+        self.assertEqual(challenge.prompt, "")
         self.assertEqual(challenge.expires_in, LOGIN_TIMEOUT)
         self.assertEqual(
             challenge.sign_in_url,

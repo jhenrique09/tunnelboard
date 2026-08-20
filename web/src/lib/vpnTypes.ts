@@ -38,6 +38,12 @@ export function isBrowserSignIn(method: AuthMethod): boolean {
   return BROWSER_METHODS.has(method);
 }
 
+/** User-facing challenge copy belongs to the UI, not to a container driver. */
+export function authPrompt(challenge: AuthChallenge): string {
+  if (isBrowserSignIn(challenge.method)) return 'Complete the sign-in in your browser';
+  return challenge.prompt || 'The gateway is asking you to sign in.';
+}
+
 const CERTIFICATE_FINGERPRINT_RE = /\b(?:[0-9a-f]{2}:){31}[0-9a-f]{2}\b/i;
 
 export function certificateFingerprint(message: string | null | undefined): string | null {

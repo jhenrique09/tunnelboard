@@ -345,7 +345,6 @@ class FortinetPlugin(TunnelPlugin):
         self._challenge = Challenge(
             id=new_challenge_id(),
             method=AuthMethod.SAML,
-            prompt="Complete the sign-in in your browser",
             expires_in=SAML_CALLBACK_TIMEOUT,
             callback_port=sso_port,
         )
@@ -470,7 +469,7 @@ class FortinetPlugin(TunnelPlugin):
             return VendorState(
                 TunnelState.AUTH_REQUIRED,
                 challenge=self._challenge,
-                message=self._challenge.prompt,
+                message="Waiting for credentials",
             )
         if self._process is None:
             return VendorState(TunnelState.STARTING)
@@ -511,7 +510,11 @@ class FortinetPlugin(TunnelPlugin):
             return VendorState(
                 TunnelState.AUTH_REQUIRED,
                 challenge=self._challenge,
-                message=self._challenge.prompt,
+                message=(
+                    "Waiting for the browser sign-in"
+                    if self._challenge.method is AuthMethod.SAML
+                    else self._challenge.prompt
+                ),
             )
         return VendorState(TunnelState.CONNECTING, message="Negotiating the tunnel")
 

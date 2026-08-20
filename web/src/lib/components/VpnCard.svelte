@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { VpnSummary } from '$lib/api/types';
   import {
+    authPrompt,
     authLabel,
     canRemoveContainer,
     canStart,
@@ -40,6 +41,8 @@
     onremove: (vpn: VpnSummary) => void;
     onsignin: (vpn: VpnSummary) => void;
   } = $props();
+
+  const operatorChallenge = $derived(pendingOperatorSignIn(vpn));
 
   function elapsed(timestamp: string | null): string {
     if (!timestamp) return '—';
@@ -102,14 +105,14 @@
     <p class="last-error">{vpn.error}</p>
   {/if}
 
-  {#if runtimeAvailable && pendingOperatorSignIn(vpn)}
+  {#if runtimeAvailable && operatorChallenge}
     <!-- Only when the operator is the one who can answer. The way to answer belongs on
          the connection, because the operation that first published this challenge may
          be long gone while the driver still holds it. -->
     <div class="sign-in">
-      <p>{vpn.challenge?.prompt || 'This connection is waiting for you to sign in.'}</p>
+      <p>{authPrompt(operatorChallenge)}</p>
       <button class="button" onclick={() => onsignin(vpn)}>
-        {vpn.challenge?.fields.length === 0 ? 'Open the sign-in page' : 'Sign in'}
+        {operatorChallenge.fields.length === 0 ? 'Open the sign-in page' : 'Sign in'}
       </button>
     </div>
   {/if}

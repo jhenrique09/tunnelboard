@@ -340,6 +340,7 @@ class SignInFlowTest(unittest.IsolatedAsyncioTestCase):
             await driver.start()
 
         self.assertEqual(driver._challenge.expires_in, SAML_CALLBACK_TIMEOUT)
+        self.assertEqual(driver._challenge.prompt, "")
 
     async def test_a_password_connection_asks_before_it_starts_the_client(self):
         driver = plugin()

@@ -202,7 +202,6 @@ class PangolinPlugin(TunnelPlugin):
         self._challenge = Challenge(
             id=new_challenge_id(),
             method=AuthMethod.DEVICE,
-            prompt="Authorize this Pangolin device in your browser",
             expires_in=LOGIN_TIMEOUT,
             sign_in_url=sign_in_url,
         )
@@ -252,7 +251,7 @@ class PangolinPlugin(TunnelPlugin):
                         "Approving Pangolin bootstrap transport endpoints"
                         if self._bootstrap_ready
                         else (
-                            self._challenge.prompt
+                            "Waiting for Pangolin device authorization"
                             if self._challenge
                             else "Requesting Pangolin device authorization"
                         )

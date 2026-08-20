@@ -1,7 +1,13 @@
 <script lang="ts">
   import { VpnHubClient } from '$lib/api/client';
   import type { AuthChallenge } from '$lib/api/types';
-  import { fieldLabel, formatCountdown, isBrowserSignIn, isSecretField } from '$lib/vpnTypes';
+  import {
+    authPrompt,
+    fieldLabel,
+    formatCountdown,
+    isBrowserSignIn,
+    isSecretField
+  } from '$lib/vpnTypes';
 
   let {
     challenge,
@@ -110,7 +116,7 @@
     </header>
 
     <section>
-      <p class="prompt">{challenge.prompt || 'The gateway is asking you to sign in.'}</p>
+      <p class="prompt">{authPrompt(challenge)}</p>
 
       {#if lapsed}
         <!-- Said out loud rather than letting the window vanish: a completed sign-in

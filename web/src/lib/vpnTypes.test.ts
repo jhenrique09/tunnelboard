@@ -9,6 +9,7 @@ import type {
   VpnSummary
 } from './api/types';
 import {
+  authPrompt,
   canRemoveContainer,
   canStart,
   canStop,
@@ -41,6 +42,25 @@ describe('isBrowserSignIn', () => {
     for (const method of ['password', 'certificate', 'otp'] as const) {
       expect(isBrowserSignIn(method)).toBe(false);
     }
+  });
+});
+
+describe('authPrompt', () => {
+  const challenge = (method: AuthMethod, prompt = '') =>
+    ({ method, prompt }) as AuthChallenge;
+
+  it('uses one UI-owned message for every browser sign-in', () => {
+    for (const method of ['saml', 'oidc', 'device'] as const) {
+      expect(authPrompt(challenge(method, 'Driver-specific text'))).toBe(
+        'Complete the sign-in in your browser'
+      );
+    }
+  });
+
+  it('preserves gateway prompts for typed challenges', () => {
+    expect(authPrompt(challenge('otp', 'Enter the code from your token'))).toBe(
+      'Enter the code from your token'
+    );
   });
 });
 

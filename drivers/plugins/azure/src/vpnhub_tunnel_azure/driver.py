@@ -167,7 +167,6 @@ class AzurePlugin(TunnelPlugin):
         self._challenge = Challenge(
             id=new_challenge_id(),
             method=AuthMethod.OIDC,
-            prompt="Sign in with your Microsoft account to reach this gateway",
             expires_in=SIGN_IN_EXPIRY,
             callback_port=REDIRECT_PORT,
             # Built here because only this process knows the PKCE challenge it
