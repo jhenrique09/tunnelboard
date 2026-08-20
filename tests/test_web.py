@@ -117,6 +117,8 @@ class IntegratedWebServerTestCase(unittest.TestCase):
         self.assertIn("Trust certificate and continue", dialog)
         self.assertIn("Time remaining:", dialog)
         self.assertNotIn("The current SAML session remains paused", dialog)
+        self.assertIn("grid-template-columns: 1rem minmax(0, 1fr)", dialog)
+        self.assertIn("min-height: 1rem", dialog)
         self.assertIn("confirmGatewayCertificate", dialog)
         self.assertIn("GatewayCertificateDialog", page)
         self.assertNotIn("suggestedFingerprint", page)

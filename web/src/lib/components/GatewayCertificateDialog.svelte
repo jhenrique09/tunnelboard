@@ -138,8 +138,8 @@
   h2 { margin-top: 0.15rem; font-size: 1.1rem; }
   section > p { color: var(--muted); font-size: 0.78rem; line-height: 1.6; }
   code { padding: 0.85rem; overflow-wrap: anywhere; border: 1px solid var(--line); color: var(--amber); background: rgba(255, 183, 77, 0.06); font-size: 0.75rem; line-height: 1.55; }
-  .verification { display: flex; align-items: center; gap: 0.55rem; color: var(--text); font-size: 0.78rem; font-weight: 700; line-height: 1.2; }
-  .verification input { flex: 0 0 auto; margin: 0; }
+  .verification { display: grid; grid-template-columns: 1rem minmax(0, 1fr); align-items: center; width: 100%; gap: 0.55rem; color: var(--text); font-size: 0.78rem; font-weight: 700; line-height: 1.2; }
+  .verification input { width: 1rem; height: 1rem; min-height: 1rem; margin: 0; padding: 0; }
   small { color: #60727e; font-size: 0.7rem; line-height: 1.5; }
   .error { color: var(--coral); }
   .close { padding: 0 0.35rem; border: 0; color: var(--muted); background: none; font-size: 1.35rem; cursor: pointer; }
