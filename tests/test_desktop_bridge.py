@@ -1,0 +1,159 @@
+import base64
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+
+from vpnhub.desktop_bridge import DesktopBridge
+from vpnhub.desktop_security import DesktopSession, DesktopUploadStore
+from vpnhub.errors import VpnHubError
+
+
+class StubApplication:
+    def __init__(self, root: Path):
+        self.paths = SimpleNamespace(staging=root / "data/staging")
+        self.created = None
+
+    def system_info(self, *, transport):
+        return {"transport": transport, "api_version": "v1"}
+
+    def prerequisites(self):
+        raise VpnHubError("bounded failure")
+
+    def create_vpn(self, input_value):
+        self.created = input_value
+        return {
+            "name": input_value.name,
+            "profile": input_value.profile.name if input_value.profile else None,
+            "size": len(input_value.profile.content) if input_value.profile else 0,
+        }
+
+    def open_shell(self, _client):
+        raise AssertionError("not used")
+
+
+class DesktopBridgeTestCase(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.root = Path(self.temporary.name)
+        self.application = StubApplication(self.root)
+        self.session = DesktopSession("s" * 43)
+        self.bridge = DesktopBridge(
+            self.application,
+            owner="window-a",
+            session=self.session,
+        )
+        self.correlation = "request_12345678"
+
+    def tearDown(self):
+        self.bridge.close()
+        self.temporary.cleanup()
+
+    def test_allowlisted_read_and_domain_error_use_one_envelope(self):
+        success = self.bridge.invoke(
+            self.session.token, self.correlation, "system", {}
+        )
+        failure = self.bridge.invoke(
+            self.session.token, self.correlation, "prerequisites", {}
+        )
+        refused = self.bridge.invoke(
+            self.session.token, self.correlation, "filesystem.read", {}
+        )
+
+        self.assertTrue(success["ok"])
+        self.assertEqual(success["result"]["transport"], "pywebview")
+        self.assertFalse(failure["ok"])
+        self.assertEqual(failure["error"]["code"], "invalid_request")
+        self.assertFalse(refused["ok"])
+        self.assertNotIn("filesystem", str(refused))
+
+    def test_missing_or_wrong_session_token_is_rejected(self):
+        missing = self.bridge.invoke(None, self.correlation, "system", {})
+        wrong = self.bridge.invoke("x" * 43, self.correlation, "system", {})
+
+        self.assertFalse(missing["ok"])
+        self.assertFalse(wrong["ok"])
+        self.assertEqual(missing["error"]["message"], "invalid desktop session")
+
+    def test_upload_is_staged_bounded_consumed_and_removed(self):
+        started = self.bridge.upload_begin(
+            self.session.token,
+            self.correlation,
+            "profile.conf",
+            3,
+            "profile",
+        )
+        upload_id = started["result"]["upload_id"]
+        completed = self.bridge.upload_chunk(
+            self.session.token,
+            self.correlation,
+            upload_id,
+            base64.b64encode(b"abc").decode("ascii"),
+            True,
+        )
+
+        result = self.bridge.invoke(
+            self.session.token,
+            self.correlation,
+            "create_vpn",
+            {
+                "name": "customer-a",
+                "driver": "openvpn",
+                "profile": {"upload_id": upload_id},
+            },
+        )
+
+        self.assertTrue(completed["result"]["complete"])
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["result"]["size"], 3)
+        self.assertEqual(list((self.root / "data/staging/desktop-uploads").iterdir()), [])
+
+    def test_upload_rejects_paths_and_mismatched_sizes(self):
+        traversal = self.bridge.upload_begin(
+            self.session.token, self.correlation, "../profile.conf", 1, "profile"
+        )
+        started = self.bridge.upload_begin(
+            self.session.token, self.correlation, "profile.conf", 2, "profile"
+        )
+        mismatch = self.bridge.upload_chunk(
+            self.session.token,
+            self.correlation,
+            started["result"]["upload_id"],
+            base64.b64encode(b"x").decode("ascii"),
+            True,
+        )
+
+        self.assertFalse(traversal["ok"])
+        self.assertFalse(mismatch["ok"])
+        self.assertEqual(list((self.root / "data/staging/desktop-uploads").iterdir()), [])
+
+    def test_importing_bridge_does_not_import_fastapi_or_uvicorn(self):
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                (
+                    "import sys; import vpnhub.desktop_bridge; "
+                    "assert 'fastapi' not in sys.modules; "
+                    "assert 'uvicorn' not in sys.modules"
+                ),
+            ],
+            check=False,
+        )
+
+        self.assertEqual(result.returncode, 0)
+
+
+class DesktopUploadStoreTestCase(unittest.TestCase):
+    def test_startup_removes_orphaned_staging(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            staging = Path(temporary)
+            old = staging / "desktop-uploads"
+            old.mkdir()
+            (old / "orphan").write_bytes(b"old")
+
+            DesktopUploadStore(staging)
+
+            self.assertEqual(list(old.iterdir()), [])

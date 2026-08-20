@@ -1,0 +1,475 @@
+"""Restricted typed pywebview bridge for the VPN Hub SPA."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping
+from typing import Any
+
+from .application import VpnHubApplication
+from .application_models import (
+    CreateVpnInput,
+    RouteEditInput,
+    RouteInput,
+    UpdateVpnInput,
+    UploadedFile,
+)
+from .desktop_security import (
+    DesktopSession,
+    DesktopUploadStore,
+    validate_correlation_id,
+)
+from .desktop_shell import DesktopShellManager
+from .errors import RouteConflictError, VpnHubError
+from .runtime import ContainerRuntimeUnavailableError
+
+
+class DesktopBridge:
+    """Expose only declared application and terminal operations to JavaScript."""
+
+    def __init__(
+        self,
+        application: VpnHubApplication,
+        *,
+        owner: str,
+        session: DesktopSession | None = None,
+        uploads: DesktopUploadStore | None = None,
+        shells: DesktopShellManager | None = None,
+    ) -> None:
+        if not owner:
+            raise ValueError("desktop bridge owner must not be empty")
+        self.application = application
+        self.owner = owner
+        self._session = session or DesktopSession()
+        self.uploads = uploads or DesktopUploadStore(application.paths.staging)
+        self.shells = shells or DesktopShellManager(application.open_shell)
+        self._operations: dict[str, Callable[[dict[str, Any]], Any]] = {
+            "system": lambda _payload: application.system_info(transport="pywebview"),
+            "drivers": lambda _payload: application.drivers(),
+            "driver_capabilities": self._driver_capabilities,
+            "host_tun_provider": lambda _payload: application.host_tun_provider_info(),
+            "prerequisites": lambda _payload: application.prerequisites(),
+            "check_prerequisites": self._check_prerequisites,
+            "install_sing_box": self._install_sing_box,
+            "vpn_snapshot": lambda _payload: application.vpn_snapshot(),
+            "compose_logs": self._compose_logs,
+            "diagnostic": self._diagnostic,
+            "service_logs": self._service_logs,
+            "create_vpn": self._create_vpn,
+            "update_vpn": self._update_vpn,
+            "operation": self._operation,
+            "lifecycle": self._lifecycle,
+            "remove_vpn": self._remove_vpn,
+            "submit_auth": self._submit_auth,
+            "cancel_auth": self._cancel_auth,
+            "confirm_gateway_certificate": self._confirm_gateway_certificate,
+            "list_routes": self._list_routes,
+            "add_route": self._add_route,
+            "update_route": self._update_route,
+            "remove_route": self._remove_route,
+            "route_apply_status": lambda _payload: application.route_apply_status(),
+            "apply_routes": self._apply_routes,
+            "setup_routing_service": lambda _payload: application.setup_routing_service(),
+            "stop_routing_service": lambda _payload: application.stop_routing_service(),
+            "uninstall_routing_service": lambda _payload: application.uninstall_routing_service(),
+        }
+
+    @property
+    def session_token(self) -> str:
+        """Used by the trusted desktop bootstrap, never persisted or logged."""
+        return self._session.token
+
+    def invoke(
+        self,
+        token: object,
+        correlation_id: object,
+        operation: object,
+        payload: object = None,
+    ) -> dict[str, object]:
+        return self._guarded(
+            token,
+            correlation_id,
+            lambda: self._invoke(operation, payload),
+        )
+
+    def upload_begin(
+        self,
+        token: object,
+        correlation_id: object,
+        name: object,
+        expected_size: object,
+        kind: object,
+    ) -> dict[str, object]:
+        return self._guarded(
+            token,
+            correlation_id,
+            lambda: {
+                "upload_id": self.uploads.begin(name, expected_size, kind),
+            },
+        )
+
+    def upload_chunk(
+        self,
+        token: object,
+        correlation_id: object,
+        upload_id: object,
+        encoded: object,
+        final: object,
+    ) -> dict[str, object]:
+        return self._guarded(
+            token,
+            correlation_id,
+            lambda: self.uploads.append(upload_id, encoded, final=final is True),
+        )
+
+    def upload_cancel(
+        self, token: object, correlation_id: object, upload_id: object
+    ) -> dict[str, object]:
+        def cancel() -> dict[str, bool]:
+            self.uploads.cancel(upload_id)
+            return {"cancelled": True}
+
+        return self._guarded(token, correlation_id, cancel)
+
+    def shell_open(
+        self, token: object, correlation_id: object, client: object
+    ) -> dict[str, object]:
+        return self._guarded(
+            token,
+            correlation_id,
+            lambda: {
+                "session_id": self.shells.open(
+                    self._string(client, "client", 63), self.owner
+                )
+            },
+        )
+
+    def shell_read(
+        self,
+        token: object,
+        correlation_id: object,
+        session_id: object,
+        maximum: object = 4096,
+    ) -> dict[str, object]:
+        return self._guarded(
+            token,
+            correlation_id,
+            lambda: self.shells.read(session_id, self.owner, maximum),
+        )
+
+    def shell_write(
+        self,
+        token: object,
+        correlation_id: object,
+        session_id: object,
+        encoded: object,
+    ) -> dict[str, object]:
+        return self._guarded(
+            token,
+            correlation_id,
+            lambda: self.shells.write(session_id, self.owner, encoded),
+        )
+
+    def shell_resize(
+        self,
+        token: object,
+        correlation_id: object,
+        session_id: object,
+        rows: object,
+        columns: object,
+    ) -> dict[str, object]:
+        def resize() -> dict[str, bool]:
+            self.shells.resize(session_id, self.owner, rows, columns)
+            return {"resized": True}
+
+        return self._guarded(token, correlation_id, resize)
+
+    def shell_close(
+        self, token: object, correlation_id: object, session_id: object
+    ) -> dict[str, object]:
+        def close() -> dict[str, bool]:
+            self.shells.close(session_id, self.owner)
+            return {"closed": True}
+
+        return self._guarded(token, correlation_id, close)
+
+    def close(self) -> None:
+        self._session.revoke()
+        self.shells.close_owner(self.owner)
+        self.uploads.clear()
+
+    def _guarded(
+        self,
+        token: object,
+        correlation_id: object,
+        operation: Callable[[], Any],
+    ) -> dict[str, object]:
+        correlation = correlation_id if isinstance(correlation_id, str) else "invalid"
+        try:
+            self._session.validate(token)
+            correlation = validate_correlation_id(correlation_id)
+            return {"ok": True, "correlation_id": correlation, "result": operation()}
+        except RouteConflictError as error:
+            return self._failure(correlation, 409, error.to_dict())
+        except ContainerRuntimeUnavailableError as error:
+            return self._failure(
+                correlation,
+                503,
+                {
+                    "code": "container_runtime_unavailable",
+                    "message": str(error),
+                    "runtime": error.availability.to_dict(),
+                },
+            )
+        except VpnHubError as error:
+            return self._failure(
+                correlation,
+                400,
+                {"code": "invalid_request", "message": str(error)},
+            )
+        except (TypeError, ValueError) as error:
+            return self._failure(
+                correlation,
+                422,
+                {"code": "validation_error", "message": str(error)},
+            )
+        except Exception:
+            return self._failure(
+                correlation,
+                500,
+                {"code": "internal_error", "message": "The desktop operation failed"},
+            )
+
+    @staticmethod
+    def _failure(correlation: str, status: int, body: dict[str, object]):
+        return {
+            "ok": False,
+            "correlation_id": correlation,
+            "error": {"status": status, **body},
+        }
+
+    def _invoke(self, operation: object, payload: object) -> Any:
+        if not isinstance(operation, str) or operation not in self._operations:
+            raise VpnHubError("desktop operation is not allowed")
+        document = {} if payload is None else payload
+        if not isinstance(document, dict):
+            raise VpnHubError("desktop operation payload must be an object")
+        return self._operations[operation](document)
+
+    @staticmethod
+    def _string(
+        value: object,
+        label: str,
+        maximum: int,
+        *,
+        empty: bool = False,
+    ) -> str:
+        if not isinstance(value, str) or len(value) > maximum or (not empty and not value):
+            raise VpnHubError(f"{label} is invalid")
+        return value
+
+    @staticmethod
+    def _boolean(value: object, label: str, default: bool = False) -> bool:
+        if value is None:
+            return default
+        if not isinstance(value, bool):
+            raise VpnHubError(f"{label} must be true or false")
+        return value
+
+    @staticmethod
+    def _integer(value: object, label: str, default: int, minimum: int, maximum: int) -> int:
+        if value is None:
+            return default
+        if not isinstance(value, int) or isinstance(value, bool) or not minimum <= value <= maximum:
+            raise VpnHubError(f"{label} is outside the allowed range")
+        return value
+
+    def _uploaded(self, value: object) -> UploadedFile | None:
+        if value is None:
+            return None
+        if not isinstance(value, dict) or set(value) != {"upload_id"}:
+            raise VpnHubError("upload reference is invalid")
+        name, content = self.uploads.consume(value["upload_id"])
+        return UploadedFile(name, content)
+
+    def _uploaded_many(self, value: object) -> tuple[UploadedFile, ...]:
+        if value is None:
+            return ()
+        if not isinstance(value, list) or len(value) > 16:
+            raise VpnHubError("support upload references are invalid")
+        return tuple(self._uploaded(item) for item in value if item is not None)
+
+    def _driver_capabilities(self, payload):
+        return self.application.driver_capabilities(self._string(payload.get("kind"), "kind", 63))
+
+    def _check_prerequisites(self, payload):
+        runtime = payload.get("runtime", "auto")
+        if runtime not in {"auto", "docker", "podman"}:
+            raise VpnHubError("runtime is invalid")
+        return self.application.check_prerequisites(
+            runtime=runtime,
+            deep=self._boolean(payload.get("deep"), "deep"),
+            confirm_ephemeral_container=self._boolean(
+                payload.get("confirm_ephemeral_container"),
+                "confirm_ephemeral_container",
+            ),
+        )
+
+    def _install_sing_box(self, payload):
+        return self.application.install_sing_box(
+            self._string(payload.get("confirm_version"), "confirm_version", 32)
+        )
+
+    def _compose_logs(self, payload):
+        return self.application.compose_logs(
+            self._string(payload.get("client"), "client", 63),
+            self._integer(payload.get("tail"), "tail", 500, 1, 2000),
+        )
+
+    def _diagnostic(self, payload):
+        tool = payload.get("tool")
+        if tool not in {"ping", "traceroute", "curl"}:
+            raise VpnHubError("diagnostic tool is invalid")
+        return self.application.run_diagnostic(
+            self._string(payload.get("client"), "client", 63),
+            tool,
+            self._string(payload.get("target"), "target", 2048),
+        )
+
+    def _service_logs(self, payload):
+        return self.application.routing_service_logs(
+            self._integer(payload.get("tail"), "tail", 500, 1, 2000)
+        )
+
+    def _create_vpn(self, payload):
+        profile = self._uploaded(payload.get("profile"))
+        support = self._uploaded_many(payload.get("support_files"))
+        config = payload.get("driver_config", {})
+        if not isinstance(config, dict):
+            raise VpnHubError("driver_config must be an object")
+        return self.application.create_vpn(
+            CreateVpnInput(
+                name=self._string(payload.get("name"), "name", 63),
+                username=self._string(payload.get("username", ""), "username", 1024, empty=True),
+                password=self._string(payload.get("password", ""), "password", 4096, empty=True),
+                driver=self._string(payload.get("driver", "openvpn"), "driver", 63),
+                authentication=self._string(payload.get("authentication", ""), "authentication", 32, empty=True),
+                driver_config=config,
+                profile=profile,
+                support_files=support,
+            )
+        )
+
+    def _update_vpn(self, payload):
+        credentials = payload.get("credentials", "keep")
+        if credentials not in {"keep", "replace", "remove"}:
+            raise VpnHubError("credentials is invalid")
+        config = payload.get("driver_config", {})
+        if not isinstance(config, dict):
+            raise VpnHubError("driver_config must be an object")
+        return self.application.update_vpn_configuration(
+            self._string(payload.get("client"), "client", 63),
+            UpdateVpnInput(
+                name=self._string(payload.get("name"), "name", 63),
+                authentication=self._string(payload.get("authentication"), "authentication", 32),
+                driver_config=config,
+                credentials=credentials,
+                username=self._string(payload.get("username", ""), "username", 1024, empty=True),
+                password=self._string(payload.get("password", ""), "password", 4096, empty=True),
+                profile=self._uploaded(payload.get("profile")),
+                support_files=self._uploaded_many(payload.get("support_files")),
+            ),
+        )
+
+    def _operation(self, payload):
+        return self.application.operation(self._string(payload.get("id"), "id", 128))
+
+    def _lifecycle(self, payload):
+        action = payload.get("action")
+        if action == "remove-container":
+            action = "remove_container"
+        return self.application.lifecycle(
+            self._string(payload.get("client"), "client", 63),
+            self._string(action, "action", 32),
+        )
+
+    def _remove_vpn(self, payload):
+        return self.application.remove_vpn(
+            self._string(payload.get("client"), "client", 63),
+            self._string(payload.get("confirm_name"), "confirm_name", 63),
+        )
+
+    def _submit_auth(self, payload):
+        fields = payload.get("fields")
+        if not isinstance(fields, dict) or not 1 <= len(fields) <= 8 or not all(
+            isinstance(key, str) and isinstance(value, str)
+            for key, value in fields.items()
+        ):
+            raise VpnHubError("authentication fields are invalid")
+        return self.application.submit_auth(
+            self._string(payload.get("client"), "client", 63),
+            self._string(payload.get("challenge"), "challenge", 128),
+            fields,
+        )
+
+    def _cancel_auth(self, payload):
+        return self.application.cancel_auth(
+            self._string(payload.get("client"), "client", 63),
+            self._string(payload.get("challenge"), "challenge", 128),
+        )
+
+    def _confirm_gateway_certificate(self, payload):
+        return self.application.confirm_gateway_certificate(
+            self._string(payload.get("client"), "client", 63),
+            self._string(payload.get("challenge"), "challenge", 128),
+            self._string(payload.get("digest"), "digest", 64),
+        )
+
+    def _list_routes(self, payload):
+        return self.application.list_routes(self._string(payload.get("client"), "client", 63))
+
+    def _route(self, payload) -> RouteInput:
+        kind = payload.get("kind")
+        if kind not in {"domain", "ip", "network"}:
+            raise VpnHubError("route kind is invalid")
+        return RouteInput(
+            kind=kind,
+            value=self._string(payload.get("value"), "value", 253),
+            end=self._string(payload["end"], "end", 45) if payload.get("end") is not None else None,
+            alias=self._string(payload["alias"], "alias", 253) if payload.get("alias") is not None else None,
+            transfer=self._boolean(payload.get("transfer"), "transfer"),
+        )
+
+    def _add_route(self, payload):
+        return self.application.add_route(
+            self._string(payload.get("client"), "client", 63),
+            self._route(payload),
+        )
+
+    def _update_route(self, payload):
+        route = self._route(payload)
+        original_kind = payload.get("original_kind")
+        if original_kind not in {"domain", "ip", "network"}:
+            raise VpnHubError("original route kind is invalid")
+        return self.application.edit_route(
+            self._string(payload.get("client"), "client", 63),
+            RouteEditInput(
+                **route.__dict__,
+                original_kind=original_kind,
+                original_value=self._string(payload.get("original_value"), "original_value", 253),
+            ),
+        )
+
+    def _remove_route(self, payload):
+        kind = payload.get("kind")
+        if kind not in {"domain", "ip", "network"}:
+            raise VpnHubError("route kind is invalid")
+        return self.application.remove_route(
+            self._string(payload.get("client"), "client", 63),
+            kind,
+            self._string(payload.get("value"), "value", 253),
+        )
+
+    def _apply_routes(self, payload):
+        return self.application.apply_routes(
+            force=self._boolean(payload.get("force"), "force")
+        )
