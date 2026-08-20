@@ -223,19 +223,29 @@ class DesktopApplicationTestCase(unittest.TestCase):
         application, webview = self.application()
         application.window = FakeWindow(application.url)
         application.tray = FakeTray()
+        tray = application.tray
 
         self.assertFalse(application._on_closing())
         application.quit()
 
         self.assertEqual(application.window.hidden, 1)
         self.assertEqual(application.window.destroyed, 1)
+        self.assertEqual(tray.stopped, 1)
+        self.assertIsNone(application.tray)
 
-    def test_native_quit_allows_the_full_presentation_to_terminate(self):
+    def test_native_quit_closes_the_window_and_tray_once(self):
         application, _webview = self.application()
+        application.window = FakeWindow(application.url)
+        application.tray = FakeTray()
+        tray = application.tray
 
+        application._on_native_quit()
         application._on_native_quit()
 
         self.assertTrue(application._quitting)
+        self.assertEqual(application.window.destroyed, 1)
+        self.assertEqual(tray.stopped, 1)
+        self.assertIsNone(application.tray)
 
     def test_disabling_tray_closes_normally_and_keeps_login_launch_visible(self):
         policies = []

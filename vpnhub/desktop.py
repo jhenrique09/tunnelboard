@@ -134,6 +134,7 @@ class DesktopApplication:
         self.tray: DesktopTrayController | None = None
         self.monitor: DesktopMonitor | None = None
         self._quitting = False
+        self._quit_lock = threading.Lock()
         self._tray_start_lock = threading.Lock()
         self._tray_start_scheduled = False
         self._approved_origin: tuple[str, str, int | None] | None = None
@@ -204,10 +205,24 @@ class DesktopApplication:
             pass
 
     def quit(self) -> None:
-        self._quitting = True
-        if self.window is not None:
+        """End the desktop presentation without changing the network state."""
+        with self._quit_lock:
+            if self._quitting:
+                return
+            self._quitting = True
+            tray = self.tray
+            self.tray = None
+            window = self.window
+        with self._tray_start_lock:
+            self._tray_start_scheduled = False
+        if tray is not None:
             try:
-                self.window.destroy()
+                tray.stop()
+            except Exception:
+                pass
+        if window is not None:
+            try:
+                window.destroy()
             except Exception:
                 pass
 
@@ -288,8 +303,8 @@ class DesktopApplication:
             self.tray.notify(title, message, action_url)
 
     def _on_native_quit(self) -> None:
-        """Mark macOS Dock/App-menu Quit as a full presentation shutdown."""
-        self._quitting = True
+        """Handle macOS Dock/App-menu Quit like every explicit Quit action."""
+        self.quit()
 
     def _on_closing(self) -> bool:
         if self._quitting:
