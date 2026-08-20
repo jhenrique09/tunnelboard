@@ -1,5 +1,7 @@
 import adapter from '@sveltejs/adapter-static';
 
+const desktopFrontend = process.env.VPNHUB_FRONTEND_MODE === 'desktop';
+
 /** @type {import('@sveltejs/kit').Config} */
 const config = {
   kit: {
@@ -11,7 +13,10 @@ const config = {
       mode: 'hash',
       directives: {
         'default-src': ['self'],
-        'script-src': ['self'],
+        // pywebview 6.2 creates the declared Python API with `new Function`.
+        // Limit that permission to the desktop frontend; the browser build keeps
+        // the stricter hash-only script policy.
+        'script-src': desktopFrontend ? ['self', 'unsafe-eval'] : ['self'],
         // xterm's DOM renderer calculates cell, cursor, and selection geometry at
         // runtime. It writes only library-owned CSS; scripts remain restricted to
         // the versioned application bundle.

@@ -508,7 +508,13 @@ def build_desktop_release(
         pyinstaller_version = importlib.metadata.version("PyInstaller")
     except importlib.metadata.PackageNotFoundError as error:
         raise VpnHubError("the packaging dependency group is not installed") from error
-    run_checked([npm, "--prefix", "web", "run", "build"], cwd=checkout)
+    frontend_environment = dict(os.environ)
+    frontend_environment["VPNHUB_FRONTEND_MODE"] = "desktop"
+    run_checked(
+        [npm, "--prefix", "web", "run", "build"],
+        cwd=checkout,
+        environment=frontend_environment,
+    )
     if not (checkout / "web/build/index.html").is_file():
         raise VpnHubError("the frontend build did not produce web/build/index.html")
 

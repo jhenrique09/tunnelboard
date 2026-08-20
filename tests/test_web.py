@@ -65,7 +65,12 @@ class IntegratedWebServerTestCase(unittest.TestCase):
         ).read_text(encoding="utf-8")
 
         self.assertIn("'style-src': ['self', 'unsafe-inline']", svelte_config)
-        self.assertIn("'script-src': ['self']", svelte_config)
+        self.assertIn(
+            "process.env.VPNHUB_FRONTEND_MODE === 'desktop'", svelte_config
+        )
+        self.assertIn(
+            "desktopFrontend ? ['self', 'unsafe-eval'] : ['self']", svelte_config
+        )
         self.assertIn("attachCustomKeyEventHandler(handleTerminalKey)", diagnostics)
         self.assertIn("shell?.write(Uint8Array.of(3))", diagnostics)
         self.assertIn("shellConnectionPending", diagnostics)

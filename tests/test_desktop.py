@@ -13,17 +13,31 @@ from vpnhub.errors import VpnHubError
 class Event:
     def __init__(self):
         self.handlers = []
+        self.emitted = False
 
     def __iadd__(self, handler):
         self.handlers.append(handler)
         return self
+
+    def emit(self):
+        self.emitted = True
+        for handler in self.handlers:
+            handler()
+
+    def is_set(self):
+        return self.emitted
 
 
 class FakeWindow:
     def __init__(self, url):
         self.url = url
         self.real_url = url
-        self.events = SimpleNamespace(closing=Event(), closed=Event(), before_load=Event())
+        self.events = SimpleNamespace(
+            closing=Event(),
+            closed=Event(),
+            before_load=Event(),
+            loaded=Event(),
+        )
         self.shown = 0
         self.hidden = 0
         self.restored = 0
@@ -46,9 +60,10 @@ class FakeWindow:
 
 
 class FakeWebView:
-    def __init__(self):
+    def __init__(self, load_count=1):
         self.created = None
         self.window = None
+        self.load_count = load_count
 
     def create_window(self, title, url, **options):
         self.created = (title, url, options)
@@ -57,6 +72,8 @@ class FakeWebView:
 
     def start(self, callback, **_options):
         callback()
+        for _index in range(self.load_count):
+            self.window.events.loaded.emit()
 
 
 class FakeDomain:
@@ -121,8 +138,10 @@ class DesktopApplicationTestCase(unittest.TestCase):
     def tearDown(self):
         self.temporary.cleanup()
 
-    def application(self, *, tray_only=False, dev_url=None, policies=None):
-        webview = FakeWebView()
+    def application(
+        self, *, tray_only=False, dev_url=None, policies=None, load_count=1
+    ):
+        webview = FakeWebView(load_count=load_count)
         app = DesktopApplication(
             paths=self.paths,
             tray_only=tray_only,
@@ -164,6 +183,14 @@ class DesktopApplicationTestCase(unittest.TestCase):
 
         self.assertEqual(manual_policies, [False])
         self.assertEqual(tray_policies, [True])
+
+    def test_vite_reload_does_not_start_a_second_tray_icon(self):
+        policies = []
+        application, _webview = self.application(policies=policies, load_count=2)
+
+        application.run()
+
+        self.assertEqual(policies, [False])
 
     def test_close_hides_without_quitting_and_quit_does_not_stop_network(self):
         application, webview = self.application()

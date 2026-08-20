@@ -61,6 +61,14 @@ class DesktopTargetTestCase(unittest.TestCase):
         self.assertIn('"_tkinter"', source)
         self.assertIn('"webview.platforms.qt"', source)
 
+    def test_desktop_packaging_builds_the_frontend_in_pywebview_mode(self):
+        root = Path(__file__).resolve().parent.parent
+        source = (root / "vpnhub/desktop_packaging.py").read_text(encoding="utf-8")
+
+        self.assertIn(
+            'frontend_environment["VPNHUB_FRONTEND_MODE"] = "desktop"', source
+        )
+
     def test_macos_bundle_does_not_hide_the_dock_icon_unconditionally(self):
         root = Path(__file__).resolve().parent.parent
         source = (root / "packaging/vpnhub-desktop.spec").read_text(encoding="utf-8")

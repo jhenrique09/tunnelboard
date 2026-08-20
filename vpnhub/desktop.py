@@ -123,6 +123,8 @@ class DesktopApplication:
         self.tray: DesktopTrayController | None = None
         self.monitor: DesktopMonitor | None = None
         self._quitting = False
+        self._tray_start_lock = threading.Lock()
+        self._tray_start_scheduled = False
         self._approved_origin: tuple[str, str, int | None] | None = None
 
     @property
@@ -168,6 +170,7 @@ class DesktopApplication:
             self.window.events.closing += self._on_closing
             self.window.events.closed += self._on_closed
             self.window.events.before_load += self._before_load
+            self.window.events.loaded += self._on_loaded
             webview.start(self._started, gui=desktop_backend(), debug=False)
             return 0
         finally:
@@ -207,12 +210,25 @@ class DesktopApplication:
             lifecycle=lifecycle,
             autostart=autostart,
         )
-        self.desktop_scheduler(self._start_tray)
+        if self.window is not None and self.window.events.loaded.is_set():
+            self._schedule_tray_start()
         self.instance.watch(self.open_window)
         self.monitor = DesktopMonitor(self.application)
         self.monitor.start()
         if not self.tray_only:
             self.open_window()
+
+    def _on_loaded(self) -> None:
+        self._schedule_tray_start()
+
+    def _schedule_tray_start(self) -> None:
+        if self.tray is None or self._quitting:
+            return
+        with self._tray_start_lock:
+            if self._tray_start_scheduled:
+                return
+            self._tray_start_scheduled = True
+        self.desktop_scheduler(self._start_tray)
 
     def _start_tray(self) -> None:
         if self.tray is None or self._quitting:

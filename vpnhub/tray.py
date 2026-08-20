@@ -285,8 +285,12 @@ def configure_macos_application(
         if accessory
         else appkit.NSApplicationActivationPolicyRegular
     )
+    current_policy = getattr(application, "activationPolicy", lambda: None)()
+    if current_policy == policy:
+        return application
     accepted = application.setActivationPolicy_(policy)
-    if accepted is False:
+    resulting_policy = getattr(application, "activationPolicy", lambda: None)()
+    if accepted is False and resulting_policy != policy:
         raise VpnHubError("macOS refused the requested application activation policy")
     return application
 

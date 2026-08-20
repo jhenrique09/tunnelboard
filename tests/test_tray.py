@@ -347,6 +347,25 @@ class TrayApplicationTestCase(unittest.TestCase):
         self.assertIs(selected, application)
         self.assertEqual(application.policy, "regular")
 
+    def test_macos_keeps_an_application_already_using_the_requested_policy(self):
+        application = SimpleNamespace(
+            activationPolicy=lambda: "regular",
+            setActivationPolicy_=lambda _policy: self.fail(
+                "the current activation policy must not be set again"
+            ),
+        )
+        appkit = SimpleNamespace(
+            NSApplication=SimpleNamespace(sharedApplication=lambda: application),
+            NSApplicationActivationPolicyAccessory="accessory",
+            NSApplicationActivationPolicyRegular="regular",
+        )
+
+        selected = configure_macos_application(
+            accessory=False, system="Darwin", appkit=appkit
+        )
+
+        self.assertIs(selected, application)
+
     def test_non_macos_does_not_create_an_appkit_application(self):
         self.assertIsNone(configure_macos_accessory_application(system="Linux"))
 
