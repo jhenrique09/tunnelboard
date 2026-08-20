@@ -500,9 +500,11 @@ Funcionalidades disponíveis nesta fase:
   confirmação digitada;
 - painel **Debug** disponível somente para containers em execução, com terminal
   xterm.js ligado a um PTY/ConPTY real, ping, traceroute e curl verboso; o terminal
-  suporta sinais como `Ctrl+C`, redimensionamento, histórico e autocompletar, as
-  respostas textuais do curl são limitadas a 1.000 caracteres na tela e respostas
-  binárias podem ser baixadas;
+  ocupa a área útil do diálogo, suporta sinais como `Ctrl+C`, redimensionamento,
+  histórico e autocompletar, e preserva a sessão ao fechar e reabrir o painel na
+  mesma execução da UI; o curl sempre mostra os headers recebidos, suas respostas
+  textuais são limitadas a 1.000 caracteres na tela e respostas binárias podem ser
+  baixadas;
 - edição de qualquer conexão parada, incluindo renomeação, método de autenticação,
   manutenção, substituição ou remoção de credenciais e campos declarados pelo
   driver; a porta de callback SAML do Fortinet usa `8020` por padrão;

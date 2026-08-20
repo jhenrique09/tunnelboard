@@ -215,8 +215,6 @@ class ContainerDiagnosticService:
         client: Client,
         tool: str,
         target: str,
-        *,
-        show_headers: bool = False,
     ) -> DiagnosticResult:
         if tool == "ping":
             return self._run_text(
@@ -242,7 +240,7 @@ class ContainerDiagnosticService:
                 timeout=50,
             )
         if tool == "curl":
-            return self._run_curl(settings, client, _url(target), show_headers)
+            return self._run_curl(settings, client, _url(target))
         raise VpnHubError(f"unsupported diagnostic tool: {tool}")
 
     def _run_text(
@@ -266,7 +264,7 @@ class ContainerDiagnosticService:
         return DiagnosticResult(tool, result.returncode, output)
 
     def _run_curl(
-        self, settings: Settings, client: Client, url: str, show_headers: bool
+        self, settings: Settings, client: Client, url: str
     ) -> DiagnosticResult:
         write_out = f"%{{stderr}}\n{CURL_METADATA_MARKER}%{{http_code}}\t%{{content_type}}"
         command = [
@@ -290,10 +288,6 @@ class ContainerDiagnosticService:
         if marker >= 0:
             metadata = stderr[marker + len(CURL_METADATA_MARKER):].strip()
             stderr = stderr[:marker].rstrip()
-        if not show_headers:
-            stderr = "\n".join(
-                line for line in stderr.splitlines() if not line.startswith("< ")
-            )
         status_code = None
         content_type = None
         if metadata:

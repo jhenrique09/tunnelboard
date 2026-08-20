@@ -6,11 +6,15 @@
   import type { VpnHubClient } from '$lib/api/client';
   import type { DiagnosticResult, DiagnosticTool, VpnSummary } from '$lib/api/types';
 
-  let { vpn, client, onclose }: { vpn: VpnSummary; client: VpnHubClient; onclose: () => void } = $props();
+  let { vpn, client, open, onclose }: {
+    vpn: VpnSummary;
+    client: VpnHubClient;
+    open: boolean;
+    onclose: () => void;
+  } = $props();
 
   let tool = $state<DiagnosticTool | 'shell'>('shell');
   let target = $state('');
-  let showHeaders = $state(false);
   let running = $state(false);
   let result = $state<DiagnosticResult | null>(null);
   let error = $state('');
@@ -35,6 +39,8 @@
   }
 
   async function connectShell() {
+    if (socket?.readyState === WebSocket.CONNECTING || socket?.readyState === WebSocket.OPEN) return;
+    shellState = 'connecting';
     try {
       const connection = await client.shellConnection(vpn.id);
       socket = new WebSocket(connection.url, connection.protocols);
@@ -56,6 +62,7 @@
         writeTerminal('\r\nThe shell connection failed.\r\n');
       };
       socket.onclose = () => {
+        socket = null;
         if (shellState !== 'failed') shellState = 'closed';
       };
     } catch (reason) {
@@ -84,7 +91,7 @@
     result = null;
     error = '';
     try {
-      result = await client.diagnostic(vpn.id, tool, target, showHeaders);
+      result = await client.diagnostic(vpn.id, tool, target);
     } catch (reason) {
       error = reason instanceof Error ? reason.message : 'The diagnostic command failed.';
     } finally {
@@ -105,16 +112,28 @@
   }
 
   function close() {
-    socket?.close();
     onclose();
   }
+
+  $effect(() => {
+    if (!open) return;
+    requestAnimationFrame(() => {
+      fitAddon?.fit();
+      terminal?.focus();
+      if (terminal && (!socket || socket.readyState === WebSocket.CLOSED)) {
+        void connectShell();
+      }
+    });
+  });
 
   onMount(() => {
     terminal = new Terminal({
       cursorBlink: true,
       cursorStyle: 'block',
-      fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
-      fontSize: 13,
+      cursorInactiveStyle: 'block',
+      fontFamily: '"JetBrains Mono", "Cascadia Mono", SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace',
+      fontSize: 14,
+      lineHeight: 1.15,
       scrollback: 5000,
       theme: {
         background: '#050a0f',
@@ -133,7 +152,9 @@
       }
     });
     const resized = terminal.onResize(sendTerminalSize);
-    resizeObserver = new ResizeObserver(() => fitAddon?.fit());
+    resizeObserver = new ResizeObserver(() => {
+      if (open && tool === 'shell') fitAddon?.fit();
+    });
     resizeObserver.observe(terminalElement);
     void connectShell();
     return () => {
@@ -146,9 +167,9 @@
   });
 </script>
 
-<svelte:window onkeydown={(event) => event.key === 'Escape' && close()} />
+<svelte:window onkeydown={(event) => open && event.key === 'Escape' && close()} />
 
-<div class="scrim" role="presentation" onclick={(event) => event.target === event.currentTarget && close()}>
+<div class="scrim" class:hidden={!open} role="presentation" onclick={(event) => event.target === event.currentTarget && close()}>
   <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="diagnostics-title">
     <header>
       <div><p class="eyebrow">Running container</p><h2 id="diagnostics-title">{vpn.name} debug tools</h2></div>
@@ -163,71 +184,70 @@
 
     <section class="shell" class:hidden={tool !== 'shell'}>
       <div class="terminal" bind:this={terminalElement} aria-label="Interactive container terminal"></div>
-      <small>Session: {shellState} · Ctrl+C, history, completion and terminal control sequences are supported.</small>
     </section>
 
     {#if tool !== 'shell'}
-      <section class="command">
-        <label>
-          <span>{tool === 'curl' ? 'HTTP or HTTPS URL' : 'Host or IP address'}</span>
-          <input bind:value={target} placeholder={tool === 'curl' ? 'https://example.com/' : '10.0.0.1'} />
-        </label>
-        {#if tool === 'curl'}
-          <label class="check" title="Show received response headers"><input type="checkbox" bind:checked={showHeaders} /> Headers</label>
-        {/if}
-        <button class="button" disabled={running || !target.trim()} onclick={runDiagnostic}>
-          {running ? 'Running…' : `Run ${tool}`}
-        </button>
-      </section>
+      <div class="diagnostic">
+        <section class="command">
+          <label>
+            <span>{tool === 'curl' ? 'HTTP or HTTPS URL' : 'Host or IP address'}</span>
+            <input bind:value={target} placeholder={tool === 'curl' ? 'https://example.com/' : '10.0.0.1'} />
+          </label>
+          <button class="button" disabled={running || !target.trim()} onclick={runDiagnostic}>
+            {running ? 'Running…' : `Run ${tool}`}
+          </button>
+        </section>
 
-      <section class="result" aria-live="polite">
-        {#if error}<p class="error" role="alert">{error}</p>{/if}
-        {#if result}
-          <div class="metadata">
-            <span>Exit {result.exit_code}</span>
-            {#if result.status_code !== null}<span>HTTP {result.status_code}</span>{/if}
-            {#if result.content_type}<span>{result.content_type}</span>{/if}
-            {#if result.body_bytes}<span>{result.body_bytes} bytes</span>{/if}
-          </div>
-          {#if result.output}<h3>{tool === 'curl' ? 'Verbose output' : 'Command output'}</h3><pre>{result.output}</pre>{/if}
-          {#if result.body !== null}
-            <h3>Response body{result.body_truncated ? ' · first 1000 characters' : ''}</h3>
-            <pre>{result.body}</pre>
-          {:else if result.download_base64}
-            <div class="download">
-              <p>The response is not text. Download it to inspect the original bytes.</p>
-              <button class="button secondary" onclick={downloadResponse}>Download {result.download_name}</button>
+        <section class="result" aria-live="polite">
+          {#if error}<p class="error" role="alert">{error}</p>{/if}
+          {#if result}
+            <div class="metadata">
+              <span>Exit {result.exit_code}</span>
+              {#if result.status_code !== null}<span>HTTP {result.status_code}</span>{/if}
+              {#if result.content_type}<span>{result.content_type}</span>{/if}
+              {#if result.body_bytes}<span>{result.body_bytes} bytes</span>{/if}
             </div>
+            {#if result.output}<h3>{tool === 'curl' ? 'Verbose output' : 'Command output'}</h3><pre>{result.output}</pre>{/if}
+            {#if result.body !== null}
+              <h3>Response body{result.body_truncated ? ' · first 1000 characters' : ''}</h3>
+              <pre>{result.body}</pre>
+            {:else if result.download_base64}
+              <div class="download">
+                <p>The response is not text. Download it to inspect the original bytes.</p>
+                <button class="button secondary" onclick={downloadResponse}>Download {result.download_name}</button>
+              </div>
+            {/if}
+          {:else if !error}
+            <p class="placeholder">Run a command to see its bounded output here.</p>
           {/if}
-        {:else if !error}
-          <p class="placeholder">Run a command to see its bounded output here.</p>
-        {/if}
-      </section>
+        </section>
+      </div>
     {/if}
   </div>
 </div>
 
 <style>
   .scrim { position: fixed; inset: 0; z-index: 48; display: grid; place-items: center; padding: 1rem; background: rgba(2, 7, 12, 0.9); backdrop-filter: blur(9px); }
-  .dialog { display: grid; grid-template-rows: auto auto minmax(0, 1fr); width: min(72rem, 100%); height: min(48rem, calc(100vh - 2rem)); border: 1px solid var(--line-strong); background: var(--panel); box-shadow: 0 1.5rem 6rem rgba(0, 0, 0, 0.58); }
+  .scrim.hidden { display: none; }
+  .dialog { display: grid; grid-template-rows: auto auto minmax(0, 1fr); width: 100%; height: 100%; min-width: 0; min-height: 0; overflow: hidden; border: 1px solid var(--line-strong); background: var(--panel); box-shadow: 0 1.5rem 6rem rgba(0, 0, 0, 0.58); }
   header { display: flex; align-items: center; justify-content: space-between; padding: 1rem 1.2rem; border-bottom: 1px solid var(--line); }
   h2, h3 { margin: 0; } h2 { font-size: 1.15rem; } h3 { padding: 0.75rem 1rem 0.35rem; color: var(--muted); font-size: 0.68rem; text-transform: uppercase; }
   nav { display: flex; gap: 0.35rem; padding: 0.65rem 1rem; border-bottom: 1px solid var(--line); }
   nav button { padding: 0.4rem 0.65rem; border: 1px solid var(--line-strong); color: var(--muted); background: transparent; }
   nav button.active { border-color: var(--mint); color: var(--mint); background: rgba(73, 229, 180, 0.06); }
-  .shell, .result { min-height: 0; overflow: auto; }
-  .shell { display: grid; grid-template-rows: minmax(0, 1fr) auto; background: #050a0f; }
+  .shell, .result { min-width: 0; min-height: 0; }
+  .shell { position: relative; overflow: hidden; background: #050a0f; }
   .shell.hidden { display: none; }
-  .terminal { min-height: 0; padding: 0.75rem; overflow: hidden; }
-  .terminal :global(.xterm) { height: 100%; }
+  .terminal { position: absolute; inset: 0; min-width: 0; min-height: 0; padding: 0.75rem; overflow: hidden; box-sizing: border-box; }
+  .terminal :global(.xterm) { width: 100%; height: 100%; font-variant-ligatures: none; }
   .terminal :global(.xterm-viewport) { scrollbar-color: var(--line-strong) #050a0f; }
-  .result pre { overflow: auto; background: #050a0f; }
+  .diagnostic { display: grid; grid-template-rows: auto minmax(0, 1fr); min-width: 0; min-height: 0; overflow: hidden; }
+  .result { overflow: auto; }
+  .result pre { max-width: 100%; overflow: auto; background: #050a0f; box-sizing: border-box; }
   pre { margin: 0; padding: 1rem; color: #b8c8d1; font: 0.72rem/1.55 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
-  .shell small { padding: 0.5rem 1rem 0.7rem; border-top: 1px solid var(--line); color: var(--muted); }
   .command { display: flex; align-items: end; gap: 0.8rem; padding: 1rem; border-bottom: 1px solid var(--line); }
-  .command label:not(.check) { flex: 1; } label span { display: block; margin-bottom: 0.35rem; color: var(--muted); font-size: 0.7rem; }
+  .command label { flex: 1; min-width: 0; } label span { display: block; margin-bottom: 0.35rem; color: var(--muted); font-size: 0.7rem; }
   input:not([type='checkbox']) { width: 100%; min-height: 2.35rem; border: 1px solid var(--line-strong); color: var(--text); background: #071019; padding: 0.45rem 0.6rem; }
-  .check { display: flex; flex: 0 0 auto; align-items: center; gap: 0.35rem; min-height: 2.35rem; color: var(--muted); font-size: 0.68rem; white-space: nowrap; }
   .metadata { display: flex; flex-wrap: wrap; gap: 0.5rem; padding: 0.75rem 1rem; border-bottom: 1px solid var(--line); }
   .metadata span { padding: 0.25rem 0.4rem; border: 1px solid var(--line-strong); color: var(--muted); font-size: 0.66rem; }
   .download, .placeholder, .error { margin: 0; padding: 1rem; } .download p, .placeholder { color: var(--muted); } .error { color: var(--coral); }

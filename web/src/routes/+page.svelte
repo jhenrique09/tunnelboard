@@ -32,7 +32,8 @@
   let selectedVpn = $state<VpnSummary | null>(null);
   let vpnToRemove = $state<VpnSummary | null>(null);
   let vpnToConfigure = $state<VpnSummary | null>(null);
-  let vpnToDebug = $state<VpnSummary | null>(null);
+  let debugSessionVpn = $state<VpnSummary | null>(null);
+  let diagnosticsOpen = $state(false);
   let logVpnName = $state('');
   let logReason = $state('');
   let showServiceLogs = $state(false);
@@ -84,6 +85,11 @@
     restart: 'VPN restart failed',
     'remove-container': 'Container removal failed'
   } as const;
+
+  function openDiagnostics(vpn: VpnSummary) {
+    debugSessionVpn = vpn;
+    diagnosticsOpen = true;
+  }
 
   async function load() {
     loading = true;
@@ -686,7 +692,7 @@
                     logVpnName = item.id;
                     logReason = '';
                   }}
-                  ondebug={(item) => (vpnToDebug = item)}
+                  ondebug={openDiagnostics}
                   onaction={runAction}
                   onconfigure={(item) => (vpnToConfigure = item)}
                   onremove={(item) => (vpnToRemove = item)}
@@ -741,8 +747,15 @@
   />
 {/if}
 
-{#if vpnToDebug}
-  <DiagnosticsDialog vpn={vpnToDebug} {client} onclose={() => (vpnToDebug = null)} />
+{#if debugSessionVpn}
+  {#key debugSessionVpn.id}
+    <DiagnosticsDialog
+      vpn={debugSessionVpn}
+      {client}
+      open={diagnosticsOpen}
+      onclose={() => (diagnosticsOpen = false)}
+    />
+  {/key}
 {/if}
 
 {#if vpnToRemove}

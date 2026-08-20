@@ -46,7 +46,7 @@ class DiagnosticServiceTestCase(unittest.TestCase):
             ["docker", "exec", "vpnhub-alpha", "ping", "-c", "4", "-W", "3", "10.0.0.1"],
         )
 
-    def test_curl_truncates_text_and_can_hide_received_headers(self):
+    def test_curl_truncates_text_and_always_shows_received_headers(self):
         stderr = (
             b"> GET / HTTP/1.1\n< HTTP/1.1 200 OK\n< Content-Type: text/plain\n"
             b"__VPNHUB_CURL_METADATA__200\ttext/plain"
@@ -59,7 +59,7 @@ class DiagnosticServiceTestCase(unittest.TestCase):
         )
         self.assertEqual(len(result.body or ""), 1000)
         self.assertTrue(result.body_truncated)
-        self.assertNotIn("HTTP/1.1 200", result.output)
+        self.assertIn("HTTP/1.1 200", result.output)
         self.assertEqual(result.status_code, 200)
 
     def test_curl_returns_non_text_bytes_for_explicit_download(self):

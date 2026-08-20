@@ -169,7 +169,6 @@ class DiagnosticRequest(BaseModel):
 
     tool: Literal["ping", "traceroute", "curl"]
     target: str = Field(min_length=1, max_length=2048)
-    show_headers: bool = False
 
 
 PrerequisiteChecker = Callable[..., PrerequisiteReport]
@@ -592,7 +591,6 @@ def create_app(
             selected,
             payload.tool,
             payload.target,
-            show_headers=payload.show_headers,
         ).to_dict()
 
     @app.websocket(f"/api/{API_VERSION}/vpns/{{client}}/shell")

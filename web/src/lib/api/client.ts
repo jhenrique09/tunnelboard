@@ -172,12 +172,11 @@ export class VpnHubClient {
   diagnostic(
     client: string,
     tool: DiagnosticTool,
-    target: string,
-    showHeaders = false
+    target: string
   ): Promise<DiagnosticResult> {
     return this.transport.send(`/api/v1/vpns/${encodeURIComponent(client)}/diagnostics`, {
       method: 'POST',
-      body: JSON.stringify({ tool, target, show_headers: showHeaders })
+      body: JSON.stringify({ tool, target })
     });
   }
 
