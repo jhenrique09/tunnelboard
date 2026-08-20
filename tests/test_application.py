@@ -82,10 +82,12 @@ class VpnHubApplicationTestCase(unittest.TestCase):
                 return self.value
 
         preferences = Preferences()
+        preference_updates = []
         application = VpnHubApplication(
             self.config,
             operation_executor=self.executor,
             preference_service=preferences,
+            preference_sink=preference_updates.append,
         )
 
         self.assertEqual(
@@ -98,6 +100,10 @@ class VpnHubApplicationTestCase(unittest.TestCase):
                 start_at_login=True,
             ),
             {"show_in_tray": False, "start_at_login": True},
+        )
+        self.assertEqual(
+            preference_updates,
+            [{"show_in_tray": False, "start_at_login": True}],
         )
 
     def test_fastapi_adapter_keeps_the_injected_facade(self):

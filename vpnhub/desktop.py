@@ -155,6 +155,7 @@ class DesktopApplication:
                 self.config_path,
                 paths=self.paths,
                 notification_sink=self._notify,
+                preference_sink=self._preferences_changed,
             )
             self.bridge = DesktopBridge(
                 self.application,
@@ -211,21 +212,7 @@ class DesktopApplication:
         )
         preferences = self.application.application_preferences()
         if preferences["show_in_tray"]:
-            lifecycle = LifecycleController(self.config_path)
-            executable = Path(sys.executable) if bool(getattr(sys, "frozen", False)) else None
-            autostart = AutostartManager(
-                self.config_path,
-                port=8844,
-                project_root=self.paths.data_root,
-                installed_executable=executable,
-            )
-            self.tray = self.tray_factory(
-                on_open=self.open_window,
-                on_quit=self.quit,
-                lifecycle=lifecycle,
-                autostart=autostart,
-                paths=self.paths,
-            )
+            self._create_tray()
             if self.window is not None and self.window.events.loaded.is_set():
                 self._schedule_tray_start()
         self.instance.watch(self.open_window)
@@ -244,13 +231,50 @@ class DesktopApplication:
             if self._tray_start_scheduled:
                 return
             self._tray_start_scheduled = True
-        self.desktop_scheduler(self._start_tray)
+        scheduled_tray = self.tray
+        self.desktop_scheduler(lambda: self._start_tray(scheduled_tray))
 
-    def _start_tray(self) -> None:
-        if self.tray is None or self._quitting:
+    def _start_tray(self, scheduled_tray: DesktopTrayController | None) -> None:
+        if scheduled_tray is None or scheduled_tray is not self.tray or self._quitting:
             return
         macos_application = self.macos_application_factory(accessory=self.tray_only)
-        self.tray.start(macos_application=macos_application)
+        scheduled_tray.start(macos_application=macos_application)
+
+    def _create_tray(self) -> None:
+        if self.tray is not None:
+            return
+        lifecycle = LifecycleController(self.config_path)
+        executable = Path(sys.executable) if bool(getattr(sys, "frozen", False)) else None
+        autostart = AutostartManager(
+            self.config_path,
+            port=8844,
+            project_root=self.paths.data_root,
+            installed_executable=executable,
+        )
+        self.tray = self.tray_factory(
+            on_open=self.open_window,
+            on_quit=self.quit,
+            lifecycle=lifecycle,
+            autostart=autostart,
+            paths=self.paths,
+        )
+
+    def _preferences_changed(self, preferences: dict[str, bool]) -> None:
+        show_in_tray = preferences["show_in_tray"]
+        self.desktop_scheduler(lambda: self._apply_tray_visibility(show_in_tray))
+
+    def _apply_tray_visibility(self, show_in_tray: bool) -> None:
+        if show_in_tray:
+            self._create_tray()
+            if self.window is not None and self.window.events.loaded.is_set():
+                self._schedule_tray_start()
+            return
+        tray = self.tray
+        self.tray = None
+        with self._tray_start_lock:
+            self._tray_start_scheduled = False
+        if tray is not None:
+            tray.stop()
 
     def _notify(self, title: str, message: str, action_url: str | None = None) -> None:
         if self.tray is not None:

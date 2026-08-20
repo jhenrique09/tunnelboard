@@ -56,6 +56,13 @@ class PreferenceServiceTestCase(unittest.TestCase):
         if os.name != "nt":
             self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
 
+        disabled = self.service.update(show_in_tray=True, start_at_login=False)
+        self.assertEqual(
+            disabled.to_dict(),
+            {"show_in_tray": True, "start_at_login": False},
+        )
+        self.assertEqual(self.autostart.calls, ["enable", "disable"])
+
     def test_invalid_or_linked_preference_documents_are_refused(self):
         self.path.parent.mkdir(parents=True)
         self.path.write_text("[]", encoding="utf-8")

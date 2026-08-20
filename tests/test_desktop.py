@@ -82,9 +82,10 @@ class FakeWebView:
 class FakeDomain:
     show_in_tray = True
 
-    def __init__(self, _config, *, paths, notification_sink):
+    def __init__(self, _config, *, paths, notification_sink, preference_sink):
         self.paths = paths
         self.notification_sink = notification_sink
+        self.preference_sink = preference_sink
         self.shutdown_calls = 0
 
     def open_shell(self, _client):
@@ -246,6 +247,22 @@ class DesktopApplicationTestCase(unittest.TestCase):
         self.assertEqual(policies, [])
         application.window = FakeWindow(application.url)
         application.tray = None
+        self.assertTrue(application._on_closing())
+
+    def test_tray_visibility_changes_apply_to_the_current_session(self):
+        policies = []
+        application, _webview = self.application(policies=policies)
+        application.window = FakeWindow(application.url)
+        application.window.events.loaded.emit()
+
+        application._apply_tray_visibility(True)
+        tray = application.tray
+        self.assertIsNotNone(tray)
+        self.assertEqual(tray.started, 1)
+
+        application._apply_tray_visibility(False)
+        self.assertIsNone(application.tray)
+        self.assertEqual(tray.stopped, 1)
         self.assertTrue(application._on_closing())
 
     def test_only_the_approved_asset_or_dev_origin_can_use_the_bridge(self):

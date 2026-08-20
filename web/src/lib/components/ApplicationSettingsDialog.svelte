@@ -35,7 +35,7 @@
       <label class="setting">
         <span>
           <strong>Show in system tray</strong>
-          <small>Keep VPN Hub available after its window closes. This change takes effect the next time the application starts.</small>
+          <small>Keep VPN Hub available after its window closes. Turning this off removes the tray icon immediately.</small>
         </span>
         <input type="checkbox" role="switch" bind:checked={showInTray} />
       </label>

@@ -60,6 +60,7 @@ API_VERSION = "v1"
 FALLBACK_APPLICATION_VERSION = "0.1.0"
 MAX_DRIVER_OPTIONS = 24
 NotificationSink = Callable[[str, str, str | None], None]
+PreferenceSink = Callable[[dict[str, bool]], None]
 PrerequisiteChecker = Callable[..., PrerequisiteReport]
 
 
@@ -111,6 +112,7 @@ class VpnHubApplication:
         notification_sink: NotificationSink | None = None,
         runtime_resolver=resolve_runtime,
         preference_service: PreferenceService | None = None,
+        preference_sink: PreferenceSink | None = None,
     ) -> None:
         selected_config = Path(config_path or (paths or DEFAULT_PATHS).config)
         resolved_config = selected_config.resolve()
@@ -154,6 +156,7 @@ class VpnHubApplication:
             else image_builder
         )
         self.notification_sink = notification_sink
+        self.preference_sink = preference_sink
         self.runtime_resolver = runtime_resolver
         executable = Path(sys.executable) if bool(getattr(sys, "frozen", False)) else None
         self.preferences = preference_service or PreferenceService(
@@ -256,10 +259,13 @@ class VpnHubApplication:
     def update_application_preferences(
         self, *, show_in_tray: bool, start_at_login: bool
     ) -> dict[str, bool]:
-        return self.preferences.update(
+        updated = self.preferences.update(
             show_in_tray=show_in_tray,
             start_at_login=start_at_login,
         ).to_dict()
+        if self.preference_sink is not None:
+            self.preference_sink(updated)
+        return updated
 
     def driver_catalogue(self) -> list[dict[str, object]]:
         settings = load_settings(self.config_path)
