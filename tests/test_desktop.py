@@ -1,13 +1,17 @@
+import io
 import platform
 import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stdout
+from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
 
 from vpnhub.app_paths import ApplicationPaths, RuntimeEnvironment
 from vpnhub.desktop import DesktopApplication, frozen_diagnostics
+from vpnhub.desktop_logging import desktop_output
 from vpnhub.errors import VpnHubError
 
 
@@ -313,3 +317,55 @@ class DesktopApplicationTestCase(unittest.TestCase):
     def test_frozen_diagnostics_refuse_a_checkout(self):
         with self.assertRaisesRegex(VpnHubError, "bundled application"):
             frozen_diagnostics(self.paths)
+
+    def test_checkout_desktop_output_stays_on_the_console(self):
+        output = io.StringIO()
+
+        with redirect_stdout(output), desktop_output(self.paths):
+            print("development event")
+
+        self.assertEqual(output.getvalue(), "development event\n")
+        self.assertFalse((self.paths.logs / "application.log").exists())
+
+    def test_packaged_desktop_output_is_private_redacted_and_retained_for_three_days(self):
+        data_root = self.root / "app-data"
+        paths = ApplicationPaths(
+            RuntimeEnvironment.BUNDLED,
+            self.root,
+            data_root,
+        )
+        paths.logs.mkdir(parents=True)
+        (paths.logs / "application-2026-08-17.log").write_text("expired")
+        (paths.logs / "application-2026-08-18.log").write_text("retained")
+
+        with desktop_output(paths, today=lambda: date(2026, 8, 20)):
+            print('password="visible secret" token=token-value')
+            print("Authorization: Bearer bearer-value")
+            print("https://user-name:url-password@example.com/private")
+            print("-----BEGIN PRIVATE KEY-----")
+            print("private-material")
+            print("-----END PRIVATE KEY-----")
+            try:
+                raise RuntimeError("stack trace marker")
+            except RuntimeError:
+                import traceback
+
+                traceback.print_exc()
+
+        log = paths.logs / "application-2026-08-20.log"
+        output = log.read_text(encoding="utf-8")
+        self.assertNotIn("visible secret", output)
+        self.assertNotIn("token-value", output)
+        self.assertNotIn("bearer-value", output)
+        self.assertNotIn("url-password", output)
+        self.assertNotIn("private-material", output)
+        self.assertIn('password="[REDACTED]" token=[REDACTED]', output)
+        self.assertIn("Authorization: [REDACTED]", output)
+        self.assertIn("https://[REDACTED]@example.com/private", output)
+        self.assertIn("[REDACTED SENSITIVE MATERIAL]", output)
+        self.assertIn("Traceback (most recent call last)", output)
+        self.assertIn("RuntimeError: stack trace marker", output)
+        self.assertFalse((paths.logs / "application-2026-08-17.log").exists())
+        self.assertTrue((paths.logs / "application-2026-08-18.log").exists())
+        if sys.platform != "win32":
+            self.assertEqual(log.stat().st_mode & 0o777, 0o600)

@@ -1,5 +1,7 @@
+import io
 import tempfile
 import unittest
+from contextlib import redirect_stderr
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -208,6 +210,20 @@ class DesktopTrayControllerTestCase(unittest.TestCase):
         tray._quit()
 
         self.assertEqual(calls, ["quit"])
+
+    def test_routine_status_is_not_written_when_notifications_are_unavailable(self):
+        tray = DesktopTrayController(
+            on_open=lambda: None,
+            on_quit=lambda: None,
+            lifecycle=SimpleNamespace(),
+            autostart=SimpleNamespace(enabled=lambda: False),
+        )
+        output = io.StringIO()
+
+        with redirect_stderr(output):
+            tray.notify("Customer A", "Connected")
+
+        self.assertEqual(output.getvalue(), "")
 
 
 class TrayApplicationTestCase(unittest.TestCase):

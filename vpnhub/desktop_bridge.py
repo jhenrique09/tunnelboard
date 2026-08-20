@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import traceback
 import webbrowser
 from collections.abc import Callable, Mapping
 from typing import Any
@@ -276,6 +277,7 @@ class DesktopBridge:
                 {"code": "validation_error", "message": str(error)},
             )
         except Exception:
+            traceback.print_exc()
             return self._failure(
                 correlation,
                 500,

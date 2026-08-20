@@ -8,6 +8,7 @@ import platform
 import secrets
 import sys
 import threading
+import traceback
 from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import parse_qs, unquote, urlparse
@@ -15,6 +16,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 from .app_paths import ApplicationPaths, DEFAULT_PATHS
 from .application import VpnHubApplication
 from .desktop_bridge import DesktopBridge
+from .desktop_logging import desktop_output
 from .errors import VpnHubError
 from .single_instance import SingleInstance
 from .tray import (
@@ -71,11 +73,16 @@ class DesktopMonitor:
 
     def start(self) -> None:
         def run() -> None:
+            last_failure: tuple[type[Exception], str] | None = None
             while not self.stop_event.is_set():
                 try:
                     self.application.poll_connections()
-                except Exception:
-                    pass
+                    last_failure = None
+                except Exception as error:
+                    failure = (type(error), str(error))
+                    if failure != last_failure:
+                        traceback.print_exc()
+                        last_failure = failure
                 self.stop_event.wait(self.interval)
 
         self.thread = threading.Thread(
@@ -425,8 +432,8 @@ def frozen_diagnostics(paths: ApplicationPaths) -> dict[str, object]:
 def main(arguments: list[str] | None = None) -> int:
     options = build_parser().parse_args(arguments)
     paths = ApplicationPaths.detect()
-    try:
-        if options.diagnose:
+    if options.diagnose:
+        try:
             result = frozen_diagnostics(paths)
             payload = json.dumps(result, indent=2, sort_keys=True) + "\n"
             if options.diagnostic_output is not None:
@@ -434,12 +441,21 @@ def main(arguments: list[str] | None = None) -> int:
             else:
                 print(payload, end="")
             return 0
-        return DesktopApplication(
-            paths=paths,
-            config_path=options.config,
-            tray_only=options.tray_only,
-            dev_url=options.dev_url,
-        ).run()
+        except (OSError, VpnHubError) as error:
+            print(f"Error: {error}", file=sys.stderr)
+            return 1
+    try:
+        with desktop_output(paths):
+            try:
+                return DesktopApplication(
+                    paths=paths,
+                    config_path=options.config,
+                    tray_only=options.tray_only,
+                    dev_url=options.dev_url,
+                ).run()
+            except Exception:
+                traceback.print_exc()
+                return 1
     except (OSError, VpnHubError) as error:
         print(f"Error: {error}", file=sys.stderr)
         return 1

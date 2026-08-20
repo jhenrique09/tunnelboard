@@ -632,7 +632,6 @@ class DesktopTrayController:
                 return
             except Exception:
                 pass
-        print(f"{title}: {message}", file=sys.stderr)
 
     def _idle(self, _item: Any = None) -> bool:
         with self._lock:
@@ -736,7 +735,6 @@ class TrayApplication:
                 return
             except Exception:
                 pass
-        print(f"{title}: {message}", file=sys.stderr)
 
     def open_web_ui(self, *_args: Any) -> None:
         self.browser_opener(self.url)

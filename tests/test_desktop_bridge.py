@@ -1,8 +1,10 @@
 import base64
+import io
 import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stderr
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -76,6 +78,22 @@ class DesktopBridgeTestCase(unittest.TestCase):
         self.assertEqual(failure["error"]["code"], "invalid_request")
         self.assertFalse(refused["ok"])
         self.assertNotIn("filesystem", str(refused))
+
+    def test_unexpected_desktop_failure_is_generic_to_the_ui_and_keeps_a_stack_trace(self):
+        self.bridge._operations["system"] = lambda _payload: (_ for _ in ()).throw(
+            RuntimeError("unexpected marker")
+        )
+        output = io.StringIO()
+
+        with redirect_stderr(output):
+            response = self.bridge.invoke(
+                self.session.token, self.correlation, "system", {}
+            )
+
+        self.assertFalse(response["ok"])
+        self.assertEqual(response["error"]["message"], "The desktop operation failed")
+        self.assertIn("Traceback (most recent call last)", output.getvalue())
+        self.assertIn("RuntimeError: unexpected marker", output.getvalue())
 
     def test_prerequisite_check_rejects_removed_deep_probe_fields(self):
         response = self.bridge.invoke(
