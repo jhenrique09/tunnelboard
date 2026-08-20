@@ -14,6 +14,7 @@ from starlette.websockets import WebSocketDisconnect
 
 from vpnhub.api import create_app
 from vpnhub.clients import ClientFileStore, ClientService
+from vpnhub.credentials import MemoryCredentialStore
 from vpnhub.containers import ContainerObservation
 from vpnhub.operations import OperationExecutor, OperationStore
 from vpnhub.prerequisites import CheckResult, PrerequisiteReport
@@ -723,7 +724,7 @@ class OnboardingApiTestCase(unittest.IsolatedAsyncioTestCase):
             csrf_token="test-csrf-token",
             prerequisite_checker=prerequisite_report,
             client_service=ClientService(
-                ConfigRepository(self.config), ClientFileStore(root)
+                ConfigRepository(self.config), ClientFileStore(root), MemoryCredentialStore()
             ),
             container_service=self.containers,
             operation_executor=self.executor,

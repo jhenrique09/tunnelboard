@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from vpnhub.prerequisites import check_prerequisites, json_report
+from vpnhub.credentials import CredentialStoreReadiness
 from vpnhub.runtime import RuntimeAdapter, RuntimeFailure, RuntimeUnavailableError
 from vpnhub.services import NativeServiceInspection
 
@@ -145,6 +146,28 @@ class PrerequisiteTestCase(unittest.TestCase):
         self.assertTrue(report.ready)
         self.assertFalse(any("run" in call for call in runner.calls))
         self.assertTrue(json.loads(json_report(report))["ready"])
+
+    def test_credential_vault_check_never_reads_or_unlocks_an_item(self):
+        class LockedStore:
+            def readiness(self):
+                return CredentialStoreReadiness.LOCKED_OR_DENIED
+
+            def get(self, _reference):
+                raise AssertionError("the prerequisite check must not retrieve a credential")
+
+        with tempfile.TemporaryDirectory() as temporary:
+            report = check_prerequisites(
+                self.make_project(temporary),
+                runtime_resolver=lambda _preference: RuntimeAdapter(
+                    "docker", "docker", "orbstack", "28", "28", "2"
+                ),
+                credential_store=LockedStore(),
+            )
+
+        check = next(item for item in report.checks if item.id == "credential_vault")
+        self.assertEqual(check.status, "missing")
+        self.assertFalse(check.required)
+        self.assertEqual(check.details, {"state": "locked_or_denied"})
 
     def test_port_published_by_vpnhub_container_is_not_a_conflict(self):
         runtime = RuntimeAdapter("docker", "docker", "orbstack", "28", "28", "2")

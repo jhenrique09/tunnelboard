@@ -51,6 +51,14 @@ FORBIDDEN_BACKEND_PARTS = {
         "gtk",
         "tcl",
         "tk",
+        "secretservice.pyc",
+        "windows.pyc",
+        "kwallet.pyc",
+        "libsecret.pyc",
+        "file.pyc",
+        "chainer.pyc",
+        "null.pyc",
+        "keyrings",
     },
     "linux-x86_64": {
         "appkit",
@@ -59,6 +67,14 @@ FORBIDDEN_BACKEND_PARTS = {
         "_tk_data",
         "tcl",
         "tk",
+        "macos.pyc",
+        "windows.pyc",
+        "kwallet.pyc",
+        "libsecret.pyc",
+        "file.pyc",
+        "chainer.pyc",
+        "null.pyc",
+        "keyrings",
     },
     "windows-x86_64": {
         "appkit",
@@ -69,10 +85,32 @@ FORBIDDEN_BACKEND_PARTS = {
         "gtk",
         "tcl",
         "tk",
+        "macos.pyc",
+        "secretservice.pyc",
+        "kwallet.pyc",
+        "libsecret.pyc",
+        "file.pyc",
+        "chainer.pyc",
+        "null.pyc",
+        "keyrings",
     },
 }
 DESKTOP_COMPONENTS = (
     "vpnhub-local",
+    "keyring",
+    "jaraco.classes",
+    "jaraco.context",
+    "jaraco.functools",
+    "SecretStorage",
+    "jeepney",
+    "pywin32-ctypes",
+    "more-itertools",
+    "cryptography",
+    "cffi",
+    "pycparser",
+    "backports.tarfile",
+    "importlib-metadata",
+    "zipp",
     "pywebview",
     "pystray",
     "Pillow",
@@ -424,7 +462,9 @@ def verify_artifact(
         or part.startswith("_tkinter.")
         for part in lowered_parts
     ):
-        raise VpnHubError("desktop artifact contains an unused GUI backend")
+        raise VpnHubError(
+            "desktop artifact contains an unused GUI backend or unapproved backend"
+        )
     for name in normalized:
         candidate = Path(name)
         if candidate.suffix.lower() in SENSITIVE_SUFFIXES or candidate.name == "clients.json":

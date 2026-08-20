@@ -335,12 +335,12 @@
           {/if}
           <div>
             <span>Credentials</span>
-            <strong>{username ? 'Stored locally' : isBrowserSignIn(method) ? 'Browser sign-in' : 'Prompted'}</strong>
+            <strong>{username ? 'Operating-system vault' : isBrowserSignIn(method) ? 'Browser sign-in' : 'Prompted'}</strong>
           </div>
         </div>
         <div class="notice">
-          Profile, gateway details and credentials never leave this machine. The password is not
-          shown again.
+          The profile remains in VPN Hub application data. The username and password are stored
+          together in your operating system's credential vault and are never shown again.
         </div>
       {:else}
         <div class="operation" class:failed={operation?.status === 'failed'}>

@@ -11,7 +11,7 @@ RouteKind = Literal["domain", "ip", "network"]
 CredentialUpdate = Literal["keep", "replace", "remove"]
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, repr=False)
 class UploadedFile:
     """One bounded upload whose browser path is deliberately discarded."""
 
@@ -19,7 +19,7 @@ class UploadedFile:
     content: bytes
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, repr=False)
 class CreateVpnInput:
     name: str
     username: str = ""
@@ -31,7 +31,7 @@ class CreateVpnInput:
     support_files: tuple[UploadedFile, ...] = ()
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, repr=False)
 class UpdateVpnInput:
     name: str
     authentication: str

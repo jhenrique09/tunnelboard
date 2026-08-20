@@ -462,10 +462,15 @@ def frozen_diagnostics(paths: ApplicationPaths) -> dict[str, object]:
     import webview  # noqa: F401
 
     from .embedded_images import parse_catalogue, verify_archive, verify_manifest
+    from .credentials import SystemCredentialStore
 
     from ._embedded_driver_catalogue import CATALOGUE
 
     entries = parse_catalogue()
+    credential_store = SystemCredentialStore()
+    credential_backend = credential_store.backend_identity()
+    if credential_backend is None:
+        raise VpnHubError("the approved native credential backend is missing")
     verify_manifest(paths, CATALOGUE)
     for entry in entries.values():
         verify_archive(paths, entry)
@@ -479,6 +484,8 @@ def frozen_diagnostics(paths: ApplicationPaths) -> dict[str, object]:
         "driver_images": sorted(entries),
         "api_listener": False,
         "forbidden_imports": forbidden_imports,
+        "credential_backend": credential_backend,
+        "credential_store": credential_store.readiness().value,
     }
 
 

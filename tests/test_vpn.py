@@ -128,7 +128,7 @@ class VpnHubTestCase(unittest.TestCase):
         self.config_path.write_text(json.dumps(data), encoding="utf-8")
         return vpn.load_settings(self.config_path)
 
-    def write_client_files(self, name="acme", profile=None, with_env=True):
+    def write_client_files(self, name="acme", profile=None, with_env=False):
         directory = self.root / "clients" / name
         directory.mkdir(parents=True)
         (directory / "ca.crt").write_text("test certificate\n", encoding="utf-8")
@@ -159,10 +159,20 @@ class VpnHubTestCase(unittest.TestCase):
     def test_a_stored_credential_completes_the_sign_in_a_start_paused_on(self):
         # Without this the CLI reports a started container that is holding a closed
         # endpoint, waiting for a credential nobody is going to deliver.
-        settings = self.write_config(base_config([valid_client()]))
-        self.write_client_files()
+        from vpnhub.credentials import MemoryCredentialStore, VpnCredential
+
+        reference = "vpn_" + "c" * 32
+        configured = valid_client()
+        configured["credential_ref"] = reference
+        settings = self.write_config(base_config([configured]))
+        self.write_client_files(with_env=False)
+        store = MemoryCredentialStore()
+        store.replace(reference, VpnCredential("test", "test"))
         adapter = self.sign_in_adapter([auth_required_observation()])
-        with patch("vpnhub.core._tunnel_adapter", return_value=adapter):
+        with (
+            patch("vpnhub.core._tunnel_adapter", return_value=adapter),
+            patch("vpnhub.credentials.create_credential_store", return_value=store),
+        ):
             vpn.complete_sign_in(settings, settings.clients[0], sleep=lambda _s: None)
         self.assertEqual(len(adapter.submitted), 1)
         challenge, fields = adapter.submitted[0]
@@ -181,6 +191,37 @@ class VpnHubTestCase(unittest.TestCase):
         self.assertEqual(adapter.submitted, [])
         printout = " ".join(str(call.args[0]) for call in printed.call_args_list)
         self.assertIn("auth submit acme " + "c" * 22, printout)
+
+    def test_missing_optional_vault_support_keeps_cli_manual_auth_available(self):
+        from vpnhub.credentials import (
+            CredentialStoreError,
+            CredentialStoreReadiness,
+        )
+
+        reference = "vpn_" + "d" * 32
+        configured = valid_client()
+        configured["credential_ref"] = reference
+        settings = self.write_config(base_config([configured]))
+        self.write_client_files()
+        adapter = self.sign_in_adapter([auth_required_observation()])
+
+        class MissingStore:
+            def get(self, _reference):
+                raise CredentialStoreError(
+                    CredentialStoreReadiness.DEPENDENCY_MISSING, "get"
+                )
+
+        with (
+            patch("vpnhub.core._tunnel_adapter", return_value=adapter),
+            patch("vpnhub.credentials.create_credential_store", return_value=MissingStore()),
+            patch("builtins.print") as printed,
+        ):
+            vpn.complete_sign_in(settings, settings.clients[0], sleep=lambda _s: None)
+
+        output = "\n".join(str(call) for call in printed.call_args_list)
+        self.assertIn("dependency_missing", output)
+        self.assertIn("auth submit", output)
+        self.assertEqual(adapter.submitted, [])
 
     def test_a_start_that_needs_no_sign_in_waits_for_nothing(self):
         settings = self.write_config(base_config([valid_client()]))
@@ -344,12 +385,30 @@ class VpnHubTestCase(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stderr)
 
-    def test_compose_omits_missing_env_file(self):
-        self.write_client_files(with_env=False)
+    def test_legacy_env_file_never_enters_generated_configuration(self):
+        self.write_client_files(with_env=True)
         settings = self.write_config(base_config([valid_client()]))
         vpn.generate(settings, skip_host_checks=True)
         compose = (self.root / "generated/clients/acme/compose.yaml").read_text()
         self.assertNotIn("env_file:", compose)
+
+    def test_credential_reference_never_enters_driver_or_compose_documents(self):
+        reference = "vpn_" + "e" * 32
+        configured = valid_client()
+        configured["credential_ref"] = reference
+        self.write_client_files()
+        settings = self.write_config(base_config([configured]))
+
+        vpn.generate(settings, skip_host_checks=True)
+
+        generated = self.root / "generated"
+        rendered = "\n".join(
+            path.read_text(encoding="utf-8")
+            for path in generated.rglob("*")
+            if path.is_file()
+        )
+        self.assertNotIn(reference, rendered)
+        self.assertNotIn("credential_ref", rendered)
 
     def test_overlapping_cidrs_are_rejected(self):
         first = valid_client("alpha", 1)

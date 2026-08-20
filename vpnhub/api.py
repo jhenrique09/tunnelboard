@@ -397,7 +397,11 @@ def create_app(
     @app.put(f"/api/{API_VERSION}/vpns/{{client}}/configuration")
     async def update_vpn_configuration(client: str, name: str | None = Form(default=None, min_length=1, max_length=63), authentication: str = Form(min_length=1, max_length=32), driver_config: str = Form(default="{}", max_length=MAX_DRIVER_CONFIG_BYTES), credentials: Literal["keep", "replace", "remove"] = Form(default="keep"), username: str = Form(default="", max_length=1024), password: str = Form(default="", max_length=4096), profile: UploadFile | None = File(default=None), support_files: list[UploadFile] | None = File(default=None)):
         primary, files = await _uploads(profile, support_files)
-        return domain.update_vpn_configuration(client, UpdateVpnInput(name=name or client, authentication=authentication, driver_config=_driver_options(driver_config), credentials=credentials, username=username, password=password, profile=primary, support_files=files))
+        return await asyncio.to_thread(
+            domain.update_vpn_configuration,
+            client,
+            UpdateVpnInput(name=name or client, authentication=authentication, driver_config=_driver_options(driver_config), credentials=credentials, username=username, password=password, profile=primary, support_files=files),
+        )
 
     @app.post(f"/api/{API_VERSION}/vpns", status_code=status.HTTP_202_ACCEPTED)
     async def create_vpn(name: str = Form(min_length=1, max_length=63), username: str = Form(default="", max_length=1024), password: str = Form(default="", max_length=4096), driver: str = Form(default="openvpn", max_length=63), authentication: str = Form(default="", max_length=32), driver_config: str = Form(default="{}", max_length=MAX_DRIVER_CONFIG_BYTES), profile: UploadFile | None = File(default=None), support_files: list[UploadFile] | None = File(default=None)):

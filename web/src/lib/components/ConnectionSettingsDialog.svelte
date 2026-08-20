@@ -279,7 +279,7 @@
                 <option value="remove">Remove stored credentials</option>
               {/if}
             </select>
-            <small>Stored values are never displayed. They are used only when the driver requests them.</small>
+            <small>Stored values remain in your operating system's credential vault, are never displayed, and are loaded only when the driver requests them.</small>
           </label>
           {#if credentials === 'replace'}
             <label>

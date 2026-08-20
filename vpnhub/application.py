@@ -15,7 +15,7 @@ from vpnhub_tunnel_contract import Challenge, ContractError, Observation
 
 from .app_paths import ApplicationPaths, DEFAULT_PATHS, RuntimeEnvironment
 from .application_models import CreateVpnInput, RouteEditInput, RouteInput, UpdateVpnInput
-from .auth import AuthCoordinator, challenge_view, has_stored_credentials
+from .auth import AuthCoordinator, challenge_view
 from .build import ensure_image, image_trust
 from .clients import (
     MAX_BUNDLE_BYTES,
@@ -27,6 +27,7 @@ from .clients import (
     ClientUpdate,
 )
 from .containers import DEFAULT_LOG_TAIL, MAX_LOG_TAIL, ContainerService
+from .credentials import CredentialStore, create_credential_store
 from .core import (
     Client,
     command_deactivate,
@@ -113,6 +114,7 @@ class VpnHubApplication:
         runtime_resolver=resolve_runtime,
         preference_service: PreferenceService | None = None,
         preference_sink: PreferenceSink | None = None,
+        credential_store: CredentialStore | None = None,
     ) -> None:
         selected_config = Path(config_path or (paths or DEFAULT_PATHS).config)
         resolved_config = selected_config.resolve()
@@ -130,16 +132,27 @@ class VpnHubApplication:
         self.repository = ConfigRepository(selected_config)
         self.routes = RouteService(self.repository)
         self.route_apply = route_apply_service or RouteApplyService()
-        self.prerequisite_checker = prerequisite_checker
+        if credential_store is None and client_service is not None:
+            credential_store = client_service.credentials
+        self.credential_store = credential_store or create_credential_store()
         self.clients = client_service or ClientService(
-            self.repository, ClientFileStore(paths.data_root)
+            self.repository,
+            ClientFileStore(paths.data_root),
+            self.credential_store,
+        )
+        self.prerequisite_checker = (
+            functools.partial(
+                check_prerequisites, credential_store=self.credential_store
+            )
+            if prerequisite_checker is check_prerequisites
+            else prerequisite_checker
         )
         self.containers = container_service or ContainerService()
         self.diagnostics = diagnostic_service or ContainerDiagnosticService(
             self.containers
         )
         self.tunnels = getattr(self.containers, "tunnels", None) or TunnelAdapter()
-        self.auth = AuthCoordinator(self.tunnels, paths.data_root)
+        self.auth = AuthCoordinator(self.tunnels, self.credential_store)
         self.owns_executor = operation_executor is None
         if operation_executor is None:
             store = OperationStore(paths.database)
@@ -364,8 +377,22 @@ class VpnHubApplication:
                     "driver_config": dict(client.driver_options),
                     "profile_name": client.config,
                     "socks_port": client.socks_port,
-                    "credentials_configured": has_stored_credentials(
-                        self.paths.data_root, client
+                    "credentials_configured": client.credential_ref is not None,
+                    "credential_store": self.credential_store.readiness().value,
+                    "automatic_credential_lookup_pending": bool(
+                        observations[client.name].challenge
+                        and self.auth.lookup_pending(
+                            client.name,
+                            observations[client.name].challenge.get("id", ""),
+                        )
+                    ),
+                    "automatic_credential_lookup_error": (
+                        self.auth.lookup_failure(
+                            client.name,
+                            observations[client.name].challenge.get("id", ""),
+                        )
+                        if observations[client.name].challenge
+                        else None
                     ),
                     **state.to_dict(),
                     **observations[client.name].driver_details(),
@@ -475,6 +502,11 @@ class VpnHubApplication:
     def _creation(self, imported: ClientImport):
         def work(update):
             update("validating", f"Validating the {imported.descriptor.label} connection")
+            if imported.username:
+                update(
+                    "waiting_for_credential_store",
+                    "Waiting for the operating-system credential vault",
+                )
             client, warnings = self.clients.create(imported)
             settings = load_settings(self.config_path)
             self.image_builder(settings, client, update)
@@ -655,6 +687,11 @@ class VpnHubApplication:
                 "removing_registration",
                 "Removing local profile, credentials and routes",
             )
+            if selected.credential_ref is not None:
+                update(
+                    "waiting_for_credential_store",
+                    "Waiting for the operating-system credential vault",
+                )
             removed, warnings = self.clients.remove(client)
             self.states.delete(client)
             return {"client": removed.name, "warnings": warnings}

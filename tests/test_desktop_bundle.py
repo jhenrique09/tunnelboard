@@ -16,6 +16,7 @@ from vpnhub.desktop_packaging import (
     generate_icons,
     notarize_bundle,
     read_driver_manifest,
+    sbom_document,
     validate_native_system_version,
     verify_artifact,
     verify_macos_binary_compatibility,
@@ -139,6 +140,29 @@ Load command 9
         self.assertIn('"_tkinter"', source)
         self.assertIn('"webview.platforms.qt"', source)
 
+    def test_spec_collects_only_explicit_native_credential_backends(self):
+        root = Path(__file__).resolve().parent.parent
+        source = (root / "packaging/vpnhub-desktop.spec").read_text(encoding="utf-8")
+
+        self.assertIn('"keyring.backends.macOS"', source)
+        self.assertIn('"keyring.backends.SecretService"', source)
+        self.assertIn('"keyring.backends.Windows"', source)
+        self.assertIn('"keyring.backends.file"', source)
+        self.assertIn('"keyrings"', source)
+
+    def test_credential_dependencies_are_in_the_sbom_inventory(self):
+        with patch(
+            "vpnhub.desktop_packaging.importlib.metadata.version",
+            side_effect=lambda name: "25.7.0" if name == "keyring" else "1.0.0",
+        ):
+            components = sbom_document("1.0.0")["components"]
+
+        names = {component["name"] for component in components}
+        self.assertIn("keyring", names)
+        self.assertIn("SecretStorage", names)
+        self.assertIn("pywin32-ctypes", names)
+        self.assertIn("backports.tarfile", names)
+
     def test_desktop_packaging_builds_the_frontend_in_pywebview_mode(self):
         root = Path(__file__).resolve().parent.parent
         source = (root / "vpnhub/desktop_packaging.py").read_text(encoding="utf-8")
@@ -249,6 +273,7 @@ class DesktopBundleTestCase(unittest.TestCase):
             "VPN Hub.app/Contents/Frameworks/docs/QUICK_START.md",
             "VPN Hub.app/Contents/Frameworks/driver-images.manifest.json",
             "VPN Hub.app/Contents/Frameworks/licenses/THIRD_PARTY_NOTICES.txt",
+            "VPN Hub.app/Contents/Frameworks/licenses/CREDENTIAL_DEPENDENCIES.txt",
             *[
                 f"VPN Hub.app/Contents/Frameworks/driver-images/{kind}-linux-arm64.tar.gz"
                 for kind in SUPPORTED_DRIVERS
@@ -301,6 +326,14 @@ class DesktopBundleTestCase(unittest.TestCase):
         )
 
         with self.assertRaisesRegex(VpnHubError, "unused GUI backend"):
+            verify_artifact(artifact, self.target)
+
+    def test_artifact_refuses_unapproved_credential_backend(self):
+        artifact = self.artifact(
+            extra=("VPN Hub.app/Contents/Frameworks/keyring/backends/file.pyc",)
+        )
+
+        with self.assertRaisesRegex(VpnHubError, "unapproved backend"):
             verify_artifact(artifact, self.target)
 
     def test_signed_macos_bundle_is_notarized_and_stapled(self):

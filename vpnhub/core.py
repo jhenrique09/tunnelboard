@@ -39,6 +39,7 @@ from .drivers import (
     resolve_driver_kind,
 )
 from .errors import VpnHubError
+from .credentials import REFERENCE_RE
 from .endpoints import configured_endpoint, profile_gateways
 from .host_tun import host_tun_provider
 from .runtime import RuntimeAdapter, default_runner, resolve_runtime
@@ -121,6 +122,7 @@ class Client:
     routes: tuple[ConfiguredRoute, ...]
     test_hosts: tuple[str, ...]
     databases: tuple[DatabaseTarget, ...]
+    credential_ref: str | None = None
     authentication: AuthMethod = AuthMethod.PASSWORD
     driver_options: Mapping[str, Any] = field(default_factory=dict)
 
@@ -350,10 +352,18 @@ def parse_clients(items: list[Any]) -> tuple[Client, ...]:
     indices: set[int] = set()
     ports: set[int] = set()
     domain_owners: dict[str, str] = {}
+    credential_references: set[str] = set()
 
     for position, raw_item in enumerate(items):
         label = f"clients[{position}]"
         item = require_object(raw_item, label)
+        credential_ref = item.get("credential_ref")
+        if credential_ref is not None:
+            if not isinstance(credential_ref, str) or REFERENCE_RE.fullmatch(credential_ref) is None:
+                raise VpnHubError(f"{label}.credential_ref is not a valid opaque reference")
+            if credential_ref in credential_references:
+                raise VpnHubError(f"duplicate credential_ref in {label}")
+            credential_references.add(credential_ref)
         enabled = item.get("enabled", True)
         if not isinstance(enabled, bool):
             raise VpnHubError(f"{label}.enabled must be true or false")
@@ -616,6 +626,7 @@ def parse_clients(items: list[Any]) -> tuple[Client, ...]:
                 routes=tuple(configured_routes),
                 test_hosts=test_hosts,
                 databases=tuple(databases),
+                credential_ref=credential_ref,
             )
         )
 
@@ -1513,7 +1524,7 @@ def complete_sign_in(
     for a credential nobody is going to deliver — which is exactly what it looks
     like from the outside: a connection that never comes up, with no error.
     """
-    from .auth import read_env_credentials
+    from .credentials import CredentialStoreError, create_credential_store
     from vpnhub_tunnel_contract import AuthMethod, TunnelState
 
     adapter = _tunnel_adapter()
@@ -1531,11 +1542,21 @@ def complete_sign_in(
         if challenge is None:
             sleep(SIGN_IN_POLL_INTERVAL)
             continue
-        stored = (
-            read_env_credentials(settings.source.parent, client)
-            if challenge.method is AuthMethod.PASSWORD
-            else {}
-        )
+        stored: dict[str, str] = {}
+        if challenge.method is AuthMethod.PASSWORD and client.credential_ref is not None:
+            try:
+                credential = create_credential_store().get(client.credential_ref)
+                if credential is not None:
+                    stored = {
+                        "username": credential.username,
+                        "password": credential.password,
+                    }
+            except CredentialStoreError as error:
+                print(
+                    "Secure stored credentials are unavailable "
+                    f"({error.outcome.value}); answer this challenge manually.",
+                    file=sys.stderr,
+                )
         if stored:
             adapter.submit_auth(settings, client, challenge.id, stored)
             stored.clear()

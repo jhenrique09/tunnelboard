@@ -15,10 +15,16 @@ from vpnhub.api import create_app
 from vpnhub.auth import (
     DEFAULT_CHALLENGE_TIMEOUT,
     AuthCoordinator,
-    read_env_credentials,
 )
 from vpnhub.clients import ClientFileStore, ClientImport, ClientService
 from vpnhub.containers import ContainerObservation
+from vpnhub.credentials import (
+    CredentialStoreError,
+    CredentialStoreOutcome,
+    CredentialStoreReadiness,
+    MemoryCredentialStore,
+    VpnCredential,
+)
 from vpnhub.core import parse_clients
 from vpnhub.errors import VpnHubError
 from vpnhub.operations import OperationExecutor, OperationStore
@@ -161,13 +167,15 @@ class DriverApiTestCase(unittest.IsolatedAsyncioTestCase):
         self.executor = OperationExecutor(
             OperationStore(self.root / "data/vpnhub.sqlite3"), max_workers=1
         )
+        self.store = MemoryCredentialStore()
+        self.client_service = ClientService(
+            ConfigRepository(self.config), ClientFileStore(self.root), self.store
+        )
         app = create_app(
             self.config,
             csrf_token="test-csrf-token",
             prerequisite_checker=prerequisite_report,
-            client_service=ClientService(
-                ConfigRepository(self.config), ClientFileStore(self.root)
-            ),
+            client_service=self.client_service,
             container_service=self.containers,
             operation_executor=self.executor,
             # No real image is built in a test; the build path has its own.
@@ -506,11 +514,10 @@ class DriverApiTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(stored["name"], "department-vpn")
         self.assertEqual(stored["index"], 1)
         self.assertFalse((self.root / "clients/customer-a").exists())
-        credentials = (self.root / "clients/department-vpn/.env").read_text(
-            encoding="utf-8"
-        )
-        self.assertIn('VPN_USERNAME="bob"', credentials)
-        self.assertIn('VPN_PASSWORD="new secret"', credentials)
+        self.assertFalse((self.root / "clients/department-vpn/.env").exists())
+        credentials = self.store.get(stored["credential_ref"])
+        self.assertEqual(credentials.username, "bob")
+        self.assertEqual(credentials.password, "new secret")
         items = (await self.client.get("/api/v1/vpns")).json()["items"]
         self.assertEqual(items[0]["id"], "department-vpn")
         self.assertIsNone(items[0]["profile_name"])
@@ -811,6 +818,32 @@ class DriverApiTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(item["driver"], "fortinet")
         self.assertEqual(item["authentication"], "saml")
 
+    async def test_dashboard_presence_never_reads_or_exposes_the_vault_item(self):
+        created, _warnings = self.client_service.create(
+            ClientImport(
+                "customer-a",
+                username="private-user",
+                password="private-password",
+                driver="fortinet",
+                driver_options={"gateway": "vpn.example.com"},
+            )
+        )
+        self.assertIsNotNone(created.credential_ref)
+        self.assertEqual(self.store.read_count, 0)
+
+        response = await self.client.get("/api/v1/vpns")
+        rendered = response.text
+        item = response.json()["items"][0]
+
+        self.assertEqual(self.store.read_count, 0)
+        self.assertTrue(item["credentials_configured"])
+        self.assertEqual(item["credential_store"], "available")
+        self.assertFalse(item["automatic_credential_lookup_pending"])
+        self.assertIsNone(item["automatic_credential_lookup_error"])
+        self.assertNotIn("credential_ref", rendered)
+        self.assertNotIn("private-user", rendered)
+        self.assertNotIn("private-password", rendered)
+
 
 class StoredCredentialTest(unittest.TestCase):
     """The host answers what it can, so an ordinary gateway pauses for nothing."""
@@ -818,6 +851,8 @@ class StoredCredentialTest(unittest.TestCase):
     def setUp(self) -> None:
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         (self.root / "clients" / "alpha").mkdir(parents=True)
+        self.reference = "vpn_" + "a" * 32
+        self.store = MemoryCredentialStore()
         self.client = parse_clients(
             [
                 {
@@ -825,41 +860,24 @@ class StoredCredentialTest(unittest.TestCase):
                     "index": 1,
                     "driver": "openvpn",
                     "config": "alpha.ovpn",
+                    "credential_ref": self.reference,
                 }
             ]
         )[0]
 
-    def write_env(self, text: str) -> None:
-        path = self.root / "clients" / "alpha" / ".env"
-        path.write_text(text, encoding="utf-8")
-
-    def test_the_legacy_gluetun_variable_names_are_read(self):
-        self.write_env('OPENVPN_USER="ana"\nOPENVPN_PASSWORD="s3cret"\n')
-        self.assertEqual(
-            read_env_credentials(self.root, self.client),
-            {"username": "ana", "password": "s3cret"},
+    def test_a_legacy_env_file_is_never_read(self):
+        (self.root / "clients" / "alpha" / ".env").write_text(
+            "VPN_USERNAME=ana\nVPN_PASSWORD=s3cret\n", encoding="utf-8"
         )
-
-    def test_the_contract_driver_variable_names_are_read(self):
-        self.write_env("VPN_USERNAME=ana\nVPN_PASSWORD=s3cret\n")
-        self.assertEqual(
-            read_env_credentials(self.root, self.client)["password"], "s3cret"
-        )
-
-    def test_comments_and_exports_do_not_confuse_the_reader(self):
-        self.write_env("# a comment\nexport VPN_USERNAME=ana\nVPN_PASSWORD='s3cret'\n")
-        self.assertEqual(read_env_credentials(self.root, self.client)["username"], "ana")
-
-    def test_a_store_without_a_password_answers_nothing(self):
-        self.write_env("VPN_USERNAME=ana\n")
-        self.assertEqual(read_env_credentials(self.root, self.client), {})
-
-    def test_a_missing_store_answers_nothing(self):
-        self.assertEqual(read_env_credentials(self.root, self.client), {})
+        coordinator = AuthCoordinator(FakeTunnelAdapter(), self.store)
+        with self.assertRaises(CredentialStoreError):
+            coordinator._answer_from_store(
+                self.client, Challenge("p" * 22, AuthMethod.PASSWORD, "Sign in")
+            )
 
     def test_a_password_challenge_is_answered_without_the_operator(self):
-        self.write_env("VPN_USERNAME=ana\nVPN_PASSWORD=s3cret\n")
-        coordinator = AuthCoordinator(FakeTunnelAdapter(), self.root)
+        self.store.replace(self.reference, VpnCredential("ana", "s3cret"))
+        coordinator = AuthCoordinator(FakeTunnelAdapter(), self.store)
         answer = coordinator._answer_from_store(
             self.client, Challenge("p" * 22, AuthMethod.PASSWORD, "Sign in")
         )
@@ -868,8 +886,8 @@ class StoredCredentialTest(unittest.TestCase):
     def test_an_interactive_method_is_never_answered_from_the_store(self):
         # An OTP or a SAML sign-in is by definition something only the operator
         # can produce, so a stored password must not be offered for it.
-        self.write_env("VPN_USERNAME=ana\nVPN_PASSWORD=s3cret\n")
-        coordinator = AuthCoordinator(FakeTunnelAdapter(), self.root)
+        self.store.replace(self.reference, VpnCredential("ana", "s3cret"))
+        coordinator = AuthCoordinator(FakeTunnelAdapter(), self.store)
         for method in (AuthMethod.OTP, AuthMethod.SAML):
             with self.subTest(method=method):
                 self.assertEqual(
@@ -887,14 +905,13 @@ class CoordinatorTest(unittest.TestCase):
     def setUp(self) -> None:
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         (self.root / "clients" / "customer-a").mkdir(parents=True)
-        self.write_env = lambda text: (
-            self.root / "clients" / "customer-a" / ".env"
-        ).write_text(text, encoding="utf-8")
         self.tunnels = FakeTunnelAdapter()
+        self.reference = "vpn_" + "b" * 32
+        self.store = MemoryCredentialStore()
         self.tunnels.settled = None
         self.updates: list[tuple] = []
         self.coordinator = AuthCoordinator(
-            self.tunnels, self.root, sleep=lambda _seconds: None, clock=self._clock
+            self.tunnels, self.store, sleep=lambda _seconds: None, clock=self._clock
         )
         self._ticks = iter(range(0, 10000))
         self.client = parse_clients(
@@ -905,6 +922,7 @@ class CoordinatorTest(unittest.TestCase):
                     "driver": "fortinet",
                     "authentication": "saml",
                     "driver_config": {"gateway": "vpn.example", "sso_port": 8020},
+                    "credential_ref": self.reference,
                 }
             ]
         )[0]
@@ -935,7 +953,7 @@ class CoordinatorTest(unittest.TestCase):
         # attempt begins. Treating the first `connecting` as "nothing pending" left
         # the driver holding a closed endpoint and waiting for a credential that the
         # readiness wait then timed out on.
-        self.write_env("VPN_USERNAME=ana\nVPN_PASSWORD=s3cret\n")
+        self.store.replace(self.reference, VpnCredential("ana", "s3cret"))
         challenge = Challenge("p" * 22, AuthMethod.PASSWORD, "Sign in")
         self.tunnels.status_queue = [
             self.observation(TunnelState.STARTING),
@@ -948,6 +966,76 @@ class CoordinatorTest(unittest.TestCase):
         self.assertEqual([step for step, _m, _c in self.updates], ["authenticating"])
         self.assertEqual(self.tunnels.submitted[0][0], challenge.id)
         self.assertEqual(self.tunnels.submitted[0][1]["password"], "s3cret")
+
+    def test_a_missing_vault_item_keeps_the_password_challenge_interactive(self):
+        challenge = Challenge("p" * 22, AuthMethod.PASSWORD, "Sign in")
+        self.tunnels.status_queue = [
+            self.observation(TunnelState.AUTH_REQUIRED, challenge),
+            self.observation(TunnelState.AUTH_REQUIRED, challenge),
+            self.observation(TunnelState.CONNECTED),
+        ]
+
+        self.coordinator.await_authentication(None, self.client, self.update)
+
+        self.assertEqual(self.tunnels.submitted, [])
+        self.assertEqual([step for step, _message, _view in self.updates], [
+            "awaiting_authentication",
+            "awaiting_authentication",
+        ])
+        self.assertTrue(
+            all("one-time answer" in message for _step, message, _view in self.updates)
+        )
+
+    def test_every_safe_vault_failure_keeps_the_live_challenge_interactive(self):
+        class FailingStore:
+            def __init__(self, outcome):
+                self.outcome = outcome
+
+            def get(self, reference):
+                raise CredentialStoreError(self.outcome, "get", reference)
+
+        outcomes = (
+            CredentialStoreOutcome.CORRUPT,
+            CredentialStoreReadiness.LOCKED_OR_DENIED,
+            CredentialStoreReadiness.SERVICE_UNAVAILABLE,
+            CredentialStoreReadiness.DEPENDENCY_MISSING,
+            CredentialStoreReadiness.OPERATION_FAILED,
+        )
+        for outcome in outcomes:
+            with self.subTest(outcome=outcome):
+                challenge = Challenge("p" * 22, AuthMethod.PASSWORD, "Sign in")
+                self.tunnels.status_queue = [
+                    self.observation(TunnelState.AUTH_REQUIRED, challenge),
+                    self.observation(TunnelState.CONNECTED),
+                ]
+                self.tunnels.submitted.clear()
+                self.updates.clear()
+                self.coordinator.credentials = FailingStore(outcome)
+
+                self.coordinator.await_authentication(None, self.client, self.update)
+
+                self.assertEqual(self.tunnels.submitted, [])
+                self.assertEqual(self.updates[0][0], "awaiting_authentication")
+                self.assertIn("one-time answer", self.updates[0][1])
+
+    def test_stored_password_is_not_reused_for_a_follow_up_otp(self):
+        self.store.replace(self.reference, VpnCredential("ana", "s3cret"))
+        password = Challenge("p" * 22, AuthMethod.PASSWORD, "Password")
+        otp = Challenge("o" * 22, AuthMethod.OTP, "One-time code")
+        self.tunnels.status_queue = [
+            self.observation(TunnelState.AUTH_REQUIRED, password),
+            self.observation(TunnelState.AUTH_REQUIRED, otp),
+            self.observation(TunnelState.CONNECTED),
+        ]
+
+        self.coordinator.await_authentication(None, self.client, self.update)
+
+        self.assertEqual(len(self.tunnels.submitted), 1)
+        self.assertEqual(self.tunnels.submitted[0][0], password.id)
+        self.assertEqual([step for step, _message, _view in self.updates], [
+            "authenticating",
+            "awaiting_authentication",
+        ])
 
     def test_a_driver_that_only_ever_connects_is_not_waited_on_forever(self):
         # Still connecting after the grace period and never a word about a
