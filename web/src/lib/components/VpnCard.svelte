@@ -15,15 +15,12 @@
   import StatusBadge from './StatusBadge.svelte';
 
   let {
-    vpn, runtimeAvailable = true, busy = false, stopping = false,
-    allowStopWhileBusy = false, onroutes, onlogs, ondebug, onaction,
+    vpn, runtimeAvailable = true, busy = false, onroutes, onlogs, ondebug, onaction,
     onconfigure, onremove, onsignin
   }: {
     vpn: VpnSummary;
     runtimeAvailable?: boolean;
     busy?: boolean;
-    stopping?: boolean;
-    allowStopWhileBusy?: boolean;
     onroutes: (vpn: VpnSummary) => void;
     onlogs: (vpn: VpnSummary) => void;
     ondebug: (vpn: VpnSummary) => void;
@@ -56,7 +53,7 @@
     <div class="mark">{vpn.name.slice(0, 2).toUpperCase()}</div>
     <div class="identity">
       <h3>{vpn.name}</h3>
-      <p>{vpn.driver_label} · SOCKS 127.0.0.1:{vpn.socks_port}</p>
+      <p>{vpn.driver_label}</p>
     </div>
     <div class="card-status">
       {#if vpn.routes_pending_apply}<span class="pending">Routes pending</span>{/if}
@@ -84,7 +81,6 @@
 
   <div class="details">
     <span>Health <b>{vpn.health ?? '—'}</b></span>
-    <span>SOCKS <b>{vpn.socks_reachable ? 'Reachable' : 'Unreachable'}</b></span>
     <span>Restarts <b>{vpn.restart_count}</b></span>
   </div>
   {#if runtimeAvailable && identityWarning(vpn)}
@@ -97,7 +93,7 @@
     <div class="sign-in">
       {#if credentialLookupWarning(vpn)}<p class="last-error">{credentialLookupWarning(vpn)}</p>{/if}
       <p>{operatorChallenge.gateway_certificate_sha256 ? 'Confirm the new gateway certificate to continue.' : authPrompt(operatorChallenge)}</p>
-      <button class="button" onclick={() => onsignin(vpn)}>
+      <button class="button" disabled={busy} onclick={() => onsignin(vpn)}>
         {operatorChallenge.gateway_certificate_sha256 ? 'Review certificate' : operatorChallenge.fields.length === 0 ? 'Open sign-in page' : 'Sign in'}
       </button>
     </div>
@@ -107,8 +103,8 @@
     <button class="action start" disabled={!runtimeAvailable || busy || !canStart(vpn)} onclick={() => onaction(vpn, 'start')}>
       <Play size={14} /><span>Start</span>
     </button>
-    <button class="action stop" disabled={!runtimeAvailable || stopping || (busy && !allowStopWhileBusy) || !canStop(vpn)} onclick={() => onaction(vpn, 'stop')}>
-      <Square size={13} /><span>{stopping ? 'Stopping…' : 'Stop'}</span>
+    <button class="action stop" disabled={!runtimeAvailable || busy || !canStop(vpn)} onclick={() => onaction(vpn, 'stop')}>
+      <Square size={13} /><span>Stop</span>
     </button>
     <button class="action" disabled={!runtimeAvailable || busy || !canRestart(vpn)} title={!canRestart(vpn) ? 'Restart is available only while the container is running.' : undefined} onclick={() => onaction(vpn, 'restart')}>
       <RotateCw size={14} /><span>Restart</span>

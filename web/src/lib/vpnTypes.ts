@@ -2,7 +2,7 @@
 //
 // Everything renderable arrives as data, so a backend that gains a driver is usable
 // before the frontend is taught anything about it.
-import type { AuthChallenge, AuthMethod, DriverInfo, VpnStatus, VpnSummary } from '$lib/api/types';
+import type { AuthChallenge, AuthMethod, DriverInfo, OperationRecord, VpnStatus, VpnSummary } from '$lib/api/types';
 
 const AUTH_LABELS: Record<AuthMethod, string> = {
   password: 'Username and password',
@@ -171,6 +171,67 @@ export function profileAccept(driver: DriverInfo | undefined): string {
   if (driver.profile_suffix === '.ovpn') return '.ovpn,application/x-openvpn-profile';
   if (driver.profile_suffix === '.xml') return '.xml,text/xml,application/xml';
   return driver.profile_suffix;
+}
+
+/** Refuse a mismatched primary profile before the operator reaches review. */
+export function profileSelectionError(
+  driver: DriverInfo | undefined,
+  filename: string
+): string | null {
+  const expected = driver?.profile_suffix?.toLowerCase();
+  if (!expected || !filename) return null;
+  const separator = filename.lastIndexOf('.');
+  const extension = separator > 0 ? filename.slice(separator).toLowerCase() : '';
+  return extension === expected
+    ? null
+    : `Choose a ${expected} profile for ${driver?.label ?? 'this connection'}.`;
+}
+
+/** Keep connection creation progress concise and free of runtime implementation details. */
+export function connectionSetupStatus(operation: OperationRecord | null): string {
+  if (operation?.status === 'succeeded') return 'Connection ready';
+  if (operation?.status === 'failed') return 'Setup stopped';
+  switch (operation?.step) {
+    case 'starting_container':
+      return 'Starting connection';
+    case 'testing_connection':
+      return 'Checking connection';
+    case 'waiting_for_credential_store':
+      return 'Saving sign-in';
+    default:
+      return 'Preparing connection';
+  }
+}
+
+export function helperUpdateCopy(
+  installedVersion: unknown,
+  expectedVersion: unknown
+): string {
+  return installedVersion && expectedVersion
+    ? `Update from version ${String(installedVersion)} to ${String(expectedVersion)}`
+    : 'A helper update is required';
+}
+
+export function hostRoutingGuidance(
+  binaryReady: boolean,
+  helperUpdateRequired: boolean
+): { message: string; action: string } {
+  if (!binaryReady) {
+    return {
+      message: 'Install sing-box, then set up the routing service before applying routes.',
+      action: 'Open service setup'
+    };
+  }
+  if (helperUpdateRequired) {
+    return {
+      message: 'Update the routing helper before applying routes.',
+      action: 'Open helper update'
+    };
+  }
+  return {
+    message: 'Set up or start the host routing service before applying routes.',
+    action: 'Open service setup'
+  };
 }
 
 /**

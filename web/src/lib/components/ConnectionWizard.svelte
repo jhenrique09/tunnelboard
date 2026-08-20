@@ -4,7 +4,14 @@
   import { VpnHubClient } from '$lib/api/client';
   import type { AuthChallenge, AuthMethod, DriverInfo, OperationRecord } from '$lib/api/types';
   import { userFacingError } from '$lib/userError';
-  import { authLabel, gatewayFields, isBrowserSignIn, profileAccept } from '$lib/vpnTypes';
+  import {
+    authLabel,
+    connectionSetupStatus,
+    gatewayFields,
+    isBrowserSignIn,
+    profileAccept,
+    profileSelectionError
+  } from '$lib/vpnTypes';
   import AuthChallengeDialog from './AuthChallengeDialog.svelte';
   import ComposeLogsDialog from './ComposeLogsDialog.svelte';
 
@@ -32,6 +39,7 @@
 
   let name = $state('');
   let profile = $state<File | null>(null);
+  let profileError = $state('');
   let supportFiles = $state<File[]>([]);
   let username = $state('');
   let password = $state('');
@@ -99,13 +107,32 @@
   );
   const readyToImport = $derived(
     driver?.needs_profile
-      ? Boolean(profile) && validCredentials
+      ? Boolean(profile) && !profileError && validCredentials
       : missingRequired.length === 0 && !invalidNumbers && validCredentials
   );
+  const setupStatus = $derived(connectionSetupStatus(operation));
+
+  function chooseDriver(event: Event) {
+    chosenKind = (event.currentTarget as HTMLSelectElement).value;
+    profile = null;
+    profileError = '';
+    supportFiles = [];
+  }
 
   function chooseProfile(event: Event) {
     const input = event.currentTarget as HTMLInputElement;
-    profile = input.files?.[0] ?? null;
+    const selected = input.files?.[0] ?? null;
+    const selectionError = selected ? profileSelectionError(driver, selected.name) : null;
+    if (selectionError) {
+      profile = null;
+      profileError = selectionError;
+      supportFiles = [];
+      input.value = '';
+      return;
+    }
+    profile = selected;
+    profileError = '';
+    if (!profile) supportFiles = [];
   }
 
   function chooseSupportFiles(event: Event) {
@@ -200,6 +227,13 @@
       submitting = false;
     }
   }
+
+  function returnToConfiguration() {
+    operation = null;
+    error = '';
+    showLogs = false;
+    step = 2;
+  }
 </script>
 
 <div class="scrim" role="presentation">
@@ -225,7 +259,7 @@
           Connection driver
           <select
             value={driver?.kind ?? ''}
-            onchange={(event) => (chosenKind = event.currentTarget.value)}
+            onchange={chooseDriver}
           >
             <!-- An unavailable driver is shown disabled with its reason rather than
                  hidden, so the operator learns why a type cannot be used. -->
@@ -244,7 +278,7 @@
         </label>
         <label>
           Connection identifier
-          <input bind:value={name} autocomplete="off" placeholder="company-vpn" />
+          <input bind:value={name} autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" placeholder="company-vpn" />
           <small>Lowercase letters, numbers and hyphens. This becomes the local container name.</small>
         </label>
         {#if name && !validName}<p class="error">Use a safe identifier such as company-vpn.</p>{/if}
@@ -274,6 +308,7 @@
             <span class="picker">{profile?.name ?? 'Choose one profile file'}</span>
             <small>The complete bundle can use up to 10 MiB.</small>
           </label>
+          {#if profileError}<p class="error" role="alert">{profileError}</p>{/if}
           <label class="file-field support-files">
             Referenced certificates and keys <em>(optional)</em>
             <input type="file" multiple onchange={chooseSupportFiles} />
@@ -289,6 +324,9 @@
                 placeholder={field.placeholder ?? ''}
                 bind:value={options[field.name]}
                 autocomplete="off"
+                autocorrect="off"
+                autocapitalize="none"
+                spellcheck="false"
                 min={field.kind === 'number' ? (field.minimum ?? 1) : undefined}
                 max={field.kind === 'number' ? (field.maximum ?? 65535) : undefined}
                 step={field.kind === 'number' ? 1 : undefined}
@@ -308,11 +346,11 @@
           <div class="credential-grid">
             <label>
               VPN username <span>(optional)</span>
-              <input bind:value={username} autocomplete="username" />
+              <input bind:value={username} autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" />
             </label>
             <label>
               VPN password <span>(optional)</span>
-              <input bind:value={password} type="password" autocomplete="new-password" />
+              <input bind:value={password} type="password" autocomplete="off" />
             </label>
           </div>
           <small class="hint">
@@ -345,15 +383,8 @@
       {:else}
         <div class="operation" class:failed={operation?.status === 'failed'}>
           <div class="spinner" class:complete={operation?.status === 'succeeded'}></div>
-          <p class="eyebrow">{operation?.status ?? 'queued'}</p>
-          <h3>{operation?.message ?? 'Preparing local operation'}</h3>
-          <p>{operation?.step?.replaceAll('_', ' ')}</p>
-          {#if operation?.status === 'running' || operation?.status === 'queued'}
-            <small>
-              VPN Hub is validating the configuration, starting the isolated container and
-              testing the local SOCKS endpoint.
-            </small>
-          {/if}
+          <p class="eyebrow">{operation?.status === 'failed' ? 'Needs attention' : 'Setting up'}</p>
+          <h3>{setupStatus}</h3>
         </div>
       {/if}
       {#if error}<p class="error error-box" role="alert">{error}</p>{/if}
@@ -377,9 +408,12 @@
           <button class="button" disabled={submitting} onclick={createVpn}>Create and connect</button>
         {/if}
       {:else if operation?.status === 'failed'}
-        <button class="button secondary" disabled={submitting} onclick={close}>Close</button>
         {#if persisted}
+          <button class="button secondary" disabled={submitting} onclick={close}>Close</button>
           <button class="button" disabled={submitting} onclick={retry}>Try again</button>
+        {:else}
+          <button class="button secondary" disabled={submitting} onclick={close}>Cancel</button>
+          <button class="button" disabled={submitting} onclick={returnToConfiguration}>Back</button>
         {/if}
       {/if}
     </footer>
@@ -436,7 +470,6 @@
   .notice { padding: 0.9rem; border-left: 2px solid var(--mint); color: var(--muted); background: rgba(73, 229, 180, 0.05); font-size: 0.76rem; }
   .operation { display: grid; place-items: center; text-align: center; }
   .operation h3 { margin-top: 0.4rem; }
-  .operation > p:not(.eyebrow), .operation small { margin: 0.55rem 0 0; color: var(--muted); text-transform: capitalize; }
   .spinner { width: 3.2rem; height: 3.2rem; margin-bottom: 1.2rem; border: 2px solid var(--line); border-top-color: var(--mint); border-radius: 50%; animation: spin 0.85s linear infinite; }
   .spinner.complete { border-color: var(--mint); animation: none; }
   .failed .spinner { border-color: var(--coral); animation: none; }

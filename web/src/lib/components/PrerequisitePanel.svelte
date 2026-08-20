@@ -1,6 +1,7 @@
 <script lang="ts">
   import { ArrowLeftRight, ChevronRight } from '@lucide/svelte';
   import type { CheckResult, PrerequisiteReport, VpnRouteOverlap } from '$lib/api/types';
+  import { helperUpdateCopy } from '$lib/vpnTypes';
   import StatusBadge from './StatusBadge.svelte';
 
   let {
@@ -106,7 +107,7 @@
       {#if serviceState === 'outdated'}
         <div class="attention-fact">
           <small>Helper version</small>
-          <strong>{String(installedHelperVersion ?? 'unknown')} installed · {String(expectedHelperVersion ?? 'unknown')} required</strong>
+          <strong>{helperUpdateCopy(installedHelperVersion, expectedHelperVersion)}</strong>
         </div>
       {/if}
       {#if (serviceState === 'failed' || serviceState === 'stopped') && singBoxService?.details.last_error}

@@ -37,6 +37,7 @@
   } from '$lib/statusPolling';
   import { openExternalUrl } from '$lib/api/pywebviewTransport';
   import { userFacingError } from '$lib/userError';
+  import { hostRoutingGuidance } from '$lib/vpnTypes';
 
   const INFORMATION_BANNER_TIMEOUT_MS = 5_000;
   const client = new VpnHubClient();
@@ -67,7 +68,7 @@
   let checking = $state(false);
   let activeOperation = $state<OperationRecord | null>(null);
   let vpnOperations = $state<Record<string, OperationRecord>>({});
-  let stoppingVpns = $state<Record<string, boolean>>({});
+  let connectionActionPending = $state(false);
   let interruptedVpnOperations = $state<Record<string, boolean>>({});
   let failure = $state('');
   let failureTitle = $state('Something went wrong');
@@ -117,9 +118,15 @@
   const singBoxServiceReady = $derived(
     prerequisites?.checks.find((check) => check.id === 'sing_box_service')?.status === 'ready'
   );
+  const routingHelperUpdateRequired = $derived(
+    prerequisites?.checks.find((check) => check.id === 'sing_box_service')?.details.service_state === 'outdated'
+  );
   const containerRuntimeReady = $derived(containerRuntime?.ready === true);
   const singBoxBinaryReady = $derived(
     prerequisites?.checks.find((check) => check.id === 'sing_box_binary')?.status === 'ready'
+  );
+  const pendingRouteGuidance = $derived(
+    hostRoutingGuidance(singBoxBinaryReady, routingHelperUpdateRequired)
   );
   const hasPendingRoutes = $derived(
     routeApplyStatus?.pending ?? vpns.some((vpn) => vpn.routes_pending_apply)
@@ -148,6 +155,9 @@
     );
   });
   const hasVpnOperations = $derived(Object.keys(vpnOperations).length > 0);
+  const connectionActionsBusy = $derived(
+    connectionActionPending || activeOperation !== null || hasVpnOperations
+  );
   const displayedOperation = $derived(
     activeOperation ?? Object.values(vpnOperations)[0] ?? null
   );
@@ -640,42 +650,11 @@
     }
   }
 
-  async function stopDuringOperation(vpn: VpnSummary) {
-    if (stoppingVpns[vpn.id]) return;
-    interruptedVpnOperations = { ...interruptedVpnOperations, [vpn.id]: true };
-    stoppingVpns = { ...stoppingVpns, [vpn.id]: true };
-    try {
-      let stopOperation = await client.lifecycle(vpn.id, 'stop');
-      for (;;) {
-        stopOperation = await client.operation(stopOperation.id);
-        if (stopOperation.status === 'succeeded') {
-          await refreshVpns();
-          return;
-        }
-        if (stopOperation.status === 'failed') {
-          failureTitle = actionFailureTitles.stop;
-          failure = stopOperation.error ?? 'VPN stop failed.';
-          return;
-        }
-        await new Promise((resolve) => setTimeout(resolve, 650));
-      }
-    } catch (reason) {
-      failureTitle = actionFailureTitles.stop;
-      failure = userFacingError(reason, 'Could not stop this connection.');
-    } finally {
-      const { [vpn.id]: _finished, ...remaining } = stoppingVpns;
-      stoppingVpns = remaining;
-    }
-  }
-
   async function runAction(
     vpn: VpnSummary,
     action: 'start' | 'stop' | 'restart' | 'remove-container'
   ) {
-    if (vpnOperations[vpn.id]) {
-      if (action === 'stop') await stopDuringOperation(vpn);
-      return;
-    }
+    if (connectionActionsBusy) return;
     if (action === 'remove-container') {
       confirmAction({
         eyebrow: 'Disposable container',
@@ -694,6 +673,8 @@
     vpn: VpnSummary,
     action: 'start' | 'stop' | 'restart' | 'remove-container'
   ) {
+    if (connectionActionsBusy) return;
+    connectionActionPending = true;
     failure = '';
     try {
       await waitForVpnOperation(
@@ -704,10 +685,14 @@
     } catch (reason) {
       failureTitle = actionFailureTitles[action];
       failure = userFacingError(reason, 'Could not complete the container action.');
+    } finally {
+      connectionActionPending = false;
     }
   }
 
   async function removeVpn(vpn: VpnSummary, confirmation: string) {
+    if (connectionActionsBusy) return;
+    connectionActionPending = true;
     failure = '';
     try {
       const operation = await client.removeVpn(vpn.id, confirmation);
@@ -717,6 +702,7 @@
       failureTitle = 'VPN removal failed';
       failure = userFacingError(reason, 'Could not remove this connection.');
     } finally {
+      connectionActionPending = false;
       try {
         prerequisites = await client.prerequisites();
       } catch (reason) {
@@ -776,7 +762,7 @@
         {#if activeTab === 'connections'}
           <button
             class="button add-connection"
-            disabled={!containerRuntimeReady}
+            disabled={!containerRuntimeReady || connectionActionsBusy}
             title={!containerRuntimeReady ? (containerRuntime?.message ?? 'Container runtime is unavailable.') : undefined}
             onclick={() => (showWizard = true)}
           ><Plus size={15} /> Add connection</button>
@@ -877,30 +863,30 @@
           {#if showRouteControls}
             <div class="section-heading">
               <div>
-                <p class="eyebrow">{vpns.length ? 'Isolated connections' : 'Routing update'}</p>
-                <h2 id="vpn-title">{vpns.length ? 'Your connections' : 'Apply route changes'}</h2>
+                <p class="eyebrow">Isolated connections</p>
+                <h2 id="vpn-title">Your connections</h2>
               </div>
               <div class="route-actions">
                 <p>Each destination belongs to one connection.</p>
                 {#if hasPendingRoutes}
                   <button
                     class="button apply"
-                    disabled={activeOperation !== null || !singBoxServiceReady}
+                    disabled={connectionActionsBusy || !singBoxServiceReady}
                     title={!singBoxServiceReady ? 'The host routing service must be running before routes can be applied.' : undefined}
                     onclick={() => applyRoutes(false)}
                   >Apply pending routes</button>
                   {#if !singBoxServiceReady}
                     <small class="route-recommendation">
-                      {singBoxBinaryReady
-                        ? 'Set up or start the host routing service before applying routes.'
-                        : 'Install sing-box, then set up the routing service before applying routes.'}
-                      <button class="inline-link" onclick={() => (activeTab = 'troubleshooting')}>Open service setup</button>
+                      {pendingRouteGuidance.message}
+                      <button class="inline-link" onclick={() => (activeTab = 'troubleshooting')}>
+                        {pendingRouteGuidance.action}
+                      </button>
                     </small>
                   {/if}
                 {:else}
                   <button
                     class="button secondary"
-                    disabled={activeOperation !== null || !singBoxServiceReady}
+                    disabled={connectionActionsBusy || !singBoxServiceReady}
                     title={!singBoxServiceReady ? 'The host routing service must be running before routes can be reapplied.' : undefined}
                     onclick={() => applyRoutes(true)}
                   >Reapply all routes</button>
@@ -915,9 +901,7 @@
                 <VpnCard
                   {vpn}
                   runtimeAvailable={containerRuntimeReady}
-                  busy={activeOperation !== null || Boolean(vpnOperations[vpn.id])}
-                  stopping={Boolean(stoppingVpns[vpn.id])}
-                  allowStopWhileBusy={Boolean(vpnOperations[vpn.id])}
+                  busy={connectionActionsBusy}
                   onroutes={(item) => {
                     returnToRouteOverlaps = false;
                     selectedVpn = item;
@@ -943,7 +927,7 @@
               <div class="empty-mark"><Network size={25} /></div>
               <h3>No connections yet</h3>
               <p>Imported profiles stay on this machine; passwords use its credential vault.</p>
-              <button class="button" onclick={() => (showWizard = true)}>Add your first connection</button>
+              <button class="button" disabled={connectionActionsBusy} onclick={() => (showWizard = true)}>Add your first connection</button>
               <small>Profiles use VPN Hub application data. Passwords do not.</small>
             </div>
           {/if}
@@ -952,7 +936,7 @@
           <div id="troubleshooting" role="tabpanel">
             <PrerequisitePanel
               report={prerequisites}
-              busy={checking || activeOperation !== null || hasVpnOperations}
+              busy={checking || connectionActionsBusy}
               oncheck={check}
               oninstall={installSingBox}
               onsetup={setupSingBoxService}
@@ -983,7 +967,7 @@
   <RouteOverlapDialog
     overlaps={routeOverlaps}
     {vpns}
-    busy={activeOperation !== null || hasVpnOperations}
+    busy={connectionActionsBusy}
     canApply={singBoxServiceReady}
     onclose={() => (routeOverlapDialogOpen = false)}
     onedit={editOverlappingRoutes}
@@ -1005,7 +989,7 @@
 {#if vpnToRemove}
   <RemoveVpnDialog
     vpn={vpnToRemove}
-    busy={activeOperation !== null || Boolean(vpnOperations[vpnToRemove.id])}
+    busy={connectionActionsBusy}
     onclose={() => (vpnToRemove = null)}
     onconfirm={removeVpn}
   />

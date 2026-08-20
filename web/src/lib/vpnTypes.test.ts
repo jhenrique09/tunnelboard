@@ -5,6 +5,7 @@ import type {
   AuthMethod,
   ContainerIdentity,
   DriverInfo,
+  OperationRecord,
   VpnStatus,
   VpnSummary
 } from './api/types';
@@ -14,14 +15,66 @@ import {
   canRestart,
   canStart,
   canStop,
+  connectionSetupStatus,
   credentialLookupWarning,
   formatCountdown,
   identityWarning,
   isBrowserSignIn,
   isContainerRunning,
   gatewayFields,
-  pendingOperatorSignIn
+  helperUpdateCopy,
+  hostRoutingGuidance,
+  pendingOperatorSignIn,
+  profileSelectionError
 } from './vpnTypes';
+
+describe('connection profile selection', () => {
+  const openvpn = {
+    label: 'OpenVPN',
+    profile_suffix: '.ovpn'
+  } as DriverInfo;
+
+  it('rejects a mismatched extension before review', () => {
+    expect(profileSelectionError(openvpn, 'connection.xml')).toBe(
+      'Choose a .ovpn profile for OpenVPN.'
+    );
+    expect(profileSelectionError(openvpn, 'connection.OVPN')).toBeNull();
+  });
+
+  it('accepts only XML profiles for Azure', () => {
+    const azure = {
+      label: 'Azure VPN (Microsoft Entra ID)',
+      profile_suffix: '.xml'
+    } as DriverInfo;
+
+    expect(profileSelectionError(azure, 'azurevpnconfig.XML')).toBeNull();
+    expect(profileSelectionError(azure, 'connection.ovpn')).toBe(
+      'Choose a .xml profile for Azure VPN (Microsoft Entra ID).'
+    );
+  });
+});
+
+describe('connection setup status', () => {
+  const operation = (step: string, status = 'running') =>
+    ({ step, status }) as OperationRecord;
+
+  it('hides image and container implementation details', () => {
+    expect(connectionSetupStatus(operation('building_image'))).toBe('Preparing connection');
+    expect(connectionSetupStatus(operation('importing_image'))).toBe('Preparing connection');
+    expect(connectionSetupStatus(operation('starting_container'))).toBe('Starting connection');
+    expect(connectionSetupStatus(operation('testing_connection'))).toBe('Checking connection');
+  });
+});
+
+describe('routing helper guidance', () => {
+  it('describes an outdated helper as an update', () => {
+    expect(helperUpdateCopy('7', '8')).toBe('Update from version 7 to 8');
+    expect(hostRoutingGuidance(true, true)).toEqual({
+      message: 'Update the routing helper before applying routes.',
+      action: 'Open helper update'
+    });
+  });
+});
 
 const fortinetDriver = {
   kind: 'fortinet',

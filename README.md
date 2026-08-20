@@ -517,10 +517,11 @@ Funcionalidades disponíveis nesta fase:
   macOS, a interface explica por que a TUN exige privilégio, que será instalado um
   helper restrito e que a API continuará sem privilégio;
 - assistente para importar um perfil OpenVPN, arquivos externos referenciados e
-  credenciais opcionais;
+  credenciais opcionais; a extensão é validada antes do review, e uma falha anterior
+  ao salvamento permite voltar sem perder os campos preenchidos;
 - armazenamento local do perfil com permissões restritas e credenciais duráveis no
   cofre nativo do sistema operacional;
-- criação assíncrona, início do container e teste de health/SOCKS;
+- criação assíncrona com progresso conciso, início do container e teste de health;
 - resolução do domínio do endpoint OpenVPN antes de cada início ou reinício;
 - dashboard com polling visível a cada dez segundos, status, uptimes, health,
   reinícios e último erro; o processo da bandeja continua monitorando transições em
@@ -530,7 +531,8 @@ Funcionalidades disponíveis nesta fase:
 - leitor local das últimas 500 linhas por serviço do projeto Compose, reunindo
   `tunnel` e `socks`, com atualização manual;
 - start, stop, restart, exclusão somente do container e remoção completa da VPN com
-  confirmação digitada;
+  confirmação digitada; enquanto uma ação está sendo enviada ou executada, as demais
+  ações de conexão ficam bloqueadas;
 - painel **Debug** disponível somente para containers em execução, com terminal
   xterm.js ligado a um PTY/ConPTY real, ping, traceroute e curl verboso; o terminal
   ocupa a área útil do diálogo, suporta sinais como `Ctrl+C`, redimensionamento,
