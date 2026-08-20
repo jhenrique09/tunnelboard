@@ -161,16 +161,17 @@ class VpnHubApplication:
     async def monitor_connections(self) -> None:
         while True:
             try:
-                settings = await asyncio.to_thread(load_settings, self.config_path)
-                _runtime, observations = await asyncio.to_thread(
-                    self.containers.inspect_all_with_runtime, settings
-                )
-                await asyncio.to_thread(self.observe_statuses, settings, observations)
+                await asyncio.to_thread(self.poll_connections)
             except asyncio.CancelledError:
                 raise
             except Exception:
                 pass
             await asyncio.sleep(5)
+
+    def poll_connections(self) -> None:
+        settings = load_settings(self.config_path)
+        _runtime, observations = self.containers.inspect_all_with_runtime(settings)
+        self.observe_statuses(settings, observations)
 
     def observe_statuses(self, settings, observations):
         transition_messages = {

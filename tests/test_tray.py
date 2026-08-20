@@ -7,6 +7,7 @@ from unittest.mock import patch
 from vpnhub.errors import VpnHubError
 from vpnhub.tray import (
     AutostartManager,
+    DesktopTrayController,
     LifecycleController,
     MacOSActionNotificationCenter,
     TrayApplication,
@@ -107,7 +108,8 @@ class AutostartManagerTestCase(unittest.TestCase):
                     self.assertTrue(manager.enabled())
                     self.assertIn(b"VPNHubManaged", manager.path.read_bytes())
                     self.assertEqual(manager.path.stat().st_mode & 0o777, 0o600)
-                    self.assertIn("vpnhub.tray", manager.path.read_text())
+                    self.assertIn("vpnhub.desktop", manager.path.read_text())
+                    self.assertIn("--tray-only", manager.path.read_text())
 
                     manager.disable()
                     self.assertFalse(manager.path.exists())
@@ -167,6 +169,41 @@ class AutostartManagerTestCase(unittest.TestCase):
             command,
             '"/Project Root/python" "value\\$with\\`characters"',
         )
+
+    def test_packaged_autostart_uses_the_installed_executable(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            executable = root / "VPN Hub"
+            manager = AutostartManager(
+                root / "clients.json",
+                port=8844,
+                system="Darwin",
+                home=root / "home",
+                project_root=root,
+                installed_executable=executable,
+            )
+
+            self.assertEqual(manager.arguments, [str(executable), "--tray-only"])
+
+
+class DesktopTrayControllerTestCase(unittest.TestCase):
+    def test_quit_exits_the_presentation_without_stopping_network(self):
+        calls = []
+
+        class Lifecycle:
+            def stop_all(self):
+                calls.append("stop")
+
+        tray = DesktopTrayController(
+            on_open=lambda: calls.append("open"),
+            on_quit=lambda: calls.append("quit"),
+            lifecycle=Lifecycle(),
+            autostart=SimpleNamespace(enabled=lambda: False),
+        )
+
+        tray._quit()
+
+        self.assertEqual(calls, ["quit"])
 
 
 class TrayApplicationTestCase(unittest.TestCase):

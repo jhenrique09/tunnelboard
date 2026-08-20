@@ -9,6 +9,7 @@ interface BridgeEnvelope<T> {
 
 interface DesktopBridgeApi {
   handshake(correlation: string): Promise<BridgeEnvelope<{ token: string }>>;
+  open_external(token: string, correlation: string, url: string): Promise<BridgeEnvelope<{ opened: boolean }>>;
   invoke(token: string, correlation: string, operation: OperationName, payload: OperationPayload): Promise<BridgeEnvelope<unknown>>;
   upload_begin(token: string, correlation: string, name: string, size: number, kind: 'profile' | 'support'): Promise<BridgeEnvelope<{ upload_id: string }>>;
   upload_chunk(token: string, correlation: string, uploadId: string, data: string, final: boolean): Promise<BridgeEnvelope<unknown>>;
@@ -120,7 +121,9 @@ export function resolveDesktopBootstrap(): Promise<DesktopBootstrap | null> {
   const current = desktopBootstrap();
   if (current) return Promise.resolve(current);
   if (bootstrapPromise) return bootstrapPromise;
-  const desktopRequested = new URLSearchParams(window.location.search).get('vpnhub_transport') === 'pywebview';
+  const desktopRequested =
+    new URLSearchParams(window.location.search).get('vpnhub_transport') === 'pywebview' ||
+    window.location.hash.includes('vpnhub_transport=pywebview');
   if (!desktopRequested) return Promise.resolve(null);
   bootstrapPromise = new Promise((resolve, reject) => {
     const connect = async () => {
@@ -139,6 +142,13 @@ export function resolveDesktopBootstrap(): Promise<DesktopBootstrap | null> {
     else window.addEventListener('pywebviewready', () => void connect(), { once: true });
   });
   return bootstrapPromise;
+}
+
+export async function openExternalUrl(url: string): Promise<boolean> {
+  const desktop = await resolveDesktopBootstrap();
+  if (!desktop) return false;
+  unwrap(await desktop.api.open_external(desktop.token, correlation(), url));
+  return true;
 }
 
 export { bytesToBase64, correlation, unwrap };

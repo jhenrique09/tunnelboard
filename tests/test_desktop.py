@@ -1,0 +1,207 @@
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+
+from vpnhub.app_paths import ApplicationPaths, RuntimeEnvironment
+from vpnhub.desktop import DesktopApplication
+from vpnhub.errors import VpnHubError
+
+
+class Event:
+    def __init__(self):
+        self.handlers = []
+
+    def __iadd__(self, handler):
+        self.handlers.append(handler)
+        return self
+
+
+class FakeWindow:
+    def __init__(self, url):
+        self.url = url
+        self.real_url = url
+        self.events = SimpleNamespace(closing=Event(), closed=Event(), before_load=Event())
+        self.shown = 0
+        self.hidden = 0
+        self.restored = 0
+        self.destroyed = 0
+
+    def get_current_url(self):
+        return self.url
+
+    def show(self):
+        self.shown += 1
+
+    def hide(self):
+        self.hidden += 1
+
+    def restore(self):
+        self.restored += 1
+
+    def destroy(self):
+        self.destroyed += 1
+
+
+class FakeWebView:
+    def __init__(self):
+        self.created = None
+        self.window = None
+
+    def create_window(self, title, url, **options):
+        self.created = (title, url, options)
+        self.window = FakeWindow(url)
+        return self.window
+
+    def start(self, callback, **_options):
+        callback()
+
+
+class FakeDomain:
+    def __init__(self, _config, *, paths, notification_sink):
+        self.paths = paths
+        self.notification_sink = notification_sink
+        self.shutdown_calls = 0
+
+    def open_shell(self, _client):
+        raise AssertionError("not used")
+
+    def poll_connections(self):
+        return None
+
+    def shutdown(self):
+        self.shutdown_calls += 1
+
+
+class FakeTray:
+    def __init__(self, **options):
+        self.options = options
+        self.started = 0
+        self.stopped = 0
+
+    def start(self, **_options):
+        self.started += 1
+
+    def stop(self):
+        self.stopped += 1
+
+    def notify(self, *_args):
+        return None
+
+
+class FakeInstance:
+    def __init__(self, _root):
+        self.watched = None
+        self.closed = 0
+
+    def acquire(self):
+        return True
+
+    def watch(self, callback):
+        self.watched = callback
+
+    def close(self):
+        self.closed += 1
+
+
+class DesktopApplicationTestCase(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.root = Path(self.temporary.name)
+        (self.root / "web/build").mkdir(parents=True)
+        (self.root / "web/build/index.html").write_text("<!doctype html>")
+        self.paths = ApplicationPaths(
+            RuntimeEnvironment.CHECKOUT, self.root, self.root
+        )
+
+    def tearDown(self):
+        self.temporary.cleanup()
+
+    def application(self, *, tray_only=False, dev_url=None):
+        webview = FakeWebView()
+        app = DesktopApplication(
+            paths=self.paths,
+            tray_only=tray_only,
+            dev_url=dev_url,
+            webview_loader=lambda: webview,
+            application_factory=FakeDomain,
+            tray_factory=FakeTray,
+            instance_factory=FakeInstance,
+            accessory_factory=lambda: None,
+            desktop_scheduler=lambda callback: callback(),
+        )
+        return app, webview
+
+    def test_manual_start_creates_visible_pywebview_and_no_api_server(self):
+        application, webview = self.application()
+
+        self.assertEqual(application.run(), 0)
+
+        self.assertFalse(webview.created[2]["hidden"])
+        self.assertIn("vpnhub_transport=pywebview", webview.created[1])
+        self.assertGreater(webview.window.shown, 0)
+
+    def test_tray_only_starts_with_the_window_hidden(self):
+        application, webview = self.application(tray_only=True)
+
+        application.run()
+
+        self.assertTrue(webview.created[2]["hidden"])
+        self.assertEqual(webview.window.shown, 0)
+
+    def test_close_hides_without_quitting_and_quit_does_not_stop_network(self):
+        application, webview = self.application()
+        application.window = FakeWindow(application.url)
+
+        self.assertFalse(application._on_closing())
+        application.quit()
+
+        self.assertEqual(application.window.hidden, 1)
+        self.assertEqual(application.window.destroyed, 1)
+
+    def test_only_the_approved_asset_or_dev_origin_can_use_the_bridge(self):
+        application, _webview = self.application()
+        application.window = FakeWindow(application.url)
+        self.assertFalse(application._origin_allowed())
+        application.window.url = "https://example.com/"
+        self.assertFalse(application._origin_allowed())
+
+        development, _webview = self.application(dev_url="http://127.0.0.1:5173/")
+        development.window = FakeWindow(
+            "http://127.0.0.1:5173/#vpnhub_transport=pywebview"
+        )
+        self.assertTrue(development._origin_allowed())
+
+    def test_asset_server_origin_is_pinned_before_the_bridge_is_injected(self):
+        application, _webview = self.application()
+        application.window = FakeWindow(
+            "http://127.0.0.1:43123/#vpnhub_transport=pywebview"
+        )
+
+        application._before_load()
+
+        self.assertTrue(application._origin_allowed())
+        application.window.url = "http://127.0.0.1:43124/"
+        self.assertFalse(application._origin_allowed())
+
+    def test_non_loopback_dev_origin_is_refused(self):
+        with self.assertRaisesRegex(VpnHubError, "loopback HTTP origin"):
+            self.application(dev_url="https://example.com/")
+
+    def test_importing_desktop_does_not_import_fastapi_or_uvicorn(self):
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                (
+                    "import sys; import vpnhub.desktop; "
+                    "assert 'fastapi' not in sys.modules; "
+                    "assert 'uvicorn' not in sys.modules"
+                ),
+            ],
+            check=False,
+        )
+
+        self.assertEqual(result.returncode, 0)

@@ -24,6 +24,7 @@
   import ServiceLogsDialog from '$lib/components/ServiceLogsDialog.svelte';
   import VpnCard from '$lib/components/VpnCard.svelte';
   import { VPN_STATUS_POLL_INTERVAL_MS, shouldPollVpnStatus } from '$lib/statusPolling';
+  import { openExternalUrl } from '$lib/api/pywebviewTransport';
 
   const client = new VpnHubClient();
   let prerequisites = $state<PrerequisiteReport | null>(null);
@@ -65,6 +66,21 @@
     danger?: boolean;
     action: () => void;
   } | null>(null);
+
+  function openDesktopLink(event: MouseEvent) {
+    const anchor = event.target instanceof Element
+      ? event.target.closest<HTMLAnchorElement>('a[target="_blank"]')
+      : null;
+    if (!anchor?.href) return;
+    const desktopRequested =
+      new URLSearchParams(window.location.search).get('vpnhub_transport') === 'pywebview' ||
+      window.location.hash.includes('vpnhub_transport=pywebview');
+    if (!desktopRequested) {
+      return;
+    }
+    event.preventDefault();
+    void openExternalUrl(anchor.href);
+  }
   const singBoxServiceReady = $derived(
     prerequisites?.checks.find((check) => check.id === 'sing_box_service')?.status === 'ready'
   );
@@ -566,6 +582,7 @@
 
   onMount(() => {
     void load();
+    document.addEventListener('click', openDesktopLink);
     const refreshWhenVisible = () => {
       if (shouldPollVpnStatus(
         document.visibilityState,
@@ -582,6 +599,7 @@
     return () => {
       window.clearInterval(polling);
       document.removeEventListener('visibilitychange', refreshWhenVisible);
+      document.removeEventListener('click', openDesktopLink);
     };
   });
 </script>
@@ -593,7 +611,7 @@
 
 <div class="shell">
   <aside>
-    <a class="brand" href="/" aria-label="VPN Hub home">
+    <a class="brand" href="#dashboard" aria-label="VPN Hub home">
       <span>VH</span>
       <strong>VPN HUB</strong>
     </a>

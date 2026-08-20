@@ -19,7 +19,6 @@ from .containers import ContainerService
 from .core import DEFAULT_CONFIG, ROOT, load_settings
 from .errors import VpnHubError
 from .host_tun import host_tun_provider
-from .web import create_server
 
 
 AUTOSTART_MARKER = "VPNHubManaged"
@@ -116,6 +115,7 @@ class AutostartManager:
         home: Path | None = None,
         python_executable: Path | None = None,
         project_root: Path = ROOT,
+        installed_executable: Path | None = None,
     ) -> None:
         self.config_path = config_path.resolve()
         self.port = port
@@ -128,6 +128,7 @@ class AutostartManager:
             os.path.abspath(python_executable or sys.executable)
         )
         self.project_root = project_root.resolve()
+        self.installed_executable = installed_executable
 
     @property
     def path(self) -> Path:
@@ -145,14 +146,15 @@ class AutostartManager:
 
     @property
     def arguments(self) -> list[str]:
+        if self.installed_executable is not None:
+            return [str(self.installed_executable), "--tray-only"]
         return [
             str(self.python_executable),
             "-m",
-            "vpnhub.tray",
+            "vpnhub.desktop",
+            "--tray-only",
             "--config",
             str(self.config_path),
-            "--port",
-            str(self.port),
         ]
 
     def _content(self) -> bytes:
@@ -408,6 +410,140 @@ def show_cleanup_failure_dialog(message: str) -> str:
         ) from error
 
 
+class DesktopTrayController:
+    """Desktop tray presentation with no web server and no implicit network stop."""
+
+    def __init__(
+        self,
+        *,
+        on_open: Callable[[], None],
+        on_quit: Callable[[], None],
+        lifecycle: LifecycleController,
+        autostart: AutostartManager,
+        browser_opener: Callable[[str], Any] = webbrowser.open,
+    ) -> None:
+        self.on_open = on_open
+        self.on_quit = on_quit
+        self.lifecycle = lifecycle
+        self.autostart = autostart
+        self.browser_opener = browser_opener
+        self.icon: Any | None = None
+        self.action_notifications: MacOSActionNotificationCenter | None = None
+        self._busy = False
+        self._lock = threading.Lock()
+
+    def start(self, *, macos_application: Any | None = None) -> None:
+        pystray = load_tray_backend()
+        if macos_application is not None:
+            try:
+                self.action_notifications = MacOSActionNotificationCenter(
+                    self.browser_opener
+                )
+            except (OSError, VpnHubError):
+                self.action_notifications = None
+        stop_menu = pystray.Menu(
+            pystray.MenuItem(
+                "VPN containers",
+                lambda *_args: self._background(
+                    self.lifecycle.stop_containers, "VPN containers stopped"
+                ),
+                enabled=self._idle,
+            ),
+            pystray.MenuItem(
+                "sing-box routing",
+                lambda *_args: self._background(
+                    self.lifecycle.stop_sing_box, "sing-box stopped"
+                ),
+                enabled=self._idle,
+            ),
+            pystray.MenuItem(
+                "Everything",
+                lambda *_args: self._background(
+                    self.lifecycle.stop_all, "All connections stopped"
+                ),
+                enabled=self._idle,
+            ),
+        )
+        menu = pystray.Menu(
+            pystray.MenuItem("Open VPN Hub", lambda *_args: self.on_open(), default=True),
+            pystray.MenuItem(
+                "Start automatically at login",
+                self._toggle_autostart,
+                checked=lambda _item: self.autostart.enabled(),
+            ),
+            pystray.MenuItem("Stop", stop_menu),
+            pystray.Menu.SEPARATOR,
+            pystray.MenuItem("Quit VPN Hub", self._quit),
+        )
+        options = (
+            {"darwin_nsapplication": macos_application}
+            if macos_application is not None
+            else {}
+        )
+        self.icon = pystray.Icon(
+            "vpnhub", generic_icon(), "VPN Hub", menu, **options
+        )
+        self.icon.run_detached()
+
+    def stop(self) -> None:
+        if self.icon is not None:
+            self.icon.stop()
+
+    def notify(self, title: str, message: str, action_url: str | None = None) -> None:
+        safe_action = safe_browser_action_url(action_url)
+        if safe_action is not None and self.action_notifications is not None:
+            try:
+                self.action_notifications.notify(title, message, safe_action)
+                return
+            except Exception:
+                pass
+        if self.icon is not None and getattr(self.icon, "HAS_NOTIFICATION", False):
+            try:
+                self.icon.notify(message, title)
+                return
+            except Exception:
+                pass
+        print(f"{title}: {message}", file=sys.stderr)
+
+    def _idle(self, _item: Any = None) -> bool:
+        with self._lock:
+            return not self._busy
+
+    def _background(self, action: Callable[[], str], success: str) -> None:
+        if not self._idle():
+            return
+        with self._lock:
+            self._busy = True
+
+        def work() -> None:
+            try:
+                action()
+                self.notify("VPN Hub", success)
+            except (OSError, VpnHubError) as error:
+                self.notify("VPN Hub — action failed", str(error))
+            finally:
+                with self._lock:
+                    self._busy = False
+                if self.icon is not None:
+                    self.icon.update_menu()
+
+        threading.Thread(target=work, name="vpnhub-tray-action", daemon=True).start()
+
+    def _toggle_autostart(self, *_args: Any) -> None:
+        try:
+            if self.autostart.enabled():
+                self.autostart.disable()
+            else:
+                self.autostart.enable()
+        except (OSError, VpnHubError) as error:
+            self.notify("VPN Hub — autostart failed", str(error))
+        if self.icon is not None:
+            self.icon.update_menu()
+
+    def _quit(self, *_args: Any) -> None:
+        self.on_quit()
+
+
 class TrayApplication:
     def __init__(
         self,
@@ -417,7 +553,7 @@ class TrayApplication:
         open_browser: bool = False,
         controller: LifecycleController | None = None,
         autostart: AutostartManager | None = None,
-        server_factory=create_server,
+        server_factory=None,
         browser_opener: Callable[[str], Any] = webbrowser.open,
         cleanup_failure_dialog: Callable[[str], str] = show_cleanup_failure_dialog,
         action_notification_factory=MacOSActionNotificationCenter,
@@ -428,6 +564,10 @@ class TrayApplication:
         self.open_browser_on_start = open_browser
         self.controller = controller or LifecycleController(config_path)
         self.autostart = autostart or AutostartManager(config_path, port=port)
+        if server_factory is None:
+            from .web import create_server
+
+            server_factory = create_server
         self.server = server_factory(
             config_path,
             port=port,

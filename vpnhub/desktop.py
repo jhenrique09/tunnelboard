@@ -1,0 +1,336 @@
+"""pywebview desktop entry point with no HTTP application listener."""
+
+from __future__ import annotations
+
+import argparse
+import platform
+import secrets
+import sys
+import threading
+from pathlib import Path
+from typing import Any, Callable
+from urllib.parse import parse_qs, unquote, urlparse
+
+from .app_paths import ApplicationPaths, DEFAULT_PATHS
+from .application import VpnHubApplication
+from .desktop_bridge import DesktopBridge
+from .errors import VpnHubError
+from .single_instance import SingleInstance
+from .tray import (
+    AutostartManager,
+    DesktopTrayController,
+    LifecycleController,
+    configure_macos_accessory_application,
+)
+
+
+DESKTOP_FRAGMENT = "vpnhub_transport=pywebview"
+
+
+def load_webview() -> Any:
+    try:
+        import webview
+    except ImportError as error:
+        raise VpnHubError(
+            "desktop support is missing; install the desktop dependency group"
+        ) from error
+    return webview
+
+
+def desktop_backend(system: str | None = None) -> str:
+    selected = system or platform.system()
+    try:
+        return {"Darwin": "cocoa", "Windows": "edgechromium", "Linux": "gtk"}[selected]
+    except KeyError as error:
+        raise VpnHubError(f"desktop mode is not supported on {selected}") from error
+
+
+def schedule_desktop_callback(callback: Callable[[], None]) -> None:
+    """Run Cocoa work on its main thread and other backends immediately."""
+    if platform.system() != "Darwin":
+        callback()
+        return
+    try:
+        from PyObjCTools.AppHelper import callAfter
+    except ImportError as error:  # pragma: no cover - installation failure
+        raise VpnHubError("macOS desktop scheduler is missing") from error
+    callAfter(callback)
+
+
+class DesktopMonitor:
+    """Run the shared status observation without an asyncio or HTTP server."""
+
+    def __init__(self, application: VpnHubApplication, interval: float = 5.0) -> None:
+        self.application = application
+        self.interval = interval
+        self.stop_event = threading.Event()
+        self.thread: threading.Thread | None = None
+
+    def start(self) -> None:
+        def run() -> None:
+            while not self.stop_event.is_set():
+                try:
+                    self.application.poll_connections()
+                except Exception:
+                    pass
+                self.stop_event.wait(self.interval)
+
+        self.thread = threading.Thread(
+            target=run,
+            name="vpnhub-desktop-monitor",
+            daemon=True,
+        )
+        self.thread.start()
+
+    def stop(self) -> None:
+        self.stop_event.set()
+        if self.thread is not None:
+            self.thread.join(timeout=2)
+            self.thread = None
+
+
+class DesktopApplication:
+    """Coordinate pywebview, tray, single-instance activation and shared services."""
+
+    def __init__(
+        self,
+        *,
+        paths: ApplicationPaths = DEFAULT_PATHS,
+        config_path: Path | None = None,
+        tray_only: bool = False,
+        dev_url: str | None = None,
+        webview_loader: Callable[[], Any] = load_webview,
+        application_factory=VpnHubApplication,
+        tray_factory=DesktopTrayController,
+        instance_factory=SingleInstance,
+        accessory_factory=configure_macos_accessory_application,
+        desktop_scheduler=schedule_desktop_callback,
+    ) -> None:
+        self.paths = paths
+        self.config_path = config_path or paths.config
+        self.tray_only = tray_only
+        self.dev_url = self._validate_dev_url(dev_url) if dev_url else None
+        self.webview_loader = webview_loader
+        self.application_factory = application_factory
+        self.tray_factory = tray_factory
+        self.instance = instance_factory(paths.runtime)
+        self.accessory_factory = accessory_factory
+        self.desktop_scheduler = desktop_scheduler
+        self.window: Any | None = None
+        self.bridge: DesktopBridge | None = None
+        self.application: VpnHubApplication | None = None
+        self.tray: DesktopTrayController | None = None
+        self.monitor: DesktopMonitor | None = None
+        self._quitting = False
+        self._approved_origin: tuple[str, str, int | None] | None = None
+
+    @property
+    def url(self) -> str:
+        if self.dev_url is not None:
+            return f"{self.dev_url}#{DESKTOP_FRAGMENT}"
+        index = (self.paths.web / "index.html").resolve()
+        if not index.is_file():
+            raise VpnHubError(
+                f"compiled web UI not found at {index}; run npm --prefix web run build"
+            )
+        return f"{index}#{DESKTOP_FRAGMENT}"
+
+    def run(self) -> int:
+        if self.paths.bundled:
+            self.paths.initialize_data()
+        if not self.instance.acquire():
+            self.instance.activate_existing()
+            return 0
+        webview = self.webview_loader()
+        try:
+            self.application = self.application_factory(
+                self.config_path,
+                paths=self.paths,
+                notification_sink=self._notify,
+            )
+            self.bridge = DesktopBridge(
+                self.application,
+                owner=secrets.token_urlsafe(24),
+                origin_checker=self._origin_allowed,
+            )
+            self.window = webview.create_window(
+                "VPN Hub",
+                self.url,
+                js_api=self.bridge,
+                width=1280,
+                height=820,
+                min_size=(900, 620),
+                hidden=self.tray_only,
+                confirm_close=False,
+                background_color="#071017",
+            )
+            self.window.events.closing += self._on_closing
+            self.window.events.closed += self._on_closed
+            self.window.events.before_load += self._before_load
+            webview.start(self._started, gui=desktop_backend(), debug=False)
+            return 0
+        finally:
+            self._cleanup()
+
+    def open_window(self) -> None:
+        if self.window is None:
+            return
+        try:
+            self.window.show()
+            self.window.restore()
+        except Exception:
+            pass
+
+    def quit(self) -> None:
+        self._quitting = True
+        if self.window is not None:
+            try:
+                self.window.destroy()
+            except Exception:
+                pass
+
+    def _started(self) -> None:
+        if self.application is None:
+            return
+        lifecycle = LifecycleController(self.config_path)
+        executable = Path(sys.executable) if bool(getattr(sys, "frozen", False)) else None
+        autostart = AutostartManager(
+            self.config_path,
+            port=8844,
+            project_root=self.paths.data_root,
+            installed_executable=executable,
+        )
+        self.tray = self.tray_factory(
+            on_open=self.open_window,
+            on_quit=self.quit,
+            lifecycle=lifecycle,
+            autostart=autostart,
+        )
+        self.desktop_scheduler(self._start_tray)
+        self.instance.watch(self.open_window)
+        self.monitor = DesktopMonitor(self.application)
+        self.monitor.start()
+        if not self.tray_only:
+            self.open_window()
+
+    def _start_tray(self) -> None:
+        if self.tray is None or self._quitting:
+            return
+        macos_application = self.accessory_factory()
+        self.tray.start(macos_application=macos_application)
+
+    def _notify(self, title: str, message: str, action_url: str | None = None) -> None:
+        if self.tray is not None:
+            self.tray.notify(title, message, action_url)
+
+    def _on_closing(self) -> bool:
+        if self._quitting:
+            return True
+        if self.window is not None:
+            self.window.hide()
+        return False
+
+    def _on_closed(self) -> None:
+        if self.bridge is not None:
+            self.bridge.close()
+
+    def _origin_allowed(self) -> bool:
+        if self.window is None:
+            return False
+        current = self.window.get_current_url()
+        if not isinstance(current, str):
+            return False
+        parsed = urlparse(current)
+        if self.dev_url is not None:
+            expected = urlparse(self.dev_url)
+            return (
+                parsed.scheme == expected.scheme
+                and parsed.hostname == expected.hostname
+                and parsed.port == expected.port
+                and parsed.username is None
+                and parsed.password is None
+            )
+        if parsed.scheme == "file":
+            return Path(unquote(parsed.path)).resolve() == (
+                self.paths.web / "index.html"
+            ).resolve()
+        return (
+            self._approved_origin is not None
+            and (parsed.scheme, parsed.hostname or "", parsed.port)
+            == self._approved_origin
+        )
+
+    def _before_load(self) -> None:
+        if self.window is None or self.dev_url is not None or self._approved_origin is not None:
+            return
+        # pywebview exposes the resolved asset-server URL before its native view
+        # is ready. Calling get_current_url here waits for that same startup event
+        # and deadlocks the bridge injection.
+        current = getattr(self.window, "real_url", None)
+        if not isinstance(current, str):
+            return
+        parsed = urlparse(current)
+        if (
+            parsed.scheme == "http"
+            and parsed.hostname in {"127.0.0.1", "localhost", "::1"}
+            and parsed.port is not None
+            and parsed.path in {"/", "/index.html"}
+        ):
+            self._approved_origin = (parsed.scheme, parsed.hostname, parsed.port)
+
+    def _cleanup(self) -> None:
+        if self.monitor is not None:
+            self.monitor.stop()
+            self.monitor = None
+        if self.bridge is not None:
+            self.bridge.close()
+            self.bridge = None
+        if self.tray is not None:
+            self.tray.stop()
+            self.tray = None
+        if self.application is not None:
+            self.application.shutdown()
+            self.application = None
+        self.instance.close()
+
+    @staticmethod
+    def _validate_dev_url(value: str) -> str:
+        parsed = urlparse(value)
+        if (
+            parsed.scheme != "http"
+            or parsed.hostname not in {"127.0.0.1", "localhost", "::1"}
+            or parsed.port is None
+            or parsed.username is not None
+            or parsed.password is not None
+            or parsed.fragment
+            or parse_qs(parsed.query)
+        ):
+            raise VpnHubError("desktop dev URL must be a plain loopback HTTP origin")
+        return value.rstrip("/") + "/"
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description="Run VPN Hub as a pywebview desktop app.")
+    parser.add_argument("--config", type=Path)
+    parser.add_argument("--tray-only", action="store_true")
+    parser.add_argument("--dev-url")
+    return parser
+
+
+def main(arguments: list[str] | None = None) -> int:
+    options = build_parser().parse_args(arguments)
+    paths = ApplicationPaths.detect()
+    try:
+        return DesktopApplication(
+            paths=paths,
+            config_path=options.config,
+            tray_only=options.tray_only,
+            dev_url=options.dev_url,
+        ).run()
+    except (OSError, VpnHubError) as error:
+        print(f"Error: {error}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

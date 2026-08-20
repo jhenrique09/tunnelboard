@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import webbrowser
 from collections.abc import Callable, Mapping
 from typing import Any
+from urllib.parse import urlparse
 
 from .application import VpnHubApplication
 from .application_models import (
@@ -34,6 +36,8 @@ class DesktopBridge:
         session: DesktopSession | None = None,
         uploads: DesktopUploadStore | None = None,
         shells: DesktopShellManager | None = None,
+        origin_checker: Callable[[], bool] | None = None,
+        external_opener: Callable[[str], Any] = webbrowser.open,
     ) -> None:
         if not owner:
             raise ValueError("desktop bridge owner must not be empty")
@@ -42,6 +46,8 @@ class DesktopBridge:
         self._session = session or DesktopSession()
         self.uploads = uploads or DesktopUploadStore(application.paths.staging)
         self.shells = shells or DesktopShellManager(application.open_shell)
+        self.origin_checker = origin_checker or (lambda: True)
+        self.external_opener = external_opener
         self._operations: dict[str, Callable[[dict[str, Any]], Any]] = {
             "system": lambda _payload: application.system_info(transport="pywebview"),
             "drivers": lambda _payload: application.drivers(),
@@ -96,6 +102,7 @@ class DesktopBridge:
         correlation = correlation_id if isinstance(correlation_id, str) else "invalid"
         try:
             correlation = validate_correlation_id(correlation_id)
+            self._validate_origin()
             return {
                 "ok": True,
                 "correlation_id": correlation,
@@ -107,6 +114,20 @@ class DesktopBridge:
                 400,
                 {"code": "invalid_request", "message": str(error)},
             )
+
+    def open_external(
+        self, token: object, correlation_id: object, url: object
+    ) -> dict[str, object]:
+        def open_url() -> dict[str, bool]:
+            if not isinstance(url, str) or len(url) > 4096:
+                raise VpnHubError("external URL is invalid")
+            parsed = urlparse(url)
+            if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+                raise VpnHubError("only HTTP and HTTPS links may open externally")
+            self.external_opener(url)
+            return {"opened": True}
+
+        return self._guarded(token, correlation_id, open_url)
 
     def upload_begin(
         self,
@@ -224,6 +245,7 @@ class DesktopBridge:
         try:
             self._session.validate(token)
             correlation = validate_correlation_id(correlation_id)
+            self._validate_origin()
             return {"ok": True, "correlation_id": correlation, "result": operation()}
         except RouteConflictError as error:
             return self._failure(correlation, 409, error.to_dict())
@@ -237,6 +259,7 @@ class DesktopBridge:
                     "runtime": error.availability.to_dict(),
                 },
             )
+
         except VpnHubError as error:
             return self._failure(
                 correlation,
@@ -255,6 +278,10 @@ class DesktopBridge:
                 500,
                 {"code": "internal_error", "message": "The desktop operation failed"},
             )
+
+    def _validate_origin(self) -> None:
+        if not self.origin_checker():
+            raise VpnHubError("the desktop page origin is not allowed")
 
     @staticmethod
     def _failure(correlation: str, status: int, body: dict[str, object]):

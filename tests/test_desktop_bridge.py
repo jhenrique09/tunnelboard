@@ -83,6 +83,50 @@ class DesktopBridgeTestCase(unittest.TestCase):
         self.assertTrue(handshake["ok"])
         self.assertEqual(handshake["result"]["token"], self.session.token)
 
+    def test_origin_is_checked_before_handshake_and_every_call(self):
+        bridge = DesktopBridge(
+            self.application,
+            owner="window-b",
+            origin_checker=lambda: False,
+        )
+        try:
+            handshake = bridge.handshake(self.correlation)
+            call = bridge.invoke(
+                bridge.session_token, self.correlation, "system", {}
+            )
+        finally:
+            bridge.close()
+
+        self.assertFalse(handshake["ok"])
+        self.assertFalse(call["ok"])
+        self.assertIn("origin", call["error"]["message"])
+
+    def test_only_http_links_open_in_the_system_browser(self):
+        opened = []
+        bridge = DesktopBridge(
+            self.application,
+            owner="window-b",
+            session=DesktopSession("t" * 43),
+            external_opener=opened.append,
+        )
+        try:
+            accepted = bridge.open_external(
+                bridge.session_token,
+                self.correlation,
+                "https://login.example.com/authorize",
+            )
+            refused = bridge.open_external(
+                bridge.session_token,
+                self.correlation,
+                "file:///private/path",
+            )
+        finally:
+            bridge.close()
+
+        self.assertTrue(accepted["ok"])
+        self.assertFalse(refused["ok"])
+        self.assertEqual(opened, ["https://login.example.com/authorize"])
+
     def test_upload_is_staged_bounded_consumed_and_removed(self):
         started = self.bridge.upload_begin(
             self.session.token,

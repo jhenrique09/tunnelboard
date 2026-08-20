@@ -60,13 +60,18 @@ class IntegratedWebServerTestCase(unittest.TestCase):
         diagnostics = (
             root / "web/src/lib/components/DiagnosticsDialog.svelte"
         ).read_text(encoding="utf-8")
+        shell_transport = (
+            root / "web/src/lib/api/shellTransport.ts"
+        ).read_text(encoding="utf-8")
 
         self.assertIn("'style-src': ['self', 'unsafe-inline']", svelte_config)
         self.assertIn("'script-src': ['self']", svelte_config)
         self.assertIn("attachCustomKeyEventHandler(handleTerminalKey)", diagnostics)
-        self.assertIn("socket.send(Uint8Array.of(3))", diagnostics)
+        self.assertIn("shell?.write(Uint8Array.of(3))", diagnostics)
         self.assertIn("shellConnectionPending", diagnostics)
-        self.assertIn("if (socket !== nextSocket) return", diagnostics)
+        self.assertIn("if (shell !== nextShell) return", diagnostics)
+        self.assertIn("class ShellWebSocketTransport", shell_transport)
+        self.assertIn("class ShellBridgeTransport", shell_transport)
         self.assertIn("ws: true", vite_config)
 
     def test_application_dialogs_do_not_use_browser_confirm_or_backdrop_close(self):
@@ -86,11 +91,13 @@ class IntegratedWebServerTestCase(unittest.TestCase):
         settings = (
             root / "web/src/lib/components/ConnectionSettingsDialog.svelte"
         ).read_text(encoding="utf-8")
-        client = (root / "web/src/lib/api/client.ts").read_text(encoding="utf-8")
+        http_transport = (
+            root / "web/src/lib/api/httpTransport.ts"
+        ).read_text(encoding="utf-8")
 
         self.assertIn("Replacement profile", settings)
         self.assertIn("Replacement certificates and keys", settings)
-        self.assertIn("form.set('profile', input.profile)", client)
+        self.assertIn("value.set('profile', payload.profile)", http_transport)
 
     def test_browser_profiles_hide_credentials_and_cards_keep_routes_with_actions(self):
         root = Path(__file__).resolve().parent.parent

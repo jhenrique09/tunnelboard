@@ -1,12 +1,12 @@
 import { sveltekit } from '@sveltejs/kit/vite';
 import { defineConfig } from 'vitest/config';
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   plugins: [sveltekit()],
   server: {
     host: '127.0.0.1',
     port: 5173,
-    proxy: {
+    proxy: mode === 'desktop' ? undefined : {
       '/api': {
         target: 'http://127.0.0.1:8844',
         ws: true
@@ -16,4 +16,4 @@ export default defineConfig({
   test: {
     include: ['src/**/*.test.ts']
   }
-});
+}));
