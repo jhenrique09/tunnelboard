@@ -156,6 +156,12 @@ export interface RouteConflict {
   existing: string;
 }
 
+export interface VpnRouteOverlap {
+  client: string;
+  route: string;
+  local_network: string;
+}
+
 export interface VpnSummary {
   id: string;
   name: string;

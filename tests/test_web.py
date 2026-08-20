@@ -151,6 +151,27 @@ class IntegratedWebServerTestCase(unittest.TestCase):
         ):
             self.assertIn(hidden, checks)
 
+    def test_route_overlap_card_identifies_connections_and_opens_a_repair_flow(self):
+        root = Path(__file__).resolve().parent.parent
+        page = (root / "web/src/routes/+page.svelte").read_text(encoding="utf-8")
+        checks = (
+            root / "web/src/lib/components/PrerequisitePanel.svelte"
+        ).read_text(encoding="utf-8")
+        dialog = (
+            root / "web/src/lib/components/RouteOverlapDialog.svelte"
+        ).read_text(encoding="utf-8")
+
+        self.assertIn("Active routes", page)
+        self.assertNotIn("Owned routes", page)
+        self.assertIn("Connections", checks)
+        self.assertIn("Review overlaps", checks)
+        self.assertIn("overlappingConnections", checks)
+        self.assertIn("Review overlapping VPN routes", dialog)
+        self.assertIn("Edit routes", dialog)
+        self.assertIn("Apply routes", dialog)
+        self.assertIn("overlap.local_network", dialog)
+        self.assertIn("client.prerequisites()", page)
+
     def test_application_menu_exposes_about_updates_and_persistent_settings(self):
         root = Path(__file__).resolve().parent.parent
         page = (root / "web/src/routes/+page.svelte").read_text(encoding="utf-8")

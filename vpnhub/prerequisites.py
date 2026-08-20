@@ -439,17 +439,28 @@ def check_prerequisites(
             for network in interface_networks
             if route.version == network.version and route.overlaps(network)
         ]
+        overlapping_route_count = len(
+            {(overlap["client"], overlap["route"]) for overlap in route_overlaps}
+        )
+        if overlapping_route_count == 1:
+            route_overlap_message = (
+                "1 VPN route overlaps a network attached to this host"
+            )
+        elif overlapping_route_count:
+            route_overlap_message = (
+                f"{overlapping_route_count} VPN routes overlap networks attached "
+                "to this host"
+            )
+        else:
+            route_overlap_message = (
+                "VPN routes do not overlap networks attached to this host"
+            )
         checks.append(
             CheckResult(
                 "vpn_route_networks",
                 "warning" if route_overlaps else "ready",
                 False,
-                (
-                    f"{len(route_overlaps)} VPN route overlap(s) a network attached "
-                    "to this host"
-                    if route_overlaps
-                    else "VPN routes do not overlap networks attached to this host"
-                ),
+                route_overlap_message,
                 (
                     "Use a local DNS alias for an exact TCP destination, or a domain "
                     "route when available. Direct IP ranges cannot be disambiguated."

@@ -1,10 +1,10 @@
 <script lang="ts">
-  import { ArrowLeftRight } from '@lucide/svelte';
-  import type { CheckResult, PrerequisiteReport } from '$lib/api/types';
+  import { ArrowLeftRight, ChevronRight } from '@lucide/svelte';
+  import type { CheckResult, PrerequisiteReport, VpnRouteOverlap } from '$lib/api/types';
   import StatusBadge from './StatusBadge.svelte';
 
   let {
-    report, busy, oncheck, oninstall, onsetup, onstop, onuninstall, onlogs
+    report, busy, oncheck, oninstall, onsetup, onstop, onuninstall, onlogs, onoverlaps
   }: {
     report: PrerequisiteReport;
     busy: boolean;
@@ -14,6 +14,7 @@
     onstop: () => void;
     onuninstall: () => void;
     onlogs: () => void;
+    onoverlaps: () => void;
   } = $props();
 
   const hiddenCheckIds = new Set([
@@ -27,6 +28,17 @@
     !hiddenCheckIds.has(check.id) &&
     (check.id !== 'macos_helper_runtime' || report.platform === 'Darwin')
   ));
+  const routeOverlaps = $derived.by(() => {
+    const reported = report.checks.find((check) => check.id === 'vpn_route_networks')?.details.overlaps;
+    if (!Array.isArray(reported)) return [];
+    return reported.filter((item): item is VpnRouteOverlap =>
+      typeof item === 'object' && item !== null &&
+      typeof item.client === 'string' &&
+      typeof item.route === 'string' &&
+      typeof item.local_network === 'string'
+    );
+  });
+  const overlappingConnections = $derived([...new Set(routeOverlaps.map((overlap) => overlap.client))]);
   const serviceState = $derived.by(() => {
     const reported = singBoxService?.details.service_state;
     if (reported === 'running' || reported === 'not_configured' || reported === 'stopped' || reported === 'failed' || reported === 'outdated') return reported;
@@ -136,7 +148,17 @@
           <StatusBadge status={check.status} />
           <h3>{checkTitle(check)}</h3>
           <p>{check.message}</p>
-          {#if check.remediation && check.status !== 'ready'}<small>{check.remediation}</small>{/if}
+          {#if check.id === 'vpn_route_networks' && routeOverlaps.length}
+            <div class="overlap-summary">
+              <small>Connections</small>
+              <p>{overlappingConnections.map((name) => `“${name}”`).join(', ')}</p>
+            </div>
+            <button class="review-action" disabled={busy} onclick={onoverlaps}>
+              Review overlaps <ChevronRight size={14} />
+            </button>
+          {:else if check.remediation && check.status !== 'ready'}
+            <small>{check.remediation}</small>
+          {/if}
         </article>
       {/each}
     </div>
@@ -173,6 +195,11 @@
   .check-grid h3 { margin: .9rem 0 .35rem; font-size: .92rem; }
   .check-grid p { margin: 0; font-size: .8rem; line-height: 1.45; }
   .check-grid small { display: block; margin-top: .65rem; color: var(--muted); font-size: .72rem; line-height: 1.45; }
+  .overlap-summary { margin-top: .75rem; padding-top: .7rem; border-top: 1px solid var(--line); }
+  .overlap-summary small { margin: 0 0 .25rem; color: var(--amber); font-size: .62rem; font-weight: 750; letter-spacing: .07em; text-transform: uppercase; }
+  .overlap-summary p { color: var(--text); font-size: .75rem; overflow-wrap: anywhere; }
+  .review-action { display: inline-flex; align-items: center; gap: .25rem; margin-top: .75rem; padding: 0; border: 0; color: var(--mint); background: transparent; font-size: .72rem; font-weight: 750; }
+  .review-action:hover:not(:disabled) { color: var(--text); }
   @media (max-width: 980px) {
     .routing-service { grid-template-columns: 1fr 1fr; }
     .service-actions { grid-column: 1 / -1; }

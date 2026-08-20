@@ -262,6 +262,10 @@ class PrerequisiteTestCase(unittest.TestCase):
         self.assertEqual(check.status, "warning")
         self.assertFalse(check.required)
         self.assertEqual(
+            check.message,
+            "2 VPN routes overlap networks attached to this host",
+        )
+        self.assertEqual(
             check.details["overlaps"],
             [
                 {

@@ -11,6 +11,7 @@
     OperationRecord,
     PrerequisiteReport,
     RouteApplyStatus,
+    VpnRouteOverlap,
     VpnSummary,
     SystemInfo
   } from '$lib/api/types';
@@ -25,6 +26,7 @@
   import DiagnosticsDialog from '$lib/components/DiagnosticsDialog.svelte';
   import ConnectionWizard from '$lib/components/ConnectionWizard.svelte';
   import RouteDialog from '$lib/components/RouteDialog.svelte';
+  import RouteOverlapDialog from '$lib/components/RouteOverlapDialog.svelte';
   import RemoveVpnDialog from '$lib/components/RemoveVpnDialog.svelte';
   import ServiceLogsDialog from '$lib/components/ServiceLogsDialog.svelte';
   import VpnCard from '$lib/components/VpnCard.svelte';
@@ -37,6 +39,8 @@
   let containerRuntime = $state<ContainerRuntimeStatus | null>(null);
   let routeApplyStatus = $state<RouteApplyStatus | null>(null);
   let selectedVpn = $state<VpnSummary | null>(null);
+  let routeOverlapDialogOpen = $state(false);
+  let returnToRouteOverlaps = $state(false);
   let vpnToRemove = $state<VpnSummary | null>(null);
   let vpnToConfigure = $state<VpnSummary | null>(null);
   let debugSessionVpn = $state<VpnSummary | null>(null);
@@ -111,6 +115,18 @@
     return Array.isArray(reported) && reported.every((value) => typeof value === 'string')
       ? reported
       : [];
+  });
+  const routeOverlaps = $derived.by(() => {
+    const reported = prerequisites?.checks.find(
+      (check) => check.id === 'vpn_route_networks'
+    )?.details.overlaps;
+    if (!Array.isArray(reported)) return [];
+    return reported.filter((item): item is VpnRouteOverlap =>
+      typeof item === 'object' && item !== null &&
+      typeof item.client === 'string' &&
+      typeof item.route === 'string' &&
+      typeof item.local_network === 'string'
+    );
   });
   const hasVpnOperations = $derived(Object.keys(vpnOperations).length > 0);
   const displayedOperation = $derived(
@@ -457,11 +473,31 @@
 
   async function routeSaved() {
     const selectedId = selectedVpn?.id;
-    [vpns, routeApplyStatus] = await Promise.all([
+    [vpns, routeApplyStatus, prerequisites] = await Promise.all([
       client.vpns(),
-      client.routeApplyStatus()
+      client.routeApplyStatus(),
+      client.prerequisites()
     ]);
     selectedVpn = vpns.find((vpn) => vpn.id === selectedId) ?? null;
+  }
+
+  function editOverlappingRoutes(vpn: VpnSummary) {
+    returnToRouteOverlaps = true;
+    routeOverlapDialogOpen = false;
+    selectedVpn = vpn;
+  }
+
+  function closeRouteDialog() {
+    selectedVpn = null;
+    if (returnToRouteOverlaps) {
+      returnToRouteOverlaps = false;
+      routeOverlapDialogOpen = true;
+    }
+  }
+
+  function applyRoutesFromOverlapDialog() {
+    routeOverlapDialogOpen = false;
+    applyRoutes(!hasPendingRoutes);
   }
 
   async function vpnCreated() {
@@ -768,7 +804,7 @@
             <section class="summary" aria-label="Connection summary">
               <div><span>Configured connections</span><strong>{vpns.length}</strong></div>
               <div><span>Connected</span><strong>{vpns.filter((vpn) => vpn.status === 'connected').length}</strong></div>
-              <div><span>Owned routes</span><strong>{vpns.reduce((count, vpn) => count + vpn.routes.length, 0)}</strong></div>
+              <div><span>Active routes</span><strong>{vpns.reduce((count, vpn) => count + vpn.routes.length, 0)}</strong></div>
               <div><span>System health</span><strong class:ok={attentionCount === 0}>{attentionCount === 0 ? 'Ready' : `${attentionCount} to review`}</strong></div>
             </section>
           {/if}
@@ -819,6 +855,7 @@
                   stopping={Boolean(stoppingVpns[vpn.id])}
                   allowStopWhileBusy={Boolean(vpnOperations[vpn.id])}
                   onroutes={(item) => {
+                    returnToRouteOverlaps = false;
                     selectedVpn = item;
                   }}
                   onlogs={(item) => {
@@ -858,6 +895,7 @@
               onstop={stopSingBoxService}
               onuninstall={uninstallSingBoxService}
               onlogs={() => (showServiceLogs = true)}
+              onoverlaps={() => (routeOverlapDialogOpen = true)}
             />
           </div>
         {/if}
@@ -872,10 +910,20 @@
     {vpns}
     {localNetworks}
     {client}
-    onclose={() => {
-      selectedVpn = null;
-    }}
+    onclose={closeRouteDialog}
     onsaved={routeSaved}
+  />
+{/if}
+
+{#if routeOverlapDialogOpen}
+  <RouteOverlapDialog
+    overlaps={routeOverlaps}
+    {vpns}
+    busy={activeOperation !== null || hasVpnOperations}
+    canApply={singBoxServiceReady}
+    onclose={() => (routeOverlapDialogOpen = false)}
+    onedit={editOverlappingRoutes}
+    onapply={applyRoutesFromOverlapDialog}
   />
 {/if}
 
