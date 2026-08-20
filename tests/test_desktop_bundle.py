@@ -50,6 +50,14 @@ class DesktopTargetTestCase(unittest.TestCase):
         self.assertIn('"vpnhub_tunnel_contract.models"', source)
         self.assertIn('"vpnhub_tunnel_contract.protocol"', source)
 
+    def test_spec_excludes_unused_gui_backends_for_each_target(self):
+        root = Path(__file__).resolve().parent.parent
+        source = (root / "packaging/vpnhub-desktop.spec").read_text(encoding="utf-8")
+
+        self.assertIn('excluded_by_target = {', source)
+        self.assertIn('"_tkinter"', source)
+        self.assertIn('"webview.platforms.qt"', source)
+
 
 class DesktopBundleTestCase(unittest.TestCase):
     def setUp(self):
@@ -148,3 +156,11 @@ class DesktopBundleTestCase(unittest.TestCase):
                 with self.assertRaisesRegex(VpnHubError, message):
                     verify_artifact(artifact, self.target)
                 artifact.unlink()
+
+    def test_artifact_refuses_unused_gui_backend(self):
+        artifact = self.artifact(
+            extra=("VPN Hub.app/Contents/Resources/_tk_data/tk.tcl",)
+        )
+
+        with self.assertRaisesRegex(VpnHubError, "unused GUI backend"):
+            verify_artifact(artifact, self.target)

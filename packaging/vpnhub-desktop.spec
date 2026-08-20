@@ -35,6 +35,49 @@ hidden_by_target = {
         "winpty",
     ],
 }
+excluded_by_target = {
+    "macos-arm64": [
+        "gi",
+        "tkinter",
+        "_tkinter",
+        "pystray._appindicator",
+        "pystray._gtk",
+        "pystray._win32",
+        "pystray._xorg",
+        "webview.platforms.edgechromium",
+        "webview.platforms.gtk",
+        "webview.platforms.qt",
+        "webview.platforms.winforms",
+    ],
+    "linux-x86_64": [
+        "AppKit",
+        "Foundation",
+        "PyObjCTools",
+        "_tkinter",
+        "tkinter",
+        "pystray._darwin",
+        "pystray._win32",
+        "webview.platforms.cocoa",
+        "webview.platforms.edgechromium",
+        "webview.platforms.qt",
+        "webview.platforms.winforms",
+    ],
+    "windows-x86_64": [
+        "AppKit",
+        "Foundation",
+        "PyObjCTools",
+        "_tkinter",
+        "gi",
+        "tkinter",
+        "pystray._appindicator",
+        "pystray._darwin",
+        "pystray._gtk",
+        "pystray._xorg",
+        "webview.platforms.cocoa",
+        "webview.platforms.gtk",
+        "webview.platforms.qt",
+    ],
+}
 if target not in hidden_by_target:
     raise SystemExit(f"unsupported PyInstaller target: {target}")
 
@@ -67,6 +110,7 @@ excluded = [
     "setuptools",
     "pip",
     "pytest",
+    *excluded_by_target[target],
 ]
 target_arch = "arm64" if target == "macos-arm64" else None
 

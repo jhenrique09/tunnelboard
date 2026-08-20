@@ -38,6 +38,34 @@ SENSITIVE_SUFFIXES = {
     ".db",
 }
 FORBIDDEN_MODULE_PARTS = {"fastapi", "uvicorn", "starlette"}
+FORBIDDEN_BACKEND_PARTS = {
+    "macos-arm64": {
+        "_tcl_data",
+        "_tk_data",
+        "gi",
+        "gtk",
+        "tcl",
+        "tk",
+    },
+    "linux-x86_64": {
+        "appkit",
+        "foundation",
+        "_tcl_data",
+        "_tk_data",
+        "tcl",
+        "tk",
+    },
+    "windows-x86_64": {
+        "appkit",
+        "foundation",
+        "_tcl_data",
+        "_tk_data",
+        "gi",
+        "gtk",
+        "tcl",
+        "tk",
+    },
+}
 DESKTOP_COMPONENTS = (
     "vpnhub-local",
     "pywebview",
@@ -248,6 +276,13 @@ def verify_artifact(
     lowered_parts = {part.lower() for name in normalized for part in Path(name).parts}
     if lowered_parts.intersection(FORBIDDEN_MODULE_PARTS):
         raise VpnHubError("desktop artifact contains an HTTP application framework")
+    backend_parts = FORBIDDEN_BACKEND_PARTS[target.name]
+    if any(
+        part in backend_parts
+        or part.startswith("_tkinter.")
+        for part in lowered_parts
+    ):
+        raise VpnHubError("desktop artifact contains an unused GUI backend")
     for name in normalized:
         candidate = Path(name)
         if candidate.suffix.lower() in SENSITIVE_SUFFIXES or candidate.name == "clients.json":
