@@ -252,7 +252,7 @@ class MacOSPrivilegedService:
         if status.get("running") is True:
             return NativeServiceInspection(
                 "ready",
-                "The privileged routing helper is running sing-box",
+                "The privileged routing helper is running",
                 None,
                 details,
             )
