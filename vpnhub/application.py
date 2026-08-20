@@ -50,7 +50,12 @@ from .preferences import PreferenceService
 from .route_activation import RouteActivationCoordinator
 from .route_apply import RouteApplyService
 from .routes import RouteService, client_routes
-from .runtime import ContainerRuntimeUnavailableError, default_runner, resolve_runtime
+from .runtime import (
+    ContainerRuntimeUnavailableError,
+    RuntimeUnavailableError,
+    default_runner,
+    resolve_runtime,
+)
 from .services import DEFAULT_SERVICE_LOG_TAIL, MAX_SERVICE_LOG_TAIL, native_service_logs
 from .storage import ConfigRepository
 from .tunnel import TunnelAdapter
@@ -333,9 +338,15 @@ class VpnHubApplication:
             return False
         if not settings.install_path.is_file() or settings.install_path.is_symlink():
             return False
-        any_running = any(
-            self.containers.is_running(settings, client) for client in settings.clients
-        )
+        try:
+            any_running = any(
+                self.containers.is_running(settings, client) for client in settings.clients
+            )
+        except RuntimeUnavailableError:
+            # Login startup can race a desktop-managed runtime such as OrbStack.
+            # There is nothing safe to reconcile until its daemon becomes ready,
+            # and the ordinary runtime status will expose the calm stopped state.
+            return False
         if state == "ready" and any_running:
             return False
         if not any_running:

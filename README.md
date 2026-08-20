@@ -592,7 +592,11 @@ o autostart continua delegado ao mecanismo de login de cada sistema e é criado 
 removido no momento em que a preferência é salva. A intenção de iniciar no login é
 persistida separadamente; em cada startup, uma entrada gerenciada ausente ou
 desatualizada é recriada, sem substituir arquivos externos. O autostart usa o mesmo
-executável com `--tray-only`; abrir pelo tray mostra e focaliza a janela. Desabilitar
+executável com `--tray-only`; no checkout, ele consome o último build estático
+concluído e nunca executa npm ou inicia Vite/HMR. O launcher explícito
+`scripts/run-desktop.py` atualiza esse build antes de abrir a GUI, enquanto
+`scripts/run-desktop-dev.py` mantém o HMR restrito à sessão de desenvolvimento.
+Abrir pelo tray mostra e focaliza a janela. Desabilitar
 o autostart no macOS descarrega o LaunchAgent da sessão atual; seus diagnósticos ficam
 em `~/Library/Logs/VPN Hub/tray.log`, fora de diretórios protegidos pelo TCC.
 Desabilitar o tray o remove da sessão atual; habilitá-lo o inicia sem reiniciar o

@@ -13,6 +13,7 @@ from vpnhub.application_models import CreateVpnInput, UpdateVpnInput, UploadedFi
 from vpnhub.operations import OperationExecutor, OperationStore
 from vpnhub.prerequisites import CheckResult, PrerequisiteReport
 from vpnhub.preferences import ApplicationPreferences
+from vpnhub.runtime import RuntimeFailure, RuntimeUnavailableError
 
 
 def empty_configuration():
@@ -209,6 +210,32 @@ class VpnHubApplicationTestCase(unittest.TestCase):
         )
 
         self.assertFalse(application.reconcile_host_routing_at_startup())
+
+    def test_startup_waits_silently_for_an_unavailable_container_runtime(self):
+        provider = SimpleNamespace(
+            inspect=lambda: SimpleNamespace(state="ready"),
+            activate=lambda: self.fail("startup must not activate without a runtime"),
+            deactivate=lambda: self.fail("startup must not alter routes without a runtime"),
+        )
+
+        def unavailable(*_args):
+            raise RuntimeUnavailableError(
+                (RuntimeFailure("docker", "stopped", "daemon starting", "orbstack"),)
+            )
+
+        application = VpnHubApplication(
+            self.config,
+            operation_executor=self.executor,
+            container_service=SimpleNamespace(is_running=unavailable),
+            host_tun_provider_factory=lambda _settings: provider,
+        )
+        settings = SimpleNamespace(
+            clients=(SimpleNamespace(name="customer-a"),),
+            install_path=self.config,
+        )
+
+        with patch("vpnhub.application.load_settings", return_value=settings):
+            self.assertFalse(application.reconcile_host_routing_at_startup())
 
     def test_fastapi_adapter_keeps_the_injected_facade(self):
         application = VpnHubApplication(

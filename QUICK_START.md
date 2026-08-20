@@ -281,7 +281,7 @@ Open <http://127.0.0.1:8844/>. Stop the server with `Ctrl+C`.
 Rebuild the frontend whenever Svelte source files change. The tray and integrated
 server do not watch frontend files.
 
-Run the desktop shell against the same compiled SPA:
+Create a fresh one-shot desktop build and run the desktop shell against it:
 
 ```bash
 .venv/bin/python scripts/run-desktop.py
@@ -294,6 +294,10 @@ are not exposed through it. Closing the window hides it while the tray is enable
 without the tray, closing exits the desktop presentation normally. **Quit VPN Hub**
 closes the UI, monitors, and bridge sessions without stopping containers or
 sing-box.
+
+Checkout login startup consumes the most recent successful static build. It never
+runs npm or starts Vite/HMR; only the explicit development launcher below owns the
+hot-reload server.
 
 ## 4. Local development with hot reload
 

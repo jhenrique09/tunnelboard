@@ -320,6 +320,15 @@ class AutostartManagerTestCase(unittest.TestCase):
 
             self.assertEqual(manager.arguments, [str(executable), "--tray-only"])
 
+    def test_checkout_autostart_neither_builds_nor_starts_hot_reload(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            manager = self.manager(Path(temporary), "Darwin")
+
+            self.assertIn("vpnhub.desktop", manager.arguments)
+            self.assertNotIn("run-desktop.py", " ".join(manager.arguments))
+            self.assertNotIn("run-desktop-dev.py", " ".join(manager.arguments))
+            self.assertNotIn("--dev-url", manager.arguments)
+
 
 class DesktopTrayControllerTestCase(unittest.TestCase):
     class ImmediateThread:
