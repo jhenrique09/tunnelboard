@@ -23,7 +23,10 @@ This file defines the working rules for automated contributors in this repositor
 - Keep the CLI compatible with Python 3 and the standard library only.
 - Provide a loopback-only FastAPI application for local administration.
 - Provide a SvelteKit static SPA as the required local user interface.
-- Keep the frontend transport compatible with a future Tauri desktop shell.
+- Provide a pywebview desktop shell that reuses the same SPA and application facade
+  without importing or starting FastAPI, Uvicorn, or an API WebSocket listener.
+- Keep HTTP and pywebview behind typed frontend transports so presentation components
+  do not contain transport-specific behavior.
 
 Generic WireGuard profiles, remote administration, and dynamic route discovery are
 future work. Record ideas for them in `FUTURE_FEATURES.md` (in `vpnhub-doc`); do not
@@ -78,6 +81,16 @@ evidence; it belongs to the future desktop shell, under its own review.
   never pass administrator credentials through the API or persist them.
 - Keep container commands behind the runtime adapter so Docker-compatible OrbStack
   and validated Podman installations can use the same domain services.
+- Treat packaged application resources as immutable. Put configuration, imported
+  profiles, generated artifacts, runtime state, logs, and the local database only in
+  the platform AppData root selected by `ApplicationPaths`.
+- In packaged releases, trust only driver archives whose size, SHA-256, platform,
+  reference, and loaded image ID match the generated catalogue embedded in Python.
+  Import them only during an explicit start or creation action and never fall back to
+  a pull or a silent local build.
+- Keep the desktop entry point free of HTTP application frameworks. A pywebview
+  loopback asset server may serve only the bundled static SPA and must expose no
+  `/api` route, terminal channel, or generic Python object.
 - Prerequisite checks are read-only by default. Deep runtime probes and sing-box
   installation require an explicit operator action.
 - Install only the pinned sing-box release, verify its published checksum, and
@@ -119,8 +132,11 @@ evidence; it belongs to the future desktop shell, under its own review.
 5. Run `python3 vpn.py gen --skip-host-checks` for offline generation validation.
 6. When frontend files change, run the Svelte type, unit, and production build
    checks defined in `web/package.json`.
-7. Inspect `git status --short` and ensure no sensitive file is tracked.
-8. Create an atomic Git commit for the completed operation.
+7. When desktop packaging changes, run the focused bundle tests and, on a supported
+   native host, `python scripts/build-desktop.py --version <version> --output-dir
+   <directory> --unsigned`; never use a target override to simulate cross-build.
+8. Inspect `git status --short` and ensure no sensitive file is tracked.
+9. Create an atomic Git commit for the completed operation.
 
 Automated validation must not start a VPN container, install system files, restart
 services, alter host routes, or create a TUN interface. Those operations require an

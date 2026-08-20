@@ -20,6 +20,8 @@ conectar e desconectar VPNs manualmente a cada troca de contexto.
 > [`FUTURE_FEATURES.md`](../vpnhub-doc/FUTURE_FEATURES.md) para evoluções previstas,
 > [`IMPLEMENTATION_PLAN.md`](../vpnhub-doc/IMPLEMENTATION_PLAN.md) para o estado da
 > implementação e
+> [`PYWEBVIEW_IMPLEMENTATION_PLAN.md`](../vpnhub-doc/PYWEBVIEW_IMPLEMENTATION_PLAN.md)
+> para a arquitetura e a distribuição do aplicativo desktop, e
 > [`TUNNEL_DRIVER_ARCHITECTURE.md`](../vpnhub-doc/TUNNEL_DRIVER_ARCHITECTURE.md) para
 > o contrato de drivers.
 
@@ -65,6 +67,7 @@ domínios e CIDRs declarados para um cliente são enviados à VPN correspondente
 - Usar uma única fonte de configuração para gerar sing-box e Docker Compose.
 - Detectar ambiguidades antes de alterar o ambiente em execução.
 - Funcionar em macOS, Linux e Windows com o mesmo CLI em Python.
+- Oferecer a mesma SPA no navegador local e em um aplicativo desktop pywebview.
 - Manter segredos, perfis e artefatos gerados fora do Git.
 
 ## O que não faz parte do escopo atual
@@ -203,7 +206,7 @@ cliente que este build não executa deve dizer isso, em vez de subir outro no lu
 Uma entrada antiga com `"driver": "openvpn3"` passa a ser `"driver": "openvpn"`, com
 o mesmo perfil `.ovpn`.
 
-### Imagens são construídas localmente
+### Imagens são construídas localmente ou entregues dentro do aplicativo
 
 Nenhuma imagem de driver é publicada. Cada uma é construída na máquina que vai
 executá-la:
@@ -213,6 +216,14 @@ python3 vpn.py drivers list
 python3 vpn.py drivers build openvpn
 python3 vpn.py drivers build pangolin
 ```
+
+Uma distribuição desktop leva archives pré-compilados dos quatro drivers dentro do
+próprio pacote: `linux/amd64` no Windows e Linux e `linux/arm64` no macOS Apple
+Silicon. Esses archives transitam como artefatos privados do workflow, nunca por um
+registry. Durante uma ação explícita de criação ou início, o aplicativo verifica
+tipo, tamanho, plataforma e SHA-256 antes do `image load`, e depois confere o image ID
+carregado. Uma falha não autoriza `pull`, build silencioso nem confiança apenas na
+tag. No checkout, o fluxo `local_build` abaixo continua disponível.
 
 Não há nada a preencher antes. O build funciona como está, e o
 `drivers/images/<imagem>/digests.lock` serve para duas coisas diferentes:
@@ -465,7 +476,7 @@ a senha administrativa. O prompt é apresentado pelo próprio macOS; depois da
 aprovação, o helper aceita somente `status`, aplicação de configuração validada,
 parada e leitura limitada de logs por um socket Unix restrito ao usuário instalador.
 
-## Interface web
+## Interfaces web e desktop
 
 A interface Svelte é um requisito central do projeto. Ela roda sem login, mas fica
 restrita ao loopback e aplica validação de `Host`, `Origin`/`Referer` e nonce CSRF em
@@ -534,24 +545,64 @@ sistema; Linux e Windows podem exigir provisionamento privilegiado externo. Se a
 ativação falhar, o cadastro local permanece pendente e a última configuração
 instalada é restaurada.
 
+### Aplicativo desktop
+
+O shell pywebview usa a mesma SPA e a mesma fachada Python do modo browser, mas troca
+o transporte HTTP por uma ponte tipada com allowlist fechada. O processo GUI não
+importa FastAPI ou Uvicorn e não oferece `/api` nem terminal por uma porta de rede. O
+servidor interno que o pywebview pode criar em loopback entrega somente os assets
+estáticos do frontend.
+
+Os quatro launchers Python deixam cada modo explícito:
+
+```bash
+python3 scripts/run-browser.py          # build estático + API em 127.0.0.1:8844
+python3 scripts/run-browser-dev.py      # FastAPI reload + Vite/HMR
+python3 scripts/run-desktop.py          # build estático + bridge pywebview
+python3 scripts/run-desktop-dev.py      # pywebview + Vite/HMR + restart Python
+```
+
+A abertura manual mostra a janela e inicia o tray. O autostart usa o mesmo executável
+com `--tray-only`; abrir pelo tray mostra e focaliza a janela, enquanto fechá-la apenas
+a esconde. **Quit VPN Hub** encerra a apresentação, monitores e terminais próprios,
+mas não para containers nem sing-box. As ações de parada da rede permanecem
+explícitas e separadas.
+
+No checkout, recursos e dados continuam na raiz do projeto. No aplicativo empacotado,
+SPA, templates, schemas, helper e imagens são recursos somente leitura, enquanto os
+dados mutáveis ficam nestes diretórios:
+
+| Plataforma | Dados do aplicativo |
+| --- | --- |
+| Windows | `%LOCALAPPDATA%\VPN Hub` |
+| Linux | `$XDG_DATA_HOME/vpnhub` ou `~/.local/share/vpnhub` |
+| macOS | `~/Library/Application Support/VPN Hub` |
+
+Na primeira execução, `clients.example.json` é copiado atomicamente para
+`clients.json` sem sobrescrever configuração existente. Desinstalar o aplicativo não
+remove automaticamente esse diretório; preserve-o para upgrade ou apague-o
+explicitamente depois de revisar os perfis e dados locais.
+
 ## Início rápido
 
 O guia [QUICK_START.md](QUICK_START.md) contém a preparação completa para macOS,
-Linux e Windows, a construção local das imagens de driver, e os dois modos de
-execução:
+Linux e Windows, a construção local das imagens de driver, os modos de browser e os
+modos desktop:
 
 - modo integrado, com FastAPI servindo API e build Svelte em
   `http://127.0.0.1:8844/`;
 - desenvolvimento local, com reload do FastAPI e Vite/HMR em
-  `http://127.0.0.1:5173/`.
+  `http://127.0.0.1:5173/`;
+- GUI local, com pywebview e bridge Python sem API de rede;
+- GUI de desenvolvimento, com Vite/HMR e restart coordenado do processo Python.
 
 ### Preparação do ambiente
 
 ```bash
 python3 -m venv .venv
-.venv/bin/python -m pip install -e '.[dev]'
+.venv/bin/python -m pip install -e '.[browser,desktop,dev]'
 npm --prefix web ci
-./scripts/build-web.sh
+npm --prefix web run build
 ```
 
 O diagnóstico padrão é somente leitura:
@@ -588,7 +639,7 @@ A alternativa recomendada é usar **Set up routing service** na UI, que
 explica o motivo da autorização e executa instalação e primeira ativação como uma
 única operação explícita.
 
-### Executar a interface e o tray
+### Executar a interface no browser ou no desktop
 
 O build Svelte é gravado em `web/build/`, que continua ignorado pelo Git. O servidor
 integrado serve exatamente esse diretório e recusa a inicialização quando
@@ -598,6 +649,12 @@ loopback:
 ```bash
 ./scripts/build-web.sh
 ./scripts/start-vpnhub.sh
+```
+
+O launcher Python equivalente e portátil é:
+
+```bash
+python3 scripts/run-browser.py --open-browser
 ```
 
 No macOS, o launcher se desacopla do Terminal, grava a saída em
@@ -617,8 +674,26 @@ de rotas.
 Para executar sem tray, use `.venv/bin/vpnhub-web --port 8844`. Ambos os launchers
 servem `http://127.0.0.1:8844/` e não oferecem opção para escutar na LAN.
 
-Durante desenvolvimento, o Vite pode rodar separadamente com proxy local para a
-API. Use dois terminais:
+Para a GUI sem API HTTP, use:
+
+```bash
+python3 scripts/run-desktop.py
+```
+
+Durante o desenvolvimento browser, um único launcher coordena FastAPI e Vite:
+
+```bash
+python3 scripts/run-browser-dev.py
+```
+
+Para o desenvolvimento desktop, o Vite não recebe proxy `/api`; a SPA fala somente
+com a bridge, e alterações Python reiniciam o processo gráfico coordenadamente:
+
+```bash
+python3 scripts/run-desktop-dev.py
+```
+
+Também é possível executar o desenvolvimento browser manualmente em dois terminais:
 
 ```bash
 # Terminal 1: API com reload ao alterar arquivos Python
@@ -634,6 +709,33 @@ HMR. O Vite encaminha HTTP e WebSocket de `/api` para a porta `8844`. Após alte
 para receber o novo token CSRF mantido em memória. `npm test`, `npm run check` e
 `npm run build` executam uma vez e encerram; apenas `npm run dev` permanece ativo
 como watcher do frontend.
+
+### Construir uma distribuição desktop
+
+O build desktop usa uma única entrada Python, detecta o host nativo e recusa
+cross-build. Instale o grupo de empacotamento e mantenha o runtime de containers em
+execução para exportar as quatro imagens:
+
+```bash
+.venv/bin/python -m pip install -e '.[desktop,packaging]'
+npm --prefix web ci
+.venv/bin/python scripts/build-desktop.py \
+  --version 0.1.0 \
+  --output-dir dist/desktop \
+  --unsigned
+```
+
+Os alvos aceitos são Windows x86_64 em ZIP, Ubuntu 22.04 x86_64 em TAR.GZ e macOS
+14 arm64 em ZIP com `VPN Hub.app`. O build do macOS arm64 usa somente imagens
+`linux/arm64`; ele não tenta produzir pacotes Windows ou Linux. No Windows, o
+WebView2 Evergreen é um pré-requisito do sistema. No Linux, GTK 3, WebKitGTK 4.1 e
+Ayatana AppIndicator precisam ser fornecidos pela distribuição.
+
+Exit code zero só é retornado depois do diagnóstico executado de dentro do bundle e
+da verificação do artifact. O diretório de saída recebe também `SHA256SUMS`, SBOM,
+notices e build manifest com target, inventário e SHA-256. Uma release pública omite
+`--unsigned` e exige as credenciais de assinatura configuradas no environment
+protegido; macOS também exige notarização e staple antes da publicação.
 
 ## Configuração
 
