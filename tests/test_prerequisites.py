@@ -33,8 +33,6 @@ class RecordingRunner:
     def __call__(self, arguments):
         arguments = list(arguments)
         self.calls.append(arguments)
-        if arguments[-1:] == ["--version"]:
-            return subprocess.CompletedProcess(arguments, 0, "v20.0.0\n", "")
         if arguments[-1:] == ["version"]:
             return subprocess.CompletedProcess(
                 arguments, 0, "sing-box version 1.13.14\n", ""
@@ -139,6 +137,8 @@ class PrerequisiteTestCase(unittest.TestCase):
                 )
         checks = {check.id: check for check in report.checks}
         self.assertNotIn("container_capabilities", checks)
+        self.assertNotIn("node_development", checks)
+        self.assertFalse(any(call[-1:] == ["--version"] for call in runner.calls))
         self.assertEqual(checks["sing_box_service"].status, "ready")
         self.assertEqual(
             checks["sing_box_service"].details["service_state"], "running"

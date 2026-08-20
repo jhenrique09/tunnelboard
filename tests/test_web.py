@@ -148,7 +148,6 @@ class IntegratedWebServerTestCase(unittest.TestCase):
             "'python'",
             "'local_storage'",
             "'disk_space'",
-            "'node_development'",
             "'configuration'",
             "'local_ports'",
         ):

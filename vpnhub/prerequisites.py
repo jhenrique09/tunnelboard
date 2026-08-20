@@ -248,19 +248,6 @@ def check_prerequisites(
         )
     )
 
-    node = shutil.which("node")
-    node_result = runner([node, "--version"]) if node else None
-    checks.append(
-        CheckResult(
-            "node_development",
-            "ready" if node_result and node_result.returncode == 0 else "missing",
-            False,
-            (node_result.stdout.strip() if node_result and node_result.returncode == 0 else "Node.js is not available"),
-            None if node_result and node_result.returncode == 0 else "Install Node.js to build the Svelte frontend.",
-            detected_version=(node_result.stdout.strip().lstrip("v") if node_result and node_result.returncode == 0 else None),
-        )
-    )
-
     try:
         settings = load_settings(config_path)
         checks.append(CheckResult("configuration", "ready", True, "clients.json is valid"))

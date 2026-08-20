@@ -18,7 +18,7 @@
   } = $props();
 
   const hiddenCheckIds = new Set([
-    'platform', 'python', 'local_storage', 'disk_space', 'node_development',
+    'platform', 'python', 'local_storage', 'disk_space',
     'configuration', 'local_ports', 'sing_box_binary', 'sing_box_service'
   ]);
   const singBoxBinary = $derived(report.checks.find((check) => check.id === 'sing_box_binary'));
@@ -26,7 +26,8 @@
   const helperRuntime = $derived(report.checks.find((check) => check.id === 'macos_helper_runtime'));
   const visibleChecks = $derived(report.checks.filter((check) =>
     !hiddenCheckIds.has(check.id) &&
-    (check.id !== 'macos_helper_runtime' || report.platform === 'Darwin') &&
+    (check.id !== 'macos_helper_runtime' ||
+      (report.platform === 'Darwin' && check.status !== 'ready')) &&
     (check.id !== 'credential_vault' || check.status !== 'ready')
   ));
   const routeOverlaps = $derived.by(() => {

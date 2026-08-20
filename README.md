@@ -509,7 +509,8 @@ Funcionalidades disponíveis nesta fase:
   local, com verificação de checksum, versão e configuração;
 - painel unificado **Host routing service**, com estado do binário, serviço nativo,
   configuração gerenciada, estados **Not configured**, **Stopped**, **Running** e
-  **Failed**, além da próxima ação necessária;
+  **Failed**, além da próxima ação necessária; o runtime Python protegido do helper
+  do macOS só recebe um card próprio quando não está disponível;
 - leitor dos logs locais do serviço sing-box, com stdout, stderr, último erro fatal,
   atualização manual e limite de linhas;
 - setup explícito do serviço de roteamento, separado da aplicação de rotas; no
