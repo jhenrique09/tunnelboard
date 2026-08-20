@@ -577,7 +577,9 @@ o mesmo executável com `--tray-only`; abrir pelo tray mostra e focaliza a janel
 o tray habilitado, fechar a janela apenas a esconde; sem ele, a janela fecha
 normalmente. **Quit VPN Hub** encerra a apresentação, monitores e terminais próprios,
 mas não para containers nem sing-box. As ações de parada da rede permanecem
-explícitas e separadas.
+explícitas e separadas. No macOS, fechar a janela ou usar `Command+W` mantém o tray;
+um Quit explícito pelo Dock, pelo menu da aplicação ou com `Command+Q` encerra também
+o tray, seguindo a convenção nativa sem alterar o estado da rede.
 
 O aplicativo e o tray usam os assets revisados em `packaging/icons`. O tray escolhe
 o desenho monocromático branco ou escuro conforme a aparência do sistema no início

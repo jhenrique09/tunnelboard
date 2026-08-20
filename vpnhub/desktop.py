@@ -23,6 +23,7 @@ from .tray import (
     LifecycleController,
     application_icon_path,
     configure_macos_application,
+    install_macos_termination_handler,
 )
 
 
@@ -106,6 +107,7 @@ class DesktopApplication:
         tray_factory=DesktopTrayController,
         instance_factory=SingleInstance,
         macos_application_factory=configure_macos_application,
+        macos_termination_handler=install_macos_termination_handler,
         desktop_scheduler=schedule_desktop_callback,
     ) -> None:
         self.paths = paths
@@ -117,6 +119,7 @@ class DesktopApplication:
         self.tray_factory = tray_factory
         self.instance = instance_factory(paths.runtime)
         self.macos_application_factory = macos_application_factory
+        self.macos_termination_handler = macos_termination_handler
         self.desktop_scheduler = desktop_scheduler
         self.window: Any | None = None
         self.bridge: DesktopBridge | None = None
@@ -127,6 +130,7 @@ class DesktopApplication:
         self._tray_start_lock = threading.Lock()
         self._tray_start_scheduled = False
         self._approved_origin: tuple[str, str, int | None] | None = None
+        self._macos_termination_delegate: Any | None = None
 
     @property
     def url(self) -> str:
@@ -202,6 +206,9 @@ class DesktopApplication:
     def _started(self) -> None:
         if self.application is None:
             return
+        self._macos_termination_delegate = self.macos_termination_handler(
+            self._on_native_quit
+        )
         preferences = self.application.application_preferences()
         if preferences["show_in_tray"]:
             lifecycle = LifecycleController(self.config_path)
@@ -248,6 +255,10 @@ class DesktopApplication:
     def _notify(self, title: str, message: str, action_url: str | None = None) -> None:
         if self.tray is not None:
             self.tray.notify(title, message, action_url)
+
+    def _on_native_quit(self) -> None:
+        """Mark macOS Dock/App-menu Quit as a full presentation shutdown."""
+        self._quitting = True
 
     def _on_closing(self) -> bool:
         if self._quitting:
@@ -320,6 +331,7 @@ class DesktopApplication:
             self.application.shutdown()
             self.application = None
         self.instance.close()
+        self._macos_termination_delegate = None
 
     @staticmethod
     def _validate_dev_url(value: str) -> str:

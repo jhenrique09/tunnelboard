@@ -383,6 +383,38 @@ def configure_macos_accessory_application(
     )
 
 
+def install_macos_termination_handler(
+    on_quit: Callable[[], None],
+    *,
+    system: str | None = None,
+    appkit: Any | None = None,
+    foundation: Any | None = None,
+) -> Any | None:
+    """Let an explicit macOS Quit terminate the app instead of hiding its window."""
+    if (system or platform.system()) != "Darwin":
+        return None
+    if appkit is None or foundation is None:
+        try:
+            import AppKit as appkit
+            import Foundation as foundation
+        except ImportError as error:  # pragma: no cover - dependency installation
+            raise VpnHubError(
+                "macOS application support is missing; install the project dependencies"
+            ) from error
+
+    class ApplicationDelegate(appkit.NSObject):
+        def applicationShouldTerminate_(self, _application):
+            on_quit()
+            return foundation.YES
+
+        def applicationSupportsSecureRestorableState_(self, _application):
+            return foundation.YES
+
+    delegate = ApplicationDelegate.alloc().init()
+    appkit.NSApplication.sharedApplication().setDelegate_(delegate)
+    return delegate
+
+
 class MacOSActionNotificationCenter:
     """Deliver an AppKit notification whose action opens a bounded sign-in URL."""
 

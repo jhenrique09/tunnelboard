@@ -16,6 +16,7 @@ from vpnhub.tray import (
     configure_macos_accessory_application,
     configure_macos_application,
     desktop_exec,
+    install_macos_termination_handler,
     safe_browser_action_url,
     tray_icon,
 )
@@ -210,6 +211,35 @@ class DesktopTrayControllerTestCase(unittest.TestCase):
 
 
 class TrayApplicationTestCase(unittest.TestCase):
+    def test_explicit_macos_quit_is_allowed_and_reported_to_the_application(self):
+        quit_requests = []
+        application = SimpleNamespace(delegate=None)
+        application.setDelegate_ = lambda delegate: setattr(application, "delegate", delegate)
+
+        class Object:
+            @classmethod
+            def alloc(cls):
+                return cls()
+
+            def init(self):
+                return self
+
+        appkit = SimpleNamespace(
+            NSObject=Object,
+            NSApplication=SimpleNamespace(sharedApplication=lambda: application),
+        )
+
+        delegate = install_macos_termination_handler(
+            lambda: quit_requests.append(True),
+            system="Darwin",
+            appkit=appkit,
+            foundation=SimpleNamespace(YES=True),
+        )
+
+        self.assertTrue(delegate.applicationShouldTerminate_(application))
+        self.assertEqual(quit_requests, [True])
+        self.assertIs(application.delegate, delegate)
+
     def test_application_icon_uses_each_platform_native_format(self):
         root = Path(__file__).resolve().parent.parent
         paths = ApplicationPaths(RuntimeEnvironment.CHECKOUT, root, root)

@@ -170,6 +170,7 @@ class DesktopApplicationTestCase(unittest.TestCase):
             macos_application_factory=lambda *, accessory: (
                 policies.append(accessory) if policies is not None else None
             ),
+            macos_termination_handler=lambda _on_quit: None,
             desktop_scheduler=lambda callback: callback(),
         )
         return app, webview
@@ -223,6 +224,13 @@ class DesktopApplicationTestCase(unittest.TestCase):
 
         self.assertEqual(application.window.hidden, 1)
         self.assertEqual(application.window.destroyed, 1)
+
+    def test_native_quit_allows_the_full_presentation_to_terminate(self):
+        application, _webview = self.application()
+
+        application._on_native_quit()
+
+        self.assertTrue(application._quitting)
 
     def test_disabling_tray_closes_normally_and_keeps_login_launch_visible(self):
         policies = []
