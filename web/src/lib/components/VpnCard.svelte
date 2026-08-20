@@ -15,10 +15,11 @@
   import StatusBadge from './StatusBadge.svelte';
 
   let {
-    vpn, runtimeAvailable = true, busy = false, onroutes, onlogs, ondebug, onaction,
+    vpn, now, runtimeAvailable = true, busy = false, onroutes, onlogs, ondebug, onaction,
     onconfigure, onremove, onsignin
   }: {
     vpn: VpnSummary;
+    now: number;
     runtimeAvailable?: boolean;
     busy?: boolean;
     onroutes: (vpn: VpnSummary) => void;
@@ -34,7 +35,7 @@
 
   function elapsed(timestamp: string | null): string {
     if (!timestamp) return '—';
-    const seconds = Math.max(0, Math.floor((Date.now() - new Date(timestamp).getTime()) / 1000));
+    const seconds = Math.max(0, Math.floor((now - new Date(timestamp).getTime()) / 1000));
     const days = Math.floor(seconds / 86400);
     const hours = Math.floor((seconds % 86400) / 3600);
     const minutes = Math.floor((seconds % 3600) / 60);
@@ -75,7 +76,6 @@
 
   <div class="metrics">
     <div><span>Connection uptime</span><strong>{elapsed(vpn.connected_since)}</strong></div>
-    <div><span>Container uptime</span><strong>{elapsed(vpn.container_started_at)}</strong></div>
     <div><span>Routes</span><strong>{vpn.routes.length}</strong></div>
   </div>
 
@@ -136,7 +136,7 @@
   .menu button:hover:not(:disabled) { background: rgba(73, 229, 180, .08); }
   .menu .danger-item { color: var(--coral); }
   .menu button:not(.danger-item) + .danger-item { margin-top: .3rem; border-top: 1px solid var(--line); }
-  .metrics { display: grid; grid-template-columns: repeat(3, 1fr); }
+  .metrics { display: grid; grid-template-columns: repeat(2, 1fr); }
   .metrics div { padding: .9rem 1.05rem; border-right: 1px solid var(--line); }
   .metrics div:last-child { border-right: 0; }
   .metrics span { display: block; color: var(--muted); font-size: .66rem; }

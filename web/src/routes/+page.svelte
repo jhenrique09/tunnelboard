@@ -75,6 +75,7 @@
   let notice = $state('');
   let noticeTitle = $state('Routes activated');
   let refreshingVpns = $state(false);
+  let uptimeNow = $state(Date.now());
   let activeTab = $state<'connections' | 'troubleshooting'>('connections');
   let systemInfo = $state<SystemInfo | null>(null);
   let preferences = $state<ApplicationPreferences | null>(null);
@@ -758,6 +759,18 @@
   onMount(() => {
     void load();
     document.addEventListener('click', openDesktopLink);
+    let uptimeTimer: number | null = null;
+    const syncUptimeClock = () => {
+      if (uptimeTimer !== null) {
+        window.clearInterval(uptimeTimer);
+        uptimeTimer = null;
+      }
+      if (document.visibilityState !== 'visible') return;
+      uptimeNow = Date.now();
+      uptimeTimer = window.setInterval(() => {
+        uptimeNow = Date.now();
+      }, 1_000);
+    };
     const refreshWhenVisible = () => {
       if (shouldPollVpnStatus(
         document.visibilityState,
@@ -770,9 +783,13 @@
     const polling = window.setInterval(() => {
       refreshWhenVisible();
     }, VPN_STATUS_POLL_INTERVAL_MS);
+    syncUptimeClock();
+    document.addEventListener('visibilitychange', syncUptimeClock);
     document.addEventListener('visibilitychange', refreshWhenVisible);
     return () => {
       window.clearInterval(polling);
+      if (uptimeTimer !== null) window.clearInterval(uptimeTimer);
+      document.removeEventListener('visibilitychange', syncUptimeClock);
       document.removeEventListener('visibilitychange', refreshWhenVisible);
       document.removeEventListener('click', openDesktopLink);
     };
@@ -936,6 +953,7 @@
               {#each vpns as vpn (vpn.id)}
                 <VpnCard
                   {vpn}
+                  now={uptimeNow}
                   runtimeAvailable={containerRuntimeReady}
                   busy={connectionActionsBusy}
                   onroutes={(item) => {
