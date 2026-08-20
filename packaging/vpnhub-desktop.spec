@@ -72,10 +72,20 @@ target_arch = "arm64" if target == "macos-arm64" else None
 
 analysis = Analysis(
     [str(root / "scripts/run-desktop.py")],
-    pathex=[str(catalogue_modules), str(root)],
+    pathex=[
+        str(catalogue_modules),
+        str(root),
+        str(root / "drivers/contract/src"),
+    ],
     binaries=[],
     datas=datas,
-    hiddenimports=["_vpnhub_embedded_catalogue", *hidden_by_target[target]],
+    hiddenimports=[
+        "_vpnhub_embedded_catalogue",
+        "vpnhub_tunnel_contract",
+        "vpnhub_tunnel_contract.models",
+        "vpnhub_tunnel_contract.protocol",
+        *hidden_by_target[target],
+    ],
     hookspath=[str(root / "packaging/hooks")],
     excludes=excluded,
     noarchive=False,

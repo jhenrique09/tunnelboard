@@ -42,6 +42,14 @@ class DesktopTargetTestCase(unittest.TestCase):
             with self.subTest(system=system, machine=machine), self.assertRaises(VpnHubError):
                 DesktopTarget.detect(system=system, machine=machine)
 
+    def test_spec_declares_the_contract_source_and_modules(self):
+        root = Path(__file__).resolve().parent.parent
+        source = (root / "packaging/vpnhub-desktop.spec").read_text(encoding="utf-8")
+
+        self.assertIn('drivers/contract/src', source)
+        self.assertIn('"vpnhub_tunnel_contract.models"', source)
+        self.assertIn('"vpnhub_tunnel_contract.protocol"', source)
+
 
 class DesktopBundleTestCase(unittest.TestCase):
     def setUp(self):
