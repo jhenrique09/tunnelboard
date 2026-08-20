@@ -126,6 +126,7 @@ class DesktopBundleTestCase(unittest.TestCase):
             "VPN Hub.app/Contents/Frameworks/templates/driver-compose.yaml.tmpl",
             "VPN Hub.app/Contents/Frameworks/templates/sing-box.json.tmpl",
             "VPN Hub.app/Contents/Frameworks/clients.example.json",
+            "VPN Hub.app/Contents/Frameworks/docs/QUICK_START.md",
             "VPN Hub.app/Contents/Frameworks/driver-images.manifest.json",
             "VPN Hub.app/Contents/Frameworks/licenses/THIRD_PARTY_NOTICES.txt",
             *[

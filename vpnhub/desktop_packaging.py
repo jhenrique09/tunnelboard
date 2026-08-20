@@ -295,6 +295,7 @@ def verify_artifact(
         "templates/driver-compose.yaml.tmpl",
         "templates/sing-box.json.tmpl",
         "clients.example.json",
+        "docs/QUICK_START.md",
         "driver-images.manifest.json",
         "licenses/THIRD_PARTY_NOTICES.txt",
     }

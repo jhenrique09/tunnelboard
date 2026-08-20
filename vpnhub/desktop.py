@@ -330,6 +330,7 @@ def frozen_diagnostics(paths: ApplicationPaths) -> dict[str, object]:
         "compose_template": paths.templates / "driver-compose.yaml.tmpl",
         "sing_box_template": paths.templates / "sing-box.json.tmpl",
         "driver_image_manifest": paths.driver_images_manifest,
+        "documentation": paths.resources_root / "docs/QUICK_START.md",
     }
     missing = [name for name, path in required.items() if not path.is_file()]
     if missing:

@@ -85,6 +85,7 @@ datas = [
     (str(root / "web/build"), "web/build"),
     (str(root / "templates"), "templates"),
     (str(root / "clients.example.json"), "."),
+    (str(root / "QUICK_START.md"), "docs"),
     (str(images / "driver-images.manifest.json"), "."),
     (str(images / "*.tar.gz"), "driver-images"),
     (str(icons), "icons"),

@@ -112,6 +112,8 @@ class DesktopApplicationTestCase(unittest.TestCase):
         self.root = Path(self.temporary.name)
         (self.root / "web/build").mkdir(parents=True)
         (self.root / "web/build/index.html").write_text("<!doctype html>")
+        (self.root / "docs").mkdir()
+        (self.root / "docs/QUICK_START.md").write_text("# Quick start\n")
         self.paths = ApplicationPaths(
             RuntimeEnvironment.CHECKOUT, self.root, self.root
         )
