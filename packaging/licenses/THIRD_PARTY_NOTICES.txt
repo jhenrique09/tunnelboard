@@ -1,0 +1,10 @@
+VPN Hub desktop distributions include third-party open-source components.
+
+The build manifest and SBOM shipped beside each artifact list the exact component
+versions. Their license texts and notices remain available from the corresponding
+installed Python and npm distributions and their upstream projects. VPN Hub does
+not remove or replace any notice carried inside those components.
+
+Core desktop components include Python, pywebview, PyInstaller, pystray, Pillow,
+PyObjC on macOS, GTK/WebKit bindings on Linux, WebView2 integration on Windows,
+SvelteKit, Vite, xterm.js, and their transitive dependencies.

@@ -5,5 +5,8 @@ packager writes a generated copy of this module into its isolated build staging
 directory and never modifies this tracked placeholder.
 """
 
-SCHEMA_VERSION = 1
-CATALOGUE: dict[str, object] = {}
+try:
+    from _vpnhub_embedded_catalogue import CATALOGUE, SCHEMA_VERSION
+except ImportError:
+    SCHEMA_VERSION = 1
+    CATALOGUE: dict[str, object] = {}

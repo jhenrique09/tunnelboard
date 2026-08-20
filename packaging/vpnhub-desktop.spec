@@ -1,0 +1,121 @@
+# -*- mode: python ; coding: utf-8 -*-
+
+import json
+import os
+from pathlib import Path
+
+from PyInstaller.utils.hooks import collect_data_files
+
+
+root = Path(os.environ["VPNHUB_BUILD_ROOT"]).resolve()
+target = os.environ["VPNHUB_BUILD_TARGET"]
+version = os.environ["VPNHUB_BUILD_VERSION"]
+images = Path(os.environ["VPNHUB_BUILD_DRIVER_IMAGES"]).resolve()
+catalogue_modules = Path(os.environ["VPNHUB_BUILD_CATALOGUE_MODULES"]).resolve()
+icons = Path(os.environ["VPNHUB_BUILD_ICONS"]).resolve()
+metadata = Path(os.environ["VPNHUB_BUILD_METADATA"]).resolve()
+
+hidden_by_target = {
+    "macos-arm64": [
+        "webview.platforms.cocoa",
+        "pystray._darwin",
+        "AppKit",
+        "Foundation",
+        "PyObjCTools.AppHelper",
+        "ptyprocess",
+    ],
+    "linux-x86_64": [
+        "webview.platforms.gtk",
+        "pystray._gtk",
+        "ptyprocess",
+    ],
+    "windows-x86_64": [
+        "webview.platforms.edgechromium",
+        "pystray._win32",
+        "winpty",
+    ],
+}
+if target not in hidden_by_target:
+    raise SystemExit(f"unsupported PyInstaller target: {target}")
+
+datas = [
+    (str(root / "web/build"), "web/build"),
+    (str(root / "templates"), "templates"),
+    (str(root / "clients.example.json"), "."),
+    (str(images / "driver-images.manifest.json"), "."),
+    (str(images / "*.tar.gz"), "driver-images"),
+    (str(icons), "icons"),
+    (str(root / "packaging/licenses"), "licenses"),
+    (str(metadata / "build-info.json"), "."),
+    (str(metadata / "sbom.json"), "."),
+]
+if target == "macos-arm64":
+    datas.append(
+        (str(root / "vpnhub/macos_privileged_helper.py"), "vpnhub")
+    )
+datas += collect_data_files("vpnhub_tunnel_contract")
+
+excluded = [
+    "fastapi",
+    "uvicorn",
+    "starlette",
+    "pydantic",
+    "httpx",
+    "websockets",
+    "watchfiles",
+    "PyInstaller",
+    "setuptools",
+    "pip",
+    "pytest",
+]
+target_arch = "arm64" if target == "macos-arm64" else None
+
+analysis = Analysis(
+    [str(root / "scripts/run-desktop.py")],
+    pathex=[str(catalogue_modules), str(root)],
+    binaries=[],
+    datas=datas,
+    hiddenimports=["_vpnhub_embedded_catalogue", *hidden_by_target[target]],
+    hookspath=[str(root / "packaging/hooks")],
+    excludes=excluded,
+    noarchive=False,
+)
+pyz = PYZ(analysis.pure)
+executable = EXE(
+    pyz,
+    analysis.scripts,
+    [],
+    exclude_binaries=True,
+    name="VPN Hub",
+    debug=False,
+    bootloader_ignore_signals=False,
+    strip=False,
+    upx=False,
+    console=False,
+    target_arch=target_arch,
+    icon=str(icons / ("vpnhub.ico" if target == "windows-x86_64" else "vpnhub.icns")),
+)
+collection = COLLECT(
+    executable,
+    analysis.binaries,
+    analysis.datas,
+    strip=False,
+    upx=False,
+    name="VPN Hub",
+)
+if target == "macos-arm64":
+    app = BUNDLE(
+        collection,
+        name="VPN Hub.app",
+        icon=str(icons / "vpnhub.icns"),
+        bundle_identifier="io.vpnhub.desktop",
+        version=version,
+        target_arch=target_arch,
+        info_plist={
+            "CFBundleDisplayName": "VPN Hub",
+            "CFBundleName": "VPN Hub",
+            "LSMinimumSystemVersion": "14.0",
+            "LSUIElement": True,
+            "NSHighResolutionCapable": True,
+        },
+    )

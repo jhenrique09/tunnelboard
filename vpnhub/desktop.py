@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import platform
 import secrets
 import sys
@@ -314,13 +315,61 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--config", type=Path)
     parser.add_argument("--tray-only", action="store_true")
     parser.add_argument("--dev-url")
+    parser.add_argument("--diagnose", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--diagnostic-output", type=Path, help=argparse.SUPPRESS)
     return parser
+
+
+def frozen_diagnostics(paths: ApplicationPaths) -> dict[str, object]:
+    """Validate frozen resources and GUI imports without changing host state."""
+    if not paths.bundled:
+        raise VpnHubError("frozen diagnostics require a bundled application")
+    required = {
+        "web": paths.web / "index.html",
+        "configuration_template": paths.config_template,
+        "compose_template": paths.templates / "driver-compose.yaml.tmpl",
+        "sing_box_template": paths.templates / "sing-box.json.tmpl",
+        "driver_image_manifest": paths.driver_images_manifest,
+    }
+    missing = [name for name, path in required.items() if not path.is_file()]
+    if missing:
+        raise VpnHubError(f"bundled resources are missing: {', '.join(missing)}")
+    import pystray  # noqa: F401
+    import webview  # noqa: F401
+
+    from .embedded_images import parse_catalogue, verify_archive, verify_manifest
+
+    from ._embedded_driver_catalogue import CATALOGUE
+
+    entries = parse_catalogue()
+    verify_manifest(paths, CATALOGUE)
+    for entry in entries.values():
+        verify_archive(paths, entry)
+    forbidden_imports = sorted({"fastapi", "uvicorn"}.intersection(sys.modules))
+    if forbidden_imports:
+        raise VpnHubError("the desktop process imported an HTTP application server")
+    return {
+        "ok": True,
+        "environment": paths.environment.value,
+        "target": next(iter(entries.values())).host_target,
+        "driver_images": sorted(entries),
+        "api_listener": False,
+        "forbidden_imports": forbidden_imports,
+    }
 
 
 def main(arguments: list[str] | None = None) -> int:
     options = build_parser().parse_args(arguments)
     paths = ApplicationPaths.detect()
     try:
+        if options.diagnose:
+            result = frozen_diagnostics(paths)
+            payload = json.dumps(result, indent=2, sort_keys=True) + "\n"
+            if options.diagnostic_output is not None:
+                options.diagnostic_output.write_text(payload, encoding="utf-8")
+            else:
+                print(payload, end="")
+            return 0
         return DesktopApplication(
             paths=paths,
             config_path=options.config,

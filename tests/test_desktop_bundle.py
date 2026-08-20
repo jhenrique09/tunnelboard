@@ -1,0 +1,142 @@
+import hashlib
+import importlib.util
+import json
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+
+from vpnhub.desktop_packaging import (
+    DesktopTarget,
+    read_driver_manifest,
+    verify_artifact,
+    write_catalogue_module,
+)
+from vpnhub.drivers import SUPPORTED_DRIVERS
+from vpnhub.errors import VpnHubError
+from vpnhub_tunnel_contract import CONTRACT_VERSION
+
+
+class DesktopTargetTestCase(unittest.TestCase):
+    def test_supported_native_targets_are_normalized_strictly(self):
+        self.assertEqual(
+            DesktopTarget.detect(system="Darwin", machine="aarch64").name,
+            "macos-arm64",
+        )
+        self.assertEqual(
+            DesktopTarget.detect(system="Linux", machine="AMD64").name,
+            "linux-x86_64",
+        )
+        self.assertEqual(
+            DesktopTarget.detect(system="Windows", machine="x86_64").image_platform,
+            "linux/amd64",
+        )
+
+    def test_cross_and_unsupported_targets_are_refused(self):
+        for system, machine in (
+            ("Darwin", "x86_64"),
+            ("Linux", "arm64"),
+            ("Windows", "arm64"),
+            ("FreeBSD", "x86_64"),
+        ):
+            with self.subTest(system=system, machine=machine), self.assertRaises(VpnHubError):
+                DesktopTarget.detect(system=system, machine=machine)
+
+
+class DesktopBundleTestCase(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.root = Path(self.temporary.name)
+        self.target = DesktopTarget.detect(system="Darwin", machine="arm64")
+
+    def tearDown(self):
+        self.temporary.cleanup()
+
+    def driver_input(self):
+        directory = self.root / "downloaded-images"
+        directory.mkdir()
+        images = []
+        for index, kind in enumerate(SUPPORTED_DRIVERS):
+            content = f"archive-{kind}".encode()
+            name = f"{kind}-linux-arm64.tar.gz"
+            (directory / name).write_bytes(content)
+            images.append(
+                {
+                    "kind": kind,
+                    "contract_version": CONTRACT_VERSION,
+                    "image_platform": "linux/arm64",
+                    "reference": f"vpnhub/{kind}:{CONTRACT_VERSION}",
+                    "archive_name": name,
+                    "archive_size": len(content),
+                    "archive_sha256": hashlib.sha256(content).hexdigest(),
+                    "image_id": "sha256:" + f"{index + 1:x}" * 64,
+                }
+            )
+        document = {
+            "schema_version": 1,
+            "release_version": "1.0.0",
+            "source_commit": "a" * 40,
+            "host_target": "macos-arm64",
+            "images": images,
+        }
+        (directory / "driver-images.manifest.json").write_text(
+            json.dumps(document), encoding="utf-8"
+        )
+        return directory, document
+
+    def test_downloaded_driver_input_is_validated_independently_of_directory_name(self):
+        directory, expected = self.driver_input()
+
+        self.assertEqual(read_driver_manifest(directory, self.target), expected)
+
+    def test_generated_python_catalogue_is_importable_and_exact(self):
+        _directory, document = self.driver_input()
+        module_path = write_catalogue_module(self.root / "generated", document)
+        spec = importlib.util.spec_from_file_location("generated_catalogue", module_path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+
+        self.assertEqual(module.SCHEMA_VERSION, 1)
+        self.assertEqual(module.CATALOGUE, document)
+
+    def artifact(self, *, extra=()):
+        artifact = self.root / "vpnhub-1.0.0-macos-arm64.zip"
+        names = [
+            "VPN Hub.app/Contents/MacOS/VPN Hub",
+            "VPN Hub.app/Contents/Frameworks/web/build/index.html",
+            "VPN Hub.app/Contents/Frameworks/templates/driver-compose.yaml.tmpl",
+            "VPN Hub.app/Contents/Frameworks/templates/sing-box.json.tmpl",
+            "VPN Hub.app/Contents/Frameworks/clients.example.json",
+            "VPN Hub.app/Contents/Frameworks/driver-images.manifest.json",
+            "VPN Hub.app/Contents/Frameworks/licenses/THIRD_PARTY_NOTICES.txt",
+            *[
+                f"VPN Hub.app/Contents/Frameworks/driver-images/{kind}-linux-arm64.tar.gz"
+                for kind in SUPPORTED_DRIVERS
+            ],
+            *extra,
+        ]
+        with zipfile.ZipFile(artifact, "w") as archive:
+            for name in names:
+                archive.writestr(name, b"content")
+        return artifact
+
+    def test_verified_artifact_has_executable_resources_and_all_images(self):
+        artifact = self.artifact()
+
+        result = verify_artifact(artifact, self.target)
+
+        self.assertEqual(result["target"], "macos-arm64")
+        self.assertEqual(result["sha256"], hashlib.sha256(artifact.read_bytes()).hexdigest())
+
+    def test_artifact_refuses_paths_frameworks_and_mutable_data(self):
+        for extra, message in (
+            (("/absolute",), "unsafe path"),
+            (("VPN Hub.app/Contents/Frameworks/fastapi/__init__.py",), "HTTP application"),
+            (("VPN Hub.app/Contents/Frameworks/clients.json",), "mutable data"),
+            (("VPN Hub.app/Contents/Frameworks/customer-a.ovpn",), "mutable data"),
+        ):
+            with self.subTest(extra=extra):
+                artifact = self.artifact(extra=extra)
+                with self.assertRaisesRegex(VpnHubError, message):
+                    verify_artifact(artifact, self.target)
+                artifact.unlink()

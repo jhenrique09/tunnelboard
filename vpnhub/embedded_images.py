@@ -139,7 +139,10 @@ def verify_manifest(paths: ApplicationPaths, catalogue: Mapping[str, object]) ->
 
 
 def verify_archive(paths: ApplicationPaths, entry: EmbeddedDriverImage) -> Path:
-    archive = paths.driver_images / entry.archive_name
+    return verify_archive_file(paths.driver_images / entry.archive_name, entry)
+
+
+def verify_archive_file(archive: Path, entry: EmbeddedDriverImage) -> Path:
     try:
         metadata = archive.lstat()
     except OSError as error:

@@ -6,7 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from vpnhub.app_paths import ApplicationPaths, RuntimeEnvironment
-from vpnhub.desktop import DesktopApplication
+from vpnhub.desktop import DesktopApplication, frozen_diagnostics
 from vpnhub.errors import VpnHubError
 
 
@@ -205,3 +205,7 @@ class DesktopApplicationTestCase(unittest.TestCase):
         )
 
         self.assertEqual(result.returncode, 0)
+
+    def test_frozen_diagnostics_refuse_a_checkout(self):
+        with self.assertRaisesRegex(VpnHubError, "bundled application"):
+            frozen_diagnostics(self.paths)
