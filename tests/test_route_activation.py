@@ -50,6 +50,9 @@ class RouteActivationCoordinatorTestCase(unittest.TestCase):
         stop_error=None,
         apply_error=None,
         start_error=None,
+        reconnect_marker=lambda _clients: None,
+        reconnect_confirmation=lambda _clients: None,
+        reconnect_cancellation=lambda _client: None,
     ):
         events = []
         settings = SimpleNamespace(
@@ -70,6 +73,9 @@ class RouteActivationCoordinatorTestCase(unittest.TestCase):
             containers,
             start,
             settings_loader=lambda _path: settings,
+            reconnect_marker=reconnect_marker,
+            reconnect_confirmation=reconnect_confirmation,
+            reconnect_cancellation=reconnect_cancellation,
         )
         return coordinator, containers, events
 
@@ -132,6 +138,31 @@ class RouteActivationCoordinatorTestCase(unittest.TestCase):
             VpnHubError, "routes were activated, but.*beta: start failed"
         ):
             coordinator.apply(Path("clients.json"))
+
+    def test_reapply_tracks_only_connections_that_complete_the_restart(self):
+        tracking = []
+        coordinator, _containers, _events = self.make_coordinator(
+            start_error="beta",
+            reconnect_marker=lambda clients: tracking.append(("marked", clients)),
+            reconnect_confirmation=lambda clients: tracking.append(
+                ("confirmed", clients)
+            ),
+            reconnect_cancellation=lambda client: tracking.append(
+                ("cancelled", client)
+            ),
+        )
+
+        with self.assertRaises(VpnHubError):
+            coordinator.apply(Path("clients.json"))
+
+        self.assertEqual(
+            tracking,
+            [
+                ("marked", ("alpha", "beta")),
+                ("confirmed", ("alpha", "beta")),
+                ("cancelled", "beta"),
+            ],
+        )
 
 
 if __name__ == "__main__":

@@ -153,6 +153,9 @@ class VpnHubApplication:
             self.route_apply,
             self.containers,
             self._recreate_existing_connection,
+            reconnect_marker=self.states.expect_reconnections,
+            reconnect_confirmation=self.states.confirm_expected_reconnections,
+            reconnect_cancellation=self.states.cancel_expected_reconnection,
         )
         self._shutdown = False
 
@@ -183,6 +186,7 @@ class VpnHubApplication:
             "connected": "Connected",
             "disconnected": "Connection lost",
             "reconnected": "Reconnected successfully",
+            "stopped": "Stopped",
             "authentication_required": "Authentication required",
         }
         current = {}

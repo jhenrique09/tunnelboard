@@ -162,6 +162,26 @@ class ApiTestCase(unittest.IsolatedAsyncioTestCase):
         await self.client.get("/api/v1/vpns")
         self.assertIn(("alpha · OpenVPN", "Connection lost", None), self.notifications)
 
+        self.containers.observation_status = "connected"
+        await self.client.get("/api/v1/vpns")
+        self.assertIn(
+            ("alpha · OpenVPN", "Reconnected successfully", None),
+            self.notifications,
+        )
+
+        self.containers.observation_status = "stopped"
+        await self.client.get("/api/v1/vpns")
+        self.assertIn(("alpha · OpenVPN", "Stopped", None), self.notifications)
+
+        self.notifications.clear()
+        self.containers.observation_status = "connected"
+        await self.client.get("/api/v1/vpns")
+        self.assertIn(("alpha · OpenVPN", "Connected", None), self.notifications)
+        self.assertNotIn(
+            ("alpha · OpenVPN", "Reconnected successfully", None),
+            self.notifications,
+        )
+
     async def test_authentication_notification_carries_the_direct_sign_in_action(self):
         await self.client.get("/api/v1/vpns")
         self.containers.observation_status = "auth_required"
@@ -468,6 +488,27 @@ class ApiTestCase(unittest.IsolatedAsyncioTestCase):
                 ("restart", "alpha"),
                 ("restart", "beta"),
             ],
+        )
+
+    async def test_route_apply_reports_the_recreated_connection_as_reconnected(self):
+        self.containers.running = True
+        await self.client.get("/api/v1/vpns")
+        self.notifications.clear()
+
+        response = await self.client.post(
+            "/api/v1/routes/apply", headers=self.mutable_headers
+        )
+        operation_id = response.json()["operation"]["id"]
+        for _ in range(100):
+            operation = await self.client.get(f"/api/v1/operations/{operation_id}")
+            if operation.json()["status"] in {"succeeded", "failed"}:
+                break
+            await asyncio.sleep(0.01)
+        await self.client.get("/api/v1/vpns")
+
+        self.assertIn(
+            ("alpha · OpenVPN", "Reconnected successfully", None),
+            self.notifications,
         )
 
     async def test_route_apply_is_rejected_before_queueing_when_runtime_is_down(self):

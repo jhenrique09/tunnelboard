@@ -12,6 +12,9 @@ from .route_apply import RouteApplyService
 
 
 ConnectionStarter = Callable[[Settings, Client, Callable[..., None]], None]
+ReconnectMarker = Callable[[tuple[str, ...]], None]
+ReconnectConfirmation = Callable[[tuple[str, ...]], None]
+ReconnectCancellation = Callable[[str], None]
 
 
 class RouteActivationCoordinator:
@@ -29,11 +32,17 @@ class RouteActivationCoordinator:
         connection_starter: ConnectionStarter,
         *,
         settings_loader=load_settings,
+        reconnect_marker: ReconnectMarker = lambda _clients: None,
+        reconnect_confirmation: ReconnectConfirmation = lambda _clients: None,
+        reconnect_cancellation: ReconnectCancellation = lambda _client: None,
     ) -> None:
         self.route_apply = route_apply
         self.containers = containers
         self.connection_starter = connection_starter
         self.settings_loader = settings_loader
+        self.reconnect_marker = reconnect_marker
+        self.reconnect_confirmation = reconnect_confirmation
+        self.reconnect_cancellation = reconnect_cancellation
 
     def apply(
         self,
@@ -48,6 +57,7 @@ class RouteActivationCoordinator:
             if self.containers.is_running(settings, client)
         )
         stopped = list(active)
+        self.reconnect_marker(tuple(client.name for client in active))
         if active:
             update(
                 "stopping_connections",
@@ -61,7 +71,12 @@ class RouteActivationCoordinator:
                     "Verifying that every active VPN container has stopped",
                 )
                 self.containers.wait_stopped(settings, active)
+                self.reconnect_confirmation(
+                    tuple(client.name for client in active)
+                )
         except Exception as error:
+            for client in stopped:
+                self.reconnect_cancellation(client.name)
             restart_failures = self._restart(settings, stopped, update)
             detail = self._failure_detail(restart_failures)
             raise VpnHubError(
@@ -113,6 +128,7 @@ class RouteActivationCoordinator:
             try:
                 self.connection_starter(settings, client, update)
             except Exception as error:
+                self.reconnect_cancellation(client.name)
                 failures.append(f"{client.name}: {error}")
         return failures
 

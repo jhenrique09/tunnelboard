@@ -58,14 +58,61 @@ class VpnStateStoreTestCase(unittest.TestCase):
             self.assertEqual(auth.kind, "authentication_required")
             self.assertIsNone(auth_duplicate)
 
-    def test_intentional_stop_does_not_report_a_connection_drop(self):
+    def test_a_stopped_connection_starts_normally_instead_of_reconnecting(self):
         with tempfile.TemporaryDirectory() as temporary:
             store = VpnStateStore(Path(temporary) / "state.sqlite3")
             store.observe("alpha", ContainerObservation("connected", "healthy", True, None, 0))
-            _state, transition = store.observe_with_transition(
+            _state, stopped = store.observe_with_transition(
                 "alpha", ContainerObservation("stopped", None, False, None, 0)
             )
-            self.assertIsNone(transition)
+            _state, started = store.observe_with_transition(
+                "alpha", ContainerObservation("connected", "healthy", True, None, 0)
+            )
+
+            self.assertEqual(stopped.kind, "stopped")
+            self.assertEqual(started.kind, "connected")
+
+    def test_route_reapply_suppresses_stop_and_reports_reconnection(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            store = VpnStateStore(Path(temporary) / "state.sqlite3")
+            connected = ContainerObservation("connected", "healthy", True, None, 0)
+            stopped = ContainerObservation("stopped", None, False, None, 0)
+            store.observe("alpha", connected)
+            store.expect_reconnections(("alpha",))
+
+            _state, temporary_stop = store.observe_with_transition("alpha", stopped)
+            _state, reconnected = store.observe_with_transition("alpha", connected)
+
+            self.assertIsNone(temporary_stop)
+            self.assertEqual(reconnected.kind, "reconnected")
+
+    def test_route_reapply_does_not_reconnect_before_the_stop_is_confirmed(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            store = VpnStateStore(Path(temporary) / "state.sqlite3")
+            connected = ContainerObservation("connected", "healthy", True, None, 0)
+            store.observe("alpha", connected)
+            store.expect_reconnections(("alpha",))
+
+            _state, premature = store.observe_with_transition("alpha", connected)
+            store.confirm_expected_reconnections(("alpha",))
+            _state, reconnected = store.observe_with_transition("alpha", connected)
+
+            self.assertIsNone(premature)
+            self.assertEqual(reconnected.kind, "reconnected")
+
+    def test_failed_route_recreation_restores_the_stopped_notification(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            store = VpnStateStore(Path(temporary) / "state.sqlite3")
+            connected = ContainerObservation("connected", "healthy", True, None, 0)
+            stopped = ContainerObservation("stopped", None, False, None, 0)
+            store.observe("alpha", connected)
+            store.expect_reconnections(("alpha",))
+            store.observe("alpha", stopped)
+
+            store.cancel_expected_reconnection("alpha")
+            _state, transition = store.observe_with_transition("alpha", stopped)
+
+            self.assertEqual(transition.kind, "stopped")
 
 
 if __name__ == "__main__":

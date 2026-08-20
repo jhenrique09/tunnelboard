@@ -43,6 +43,8 @@ class VpnStateStore:
         self.path.touch(mode=0o600, exist_ok=True)
         self.path.chmod(0o600)
         self._lock = threading.Lock()
+        self._expected_reconnections: dict[str, bool] = {}
+        self._pending_stopped_notifications: set[str] = set()
         with closing(self._connect()) as connection:
             with connection:
                 connection.execute(
@@ -85,6 +87,7 @@ class VpnStateStore:
         self, client: str, observation: ContainerObservation
     ) -> tuple[VpnState, VpnTransition | None]:
         previous = self.get(client)
+        reconnect_expected = self._expected_reconnections.get(client)
         now = datetime.now(UTC).isoformat()
         connected = observation.status == "connected"
         was_connected = previous is not None and previous.status == "connected"
@@ -155,15 +158,54 @@ class VpnStateStore:
             previous is None or previous.status != "auth_required"
         ):
             transition = VpnTransition("authentication_required")
+        elif connected and reconnect_expected is True:
+            self._expected_reconnections.pop(client, None)
+            self._pending_stopped_notifications.discard(client)
+            transition = VpnTransition("reconnected")
         elif connected and not was_connected:
+            self._pending_stopped_notifications.discard(client)
             transition = VpnTransition(
                 "reconnected"
-                if previous is not None and previous.last_healthy_at is not None
+                if previous is not None and previous.status == "degraded"
                 else "connected"
             )
+        elif observation.status == "stopped" and client in self._pending_stopped_notifications:
+            self._pending_stopped_notifications.discard(client)
+            transition = VpnTransition("stopped")
+        elif observation.status == "stopped" and reconnect_expected is not None:
+            self._expected_reconnections[client] = True
+        elif (
+            observation.status == "stopped"
+            and previous is not None
+            and previous.status != "stopped"
+            and reconnect_expected is None
+        ):
+            transition = VpnTransition("stopped")
         elif was_connected and observation.status in {"degraded", "failed", "unknown"}:
             transition = VpnTransition("disconnected")
         return state, transition
+
+    def expect_reconnections(self, clients: tuple[str, ...]) -> None:
+        """Mark connections that route activation is about to stop and recreate."""
+        with self._lock:
+            self._expected_reconnections.update((client, False) for client in clients)
+
+    def confirm_expected_reconnections(self, clients: tuple[str, ...]) -> None:
+        """Allow reconnection only after route activation confirms every stop."""
+        with self._lock:
+            for client in clients:
+                if client in self._expected_reconnections:
+                    self._expected_reconnections[client] = True
+
+    def cancel_expected_reconnection(self, client: str) -> None:
+        """Restore a stopped notification when route recreation did not succeed."""
+        with self._lock:
+            if client not in self._expected_reconnections:
+                return
+            self._expected_reconnections.pop(client, None)
+            previous = self.get(client)
+            if previous is not None and previous.status == "stopped":
+                self._pending_stopped_notifications.add(client)
 
     def get(self, client: str) -> VpnState | None:
         with closing(self._connect()) as connection:
@@ -188,6 +230,9 @@ class VpnStateStore:
         )
 
     def delete(self, client: str) -> None:
-        with closing(self._connect()) as connection:
-            with connection:
-                connection.execute("DELETE FROM vpn_state WHERE client = ?", (client,))
+        with self._lock:
+            self._expected_reconnections.pop(client, None)
+            self._pending_stopped_notifications.discard(client)
+            with closing(self._connect()) as connection:
+                with connection:
+                    connection.execute("DELETE FROM vpn_state WHERE client = ?", (client,))
