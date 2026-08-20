@@ -311,6 +311,19 @@ class DesktopApplicationTestCase(unittest.TestCase):
         self.assertEqual(webview.window.loaded_urls, [])
         self.assertTrue(application._frontend_load_confirmed)
 
+    def test_frontend_check_never_blocks_the_cocoa_scheduler(self):
+        application, webview = self.application(tray_only=True)
+        webview.window = FakeWindow(application.url)
+        webview.window.page_title = "Internal Error"
+        application.window = webview.window
+        application.desktop_scheduler = lambda _callback: self.fail(
+            "evaluate_js must not run on the Cocoa main thread"
+        )
+
+        application._on_loaded()
+
+        self.assertEqual(webview.window.loaded_urls, [application.url])
+
     def test_close_hides_without_quitting_and_quit_does_not_stop_network(self):
         policies = []
         application, webview = self.application(policies=policies)

@@ -318,9 +318,7 @@ class DesktopApplication:
     def _on_loaded(self) -> None:
         self._schedule_tray_start()
         if not self._frontend_load_confirmed:
-            self.delayed_task_runner(
-                lambda: self.desktop_scheduler(self._check_frontend_load)
-            )
+            self.delayed_task_runner(self._check_frontend_load)
 
     def _check_frontend_load(self) -> None:
         window = self.window
