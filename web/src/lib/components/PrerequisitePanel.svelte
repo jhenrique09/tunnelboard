@@ -26,7 +26,8 @@
   const helperRuntime = $derived(report.checks.find((check) => check.id === 'macos_helper_runtime'));
   const visibleChecks = $derived(report.checks.filter((check) =>
     !hiddenCheckIds.has(check.id) &&
-    (check.id !== 'macos_helper_runtime' || report.platform === 'Darwin')
+    (check.id !== 'macos_helper_runtime' || report.platform === 'Darwin') &&
+    (check.id !== 'credential_vault' || check.status !== 'ready')
   ));
   const routeOverlaps = $derived.by(() => {
     const reported = report.checks.find((check) => check.id === 'vpn_route_networks')?.details.overlaps;
@@ -88,7 +89,7 @@
       <div>
         <StatusBadge status={serviceBadgeStatus} label={serviceLabel} />
         <h3>Host routing service</h3>
-        <p>sing-box routes configured destinations through your active connections.</p>
+        <p>Sends each configured destination through its assigned VPN connection.</p>
       </div>
     </div>
 
