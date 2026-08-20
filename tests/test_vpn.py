@@ -451,6 +451,14 @@ class VpnHubTestCase(unittest.TestCase):
         )
         self.assertEqual(domain_route["outbound"], "vpn-acme")
         self.assertNotIn("domain_suffix", domain_route)
+        self.assertEqual(
+            generated["experimental"]["cache_file"],
+            {
+                "enabled": True,
+                "path": "cache.db",
+                "store_fakeip": True,
+            },
+        )
 
     def test_database_hostname_needs_no_manual_internal_resolver(self):
         client = valid_client()

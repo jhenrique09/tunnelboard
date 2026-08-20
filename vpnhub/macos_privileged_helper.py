@@ -30,7 +30,7 @@ from pathlib import Path
 from typing import Any
 
 
-HELPER_VERSION = "7"
+HELPER_VERSION = "8"
 HELPER_LABEL = "io.vpnhub.helper"
 INSTALL_ROOT = Path("/Library/Application Support/VPNHub")
 HELPER_PATH = Path("/Library/PrivilegedHelperTools/io.vpnhub.helper.py")
@@ -394,7 +394,21 @@ def validate_config_document(document: Any) -> dict[str, Any]:
             )
 
     experimental = _require_object(config.get("experimental"), "experimental")
-    _require_keys(experimental, {"clash_api"}, "experimental")
+    _require_keys(experimental, {"cache_file", "clash_api"}, "experimental")
+    cache_file = _require_object(
+        experimental.get("cache_file"), "experimental.cache_file"
+    )
+    _require_keys(
+        cache_file,
+        {"enabled", "path", "store_fakeip"},
+        "experimental.cache_file",
+    )
+    if (
+        cache_file.get("enabled") is not True
+        or cache_file.get("path") != "cache.db"
+        or cache_file.get("store_fakeip") is not True
+    ):
+        raise HelperError("the persistent FakeIP cache is invalid")
     clash_api = _require_object(experimental.get("clash_api"), "experimental.clash_api")
     _require_keys(clash_api, {"external_controller"}, "experimental.clash_api")
     controller = clash_api.get("external_controller")
@@ -729,11 +743,14 @@ class HelperServer:
             remove_managed_resolver_file(stale)
         for domain in domains:
             self._write_resolver_file(domain, nameserver)
-        changed = set(self.resolver_domains) != set(domains)
         self.resolver_domains = domains
         self._write_state()
-        if changed:
-            self._flush_dns_cache()
+        # A sing-box reload rebuilds its in-memory FakeIP map even when the
+        # routed domain set is unchanged. Flush macOS caches after every
+        # reconciliation so applications cannot retain an address that now
+        # belongs to another hostname. The persistent sing-box cache normally
+        # preserves the map, while this remains the safe fallback if it cannot.
+        self._flush_dns_cache()
 
     def _clear_resolvers(self) -> None:
         if not self.resolver_domains:

@@ -1031,7 +1031,11 @@ pelo container. Quando o override existe, o DNS interno é um servidor do tipo T
 cujo `detour` aponta para o outbound SOCKS correspondente. A configuração segue o
 formato atual de sing-box `1.13.14` e declara `dns-public` como
 `route.default_domain_resolver`, sem depender da compatibilidade legada para
-resolução implícita. Consulte
+resolução implícita. O mapa entre hostnames e FakeIPs fica persistido em `cache.db`
+no diretório de runtime para sobreviver a reloads. No macOS, o helper também limpa
+o cache DNS do sistema após cada aplicação da configuração, inclusive quando o
+conjunto de domínios não mudou; outras plataformas não recebem comandos de sistema
+sem um host TUN provider próprio e validado. Consulte
 [FakeIP](https://sing-box.sagernet.org/configuration/dns/server/fakeip/),
 [DNS TCP](https://sing-box.sagernet.org/configuration/dns/server/tcp/),
 [DNS Hosts](https://sing-box.sagernet.org/configuration/dns/server/hosts/),

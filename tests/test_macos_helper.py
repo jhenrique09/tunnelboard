@@ -86,6 +86,13 @@ class MacOSPrivilegedHelperTestCase(unittest.TestCase):
         with self.assertRaisesRegex(HELPER.HelperError, "must bind to loopback"):
             HELPER.validate_config_document(config)
 
+    def test_fakeip_cache_must_stay_in_the_protected_runtime_directory(self):
+        config = self.generated_config()
+        config["experimental"]["cache_file"]["path"] = "/tmp/cache.db"
+
+        with self.assertRaisesRegex(HELPER.HelperError, "FakeIP cache is invalid"):
+            HELPER.validate_config_document(config)
+
     def test_alias_override_must_target_an_ip_owned_by_the_same_socks_outbound(self):
         config = self.generated_config()
         config["outbounds"].append(
@@ -485,6 +492,16 @@ class ResolverFilesTestCase(unittest.TestCase):
             restarted = HELPER.HelperServer(1000)
 
             self.assertEqual(restarted.resolver_domains, ("a.internal",))
+
+    def test_unchanged_domains_still_flush_stale_fakeip_answers(self):
+        with contextlib.ExitStack() as stack:
+            server, _resolver = self.make_server(stack)
+            flush = stack.enter_context(patch.object(server, "_flush_dns_cache"))
+
+            server._reconcile_resolvers(("a.internal",), "172.19.0.1")
+            server._reconcile_resolvers(("a.internal",), "172.19.0.1")
+
+            self.assertEqual(flush.call_count, 2)
 
 
 class ServiceLogsTestCase(unittest.TestCase):
