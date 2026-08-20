@@ -186,6 +186,8 @@ class IntegratedWebServerTestCase(unittest.TestCase):
         self.assertIn("Show in system tray", settings)
         self.assertIn("Start automatically with the system", settings)
         self.assertIn("client.updateApplicationPreferences", page)
+        self.assertIn("onclick={openApplicationSettings}", page)
+        self.assertNotIn("disabled={!preferences}", page)
         self.assertIn("class:empty-workspace", page)
 
     def test_frontend_icons_use_the_pinned_licensed_lucide_package(self):

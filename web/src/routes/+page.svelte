@@ -75,6 +75,8 @@
   let settingsOpen = $state(false);
   let savingPreferences = $state(false);
   let applicationMenuOpen = $state(false);
+  let loadingPreferences = $state(false);
+  let preferencesRequest: Promise<void> | null = null;
   let confirmation = $state<{
     eyebrow?: string;
     title: string;
@@ -182,18 +184,48 @@
     diagnosticsOpen = true;
   }
 
+  function refreshApplicationPreferences(reportFailure = true): Promise<void> {
+    if (preferencesRequest) return preferencesRequest;
+    loadingPreferences = true;
+    preferencesRequest = (async () => {
+      try {
+        preferences = await client.applicationPreferences();
+      } catch (reason) {
+        if (reportFailure) {
+          failureTitle = 'Settings unavailable';
+          failure = reason instanceof Error ? reason.message : 'Could not load application settings.';
+        }
+      } finally {
+        loadingPreferences = false;
+        preferencesRequest = null;
+      }
+    })();
+    return preferencesRequest;
+  }
+
+  async function openApplicationSettings() {
+    applicationMenuOpen = false;
+    if (!preferences) await refreshApplicationPreferences();
+    if (preferences) {
+      settingsOpen = true;
+    } else {
+      failureTitle = 'Settings unavailable';
+      failure = 'Could not load application settings.';
+    }
+  }
+
   async function load() {
     loading = true;
     failure = '';
+    const preferencesRequest = refreshApplicationPreferences(false);
     try {
       systemInfo = await client.system();
-      const [nextPrerequisites, vpnSnapshot, nextDrivers, nextHostTun, nextRouteStatus, nextPreferences] = await Promise.all([
+      const [nextPrerequisites, vpnSnapshot, nextDrivers, nextHostTun, nextRouteStatus] = await Promise.all([
         client.prerequisites(),
         client.vpnSnapshot(),
         client.drivers(),
         client.hostTunProvider(),
-        client.routeApplyStatus(),
-        client.applicationPreferences()
+        client.routeApplyStatus()
       ]);
       prerequisites = nextPrerequisites;
       vpns = vpnSnapshot.items;
@@ -201,11 +233,11 @@
       drivers = nextDrivers;
       hostTun = nextHostTun;
       routeApplyStatus = nextRouteStatus;
-      preferences = nextPreferences;
     } catch (reason) {
       failureTitle = 'Local API unavailable';
       failure = reason instanceof Error ? reason.message : 'Could not reach the local VPN Hub API.';
     } finally {
+      await preferencesRequest;
       loading = false;
     }
   }
@@ -729,9 +761,8 @@
             <button disabled title="Update checks will be available in a future release."><span class="menu-label"><RefreshCw size={15} /> Check for updates</span><span class="menu-meta">Coming soon</span></button>
             <div class="menu-separator"></div>
             <button
-              disabled={!preferences}
-              title={!preferences ? 'Application settings are still loading.' : undefined}
-              onclick={() => { applicationMenuOpen = false; settingsOpen = true; }}
+              aria-busy={loadingPreferences}
+              onclick={openApplicationSettings}
             ><span class="menu-label"><Settings size={15} /> Settings</span></button>
           </div>
         </details>
@@ -998,7 +1029,7 @@
   .route-actions .apply { min-height: 2.2rem; padding: 0.45rem 0.7rem; border-color: var(--amber); color: #180f02; background: var(--amber); }
   .workspace-actions { display: flex; align-items: center; gap: 0.55rem; }
   .application-menu { position: relative; }
-  .application-menu summary { display: grid; width: 2.35rem; height: 2.35rem; place-items: center; border: 1px solid var(--line-strong); color: var(--muted); background: transparent; cursor: pointer; list-style: none; }
+  .application-menu summary { display: grid; width: 2.35rem; height: 2.35rem; place-items: center; border: 1px solid var(--line-strong); color: var(--text); background: rgba(255, 255, 255, 0.025); cursor: pointer; list-style: none; }
   .application-menu summary::-webkit-details-marker { display: none; }
   .application-menu summary:hover, .application-menu[open] summary { border-color: var(--mint); color: var(--text); background: rgba(73, 229, 180, 0.06); }
   .application-menu summary:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
