@@ -65,6 +65,13 @@ class ClientUpdate:
     credentials: str = "keep"
     username: str = ""
     password: str = ""
+    profile_filename: str | None = None
+    profile: bytes | None = None
+    support_files: tuple[tuple[str, bytes], ...] = ()
+
+    @property
+    def replaces_profile(self) -> bool:
+        return self.profile_filename is not None or self.profile is not None
 
 
 def _safe_bundle_filename(filename: str) -> str:
@@ -337,6 +344,20 @@ class ClientFileStore:
         finally:
             temporary.unlink(missing_ok=True)
 
+    def preserve_credentials_in_staging(
+        self, staging: Path, snapshot: tuple[bytes, int] | None
+    ) -> None:
+        """Copy an opaque protected credential store into a replacement bundle."""
+        if snapshot is None:
+            return
+        if staging.parent.resolve() != self.staging_root.resolve():
+            raise VpnHubError("refusing to modify an unexpected staging directory")
+        credentials = staging / ".env"
+        if credentials.exists() or credentials.is_symlink():
+            raise VpnHubError("replacement staging already contains credentials")
+        credentials.write_bytes(snapshot[0])
+        credentials.chmod(snapshot[1])
+
     def discard(self, staging: Path) -> None:
         if staging.parent.resolve() != self.staging_root.resolve():
             raise VpnHubError("refusing to discard an unexpected staging directory")
@@ -463,6 +484,20 @@ class ClientService:
                 )
             if update.credentials not in {"keep", "replace", "remove"}:
                 raise VpnHubError("credentials must be keep, replace, or remove")
+            if update.replaces_profile:
+                if not current.descriptor.needs_profile:
+                    raise VpnHubError(
+                        f"{current.descriptor.label} is configured by fields rather "
+                        "than an imported profile"
+                    )
+                if update.profile_filename is None or update.profile is None:
+                    raise VpnHubError(
+                        "profile filename and content must both be provided"
+                    )
+            elif update.support_files:
+                raise VpnHubError(
+                    "support files can be replaced only with a new primary profile"
+                )
             if update.credentials == "replace":
                 if not update.username or not update.password:
                     raise VpnHubError(
@@ -502,11 +537,67 @@ class ClientService:
 
             credentials_before = self.files.credentials_snapshot(current_name)
             directory_existed = (self.files.clients_root / current_name).is_dir()
+            replacement_staging: Path | None = None
+            if update.replaces_profile:
+                replacement_staging = self.files.stage(
+                    ClientImport(
+                        name=update.name,
+                        profile_filename=update.profile_filename or "",
+                        profile=update.profile or b"",
+                        username=update.username if update.credentials == "replace" else "",
+                        password=update.password if update.credentials == "replace" else "",
+                        support_files=update.support_files,
+                        driver=current.driver,
+                        authentication=method.value,
+                        driver_options=update.driver_options,
+                    )
+                )
+                if update.credentials == "keep":
+                    self.files.preserve_credentials_in_staging(
+                        replacement_staging, credentials_before
+                    )
             if before_commit is not None:
                 # Runtime cleanup belongs to the caller, but happens only after the
                 # complete candidate and protected store have passed validation.
                 # A failure here leaves every persistent source untouched.
-                before_commit(current)
+                try:
+                    before_commit(current)
+                except Exception:
+                    if replacement_staging is not None and replacement_staging.exists():
+                        self.files.discard(replacement_staging)
+                    raise
+            if replacement_staging is not None:
+                previous_bundle: Path | None = None
+                replacement_committed = False
+                try:
+                    previous_bundle = self.files.quarantine(current_name)
+                    self.files.commit(update.name, replacement_staging)
+                    replacement_committed = True
+                    self.repository.replace(candidate)
+                    warnings = self.generator(
+                        load_settings(self.repository.path), skip_host_checks=True
+                    )
+                except Exception:
+                    self.repository.replace(original)
+                    if replacement_committed:
+                        failed_bundle = self.files.quarantine(update.name)
+                        if failed_bundle is not None:
+                            self.files.purge(failed_bundle)
+                    elif replacement_staging.exists():
+                        self.files.discard(replacement_staging)
+                    if previous_bundle is not None and previous_bundle.exists():
+                        self.files.restore(current_name, previous_bundle)
+                    try:
+                        self.generator(
+                            load_settings(self.repository.path), skip_host_checks=True
+                        )
+                    except Exception:
+                        pass
+                    raise
+                if previous_bundle is not None:
+                    self.files.purge(previous_bundle)
+                return updated, warnings
+
             renamed = current_name != update.name
             credentials_changed = update.credentials != "keep"
             bundle_renamed = False

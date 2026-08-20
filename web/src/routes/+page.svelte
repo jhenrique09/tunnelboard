@@ -14,6 +14,7 @@
   import AuthChallengeDialog from '$lib/components/AuthChallengeDialog.svelte';
   import PrerequisitePanel from '$lib/components/PrerequisitePanel.svelte';
   import ComposeLogsDialog from '$lib/components/ComposeLogsDialog.svelte';
+  import ConfirmationDialog from '$lib/components/ConfirmationDialog.svelte';
   import ConnectionSettingsDialog from '$lib/components/ConnectionSettingsDialog.svelte';
   import DiagnosticsDialog from '$lib/components/DiagnosticsDialog.svelte';
   import ConnectionWizard from '$lib/components/ConnectionWizard.svelte';
@@ -56,6 +57,14 @@
   let failureTitle = $state('Something went wrong');
   let notice = $state('');
   let refreshingVpns = $state(false);
+  let confirmation = $state<{
+    eyebrow?: string;
+    title: string;
+    message: string;
+    confirmLabel: string;
+    danger?: boolean;
+    action: () => void;
+  } | null>(null);
   const singBoxServiceReady = $derived(
     prerequisites?.checks.find((check) => check.id === 'sing_box_service')?.status === 'ready'
   );
@@ -183,10 +192,27 @@
     }
   }
 
-  async function installSingBox(version: string) {
-    if (!window.confirm(
-      `Download sing-box ${version} from the official GitHub release and install it in local VPN Hub storage? No system service will be changed.`
-    )) return;
+  function confirmAction(next: NonNullable<typeof confirmation>) {
+    confirmation = next;
+  }
+
+  function acceptConfirmation() {
+    const action = confirmation?.action;
+    confirmation = null;
+    action?.();
+  }
+
+  function installSingBox(version: string) {
+    confirmAction({
+      eyebrow: 'Local runtime',
+      title: `Install sing-box ${version}?`,
+      message: `Download sing-box ${version} from the official GitHub release and install it in local VPN Hub storage? No system service will be changed.`,
+      confirmLabel: 'Download and install',
+      action: () => void performSingBoxInstall(version)
+    });
+  }
+
+  async function performSingBoxInstall(version: string) {
     checking = true;
     failure = '';
     try {
@@ -204,12 +230,19 @@
     }
   }
 
-  async function applyRoutes(force = false) {
-    if (!window.confirm(
-      force
-        ? 'Regenerate, validate, and activate every route from the saved configuration now? Any running VPN connections will be stopped and reconnected safely around the routing reload. Interactive connections may ask you to sign in again.'
-        : 'Activate pending routes now? Any running VPN connections will be stopped and reconnected safely around the routing reload. Interactive connections may ask you to sign in again.'
-    )) return;
+  function applyRoutes(force = false) {
+    confirmAction({
+      eyebrow: 'Host routing',
+      title: force ? 'Reapply all routes?' : 'Apply pending routes?',
+      message: force
+        ? 'Regenerate, validate, and activate every route from the saved configuration now? All active VPN containers will be stopped together and recreated after the routing reload. Connections that require authentication will wait on their cards.'
+        : 'Activate pending routes now? All active VPN containers will be stopped together and recreated after the routing reload. Connections that require authentication will wait on their cards.',
+      confirmLabel: force ? 'Reapply all routes' : 'Apply pending routes',
+      action: () => void performRouteApply(force)
+    });
+  }
+
+  async function performRouteApply(force: boolean) {
     failure = '';
     notice = '';
     try {
@@ -223,7 +256,7 @@
           ? 'All saved routes were regenerated, validated, and activated.'
           : 'Pending routes were validated and activated.';
         notice = restarted > 0
-          ? `${activation} ${restarted} previously active connection(s) were reconnected.`
+          ? `${activation} ${restarted} previously active connection(s) were restarted. Any required sign-in is available on its connection card.`
           : activation;
       }
     } catch (reason) {
@@ -239,10 +272,17 @@
     }
   }
 
-  async function setupSingBoxService() {
-    if (!window.confirm(
-      'Set up the restricted VPN Hub routing helper and activate the current routes? macOS will request administrator approval because creating a TUN interface requires elevated permission. The web API remains unprivileged and does not receive or store your password.'
-    )) return;
+  function setupSingBoxService() {
+    confirmAction({
+      eyebrow: 'Host routing',
+      title: 'Set up the Sing-box Service?',
+      message: 'Set up the restricted VPN Hub routing helper and activate the current routes? macOS will request administrator approval because creating a TUN interface requires elevated permission. The web API remains unprivileged and does not receive or store your password.',
+      confirmLabel: 'Set up service',
+      action: () => void performRoutingServiceSetup()
+    });
+  }
+
+  async function performRoutingServiceSetup() {
     checking = true;
     failure = '';
     try {
@@ -264,10 +304,18 @@
     }
   }
 
-  async function stopSingBoxService() {
-    if (!window.confirm(
-      'Stop the native routing service? Traffic stops going through the tunnel and the /etc/resolver entries for local aliases are removed. The helper stays installed, so you can activate the routes again without another administrator prompt.'
-    )) return;
+  function stopSingBoxService() {
+    confirmAction({
+      eyebrow: 'Host routing',
+      title: 'Stop the Sing-box Service?',
+      message: 'Traffic will stop going through the tunnel and the /etc/resolver entries for local aliases will be removed. The helper stays installed, so routes can be activated again without another administrator prompt.',
+      confirmLabel: 'Stop service',
+      danger: true,
+      action: () => void performRoutingServiceStop()
+    });
+  }
+
+  async function performRoutingServiceStop() {
     checking = true;
     failure = '';
     try {
@@ -289,10 +337,18 @@
     }
   }
 
-  async function uninstallSingBoxService() {
-    if (!window.confirm(
-      'Remove the VPN Hub routing helper? This stops routing and deletes the helper, its private sing-box copy, its logs, and the /etc/resolver entries it created. macOS will request administrator approval. Setting the service up again reinstalls it.'
-    )) return;
+  function uninstallSingBoxService() {
+    confirmAction({
+      eyebrow: 'Permanent local removal',
+      title: 'Remove the routing helper?',
+      message: 'This stops routing and deletes the helper, its private sing-box copy, its logs, and the /etc/resolver entries it created. macOS will request administrator approval. Setting the service up again reinstalls it.',
+      confirmLabel: 'Remove helper',
+      danger: true,
+      action: () => void performRoutingServiceUninstall()
+    });
+  }
+
+  async function performRoutingServiceUninstall() {
     checking = true;
     failure = '';
     try {
@@ -476,9 +532,24 @@
       if (action === 'stop') await stopDuringOperation(vpn);
       return;
     }
-    if (action === 'remove-container' && !window.confirm(
-      `Delete only the ${vpn.name} container? The local profile, credentials and routes will be preserved.`
-    )) return;
+    if (action === 'remove-container') {
+      confirmAction({
+        eyebrow: 'Disposable container',
+        title: `Delete the ${vpn.name} container?`,
+        message: 'The local profile, credentials and routes will be preserved. The next Start recreates the container from the current driver image and configuration.',
+        confirmLabel: 'Delete container',
+        danger: true,
+        action: () => void performVpnAction(vpn, action)
+      });
+      return;
+    }
+    await performVpnAction(vpn, action);
+  }
+
+  async function performVpnAction(
+    vpn: VpnSummary,
+    action: 'start' | 'stop' | 'restart' | 'remove-container'
+  ) {
     failure = '';
     try {
       await waitForVpnOperation(
@@ -665,13 +736,14 @@
                     <a href="#prerequisites">Open service setup</a>
                   </small>
                 {/if}
+              {:else}
+                <button
+                  class="button secondary"
+                  disabled={activeOperation !== null || !singBoxServiceReady}
+                  title={!singBoxServiceReady ? 'The Sing-box Service must be running before routes can be reapplied.' : undefined}
+                  onclick={() => applyRoutes(true)}
+                >Reapply all routes</button>
               {/if}
-              <button
-                class="button secondary"
-                disabled={activeOperation !== null || !singBoxServiceReady}
-                title={!singBoxServiceReady ? 'The Sing-box Service must be running before routes can be reapplied.' : undefined}
-                onclick={() => applyRoutes(true)}
-              >Reapply all routes</button>
             </div>
           </div>
 
@@ -842,4 +914,16 @@
       }}
     />
   {/key}
+{/if}
+
+{#if confirmation}
+  <ConfirmationDialog
+    eyebrow={confirmation.eyebrow}
+    title={confirmation.title}
+    message={confirmation.message}
+    confirmLabel={confirmation.confirmLabel}
+    danger={confirmation.danger}
+    onclose={() => (confirmation = null)}
+    onconfirm={acceptConfirmation}
+  />
 {/if}

@@ -319,20 +319,38 @@ describe('driver and sign-in endpoints', () => {
 
     expect(transport.calls[0].path).toBe('/api/v1/vpns/customer%20a/configuration');
     expect(transport.calls[0].init?.method).toBe('PUT');
-    expect(transport.calls[0].init?.body).toBe(
+    const body = transport.calls[0].init?.body as FormData;
+    expect(body.get('name')).toBe('department-vpn');
+    expect(body.get('authentication')).toBe('saml');
+    expect(body.get('driver_config')).toBe(
       JSON.stringify({
-        name: 'department-vpn',
-        authentication: 'saml',
-        driver_config: {
-          gateway: 'vpn.department.example',
-          port: 443,
-          sso_port: 8020
-        },
-        credentials: 'replace',
-        username: 'alice',
-        password: 'secret'
+        gateway: 'vpn.department.example',
+        port: 443,
+        sso_port: 8020
       })
     );
+    expect(body.get('credentials')).toBe('replace');
+    expect(body.get('username')).toBe('alice');
+    expect(body.get('password')).toBe('secret');
+  });
+
+  it('replaces an imported profile and its support bundle in one edit request', async () => {
+    const transport = new RecordingTransport();
+    const client = new VpnHubClient(transport);
+    const profile = new File(['client'], 'replacement.ovpn');
+    const support = new File(['ca'], 'ca.pem');
+    await client.updateVpnConfiguration('alpha', {
+      name: 'alpha',
+      authentication: 'password',
+      credentials: 'keep',
+      driverConfig: {},
+      profile,
+      supportFiles: [support]
+    });
+
+    const body = transport.calls[0].init?.body as FormData;
+    expect(body.get('profile')).toBe(profile);
+    expect(body.getAll('support_files')).toEqual([support]);
   });
 
   it('still sends the profile for a driver that imports one', async () => {

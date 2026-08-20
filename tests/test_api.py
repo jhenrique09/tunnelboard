@@ -21,6 +21,7 @@ from vpnhub.singbox import InstallationResult
 from vpnhub.storage import ConfigRepository
 from vpnhub.route_apply import RouteApplyStatus
 from vpnhub.runtime import RuntimeAvailability
+from vpnhub_tunnel_contract import AuthMethod, Challenge
 
 
 def configuration():
@@ -123,8 +124,8 @@ class ApiTestCase(unittest.IsolatedAsyncioTestCase):
             sing_box_installer=install_sing_box,
             route_apply_service=self.route_apply,
             image_builder=lambda *_args, **_kwargs: None,
-            notification_sink=lambda title, message: self.notifications.append(
-                (title, message)
+            notification_sink=lambda title, message, action_url: self.notifications.append(
+                (title, message, action_url)
             ),
         )
         self.client = AsyncClient(
@@ -151,7 +152,7 @@ class ApiTestCase(unittest.IsolatedAsyncioTestCase):
     async def test_vpn_transitions_emit_deduplicated_named_notifications(self):
         first = await self.client.get("/api/v1/vpns")
         self.assertEqual(first.status_code, 200)
-        self.assertIn(("alpha · OpenVPN", "Connected"), self.notifications)
+        self.assertIn(("alpha · OpenVPN", "Connected", None), self.notifications)
         count = len(self.notifications)
 
         await self.client.get("/api/v1/vpns")
@@ -159,7 +160,28 @@ class ApiTestCase(unittest.IsolatedAsyncioTestCase):
 
         self.containers.observation_status = "degraded"
         await self.client.get("/api/v1/vpns")
-        self.assertIn(("alpha · OpenVPN", "Connection lost"), self.notifications)
+        self.assertIn(("alpha · OpenVPN", "Connection lost", None), self.notifications)
+
+    async def test_authentication_notification_carries_the_direct_sign_in_action(self):
+        await self.client.get("/api/v1/vpns")
+        self.containers.observation_status = "auth_required"
+        self.containers.observation_challenge = Challenge(
+            "a" * 22,
+            AuthMethod.OIDC,
+            "Sign in",
+            sign_in_url="https://login.example/authorize",
+        ).to_dict()
+
+        await self.client.get("/api/v1/vpns")
+
+        self.assertIn(
+            (
+                "alpha · OpenVPN",
+                "Authentication required",
+                "https://login.example/authorize",
+            ),
+            self.notifications,
+        )
 
     async def test_static_frontend_uses_hashed_csp_without_conflicting_header(self):
         response = await self.client.get("/")
@@ -441,12 +463,10 @@ class ApiTestCase(unittest.IsolatedAsyncioTestCase):
             [
                 ("is_running", "alpha"),
                 ("is_running", "beta"),
-                ("stop", "alpha"),
-                ("stop", "beta"),
+                ("stop_many", ("alpha", "beta")),
+                ("wait_stopped", ("alpha", "beta")),
                 ("restart", "alpha"),
-                ("wait_ready", "alpha"),
                 ("restart", "beta"),
-                ("wait_ready", "beta"),
             ],
         )
 
@@ -535,6 +555,7 @@ class FakeContainerService:
             "ready", "docker", "test-runtime", "test runtime is ready", None
         )
         self.observation_status = "connected"
+        self.observation_challenge = None
 
     def start(self, _settings, client):
         self.calls.append(("start", client.name))
@@ -554,6 +575,7 @@ class FakeContainerService:
                 True,
                 "2026-08-13T12:00:00Z",
                 0,
+                challenge=self.observation_challenge,
             )
             for client in settings.clients
         }
@@ -592,6 +614,14 @@ class FakeContainerService:
 
     def stop_named(self, settings, client):
         return self.stop(settings, client)
+
+    def stop_named_many(self, settings, clients):
+        names = tuple(client.name for client in clients)
+        self.calls.append(("stop_many", names))
+        self.running = False
+
+    def wait_stopped(self, _settings, clients):
+        self.calls.append(("wait_stopped", tuple(client.name for client in clients)))
 
     def logs(self, _settings, client, tail=500):
         self.calls.append(("logs", client.name, tail))
@@ -703,10 +733,10 @@ class OnboardingApiTestCase(unittest.IsolatedAsyncioTestCase):
             await self.client.post("/api/v1/vpns/alpha/start", headers=self.headers),
             await self.client.put(
                 "/api/v1/vpns/alpha/configuration",
-                json={
+                data={
                     "name": "alpha",
                     "authentication": "password",
-                    "driver_config": {},
+                    "driver_config": "{}",
                     "credentials": "keep",
                 },
                 headers=self.headers,
@@ -759,6 +789,58 @@ class OnboardingApiTestCase(unittest.IsolatedAsyncioTestCase):
             (Path(self.temporary.name) / "clients/bundle/corp-ca.pem").read_bytes(),
             b"certificate authority",
         )
+
+    async def test_a_stopped_openvpn_connection_can_replace_its_profile_bundle(self):
+        created = await self.client.post(
+            "/api/v1/vpns",
+            data={"name": "bundle"},
+            files=[
+                (
+                    "profile",
+                    (
+                        "old.ovpn",
+                        b"client\nremote 203.0.113.10 1194\nca old.pem\n",
+                    ),
+                ),
+                ("support_files", ("old.pem", b"old certificate")),
+            ],
+            headers=self.headers,
+        )
+        operation_id = created.json()["operation"]["id"]
+        for _ in range(100):
+            operation = await self.client.get(f"/api/v1/operations/{operation_id}")
+            if operation.json()["status"] in {"succeeded", "failed"}:
+                break
+            await asyncio.sleep(0.01)
+        self.assertEqual(operation.json()["status"], "succeeded")
+        self.containers.running = False
+
+        response = await self.client.put(
+            "/api/v1/vpns/bundle/configuration",
+            data={
+                "name": "bundle",
+                "authentication": "password",
+                "driver_config": "{}",
+                "credentials": "keep",
+            },
+            files=[
+                (
+                    "profile",
+                    (
+                        "replacement.ovpn",
+                        b"client\nremote 198.51.100.10 1194\nca replacement.pem\n",
+                    ),
+                ),
+                ("support_files", ("replacement.pem", b"new certificate")),
+            ],
+            headers=self.headers,
+        )
+
+        self.assertEqual(response.status_code, 200, response.text)
+        root = Path(self.temporary.name) / "clients/bundle"
+        self.assertTrue((root / "bundle.ovpn").is_file())
+        self.assertTrue((root / "replacement.pem").is_file())
+        self.assertFalse((root / "old.pem").exists())
 
     async def test_failed_onboarding_stops_the_container(self):
         self.containers.wait_error = RuntimeError("OpenVPN failed")

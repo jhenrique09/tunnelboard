@@ -11,7 +11,8 @@
     authLabel,
     certificateDigest,
     gatewayFields,
-    isBrowserSignIn
+    isBrowserSignIn,
+    profileAccept
   } from '$lib/vpnTypes';
 
   let {
@@ -47,6 +48,8 @@
   let credentials = $state<CredentialUpdate>('keep');
   let username = $state('');
   let password = $state('');
+  let profile = $state<File | null>(null);
+  let supportFiles = $state<File[]>([]);
 
   const fields = $derived(gatewayFields(driver, authentication));
   const supportsStoredCredentials = $derived(
@@ -55,6 +58,9 @@
   const validName = $derived(/^[a-z][a-z0-9-]{0,62}$/.test(name));
   const validCredentials = $derived(
     credentials !== 'replace' || (username.length > 0 && password.length > 0)
+  );
+  const validProfileReplacement = $derived(
+    supportFiles.length === 0 || profile !== null
   );
   $effect(() => {
     const defaults = Object.fromEntries(
@@ -100,6 +106,17 @@
     options = { ...options, trusted_cert: suggestedDigest };
   }
 
+  function chooseProfile(event: Event) {
+    const input = event.currentTarget as HTMLInputElement;
+    profile = input.files?.[0] ?? null;
+    if (!profile) supportFiles = [];
+  }
+
+  function chooseSupportFiles(event: Event) {
+    const input = event.currentTarget as HTMLInputElement;
+    supportFiles = Array.from(input.files ?? []);
+  }
+
   function driverConfig(): Record<string, string | number | boolean | null> {
     if (driver.needs_profile) {
       return { ...vpn.driver_config };
@@ -119,6 +136,7 @@
       saving ||
       !validName ||
       !validCredentials ||
+      !validProfileReplacement ||
       missingRequired.length ||
       invalidNumbers.length
     ) return;
@@ -131,7 +149,9 @@
         driverConfig: driverConfig(),
         credentials,
         username: credentials === 'replace' ? username : '',
-        password: credentials === 'replace' ? password : ''
+        password: credentials === 'replace' ? password : '',
+        profile,
+        supportFiles
       });
       password = '';
       await onsaved();
@@ -149,7 +169,7 @@
   }}
 />
 
-<div class="scrim" role="presentation" onclick={(event) => event.target === event.currentTarget && !saving && onclose()}>
+<div class="scrim" role="presentation">
   <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="settings-title">
     <header>
       <div>
@@ -206,12 +226,33 @@
         <small>The driver cannot be changed because it determines the profile format and container image.</small>
       </div>
 
-      {#if vpn.profile_name}
-        <div class="read-only-field">
-          <span>Imported profile</span>
-          <code>{vpn.profile_name}</code>
-          <small>The managed filename follows the connection identifier when you rename it.</small>
-        </div>
+      {#if driver.needs_profile}
+        <fieldset>
+          <legend>Imported profile</legend>
+          <div class="read-only-field">
+            <span>Current profile</span>
+            <code>{vpn.profile_name ?? 'Missing'}</code>
+            <small>The managed filename follows the connection identifier when you rename it.</small>
+          </div>
+          <label class="file-field">
+            Replacement profile <span>(optional)</span>
+            <input type="file" accept={profileAccept(driver)} onchange={chooseProfile} disabled={saving} />
+            <span class="picker">{profile?.name ?? 'Keep the current profile and support bundle'}</span>
+            <small>Selecting a new profile replaces the complete imported bundle atomically.</small>
+          </label>
+          <label class="file-field support-files">
+            Replacement certificates and keys <span>(optional)</span>
+            <input type="file" multiple onchange={chooseSupportFiles} disabled={saving || !profile} />
+            <span class="picker">
+              {supportFiles.length
+                ? `${supportFiles.length} support file${supportFiles.length === 1 ? '' : 's'} selected`
+                : profile
+                  ? 'Add files referenced by the replacement profile'
+                  : 'Choose a replacement profile first'}
+            </span>
+            <small>Choose every relative file referenced by the new profile. Up to 32 files.</small>
+          </label>
+        </fieldset>
       {/if}
 
       <label>
@@ -287,6 +328,9 @@
       {#if invalidNumbers.length}
         <p class="error">Use whole numbers within the displayed limits for: {invalidNumbers.join(', ')}.</p>
       {/if}
+      {#if !validProfileReplacement}
+        <p class="error">Choose a replacement profile before selecting support files.</p>
+      {/if}
       {#if error}<p class="error" role="alert">{error}</p>{/if}
       <p class="notice">
         Saving preserves routes and the allocated SOCKS port. The stopped container is removed
@@ -296,7 +340,7 @@
 
     <footer>
       <button class="button secondary" disabled={saving} onclick={onclose}>Cancel</button>
-      <button class="button" disabled={saving || !validName || !validCredentials || missingRequired.length > 0 || invalidNumbers.length > 0} onclick={save}>
+      <button class="button" disabled={saving || !validName || !validCredentials || !validProfileReplacement || missingRequired.length > 0 || invalidNumbers.length > 0} onclick={save}>
         Save changes
       </button>
     </footer>
@@ -328,6 +372,10 @@
   fieldset { display: grid; gap: 0.85rem; margin: 0; padding: 1rem; border: 1px solid var(--line); }
   legend { padding: 0 0.35rem; }
   small { color: #60727e; font-size: 0.7rem; font-weight: 400; line-height: 1.45; }
+  .file-field input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+  .file-field > .picker { display: grid; min-height: 4.5rem; place-items: center; padding: 0.8rem; border: 1px dashed var(--line-strong); color: var(--blue); background: rgba(89, 169, 255, 0.04); text-align: center; cursor: pointer; }
+  .file-field input:disabled + .picker { cursor: not-allowed; opacity: 0.45; }
+  .support-files > .picker { min-height: 3.5rem; }
   .notice { margin: 0; padding: 0.8rem; border: 1px solid var(--line); color: var(--muted); font-size: 0.72rem; line-height: 1.5; }
   .error { margin: 0; color: var(--coral); font-size: 0.76rem; }
   footer { display: flex; justify-content: flex-end; gap: 0.6rem; border-top: 1px solid var(--line); }

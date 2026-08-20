@@ -143,6 +143,10 @@ class RuntimeAdapter:
     def stop_command(self, container: str) -> list[str]:
         return [self.executable, "stop", container]
 
+    def stop_many_command(self, containers: Sequence[str]) -> list[str]:
+        """Stop an exact bounded set in one runtime request."""
+        return [self.executable, "stop", *containers]
+
     def published_port_command(
         self, container: str, container_port: int
     ) -> list[str]:

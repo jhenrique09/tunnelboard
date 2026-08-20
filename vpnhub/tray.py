@@ -13,6 +13,7 @@ import time
 import webbrowser
 from pathlib import Path
 from typing import Any, Callable
+from urllib.parse import urlparse
 
 from .containers import ContainerService
 from .core import DEFAULT_CONFIG, ROOT, load_settings
@@ -23,6 +24,17 @@ from .web import create_server
 
 AUTOSTART_MARKER = "VPNHubManaged"
 AUTOSTART_LABEL = "io.vpnhub.tray"
+
+
+def safe_browser_action_url(value: str | None) -> str | None:
+    """Accept only ordinary browser URLs for a desktop-notification action."""
+    if not value:
+        return None
+    try:
+        parsed = urlparse(value)
+    except ValueError:
+        return None
+    return value if parsed.scheme in {"http", "https"} and parsed.hostname else None
 
 
 def desktop_exec(arguments: list[str]) -> str:
@@ -274,6 +286,66 @@ def configure_macos_accessory_application(
     return application
 
 
+class MacOSActionNotificationCenter:
+    """Deliver an AppKit notification whose action opens a bounded sign-in URL."""
+
+    def __init__(
+        self,
+        browser_opener: Callable[[str], Any],
+        appkit: Any | None = None,
+        scheduler: Callable[..., Any] | None = None,
+    ):
+        if appkit is None:
+            try:
+                import AppKit as appkit
+            except ImportError as error:  # pragma: no cover - packaging failure
+                raise VpnHubError("macOS notification support is missing") from error
+        if scheduler is None:
+            try:
+                from PyObjCTools.AppHelper import callAfter as scheduler
+            except ImportError as error:  # pragma: no cover - packaging failure
+                raise VpnHubError("macOS notification scheduler is missing") from error
+
+        opener = browser_opener
+
+        class NotificationDelegate(appkit.NSObject):
+            def userNotificationCenter_shouldPresentNotification_(
+                self, _center, _notification
+            ):
+                return True
+
+            def userNotificationCenter_didActivateNotification_(
+                self, center, notification
+            ):
+                activation = notification.activationType()
+                if activation in {
+                    appkit.NSUserNotificationActivationTypeActionButtonClicked,
+                    appkit.NSUserNotificationActivationTypeContentsClicked,
+                }:
+                    action_url = (notification.userInfo() or {}).get("action_url")
+                    if action_url:
+                        opener(str(action_url))
+                center.removeDeliveredNotification_(notification)
+
+        self.appkit = appkit
+        self.center = appkit.NSUserNotificationCenter.defaultUserNotificationCenter()
+        self.delegate = NotificationDelegate.alloc().init()
+        self.center.setDelegate_(self.delegate)
+        self.scheduler = scheduler
+
+    def notify(self, title: str, message: str, action_url: str) -> None:
+        self.scheduler(self._deliver, title, message, action_url)
+
+    def _deliver(self, title: str, message: str, action_url: str) -> None:
+        notification = self.appkit.NSUserNotification.alloc().init()
+        notification.setTitle_(title)
+        notification.setInformativeText_(message)
+        notification.setHasActionButton_(True)
+        notification.setActionButtonTitle_("Open sign-in")
+        notification.setUserInfo_({"action_url": action_url})
+        self.center.deliverNotification_(notification)
+
+
 def show_cleanup_failure_dialog(message: str) -> str:
     """Ask whether a failed network cleanup should be retried or bypassed."""
 
@@ -348,6 +420,7 @@ class TrayApplication:
         server_factory=create_server,
         browser_opener: Callable[[str], Any] = webbrowser.open,
         cleanup_failure_dialog: Callable[[str], str] = show_cleanup_failure_dialog,
+        action_notification_factory=MacOSActionNotificationCenter,
     ) -> None:
         self.config_path = config_path
         self.port = port
@@ -358,16 +431,33 @@ class TrayApplication:
         self.server = server_factory(
             config_path,
             port=port,
-            notification_sink=lambda title, message: self._notify(message, title=title),
+            notification_sink=lambda title, message, action_url=None: self._notify(
+                message, title=title, action_url=action_url
+            ),
         )
         self.browser_opener = browser_opener
         self.cleanup_failure_dialog = cleanup_failure_dialog
+        self.action_notification_factory = action_notification_factory
+        self.action_notifications: MacOSActionNotificationCenter | None = None
         self.icon: Any | None = None
         self.server_thread: threading.Thread | None = None
         self._busy = False
         self._busy_lock = threading.Lock()
 
-    def _notify(self, message: str, *, title: str = "VPN Hub") -> None:
+    def _notify(
+        self,
+        message: str,
+        *,
+        title: str = "VPN Hub",
+        action_url: str | None = None,
+    ) -> None:
+        safe_action = safe_browser_action_url(action_url)
+        if safe_action is not None and self.action_notifications is not None:
+            try:
+                self.action_notifications.notify(title, message, safe_action)
+                return
+            except Exception:
+                pass
         icon = self.icon
         if icon is not None and getattr(icon, "HAS_NOTIFICATION", False):
             try:
@@ -458,6 +548,13 @@ class TrayApplication:
 
     def run(self) -> int:
         macos_application = configure_macos_accessory_application()
+        if macos_application is not None:
+            try:
+                self.action_notifications = self.action_notification_factory(
+                    self.browser_opener
+                )
+            except (OSError, VpnHubError):
+                self.action_notifications = None
         pystray = load_tray_backend()
         menu = pystray.Menu(
             pystray.MenuItem("Open Web UI", self.open_web_ui, default=True),

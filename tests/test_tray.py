@@ -8,10 +8,12 @@ from vpnhub.errors import VpnHubError
 from vpnhub.tray import (
     AutostartManager,
     LifecycleController,
+    MacOSActionNotificationCenter,
     TrayApplication,
     configure_macos_accessory_application,
     desktop_exec,
     generic_icon,
+    safe_browser_action_url,
 )
 
 
@@ -168,6 +170,110 @@ class AutostartManagerTestCase(unittest.TestCase):
 
 
 class TrayApplicationTestCase(unittest.TestCase):
+    def test_macos_notification_action_opens_the_sign_in_url(self):
+        opened = []
+
+        class Object:
+            @classmethod
+            def alloc(cls):
+                return cls()
+
+            def init(self):
+                return self
+
+        class Notification(Object):
+            def setTitle_(self, value):
+                self.title = value
+
+            def setInformativeText_(self, value):
+                self.message = value
+
+            def setHasActionButton_(self, value):
+                self.has_action = value
+
+            def setActionButtonTitle_(self, value):
+                self.action_title = value
+
+            def setUserInfo_(self, value):
+                self.info = value
+
+            def userInfo(self):
+                return self.info
+
+            def activationType(self):
+                return 2
+
+        center = SimpleNamespace(delivered=[], removed=[])
+        center.setDelegate_ = lambda delegate: setattr(center, "delegate", delegate)
+        center.deliverNotification_ = center.delivered.append
+        center.removeDeliveredNotification_ = center.removed.append
+        appkit = SimpleNamespace(
+            NSObject=Object,
+            NSUserNotification=Notification,
+            NSUserNotificationCenter=SimpleNamespace(
+                defaultUserNotificationCenter=lambda: center
+            ),
+            NSUserNotificationActivationTypeContentsClicked=1,
+            NSUserNotificationActivationTypeActionButtonClicked=2,
+        )
+        notifications = MacOSActionNotificationCenter(
+            opened.append,
+            appkit=appkit,
+            scheduler=lambda callback, *arguments: callback(*arguments),
+        )
+
+        notifications.notify(
+            "customer-a · OpenVPN",
+            "Authentication required",
+            "https://login.example/authorize",
+        )
+        notification = center.delivered[0]
+        self.assertTrue(notification.has_action)
+        self.assertEqual(notification.action_title, "Open sign-in")
+
+        center.delegate.userNotificationCenter_didActivateNotification_(
+            center, notification
+        )
+
+        self.assertEqual(opened, ["https://login.example/authorize"])
+        self.assertEqual(center.removed, [notification])
+
+    def test_only_http_browser_actions_are_accepted(self):
+        self.assertEqual(
+            safe_browser_action_url("https://login.example/authorize"),
+            "https://login.example/authorize",
+        )
+        self.assertIsNone(safe_browser_action_url("javascript:alert(1)"))
+        self.assertIsNone(safe_browser_action_url("file:///tmp/profile"))
+
+    def test_authentication_notification_uses_its_direct_browser_action(self):
+        delivered = []
+        server = SimpleNamespace(should_exit=False, force_exit=False)
+        application = TrayApplication(
+            Path("clients.json"),
+            server_factory=lambda *_args, **_kwargs: server,
+        )
+        application.action_notifications = SimpleNamespace(
+            notify=lambda title, message, url: delivered.append((title, message, url))
+        )
+
+        application._notify(
+            "Authentication required",
+            title="customer-a · OpenVPN",
+            action_url="https://login.example/authorize",
+        )
+
+        self.assertEqual(
+            delivered,
+            [
+                (
+                    "customer-a · OpenVPN",
+                    "Authentication required",
+                    "https://login.example/authorize",
+                )
+            ],
+        )
+
     def test_macos_uses_an_accessory_application_without_a_dock_icon(self):
         application = SimpleNamespace(policy=None)
         application.setActivationPolicy_ = lambda policy: (

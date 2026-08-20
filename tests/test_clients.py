@@ -346,6 +346,116 @@ class ClientServiceTestCase(unittest.TestCase):
 
             self.assertFalse((root / "clients/alpha/.env").exists())
 
+    def test_connection_edit_replaces_the_complete_profile_bundle(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root, config, service = self.make_service(temporary)
+            service.create(
+                ClientImport(
+                    "alpha",
+                    "old.ovpn",
+                    PROFILE + b"ca old.pem\n",
+                    "alice",
+                    "secret",
+                    support_files=(("old.pem", b"old certificate"),),
+                )
+            )
+            document = json.loads(config.read_text(encoding="utf-8"))
+            document["clients"][0]["routes"] = [
+                {"type": "domain", "value": "service.internal.example"}
+            ]
+            config.write_text(json.dumps(document), encoding="utf-8")
+
+            updated, _warnings = service.update(
+                "alpha",
+                ClientUpdate(
+                    name="alpha",
+                    authentication="password",
+                    credentials="keep",
+                    profile_filename="replacement.ovpn",
+                    profile=PROFILE + b"ca replacement.pem\n",
+                    support_files=(("replacement.pem", b"new certificate"),),
+                ),
+            )
+
+            self.assertEqual(updated.domains, ("service.internal.example",))
+            self.assertTrue((root / "clients/alpha/alpha.ovpn").is_file())
+            self.assertTrue((root / "clients/alpha/replacement.pem").is_file())
+            self.assertFalse((root / "clients/alpha/old.pem").exists())
+            credentials = (root / "clients/alpha/.env").read_text(encoding="utf-8")
+            self.assertIn('VPN_USERNAME="alice"', credentials)
+            self.assertIn('VPN_PASSWORD="secret"', credentials)
+
+    def test_azure_connection_edit_replaces_the_vendor_profile_verbatim(self):
+        replacement = AZURE_PROFILE.replace(
+            b"<transportprotocol>TCP", b"<transportprotocol>UDP"
+        )
+        with tempfile.TemporaryDirectory() as temporary:
+            root, _config, service = self.make_service(temporary)
+            service.create(
+                ClientImport(
+                    "azure-a",
+                    "azurevpnconfig.xml",
+                    AZURE_PROFILE,
+                    driver="azure",
+                    authentication="oidc",
+                )
+            )
+
+            updated, _warnings = service.update(
+                "azure-a",
+                ClientUpdate(
+                    name="azure-a",
+                    authentication="oidc",
+                    profile_filename="replacement.xml",
+                    profile=replacement,
+                ),
+            )
+
+            self.assertEqual(updated.driver, "azure")
+            self.assertEqual(
+                (root / "clients/azure-a/azure-a.xml").read_bytes(), replacement
+            )
+
+    def test_profile_replacement_rolls_back_the_original_bundle(self):
+        calls = 0
+
+        def fail_update(settings, skip_host_checks):
+            nonlocal calls
+            calls += 1
+            if calls == 2:
+                raise VpnHubError("generation failed")
+            from vpnhub.core import generate
+
+            return generate(settings, skip_host_checks=skip_host_checks)
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root, config, service = self.make_service(temporary, fail_update)
+            service.create(
+                ClientImport(
+                    "alpha",
+                    "old.ovpn",
+                    PROFILE + b"ca old.pem\n",
+                    support_files=(("old.pem", b"old certificate"),),
+                )
+            )
+            before = config.read_bytes()
+
+            with self.assertRaisesRegex(VpnHubError, "generation failed"):
+                service.update(
+                    "alpha",
+                    ClientUpdate(
+                        name="alpha",
+                        authentication="password",
+                        profile_filename="replacement.ovpn",
+                        profile=PROFILE + b"ca replacement.pem\n",
+                        support_files=(("replacement.pem", b"new certificate"),),
+                    ),
+                )
+
+            self.assertEqual(config.read_bytes(), before)
+            self.assertTrue((root / "clients/alpha/old.pem").is_file())
+            self.assertFalse((root / "clients/alpha/replacement.pem").exists())
+
     def test_connection_edit_validates_before_runtime_cleanup(self):
         with tempfile.TemporaryDirectory() as temporary:
             _root, _config, service = self.make_service(temporary)

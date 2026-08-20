@@ -315,13 +315,13 @@ class DriverApiTestCase(unittest.IsolatedAsyncioTestCase):
         old_digest = "a" * 64
         response = await self.client.put(
             "/api/v1/vpns/customer-a/configuration",
-            json={
+            data={
                 "authentication": "saml",
-                "driver_config": {
+                "driver_config": json.dumps({
                     "gateway": "vpn.example",
                     "sso_port": 8020,
                     "trusted_cert": old_digest,
-                },
+                }),
             },
             headers=self.headers,
         )
@@ -376,13 +376,13 @@ class DriverApiTestCase(unittest.IsolatedAsyncioTestCase):
 
         response = await self.client.put(
             "/api/v1/vpns/customer-a/configuration",
-            json={
+            data={
                 "authentication": "saml",
-                "driver_config": {
+                "driver_config": json.dumps({
                     "gateway": "vpn.department.example",
                     "port": 443,
                     "sso_port": 8020,
-                },
+                }),
             },
             headers=self.headers,
         )
@@ -411,13 +411,13 @@ class DriverApiTestCase(unittest.IsolatedAsyncioTestCase):
 
         response = await self.client.put(
             "/api/v1/vpns/customer-a/configuration",
-            json={
+            data={
                 "name": "department-vpn",
                 "authentication": "saml",
-                "driver_config": {
+                "driver_config": json.dumps({
                     "gateway": "vpn.department.example",
                     "sso_port": 8020,
-                },
+                }),
                 "credentials": "replace",
                 "username": "bob",
                 "password": "new secret",
@@ -457,9 +457,9 @@ class DriverApiTestCase(unittest.IsolatedAsyncioTestCase):
 
         response = await self.client.put(
             "/api/v1/vpns/customer-a/configuration",
-            json={
+            data={
                 "authentication": "saml",
-                "driver_config": {"gateway": "vpn.department.example"},
+                "driver_config": json.dumps({"gateway": "vpn.department.example"}),
             },
             headers=self.headers,
         )
@@ -485,12 +485,12 @@ class DriverApiTestCase(unittest.IsolatedAsyncioTestCase):
 
         response = await self.client.put(
             "/api/v1/vpns/customer-a/configuration",
-            json={
+            data={
                 "authentication": "saml",
-                "driver_config": {
+                "driver_config": json.dumps({
                     "gateway": "vpn.department.example",
                     "sso_port": 8020,
-                },
+                }),
             },
             headers=self.headers,
         )
@@ -514,10 +514,10 @@ class DriverApiTestCase(unittest.IsolatedAsyncioTestCase):
 
         response = await self.client.put(
             "/api/v1/vpns/customer-a/configuration",
-            json={
+            data={
                 "name": "customer-a",
                 "authentication": "saml",
-                "driver_config": {},
+                "driver_config": "{}",
                 "credentials": "keep",
             },
             headers=self.headers,

@@ -200,7 +200,7 @@
 
 <svelte:window onkeydown={(event) => open && event.key === 'Escape' && close()} />
 
-<div class="scrim" class:hidden={!open} role="presentation" onclick={(event) => event.target === event.currentTarget && close()}>
+<div class="scrim" class:hidden={!open} role="presentation">
   <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="diagnostics-title">
     <header>
       <div><p class="eyebrow">Running container</p><h2 id="diagnostics-title">{vpn.name} debug tools</h2></div>

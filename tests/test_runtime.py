@@ -139,6 +139,10 @@ class RuntimeAdapterTestCase(unittest.TestCase):
             ["/opt/bin/podman", "stop", "vpnhub-acme"],
         )
         self.assertEqual(
+            adapter.stop_many_command(("vpnhub-acme", "vpnhub-beta")),
+            ["/opt/bin/podman", "stop", "vpnhub-acme", "vpnhub-beta"],
+        )
+        self.assertEqual(
             adapter.exec_command("vpnhub-acme", ["/bin/sh"], True),
             ["/opt/bin/podman", "exec", "-it", "vpnhub-acme", "/bin/sh"],
         )

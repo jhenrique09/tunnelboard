@@ -16,7 +16,7 @@
   let confirmation = $state('');
 </script>
 
-<div class="scrim" role="presentation" onclick={(event) => event.target === event.currentTarget && !busy && onclose()}>
+<div class="scrim" role="presentation">
   <div class="dialog" role="alertdialog" aria-modal="true" aria-labelledby="remove-vpn-title" aria-describedby="remove-vpn-description">
     <header>
       <div>

@@ -47,16 +47,20 @@ class RouteActivationCoordinator:
             for client in settings.clients
             if self.containers.is_running(settings, client)
         )
-        stopped: list[Client] = []
+        stopped = list(active)
         if active:
             update(
                 "stopping_connections",
                 f"Stopping {len(active)} active VPN connection(s) before route activation",
             )
         try:
-            for client in active:
-                self.containers.stop_named(settings, client)
-                stopped.append(client)
+            self.containers.stop_named_many(settings, active)
+            if active:
+                update(
+                    "waiting_for_connections",
+                    "Verifying that every active VPN container has stopped",
+                )
+                self.containers.wait_stopped(settings, active)
         except Exception as error:
             restart_failures = self._restart(settings, stopped, update)
             detail = self._failure_detail(restart_failures)

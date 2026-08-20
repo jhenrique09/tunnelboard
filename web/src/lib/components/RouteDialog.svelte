@@ -2,6 +2,7 @@
   import { ApiError, VpnHubClient } from '$lib/api/client';
   import type { RouteConflict, RouteKind, RouteValue, VpnSummary } from '$lib/api/types';
   import { validateRouteOwnership } from '$lib/routeValidation';
+  import ConfirmationDialog from './ConfirmationDialog.svelte';
 
   let {
     vpn,
@@ -29,6 +30,7 @@
   let busy = $state(false);
   let error = $state('');
   let serverConflicts = $state<RouteConflict[]>([]);
+  let routeToRemove = $state<RouteValue | null>(null);
 
   function resetFeedback() {
     error = '';
@@ -118,7 +120,7 @@
   }
 
   async function removeRoute(route: RouteValue) {
-    if (!window.confirm(`Remove ${route.value} from ${vpn.name}?`)) return;
+    routeToRemove = null;
     busy = true;
     error = '';
     try {
@@ -130,9 +132,14 @@
       busy = false;
     }
   }
+
+  function confirmRouteRemoval() {
+    const route = routeToRemove;
+    if (route) void removeRoute(route);
+  }
 </script>
 
-<div class="scrim" role="presentation" onclick={(event) => event.target === event.currentTarget && onclose()}>
+<div class="scrim" role="presentation">
   <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="route-title">
     <header>
       <div>
@@ -241,7 +248,7 @@
                     <td>{route.alias ?? '—'}</td>
                     <td class="row-actions">
                       <button disabled={busy} onclick={() => editRoute(route)}>Edit</button>
-                      <button class="danger-text" disabled={busy} onclick={() => removeRoute(route)}>Remove</button>
+                      <button class="danger-text" disabled={busy} onclick={() => (routeToRemove = route)}>Remove</button>
                     </td>
                   </tr>
                 {/each}
@@ -263,6 +270,18 @@
     {/if}
   </div>
 </div>
+
+{#if routeToRemove}
+  <ConfirmationDialog
+    eyebrow="Traffic ownership"
+    title={`Remove ${routeToRemove.value}?`}
+    message={`Remove this route from ${vpn.name}? The saved route will become pending and must be applied before host routing changes.`}
+    confirmLabel="Remove route"
+    danger={true}
+    onclose={() => (routeToRemove = null)}
+    onconfirm={confirmRouteRemoval}
+  />
+{/if}
 
 <style>
   .scrim { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; padding: 1rem; background: rgba(2, 7, 12, 0.82); backdrop-filter: blur(9px); }

@@ -232,6 +232,8 @@ export class VpnHubClient {
       credentials: CredentialUpdate;
       username?: string;
       password?: string;
+      profile?: File | null;
+      supportFiles?: File[];
     }
   ): Promise<{
     previous_client: string;
@@ -241,18 +243,20 @@ export class VpnHubClient {
     profile_name: string | null;
     warnings: string[];
   }> {
+    const form = new FormData();
+    form.set('name', input.name);
+    form.set('authentication', input.authentication);
+    form.set('driver_config', JSON.stringify(input.driverConfig));
+    form.set('credentials', input.credentials);
+    form.set('username', input.username ?? '');
+    form.set('password', input.password ?? '');
+    if (input.profile) form.set('profile', input.profile);
+    for (const file of input.supportFiles ?? []) form.append('support_files', file);
     return this.transport.send(
       `/api/v1/vpns/${encodeURIComponent(client)}/configuration`,
       {
         method: 'PUT',
-        body: JSON.stringify({
-          name: input.name,
-          authentication: input.authentication,
-          driver_config: input.driverConfig,
-          credentials: input.credentials,
-          username: input.username ?? '',
-          password: input.password ?? ''
-        })
+        body: form
       }
     );
   }

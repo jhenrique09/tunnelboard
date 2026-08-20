@@ -200,7 +200,7 @@
   }
 </script>
 
-<div class="scrim" role="presentation" onclick={(event) => event.target === event.currentTarget && !submitting && close()}>
+<div class="scrim" role="presentation">
   <div class="wizard" role="dialog" aria-modal="true" aria-labelledby="wizard-title">
     <header>
       <div>

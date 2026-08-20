@@ -17,11 +17,16 @@ class FakeContainers:
         self.events.append(("inspect", client.name))
         return client.name in self.running
 
-    def stop_named(self, _settings, client):
-        self.events.append(("stop", client.name))
-        if self.stop_error == client.name:
+    def stop_named_many(self, _settings, clients):
+        names = tuple(client.name for client in clients)
+        self.events.append(("stop_many", names))
+        if self.stop_error:
+            self.running.discard(names[0])
             raise VpnHubError("stop failed")
-        self.running.discard(client.name)
+        self.running.difference_update(names)
+
+    def wait_stopped(self, _settings, clients):
+        self.events.append(("wait_stopped", tuple(client.name for client in clients)))
 
 
 class FakeRouteApply:
@@ -78,8 +83,8 @@ class RouteActivationCoordinatorTestCase(unittest.TestCase):
             [
                 ("inspect", "alpha"),
                 ("inspect", "beta"),
-                ("stop", "alpha"),
-                ("stop", "beta"),
+                ("stop_many", ("alpha", "beta")),
+                ("wait_stopped", ("alpha", "beta")),
                 ("apply", None),
                 ("start", "alpha"),
                 ("start", "beta"),
@@ -94,7 +99,7 @@ class RouteActivationCoordinatorTestCase(unittest.TestCase):
 
         result = coordinator.apply(Path("clients.json"))
 
-        self.assertNotIn(("stop", "alpha"), events)
+        self.assertNotIn(("stop_many", ("alpha",)), events)
         self.assertNotIn(("start", "alpha"), events)
         self.assertEqual(containers.running, {"beta"})
         self.assertEqual(result["restarted_connections"], 1)
@@ -118,7 +123,7 @@ class RouteActivationCoordinatorTestCase(unittest.TestCase):
 
         self.assertNotIn(("apply", None), events)
         self.assertEqual(containers.running, {"alpha", "beta"})
-        self.assertEqual(events[-1], ("start", "alpha"))
+        self.assertEqual(events[-2:], [("start", "alpha"), ("start", "beta")])
 
     def test_restart_failure_reports_that_routes_were_activated(self):
         coordinator, _containers, _events = self.make_coordinator(start_error="beta")

@@ -38,7 +38,7 @@
 
 <svelte:window onkeydown={(event) => event.key === 'Escape' && onclose()} />
 
-<div class="scrim" role="presentation" onclick={(event) => event.target === event.currentTarget && onclose()}>
+<div class="scrim" role="presentation">
   <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="compose-logs-title">
     <header>
       <div>

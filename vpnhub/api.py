@@ -6,6 +6,7 @@ import json
 import asyncio
 import re
 import secrets
+import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Callable, Literal
@@ -151,19 +152,6 @@ class AuthSubmitRequest(BaseModel):
     fields: dict[str, str] = Field(min_length=1, max_length=8)
 
 
-class ConnectionConfigurationRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    name: str | None = Field(default=None, min_length=1, max_length=63)
-    authentication: str = Field(min_length=1, max_length=32)
-    driver_config: dict[str, str | int | float | bool | None] = Field(
-        max_length=MAX_DRIVER_OPTIONS
-    )
-    credentials: Literal["keep", "replace", "remove"] = "keep"
-    username: str = Field(default="", max_length=1024)
-    password: str = Field(default="", max_length=1024)
-
-
 class DiagnosticRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -172,7 +160,7 @@ class DiagnosticRequest(BaseModel):
 
 
 PrerequisiteChecker = Callable[..., PrerequisiteReport]
-NotificationSink = Callable[[str, str], None]
+NotificationSink = Callable[[str, str, str | None], None]
 
 
 def _host_name(host_header: str) -> str | None:
@@ -306,9 +294,23 @@ def create_app(
             current[client.name] = state
             if transition is not None and notification_sink is not None:
                 try:
+                    action_url = None
+                    if transition.kind == "authentication_required":
+                        payload = observations[client.name].challenge
+                        if payload:
+                            try:
+                                pending = Challenge.from_dict(payload)
+                                action_url = challenge_view(
+                                    pending,
+                                    client,
+                                    tunnels.sign_in_url(client),
+                                ).sign_in_url
+                            except ContractError:
+                                pass
                     notification_sink(
                         f"{client.name} · {client.descriptor.label}",
                         transition_messages[transition.kind],
+                        action_url,
                     )
                 except Exception:
                     # Desktop notification support must never make monitoring fail.
@@ -753,9 +755,32 @@ def create_app(
         wait_ready_or_stop(settings, client, update)
 
     def recreate_existing_connection(settings, client, update) -> None:
-        """Recreate a stopped container after generated bind sources changed."""
+        """Recreate after route changes without blocking on renewed sign-in."""
 
-        start_existing_connection(settings, client, update, force_recreate=True)
+        image_builder(settings, client, update)
+        update("recreating_container", f"Recreating {client.name}")
+        containers.restart(settings, client)
+
+        # Stored passwords still need the host coordinator, while browser and OTP
+        # challenges must stay on the card after the route operation completes.
+        # Run the established authentication coordinator detached from this route
+        # operation, with no operation update callback to reopen a modal dialog.
+        def resume_authentication() -> None:
+            try:
+                auth.await_authentication(
+                    settings,
+                    client,
+                    lambda *_args, **_kwargs: None,
+                )
+            except Exception:
+                # The driver's state and monitor remain authoritative and visible.
+                pass
+
+        threading.Thread(
+            target=resume_authentication,
+            name=f"vpnhub-route-auth-{client.name}",
+            daemon=True,
+        ).start()
 
     route_activation = RouteActivationCoordinator(
         route_apply,
@@ -878,8 +903,16 @@ def create_app(
         return {"operation": executor.submit("remove_vpn", work).to_dict()}
 
     @app.put(f"/api/{API_VERSION}/vpns/{{client}}/configuration")
-    def update_vpn_configuration(
-        client: str, payload: ConnectionConfigurationRequest
+    async def update_vpn_configuration(
+        client: str,
+        name: str | None = Form(default=None, min_length=1, max_length=63),
+        authentication: str = Form(min_length=1, max_length=32),
+        driver_config: str = Form(default="{}", max_length=MAX_DRIVER_CONFIG_BYTES),
+        credentials: Literal["keep", "replace", "remove"] = Form(default="keep"),
+        username: str = Form(default="", max_length=1024),
+        password: str = Form(default="", max_length=4096),
+        profile: UploadFile | None = File(default=None),
+        support_files: list[UploadFile] | None = File(default=None),
     ):
         settings, selected = selected_client(client)
         require_container_runtime(settings)
@@ -887,16 +920,51 @@ def create_app(
             raise VpnHubError(
                 "stop the connection before editing its configuration"
             )
-        options = _validated_driver_options(payload.driver_config)
+        options = _driver_options(driver_config)
+        uploads = support_files or []
+        if len(uploads) > MAX_SUPPORT_FILES:
+            if profile is not None:
+                await profile.close()
+            for upload in uploads:
+                await upload.close()
+            raise VpnHubError(
+                f"an imported bundle can contain at most {MAX_SUPPORT_FILES} support files"
+            )
+        profile_filename: str | None = None
+        profile_content: bytes | None = None
+        bundle: list[tuple[str, bytes]] = []
+        if profile is None:
+            if uploads:
+                for upload in uploads:
+                    await upload.close()
+                raise VpnHubError(
+                    "support files can be replaced only with a new primary profile"
+                )
+        else:
+            profile_filename = profile.filename or ""
+            profile_content = await profile.read(MAX_PROFILE_BYTES + 1)
+            await profile.close()
+            total_bytes = len(profile_content)
+            for upload in uploads:
+                remaining = MAX_BUNDLE_BYTES - total_bytes
+                support_content = await upload.read(max(0, remaining) + 1)
+                await upload.close()
+                total_bytes += len(support_content)
+                bundle.append((upload.filename or "", support_content))
+            if total_bytes > MAX_BUNDLE_BYTES:
+                raise VpnHubError("the complete imported bundle must not exceed 10 MiB")
         updated, warnings = clients.update(
             client,
             ClientUpdate(
-                name=payload.name or selected.name,
-                authentication=payload.authentication,
+                name=name or selected.name,
+                authentication=authentication,
                 driver_options=options,
-                credentials=payload.credentials,
-                username=payload.username,
-                password=payload.password,
+                credentials=credentials,
+                username=username,
+                password=password,
+                profile_filename=profile_filename,
+                profile=profile_content,
+                support_files=tuple(bundle),
             ),
             # Configuration files are mounted into an isolated container. Removing
             # the stopped instance after validation ensures its next Start recreates

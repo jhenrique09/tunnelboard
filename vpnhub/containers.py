@@ -359,6 +359,54 @@ class ContainerService:
                 (result.stderr or result.stdout or f"could not stop {name}").strip()
             )
 
+    def stop_named_many(self, settings: Settings, clients: Sequence[Client]) -> None:
+        """Stop configured container names together without inspecting their images."""
+
+        selected = tuple(clients)
+        if not selected:
+            return
+        for client in selected:
+            self._invalidate_socks_probe(client)
+        runtime = self.runtime_resolver(settings.container_runtime)
+        names = tuple(f"vpnhub-{client.name}" for client in selected)
+        result = self.runner(runtime.stop_many_command(names))
+        if result.returncode != 0:
+            raise VpnHubError(
+                (result.stderr or result.stdout or "could not stop VPN containers").strip()
+            )
+
+    def wait_stopped(
+        self,
+        settings: Settings,
+        clients: Sequence[Client],
+        *,
+        timeout: float = 30,
+        interval: float = 0.25,
+    ) -> None:
+        """Verify that every selected container is down before host routes change."""
+
+        remaining = {client.name for client in clients}
+        if not remaining:
+            return
+        runtime = self.runtime_resolver(settings.container_runtime)
+        deadline = time.monotonic() + timeout
+        while remaining and time.monotonic() < deadline:
+            for name in tuple(remaining):
+                result = self.runner(runtime.inspect_command(f"vpnhub-{name}"))
+                if result.returncode != 0:
+                    remaining.discard(name)
+                    continue
+                state, _image, _labels = parse_inspection(result.stdout)
+                if state and state.get("Running") is not True:
+                    remaining.discard(name)
+            if remaining:
+                time.sleep(interval)
+        if remaining:
+            names = ", ".join(sorted(remaining))
+            raise VpnHubError(
+                f"VPN containers did not stop within {timeout:.0f} seconds: {names}"
+            )
+
     def remove(
         self, settings: Settings, client: Client, *, purge_state: bool = False
     ) -> None:

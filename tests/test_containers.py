@@ -406,6 +406,43 @@ class ContainerServiceTestCase(unittest.TestCase):
                     runner, lambda _preference: runtime
                 ).stop_named(settings, client)
 
+    def test_multiple_configured_names_are_stopped_in_one_runtime_request(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            settings, client = self.make_settings(temporary)
+            second = type("Client", (), {"name": "beta", "socks_port": 1082})()
+            runner = RecordingRunner()
+            runtime = RuntimeAdapter("docker", "docker", "docker-engine")
+
+            ContainerService(runner, lambda _preference: runtime).stop_named_many(
+                settings, (client, second)
+            )
+
+            self.assertEqual(
+                runner.calls,
+                [["docker", "stop", "vpnhub-alpha", "vpnhub-beta"]],
+            )
+
+    def test_route_activation_waits_until_every_selected_container_is_stopped(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            settings, client = self.make_settings(temporary)
+            runner = RecordingRunner(
+                [
+                    subprocess.CompletedProcess(
+                        [], 0, inspection({"Running": True}), ""
+                    ),
+                    subprocess.CompletedProcess(
+                        [], 0, inspection({"Running": False}), ""
+                    ),
+                ]
+            )
+            runtime = RuntimeAdapter("docker", "docker", "docker-engine")
+
+            ContainerService(runner, lambda _preference: runtime).wait_stopped(
+                settings, (client,), timeout=1, interval=0
+            )
+
+            self.assertEqual(len(runner.calls), 2)
+
     def test_logs_reads_the_complete_compose_project_with_a_bounded_tail(self):
         with tempfile.TemporaryDirectory() as temporary:
             settings, client = self.make_settings(temporary)

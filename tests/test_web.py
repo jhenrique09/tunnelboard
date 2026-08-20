@@ -69,6 +69,29 @@ class IntegratedWebServerTestCase(unittest.TestCase):
         self.assertIn("if (socket !== nextSocket) return", diagnostics)
         self.assertIn("ws: true", vite_config)
 
+    def test_application_dialogs_do_not_use_browser_confirm_or_backdrop_close(self):
+        root = Path(__file__).resolve().parent.parent
+        web_source = root / "web/src"
+        components = list((web_source / "lib/components").glob("*.svelte"))
+        sources = [web_source / "routes/+page.svelte", *components]
+        combined = "\n".join(path.read_text(encoding="utf-8") for path in sources)
+
+        self.assertNotIn("window.confirm", combined)
+        self.assertNotIn('class="scrim" role="presentation" onclick=', combined)
+        self.assertIn("ConfirmationDialog", combined)
+        self.assertIn("{:else}\n                <button", (web_source / "routes/+page.svelte").read_text(encoding="utf-8"))
+
+    def test_saved_profile_connections_expose_transactional_bundle_replacement(self):
+        root = Path(__file__).resolve().parent.parent
+        settings = (
+            root / "web/src/lib/components/ConnectionSettingsDialog.svelte"
+        ).read_text(encoding="utf-8")
+        client = (root / "web/src/lib/api/client.ts").read_text(encoding="utf-8")
+
+        self.assertIn("Replacement profile", settings)
+        self.assertIn("Replacement certificates and keys", settings)
+        self.assertIn("form.set('profile', input.profile)", client)
+
     def test_macos_launcher_detaches_without_holding_a_terminal(self):
         root = Path(__file__).resolve().parent.parent
         launcher = (root / "scripts/start-vpnhub.sh").read_text(encoding="utf-8")
