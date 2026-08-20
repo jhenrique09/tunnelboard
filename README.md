@@ -572,14 +572,31 @@ python3 scripts/run-desktop-dev.py      # pywebview + Vite/HMR + restart Python
 
 A abertura manual mostra a janela e, por padrão, inicia o tray. As duas preferências
 podem ser alteradas em **Settings**; o estado fica em `data/preferences.json`, enquanto
-o autostart continua delegado ao mecanismo de login de cada sistema. O autostart usa
-o mesmo executável com `--tray-only`; abrir pelo tray mostra e focaliza a janela. Com
-o tray habilitado, fechar a janela apenas a esconde; sem ele, a janela fecha
-normalmente. **Quit VPN Hub** encerra a apresentação, monitores e terminais próprios,
+o autostart continua delegado ao mecanismo de login de cada sistema e é criado ou
+removido no momento em que a preferência é salva. O autostart usa o mesmo executável
+com `--tray-only`; abrir pelo tray mostra e focaliza a janela. Desabilitar o tray o
+remove da sessão atual; habilitá-lo o inicia sem reiniciar o aplicativo. Com o tray
+habilitado, fechar a janela apenas a esconde; sem ele, a janela fecha normalmente.
+**Quit VPN Hub** encerra a apresentação, monitores e terminais próprios,
 mas não para containers nem sing-box. As ações de parada da rede permanecem
 explícitas e separadas. No macOS, fechar a janela ou usar `Command+W` mantém o tray;
 um Quit explícito pelo Dock, pelo menu da aplicação ou com `Command+Q` encerra também
 o tray, seguindo a convenção nativa sem alterar o estado da rede.
+
+Nos cards, **Restart** só fica disponível quando o processo do container está em
+execução. **Manage routes** permanece como ação direta; logs e ferramentas de debug
+ficam no menu da conexão. Remover uma conexão recalcula imediatamente os checks de
+Troubleshooting e, quando a configuração instalada ainda contém as rotas removidas,
+a ação para aplicar a alteração continua visível mesmo após a última conexão sair.
+
+No checkout e nos launchers de desenvolvimento, a saída do aplicativo desktop
+permanece no console. Na distribuição empacotada, stdout, stderr e stack traces são
+gravados em arquivos diários privados `data/logs/application-AAAA-MM-DD.log` dentro
+do AppData da plataforma. Somente os três dias mais recentes são mantidos. Antes da
+gravação, senhas, passphrases, códigos temporários, tokens, cookies, credenciais em
+URLs e material de chaves privadas são substituídos por marcadores de redação. Eventos
+rotineiros de status não são usados como fallback de log quando uma notificação do
+sistema não está disponível.
 
 O aplicativo e o tray usam os assets revisados em `packaging/icons`. O tray escolhe
 o desenho monocromático branco ou escuro conforme a aparência do sistema no início
