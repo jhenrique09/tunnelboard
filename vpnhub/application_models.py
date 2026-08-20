@@ -1,0 +1,58 @@
+"""Transport-neutral input models for VPN Hub application use cases."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Literal, Mapping
+
+
+Scalar = str | int | float | bool | None
+RouteKind = Literal["domain", "ip", "network"]
+CredentialUpdate = Literal["keep", "replace", "remove"]
+
+
+@dataclass(frozen=True)
+class UploadedFile:
+    """One bounded upload whose browser path is deliberately discarded."""
+
+    name: str
+    content: bytes
+
+
+@dataclass(frozen=True)
+class CreateVpnInput:
+    name: str
+    username: str = ""
+    password: str = ""
+    driver: str = "openvpn"
+    authentication: str = ""
+    driver_config: Mapping[str, Scalar] = field(default_factory=dict)
+    profile: UploadedFile | None = None
+    support_files: tuple[UploadedFile, ...] = ()
+
+
+@dataclass(frozen=True)
+class UpdateVpnInput:
+    name: str
+    authentication: str
+    driver_config: Mapping[str, Scalar]
+    credentials: CredentialUpdate = "keep"
+    username: str = ""
+    password: str = ""
+    profile: UploadedFile | None = None
+    support_files: tuple[UploadedFile, ...] = ()
+
+
+@dataclass(frozen=True)
+class RouteInput:
+    kind: RouteKind
+    value: str
+    end: str | None = None
+    alias: str | None = None
+    transfer: bool = False
+
+
+@dataclass(frozen=True)
+class RouteEditInput(RouteInput):
+    original_kind: RouteKind = "domain"
+    original_value: str = ""
