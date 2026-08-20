@@ -4,14 +4,14 @@
   import { FitAddon } from '@xterm/addon-fit';
   import { X } from '@lucide/svelte';
   import '@xterm/xterm/css/xterm.css';
-  import type { VpnHubClient } from '$lib/api/client';
+  import type { TunnelBoardClient } from '$lib/api/client';
   import type { ShellConnection } from '$lib/api/shellTransport';
   import type { DiagnosticResult, DiagnosticTool, VpnSummary } from '$lib/api/types';
   import { userFacingError } from '$lib/userError';
 
   let { vpn, client, open, onclose }: {
     vpn: VpnSummary;
-    client: VpnHubClient;
+    client: TunnelBoardClient;
     open: boolean;
     onclose: () => void;
   } = $props();

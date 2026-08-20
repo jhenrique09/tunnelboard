@@ -3,17 +3,17 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "vpnhub-tunnel-azure"
-version = "1.0.0"
-description = "Azure point-to-site plugin for the VPN Hub tunnel driver agent, on a patched open-source OpenVPN"
+name = "tunnelboard-tunnel-azure"
+version = "1.0"
+description = "Azure point-to-site plugin for the TunnelBoard tunnel driver agent, on a patched open-source OpenVPN"
 requires-python = ">=3.11"
 # The Entra sign-in is auth-code with PKCE over plain HTTPS and the tunnel is
 # OpenVPN, so no Microsoft library is involved and none is needed.
-dependencies = ["vpnhub-tunnel-agent==1.0.0"]
+dependencies = ["tunnelboard-tunnel-agent==1.0"]
 
-[project.entry-points.vpnhub_tunnel_drivers]
-azure = "vpnhub_tunnel_azure.driver:AzurePlugin"
+[project.entry-points.tunnelboard_tunnel_drivers]
+azure = "tunnelboard_tunnel_azure.driver:AzurePlugin"
 
 [tool.setuptools]
 package-dir = { "" = "src" }
-packages = ["vpnhub_tunnel_azure"]
+packages = ["tunnelboard_tunnel_azure"]

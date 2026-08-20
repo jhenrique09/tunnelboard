@@ -7,18 +7,18 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from vpnhub.app_paths import ApplicationPaths, RuntimeEnvironment
-from vpnhub.build import ensure_image, image_trust
-from vpnhub.drivers import DRIVERS_BY_KIND
-from vpnhub.embedded_images import (
+from tunnelboard.app_paths import ApplicationPaths, RuntimeEnvironment
+from tunnelboard.build import ensure_image, image_trust
+from tunnelboard.drivers import DRIVERS_BY_KIND
+from tunnelboard.embedded_images import (
     import_embedded_image,
     parse_catalogue,
     verify_archive,
 )
-from vpnhub.errors import VpnHubError
-from vpnhub.images import ImageRecordStore
-from vpnhub.runtime import RuntimeAdapter
-from vpnhub_tunnel_contract import CONTRACT_VERSION
+from tunnelboard.errors import TunnelBoardError
+from tunnelboard.images import ImageRecordStore
+from tunnelboard.runtime import RuntimeAdapter
+from tunnelboard_tunnel_contract import CONTRACT_VERSION
 
 
 IMAGE_ID = "sha256:" + "a" * 64
@@ -49,7 +49,7 @@ class EmbeddedImagesTestCase(unittest.TestCase):
                     "kind": "openvpn",
                     "contract_version": CONTRACT_VERSION,
                     "image_platform": "linux/arm64",
-                    "reference": f"vpnhub/openvpn:{CONTRACT_VERSION}",
+                    "reference": f"tunnelboard/openvpn:{CONTRACT_VERSION}",
                     "archive_name": self.archive.name,
                     "archive_size": len(self.archive_content),
                     "archive_sha256": hashlib.sha256(
@@ -110,7 +110,7 @@ class EmbeddedImagesTestCase(unittest.TestCase):
             commands[0],
             ["/usr/bin/docker", "image", "load", "--input", str(self.archive)],
         )
-        self.assertEqual(commands[1][-1], f"vpnhub/openvpn:{CONTRACT_VERSION}")
+        self.assertEqual(commands[1][-1], f"tunnelboard/openvpn:{CONTRACT_VERSION}")
         record = self.store.entry("openvpn")
         self.assertEqual(record["origin"], "bundled_release")
         self.assertEqual(record["release_version"], "1.2.3")
@@ -121,8 +121,8 @@ class EmbeddedImagesTestCase(unittest.TestCase):
         client = SimpleNamespace(driver="openvpn")
         updates = []
 
-        with patch("vpnhub.build.settings_runtime", return_value=self.runtime), patch(
-            "vpnhub.embedded_images.CATALOGUE", self.catalogue
+        with patch("tunnelboard.build.settings_runtime", return_value=self.runtime), patch(
+            "tunnelboard.embedded_images.CATALOGUE", self.catalogue
         ):
             trust = ensure_image(
                 settings,
@@ -154,8 +154,8 @@ class EmbeddedImagesTestCase(unittest.TestCase):
         def runner(arguments):
             return subprocess.CompletedProcess(arguments, 0, newer_id + "\n", "")
 
-        with patch("vpnhub.build.settings_runtime", return_value=self.runtime), patch(
-            "vpnhub.embedded_images.CATALOGUE", self.catalogue
+        with patch("tunnelboard.build.settings_runtime", return_value=self.runtime), patch(
+            "tunnelboard.embedded_images.CATALOGUE", self.catalogue
         ):
             trust = image_trust(
                 settings,
@@ -172,7 +172,7 @@ class EmbeddedImagesTestCase(unittest.TestCase):
         self.archive.write_bytes(b"tampered docker archive")
         commands, runner = self.runner()
 
-        with self.assertRaisesRegex(VpnHubError, "wrong size|SHA-256"):
+        with self.assertRaisesRegex(TunnelBoardError, "wrong size|SHA-256"):
             import_embedded_image(
                 "openvpn",
                 self.paths,
@@ -193,7 +193,7 @@ class EmbeddedImagesTestCase(unittest.TestCase):
             with self.subTest(message=message):
                 self.store.forget("openvpn")
                 _commands, runner = self.runner(**options)
-                with self.assertRaisesRegex(VpnHubError, message):
+                with self.assertRaisesRegex(TunnelBoardError, message):
                     import_embedded_image(
                         "openvpn",
                         self.paths,
@@ -212,7 +212,7 @@ class EmbeddedImagesTestCase(unittest.TestCase):
         )
         commands, runner = self.runner()
 
-        with self.assertRaisesRegex(VpnHubError, "does not match"):
+        with self.assertRaisesRegex(TunnelBoardError, "does not match"):
             import_embedded_image(
                 "openvpn",
                 self.paths,
@@ -233,7 +233,7 @@ class EmbeddedImagesTestCase(unittest.TestCase):
             with self.subTest(field=field):
                 changed = json.loads(json.dumps(self.catalogue))
                 changed["images"][0][field] = value
-                with self.assertRaises(VpnHubError):
+                with self.assertRaises(TunnelBoardError):
                     parse_catalogue(changed)
 
     def test_archive_symlink_is_refused(self):
@@ -243,11 +243,11 @@ class EmbeddedImagesTestCase(unittest.TestCase):
         self.archive.symlink_to(target)
         entry = parse_catalogue(self.catalogue)["openvpn"]
 
-        with self.assertRaisesRegex(VpnHubError, "unsafe"):
+        with self.assertRaisesRegex(TunnelBoardError, "unsafe"):
             verify_archive(self.paths, entry)
 
     def test_pyinstaller_resource_symlink_inside_the_app_is_accepted(self):
-        contents = self.root / "VPN Hub.app/Contents"
+        contents = self.root / "TunnelBoard.app/Contents"
         frameworks = contents / "Frameworks"
         resources = contents / "Resources/driver-images"
         frameworks.joinpath("driver-images").mkdir(parents=True)

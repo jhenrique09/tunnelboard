@@ -1,0 +1,565 @@
+"""The container process supervisor that every driver image runs as its entrypoint.
+
+It owns the ordering that makes the kill-switch invariant true:
+
+    validate -> install default-deny -> start vendor -> tunnel up
+             -> widen policy to the tunnel -> open the proxy
+
+and the reverse on the way down, proxy first. Nothing here is vendor-specific; a
+plugin only translates its client into `VendorState`.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import socket
+from dataclasses import dataclass, replace
+from datetime import UTC, datetime
+from typing import Any, Callable
+
+from tunnelboard_tunnel_contract import (
+    CONTAINER_SOCKS_PORT,
+    CONTRACT_VERSION,
+    Challenge,
+    ChallengeResponse,
+    ContractError,
+    DriverConfig,
+    Endpoint,
+    ErrorCode,
+    Observation,
+    TunnelState,
+)
+
+from .control import ControlServer
+from .firewall import Firewall, FirewallError, FirewallPolicy
+from .plugin import PluginContext, TunnelPlugin, VendorState
+from .redact import redact_line
+from .socks import ProxyError, Socks5Proxy
+
+
+POLL_INTERVAL = 1.0
+# A vendor reconnect retains its in-memory credentials and can recover without the
+# operator. Keep failing closed while it does: the SOCKS endpoint stays shut and the
+# kill switch stays loaded. Kill-switch loss itself is never tolerated.
+RECONNECT_TIMEOUT = 90.0
+INTERNAL_PROBE_TIMEOUT = 5.0
+STARTUP_TIMEOUT = 180.0
+# A plugin shutdown must never keep PID 1 alive indefinitely. Vendor supervisors
+# already have their own bounded process termination, and this outer bound also
+# covers callback bridges and management sockets around that process.
+PLUGIN_STOP_TIMEOUT = 25.0
+OPERATOR_FAILURE_GRACE = 5.0
+MAX_DYNAMIC_ENDPOINTS = 64
+# These failures cannot improve by replaying the same immutable container config or
+# rejected operator input. Exit cleanly so Compose's bounded on-failure policy does
+# not reopen the same prompt; an explicit start after correction is the retry.
+OPERATOR_ACTION_ERRORS = frozenset(
+    {
+        ErrorCode.CONFIG_INVALID,
+        ErrorCode.CERTIFICATE_REJECTED,
+        ErrorCode.CREDENTIALS_REJECTED,
+        ErrorCode.AUTH_TIMEOUT,
+        ErrorCode.UNSUPPORTED_PROFILE,
+    }
+)
+
+
+def _now() -> str:
+    return datetime.now(UTC).isoformat()
+
+
+def _print_line(line: str) -> None:
+    print(line, flush=True)
+
+
+@dataclass
+class _ActiveChallenge:
+    """One pending authentication request, single-use and short-lived."""
+
+    challenge: Challenge
+    deadline: float
+    answered: bool = False
+
+
+class DriverAgent:
+    """Runs one connection for the life of its container."""
+
+    def __init__(
+        self,
+        config: DriverConfig,
+        plugin_class: type[TunnelPlugin],
+        *,
+        firewall: Firewall | None = None,
+        proxy: Socks5Proxy | None = None,
+        control: ControlServer | None = None,
+        proxy_port: int = CONTAINER_SOCKS_PORT,
+        clock=asyncio.get_running_loop,
+        log_sink: Callable[[str], None] | None = None,
+    ) -> None:
+        self.config = config
+        self._sink = log_sink or _print_line
+        self.context = PluginContext(config=config, log=self._log)
+        self.plugin = plugin_class(self.context)
+        self.firewall = firewall or Firewall()
+        self.proxy = proxy or Socks5Proxy(port=proxy_port, logger=self._log)
+        self.control = control or ControlServer(self._handle_control)
+        self._clock = clock
+        self._logs: list[str] = []
+        self._state = TunnelState.STOPPED
+        self._error_code = ErrorCode.NONE
+        self._message = ""
+        self._tunnel_interface: str | None = None
+        self._connected_since: str | None = None
+        self._last_health_at: str | None = None
+        self._challenge: _ActiveChallenge | None = None
+        self._interactive_auth_started = False
+        self._auth_rejected = False
+        self._reconnect_started_at: float | None = None
+        self._stopping = asyncio.Event()
+        self._fatal: str | None = None
+        self._transport_endpoints: tuple[Endpoint, ...] = tuple(config.endpoints)
+        self._gateway_certificate_sha256: str | None = None
+
+    # ------------------------------------------------------------------ logging
+
+    def _log(self, message: str) -> None:
+        line = redact_line(message)
+        if not line:
+            return
+        # Diagnostics only. The control socket is the protocol; this is for a human
+        # reading `compose logs`.
+        self._sink(f"[{self.config.kind}] {line}")
+        self._logs.append(line)
+        del self._logs[:-200]
+
+    # ------------------------------------------------------------- observation
+
+    def observation(self) -> Observation:
+        return Observation(
+            state=self._state,
+            kind=self.config.kind,
+            client=self.config.client,
+            killswitch_active=self.firewall.installed,
+            proxy_listening=self.proxy.listening,
+            tunnel_interface=self._tunnel_interface,
+            connected_since=self._connected_since,
+            restart_count=0,
+            last_health_at=self._last_health_at,
+            error_code=self._error_code,
+            message=self._message,
+            challenge=self._pending_challenge(),
+            gateway_certificate_sha256=self._gateway_certificate_sha256,
+            contract_version=CONTRACT_VERSION,
+        )
+
+    def _pending_challenge(self) -> Challenge | None:
+        """The active challenge, carrying the time it actually has left.
+
+        Only this process knows the deadline, so only this process can answer "how
+        long is left". An interface given the initial window instead either shows no
+        window at all or counts down from the full one every time it is opened, which
+        promises time that is already gone. A request past its deadline is not pending
+        and is not reported as such; the next cycle fails it.
+        """
+        active = self._challenge
+        if active is None:
+            return None
+        remaining = int(active.deadline - self._clock().time())
+        if remaining <= 0:
+            return None
+        return replace(active.challenge, expires_in=min(remaining, 900))
+
+    def _enter(
+        self,
+        state: TunnelState,
+        *,
+        error_code: ErrorCode = ErrorCode.NONE,
+        message: str = "",
+    ) -> None:
+        if state is not self._state:
+            # With the reason, always. A driver that logs `auth_required -> failed` and
+            # then exits leaves nothing to diagnose from: the observation carrying the
+            # reason dies with the process, and the container is restarted underneath
+            # whoever was looking. The message is already redacted by every path that
+            # produces one.
+            reason = redact_line(message)
+            detail = ""
+            if error_code is not ErrorCode.NONE:
+                detail = f" ({error_code.value}{': ' + reason if reason else ''})"
+            elif reason:
+                detail = f" ({reason})"
+            self._log(f"state {self._state.value} -> {state.value}{detail}")
+        self._state = state
+        self._error_code = error_code
+        self._message = redact_line(message)
+
+    # ----------------------------------------------------------------- run loop
+
+    async def run(self) -> int:
+        """Serve one connection. Returns the process exit status."""
+        await self.control.start()
+        try:
+            await self._startup()
+            await self._supervise()
+            if self._state is TunnelState.FAILED and self._needs_explicit_retry():
+                # Keep the typed final observation reachable briefly. The host can
+                # then surface a certificate fingerprint or rejected credential
+                # instead of reducing a clean, non-restarting exit to "container
+                # stopped". A termination signal changes the state and cuts this
+                # grace short on the next small tick.
+                deadline = self._clock().time() + OPERATOR_FAILURE_GRACE
+                while (
+                    self._state is TunnelState.FAILED
+                    and self._clock().time() < deadline
+                ):
+                    await asyncio.sleep(0.1)
+        except asyncio.CancelledError:
+            raise
+        except Exception as error:  # noqa: BLE001 - every failure must fail closed
+            self._fail(ErrorCode.INTERNAL, str(error))
+        finally:
+            await self._shutdown()
+        if self._state in {TunnelState.STOPPED, TunnelState.STOPPING}:
+            return 0
+        return 0 if self._needs_explicit_retry() else 1
+
+    def _needs_explicit_retry(self) -> bool:
+        """Return whether replaying this container would require the operator.
+
+        Interactive material lives only in this process or its tmpfs. Restarting
+        after a later tunnel failure therefore cannot be an unattended retry: it
+        discards the authorized session and opens a fresh sign-in while the host is
+        still waiting on the original attempt. Keep that failure observable and let
+        the next Start action create the next challenge explicitly.
+        """
+        return (
+            self._error_code in OPERATOR_ACTION_ERRORS
+            or self._interactive_auth_started
+        )
+
+    async def _startup(self) -> None:
+        self._enter(TunnelState.STARTING, message="Validating driver configuration")
+        self.plugin.validate(self.config)
+        await self.plugin.prepare()
+
+        if not self.firewall.available():
+            raise FirewallError(
+                "this image has no nftables tooling, so the kill switch cannot be "
+                "installed; refusing to open the proxy"
+            )
+        # Before anything vendor-specific runs, and before the proxy exists at all.
+        await self.firewall.apply(
+            FirewallPolicy(
+                endpoints=self.config.endpoints,
+                tunnel_interface=None,
+                proxy_port=self.proxy.port,
+                pre_tunnel_dns=self._pre_tunnel_dns(),
+                extra_inbound_ports=tuple(self.context.inbound_ports),
+            )
+        )
+        self._log("default-deny policy installed; only approved endpoints are reachable")
+
+        self._enter(TunnelState.CONNECTING, message="Starting the tunnel client")
+        await self.plugin.start()
+
+    def _pre_tunnel_dns(self) -> tuple[str, ...]:
+        """Return only the DNS holes explicitly required before the tunnel."""
+        requested = tuple(self.context.pre_tunnel_dns)
+        if requested:
+            return requested
+        if self.config.endpoints:
+            return ()
+        servers = self.config.option("pre_tunnel_dns", [])
+        return tuple(str(server) for server in servers) if isinstance(servers, list) else ()
+
+    async def _supervise(self) -> None:
+        deadline = self._clock().time() + STARTUP_TIMEOUT
+        while not self._stopping.is_set():
+            await self._cycle()
+            if self._state is TunnelState.FAILED:
+                return
+            if (
+                self._connected_since is None
+                and self._state
+                not in {TunnelState.CONNECTED, TunnelState.AUTH_REQUIRED}
+                and self._clock().time() > deadline
+            ):
+                self._fail(
+                    ErrorCode.TUNNEL_SETUP_FAILED,
+                    f"the tunnel did not come up within {STARTUP_TIMEOUT:.0f} seconds",
+                )
+                return
+            with contextlib.suppress(asyncio.TimeoutError):
+                await asyncio.wait_for(self._stopping.wait(), POLL_INTERVAL)
+
+    async def _cycle(self) -> None:
+        # The kill switch is checked first and is never debounced. A policy that
+        # vanished is not a symptom to confirm; it is the failure itself.
+        if self.proxy.listening and not await self.firewall.active():
+            await self.proxy.stop()
+            self._fail(
+                ErrorCode.KILLSWITCH_FAILED,
+                "the kill-switch policy is no longer loaded; the proxy was closed",
+            )
+            return
+
+        try:
+            vendor = await self.plugin.observe()
+        except Exception as error:  # noqa: BLE001 - a broken plugin must fail closed
+            await self._close_proxy()
+            self._fail(ErrorCode.VENDOR_PROCESS_FAILED, str(error))
+            return
+
+        if vendor.gateway_certificate_sha256 is not None:
+            self._gateway_certificate_sha256 = vendor.gateway_certificate_sha256
+
+        try:
+            await self._sync_transport_endpoints(vendor.transport_endpoints)
+        except FirewallError as error:
+            await self._close_proxy()
+            self._fail(ErrorCode.KILLSWITCH_FAILED, str(error))
+            return
+
+        self._record_challenge(vendor)
+
+        if vendor.state is TunnelState.CONNECTED and vendor.tunnel_interface:
+            await self._on_tunnel_up(vendor)
+        else:
+            await self._on_tunnel_not_up(vendor)
+
+    async def _on_tunnel_up(self, vendor: VendorState) -> None:
+        if not self.proxy.listening:
+            try:
+                await self.firewall.allow_tunnel(vendor.tunnel_interface or "")
+            except FirewallError as error:
+                self._fail(ErrorCode.KILLSWITCH_FAILED, str(error))
+                return
+            if not await self._internal_probe():
+                # Reachability through the tunnel is part of health, so a failed
+                # probe keeps the endpoint closed rather than publishing a tunnel
+                # that cannot carry the traffic it was created for.
+                self._enter(
+                    TunnelState.DEGRADED,
+                    error_code=ErrorCode.TUNNEL_SETUP_FAILED,
+                    message="the tunnel is up but the configured internal target "
+                    "is unreachable",
+                )
+                return
+            try:
+                await self.proxy.start()
+            except ProxyError as error:
+                self._fail(ErrorCode.PROXY_FAILED, str(error))
+                return
+            self._connected_since = self._connected_since or _now()
+        self._tunnel_interface = vendor.tunnel_interface
+        self._reconnect_started_at = None
+        self._last_health_at = _now()
+        self._enter(TunnelState.CONNECTED, message="Tunnel established")
+
+    async def _on_tunnel_not_up(self, vendor: VendorState) -> None:
+        if self.proxy.listening:
+            # Proxy first: it drops the connections already established, which the
+            # firewall alone would leave hanging.
+            await self._close_proxy()
+            self._log("tunnel state changed; the SOCKS5 endpoint was closed")
+        self._tunnel_interface = vendor.tunnel_interface
+
+        if vendor.state is TunnelState.FAILED:
+            self._fail(vendor.error_code, vendor.message)
+            return
+        if vendor.state is TunnelState.CONNECTED:
+            # Connected without an interface is not connected.
+            self._enter(
+                TunnelState.CONNECTING,
+                message="Waiting for the tunnel interface to appear",
+            )
+            return
+        if self._connected_since is not None and vendor.state in {
+            TunnelState.CONNECTING,
+            TunnelState.DEGRADED,
+            TunnelState.UNKNOWN,
+        }:
+            now = self._clock().time()
+            if self._reconnect_started_at is None:
+                self._reconnect_started_at = now
+            if now - self._reconnect_started_at >= RECONNECT_TIMEOUT:
+                self._fail(ErrorCode.TUNNEL_LOST, "the established tunnel was lost")
+                return
+            self._enter(
+                TunnelState.DEGRADED,
+                error_code=ErrorCode.TUNNEL_LOST,
+                message="Reconnecting the tunnel",
+            )
+            return
+        self._enter(vendor.state, error_code=vendor.error_code, message=vendor.message)
+
+    async def _sync_transport_endpoints(
+        self, dynamic: tuple[Endpoint, ...]
+    ) -> None:
+        """Keep vendor-discovered transport holes narrow and current."""
+        if len(dynamic) > MAX_DYNAMIC_ENDPOINTS:
+            raise FirewallError(
+                f"the driver reported more than {MAX_DYNAMIC_ENDPOINTS} transport endpoints"
+            )
+        combined = tuple(dict.fromkeys((*self.config.endpoints, *dynamic)))
+        if combined == self._transport_endpoints:
+            return
+        await self.firewall.replace_endpoints(combined)
+        self._transport_endpoints = combined
+
+    async def _close_proxy(self) -> None:
+        if self.proxy.listening:
+            await self.proxy.stop()
+        with contextlib.suppress(FirewallError):
+            await self.firewall.revoke_tunnel()
+
+    async def _internal_probe(self) -> bool:
+        if self.config.internal_probe is None:
+            return True
+        host, port = self.config.internal_probe
+        try:
+            reader, writer = await asyncio.wait_for(
+                asyncio.open_connection(host, port), INTERNAL_PROBE_TIMEOUT
+            )
+        except (OSError, asyncio.TimeoutError, socket.gaierror):
+            return False
+        writer.close()
+        with contextlib.suppress(OSError):
+            await writer.wait_closed()
+        del reader
+        return True
+
+    def _fail(self, error_code: ErrorCode, message: str) -> None:
+        self._fatal = redact_line(message)
+        self._enter(TunnelState.FAILED, error_code=error_code, message=message)
+        self._stopping.set()
+
+    # ------------------------------------------------------------- challenges
+
+    def _record_challenge(self, vendor: VendorState) -> None:
+        if vendor.challenge is None:
+            # The plugin owns whether its question is still pending. Browser-based
+            # flows can complete through a callback without an auth-submit command,
+            # so `answered` is not the authority for their lifecycle.
+            self._challenge = None
+            return
+        if self._challenge and self._challenge.challenge.id == vendor.challenge.id:
+            if self._clock().time() > self._challenge.deadline:
+                self._challenge = None
+                self._fail(
+                    ErrorCode.AUTH_TIMEOUT,
+                    "the sign-in was not completed before the challenge expired",
+                )
+            return
+        self._challenge = _ActiveChallenge(
+            challenge=vendor.challenge,
+            deadline=self._clock().time() + vendor.challenge.expires_in,
+        )
+        self._interactive_auth_started = True
+        self._enter(
+            TunnelState.AUTH_REQUIRED,
+            message=vendor.challenge.prompt or "Waiting for the operator to sign in",
+        )
+
+    async def _submit_auth(self, payload: dict[str, Any]) -> dict[str, Any]:
+        if self._auth_rejected:
+            # No automatic retry after a rejection: the next attempt is an explicit
+            # operator action, so an account is never walked into a lockout.
+            return {"ok": False, "error": "authentication was rejected; restart to retry"}
+        active = self._challenge
+        if active is None:
+            return {"ok": False, "error": "no authentication challenge is pending"}
+        try:
+            response = ChallengeResponse.from_dict(payload.get("response"))
+        except ContractError as error:
+            return {"ok": False, "error": str(error)}
+        if response.challenge_id != active.challenge.id:
+            return {"ok": False, "error": "the response does not match the active challenge"}
+        if active.answered:
+            return {"ok": False, "error": "this challenge was already answered"}
+        if self._clock().time() > active.deadline:
+            self._challenge = None
+            return {"ok": False, "error": "the challenge expired"}
+        active.answered = True
+        try:
+            await self.plugin.submit_auth(response)
+        except ValueError as error:
+            self._auth_rejected = True
+            self._fail(ErrorCode.CREDENTIALS_REJECTED, str(error))
+            return {"ok": False, "error": redact_line(str(error))}
+        self._enter(TunnelState.CONNECTING, message="Completing the sign-in")
+        return {"ok": True}
+
+    async def _cancel_auth(self, payload: dict[str, Any]) -> dict[str, Any]:
+        active = self._challenge
+        challenge_id = str(payload.get("challenge_id", ""))
+        if active is None or active.challenge.id != challenge_id:
+            return {"ok": False, "error": "no matching authentication challenge is pending"}
+        self._challenge = None
+        # Cancellation is an explicit stop, not a process failure. Leaving the
+        # agent in FAILED makes `restart: on-failure` create a fresh challenge and
+        # reopen the dialog the operator just cancelled. It also follows the same
+        # asynchronous path as the generic stop command: acknowledge the control
+        # request first, then let the ordered shutdown close the vendor process.
+        # Waiting for a vendor-specific stop here can hold the control response on
+        # a browser callback or process grace period and make cancellation look dead.
+        self._enter(
+            TunnelState.STOPPING,
+            error_code=ErrorCode.AUTH_CANCELLED,
+            message="the operator cancelled the sign-in",
+        )
+        self._stopping.set()
+        return {"ok": True}
+
+    # ---------------------------------------------------------------- control
+
+    async def _handle_control(self, request: dict[str, Any]) -> dict[str, Any]:
+        command = request.get("command")
+        if command == "status":
+            return {"ok": True, "observation": self.observation().to_dict()}
+        if command == "health":
+            observation = self.observation()
+            return {
+                "ok": True,
+                "healthy": observation.healthy,
+                "observation": observation.to_dict(),
+            }
+        if command == "auth-submit":
+            return await self._submit_auth(request)
+        if command == "auth-cancel":
+            return await self._cancel_auth(request)
+        if command == "stop":
+            self._enter(TunnelState.STOPPING, message="Stopping on operator request")
+            self._stopping.set()
+            return {"ok": True}
+        return {"ok": False, "error": f"unknown control command: {command!r}"}
+
+    # --------------------------------------------------------------- shutdown
+
+    async def _shutdown(self) -> None:
+        """Close the proxy, stop the tunnel, then exit. In that order, always."""
+        if self._state not in {TunnelState.FAILED}:
+            self._enter(TunnelState.STOPPING, message="Shutting down")
+        with contextlib.suppress(Exception):
+            await self.proxy.stop()
+        try:
+            await asyncio.wait_for(self.plugin.stop(), PLUGIN_STOP_TIMEOUT)
+        except asyncio.TimeoutError:
+            self._log(
+                f"driver shutdown exceeded {PLUGIN_STOP_TIMEOUT:.0f} seconds; "
+                "exiting the container"
+            )
+        except Exception:
+            pass
+        with contextlib.suppress(Exception):
+            await self.firewall.teardown()
+        with contextlib.suppress(Exception):
+            await self.control.stop()
+        if self._state is not TunnelState.FAILED:
+            self._enter(TunnelState.STOPPED, message="Stopped")
+
+    def request_stop(self) -> None:
+        """Signal handler entry point; the loop performs the ordered shutdown."""
+        self._enter(TunnelState.STOPPING, message="Received a termination signal")
+        self._stopping.set()

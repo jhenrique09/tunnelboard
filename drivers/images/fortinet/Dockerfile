@@ -1,4 +1,4 @@
-# VPN Hub tunnel driver image: Fortinet SSL VPN through openfortivpn.
+# TunnelBoard tunnel driver image: Fortinet SSL VPN through openfortivpn.
 #
 # Build context is `drivers/`. It builds as-is; every version below can be
 # overridden from `digests.lock` when a build has to be reproduced exactly.
@@ -7,7 +7,7 @@
 # because `--saml-login` landed in 1.22 and the versions the distributions ship are
 # older: Ubuntu 22.04 has 1.17.1 with no SAML at all, and 24.04 has 1.21.0 with only
 # `--cookie-on-stdin`. This was measured, not assumed; see pocs/openfortivpn in the
-# vpnhub-doc repository.
+# tunnelboard-docs repository.
 
 ARG BASE_REF=debian:bookworm-slim
 
@@ -49,7 +49,7 @@ RUN set -eu; \
     done; \
     grep -q "int max_tries = 18;" src/http_server.c; \
     grep -q 'cert_whitelist == NULL' src/tunnel.c; \
-    grep -q 'vpnhub_certificate_%s' src/tunnel.c; \
+    grep -q 'tunnelboard_certificate_%s' src/tunnel.c; \
     grep -q 'replace_trusted_cert' src/config.c; \
     ./autogen.sh \
  && ./configure --prefix=/usr --sysconfdir=/etc \
@@ -74,7 +74,7 @@ RUN python3 -m pip install --no-index --no-deps --break-system-packages \
 
 # The password flow depends on this console script. Catch an incomplete plugin
 # wheel while building the image rather than at the first gateway sign-in.
-RUN test -x /pyroot/usr/local/bin/vpnhub-fortinet-pinentry
+RUN test -x /pyroot/usr/local/bin/tunnelboard-fortinet-pinentry
 
 # --------------------------------------------------------------------- runtime
 FROM ${BASE_REF} AS runtime
@@ -111,8 +111,8 @@ COPY --from=builder /staging/usr/bin/openfortivpn /usr/bin/openfortivpn
 # and pip stays behind in the builder rather than shipping inside the driver.
 COPY --from=builder /pyroot /
 
-RUN mkdir -p /vpnhub/config /run/vpnhub \
- && chmod 700 /run/vpnhub
+RUN mkdir -p /tunnelboard/config /run/tunnelboard \
+ && chmod 700 /run/tunnelboard
 
 RUN set -eu; \
     { \
@@ -120,16 +120,16 @@ RUN set -eu; \
       echo "pppd=$(pppd --version 2>&1 | head -n 1)"; \
       echo "architecture=$(dpkg --print-architecture)"; \
       echo "python=$(python3 --version)"; \
-      echo "agent=$(python3 -c "import importlib.metadata as m; print(m.version('vpnhub-tunnel-agent'))")"; \
-      echo "contract=$(python3 -c "import importlib.metadata as m; print(m.version('vpnhub-tunnel-contract'))")"; \
-    } > /vpnhub/build-metadata
+      echo "agent=$(python3 -c "import importlib.metadata as m; print(m.version('tunnelboard-tunnel-agent'))")"; \
+      echo "contract=$(python3 -c "import importlib.metadata as m; print(m.version('tunnelboard-tunnel-contract'))")"; \
+    } > /tunnelboard/build-metadata
 
-LABEL io.vpnhub.driver.kind="fortinet" \
-      io.vpnhub.driver.contract="1" \
-      io.vpnhub.driver.publishable="false"
+LABEL com.tunnelboard.driver.kind="fortinet" \
+      com.tunnelboard.driver.contract="1" \
+      com.tunnelboard.driver.publishable="false"
 
-ENTRYPOINT ["/usr/bin/tini", "--", "vpnhub-driver"]
-CMD ["serve", "--config", "/vpnhub/config/driver.json"]
+ENTRYPOINT ["/usr/bin/tini", "--", "tunnelboard-driver"]
+CMD ["serve", "--config", "/tunnelboard/config/driver.json"]
 
 HEALTHCHECK --interval=10s --timeout=5s --start-period=30s --retries=3 \
-  CMD ["vpnhub-driver", "health"]
+  CMD ["tunnelboard-driver", "health"]

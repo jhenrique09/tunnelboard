@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { VpnHubClient, type Transport } from './client';
+import { TunnelBoardClient, type Transport } from './client';
 
 class RecordingTransport implements Transport {
   calls: Array<{ path: string; init?: RequestInit }> = [];
@@ -50,10 +50,10 @@ class RecordingTransport implements Transport {
   }
 }
 
-describe('VpnHubClient', () => {
+describe('TunnelBoardClient', () => {
   it('retains container runtime availability with the connection snapshot', async () => {
     const transport = new RecordingTransport();
-    const client = new VpnHubClient(transport);
+    const client = new TunnelBoardClient(transport);
 
     const snapshot = await client.vpnSnapshot();
 
@@ -63,7 +63,7 @@ describe('VpnHubClient', () => {
 
   it('keeps route mutations behind the transport abstraction', async () => {
     const transport = new RecordingTransport();
-    const client = new VpnHubClient(transport);
+    const client = new TunnelBoardClient(transport);
     await client.addRoute('client one', {
       kind: 'ip',
       value: '10.0.0.1',
@@ -78,14 +78,14 @@ describe('VpnHubClient', () => {
 
   it('encodes route values in delete query parameters', async () => {
     const transport = new RecordingTransport();
-    const client = new VpnHubClient(transport);
+    const client = new TunnelBoardClient(transport);
     await client.removeRoute('alpha', { kind: 'network', value: '10.0.0.0/24' });
     expect(transport.calls[0].path).toContain('value=10.0.0.0%2F24');
   });
 
   it('sends OpenVPN onboarding as local multipart data', async () => {
     const transport = new RecordingTransport();
-    const client = new VpnHubClient(transport);
+    const client = new TunnelBoardClient(transport);
     const operation = await client.createVpn({
       name: 'alpha',
       profile: new File(['client\nremote 203.0.113.10 1194\n'], 'alpha.ovpn'),
@@ -100,7 +100,7 @@ describe('VpnHubClient', () => {
 
   it('maps lifecycle actions to explicit API operations', async () => {
     const transport = new RecordingTransport();
-    const client = new VpnHubClient(transport);
+    const client = new TunnelBoardClient(transport);
     const operation = await client.lifecycle('alpha', 'restart');
     expect(operation.id).toBe('restart-1');
     expect(transport.calls[0]).toMatchObject({
@@ -111,7 +111,7 @@ describe('VpnHubClient', () => {
 
   it('reads bounded logs for the complete Compose project', async () => {
     const transport = new RecordingTransport();
-    const client = new VpnHubClient(transport);
+    const client = new TunnelBoardClient(transport);
     await client.logs('client one', 250);
     expect(transport.calls[0].path).toBe('/api/v1/vpns/client%20one/logs?tail=250');
     expect(transport.calls[0].init).toBeUndefined();
@@ -119,7 +119,7 @@ describe('VpnHubClient', () => {
 
   it('runs an explicit container diagnostic', async () => {
     const transport = new RecordingTransport();
-    const client = new VpnHubClient(transport);
+    const client = new TunnelBoardClient(transport);
     await client.diagnostic('alpha', 'curl', 'https://example.com/');
     expect(transport.calls[0]).toMatchObject({
       path: '/api/v1/vpns/alpha/diagnostics',
@@ -135,7 +135,7 @@ describe('VpnHubClient', () => {
 
   it('requires the client name in the full removal request', async () => {
     const transport = new RecordingTransport();
-    const client = new VpnHubClient(transport);
+    const client = new TunnelBoardClient(transport);
     const operation = await client.removeVpn('alpha', 'alpha');
     expect(operation.id).toBe('remove-1');
     expect(transport.calls[0]).toMatchObject({
@@ -146,7 +146,7 @@ describe('VpnHubClient', () => {
 
   it('sends the pinned version confirmation for sing-box installation', async () => {
     const transport = new RecordingTransport();
-    const client = new VpnHubClient(transport);
+    const client = new TunnelBoardClient(transport);
     const operation = await client.installSingBox('1.13.14');
     expect(operation.id).toBe('install-1');
     expect(transport.calls[0]).toMatchObject({
@@ -157,7 +157,7 @@ describe('VpnHubClient', () => {
 
   it('runs prerequisite checks without the removed deep probe fields', async () => {
     const transport = new RecordingTransport();
-    const client = new VpnHubClient(transport);
+    const client = new TunnelBoardClient(transport);
 
     await client.checkPrerequisites();
 
@@ -169,7 +169,7 @@ describe('VpnHubClient', () => {
 
   it('reads and updates application preferences through the typed transport', async () => {
     const transport = new RecordingTransport();
-    const client = new VpnHubClient(transport);
+    const client = new TunnelBoardClient(transport);
 
     await client.applicationPreferences();
     await client.updateApplicationPreferences({
@@ -191,7 +191,7 @@ describe('VpnHubClient', () => {
 
   it('starts route activation as an explicit operation', async () => {
     const transport = new RecordingTransport();
-    const client = new VpnHubClient(transport);
+    const client = new TunnelBoardClient(transport);
     const operation = await client.applyRoutes();
     expect(operation.id).toBe('apply-1');
     expect(transport.calls[0]).toMatchObject({
@@ -202,7 +202,7 @@ describe('VpnHubClient', () => {
 
   it('reads the global pending route state independently of connection cards', async () => {
     const transport = new RecordingTransport();
-    const client = new VpnHubClient(transport);
+    const client = new TunnelBoardClient(transport);
     await client.routeApplyStatus();
     expect(transport.calls[0].path).toBe('/api/v1/routes/apply-status');
     expect(transport.calls[0].init).toBeUndefined();
@@ -210,7 +210,7 @@ describe('VpnHubClient', () => {
 
   it('marks a full route reapply explicitly while using the same endpoint', async () => {
     const transport = new RecordingTransport();
-    const client = new VpnHubClient(transport);
+    const client = new TunnelBoardClient(transport);
     const operation = await client.applyRoutes(true);
     expect(operation.id).toBe('apply-1');
     expect(transport.calls[0]).toMatchObject({
@@ -221,7 +221,7 @@ describe('VpnHubClient', () => {
 
   it('keeps routing service setup separate from route activation', async () => {
     const transport = new RecordingTransport();
-    const client = new VpnHubClient(transport);
+    const client = new TunnelBoardClient(transport);
     const operation = await client.setupRoutingService();
     expect(operation.id).toBe('setup-1');
     expect(transport.calls[0]).toMatchObject({
@@ -232,7 +232,7 @@ describe('VpnHubClient', () => {
 
   it('keeps stopping the service separate from removing the helper', async () => {
     const transport = new RecordingTransport();
-    const client = new VpnHubClient(transport);
+    const client = new TunnelBoardClient(transport);
     const stopped = await client.stopRoutingService();
     const removed = await client.uninstallRoutingService();
     expect(stopped.id).toBe('stop-1');
@@ -246,7 +246,7 @@ describe('VpnHubClient', () => {
 
   it('reads bounded native service logs', async () => {
     const transport = new RecordingTransport();
-    const client = new VpnHubClient(transport);
+    const client = new TunnelBoardClient(transport);
     await client.serviceLogs(250);
     expect(transport.calls[0]).toMatchObject({
       path: '/api/v1/routing-service/logs?tail=250'
@@ -255,7 +255,7 @@ describe('VpnHubClient', () => {
 
   it('saves route edits with the original identity', async () => {
     const transport = new RecordingTransport();
-    const client = new VpnHubClient(transport);
+    const client = new TunnelBoardClient(transport);
     const original = { kind: 'ip' as const, value: '10.0.0.7/32', alias: 'old.internal' };
     const replacement = { kind: 'ip' as const, value: '10.0.0.8', alias: 'new.internal' };
 
@@ -278,7 +278,7 @@ describe('VpnHubClient', () => {
 describe('driver and sign-in endpoints', () => {
   it('reads the driver catalogue as items', async () => {
     const transport = new RecordingTransport();
-    const client = new VpnHubClient(transport);
+    const client = new TunnelBoardClient(transport);
     await client.drivers();
     expect(transport.calls[0].path).toBe('/api/v1/drivers');
     expect(transport.calls[0].init).toBeUndefined();
@@ -286,14 +286,14 @@ describe('driver and sign-in endpoints', () => {
 
   it('reads the host TUN provider without mutating anything', async () => {
     const transport = new RecordingTransport();
-    const client = new VpnHubClient(transport);
+    const client = new TunnelBoardClient(transport);
     await client.hostTunProvider();
     expect(transport.calls[0].path).toBe('/api/v1/host-tun-provider');
   });
 
   it('addresses a sign-in answer by client and challenge, both encoded', async () => {
     const transport = new RecordingTransport();
-    const client = new VpnHubClient(transport);
+    const client = new TunnelBoardClient(transport);
     await client.submitAuth('client one', 'ch/1', { password: 'hunter2' });
     expect(transport.calls[0].path).toBe('/api/v1/vpns/client%20one/auth/ch%2F1/submit');
     expect(transport.calls[0].init?.method).toBe('POST');
@@ -304,14 +304,14 @@ describe('driver and sign-in endpoints', () => {
 
   it('never puts the answer in the request path', async () => {
     const transport = new RecordingTransport();
-    const client = new VpnHubClient(transport);
+    const client = new TunnelBoardClient(transport);
     await client.submitAuth('alpha', 'challenge-1', { password: 'hunter2' });
     expect(transport.calls[0].path).not.toContain('hunter2');
   });
 
   it('cancels a sign-in explicitly', async () => {
     const transport = new RecordingTransport();
-    const client = new VpnHubClient(transport);
+    const client = new TunnelBoardClient(transport);
     await client.cancelAuth('alpha', 'challenge-1');
     expect(transport.calls[0].path).toBe('/api/v1/vpns/alpha/auth/challenge-1/cancel');
     expect(transport.calls[0].init?.method).toBe('POST');
@@ -319,7 +319,7 @@ describe('driver and sign-in endpoints', () => {
 
   it('creates a gateway connection with typed options and no profile part', async () => {
     const transport = new RecordingTransport();
-    const client = new VpnHubClient(transport);
+    const client = new TunnelBoardClient(transport);
     await client.createVpn({
       name: 'customer-a',
       driver: 'fortinet',
@@ -337,7 +337,7 @@ describe('driver and sign-in endpoints', () => {
 
   it('updates an existing gateway connection without putting options in the path', async () => {
     const transport = new RecordingTransport();
-    const client = new VpnHubClient(transport);
+    const client = new TunnelBoardClient(transport);
     await client.updateVpnConfiguration('customer a', {
       name: 'department-vpn',
       authentication: 'saml',
@@ -370,7 +370,7 @@ describe('driver and sign-in endpoints', () => {
 
   it('replaces an imported profile and its support bundle in one edit request', async () => {
     const transport = new RecordingTransport();
-    const client = new VpnHubClient(transport);
+    const client = new TunnelBoardClient(transport);
     const profile = new File(['client'], 'replacement.ovpn');
     const support = new File(['ca'], 'ca.pem');
     await client.updateVpnConfiguration('alpha', {
@@ -389,7 +389,7 @@ describe('driver and sign-in endpoints', () => {
 
   it('still sends the profile for a driver that imports one', async () => {
     const transport = new RecordingTransport();
-    const client = new VpnHubClient(transport);
+    const client = new TunnelBoardClient(transport);
     await client.createVpn({
       name: 'alpha',
       driver: 'openvpn',

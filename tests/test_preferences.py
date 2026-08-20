@@ -4,8 +4,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from vpnhub.errors import VpnHubError
-from vpnhub.preferences import PreferenceService
+from tunnelboard.errors import TunnelBoardError
+from tunnelboard.preferences import PreferenceService
 
 
 class FakeAutostart:
@@ -107,14 +107,14 @@ class PreferenceServiceTestCase(unittest.TestCase):
     def test_invalid_or_linked_preference_documents_are_refused(self):
         self.path.parent.mkdir(parents=True)
         self.path.write_text("[]", encoding="utf-8")
-        with self.assertRaisesRegex(VpnHubError, "preferences are invalid"):
+        with self.assertRaisesRegex(TunnelBoardError, "preferences are invalid"):
             self.service.read()
 
         self.path.unlink()
         target = self.path.parent / "elsewhere.json"
         target.write_text('{"show_in_tray": true}', encoding="utf-8")
         self.path.symlink_to(target)
-        with self.assertRaisesRegex(VpnHubError, "path is invalid"):
+        with self.assertRaisesRegex(TunnelBoardError, "path is invalid"):
             self.service.read()
 
 

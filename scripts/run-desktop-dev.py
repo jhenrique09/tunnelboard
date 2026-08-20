@@ -46,7 +46,7 @@ def main() -> int:
     if npm is None:
         raise SystemExit("Error: npm is unavailable")
     environment = dict(os.environ)
-    environment["VPNHUB_FRONTEND_MODE"] = "desktop"
+    environment["TUNNELBOARD_FRONTEND_MODE"] = "desktop"
     vite = subprocess.Popen(
         [
             npm,
@@ -74,10 +74,10 @@ def main() -> int:
                 part in IGNORED_PARTS for part in candidate.parts
             )
 
-        for _changes in watch(ROOT / "vpnhub", watch_filter=selected, stop_event=stop_event):
+        for _changes in watch(ROOT / "tunnelboard", watch_filter=selected, stop_event=stop_event):
             changes.put(True)
 
-    watcher = threading.Thread(target=watch_python, name="vpnhub-dev-watch", daemon=True)
+    watcher = threading.Thread(target=watch_python, name="tunnelboard-dev-watch", daemon=True)
     watcher.start()
 
     def start_desktop() -> subprocess.Popen[bytes]:
@@ -85,7 +85,7 @@ def main() -> int:
             [
                 sys.executable,
                 "-m",
-                "vpnhub.desktop",
+                "tunnelboard.desktop",
                 "--dev-url",
                 "http://127.0.0.1:5173/",
             ],

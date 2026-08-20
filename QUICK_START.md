@@ -75,13 +75,13 @@ The managed sing-box configuration is stored at
 `data/runtime/sing-box/config.json` on every platform unless
 `sing_box.install_path` explicitly overrides it. On macOS, the helper copies the
 validated binary and active configuration into root-owned storage under
-`/Library/Application Support/VPNHub/`; service logs are kept in
-`/Library/Logs/VPNHub/` and remain readable through the VPN Hub UI.
+`/Library/Application Support/TunnelBoard/`; service logs are kept in
+`/Library/Logs/TunnelBoard/` and remain readable through the TunnelBoard UI.
 
 Linux and Windows already use platform-specific service adapters, but only the
 macOS privileged helper is provisioned automatically. Linux expects an existing
-`vpnhub-sing-box.service` systemd unit; Windows expects an existing
-`VPNHubSingBox` service backed by a suitable service wrapper.
+`tunnelboard-sing-box.service` systemd unit; Windows expects an existing
+`TunnelBoardSingBox` service backed by a suitable service wrapper.
 
 You can install the helper separately without activating routes:
 
@@ -105,7 +105,7 @@ to resolve. Stopping the service removes the files; every other domain keeps usi
 the machine's normal resolver throughout.
 
 To turn routing off, use **Stop routing service** in the UI or
-`.venv/bin/python vpn.py deactivate`. The helper stays installed, so activating the
+`.venv/bin/python tunnelboard.py deactivate`. The helper stays installed, so activating the
 routes again needs no administrator prompt. To remove the helper entirely, use
 **Remove routing helper** or:
 
@@ -130,7 +130,7 @@ because nothing uploads one.
 That is a deliberate posture, not an omission. Container images are normally
 distributed through a **registry** — a server such as Docker Hub or GitHub Container
 Registry that hosts images so `docker pull` can fetch them, the way a package index
-hosts libraries. VPN Hub publishes to none, so `drivers build` is the only way an
+hosts libraries. TunnelBoard publishes to none, so `drivers build` is the only way an
 image comes into existence here.
 
 Publishing later is a separate decision with a real consequence attached: pushing an
@@ -145,11 +145,11 @@ deliberate: the operator learns why a connection type cannot be used instead of
 finding it missing.
 
 ```bash
-.venv/bin/python vpn.py drivers list
-.venv/bin/python vpn.py drivers build openvpn
-.venv/bin/python vpn.py drivers build fortinet
-.venv/bin/python vpn.py drivers build azure
-.venv/bin/python vpn.py drivers build pangolin
+.venv/bin/python tunnelboard.py drivers list
+.venv/bin/python tunnelboard.py drivers build openvpn
+.venv/bin/python tunnelboard.py drivers build fortinet
+.venv/bin/python tunnelboard.py drivers build azure
+.venv/bin/python tunnelboard.py drivers build pangolin
 ```
 
 Your container runtime has to be running, since the build goes through it. `openvpn`
@@ -166,7 +166,7 @@ and `bootstrap.py check` does not do it.
 ### What the build actually does
 
 The build context is `drivers/`, not the repository root. That is the dependency
-direction made physical: a Dockerfile cannot reach `vpnhub/` even by accident, so the
+direction made physical: a Dockerfile cannot reach `tunnelboard/` even by accident, so the
 web application cannot end up inside a container that holds `NET_ADMIN`.
 
 A builder stage compiles the vendor client where one is built from source, and turns
@@ -187,21 +187,21 @@ By default the image is built for this machine's architecture. Target another wi
 ### Rebuilding after a code change
 
 This is the part that catches people. `uvicorn --reload` restarts the host
-application when `vpnhub/` changes, but the agent and the plugins run **inside the
+application when `tunnelboard/` changes, but the agent and the plugins run **inside the
 image**. Editing `drivers/agent/` or `drivers/plugins/` changes nothing until the
 image is rebuilt and the container is recreated:
 
 ```bash
-.venv/bin/python vpn.py drivers build openvpn
-.venv/bin/python vpn.py down customer-a
-.venv/bin/python vpn.py up customer-a
+.venv/bin/python tunnelboard.py drivers build openvpn
+.venv/bin/python tunnelboard.py down customer-a
+.venv/bin/python tunnelboard.py up customer-a
 ```
 
 The container has to be **recreated**, not restarted: a container that already exists
 keeps the image layers it was created from. `docker restart` therefore keeps running
 the old code. **Restart** in the UI does recreate it — it runs Compose with
 `--force-recreate` — so that button is enough and is usually the quicker loop, which
-also avoids `vpn.py up` running the full host validation and failing when sing-box is
+also avoids `tunnelboard.py up` running the full host validation and failing when sing-box is
 not installed on a frontend-only machine.
 
 Most of the agent is testable without any of this — the kill-switch ordering, the
@@ -231,22 +231,22 @@ compiled SPA:
 The existing browser tray launcher remains supported:
 
 ```bash
-./scripts/start-vpnhub.sh
+./scripts/start-tunnelboard.sh
 ```
 
 On macOS, this command detaches from the terminal, writes output to
 `data/logs/tray.log`, and runs as a menu-bar accessory without a Dock icon. Use
-`./scripts/start-vpnhub.sh --foreground` when terminal output is useful for
+`./scripts/start-tunnelboard.sh --foreground` when terminal output is useful for
 diagnosis.
 
 The browser launcher and pywebview desktop use the same tray presentation, backed by
 separate lifecycle adapters so the desktop process remains independent from FastAPI
-and Uvicorn. The tray can open VPN Hub and enable per-user startup at graphical
+and Uvicorn. The tray can open TunnelBoard and enable per-user startup at graphical
 login. **Quit** stops only the current presentation (and the Python web server in
 browser mode); it does not stop containers or host routing. **Stop all containers
 and quit** cleans up the configured containers and sing-box before exiting.
 
-The application menu beside **Add connection** contains **About VPN Hub**, a disabled
+The application menu beside **Add connection** contains **About TunnelBoard**, a disabled
 update check reserved for a future release, and **Settings**. **Show in system tray**
 is enabled by default; **Start automatically with the system** is opt-in. Tray
 visibility takes effect on the next application launch, while login startup is
@@ -267,13 +267,13 @@ applied again. Tray autostart is independent and starts only at graphical login.
 To run the integrated server without a tray:
 
 ```bash
-.venv/bin/vpnhub-web --port 8844
+.venv/bin/tunnelboard-web --port 8844
 ```
 
 On Windows, the server-only command is:
 
 ```powershell
-.venv\Scripts\vpnhub-web.exe --port 8844
+.venv\Scripts\tunnelboard-web.exe --port 8844
 ```
 
 Open <http://127.0.0.1:8844/>. Stop the server with `Ctrl+C`.
@@ -291,7 +291,7 @@ The desktop process uses `PyWebViewTransport` and `ShellBridgeTransport`. It doe
 import or start FastAPI, Uvicorn, or the API WebSocket. pywebview may bind an
 ephemeral loopback asset server for `web/build`, but `/api` and terminal operations
 are not exposed through it. Closing the window hides it while the tray is enabled;
-without the tray, closing exits the desktop presentation normally. **Quit VPN Hub**
+without the tray, closing exits the desktop presentation normally. **Quit TunnelBoard**
 closes the UI, monitors, and bridge sessions without stopping containers or
 sing-box.
 
@@ -328,7 +328,7 @@ Vite compiles changes in memory and updates the browser through HMR.
 Run Uvicorn with Python source reload:
 
 ```bash
-.venv/bin/uvicorn vpnhub.api:create_app \
+.venv/bin/uvicorn tunnelboard.api:create_app \
   --factory \
   --host 127.0.0.1 \
   --port 8844 \
@@ -338,7 +338,7 @@ Run Uvicorn with Python source reload:
 On Windows PowerShell:
 
 ```powershell
-.venv\Scripts\uvicorn.exe vpnhub.api:create_app --factory --host 127.0.0.1 --port 8844 --reload
+.venv\Scripts\uvicorn.exe tunnelboard.api:create_app --factory --host 127.0.0.1 --port 8844 --reload
 ```
 
 Uvicorn restarts the API when Python files change. Refresh the browser after an API
@@ -385,7 +385,7 @@ accepts only these host/target combinations:
 | --- | --- | --- |
 | Windows x86_64 | `windows-x86_64` | ZIP |
 | Ubuntu 22.04 x86_64 | `linux-x86_64` | TAR.GZ |
-| macOS 14 arm64 | `macos-arm64` | ZIP containing `VPN Hub.app` |
+| macOS 14 arm64 | `macos-arm64` | ZIP containing `TunnelBoard.app` |
 
 Install the packaging group, keep Docker, OrbStack, or validated Podman running, and
 perform an unsigned local build:
@@ -394,7 +394,7 @@ perform an unsigned local build:
 .venv/bin/python -m pip install -e '.[desktop,packaging]'
 npm --prefix web ci
 .venv/bin/python scripts/build-desktop.py \
-  --version 0.1.0 \
+  --version 1.0 \
   --output-dir dist/desktop \
   --unsigned
 ```
@@ -411,8 +411,8 @@ Verify it again on the same native platform with:
 
 ```bash
 .venv/bin/python scripts/verify-desktop-artifact.py \
-  --artifact dist/desktop/vpnhub-0.1.0-macos-arm64.zip \
-  --build-manifest dist/desktop/vpnhub-0.1.0-macos-arm64.build-manifest.json
+  --artifact dist/desktop/tunnelboard-1.0-macos-arm64.zip \
+  --build-manifest dist/desktop/tunnelboard-1.0-macos-arm64.build-manifest.json
 ```
 
 Use the artifact name for the current target on Windows or Linux. Public releases
@@ -442,9 +442,9 @@ workflow artifacts; no build step pushes or pulls them through a registry.
 In a packaged application, immutable resources stay inside the bundle and mutable
 state moves to platform AppData:
 
-- Windows: `%LOCALAPPDATA%\VPN Hub`;
-- Linux: `$XDG_DATA_HOME/vpnhub` or `~/.local/share/vpnhub`;
-- macOS: `~/Library/Application Support/VPN Hub`.
+- Windows: `%LOCALAPPDATA%\TunnelBoard`;
+- Linux: `$XDG_DATA_HOME/tunnelboard` or `~/.local/share/tunnelboard`;
+- macOS: `~/Library/Application Support/TunnelBoard`.
 
 The first packaged run copies `clients.example.json` atomically to `clients.json`
 without replacing an existing file. Upgrades reuse AppData. Uninstalling the bundle

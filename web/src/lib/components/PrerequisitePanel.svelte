@@ -78,7 +78,7 @@
     <div>
       <p class="eyebrow">Troubleshooting</p>
       <h2 id="system-health-title">System health</h2>
-      <p>Review the local services that VPN Hub needs to route traffic.</p>
+      <p>Review the local services that TunnelBoard needs to route traffic.</p>
     </div>
     <button class="button secondary" disabled={busy} onclick={oncheck}>Check again</button>
   </div>

@@ -1,6 +1,6 @@
 # Pangolin driver image
 
-This image runs the official Pangolin CLI inside the common VPN Hub tunnel agent.
+This image runs the official Pangolin CLI inside the common TunnelBoard tunnel agent.
 It uses browser device authorization, starts the client in attached mode, and
 publishes only the agent-owned SOCKS5 endpoint.
 
@@ -13,8 +13,8 @@ The container requires `NET_ADMIN`, diagnostic-only `NET_RAW`, and `/dev/net/tun
 but it is not privileged. `NET_RAW` lets the bundled `ping` and `traceroute` tools
 perform ICMP diagnostics without restoring any other capability.
 The host assigns the same stable hostname as the container, such as
-`vpnhub-customer-a`. Pangolin session data is written below `/vpnhub/state`, mounted
-from the root-owned named volume `vpnhub-pangolin-3-state`; its directory is kept
+`tunnelboard-customer-a`. Pangolin session data is written below `/tunnelboard/state`, mounted
+from the root-owned named volume `tunnelboard-pangolin-3-state`; its directory is kept
 mode `0700`. Container restarts and recreation reuse a complete account only when
 its recorded origin matches the configured server. Removing the VPN registration
 also removes the volume. The tunnel process is always attached so its generated
@@ -34,7 +34,7 @@ implementation writes a backup beside `/etc/resolv.conf`, which is incompatible
 with the read-only container root. Olm still creates its tunnel DNS proxy; the
 plugin accepts only the literal proxy address from the pinned client's lifecycle
 output and installs it through the agent's protected DNS hook. That hook backs up
-the container resolver below `/run/vpnhub` and restores it during shutdown.
+the container resolver below `/run/tunnelboard` and restores it during shutdown.
 For bootstrap, the plugin pins Olm to Docker's embedded resolver and requests only
 DNS access to that literal address. The firewall matches the original port-53
 conntrack tuple because Docker redirects the resolver to an ephemeral port before
@@ -43,5 +43,5 @@ the filter hook. The DNS hole is removed as soon as the Pangolin interface is up
 Build it through the host command so the resulting content ID is recorded locally:
 
 ```console
-python3 vpn.py drivers build pangolin
+python3 tunnelboard.py drivers build pangolin
 ```

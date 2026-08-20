@@ -12,8 +12,8 @@ import tomllib
 import unittest
 from pathlib import Path
 
-import vpnhub  # noqa: F401  imports the contract source path in a bare checkout
-from vpnhub_tunnel_contract import (
+import tunnelboard  # noqa: F401  imports the contract source path in a bare checkout
+from tunnelboard_tunnel_contract import (
     CONTRACT_VERSION,
     AuthMethod,
     Capabilities,
@@ -216,7 +216,7 @@ class SchemaTest(unittest.TestCase):
     def schema(self, name: str) -> dict:
         path = (
             CONTRACT_ROOT
-            / "src/vpnhub_tunnel_contract/schema"
+            / "src/tunnelboard_tunnel_contract/schema"
             / f"{name}-{CONTRACT_VERSION}.json"
         )
         return json.loads(path.read_text(encoding="utf-8"))
@@ -271,15 +271,15 @@ class DependencyDirectionTest(unittest.TestCase):
     def test_host_wheel_packages_the_contract_and_not_the_agent(self):
         manifest = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
         packages = manifest["tool"]["setuptools"]["packages"]
-        self.assertIn("vpnhub_tunnel_contract", packages)
-        self.assertNotIn("vpnhub_tunnel_agent", packages)
-        self.assertFalse([name for name in packages if name.startswith("vpnhub_tunnel_")
-                          and name != "vpnhub_tunnel_contract"])
+        self.assertIn("tunnelboard_tunnel_contract", packages)
+        self.assertNotIn("tunnelboard_tunnel_agent", packages)
+        self.assertFalse([name for name in packages if name.startswith("tunnelboard_tunnel_")
+                          and name != "tunnelboard_tunnel_contract"])
 
     def test_host_application_does_not_import_the_agent_or_a_plugin(self):
-        forbidden = ("vpnhub_tunnel_agent", "vpnhub_tunnel_openvpn",
-                     "vpnhub_tunnel_fortinet")
-        for module in sorted((ROOT / "vpnhub").glob("*.py")):
+        forbidden = ("tunnelboard_tunnel_agent", "tunnelboard_tunnel_openvpn",
+                     "tunnelboard_tunnel_fortinet")
+        for module in sorted((ROOT / "tunnelboard").glob("*.py")):
             source = module.read_text(encoding="utf-8")
             for name in forbidden:
                 with self.subTest(module=module.name, forbidden=name):
@@ -316,8 +316,8 @@ class DependencyDirectionTest(unittest.TestCase):
             )
         )
         self.assertEqual(
-            manifest["project"]["scripts"]["vpnhub-fortinet-pinentry"],
-            "vpnhub_tunnel_fortinet.pinentry:main",
+            manifest["project"]["scripts"]["tunnelboard-fortinet-pinentry"],
+            "tunnelboard_tunnel_fortinet.pinentry:main",
         )
 
     def test_openvpn_images_share_the_same_runtime_envelope(self):
@@ -329,14 +329,14 @@ class DependencyDirectionTest(unittest.TestCase):
             "nftables",
             "python3",
             "tini",
-            "mkdir -p /vpnhub/config /run/vpnhub",
-            "chmod 700 /run/vpnhub",
-            'io.vpnhub.driver.contract="1"',
-            'io.vpnhub.driver.publishable="false"',
-            'ENTRYPOINT ["/usr/bin/tini", "--", "vpnhub-driver"]',
-            'CMD ["serve", "--config", "/vpnhub/config/driver.json"]',
+            "mkdir -p /tunnelboard/config /run/tunnelboard",
+            "chmod 700 /run/tunnelboard",
+            'com.tunnelboard.driver.contract="1"',
+            'com.tunnelboard.driver.publishable="false"',
+            'ENTRYPOINT ["/usr/bin/tini", "--", "tunnelboard-driver"]',
+            'CMD ["serve", "--config", "/tunnelboard/config/driver.json"]',
             "HEALTHCHECK --interval=10s --timeout=5s --start-period=30s --retries=3",
-            'CMD ["vpnhub-driver", "health"]',
+            'CMD ["tunnelboard-driver", "health"]',
         )
         for kind in ("openvpn", "azure"):
             source = (
@@ -401,7 +401,7 @@ class DependencyDirectionTest(unittest.TestCase):
         patch_source = (
             image / "patches" / "0003-confirm-changed-certificate-in-process.patch"
         ).read_text(encoding="utf-8")
-        self.assertIn('+\t\t         "vpnhub_certificate_%s", digest_str);', patch_source)
+        self.assertIn('+\t\t         "tunnelboard_certificate_%s", digest_str);', patch_source)
         self.assertIn(
             "+\t\tif (strcmp(confirmation, digest_str) == 0) {",
             patch_source,
@@ -411,7 +411,7 @@ class DependencyDirectionTest(unittest.TestCase):
             patch_source,
         )
         dockerfile = (image / "Dockerfile").read_text(encoding="utf-8")
-        self.assertIn("grep -q 'vpnhub_certificate_%s'", dockerfile)
+        self.assertIn("grep -q 'tunnelboard_certificate_%s'", dockerfile)
         self.assertIn("grep -q 'replace_trusted_cert'", dockerfile)
 
 

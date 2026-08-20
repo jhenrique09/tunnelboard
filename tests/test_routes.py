@@ -3,10 +3,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from vpnhub.core import load_settings
-from vpnhub.errors import RouteConflictError, VpnHubError
-from vpnhub.routes import RouteService, client_routes, normalize_routes
-from vpnhub.storage import ConfigRepository
+from tunnelboard.core import load_settings
+from tunnelboard.errors import RouteConflictError, TunnelBoardError
+from tunnelboard.routes import RouteService, client_routes, normalize_routes
+from tunnelboard.storage import ConfigRepository
 
 
 def configuration(clients):
@@ -78,7 +78,7 @@ class RouteServiceTestCase(unittest.TestCase):
             legacy["subnets"] = ["198.51.100.0/24"]
             path.write_text(json.dumps(configuration([legacy])), encoding="utf-8")
 
-            with self.assertRaisesRegex(VpnHubError, "subnets is no longer supported"):
+            with self.assertRaisesRegex(TunnelBoardError, "subnets is no longer supported"):
                 load_settings(path)
 
     def test_ip_and_range_are_normalized(self):
@@ -92,12 +92,12 @@ class RouteServiceTestCase(unittest.TestCase):
             [route.value for route in summarized],
             ["10.0.0.1/32", "10.0.0.2/31", "10.0.0.4/31", "10.0.0.6/32"],
         )
-        with self.assertRaisesRegex(VpnHubError, "host bits"):
+        with self.assertRaisesRegex(TunnelBoardError, "host bits"):
             normalize_routes("network", "10.0.0.1/24")
 
         aliased = normalize_routes("ip", "10.0.0.7", alias="ServiceName.Internal")
         self.assertEqual(aliased[0].alias, "servicename.internal")
-        with self.assertRaisesRegex(VpnHubError, "only for IP routes"):
+        with self.assertRaisesRegex(TunnelBoardError, "only for IP routes"):
             normalize_routes("network", "10.0.0.0/24", alias="service.internal")
 
     def test_ip_alias_is_persisted_listed_and_removed_with_its_route(self):
@@ -294,7 +294,7 @@ class RouteServiceTestCase(unittest.TestCase):
             service.remove("alpha", "ip", "10.0.0.7")
             document = json.loads(path.read_text(encoding="utf-8"))
             self.assertEqual(document["clients"][0]["routes"], [])
-            with self.assertRaisesRegex(VpnHubError, "not owned"):
+            with self.assertRaisesRegex(TunnelBoardError, "not owned"):
                 service.remove("alpha", "ip", "10.0.0.7")
 
     def test_route_edit_replaces_ip_and_alias_atomically(self):
@@ -384,7 +384,7 @@ class RouteServiceTestCase(unittest.TestCase):
             repository = ConfigRepository(path)
             before = path.read_bytes()
             invalid = configuration([client("alpha", 1), client("alpha", 2)])
-            with self.assertRaisesRegex(VpnHubError, "duplicate client"):
+            with self.assertRaisesRegex(TunnelBoardError, "duplicate client"):
                 repository.replace(invalid)
             self.assertEqual(path.read_bytes(), before)
 

@@ -33,13 +33,13 @@ def main() -> int:
     if npm is None:
         raise SystemExit("Error: npm is unavailable")
     environment = dict(os.environ)
-    environment["VPNHUB_FRONTEND_MODE"] = "browser"
+    environment["TUNNELBOARD_FRONTEND_MODE"] = "browser"
     commands = [
         [
             sys.executable,
             "-m",
             "uvicorn",
-            "vpnhub.api:create_app",
+            "tunnelboard.api:create_app",
             "--factory",
             "--host",
             "127.0.0.1",

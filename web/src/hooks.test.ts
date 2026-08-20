@@ -6,7 +6,7 @@ describe('desktop entry rerouting', () => {
   it('renders the root route when pywebview serves index.html directly', () => {
     expect(
       reroute({
-        url: new URL('http://127.0.0.1:43123/index.html#vpnhub_transport=pywebview'),
+        url: new URL('http://127.0.0.1:43123/index.html#tunnelboard_transport=pywebview'),
         fetch
       })
     ).toBe('/');

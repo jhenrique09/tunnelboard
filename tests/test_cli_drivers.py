@@ -12,12 +12,12 @@ from contextlib import redirect_stdout
 from dataclasses import replace
 from pathlib import Path
 
-from vpnhub import drivers
-from vpnhub.core import build_parser, read_auth_response
-from vpnhub.drivers import DRIVERS_BY_KIND, build_local_image, local_image_reference
-from vpnhub.errors import VpnHubError
-from vpnhub.images import ImageRecordStore
-from vpnhub.runtime import RuntimeAdapter
+from tunnelboard import drivers
+from tunnelboard.core import build_parser, read_auth_response
+from tunnelboard.drivers import DRIVERS_BY_KIND, build_local_image, local_image_reference
+from tunnelboard.errors import TunnelBoardError
+from tunnelboard.images import ImageRecordStore
+from tunnelboard.runtime import RuntimeAdapter
 
 
 DIGEST = "sha256:" + "c" * 64
@@ -73,17 +73,17 @@ class AuthResponseInputTest(unittest.TestCase):
         self.assertEqual(self.read('{"otp": "123456"}'), {"otp": "123456"})
 
     def test_an_empty_response_explains_what_to_pipe(self):
-        with self.assertRaises(VpnHubError) as raised:
+        with self.assertRaises(TunnelBoardError) as raised:
             self.read("  ")
         self.assertIn("stdin", str(raised.exception))
 
     def test_a_non_object_response_is_refused(self):
         for raw in ("[]", '"password"', "{}"):
-            with self.subTest(raw=raw), self.assertRaises(VpnHubError):
+            with self.subTest(raw=raw), self.assertRaises(TunnelBoardError):
                 self.read(raw)
 
     def test_non_string_values_are_refused(self):
-        with self.assertRaises(VpnHubError):
+        with self.assertRaises(TunnelBoardError):
             self.read('{"otp": 123456}')
 
 
@@ -162,14 +162,14 @@ class LocalBuildTest(unittest.TestCase):
         self.assertFalse([item for item in command if item.startswith("BASE_REF=")])
 
     def test_a_failed_build_records_nothing(self):
-        with self.assertRaises(VpnHubError):
+        with self.assertRaises(TunnelBoardError):
             build_local_image(
                 self.driver, self.runtime, self.runner(returncode=1, stdout="boom")
             )
         self.assertIsNone(self.store.recorded("openvpn")[0])
 
     def test_a_build_that_leaves_no_image_records_nothing(self):
-        with self.assertRaises(VpnHubError) as raised:
+        with self.assertRaises(TunnelBoardError) as raised:
             build_local_image(
                 self.driver, self.runtime, self.runner(), probe=lambda _r: None
             )
@@ -178,13 +178,13 @@ class LocalBuildTest(unittest.TestCase):
 
     def test_a_driver_without_a_local_image_has_nothing_to_build(self):
         published = replace(self.driver, image_directory=None)
-        with self.assertRaises(VpnHubError):
+        with self.assertRaises(TunnelBoardError):
             build_local_image(published, self.runtime, self.runner())
 
 
 class ListingTest(unittest.TestCase):
     def test_every_driver_is_listed_with_its_image_state(self):
-        from vpnhub.core import command_drivers
+        from tunnelboard.core import command_drivers
 
         directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
 

@@ -35,14 +35,14 @@
       <label class="setting">
         <span>
           <strong>Show in system tray</strong>
-          <small>Keep VPN Hub available after its window closes. Turning this off removes the tray icon immediately.</small>
+          <small>Keep TunnelBoard available after its window closes. Turning this off removes the tray icon immediately.</small>
         </span>
         <input type="checkbox" role="switch" bind:checked={showInTray} />
       </label>
       <label class="setting">
         <span>
           <strong>Start automatically with the system</strong>
-          <small>Open VPN Hub when you sign in to this computer.</small>
+          <small>Open TunnelBoard when you sign in to this computer.</small>
         </span>
         <input type="checkbox" role="switch" bind:checked={startAtLogin} />
       </label>

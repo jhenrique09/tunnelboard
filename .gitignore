@@ -28,7 +28,7 @@ clients/*/.*
 auth.txt
 credentials
 credentials.*
-!vpnhub/credentials.py
+!tunnelboard/credentials.py
 
 # Python and editor artifacts
 .venv/

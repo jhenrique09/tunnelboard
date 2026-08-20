@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { X } from '@lucide/svelte';
-  import type { VpnHubClient } from '$lib/api/client';
+  import type { TunnelBoardClient } from '$lib/api/client';
   import type { ComposeLogs } from '$lib/api/types';
   import { userFacingError } from '$lib/userError';
 
@@ -12,7 +12,7 @@
     onclose
   }: {
     vpnName: string;
-    client: VpnHubClient;
+    client: TunnelBoardClient;
     reason?: string;
     onclose: () => void;
   } = $props();

@@ -6,8 +6,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from vpnhub.errors import VpnHubError
-from vpnhub.singbox import (
+from tunnelboard.errors import TunnelBoardError
+from tunnelboard.singbox import (
     ReleaseAsset,
     extract_binary,
     install_sing_box,
@@ -35,7 +35,7 @@ class SingBoxInstallerTestCase(unittest.TestCase):
             platform_asset_name("1.13.14", "Windows", "AMD64"),
             "sing-box-1.13.14-windows-amd64.zip",
         )
-        with self.assertRaisesRegex(VpnHubError, "unsupported"):
+        with self.assertRaisesRegex(TunnelBoardError, "unsupported"):
             platform_asset_name("1.13.14", "FreeBSD", "amd64")
 
     def test_install_verifies_before_replacing_destination(self):
@@ -113,9 +113,9 @@ class SingBoxInstallerTestCase(unittest.TestCase):
             destination.write_bytes(b"old binary")
 
             def reject(_candidate):
-                raise VpnHubError("verification failed")
+                raise TunnelBoardError("verification failed")
 
-            with self.assertRaisesRegex(VpnHubError, "verification failed"):
+            with self.assertRaisesRegex(TunnelBoardError, "verification failed"):
                 install_sing_box(
                     root,
                     version,
@@ -134,7 +134,7 @@ class SingBoxInstallerTestCase(unittest.TestCase):
             "0" * 64,
             len(archive),
         )
-        with self.assertRaisesRegex(VpnHubError, "checksum mismatch"):
+        with self.assertRaisesRegex(TunnelBoardError, "checksum mismatch"):
             extract_binary(asset, archive)
 
 

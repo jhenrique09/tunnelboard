@@ -6,10 +6,10 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from vpnhub.prerequisites import check_prerequisites, json_report
-from vpnhub.credentials import CredentialStoreReadiness
-from vpnhub.runtime import RuntimeAdapter, RuntimeFailure, RuntimeUnavailableError
-from vpnhub.services import NativeServiceInspection
+from tunnelboard.prerequisites import check_prerequisites, json_report
+from tunnelboard.credentials import CredentialStoreReadiness
+from tunnelboard.runtime import RuntimeAdapter, RuntimeFailure, RuntimeUnavailableError
+from tunnelboard.services import NativeServiceInspection
 
 
 BASE_CONFIG = {
@@ -47,13 +47,13 @@ class PrerequisiteTestCase(unittest.TestCase):
             def inspect():
                 return NativeServiceInspection(
                     "ready",
-                    "VPN Hub native service is ready",
+                    "TunnelBoard native service is ready",
                     None,
                     {"kind": "test"},
                 )
 
         self.service_patcher = patch(
-            "vpnhub.prerequisites.native_service_manager",
+            "tunnelboard.prerequisites.native_service_manager",
             return_value=ReadyService(),
         )
         self.service_patcher.start()
@@ -124,11 +124,11 @@ class PrerequisiteTestCase(unittest.TestCase):
             config = self.make_project(temporary)
             with (
                 patch(
-                    "vpnhub.prerequisites.find_sing_box_binary",
+                    "tunnelboard.prerequisites.find_sing_box_binary",
                     return_value="/local/sing-box",
                 ),
-                patch("vpnhub.prerequisites.local_interface_networks", return_value=()),
-                patch("vpnhub.prerequisites._port_available", return_value=True),
+                patch("tunnelboard.prerequisites.local_interface_networks", return_value=()),
+                patch("tunnelboard.prerequisites._port_available", return_value=True),
             ):
                 report = check_prerequisites(
                     config,
@@ -170,7 +170,7 @@ class PrerequisiteTestCase(unittest.TestCase):
         self.assertEqual(check.details, {"state": "locked_or_denied"})
         self.assertFalse(report.ready)
 
-    def test_port_published_by_vpnhub_container_is_not_a_conflict(self):
+    def test_port_published_by_tunnelboard_container_is_not_a_conflict(self):
         runtime = RuntimeAdapter("docker", "docker", "orbstack", "28", "28", "2")
 
         def runner(arguments):
@@ -179,10 +179,10 @@ class PrerequisiteTestCase(unittest.TestCase):
                 return subprocess.CompletedProcess(
                     arguments,
                     0,
-                    json.dumps({"com.docker.compose.project": "vpnhub-alpha"}),
+                    json.dumps({"com.docker.compose.project": "tunnelboard-alpha"}),
                     "",
                 )
-            if arguments[1:3] == ["port", "vpnhub-alpha"]:
+            if arguments[1:3] == ["port", "tunnelboard-alpha"]:
                 return subprocess.CompletedProcess(
                     arguments, 0, "127.0.0.1:1081\n", ""
                 )
@@ -196,12 +196,12 @@ class PrerequisiteTestCase(unittest.TestCase):
             config = self.make_project_with_client(temporary)
             with (
                 patch(
-                    "vpnhub.prerequisites.find_sing_box_binary",
+                    "tunnelboard.prerequisites.find_sing_box_binary",
                     return_value="/local/sing-box",
                 ),
-                patch("vpnhub.prerequisites.local_interface_networks", return_value=()),
+                patch("tunnelboard.prerequisites.local_interface_networks", return_value=()),
                 patch(
-                    "vpnhub.prerequisites._port_available",
+                    "tunnelboard.prerequisites._port_available",
                     side_effect=lambda _host, port: port != 1081,
                 ),
             ):
@@ -223,17 +223,17 @@ class PrerequisiteTestCase(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             config = self.make_project(temporary)
             with (
-                patch("vpnhub.prerequisites.platform.system", return_value="Darwin"),
+                patch("tunnelboard.prerequisites.platform.system", return_value="Darwin"),
                 patch(
-                    "vpnhub.prerequisites.find_sing_box_binary",
+                    "tunnelboard.prerequisites.find_sing_box_binary",
                     return_value="/local/sing-box",
                 ),
                 patch(
-                    "vpnhub.prerequisites.local_interface_networks",
+                    "tunnelboard.prerequisites.local_interface_networks",
                     return_value=(ipaddress.ip_network("172.19.0.0/30"),),
                 ),
                 patch(
-                    "vpnhub.prerequisites._port_available",
+                    "tunnelboard.prerequisites._port_available",
                     side_effect=lambda _host, port: port != 9090,
                 ),
             ):
@@ -264,17 +264,17 @@ class PrerequisiteTestCase(unittest.TestCase):
             config.write_text(json.dumps(document), encoding="utf-8")
             with (
                 patch(
-                    "vpnhub.prerequisites.find_sing_box_binary",
+                    "tunnelboard.prerequisites.find_sing_box_binary",
                     return_value="/local/sing-box",
                 ),
                 patch(
-                    "vpnhub.prerequisites.local_interface_networks",
+                    "tunnelboard.prerequisites.local_interface_networks",
                     return_value=(
                         ipaddress.ip_network("192.0.2.0/24"),
                         ipaddress.ip_network("10.20.0.128/25"),
                     ),
                 ),
-                patch("vpnhub.prerequisites._port_available", return_value=True),
+                patch("tunnelboard.prerequisites._port_available", return_value=True),
             ):
                 report = check_prerequisites(
                     config,
@@ -311,10 +311,10 @@ class PrerequisiteTestCase(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             config = self.make_project_with_client(temporary)
             with (
-                patch("vpnhub.prerequisites.find_sing_box_binary", return_value=None),
-                patch("vpnhub.prerequisites.local_interface_networks", return_value=()),
+                patch("tunnelboard.prerequisites.find_sing_box_binary", return_value=None),
+                patch("tunnelboard.prerequisites.local_interface_networks", return_value=()),
                 patch(
-                    "vpnhub.prerequisites._port_available",
+                    "tunnelboard.prerequisites._port_available",
                     side_effect=lambda _host, port: port != 1081,
                 ),
             ):

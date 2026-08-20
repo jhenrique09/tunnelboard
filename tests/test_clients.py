@@ -4,10 +4,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from vpnhub.clients import ClientFileStore, ClientImport, ClientService, ClientUpdate
-from vpnhub.errors import VpnHubError
-from vpnhub.credentials import MemoryCredentialStore
-from vpnhub.storage import ConfigRepository
+from tunnelboard.clients import ClientFileStore, ClientImport, ClientService, ClientUpdate
+from tunnelboard.errors import TunnelBoardError
+from tunnelboard.credentials import MemoryCredentialStore
+from tunnelboard.storage import ConfigRepository
 
 
 BASE_CONFIG = {
@@ -56,13 +56,13 @@ class ClientServiceTestCase(unittest.TestCase):
             super().replace(reference, credential)
             if self.replace_failures:
                 self.replace_failures -= 1
-                raise VpnHubError("uncertain credential replace")
+                raise TunnelBoardError("uncertain credential replace")
 
         def delete(self, reference):
             super().delete(reference)
             if self.delete_failures:
                 self.delete_failures -= 1
-                raise VpnHubError("uncertain credential delete")
+                raise TunnelBoardError("uncertain credential delete")
 
     def make_service(self, temporary, generator=None, credential_store=None):
         root = Path(temporary)
@@ -132,7 +132,7 @@ class ClientServiceTestCase(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root, config, service = self.make_service(temporary)
             before = config.read_bytes()
-            with self.assertRaisesRegex(VpnHubError, "no <fqdn>"):
+            with self.assertRaisesRegex(TunnelBoardError, "no <fqdn>"):
                 service.create(
                     ClientImport(
                         "customer-a",
@@ -147,11 +147,11 @@ class ClientServiceTestCase(unittest.TestCase):
     def test_the_imported_extension_must_match_the_driver(self):
         with tempfile.TemporaryDirectory() as temporary:
             _root, _config, service = self.make_service(temporary)
-            with self.assertRaisesRegex(VpnHubError, r"must use the \.xml extension"):
+            with self.assertRaisesRegex(TunnelBoardError, r"must use the \.xml extension"):
                 service.create(
                     ClientImport("customer-a", "customer-a.ovpn", AZURE_PROFILE, driver="azure")
                 )
-            with self.assertRaisesRegex(VpnHubError, r"must use the \.ovpn extension"):
+            with self.assertRaisesRegex(TunnelBoardError, r"must use the \.ovpn extension"):
                 service.create(ClientImport("alpha", "alpha.xml", PROFILE))
 
     def test_profile_with_missing_external_reference_is_rejected(self):
@@ -159,7 +159,7 @@ class ClientServiceTestCase(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root, config, service = self.make_service(temporary)
             before = config.read_bytes()
-            with self.assertRaisesRegex(VpnHubError, "missing file"):
+            with self.assertRaisesRegex(TunnelBoardError, "missing file"):
                 service.create(ClientImport("alpha", "alpha.ovpn", profile))
             self.assertEqual(config.read_bytes(), before)
             self.assertFalse((root / "clients/alpha").exists())
@@ -190,9 +190,9 @@ class ClientServiceTestCase(unittest.TestCase):
             normalized = (
                 root / "generated/clients/alpha/config/alpha.ovpn"
             ).read_text(encoding="utf-8")
-            self.assertIn("ca /vpnhub/config/corp-ca.pem", normalized)
-            self.assertIn("cert /vpnhub/config/client.crt", normalized)
-            self.assertIn("key /vpnhub/config/client.key", normalized)
+            self.assertIn("ca /tunnelboard/config/corp-ca.pem", normalized)
+            self.assertIn("cert /tunnelboard/config/client.crt", normalized)
+            self.assertIn("key /tunnelboard/config/client.key", normalized)
             self.assertTrue(
                 (root / "generated/clients/alpha/config/client.key").is_file()
             )
@@ -201,7 +201,7 @@ class ClientServiceTestCase(unittest.TestCase):
         profile = PROFILE + b"ca ca.pem\n"
         with tempfile.TemporaryDirectory() as temporary:
             _root, _config, service = self.make_service(temporary)
-            with self.assertRaisesRegex(VpnHubError, "safe base name"):
+            with self.assertRaisesRegex(TunnelBoardError, "safe base name"):
                 service.create(
                     ClientImport(
                         "alpha",
@@ -210,7 +210,7 @@ class ClientServiceTestCase(unittest.TestCase):
                         support_files=(("../ca.pem", b"ca"),),
                     )
                 )
-            with self.assertRaisesRegex(VpnHubError, "duplicate bundle filename"):
+            with self.assertRaisesRegex(TunnelBoardError, "duplicate bundle filename"):
                 service.create(
                     ClientImport(
                         "alpha",
@@ -223,12 +223,12 @@ class ClientServiceTestCase(unittest.TestCase):
     def test_generation_failure_rolls_back_files_and_configuration(self):
         def fail_generation(_settings, skip_host_checks):
             self.assertTrue(skip_host_checks)
-            raise VpnHubError("generation failed")
+            raise TunnelBoardError("generation failed")
 
         with tempfile.TemporaryDirectory() as temporary:
             root, config, service = self.make_service(temporary, fail_generation)
             before = config.read_bytes()
-            with self.assertRaisesRegex(VpnHubError, "generation failed"):
+            with self.assertRaisesRegex(TunnelBoardError, "generation failed"):
                 service.create(
                     ClientImport("alpha", "alpha.ovpn", PROFILE, "alice", "secret")
                 )
@@ -244,7 +244,7 @@ class ClientServiceTestCase(unittest.TestCase):
                 temporary, credential_store=store
             )
 
-            with self.assertRaisesRegex(VpnHubError, "uncertain credential replace"):
+            with self.assertRaisesRegex(TunnelBoardError, "uncertain credential replace"):
                 service.create(
                     ClientImport("alpha", "alpha.ovpn", PROFILE, "alice", "secret")
                 )
@@ -263,7 +263,7 @@ class ClientServiceTestCase(unittest.TestCase):
             )
             store.replace_failures = 1
 
-            with self.assertRaisesRegex(VpnHubError, "uncertain credential replace"):
+            with self.assertRaisesRegex(TunnelBoardError, "uncertain credential replace"):
                 service.update(
                     "alpha",
                     ClientUpdate(
@@ -291,7 +291,7 @@ class ClientServiceTestCase(unittest.TestCase):
             before = config.read_bytes()
             store.delete_failures = 1
 
-            with self.assertRaisesRegex(VpnHubError, "uncertain credential delete"):
+            with self.assertRaisesRegex(TunnelBoardError, "uncertain credential delete"):
                 service.update(
                     "alpha",
                     ClientUpdate(
@@ -313,7 +313,7 @@ class ClientServiceTestCase(unittest.TestCase):
                 temporary, credential_store=store
             )
 
-            with self.assertRaisesRegex(VpnHubError, "cleanup failed.*manual recovery"):
+            with self.assertRaisesRegex(TunnelBoardError, "cleanup failed.*manual recovery"):
                 service.create(
                     ClientImport("alpha", "alpha.ovpn", PROFILE, "alice", "secret")
                 )
@@ -358,7 +358,7 @@ class ClientServiceTestCase(unittest.TestCase):
     def test_credentials_must_be_complete_and_preserve_supported_characters(self):
         with tempfile.TemporaryDirectory() as temporary:
             _root, _config, service = self.make_service(temporary)
-            with self.assertRaisesRegex(VpnHubError, "both be provided"):
+            with self.assertRaisesRegex(TunnelBoardError, "both be provided"):
                 service.create(ClientImport("alpha", "alpha.ovpn", PROFILE, "alice", ""))
             client, _warnings = service.create(
                 ClientImport("alpha", "alpha.ovpn", PROFILE, "alice", "line one\nline two")
@@ -425,7 +425,7 @@ class ClientServiceTestCase(unittest.TestCase):
             self.assertTrue(skip_host_checks)
             calls += 1
             if calls > 1:
-                raise VpnHubError("generation failed")
+                raise TunnelBoardError("generation failed")
             return []
 
         with tempfile.TemporaryDirectory() as temporary:
@@ -439,7 +439,7 @@ class ClientServiceTestCase(unittest.TestCase):
             )
             before = config.read_bytes()
 
-            with self.assertRaisesRegex(VpnHubError, "generation failed"):
+            with self.assertRaisesRegex(TunnelBoardError, "generation failed"):
                 service.update_gateway(
                     "customer-a",
                     "saml",
@@ -594,8 +594,8 @@ class ClientServiceTestCase(unittest.TestCase):
             nonlocal calls
             calls += 1
             if calls == 2:
-                raise VpnHubError("generation failed")
-            from vpnhub.core import generate
+                raise TunnelBoardError("generation failed")
+            from tunnelboard.core import generate
 
             return generate(settings, skip_host_checks=skip_host_checks)
 
@@ -611,7 +611,7 @@ class ClientServiceTestCase(unittest.TestCase):
             )
             before = config.read_bytes()
 
-            with self.assertRaisesRegex(VpnHubError, "generation failed"):
+            with self.assertRaisesRegex(TunnelBoardError, "generation failed"):
                 service.update(
                     "alpha",
                     ClientUpdate(
@@ -636,7 +636,7 @@ class ClientServiceTestCase(unittest.TestCase):
             reference = created.credential_ref
             cleanup_calls = []
 
-            with self.assertRaisesRegex(VpnHubError, "cannot perform"):
+            with self.assertRaisesRegex(TunnelBoardError, "cannot perform"):
                 service.update(
                     "alpha",
                     ClientUpdate(name="alpha", authentication="saml"),
@@ -683,8 +683,8 @@ class ClientServiceTestCase(unittest.TestCase):
             nonlocal calls
             calls += 1
             if calls == 2:
-                raise VpnHubError("generation failed")
-            from vpnhub.core import generate
+                raise TunnelBoardError("generation failed")
+            from tunnelboard.core import generate
 
             return generate(settings, skip_host_checks=skip_host_checks)
 
@@ -695,7 +695,7 @@ class ClientServiceTestCase(unittest.TestCase):
             )
             before = config.read_bytes()
 
-            with self.assertRaisesRegex(VpnHubError, "generation failed"):
+            with self.assertRaisesRegex(TunnelBoardError, "generation failed"):
                 service.update(
                     "alpha",
                     ClientUpdate(
@@ -720,7 +720,7 @@ class ClientServiceTestCase(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             _root, _config, service = self.make_service(temporary)
             service.create(ClientImport("alpha", "alpha.ovpn", PROFILE))
-            with self.assertRaisesRegex(VpnHubError, "imported profile"):
+            with self.assertRaisesRegex(TunnelBoardError, "imported profile"):
                 service.update_gateway(
                     "alpha", "password", {"gateway": "vpn.example"}
                 )
@@ -749,8 +749,8 @@ class ClientServiceTestCase(unittest.TestCase):
             nonlocal calls
             calls += 1
             if calls == 2:
-                raise VpnHubError("generation failed")
-            from vpnhub.core import generate
+                raise TunnelBoardError("generation failed")
+            from tunnelboard.core import generate
 
             return generate(settings, skip_host_checks=skip_host_checks)
 
@@ -762,7 +762,7 @@ class ClientServiceTestCase(unittest.TestCase):
             reference = created.credential_ref
             before = config.read_bytes()
 
-            with self.assertRaisesRegex(VpnHubError, "generation failed"):
+            with self.assertRaisesRegex(TunnelBoardError, "generation failed"):
                 service.remove("alpha")
 
             self.assertEqual(config.read_bytes(), before)
@@ -775,7 +775,7 @@ class ClientServiceTestCase(unittest.TestCase):
             root, config, service = self.make_service(temporary)
             before = config.read_bytes()
 
-            with self.assertRaisesRegex(VpnHubError, "unknown client"):
+            with self.assertRaisesRegex(TunnelBoardError, "unknown client"):
                 service.remove("missing")
 
             self.assertEqual(config.read_bytes(), before)

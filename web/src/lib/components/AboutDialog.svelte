@@ -19,9 +19,9 @@
     <header>
       <div>
         <p class="eyebrow">Application information</p>
-        <h2 id="about-title">About VPN Hub</h2>
+        <h2 id="about-title">About TunnelBoard</h2>
       </div>
-      <button class="icon-button" aria-label="Close About VPN Hub" onclick={onclose}><X size={16} /></button>
+      <button class="icon-button" aria-label="Close About TunnelBoard" onclick={onclose}><X size={16} /></button>
     </header>
     <div class="body">
       <p>Manage isolated VPN connections and route selected destinations from one desktop workspace.</p>

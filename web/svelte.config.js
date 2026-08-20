@@ -1,6 +1,6 @@
 import adapter from '@sveltejs/adapter-static';
 
-const desktopFrontend = process.env.VPNHUB_FRONTEND_MODE === 'desktop';
+const desktopFrontend = process.env.TUNNELBOARD_FRONTEND_MODE === 'desktop';
 
 /** @type {import('@sveltejs/kit').Config} */
 const config = {

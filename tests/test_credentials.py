@@ -4,8 +4,8 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from vpnhub.core import parse_clients
-from vpnhub.credentials import (
+from tunnelboard.core import parse_clients
+from tunnelboard.credentials import (
     MAX_WINDOWS_BLOB_BYTES,
     CredentialStoreError,
     CredentialStoreOutcome,
@@ -17,7 +17,7 @@ from vpnhub.credentials import (
     encode_credential,
     new_credential_reference,
 )
-from vpnhub.errors import VpnHubError
+from tunnelboard.errors import TunnelBoardError
 
 
 class CredentialPayloadTest(unittest.TestCase):
@@ -80,10 +80,10 @@ class CredentialReferenceTest(unittest.TestCase):
             "driver": "fortinet",
             "driver_config": {"gateway": "vpn.example.com"},
         }
-        with self.assertRaisesRegex(VpnHubError, "opaque reference"):
+        with self.assertRaisesRegex(TunnelBoardError, "opaque reference"):
             parse_clients([{**base, "credential_ref": "customer-a"}])
         reference = "vpn_" + "a" * 32
-        with self.assertRaisesRegex(VpnHubError, "duplicate credential_ref"):
+        with self.assertRaisesRegex(TunnelBoardError, "duplicate credential_ref"):
             parse_clients(
                 [
                     {**base, "credential_ref": reference},
@@ -139,7 +139,7 @@ class SystemCredentialStoreTest(unittest.TestCase):
             ("win32", "keyring.backends.Windows"),
         ):
             with self.subTest(platform=platform), patch(
-                "vpnhub.credentials.importlib.import_module",
+                "tunnelboard.credentials.importlib.import_module",
                 side_effect=lambda name, expected=module_name: self.module_for(name)
                 if name == expected
                 else self.fail(f"unexpected backend import: {name}"),
@@ -149,17 +149,17 @@ class SystemCredentialStoreTest(unittest.TestCase):
 
     def test_backend_properties_are_reset_to_approved_fixed_values(self):
         with patch(
-            "vpnhub.credentials.importlib.import_module",
+            "tunnelboard.credentials.importlib.import_module",
             return_value=self.module_for("keyring.backends.SecretService"),
         ):
             store = SystemCredentialStore("linux")
 
-        self.assertEqual(store._backend.appid, "VPN Hub")
+        self.assertEqual(store._backend.appid, "TunnelBoard")
         self.assertEqual(store._backend.scheme, "default")
 
     def test_missing_optional_dependency_does_not_break_module_import(self):
         with patch(
-            "vpnhub.credentials.importlib.import_module",
+            "tunnelboard.credentials.importlib.import_module",
             side_effect=ModuleNotFoundError("keyring"),
         ):
             store = SystemCredentialStore("linux")

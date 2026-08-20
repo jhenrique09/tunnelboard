@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
   import { X } from '@lucide/svelte';
-  import { VpnHubClient } from '$lib/api/client';
+  import { TunnelBoardClient } from '$lib/api/client';
   import type { AuthChallenge, AuthMethod, DriverInfo, OperationRecord } from '$lib/api/types';
   import { userFacingError } from '$lib/userError';
   import {
@@ -21,7 +21,7 @@
     onclose,
     oncreated
   }: {
-    client: VpnHubClient;
+    client: TunnelBoardClient;
     drivers?: DriverInfo[];
     onclose: () => void;
     oncreated: () => void;
@@ -377,7 +377,7 @@
           </div>
         </div>
         <div class="notice">
-          The profile remains in VPN Hub application data. The username and password are stored
+          The profile remains in TunnelBoard application data. The username and password are stored
           together in your operating system's credential vault and are never shown again.
         </div>
       {:else}

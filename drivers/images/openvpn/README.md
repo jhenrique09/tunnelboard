@@ -1,6 +1,6 @@
 # `openvpn` driver image
 
-OpenVPN 2, driven by the VPN Hub agent over the client's own management interface.
+OpenVPN 2, driven by the TunnelBoard agent over the client's own management interface.
 It replaced an image built on OpenVPN 3 Linux, for an architectural reason worth
 recording: OpenVPN 3 Linux is a desktop client. Its privilege-separated backend
 services expect a D-Bus system bus, an activatable `org.freedesktop.hostname1`, a
@@ -42,7 +42,7 @@ The web application never ships inside a container that holds `NET_ADMIN`.
 ## Building
 
 ```sh
-python3 vpn.py drivers build openvpn
+python3 tunnelboard.py drivers build openvpn
 ```
 
 That works as-is; nothing has to be filled in first. The build passes only the
@@ -56,7 +56,7 @@ an Ubuntu that no longer carries this week's security fixes.
 
 ## What the driver changes about an imported profile
 
-The profile is not run as imported, and the derived one under `/run/vpnhub` says so
+The profile is not run as imported, and the derived one under `/run/tunnelboard` says so
 line by line: what is dropped stays in the file as a comment.
 
 - `user`, `group`, `chroot`: this process holds no privileges to drop, so `setuid`
@@ -65,7 +65,7 @@ line by line: what is dropped stays in the file as a comment.
   and owns the control channel.
 - `up`, `down`, `tls-verify`, `client-connect`, `script-security` and the rest of the
   imported script hooks: a profile that arrives from outside must not be able to run
-  a program. The derived profile enables only the image-owned `vpnhub-dns-hook`,
+  a program. The derived profile enables only the image-owned `tunnelboard-dns-hook`,
   which validates DNS addresses exposed by OpenVPN and changes only the isolated
   container resolver. Compose mounts that file from the private generated tree as
   the sole writable path outside the runtime `tmpfs`; the image root remains

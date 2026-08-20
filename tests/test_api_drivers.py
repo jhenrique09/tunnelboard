@@ -11,28 +11,28 @@ from unittest.mock import patch
 
 from httpx import ASGITransport, AsyncClient
 
-from vpnhub.api import create_app
-from vpnhub.auth import (
+from tunnelboard.api import create_app
+from tunnelboard.auth import (
     DEFAULT_CHALLENGE_TIMEOUT,
     AuthCoordinator,
 )
-from vpnhub.clients import ClientFileStore, ClientImport, ClientService
-from vpnhub.containers import ContainerObservation
-from vpnhub.credentials import (
+from tunnelboard.clients import ClientFileStore, ClientImport, ClientService
+from tunnelboard.containers import ContainerObservation
+from tunnelboard.credentials import (
     CredentialStoreError,
     CredentialStoreOutcome,
     CredentialStoreReadiness,
     MemoryCredentialStore,
     VpnCredential,
 )
-from vpnhub.core import parse_clients
-from vpnhub.errors import VpnHubError
-from vpnhub.operations import OperationExecutor, OperationStore
-from vpnhub.prerequisites import CheckResult, PrerequisiteReport
-from vpnhub.runtime import RuntimeAvailability
-from vpnhub.storage import ConfigRepository
-from vpnhub.tunnel import DriverStatus
-from vpnhub_tunnel_contract import (
+from tunnelboard.core import parse_clients
+from tunnelboard.errors import TunnelBoardError
+from tunnelboard.operations import OperationExecutor, OperationStore
+from tunnelboard.prerequisites import CheckResult, PrerequisiteReport
+from tunnelboard.runtime import RuntimeAvailability
+from tunnelboard.storage import ConfigRepository
+from tunnelboard.tunnel import DriverStatus
+from tunnelboard_tunnel_contract import (
     AuthMethod,
     Challenge,
     Observation,
@@ -88,7 +88,7 @@ class FakeTunnelAdapter:
 
     def submit_auth(self, _settings, _client, challenge_id, fields):
         if self.reject:
-            raise VpnHubError(self.reject)
+            raise TunnelBoardError(self.reject)
         self.submitted.append((challenge_id, dict(fields)))
         if self.settle_after_submit:
             self.settled = Observation(
@@ -165,7 +165,7 @@ class DriverApiTestCase(unittest.IsolatedAsyncioTestCase):
         self.tunnels = FakeTunnelAdapter()
         self.containers = FakeContainerService(self.tunnels)
         self.executor = OperationExecutor(
-            OperationStore(self.root / "data/vpnhub.sqlite3"), max_workers=1
+            OperationStore(self.root / "data/tunnelboard.sqlite3"), max_workers=1
         )
         self.store = MemoryCredentialStore()
         self.client_service = ClientService(
@@ -186,7 +186,7 @@ class DriverApiTestCase(unittest.IsolatedAsyncioTestCase):
         )
         self.headers = {
             "Origin": "http://127.0.0.1:8844",
-            "X-VPNHub-CSRF": "test-csrf-token",
+            "X-TunnelBoard-CSRF": "test-csrf-token",
         }
 
     async def asyncTearDown(self):
@@ -236,7 +236,7 @@ class DriverApiTestCase(unittest.IsolatedAsyncioTestCase):
         # the suite, and a developer with a driver image built reads a different
         # reason than CI does.
         with patch(
-            "vpnhub.api.resolve_runtime", side_effect=VpnHubError("no runtime here")
+            "tunnelboard.api.resolve_runtime", side_effect=TunnelBoardError("no runtime here")
         ):
             drivers = (await self.client.get("/api/v1/drivers")).json()["items"]
         fortinet = next(item for item in drivers if item["kind"] == "fortinet")
@@ -1070,7 +1070,7 @@ class CoordinatorTest(unittest.TestCase):
         self.tunnels.status_queue = [
             self.observation(TunnelState.AUTH_REQUIRED, challenge)
         ] * 5000
-        with self.assertRaises(VpnHubError) as raised:
+        with self.assertRaises(TunnelBoardError) as raised:
             self.coordinator.await_authentication(
                 None, self.client, self.update, timeout=5
             )

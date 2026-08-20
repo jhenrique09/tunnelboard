@@ -1,7 +1,7 @@
 # Tunnel drivers
 
 Implementation of the seam described in `TUNNEL_DRIVER_ARCHITECTURE.md`, in the
-companion `vpnhub-doc` repository. VPN Hub
+companion `tunnelboard-docs` repository. TunnelBoard
 routes to a local SOCKS5 endpoint owned by a tunnel driver; it does not depend on the
 vendor process used to create that endpoint.
 
@@ -16,11 +16,11 @@ images/      one directory per image, Dockerfile and pinned digests beside it
 
 The direction is one-way and it is the point of the split:
 
-- The host application (`../vpnhub/`) depends on `contract` **only**. It must never
+- The host application (`../tunnelboard/`) depends on `contract` **only**. It must never
   import `agent` or a plugin; it talks to them through the versioned command and JSON
   contract, invoked as argument arrays through the container runtime adapter.
 - `agent` and the plugins are never installed in the host environment. The host wheel
-  in `../pyproject.toml` packages `vpnhub_tunnel_contract` and nothing else from here,
+  in `../pyproject.toml` packages `tunnelboard_tunnel_contract` and nothing else from here,
   and `tests/test_driver_contract.py` asserts that.
 - A change in `contract` is a breaking change for every image. Keep it small for that
   reason, not for elegance.
@@ -53,7 +53,7 @@ resolves only the returned exit nodes, and asks the agent to approve those UDP
 transports before Olm starts. Peer endpoints reported after registration then keep
 that policy current.
 
-None of these images is published. They are built locally with `python3 vpn.py drivers build
+None of these images is published. They are built locally with `python3 tunnelboard.py drivers build
 <kind>`, which works with no preparation: `digests.lock` records what the build
 produced, so the host can report an image that was never built rather than failing at
 start time, and its `build_args` are optional overrides for when a build has to be

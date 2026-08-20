@@ -66,7 +66,7 @@ describe('PyWebViewTransport', () => {
     const bridgeWindow = new EventTarget() as Window;
     const handshake = vi.fn(async () => envelope({ token: 'session-token' }));
     Object.assign(bridgeWindow, {
-      location: { search: '', hash: '#vpnhub_transport=pywebview' },
+      location: { search: '', hash: '#tunnelboard_transport=pywebview' },
       pywebview: { api: {} },
       setTimeout,
       clearTimeout

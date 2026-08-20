@@ -13,11 +13,11 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from vpnhub import macos_helper as MACOS
-from vpnhub import macos_privileged_helper as HELPER
-from vpnhub.core import build_sing_box_config, load_settings
-from vpnhub.errors import VpnHubError
-from vpnhub.macos_helper import install_macos_privileged_helper
+from tunnelboard import macos_helper as MACOS
+from tunnelboard import macos_privileged_helper as HELPER
+from tunnelboard.core import build_sing_box_config, load_settings
+from tunnelboard.errors import TunnelBoardError
+from tunnelboard.macos_helper import install_macos_privileged_helper
 
 
 CONFIG = {
@@ -176,12 +176,12 @@ class MacOSPrivilegedHelperTestCase(unittest.TestCase):
                 return subprocess.CompletedProcess(arguments, 0, "", "")
 
             with (
-                patch("vpnhub.macos_helper.MacOSHelperClient", return_value=client),
+                patch("tunnelboard.macos_helper.MacOSHelperClient", return_value=client),
                 patch(
-                    "vpnhub.macos_helper.trusted_system_python",
+                    "tunnelboard.macos_helper.trusted_system_python",
                     return_value=interpreter,
                 ),
-                patch("vpnhub.macos_helper.INSTALL_STAGING_ROOT", staging_root),
+                patch("tunnelboard.macos_helper.INSTALL_STAGING_ROOT", staging_root),
             ):
                 installed = install_macos_privileged_helper(
                     settings,
@@ -211,7 +211,7 @@ class MacOSPrivilegedHelperTestCase(unittest.TestCase):
             source = root / "source"
             source.symlink_to(target)
 
-            with self.assertRaises(VpnHubError):
+            with self.assertRaises(TunnelBoardError):
                 MACOS._stage_install_file(
                     source,
                     root / "staged",
@@ -228,10 +228,10 @@ class MacOSPrivilegedHelperTestCase(unittest.TestCase):
             source_binary.write_bytes(b"sing-box")
             python_path = root / "python3"
             python_path.write_bytes(b"python")
-            install_root = root / "Library/Application Support/VPNHub"
-            helper_path = root / "Library/PrivilegedHelperTools/io.vpnhub.helper.py"
-            plist_path = root / "Library/LaunchDaemons/io.vpnhub.helper.plist"
-            log_directory = root / "Library/Logs/VPNHub"
+            install_root = root / "Library/Application Support/TunnelBoard"
+            helper_path = root / "Library/PrivilegedHelperTools/com.tunnelboard.helper.py"
+            plist_path = root / "Library/LaunchDaemons/com.tunnelboard.helper.plist"
+            log_directory = root / "Library/Logs/TunnelBoard"
             calls = []
 
             def run(arguments, **_kwargs):
@@ -265,7 +265,7 @@ class MacOSPrivilegedHelperTestCase(unittest.TestCase):
                 patch.object(
                     HELPER,
                     "helper_socket_path",
-                    return_value=root / "vpnhub-helper.sock",
+                    return_value=root / "tunnelboard-helper.sock",
                 ),
                 patch.object(HELPER.os, "geteuid", return_value=0),
                 patch.object(HELPER, "_require_trusted_root_executable"),
@@ -279,7 +279,7 @@ class MacOSPrivilegedHelperTestCase(unittest.TestCase):
             self.assertEqual(log_directory.stat().st_mode & 0o777, 0o750)
             self.assertEqual((install_root / "config").stat().st_mode & 0o777, 0o700)
             plist = plistlib.loads(plist_path.read_bytes())
-            self.assertEqual(plist["Label"], "io.vpnhub.helper")
+            self.assertEqual(plist["Label"], "com.tunnelboard.helper")
             self.assertEqual(plist["ProgramArguments"][1], "-I")
             self.assertEqual(plist["EnvironmentVariables"]["PYTHONNOUSERSITE"], "1")
             self.assertTrue(any(call[:2] == ["launchctl", "bootstrap"] for call in calls))
@@ -304,7 +304,7 @@ class MacOSPrivilegedHelperTestCase(unittest.TestCase):
             patch.object(HELPER.subprocess, "run", side_effect=run),
             patch.object(HELPER, "LAUNCHCTL_POLL_SECONDS", 0),
         ):
-            HELPER._wait_until_unloaded("system/io.vpnhub.helper")
+            HELPER._wait_until_unloaded("system/com.tunnelboard.helper")
 
         self.assertEqual(prints, 4)
 
@@ -318,7 +318,7 @@ class MacOSPrivilegedHelperTestCase(unittest.TestCase):
             patch.object(HELPER, "LAUNCHCTL_TIMEOUT_SECONDS", 0.05),
         ):
             with self.assertRaisesRegex(HELPER.HelperError, "did not unload"):
-                HELPER._wait_until_unloaded("system/io.vpnhub.helper")
+                HELPER._wait_until_unloaded("system/com.tunnelboard.helper")
 
     def test_bootstrap_retries_a_transient_input_output_error(self):
         attempts = 0
@@ -668,7 +668,7 @@ class UninstallTestCase(unittest.TestCase):
                     pass
 
                 def stop(self):
-                    raise VpnHubError("the macOS privileged routing helper is not available")
+                    raise TunnelBoardError("the macOS privileged routing helper is not available")
 
             def runner(arguments):
                 prompted.append(arguments)
@@ -712,7 +712,7 @@ class UninstallTestCase(unittest.TestCase):
             with patch.object(MACOS, "MacOSHelperClient", Client), patch.object(
                 MACOS, "INSTALL_STAGING_ROOT", staging_root
             ), patch.object(MACOS, "trusted_system_python", lambda *_a: interpreter):
-                with self.assertRaisesRegex(VpnHubError, "User canceled"):
+                with self.assertRaisesRegex(TunnelBoardError, "User canceled"):
                     MACOS.uninstall_macos_privileged_helper(
                         settings, runner=runner, uid=501, helper_source=helper_source
                     )
@@ -720,7 +720,7 @@ class UninstallTestCase(unittest.TestCase):
     def test_root_removal_sweeps_resolvers_and_deletes_the_install(self):
         with contextlib.ExitStack() as stack:
             root = Path(stack.enter_context(tempfile.TemporaryDirectory()))
-            install_root = root / "VPNHub"
+            install_root = root / "TunnelBoard"
             resolver = root / "resolver"
             logs = root / "Logs"
             for directory in (install_root, resolver, logs):
@@ -735,9 +735,9 @@ class UninstallTestCase(unittest.TestCase):
             )
             foreign = resolver / "docker.test"
             foreign.write_text("nameserver 127.0.0.11\n", encoding="utf-8")
-            plist = root / "io.vpnhub.helper.plist"
+            plist = root / "com.tunnelboard.helper.plist"
             plist.write_text("<plist/>", encoding="utf-8")
-            helper_file = root / "io.vpnhub.helper.py"
+            helper_file = root / "com.tunnelboard.helper.py"
             helper_file.write_text("# helper", encoding="utf-8")
             calls: list[list[str]] = []
 
@@ -870,7 +870,7 @@ class HelperServeLoopTestCase(unittest.TestCase):
     def test_idle_loop_survives_on_the_system_interpreter(self):
         try:
             interpreter = MACOS.trusted_system_python()
-        except VpnHubError as error:  # pragma: no cover - depends on the host
+        except TunnelBoardError as error:  # pragma: no cover - depends on the host
             self.skipTest(str(error))
         with tempfile.TemporaryDirectory() as temporary:
             directory = Path(temporary)

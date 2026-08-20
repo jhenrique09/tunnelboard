@@ -4,9 +4,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from vpnhub.core import build_sing_box_config, load_settings, sha256_file
-from vpnhub.errors import ServiceSetupError, VpnHubError
-from vpnhub.route_apply import RouteApplyService
+from tunnelboard.core import build_sing_box_config, load_settings, sha256_file
+from tunnelboard.errors import ServiceSetupError, TunnelBoardError
+from tunnelboard.route_apply import RouteApplyService
 
 
 def config(install_path: Path):
@@ -156,14 +156,14 @@ class RouteApplyTestCase(unittest.TestCase):
                 nonlocal reloads
                 reloads += 1
                 if reloads == 1:
-                    raise VpnHubError("reload failed")
+                    raise TunnelBoardError("reload failed")
 
             service = RouteApplyService(
                 generator=generator,
                 installer=installer,
                 reloader=reloader,
             )
-            with self.assertRaisesRegex(VpnHubError, "reload failed"):
+            with self.assertRaisesRegex(TunnelBoardError, "reload failed"):
                 service.apply(source)
 
             self.assertEqual(target.read_bytes(), b"old config")
@@ -182,7 +182,7 @@ class RouteApplyTestCase(unittest.TestCase):
                 settings.install_path.write_bytes(b"new config")
 
             def reloader(_settings):
-                raise VpnHubError("reload failed")
+                raise TunnelBoardError("reload failed")
 
             service = RouteApplyService(
                 generator=lambda _settings, skip_host_checks: None,
@@ -190,7 +190,7 @@ class RouteApplyTestCase(unittest.TestCase):
                 reloader=reloader,
                 deactivator=lambda settings: stopped.append(settings.install_path),
             )
-            with self.assertRaisesRegex(VpnHubError, "reload failed"):
+            with self.assertRaisesRegex(TunnelBoardError, "reload failed"):
                 service.apply(source)
 
             self.assertFalse(target.exists())
@@ -227,7 +227,7 @@ class RouteApplyTestCase(unittest.TestCase):
             self.assertEqual(reloads, 1)
 
     def test_activation_timeout_includes_the_latest_native_service_error(self):
-        self.enterContext(patch("vpnhub.services.platform.system", return_value="Linux"))
+        self.enterContext(patch("tunnelboard.services.platform.system", return_value="Linux"))
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             target = root / "installed/config.json"
@@ -241,7 +241,7 @@ class RouteApplyTestCase(unittest.TestCase):
             service = RouteApplyService(activation_timeout=0)
 
             with self.assertRaisesRegex(
-                VpnHubError, "FATAL invalid runtime configuration"
+                TunnelBoardError, "FATAL invalid runtime configuration"
             ):
                 service._verify_activation(load_settings(source))
 
@@ -259,9 +259,9 @@ class RouteApplyTestCase(unittest.TestCase):
             service = RouteApplyService(activation_timeout=0.1)
 
             with (
-                patch("vpnhub.route_apply.platform.system", return_value="Darwin"),
-                patch("vpnhub.route_apply.socket_reachable", return_value=True),
-                patch("vpnhub.route_apply.tun_interface_state") as tun_state,
+                patch("tunnelboard.route_apply.platform.system", return_value="Darwin"),
+                patch("tunnelboard.route_apply.socket_reachable", return_value=True),
+                patch("tunnelboard.route_apply.tun_interface_state") as tun_state,
             ):
                 service._verify_activation(load_settings(source))
 
@@ -321,7 +321,7 @@ class PendingClientsTestCase(unittest.TestCase):
         return source, target
 
     def install_current(self, source, target):
-        from vpnhub.core import build_sing_box_config
+        from tunnelboard.core import build_sing_box_config
 
         target.write_text(
             json.dumps(build_sing_box_config(load_settings(source))), encoding="utf-8"

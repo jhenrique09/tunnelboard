@@ -1,0 +1,876 @@
+"""Transport-neutral facade for every TunnelBoard application use case."""
+
+from __future__ import annotations
+
+import asyncio
+import functools
+import importlib.metadata
+import re
+import sys
+import threading
+from pathlib import Path
+from typing import Callable, Mapping
+
+from tunnelboard_tunnel_contract import Challenge, ContractError, Observation
+
+from .app_paths import ApplicationPaths, DEFAULT_PATHS, RuntimeEnvironment
+from .application_models import CreateVpnInput, RouteEditInput, RouteInput, UpdateVpnInput
+from .auth import AuthCoordinator, challenge_view
+from .build import ensure_image, image_trust
+from .clients import (
+    MAX_BUNDLE_BYTES,
+    MAX_PROFILE_BYTES,
+    MAX_SUPPORT_FILES,
+    ClientFileStore,
+    ClientImport,
+    ClientService,
+    ClientUpdate,
+)
+from .containers import DEFAULT_LOG_TAIL, MAX_LOG_TAIL, ContainerService
+from .credentials import CredentialStore, create_credential_store
+from .core import (
+    Client,
+    command_deactivate,
+    command_uninstall_service,
+    ensure_local_config,
+    load_settings,
+    sing_box_service_state,
+)
+from .diagnostics import ContainerDiagnosticService
+from .drivers import catalogue, driver_for, resolve_driver_kind
+from .drivers import trust as driver_trust
+from .errors import TunnelBoardError
+from .host_tun import host_tun_provider
+from .images import record_store
+from .installation import install_configured_sing_box
+from .monitoring import VpnStateStore
+from .operations import OperationExecutor, OperationStore
+from .prerequisites import PrerequisiteReport, check_prerequisites
+from .preferences import PreferenceService
+from .route_activation import RouteActivationCoordinator
+from .route_apply import RouteApplyService
+from .routes import RouteService, client_routes
+from .runtime import (
+    ContainerRuntimeUnavailableError,
+    RuntimeUnavailableError,
+    default_runner,
+    resolve_runtime,
+)
+from .services import DEFAULT_SERVICE_LOG_TAIL, MAX_SERVICE_LOG_TAIL, native_service_logs
+from .storage import ConfigRepository
+from .tunnel import TunnelAdapter
+from .tray import AutostartManager
+
+
+API_VERSION = "v1"
+FALLBACK_APPLICATION_VERSION = "1.0"
+MAX_DRIVER_OPTIONS = 24
+NotificationSink = Callable[[str, str, str | None], None]
+PreferenceSink = Callable[[dict[str, bool]], None]
+PrerequisiteChecker = Callable[..., PrerequisiteReport]
+
+
+def _first_use_fortinet_digest(
+    client: Client, observation: Observation | None
+) -> str | None:
+    if (
+        client.driver != "fortinet"
+        or client.driver_options.get("trusted_cert") is not None
+        or observation is None
+    ):
+        return None
+    digest = observation.gateway_certificate_sha256
+    return digest if digest and re.fullmatch(r"[0-9a-f]{64}", digest) else None
+
+
+def validated_driver_options(document: object) -> dict[str, object]:
+    if not isinstance(document, Mapping):
+        raise TunnelBoardError("driver_config must be a JSON object")
+    if len(document) > MAX_DRIVER_OPTIONS:
+        raise TunnelBoardError("driver_config has too many fields")
+    validated: dict[str, object] = {}
+    for key, value in document.items():
+        if not isinstance(key, str) or not key:
+            raise TunnelBoardError("driver_config keys must be non-empty strings")
+        if not isinstance(value, (str, int, float, bool)) and value is not None:
+            raise TunnelBoardError(f"driver_config.{key} must be a scalar value")
+        validated[key] = value
+    return validated
+
+
+class TunnelBoardApplication:
+    """Own shared services and expose transport-independent operations."""
+
+    def __init__(
+        self,
+        config_path: Path | None = None,
+        *,
+        paths: ApplicationPaths | None = None,
+        prerequisite_checker: PrerequisiteChecker = check_prerequisites,
+        client_service: ClientService | None = None,
+        container_service: ContainerService | None = None,
+        operation_executor: OperationExecutor | None = None,
+        state_store: VpnStateStore | None = None,
+        sing_box_installer=install_configured_sing_box,
+        route_apply_service: RouteApplyService | None = None,
+        image_builder=ensure_image,
+        diagnostic_service: ContainerDiagnosticService | None = None,
+        notification_sink: NotificationSink | None = None,
+        runtime_resolver=resolve_runtime,
+        preference_service: PreferenceService | None = None,
+        preference_sink: PreferenceSink | None = None,
+        credential_store: CredentialStore | None = None,
+        host_tun_provider_factory=host_tun_provider,
+    ) -> None:
+        selected_config = Path(config_path or (paths or DEFAULT_PATHS).config)
+        resolved_config = selected_config.resolve()
+        if paths is None:
+            data_root = resolved_config.parent
+            paths = ApplicationPaths(
+                RuntimeEnvironment.CHECKOUT,
+                DEFAULT_PATHS.resources_root,
+                data_root,
+            )
+        self.paths = paths
+        self.config_path = selected_config
+        template = paths.config_template if resolved_config == paths.config.resolve() else None
+        ensure_local_config(selected_config, template)
+        self.repository = ConfigRepository(selected_config)
+        self.routes = RouteService(self.repository)
+        self.route_apply = route_apply_service or RouteApplyService()
+        if credential_store is None and client_service is not None:
+            credential_store = client_service.credentials
+        self.credential_store = credential_store or create_credential_store()
+        self.clients = client_service or ClientService(
+            self.repository,
+            ClientFileStore(paths.data_root),
+            self.credential_store,
+        )
+        self.prerequisite_checker = (
+            functools.partial(
+                check_prerequisites, credential_store=self.credential_store
+            )
+            if prerequisite_checker is check_prerequisites
+            else prerequisite_checker
+        )
+        self.containers = container_service or ContainerService()
+        self.diagnostics = diagnostic_service or ContainerDiagnosticService(
+            self.containers
+        )
+        self.tunnels = getattr(self.containers, "tunnels", None) or TunnelAdapter()
+        self.auth = AuthCoordinator(self.tunnels, self.credential_store)
+        self.owns_executor = operation_executor is None
+        if operation_executor is None:
+            store = OperationStore(paths.database)
+            self.abandoned_operations = store.abandon_running()
+            self.executor = OperationExecutor(store)
+        else:
+            self.abandoned_operations = 0
+            self.executor = operation_executor
+        self.states = state_store or VpnStateStore(paths.database)
+        self.sing_box_installer = sing_box_installer
+        self.image_builder = (
+            functools.partial(image_builder, paths=paths)
+            if image_builder is ensure_image
+            else image_builder
+        )
+        self.notification_sink = notification_sink
+        self.preference_sink = preference_sink
+        self.runtime_resolver = runtime_resolver
+        self.host_tun_provider_factory = host_tun_provider_factory
+        executable = Path(sys.executable) if bool(getattr(sys, "frozen", False)) else None
+        self.preferences = preference_service or PreferenceService(
+            paths.preferences,
+            AutostartManager(
+                selected_config,
+                port=8844,
+                project_root=paths.data_root,
+                installed_executable=executable,
+            ),
+        )
+        self.route_activation = RouteActivationCoordinator(
+            self.route_apply,
+            self.containers,
+            self._recreate_existing_connection,
+            reconnect_marker=self.states.expect_reconnections,
+            reconnect_confirmation=self.states.confirm_expected_reconnections,
+            reconnect_cancellation=self.states.cancel_expected_reconnection,
+        )
+        self._shutdown = False
+
+    def shutdown(self) -> None:
+        if self._shutdown:
+            return
+        self._shutdown = True
+        if self.owns_executor:
+            self.executor.shutdown()
+
+    async def monitor_connections(self) -> None:
+        while True:
+            try:
+                await asyncio.to_thread(self.poll_connections)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                pass
+            await asyncio.sleep(5)
+
+    def poll_connections(self) -> None:
+        settings = load_settings(self.config_path)
+        _runtime, observations = self.containers.inspect_all_with_runtime(settings)
+        self.observe_statuses(settings, observations)
+
+    def observe_statuses(self, settings, observations):
+        transition_messages = {
+            "connected": "Connected",
+            "disconnected": "Connection lost",
+            "reconnected": "Reconnected successfully",
+            "stopped": "Stopped",
+            "authentication_required": "Authentication required",
+        }
+        current = {}
+        for client in settings.clients:
+            state, transition = self.states.observe_with_transition(
+                client.name, observations[client.name]
+            )
+            current[client.name] = state
+            if transition is None or self.notification_sink is None:
+                continue
+            try:
+                action_url = None
+                if transition.kind == "authentication_required":
+                    payload = observations[client.name].challenge
+                    if payload:
+                        try:
+                            pending = Challenge.from_dict(payload)
+                            action_url = challenge_view(
+                                pending,
+                                client,
+                                self.tunnels.sign_in_url(client),
+                            ).sign_in_url
+                        except ContractError:
+                            pass
+                self.notification_sink(
+                    f"{client.name} · {client.descriptor.label}",
+                    transition_messages[transition.kind],
+                    action_url,
+                )
+            except Exception:
+                pass
+        return current
+
+    def system_info(self, *, transport: str) -> dict[str, object]:
+        try:
+            application_version = importlib.metadata.version("tunnelboard")
+        except importlib.metadata.PackageNotFoundError:
+            application_version = FALLBACK_APPLICATION_VERSION
+        return {
+            "api_version": API_VERSION,
+            "application_version": application_version,
+            "authentication": "session" if transport == "pywebview" else "none",
+            "bind_address": None if transport == "pywebview" else "127.0.0.1",
+            "csrf_token": "" if transport == "pywebview" else None,
+            "transport": transport,
+        }
+
+    def application_preferences(self) -> dict[str, bool]:
+        return self.preferences.read().to_dict()
+
+    def reconcile_autostart_at_startup(self) -> bool:
+        return self.preferences.reconcile_autostart()
+
+    def update_application_preferences(
+        self, *, show_in_tray: bool, start_at_login: bool
+    ) -> dict[str, bool]:
+        updated = self.preferences.update(
+            show_in_tray=show_in_tray,
+            start_at_login=start_at_login,
+        ).to_dict()
+        if self.preference_sink is not None:
+            self.preference_sink(updated)
+        return updated
+
+    def driver_catalogue(self) -> list[dict[str, object]]:
+        settings = load_settings(self.config_path)
+        store = record_store(self.paths.data_root)
+        try:
+            runtime = self.runtime_resolver(settings.container_runtime)
+            runner = default_runner
+        except TunnelBoardError:
+            runtime, runner = None, None
+        items = []
+        for entry in catalogue():
+            descriptor = driver_for(entry["kind"])
+            trust = (
+                image_trust(settings, descriptor, runner, paths=self.paths)
+                if self.paths.bundled
+                else driver_trust(descriptor, store, runtime, runner)
+            )
+            items.append(
+                {
+                    **entry,
+                    **trust.to_dict(),
+                    "available": True,
+                    "unavailable_reason": None,
+                }
+            )
+        return items
+
+    def drivers(self) -> dict[str, object]:
+        return {"items": self.driver_catalogue()}
+
+    def driver_capabilities(self, kind: str) -> dict[str, object]:
+        descriptor = driver_for(resolve_driver_kind(kind))
+        return next(
+            item for item in self.driver_catalogue() if item["kind"] == descriptor.kind
+        )
+
+    def host_tun_provider_info(self) -> dict[str, object]:
+        provider = self.host_tun_provider_factory(load_settings(self.config_path))
+        return provider.inspect().to_dict()
+
+    def reconcile_host_routing_at_startup(self) -> bool:
+        """Start installed host routing after conditionally clearing stale routes."""
+        settings = load_settings(self.config_path)
+        provider = self.host_tun_provider_factory(settings)
+        state = provider.inspect().state
+        if state not in {"ready", "stopped"}:
+            return False
+        if not settings.install_path.is_file() or settings.install_path.is_symlink():
+            return False
+        try:
+            any_running = any(
+                self.containers.is_running(settings, client) for client in settings.clients
+            )
+        except RuntimeUnavailableError:
+            # Login startup can race a desktop-managed runtime such as OrbStack.
+            # There is nothing safe to reconcile until its daemon becomes ready,
+            # and the ordinary runtime status will expose the calm stopped state.
+            return False
+        if state == "ready" and any_running:
+            return False
+        if not any_running:
+            provider.deactivate()
+        provider.activate()
+        return True
+
+    def prerequisites(self) -> dict[str, object]:
+        return self.prerequisite_checker(self.config_path).to_dict()
+
+    def check_prerequisites(
+        self,
+        *,
+        runtime: str = "auto",
+    ) -> dict[str, object]:
+        return self.prerequisite_checker(
+            self.config_path,
+            runtime_preference=runtime,
+        ).to_dict()
+
+    def install_sing_box(self, confirm_version: str) -> dict[str, object]:
+        settings = load_settings(self.config_path)
+        if confirm_version != settings.sing_box_version:
+            raise TunnelBoardError("confirm_version must exactly match the configured version")
+
+        def work(update):
+            update("downloading", f"Downloading sing-box {settings.sing_box_version}")
+            result = self.sing_box_installer(self.config_path)
+            return {
+                "version": result.version,
+                "asset": result.asset,
+                "sha256": result.sha256,
+            }
+
+        return {"operation": self.executor.submit("install_sing_box", work).to_dict()}
+
+    def _pending_sign_in(self, observation, client):
+        payload = observation.challenge
+        if not payload:
+            return None
+        try:
+            challenge = Challenge.from_dict(payload)
+        except ContractError:
+            return None
+        return challenge_view(
+            challenge, client, self.tunnels.sign_in_url(client)
+        ).to_dict()
+
+    def vpn_snapshot(self) -> dict[str, object]:
+        settings = load_settings(self.config_path)
+        runtime, observations = self.containers.inspect_all_with_runtime(settings)
+        pending_clients = set(self.route_apply.pending_clients(self.config_path))
+        current_states = self.observe_statuses(settings, observations)
+        items = []
+        for client in settings.clients:
+            state = current_states[client.name]
+            items.append(
+                {
+                    "id": client.name,
+                    "name": client.name,
+                    "driver": client.driver,
+                    "driver_label": client.descriptor.label,
+                    "authentication": client.authentication.value,
+                    "driver_config": dict(client.driver_options),
+                    "profile_name": client.config,
+                    "socks_port": client.socks_port,
+                    "credentials_configured": client.credential_ref is not None,
+                    "credential_store": self.credential_store.readiness().value,
+                    "automatic_credential_lookup_pending": bool(
+                        observations[client.name].challenge
+                        and self.auth.lookup_pending(
+                            client.name,
+                            observations[client.name].challenge.get("id", ""),
+                        )
+                    ),
+                    "automatic_credential_lookup_error": (
+                        self.auth.lookup_failure(
+                            client.name,
+                            observations[client.name].challenge.get("id", ""),
+                        )
+                        if observations[client.name].challenge
+                        else None
+                    ),
+                    **state.to_dict(),
+                    **observations[client.name].driver_details(),
+                    "challenge": self._pending_sign_in(
+                        observations[client.name], client
+                    ),
+                    "routes": [route.to_dict() for route in client_routes(client)],
+                    "routes_pending_apply": client.name in pending_clients,
+                }
+            )
+        return {"runtime": runtime.to_dict(), "items": items}
+
+    def selected_client(self, client_name: str):
+        settings = load_settings(self.config_path)
+        selected = next(
+            (client for client in settings.clients if client.name == client_name), None
+        )
+        if selected is None:
+            raise TunnelBoardError(f"unknown client: {client_name}")
+        return settings, selected
+
+    def require_container_runtime(self, settings) -> None:
+        availability = self.containers.runtime_availability(settings)
+        if not availability.ready:
+            raise ContainerRuntimeUnavailableError(availability)
+
+    def compose_logs(self, client: str, tail: int = DEFAULT_LOG_TAIL):
+        if not 1 <= tail <= MAX_LOG_TAIL:
+            raise TunnelBoardError(f"tail must be between 1 and {MAX_LOG_TAIL}")
+        settings, selected = self.selected_client(client)
+        self.require_container_runtime(settings)
+        return {
+            "client": selected.name,
+            "tail": tail,
+            "output": self.containers.logs(settings, selected, tail),
+        }
+
+    def run_diagnostic(self, client: str, tool: str, target: str):
+        settings, selected = self.selected_client(client)
+        self.require_container_runtime(settings)
+        return self.diagnostics.run(settings, selected, tool, target).to_dict()
+
+    def open_shell(self, client: str):
+        settings, selected = self.selected_client(client)
+        self.require_container_runtime(settings)
+        return self.diagnostics.open_shell(settings, selected)
+
+    def create_vpn(self, input_value: CreateVpnInput) -> dict[str, object]:
+        self.require_container_runtime(load_settings(self.config_path))
+        kind = resolve_driver_kind(input_value.driver)
+        descriptor = driver_for(kind)
+        options = validated_driver_options(input_value.driver_config)
+        profile = input_value.profile
+        uploads = input_value.support_files
+        self._validate_uploads(profile, uploads)
+        if not descriptor.needs_profile:
+            if profile is not None:
+                raise TunnelBoardError(
+                    f"{descriptor.label} is configured by fields rather than an "
+                    "imported profile"
+                )
+            imported = ClientImport(
+                input_value.name,
+                username=input_value.username,
+                password=input_value.password,
+                driver=kind,
+                authentication=input_value.authentication or None,
+                driver_options=options,
+            )
+        else:
+            if profile is None:
+                raise TunnelBoardError(f"{descriptor.label} requires an imported profile")
+            imported = ClientImport(
+                input_value.name,
+                profile.name,
+                profile.content,
+                input_value.username,
+                input_value.password,
+                tuple((item.name, item.content) for item in uploads),
+                driver=kind,
+                authentication=input_value.authentication or None,
+                driver_options=options,
+            )
+        return {
+            "operation": self.executor.submit(
+                "create_vpn", self._creation(imported)
+            ).to_dict()
+        }
+
+    @staticmethod
+    def _validate_uploads(profile, uploads) -> None:
+        if len(uploads) > MAX_SUPPORT_FILES:
+            raise TunnelBoardError(
+                f"an imported bundle can contain at most {MAX_SUPPORT_FILES} support files"
+            )
+        if profile is None and uploads:
+            raise TunnelBoardError(
+                "support files can be replaced only with a new primary profile"
+            )
+        if profile is None:
+            return
+        if len(profile.content) > MAX_PROFILE_BYTES:
+            raise TunnelBoardError("the primary profile is too large")
+        if len(profile.content) + sum(len(item.content) for item in uploads) > MAX_BUNDLE_BYTES:
+            raise TunnelBoardError("the complete imported bundle must not exceed 10 MiB")
+
+    def _creation(self, imported: ClientImport):
+        def work(update):
+            update("validating", f"Validating the {imported.descriptor.label} connection")
+            if imported.username:
+                update(
+                    "waiting_for_credential_store",
+                    "Waiting for the operating-system credential vault",
+                )
+            client, warnings = self.clients.create(imported)
+            settings = load_settings(self.config_path)
+            self.image_builder(settings, client, update)
+            update("starting_container", f'Starting "{client.name}" container')
+            self.containers.start(settings, client)
+            self.auth.await_authentication(settings, client, update)
+            update("testing_connection", "Waiting for container health and local SOCKS")
+            self._wait_ready_or_stop(settings, client, update)
+            return {
+                "client": client.name,
+                "driver": client.driver,
+                "socks_port": client.socks_port,
+                "warnings": warnings,
+            }
+
+        return work
+
+    def _wait_ready_or_stop(self, settings, client, update, *, timeout: float = 90):
+        try:
+            ready = self.containers.wait_ready(settings, client, timeout=timeout)
+            digest = None
+            if (
+                client.driver == "fortinet"
+                and client.driver_options.get("trusted_cert") is None
+            ):
+                driver_status = self.containers.tunnels.status(settings, client)
+                digest = _first_use_fortinet_digest(
+                    client, driver_status.observation
+                )
+            if digest is not None:
+                update(
+                    "trusting_gateway_certificate",
+                    "Saving the gateway certificate accepted on first use",
+                )
+                options = dict(client.driver_options)
+                options["trusted_cert"] = digest
+                self.clients.update_gateway(
+                    client.name, client.authentication.value, options
+                )
+            return ready
+        except Exception:
+            try:
+                self.containers.stop(settings, client)
+            except Exception:
+                pass
+            raise
+
+    def _start_existing_connection(
+        self, settings, client, update, *, force_recreate: bool = False
+    ) -> None:
+        self.image_builder(settings, client, update)
+        if force_recreate:
+            update("recreating_container", f'Recreating "{client.name}" container')
+            self.containers.restart(settings, client)
+        else:
+            update("starting_container", f'Starting "{client.name}" container')
+            self.containers.start(settings, client)
+        self.auth.await_authentication(settings, client, update)
+        update("testing_connection", "Waiting for container health and local SOCKS")
+        self._wait_ready_or_stop(settings, client, update)
+
+    def _recreate_existing_connection(self, settings, client, update) -> None:
+        self.image_builder(settings, client, update)
+        update("recreating_container", f'Recreating "{client.name}" container')
+        self.containers.restart(settings, client)
+
+        def resume_authentication() -> None:
+            try:
+                self.auth.await_authentication(
+                    settings, client, lambda *_args, **_kwargs: None
+                )
+            except Exception:
+                pass
+
+        threading.Thread(
+            target=resume_authentication,
+            name=f"tunnelboard-route-auth-{client.name}",
+            daemon=True,
+        ).start()
+
+    def lifecycle(self, client_name: str, action: str) -> dict[str, object]:
+        if action not in {"start", "stop", "restart", "test", "remove_container"}:
+            raise TunnelBoardError(f"unknown lifecycle action: {action}")
+        settings, selected = self.selected_client(client_name)
+        self.require_container_runtime(settings)
+
+        def work(update):
+            if action == "start":
+                self._start_existing_connection(settings, selected, update)
+            elif action == "stop":
+                update("stopping_container", f'Stopping "{client_name}" container')
+                self.containers.stop(settings, selected)
+            elif action == "restart":
+                self.image_builder(settings, selected, update)
+                update("restarting_container", f'Restarting "{client_name}" container')
+                self.containers.restart(settings, selected)
+                self.auth.await_authentication(settings, selected, update)
+                update("testing_connection", "Waiting for health and local SOCKS")
+                self._wait_ready_or_stop(settings, selected, update)
+            elif action == "test":
+                started_for_test = not self.containers.is_running(settings, selected)
+                if started_for_test:
+                    self.image_builder(settings, selected, update)
+                    update("starting_container", f'Starting "{client_name}" container before testing')
+                    self.containers.start(settings, selected)
+                    self.auth.await_authentication(settings, selected, update)
+                update("testing_connection", "Checking container health and local SOCKS")
+                if started_for_test:
+                    self._wait_ready_or_stop(settings, selected, update, timeout=90)
+                else:
+                    self.containers.wait_ready(settings, selected, timeout=15)
+            else:
+                update("removing_container", f'Removing "{client_name}" container')
+                self.containers.remove(settings, selected)
+            return {"client": client_name, "action": action}
+
+        return {"operation": self.executor.submit(action, work).to_dict()}
+
+    def submit_auth(self, client: str, challenge: str, fields: Mapping[str, str]):
+        settings, selected = self.selected_client(client)
+        self.require_container_runtime(settings)
+        self.auth.submit(settings, selected, challenge, dict(fields))
+        return {"accepted": True, "client": selected.name}
+
+    def confirm_gateway_certificate(self, client: str, challenge: str, digest: str):
+        settings, selected = self.selected_client(client)
+        self.require_container_runtime(settings)
+        if selected.driver != "fortinet":
+            raise TunnelBoardError(
+                "gateway certificate confirmation is available only for Fortinet"
+            )
+        status = self.tunnels.status(settings, selected)
+        observation = status.observation
+        pending = observation.challenge if observation is not None else None
+        expected = pending.gateway_certificate_sha256 if pending is not None else None
+        if (
+            pending is None
+            or pending.id != challenge
+            or expected is None
+            or expected != digest
+        ):
+            raise TunnelBoardError(
+                "the gateway certificate confirmation expired or no longer matches"
+            )
+        options = dict(selected.driver_options)
+        options["trusted_cert"] = expected
+        self.clients.update_gateway(
+            selected.name, selected.authentication.value, options
+        )
+        self.auth.submit(
+            settings,
+            selected,
+            challenge,
+            {"gateway_certificate_sha256": expected},
+        )
+        return {
+            "accepted": True,
+            "client": selected.name,
+            "gateway_certificate_sha256": expected,
+        }
+
+    def cancel_auth(self, client: str, challenge: str):
+        settings, selected = self.selected_client(client)
+        self.require_container_runtime(settings)
+        self.auth.cancel(settings, selected, challenge)
+        return {"cancelled": True, "client": selected.name}
+
+    def remove_vpn(self, client: str, confirm_name: str):
+        settings, selected = self.selected_client(client)
+        self.require_container_runtime(settings)
+        if confirm_name != client:
+            raise TunnelBoardError("confirm_name must exactly match the client name")
+
+        def work(update):
+            update("removing_container", f'Removing "{client}" container')
+            self.containers.remove(settings, selected, purge_state=True)
+            update(
+                "removing_registration",
+                "Removing local profile, credentials and routes",
+            )
+            if selected.credential_ref is not None:
+                update(
+                    "waiting_for_credential_store",
+                    "Waiting for the operating-system credential vault",
+                )
+            removed, warnings = self.clients.remove(client)
+            self.states.delete(client)
+            return {"client": removed.name, "warnings": warnings}
+
+        return {"operation": self.executor.submit("remove_vpn", work).to_dict()}
+
+    def update_vpn_configuration(self, client: str, input_value: UpdateVpnInput):
+        settings, selected = self.selected_client(client)
+        self.require_container_runtime(settings)
+        if self.containers.is_running(settings, selected):
+            raise TunnelBoardError("stop the connection before editing its configuration")
+        options = validated_driver_options(input_value.driver_config)
+        self._validate_uploads(input_value.profile, input_value.support_files)
+        updated, warnings = self.clients.update(
+            client,
+            ClientUpdate(
+                name=input_value.name or selected.name,
+                authentication=input_value.authentication,
+                driver_options=options,
+                credentials=input_value.credentials,
+                username=input_value.username,
+                password=input_value.password,
+                profile_filename=(
+                    input_value.profile.name if input_value.profile is not None else None
+                ),
+                profile=(
+                    input_value.profile.content
+                    if input_value.profile is not None
+                    else None
+                ),
+                support_files=tuple(
+                    (item.name, item.content) for item in input_value.support_files
+                ),
+            ),
+            before_commit=lambda _current: self.containers.remove(settings, selected),
+        )
+        self.states.delete(client)
+        if updated.name != client:
+            self.states.delete(updated.name)
+        return {
+            "previous_client": client,
+            "client": updated.name,
+            "authentication": updated.authentication.value,
+            "driver_config": dict(updated.driver_options),
+            "profile_name": updated.config,
+            "warnings": warnings,
+        }
+
+    def list_routes(self, client: str):
+        _settings, selected = self.selected_client(client)
+        return {"items": [route.to_dict() for route in client_routes(selected)]}
+
+    def add_route(self, client: str, route: RouteInput):
+        added = self.routes.add(
+            client,
+            route.kind,
+            route.value,
+            route.end,
+            route.alias,
+            transfer=route.transfer,
+        )
+        return {
+            "routes": [item.to_dict() for item in added],
+            "pending_apply": self.route_apply.status(self.config_path).pending,
+        }
+
+    def edit_route(self, client: str, route: RouteEditInput):
+        updated = self.routes.replace(
+            client,
+            route.original_kind,
+            route.original_value,
+            route.kind,
+            route.value,
+            route.end,
+            route.alias,
+            transfer=route.transfer,
+        )
+        return {
+            "routes": [item.to_dict() for item in updated],
+            "pending_apply": self.route_apply.status(self.config_path).pending,
+        }
+
+    def remove_route(self, client: str, kind: str, value: str):
+        removed = self.routes.remove(client, kind, value)
+        return {
+            "route": removed.to_dict(),
+            "pending_apply": self.route_apply.status(self.config_path).pending,
+        }
+
+    def route_apply_status(self):
+        return self.route_apply.status(self.config_path).to_dict()
+
+    def routing_service_logs(self, tail: int = DEFAULT_SERVICE_LOG_TAIL):
+        if not 1 <= tail <= MAX_SERVICE_LOG_TAIL:
+            raise TunnelBoardError(f"tail must be between 1 and {MAX_SERVICE_LOG_TAIL}")
+        return native_service_logs(load_settings(self.config_path), tail).to_dict()
+
+    def setup_routing_service(self):
+        def work(update):
+            update("preparing_service", "Preparing the native routing service")
+            return self.route_activation.apply(self.config_path, update)
+
+        return {
+            "operation": self.executor.submit("setup_routing_service", work).to_dict()
+        }
+
+    def stop_routing_service(self):
+        def work(update):
+            update("stopping_service", "Stopping the native routing service")
+            settings = load_settings(self.config_path)
+            command_deactivate(settings)
+            return {"state": sing_box_service_state(settings)}
+
+        return {
+            "operation": self.executor.submit("stop_routing_service", work).to_dict()
+        }
+
+    def uninstall_routing_service(self):
+        def work(update):
+            update(
+                "removing_service",
+                "Removing the privileged routing helper; approve the macOS prompt",
+            )
+            settings = load_settings(self.config_path)
+            command_uninstall_service(settings)
+            return {"state": sing_box_service_state(settings)}
+
+        return {
+            "operation": self.executor.submit(
+                "uninstall_routing_service", work
+            ).to_dict()
+        }
+
+    def apply_routes(self, *, force: bool = False):
+        settings = load_settings(self.config_path)
+        if settings.clients:
+            self.require_container_runtime(settings)
+
+        def work(update):
+            return self.route_activation.apply(self.config_path, update)
+
+        kind = "reapply_all_routes" if force else "apply_routes"
+        return {"operation": self.executor.submit(kind, work).to_dict()}
+
+    def operation(self, operation_id: str):
+        return self.executor.store.get(operation_id).to_dict()

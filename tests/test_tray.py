@@ -9,9 +9,9 @@ from unittest.mock import patch
 
 from PIL import Image
 
-from vpnhub.app_paths import ApplicationPaths, RuntimeEnvironment
-from vpnhub.errors import VpnHubError
-from vpnhub.tray import (
+from tunnelboard.app_paths import ApplicationPaths, RuntimeEnvironment
+from tunnelboard.errors import TunnelBoardError
+from tunnelboard.tray import (
     AutostartManager,
     BrowserTrayLifecycleAdapter,
     DesktopTrayLifecycleAdapter,
@@ -43,14 +43,14 @@ class FakeContainers:
     def stop(self, _settings, client):
         self.calls.append(client.name)
         if client.name in self.failing:
-            raise VpnHubError("container stop failed")
+            raise TunnelBoardError("container stop failed")
         self.running.discard(client.name)
 
     def wait_stopped(self, _settings, clients):
         self.wait_calls += 1
         remaining = sorted(client.name for client in clients if client.name in self.running)
         if remaining:
-            raise VpnHubError(f"containers still running: {', '.join(remaining)}")
+            raise TunnelBoardError(f"containers still running: {', '.join(remaining)}")
 
 
 class FakeProvider:
@@ -133,7 +133,7 @@ class LifecycleControllerTestCase(unittest.TestCase):
         controller, containers, provider = self.make_controller(failing=("alpha",))
 
         with self.assertRaisesRegex(
-            VpnHubError,
+            TunnelBoardError,
             "alpha: container stop failed; container verification: containers still running: alpha",
         ):
             controller.stop_all()
@@ -144,10 +144,10 @@ class LifecycleControllerTestCase(unittest.TestCase):
 
     def test_stop_all_reports_routing_failure_after_every_container_is_down(self):
         controller, containers, provider = self.make_controller(
-            provider_error=VpnHubError("service stop failed")
+            provider_error=TunnelBoardError("service stop failed")
         )
 
-        with self.assertRaisesRegex(VpnHubError, "sing-box: service stop failed"):
+        with self.assertRaisesRegex(TunnelBoardError, "sing-box: service stop failed"):
             controller.stop_all()
 
         self.assertEqual(containers.calls, ["alpha", "beta"])
@@ -176,9 +176,9 @@ class AutostartManagerTestCase(unittest.TestCase):
                     manager.enable()
 
                     self.assertTrue(manager.enabled())
-                    self.assertIn(b"VPNHubManaged", manager.path.read_bytes())
+                    self.assertIn(b"TunnelBoardManaged", manager.path.read_bytes())
                     self.assertEqual(manager.path.stat().st_mode & 0o777, 0o600)
-                    self.assertIn("vpnhub.desktop", manager.path.read_text())
+                    self.assertIn("tunnelboard.desktop", manager.path.read_text())
                     self.assertIn("--tray-only", manager.path.read_text())
                     if system == "Darwin":
                         document = plistlib.loads(manager.path.read_bytes())
@@ -186,7 +186,7 @@ class AutostartManagerTestCase(unittest.TestCase):
                             document["StandardOutPath"],
                             str(
                                 manager.home
-                                / "Library/Logs/VPN Hub/tray.log"
+                                / "Library/Logs/TunnelBoard/tray.log"
                             ),
                         )
                         self.assertIn(
@@ -203,11 +203,11 @@ class AutostartManagerTestCase(unittest.TestCase):
             manager.path.parent.mkdir(parents=True)
             manager.path.write_text("foreign entry\n", encoding="utf-8")
 
-            with self.assertRaisesRegex(VpnHubError, "unmanaged autostart entry"):
+            with self.assertRaisesRegex(TunnelBoardError, "unmanaged autostart entry"):
                 manager.enable()
-            with self.assertRaisesRegex(VpnHubError, "unmanaged autostart entry"):
+            with self.assertRaisesRegex(TunnelBoardError, "unmanaged autostart entry"):
                 manager.reconcile()
-            with self.assertRaisesRegex(VpnHubError, "unmanaged autostart entry"):
+            with self.assertRaisesRegex(TunnelBoardError, "unmanaged autostart entry"):
                 manager.disable()
 
             self.assertEqual(manager.path.read_text(), "foreign entry\n")
@@ -241,7 +241,7 @@ class AutostartManagerTestCase(unittest.TestCase):
             manager.launchctl_runner.arguments = [
                 manager.arguments[0],
                 "-m",
-                "vpnhub.tray",
+                "tunnelboard.tray",
             ]
 
             self.assertTrue(manager.reconcile())
@@ -254,7 +254,7 @@ class AutostartManagerTestCase(unittest.TestCase):
             manager = self.manager(Path(temporary), "Darwin")
             manager.launchctl_runner.bootstrap_failures = 1
 
-            with patch("vpnhub.tray.time.sleep") as sleeper:
+            with patch("tunnelboard.tray.time.sleep") as sleeper:
                 manager.enable()
 
             self.assertEqual(manager.launchctl_runner.arguments, manager.arguments)
@@ -265,16 +265,16 @@ class AutostartManagerTestCase(unittest.TestCase):
             root = Path(temporary)
             manager = self.manager(root, "Linux")
             target = root / "foreign.desktop"
-            target.write_text("VPNHubManaged\n", encoding="utf-8")
+            target.write_text("TunnelBoardManaged\n", encoding="utf-8")
             manager.path.parent.mkdir(parents=True)
             manager.path.symlink_to(target)
 
             self.assertFalse(manager.enabled())
-            with self.assertRaisesRegex(VpnHubError, "unmanaged autostart entry"):
+            with self.assertRaisesRegex(TunnelBoardError, "unmanaged autostart entry"):
                 manager.enable()
-            with self.assertRaisesRegex(VpnHubError, "unmanaged autostart entry"):
+            with self.assertRaisesRegex(TunnelBoardError, "unmanaged autostart entry"):
                 manager.reconcile()
-            with self.assertRaisesRegex(VpnHubError, "unmanaged autostart entry"):
+            with self.assertRaisesRegex(TunnelBoardError, "unmanaged autostart entry"):
                 manager.disable()
 
     def test_virtual_environment_executable_symlink_is_preserved(self):
@@ -308,7 +308,7 @@ class AutostartManagerTestCase(unittest.TestCase):
     def test_packaged_autostart_uses_the_installed_executable(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            executable = root / "VPN Hub"
+            executable = root / "TunnelBoard"
             manager = AutostartManager(
                 root / "clients.json",
                 port=8844,
@@ -324,7 +324,7 @@ class AutostartManagerTestCase(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             manager = self.manager(Path(temporary), "Darwin")
 
-            self.assertIn("vpnhub.desktop", manager.arguments)
+            self.assertIn("tunnelboard.desktop", manager.arguments)
             self.assertNotIn("run-desktop.py", " ".join(manager.arguments))
             self.assertNotIn("run-desktop-dev.py", " ".join(manager.arguments))
             self.assertNotIn("--dev-url", manager.arguments)
@@ -353,7 +353,7 @@ class DesktopTrayControllerTestCase(unittest.TestCase):
             exit_delay=0,
         )
 
-        with patch("vpnhub.tray.threading.Thread", self.ImmediateThread):
+        with patch("tunnelboard.tray.threading.Thread", self.ImmediateThread):
             tray._quit()
 
         self.assertEqual(calls, ["quit"])
@@ -369,7 +369,7 @@ class DesktopTrayControllerTestCase(unittest.TestCase):
             exit_delay=0,
         )
 
-        with patch("vpnhub.tray.threading.Thread", self.ImmediateThread):
+        with patch("tunnelboard.tray.threading.Thread", self.ImmediateThread):
             tray._stop_all_and_quit()
 
         self.assertEqual(calls, ["hide", "stop", "quit"])
@@ -403,8 +403,8 @@ class DesktopTrayControllerTestCase(unittest.TestCase):
         )
 
         image = Image.new("RGBA", (64, 64), (255, 255, 255, 255))
-        with patch("vpnhub.tray.load_tray_backend", return_value=backend), patch(
-            "vpnhub.tray.tray_icon", return_value=image
+        with patch("tunnelboard.tray.load_tray_backend", return_value=backend), patch(
+            "tunnelboard.tray.tray_icon", return_value=image
         ):
             tray.start()
 
@@ -446,10 +446,10 @@ class DesktopTrayControllerTestCase(unittest.TestCase):
         tray.icon = icon
         tray.exit_animation = animation
 
-        with patch("vpnhub.tray.threading.Thread", self.ImmediateThread), patch(
-            "vpnhub.tray.time.monotonic", side_effect=[10.0, 10.0]
+        with patch("tunnelboard.tray.threading.Thread", self.ImmediateThread), patch(
+            "tunnelboard.tray.time.monotonic", side_effect=[10.0, 10.0]
         ), patch(
-            "vpnhub.tray.time.sleep",
+            "tunnelboard.tray.time.sleep",
             side_effect=lambda delay: calls.append(("sleep", delay)),
         ):
             tray._quit()
@@ -522,7 +522,7 @@ class TrayApplicationTestCase(unittest.TestCase):
         root = Path(__file__).resolve().parent.parent
         paths = ApplicationPaths(RuntimeEnvironment.BUNDLED, root, root)
 
-        with patch("vpnhub.tray.sys.frozen", True, create=True):
+        with patch("tunnelboard.tray.sys.frozen", True, create=True):
             self.assertIsNone(notification_content_icon_path(paths))
 
     def test_macos_notification_action_opens_the_sign_in_url(self):
@@ -583,7 +583,7 @@ class TrayApplicationTestCase(unittest.TestCase):
             opened.append,
             icon_path=(
                 Path(__file__).resolve().parent.parent
-                / "packaging/icons/vpnhub.icns"
+                / "packaging/icons/tunnelboard.icns"
             ),
             appkit=appkit,
             scheduler=lambda callback, *arguments: callback(*arguments),
@@ -606,7 +606,7 @@ class TrayApplicationTestCase(unittest.TestCase):
         self.assertEqual(opened, ["https://login.example/authorize"])
         self.assertEqual(center.removed, [notification])
 
-        notifications.notify("VPN Hub", "Connected")
+        notifications.notify("TunnelBoard", "Connected")
         routine = center.delivered[1]
         self.assertEqual(routine.content_image, "vpn-hub-icon")
         self.assertFalse(hasattr(routine, "has_action"))
@@ -665,9 +665,9 @@ class TrayApplicationTestCase(unittest.TestCase):
             notify=lambda *_args: self.fail("pystray notification should not be used"),
         )
 
-        tray.notify("VPN Hub", "Connected")
+        tray.notify("TunnelBoard", "Connected")
 
-        self.assertEqual(delivered, [("VPN Hub", "Connected", None)])
+        self.assertEqual(delivered, [("TunnelBoard", "Connected", None)])
 
     def test_macos_uses_an_accessory_application_without_a_dock_icon(self):
         application = SimpleNamespace(policy=None)
@@ -738,7 +738,7 @@ class TrayApplicationTestCase(unittest.TestCase):
                 return "reviewed-icon"
 
         root = Path(__file__).resolve().parent.parent
-        icon = root / "packaging/icons/vpnhub.icns"
+        icon = root / "packaging/icons/tunnelboard.icns"
 
         set_macos_application_icon(
             application,
@@ -800,10 +800,10 @@ class TrayApplicationTestCase(unittest.TestCase):
         )
 
         with patch(
-            "vpnhub.tray.configure_macos_accessory_application",
+            "tunnelboard.tray.configure_macos_accessory_application",
             return_value=selected_application,
-        ), patch("vpnhub.tray.load_tray_backend", return_value=backend), patch(
-            "vpnhub.tray.tray_icon",
+        ), patch("tunnelboard.tray.load_tray_backend", return_value=backend), patch(
+            "tunnelboard.tray.tray_icon",
             return_value=Image.new("RGBA", (64, 64), (255, 255, 255, 255)),
         ):
             application.run()
@@ -813,7 +813,7 @@ class TrayApplicationTestCase(unittest.TestCase):
         self.assertIsInstance(
             application.lifecycle_adapter, BrowserTrayLifecycleAdapter
         )
-        self.assertIn("Open VPN Hub", captured["labels"])
+        self.assertIn("Open TunnelBoard", captured["labels"])
         self.assertIn("Stop all connections and quit", captured["labels"])
         self.assertNotIn("Stop", captured["labels"])
         self.assertIn("Quit", captured["labels"])
@@ -891,7 +891,7 @@ class TrayApplicationTestCase(unittest.TestCase):
         def stop_all():
             attempts.append(True)
             if len(attempts) == 1:
-                raise VpnHubError("network cleanup failed")
+                raise TunnelBoardError("network cleanup failed")
             return "Network stopped"
 
         application = TrayApplication(
@@ -918,7 +918,7 @@ class TrayApplicationTestCase(unittest.TestCase):
             Path("clients.json"),
             controller=SimpleNamespace(
                 stop_all=lambda: (_ for _ in ()).throw(
-                    VpnHubError("network cleanup failed")
+                    TunnelBoardError("network cleanup failed")
                 )
             ),
             server_factory=lambda *_args, **_kwargs: server,
@@ -938,7 +938,7 @@ class TrayApplicationTestCase(unittest.TestCase):
         application = TrayApplication(
             Path("clients.json"),
             controller=SimpleNamespace(
-                stop_all=lambda: (_ for _ in ()).throw(VpnHubError("failed"))
+                stop_all=lambda: (_ for _ in ()).throw(TunnelBoardError("failed"))
             ),
             server_factory=lambda *_args, **_kwargs: server,
             cleanup_failure_dialog=lambda _message: "cancel",

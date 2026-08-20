@@ -5,13 +5,13 @@ This file defines the working rules for automated contributors in this repositor
 ## Language
 
 - Write all source code, identifiers, comments, configuration keys, filenames, commit messages, and project documentation in English.
-- `README.md` here, and `WEB_UI_IMPLEMENTATION_PLAN.md` in the documentation repository, are explicit exceptions requested by the project owner and must be maintained in Brazilian Portuguese. Keep code, identifiers, API paths, and configuration examples inside them in English.
+- English is mandatory for every tracked public project document, including historical plans and proofs of concept. No public-documentation language exception is permitted.
 - Conversation with the project owner may be in Portuguese.
 
 ## Current scope
 
 - Support tunnels through the versioned tunnel driver contract in
-  `TUNNEL_DRIVER_ARCHITECTURE.md` (in `vpnhub-doc`). Registered drivers are `openvpn`,
+  `TUNNEL_DRIVER_ARCHITECTURE.md` (in `tunnelboard-docs`). Registered drivers are `openvpn`,
   `fortinet`, `azure`, and `pangolin`.
 - Run each tunnel in its own isolated container, with no native-runtime exception.
 - Expose one SOCKS5 endpoint per client on host loopback, served by the agent inside
@@ -29,7 +29,7 @@ This file defines the working rules for automated contributors in this repositor
   do not contain transport-specific behavior.
 
 Generic WireGuard profiles, remote administration, and dynamic route discovery are
-future work. Record ideas for them in `FUTURE_FEATURES.md` (in `vpnhub-doc`); do not
+future work. Record ideas for them in `FUTURE_FEATURES.md` (in `tunnelboard-docs`); do not
 add partial implementations. Pangolin is the reviewed exception: its official CLI
 owns the WireGuard transport behind the same isolated driver contract, kill switch,
 and loopback-only SOCKS5 boundary as every other registered driver.
@@ -40,7 +40,7 @@ stock OpenVPN with the Entra access token as the password, so `azure` builds
 released OpenVPN source with the control-channel buffer patched and no vendor code.
 
 The official FortiClient is **not** a container driver. `pocs/forticlient-gui/FINDINGS.md`
-in `vpnhub-doc`
+in `tunnelboard-docs`
 mapped its daemon API completely and then withdrew it: the tunnel worker hangs at
 `Get DBUS session bus address` and allocates without bound, because that build is
 coupled to a desktop session. Do not reopen it as a container driver without new
@@ -78,7 +78,7 @@ evidence; it belongs to the future desktop shell, under its own review.
 - Never silently install the host sing-box service. Desktop startup may activate an
   already installed, compatible provider and installed configuration without
   elevation. If no configured VPN container is running, deactivate it first so VPN
-  Hub routes are removed before sing-box starts; never perform that cleanup while a
+  routes managed by TunnelBoard are removed before sing-box starts; never perform that cleanup while a
   configured container is active.
 - On macOS, keep the web API unprivileged. TUN activation must go through the
   restricted root helper, installed only after explicit administrator approval;
@@ -110,7 +110,7 @@ evidence; it belongs to the future desktop shell, under its own review.
   (`example.com`, `example.net`, and `example.org`) in every tracked artifact.
 - Real customer identifiers may exist only in ignored local inputs and runtime data
   under `clients/`, `clients.json`, `generated/`, and `data/`. The separately
-  versioned `vpnhub-doc` repository is exempt only when the project owner explicitly
+  versioned `tunnelboard-docs` repository is exempt only when the project owner explicitly
   chooses to record operational customer context there.
 - Before every commit, scan the complete staged content and proposed commit message
   for customer identifiers. Do not create the checkpoint while any such identifier
@@ -128,7 +128,7 @@ evidence; it belongs to the future desktop shell, under its own review.
 
 ## Implementation workflow
 
-1. Update `IMPLEMENTATION_PLAN.md`, in the `vpnhub-doc` repository, when scope or
+1. Update `IMPLEMENTATION_PLAN.md`, in the `tunnelboard-docs` repository, when scope or
    acceptance criteria change.
 2. Make the smallest coherent change that preserves the architecture invariants.
 3. Run the narrowest relevant automated tests. For frontend-only changes, do not
@@ -137,9 +137,9 @@ evidence; it belongs to the future desktop shell, under its own review.
 4. Run `python3 -m unittest discover -s tests -v` only for cross-cutting changes,
    shared contract or infrastructure changes, broad refactors, release validation,
    or when the affected Python test scope cannot be isolated confidently.
-5. When Python source files change, run `python3 -m py_compile vpn.py`.
+5. When Python source files change, run `python3 -m py_compile tunnelboard.py`.
 6. When configuration generation changes, run
-   `python3 vpn.py gen --skip-host-checks` for offline generation validation.
+   `python3 tunnelboard.py gen --skip-host-checks` for offline generation validation.
 7. When frontend files change, run the Svelte type, unit, and production build
    checks defined in `web/package.json`.
 8. When desktop packaging changes, run the focused bundle tests and, on a supported
@@ -180,5 +180,5 @@ explicit command from the operator.
 - Prefer official upstream documentation for version-sensitive behavior.
 - When changing a generated field, update the README, templates, tests, and example
   configuration together.
-- Keep future ideas in `FUTURE_FEATURES.md` (`vpnhub-doc`), not in current acceptance
+- Keep future ideas in `FUTURE_FEATURES.md` (`tunnelboard-docs`), not in current acceptance
   criteria.

@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent.parent
 SPEC = importlib.util.spec_from_file_location(
-    "vpnhub_run_desktop",
+    "tunnelboard_run_desktop",
     ROOT / "scripts/run-desktop.py",
 )
 if SPEC is None or SPEC.loader is None:
@@ -43,7 +43,7 @@ class DesktopLauncherTestCase(unittest.TestCase):
             ["/usr/local/bin/npm", "--prefix", "web", "run", "build"],
         )
         self.assertEqual(options["cwd"], root)
-        self.assertEqual(options["env"]["VPNHUB_FRONTEND_MODE"], "desktop")
+        self.assertEqual(options["env"]["TUNNELBOARD_FRONTEND_MODE"], "desktop")
         self.assertNotIn("dev", arguments)
 
     def test_launcher_builds_before_starting_desktop(self):
@@ -62,6 +62,23 @@ class DesktopLauncherTestCase(unittest.TestCase):
 
         self.assertEqual(result, 0)
         self.assertEqual(calls, ["build", ("desktop", ["--tray-only"])])
+
+    def test_frozen_launcher_uses_bundled_frontend(self):
+        calls = []
+
+        with patch.object(LAUNCHER.sys, "frozen", True, create=True), patch.object(
+            LAUNCHER,
+            "build_frontend",
+            side_effect=lambda: calls.append("build"),
+        ), patch.object(
+            LAUNCHER,
+            "desktop_main",
+            side_effect=lambda arguments: calls.append(("desktop", arguments)) or 0,
+        ):
+            result = LAUNCHER.main(["--diagnose"])
+
+        self.assertEqual(result, 0)
+        self.assertEqual(calls, [("desktop", ["--diagnose"])])
 
 
 if __name__ == "__main__":

@@ -115,7 +115,7 @@ export class PyWebViewTransport implements ApplicationTransport {
 let bootstrapPromise: Promise<DesktopBootstrap | null> | null = null;
 
 export function desktopBootstrap(): DesktopBootstrap | null {
-  return window.__VPNHUB_DESKTOP__ ?? null;
+  return window.__TUNNELBOARD_DESKTOP__ ?? null;
 }
 
 export function resolveDesktopBootstrap(): Promise<DesktopBootstrap | null> {
@@ -123,8 +123,8 @@ export function resolveDesktopBootstrap(): Promise<DesktopBootstrap | null> {
   if (current) return Promise.resolve(current);
   if (bootstrapPromise) return bootstrapPromise;
   const desktopRequested =
-    new URLSearchParams(window.location.search).get('vpnhub_transport') === 'pywebview' ||
-    window.location.hash.includes('vpnhub_transport=pywebview');
+    new URLSearchParams(window.location.search).get('tunnelboard_transport') === 'pywebview' ||
+    window.location.hash.includes('tunnelboard_transport=pywebview');
   if (!desktopRequested) return Promise.resolve(null);
   bootstrapPromise = new Promise((resolve, reject) => {
     let connecting = false;
@@ -146,7 +146,7 @@ export function resolveDesktopBootstrap(): Promise<DesktopBootstrap | null> {
       try {
         const result = unwrap(await api.handshake(correlation()));
         const bootstrap = { token: result.token, api };
-        window.__VPNHUB_DESKTOP__ = bootstrap;
+        window.__TUNNELBOARD_DESKTOP__ = bootstrap;
         resolve(bootstrap);
       } catch (error) {
         bootstrapPromise = null;
@@ -157,7 +157,7 @@ export function resolveDesktopBootstrap(): Promise<DesktopBootstrap | null> {
     timeout = window.setTimeout(() => {
       cleanup();
       bootstrapPromise = null;
-      reject(new Error('VPN Hub could not finish starting. Close and reopen the application.'));
+      reject(new Error('TunnelBoard could not finish starting. Close and reopen the application.'));
     }, BRIDGE_READY_TIMEOUT_MS);
     void connect();
   });

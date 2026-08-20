@@ -7,8 +7,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from vpnhub.errors import VpnHubError
-from vpnhub.web import compiled_web_directory, create_server, main
+from tunnelboard.errors import TunnelBoardError
+from tunnelboard.web import compiled_web_directory, create_server, main
 
 
 CONFIGURATION = {
@@ -28,7 +28,7 @@ CONFIGURATION = {
 class IntegratedWebServerTestCase(unittest.TestCase):
     def test_a_missing_compiled_entry_point_stops_the_integrated_server(self):
         with tempfile.TemporaryDirectory() as temporary:
-            with self.assertRaisesRegex(VpnHubError, "scripts/build-web.sh"):
+            with self.assertRaisesRegex(TunnelBoardError, "scripts/build-web.sh"):
                 compiled_web_directory(Path(temporary))
 
     def test_the_server_is_created_with_the_selected_compiled_directory(self):
@@ -49,7 +49,7 @@ class IntegratedWebServerTestCase(unittest.TestCase):
 
     def test_repository_launchers_are_executable_and_the_build_stays_ignored(self):
         root = Path(__file__).resolve().parent.parent
-        for name in ("build-web.sh", "start-vpnhub.sh"):
+        for name in ("build-web.sh", "start-tunnelboard.sh"):
             self.assertTrue(os.access(root / "scripts" / name, os.X_OK))
         self.assertIn("web/build/", (root / ".gitignore").read_text(encoding="utf-8"))
 
@@ -66,7 +66,7 @@ class IntegratedWebServerTestCase(unittest.TestCase):
 
         self.assertIn("'style-src': ['self', 'unsafe-inline']", svelte_config)
         self.assertIn(
-            "process.env.VPNHUB_FRONTEND_MODE === 'desktop'", svelte_config
+            "process.env.TUNNELBOARD_FRONTEND_MODE === 'desktop'", svelte_config
         )
         self.assertIn(
             "desktopFrontend ? ['self', 'unsafe-eval'] : ['self']", svelte_config
@@ -182,7 +182,7 @@ class IntegratedWebServerTestCase(unittest.TestCase):
         ).read_text(encoding="utf-8")
 
         self.assertIn('class="application-menu"', page)
-        self.assertIn("About VPN Hub", page)
+        self.assertIn("About TunnelBoard", page)
         self.assertIn("Check for updates", page)
         self.assertIn("Coming soon", page)
         self.assertIn("Show in system tray", settings)
@@ -259,7 +259,7 @@ class IntegratedWebServerTestCase(unittest.TestCase):
 
     def test_macos_launcher_detaches_without_holding_a_terminal(self):
         root = Path(__file__).resolve().parent.parent
-        launcher = (root / "scripts/start-vpnhub.sh").read_text(encoding="utf-8")
+        launcher = (root / "scripts/start-tunnelboard.sh").read_text(encoding="utf-8")
         self.assertIn('\"$(uname -s)\" = \"Darwin\"', launcher)
         self.assertIn("nohup", launcher)
         self.assertIn("</dev/null", launcher)
@@ -267,8 +267,8 @@ class IntegratedWebServerTestCase(unittest.TestCase):
 
     def test_keyboard_interrupt_is_a_clean_server_shutdown(self):
         server = SimpleNamespace(run=lambda: (_ for _ in ()).throw(KeyboardInterrupt()))
-        with patch("vpnhub.web.create_server", return_value=server), patch.object(
-            sys, "argv", ["vpnhub-web"]
+        with patch("tunnelboard.web.create_server", return_value=server), patch.object(
+            sys, "argv", ["tunnelboard-web"]
         ):
             self.assertIsNone(main())
 

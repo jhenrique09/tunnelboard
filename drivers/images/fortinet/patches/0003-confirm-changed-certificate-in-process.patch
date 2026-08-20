@@ -43,15 +43,15 @@ diff --git a/src/tunnel.c b/src/tunnel.c
  		goto free_cert;
  	}
 +
-+	/* VPN Hub's private pinentry bridge lets the supervisor pause this exact
++	/* TunnelBoard's private pinentry bridge lets the supervisor pause this exact
 +	 * TLS verification while the operator compares the public fingerprint.
 +	 * The SAML cookie and this connection stay in the current process; nothing
 +	 * is accepted until the bridge returns the exact digest being verified. */
 +	if (tunnel->config->pinentry != NULL) {
 +		confirmation[0] = '\0';
 +		snprintf(confirmation_hint, sizeof(confirmation_hint),
-+		         "vpnhub_certificate_%s", digest_str);
-+		log_info("Waiting for VPN Hub to confirm the changed gateway certificate.\n");
++		         "tunnelboard_certificate_%s", digest_str);
++		log_info("Waiting for TunnelBoard to confirm the changed gateway certificate.\n");
 +		read_password(tunnel->config->pinentry, confirmation_hint,
 +		              "Gateway certificate SHA-256", confirmation,
 +		              sizeof(confirmation));
@@ -62,7 +62,7 @@ diff --git a/src/tunnel.c b/src/tunnel.c
 +				goto free_cert;
 +			}
 +			OPENSSL_cleanse(confirmation, sizeof(confirmation));
-+			log_info("Gateway certificate change confirmed by VPN Hub.\n");
++			log_info("Gateway certificate change confirmed by TunnelBoard.\n");
 +			ret = 0;
 +			goto free_cert;
 +		}

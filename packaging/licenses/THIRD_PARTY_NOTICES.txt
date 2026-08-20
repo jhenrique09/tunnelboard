@@ -1,8 +1,8 @@
-VPN Hub desktop distributions include third-party open-source components.
+TunnelBoard desktop distributions include third-party open-source components.
 
 The build manifest and SBOM shipped beside each artifact list the exact component
 versions. Their license texts and notices remain available from the corresponding
-installed Python and npm distributions and their upstream projects. VPN Hub does
+installed Python and npm distributions and their upstream projects. TunnelBoard does
 not remove or replace any notice carried inside those components.
 
 Core desktop components include Python, keyring and its platform dependencies,
@@ -13,7 +13,7 @@ SvelteKit, Vite, xterm.js, and their transitive dependencies.
 Lucide Icons
 ------------
 
-The VPN Hub frontend uses Lucide Icons. Lucide is licensed under the ISC License;
+The TunnelBoard frontend uses Lucide Icons. Lucide is licensed under the ISC License;
 the listed icons derived from Feather Icons are licensed under the MIT License.
 
 ISC License

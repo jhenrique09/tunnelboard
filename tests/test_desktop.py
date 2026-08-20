@@ -9,10 +9,10 @@ from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
 
-from vpnhub.app_paths import ApplicationPaths, RuntimeEnvironment
-from vpnhub.desktop import DesktopApplication, frozen_diagnostics
-from vpnhub.desktop_logging import desktop_output
-from vpnhub.errors import VpnHubError
+from tunnelboard.app_paths import ApplicationPaths, RuntimeEnvironment
+from tunnelboard.desktop import DesktopApplication, frozen_diagnostics
+from tunnelboard.desktop_logging import desktop_output
+from tunnelboard.errors import TunnelBoardError
 
 
 class Event:
@@ -48,7 +48,7 @@ class FakeWindow:
         self.hidden = 0
         self.restored = 0
         self.destroyed = 0
-        self.page_title = "VPN Hub · Connections"
+        self.page_title = "TunnelBoard · Connections"
         self.loaded_urls = []
 
     def get_current_url(self):
@@ -166,9 +166,9 @@ class DesktopApplicationTestCase(unittest.TestCase):
         (self.root / "docs/QUICK_START.md").write_text("# Quick start\n")
         (self.root / "packaging/icons").mkdir(parents=True)
         icon_name = {
-            "Darwin": "vpnhub.icns",
-            "Windows": "vpnhub.ico",
-        }.get(platform.system(), "vpnhub.png")
+            "Darwin": "tunnelboard.icns",
+            "Windows": "tunnelboard.ico",
+        }.get(platform.system(), "tunnelboard.png")
         self.icon_path = self.root / "packaging/icons" / icon_name
         self.icon_path.write_bytes(b"app-icon")
         self.paths = ApplicationPaths(
@@ -223,7 +223,7 @@ class DesktopApplicationTestCase(unittest.TestCase):
         self.assertEqual(application.run(), 0)
 
         self.assertFalse(webview.created[2]["hidden"])
-        self.assertIn("vpnhub_transport=pywebview", webview.created[1])
+        self.assertIn("tunnelboard_transport=pywebview", webview.created[1])
         self.assertEqual(
             webview.started_options["icon"],
             str(self.icon_path),
@@ -404,14 +404,14 @@ class DesktopApplicationTestCase(unittest.TestCase):
 
         development, _webview = self.application(dev_url="http://127.0.0.1:5173/")
         development.window = FakeWindow(
-            "http://127.0.0.1:5173/#vpnhub_transport=pywebview"
+            "http://127.0.0.1:5173/#tunnelboard_transport=pywebview"
         )
         self.assertTrue(development._origin_allowed())
 
     def test_asset_server_origin_is_pinned_before_the_bridge_is_injected(self):
         application, _webview = self.application()
         application.window = FakeWindow(
-            "http://127.0.0.1:43123/#vpnhub_transport=pywebview"
+            "http://127.0.0.1:43123/#tunnelboard_transport=pywebview"
         )
 
         application._before_load()
@@ -421,7 +421,7 @@ class DesktopApplicationTestCase(unittest.TestCase):
         self.assertFalse(application._origin_allowed())
 
     def test_non_loopback_dev_origin_is_refused(self):
-        with self.assertRaisesRegex(VpnHubError, "loopback HTTP origin"):
+        with self.assertRaisesRegex(TunnelBoardError, "loopback HTTP origin"):
             self.application(dev_url="https://example.com/")
 
     def test_importing_desktop_does_not_import_fastapi_or_uvicorn(self):
@@ -430,7 +430,7 @@ class DesktopApplicationTestCase(unittest.TestCase):
                 sys.executable,
                 "-c",
                 (
-                    "import sys; import vpnhub.desktop; "
+                    "import sys; import tunnelboard.desktop; "
                     "assert 'fastapi' not in sys.modules; "
                     "assert 'uvicorn' not in sys.modules"
                 ),
@@ -441,7 +441,7 @@ class DesktopApplicationTestCase(unittest.TestCase):
         self.assertEqual(result.returncode, 0)
 
     def test_frozen_diagnostics_refuse_a_checkout(self):
-        with self.assertRaisesRegex(VpnHubError, "bundled application"):
+        with self.assertRaisesRegex(TunnelBoardError, "bundled application"):
             frozen_diagnostics(self.paths)
 
     def test_checkout_desktop_output_stays_on_the_console(self):

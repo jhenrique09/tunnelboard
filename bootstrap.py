@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validate VPN Hub prerequisites and explicitly install pinned local tools."""
+"""Validate TunnelBoard prerequisites and explicitly install pinned local tools."""
 
 from __future__ import annotations
 
@@ -8,18 +8,18 @@ import platform
 import sys
 from pathlib import Path
 
-from vpnhub.core import DEFAULT_CONFIG, ensure_local_config, load_settings
-from vpnhub.errors import VpnHubError
-from vpnhub.installation import install_configured_sing_box
-from vpnhub.macos_helper import (
+from tunnelboard.core import DEFAULT_CONFIG, ensure_local_config, load_settings
+from tunnelboard.errors import TunnelBoardError
+from tunnelboard.installation import install_configured_sing_box
+from tunnelboard.macos_helper import (
     install_macos_privileged_helper,
     uninstall_macos_privileged_helper,
 )
-from vpnhub.prerequisites import check_prerequisites, human_report, json_report
+from tunnelboard.prerequisites import check_prerequisites, human_report, json_report
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Validate and prepare VPN Hub prerequisites.")
+    parser = argparse.ArgumentParser(description="Validate and prepare TunnelBoard prerequisites.")
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
     commands = parser.add_subparsers(dest="command", required=True)
 
@@ -65,7 +65,7 @@ def command_check(options: argparse.Namespace) -> int:
 def command_install(options: argparse.Namespace) -> int:
     settings = load_settings(options.config)
     if not options.yes and not confirm(
-        f"Download and install sing-box {settings.sing_box_version} into local VPN Hub storage?"
+        f"Download and install sing-box {settings.sing_box_version} into local TunnelBoard storage?"
     ):
         print("Installation cancelled.")
         return 1
@@ -80,10 +80,10 @@ def command_install(options: argparse.Namespace) -> int:
 
 def command_install_helper(options: argparse.Namespace) -> int:
     if platform.system() != "Darwin":
-        raise VpnHubError("the privileged routing helper is only used on macOS")
+        raise TunnelBoardError("the privileged routing helper is only used on macOS")
     settings = load_settings(options.config)
     if not options.yes and not confirm(
-        "Install the restricted VPN Hub helper with administrator approval? "
+        "Install the restricted TunnelBoard helper with administrator approval? "
         "The web API will remain unprivileged"
     ):
         print("Installation cancelled.")
@@ -99,10 +99,10 @@ def command_install_helper(options: argparse.Namespace) -> int:
 
 def command_uninstall_helper(options: argparse.Namespace) -> int:
     if platform.system() != "Darwin":
-        raise VpnHubError("the privileged routing helper is only used on macOS")
+        raise TunnelBoardError("the privileged routing helper is only used on macOS")
     settings = load_settings(options.config)
     if not options.yes and not confirm(
-        "Stop routing and remove the VPN Hub helper, its sing-box copy, logs, and "
+        "Stop routing and remove the TunnelBoard helper, its sing-box copy, logs, and "
         "/etc/resolver entries with administrator approval?"
     ):
         print("Removal cancelled.")
@@ -125,7 +125,7 @@ def main(arguments: list[str] | None = None) -> int:
             return command_install_helper(options)
         if options.command == "uninstall-routing-helper":
             return command_uninstall_helper(options)
-    except VpnHubError as error:
+    except TunnelBoardError as error:
         print(f"Error: {error}", file=sys.stderr)
         return 1
     return 2

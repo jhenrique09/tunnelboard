@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { userFacingError } from './userError';
 
 describe('userFacingError', () => {
-  const fallback = 'VPN Hub could not complete this action.';
+  const fallback = 'TunnelBoard could not complete this action.';
 
   it('replaces internal desktop and network details with operator-facing copy', () => {
     for (const message of [

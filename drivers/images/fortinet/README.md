@@ -1,15 +1,15 @@
 # `fortinet` driver image
 
 Fortinet SSL VPN, using `openfortivpn` built from a pinned source tag. This is the
-Fortinet driver VPN Hub ships, and the reason is evidence rather than preference:
+Fortinet driver TunnelBoard ships, and the reason is evidence rather than preference:
 
-- `pocs/forticlient-gui/FINDINGS.md` (in `vpnhub-doc`) mapped the official FortiClient daemon's local
+- `pocs/forticlient-gui/FINDINGS.md` (in `tunnelboard-docs`) mapped the official FortiClient daemon's local
   REST and WebSocket API completely, and then **withdrew** it as a container driver.
   Its `vpn` tunnel worker stops at `Get DBUS session bus address` and spins,
   allocating without bound — 8 MB at spawn, 1.1 GB at eight seconds, still rising —
   with almost no syscalls. That build's SSL-VPN worker is coupled to a desktop
   session, and satisfying one assumption only reveals the next.
-- `pocs/openfortivpn/FINDINGS.md` (in `vpnhub-doc`) then brought a SAML tunnel up against the same
+- `pocs/openfortivpn/FINDINGS.md` (in `tunnelboard-docs`) then brought a SAML tunnel up against the same
   gateway, with the sign-in in a browser on the host and no credentials in the image.
 
 The official client remains the better answer where a desktop actually exists, which
@@ -40,7 +40,7 @@ username, password, or one-time token in the process arguments:
 - the password and any later OTP are requested through openfortivpn's documented
   `--pinentry` interface;
 - the private pinentry child obtains each value from an owner-only Unix socket under
-  `/run/vpnhub`, then exits without logging it.
+  `/run/tunnelboard`, then exits without logging it.
 
 The host still owns the credential store and sends the challenge response over the
 driver control socket. No credential is copied into the image, environment, or a
@@ -74,7 +74,7 @@ and fails closed if recovery exceeds its deadline.
 ## The SAML callback, and why it is shaped this way
 
 The gateway redirects the operator's browser to `http://127.0.0.1:<sso_port>/?id=…`.
-VPN Hub defaults `sso_port` to 8020 and lets `/remote/info`-specific deployments
+TunnelBoard defaults `sso_port` to 8020 and lets `/remote/info`-specific deployments
 override it. Two consequences:
 
 - **The port is not ours to choose.** The architecture document preferred a host-side
@@ -139,7 +139,7 @@ port.
 ## Building
 
 ```sh
-python3 vpn.py drivers build fortinet
+python3 tunnelboard.py drivers build fortinet
 ```
 
 That works as-is. `digests.lock` holds optional overrides and the record of what the

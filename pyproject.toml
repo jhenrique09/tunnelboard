@@ -3,9 +3,9 @@ requires = ["setuptools>=80,<81"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "vpnhub-local"
-version = "0.1.0"
-description = "Local multi-vendor VPN route hub with a loopback-only web interface"
+name = "tunnelboard"
+version = "1.0"
+description = "Cross-platform desktop control center for multiple isolated VPN tunnels"
 requires-python = ">=3.10"
 dependencies = []
 
@@ -74,17 +74,17 @@ dev = ["httpx==0.28.1", "watchfiles==1.2.0"]
 packaging = ["PyInstaller==6.21.0"]
 
 [project.scripts]
-vpnhub-web = "vpnhub.web:main"
-vpnhub-tray = "vpnhub.tray:main"
-vpnhub-desktop = "vpnhub.desktop:main"
+tunnelboard-web = "tunnelboard.web:main"
+tunnelboard-tray = "tunnelboard.tray:main"
+tunnelboard-desktop = "tunnelboard.desktop:main"
 
 [tool.setuptools]
-packages = ["vpnhub", "vpnhub_tunnel_contract"]
+packages = ["tunnelboard", "tunnelboard_tunnel_contract"]
 
 # The host wheel carries the contract and never the agent or a vendor plugin.
 # Those are installed only inside the driver images they belong to.
 [tool.setuptools.package-dir]
-vpnhub_tunnel_contract = "drivers/contract/src/vpnhub_tunnel_contract"
+tunnelboard_tunnel_contract = "drivers/contract/src/tunnelboard_tunnel_contract"
 
 [tool.setuptools.package-data]
-vpnhub_tunnel_contract = ["schema/*.json"]
+tunnelboard_tunnel_contract = ["schema/*.json"]

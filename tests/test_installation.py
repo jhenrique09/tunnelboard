@@ -4,8 +4,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from vpnhub.installation import install_configured_sing_box
-from vpnhub.singbox import InstallationResult
+from tunnelboard.installation import install_configured_sing_box
+from tunnelboard.singbox import InstallationResult
 
 
 CONFIG = {

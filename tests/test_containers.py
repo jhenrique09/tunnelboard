@@ -5,23 +5,23 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from vpnhub.containers import ContainerService, DriverReportedFailure
-from vpnhub.core import load_settings
-from vpnhub.errors import VpnHubError
-from vpnhub.images import record_store
-from vpnhub.runtime import RuntimeAdapter
-from vpnhub.tunnel import DriverStatus
-from vpnhub_tunnel_contract import ErrorCode, Observation, TunnelState
+from tunnelboard.containers import ContainerService, DriverReportedFailure
+from tunnelboard.core import load_settings
+from tunnelboard.errors import TunnelBoardError
+from tunnelboard.images import record_store
+from tunnelboard.runtime import RuntimeAdapter
+from tunnelboard.tunnel import DriverStatus
+from tunnelboard_tunnel_contract import ErrorCode, Observation, TunnelState
 
 
 TRUSTED_IMAGE = "sha256:" + "a" * 64
 
 
-def inspection(state: dict, *, image: str = TRUSTED_IMAGE, project: str = "vpnhub-alpha") -> str:
+def inspection(state: dict, *, image: str = TRUSTED_IMAGE, project: str = "tunnelboard-alpha") -> str:
     """Render what `inspect_command` now returns: state, image identity, labels.
 
     The service refuses to read a container it cannot identify, so a fixture has to
-    look like one VPN Hub started rather than merely answer to the name.
+    look like one TunnelBoard started rather than merely answer to the name.
     """
     return json.dumps(
         {
@@ -115,7 +115,7 @@ class ContainerServiceTestCase(unittest.TestCase):
 
             service.start(settings, client)
             rendered = compose.read_text()
-            self.assertIn("container_name: vpnhub-alpha", rendered)
+            self.assertIn("container_name: tunnelboard-alpha", rendered)
             self.assertIn("127.0.0.1:1081:1080/tcp", rendered)
             resolver = compose.parent / "resolv.conf"
             resolver.write_text("nameserver 10.20.0.10\n", encoding="utf-8")
@@ -209,7 +209,7 @@ class ContainerServiceTestCase(unittest.TestCase):
             )
             runtime = RuntimeAdapter("docker", "docker", "docker-engine")
             ContainerService(runner, lambda _preference: runtime).remove(settings, client)
-            self.assertEqual(runner.calls[-1], ["docker", "rm", "--force", "vpnhub-alpha"])
+            self.assertEqual(runner.calls[-1], ["docker", "rm", "--force", "tunnelboard-alpha"])
 
     def test_a_foreign_container_is_reported_rather_than_removed(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -226,9 +226,9 @@ class ContainerServiceTestCase(unittest.TestCase):
             )
             runtime = RuntimeAdapter("docker", "docker", "docker-engine")
             service = ContainerService(runner, lambda _preference: runtime)
-            with self.assertRaisesRegex(VpnHubError, "VPN Hub did not start"):
+            with self.assertRaisesRegex(TunnelBoardError, "TunnelBoard did not start"):
                 service.remove(settings, client)
-            self.assertNotIn(["docker", "rm", "--force", "vpnhub-alpha"], runner.calls)
+            self.assertNotIn(["docker", "rm", "--force", "tunnelboard-alpha"], runner.calls)
 
     def test_wait_ready_requires_healthy_container_and_socks(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -237,7 +237,7 @@ class ContainerServiceTestCase(unittest.TestCase):
             runner = RecordingRunner([subprocess.CompletedProcess([], 0, state, "")])
             runtime = RuntimeAdapter("docker", "docker", "docker-engine")
             service = ContainerService(runner, lambda _preference: runtime)
-            with patch("vpnhub.containers.socks5_reachable", return_value=True):
+            with patch("tunnelboard.containers.socks5_reachable", return_value=True):
                 result = service.wait_ready(settings, client, timeout=1, interval=0)
             self.assertEqual(result["Health"]["Status"], "healthy")
 
@@ -247,7 +247,7 @@ class ContainerServiceTestCase(unittest.TestCase):
             now = [100.0]
             service = ContainerService(clock=lambda: now[0])
             with patch(
-                "vpnhub.containers.socks5_reachable",
+                "tunnelboard.containers.socks5_reachable",
                 side_effect=[True, False, True],
             ) as probe:
                 self.assertTrue(service._socks_reachable(client))
@@ -269,7 +269,7 @@ class ContainerServiceTestCase(unittest.TestCase):
             service = ContainerService(runner, lambda _preference: runtime)
 
             with patch(
-                "vpnhub.containers.socks5_reachable", side_effect=[False, True]
+                "tunnelboard.containers.socks5_reachable", side_effect=[False, True]
             ) as probe:
                 self.assertFalse(service._socks_reachable(client))
                 result = service.wait_ready(settings, client, timeout=1, interval=0)
@@ -302,7 +302,7 @@ class ContainerServiceTestCase(unittest.TestCase):
             )
 
             with patch(
-                "vpnhub.containers.socks5_reachable", return_value=False
+                "tunnelboard.containers.socks5_reachable", return_value=False
             ), self.assertRaisesRegex(
                 DriverReportedFailure, fingerprint
             ) as raised:
@@ -322,7 +322,7 @@ class ContainerServiceTestCase(unittest.TestCase):
             runner = RecordingRunner([gone] * 8)
             runtime = RuntimeAdapter("docker", "docker", "docker-engine")
             service = ContainerService(runner, lambda _preference: runtime)
-            with self.assertRaisesRegex(VpnHubError, "no longer present"):
+            with self.assertRaisesRegex(TunnelBoardError, "no longer present"):
                 service.wait_ready(settings, client, timeout=5, interval=0)
 
     def test_a_container_that_never_ran_is_not_reported_as_running(self):
@@ -335,8 +335,8 @@ class ContainerServiceTestCase(unittest.TestCase):
 
             runtime = RuntimeAdapter("docker", "docker", "docker-engine")
             service = ContainerService(runner, lambda _preference: runtime)
-            with patch("vpnhub.containers.socks5_reachable", return_value=False):
-                with self.assertRaisesRegex(VpnHubError, "last reported state was created"):
+            with patch("tunnelboard.containers.socks5_reachable", return_value=False):
+                with self.assertRaisesRegex(TunnelBoardError, "last reported state was created"):
                     service.wait_ready(settings, client, timeout=1, interval=0)
 
     def test_wait_ready_fails_after_bounded_restart_attempts(self):
@@ -355,8 +355,8 @@ class ContainerServiceTestCase(unittest.TestCase):
             # Without this the probe dials 127.0.0.1:1081 for real, and a container
             # already listening there makes wait_ready succeed instead of retrying.
             with (
-                patch("vpnhub.containers.socks5_reachable", return_value=False),
-                self.assertRaisesRegex(VpnHubError, "after 3 retries"),
+                patch("tunnelboard.containers.socks5_reachable", return_value=False),
+                self.assertRaisesRegex(TunnelBoardError, "after 3 retries"),
             ):
                 service.wait_ready(settings, client, timeout=1, interval=0)
 
@@ -387,7 +387,7 @@ class ContainerServiceTestCase(unittest.TestCase):
                 runner, lambda _preference: runtime
             ).stop_named(settings, client)
 
-            self.assertEqual(runner.calls, [["docker", "stop", "vpnhub-alpha"]])
+            self.assertEqual(runner.calls, [["docker", "stop", "tunnelboard-alpha"]])
 
     def test_stop_named_surfaces_the_runtime_failure(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -401,7 +401,7 @@ class ContainerServiceTestCase(unittest.TestCase):
             )
             runtime = RuntimeAdapter("docker", "docker", "docker-engine")
 
-            with self.assertRaisesRegex(VpnHubError, "container stop failed"):
+            with self.assertRaisesRegex(TunnelBoardError, "container stop failed"):
                 ContainerService(
                     runner, lambda _preference: runtime
                 ).stop_named(settings, client)
@@ -419,7 +419,7 @@ class ContainerServiceTestCase(unittest.TestCase):
 
             self.assertEqual(
                 runner.calls,
-                [["docker", "stop", "vpnhub-alpha", "vpnhub-beta"]],
+                [["docker", "stop", "tunnelboard-alpha", "tunnelboard-beta"]],
             )
 
     def test_route_activation_waits_until_every_selected_container_is_stopped(self):
@@ -472,7 +472,7 @@ class ContainerServiceTestCase(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             settings, client = self.make_settings(temporary)
             service = ContainerService()
-            with self.assertRaisesRegex(VpnHubError, "between 1 and 2000"):
+            with self.assertRaisesRegex(TunnelBoardError, "between 1 and 2000"):
                 service.logs(settings, client, tail=2001)
 
     def test_inspect_maps_safe_state_without_full_container_metadata(self):
@@ -493,7 +493,7 @@ class ContainerServiceTestCase(unittest.TestCase):
             )
             runtime = RuntimeAdapter("docker", "docker", "docker-engine")
             service = ContainerService(runner, lambda _preference: runtime)
-            with patch("vpnhub.containers.socks5_reachable", return_value=True):
+            with patch("tunnelboard.containers.socks5_reachable", return_value=True):
                 observation = service.inspect(settings, client)
             self.assertEqual(observation.status, "connected")
             self.assertEqual(observation.restart_count, 3)
@@ -503,7 +503,7 @@ class ContainerServiceTestCase(unittest.TestCase):
 
     def test_a_container_running_another_image_is_not_read_as_ours(self):
         # A container name is not proof of anything: whatever can reach the daemon
-        # can create one called vpnhub-<client>. The image it runs is what settles it.
+        # can create one called tunnelboard-<client>. The image it runs is what settles it.
         with tempfile.TemporaryDirectory() as temporary:
             settings, client = self.make_settings(temporary)
             record_store(Path(temporary)).record(client.driver, TRUSTED_IMAGE)
@@ -517,7 +517,7 @@ class ContainerServiceTestCase(unittest.TestCase):
             self.assertEqual(observation.status, "untrusted")
             self.assertEqual(observation.identity, "foreign_image")
             self.assertTrue(observation.container_running)
-            self.assertIn("an image VPN Hub did not build", observation.error)
+            self.assertIn("an image TunnelBoard did not build", observation.error)
 
     def test_a_container_outside_the_compose_project_is_not_ours_either(self):
         with tempfile.TemporaryDirectory() as temporary:

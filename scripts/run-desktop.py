@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from vpnhub.desktop import main as desktop_main
+from tunnelboard.desktop import main as desktop_main
 
 
 def build_frontend(*, root: Path = ROOT, runner=subprocess.run) -> None:
@@ -23,7 +23,7 @@ def build_frontend(*, root: Path = ROOT, runner=subprocess.run) -> None:
     if npm is None:
         raise SystemExit("Error: npm is required to build the desktop frontend")
     environment = dict(os.environ)
-    environment["VPNHUB_FRONTEND_MODE"] = "desktop"
+    environment["TUNNELBOARD_FRONTEND_MODE"] = "desktop"
     result = runner(
         [npm, "--prefix", "web", "run", "build"],
         cwd=root,
@@ -39,7 +39,8 @@ def build_frontend(*, root: Path = ROOT, runner=subprocess.run) -> None:
 
 
 def main(arguments: list[str] | None = None) -> int:
-    build_frontend()
+    if not getattr(sys, "frozen", False):
+        build_frontend()
     return desktop_main(arguments)
 
 

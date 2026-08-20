@@ -18,19 +18,19 @@ import urllib.parse
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
-import vpnhub  # noqa: F401  installs the contract source path in a bare checkout
+import tunnelboard  # noqa: F401  installs the contract source path in a bare checkout
 
 for _source in ("drivers/agent/src", "drivers/plugins/azure/src"):
     _path = str(Path(__file__).resolve().parent.parent / _source)
     if _path not in sys.path:
         sys.path.insert(0, _path)
 
-from vpnhub_tunnel_agent.plugin import PluginContext  # noqa: E402
-from vpnhub_tunnel_agent.callback import SUCCESS_CALLBACK_BODY  # noqa: E402
-from vpnhub_tunnel_azure import entra, profile as profiles  # noqa: E402
-from vpnhub_tunnel_azure.driver import SIGN_IN_EXPIRY, AzurePlugin  # noqa: E402
-from vpnhub_tunnel_agent.management import ManagementClient, quote  # noqa: E402
-from vpnhub_tunnel_contract import (  # noqa: E402
+from tunnelboard_tunnel_agent.plugin import PluginContext  # noqa: E402
+from tunnelboard_tunnel_agent.callback import SUCCESS_CALLBACK_BODY  # noqa: E402
+from tunnelboard_tunnel_azure import entra, profile as profiles  # noqa: E402
+from tunnelboard_tunnel_azure.driver import SIGN_IN_EXPIRY, AzurePlugin  # noqa: E402
+from tunnelboard_tunnel_agent.management import ManagementClient, quote  # noqa: E402
+from tunnelboard_tunnel_contract import (  # noqa: E402
     AuthMethod,
     ChallengeResponse,
     DriverConfig,
@@ -146,8 +146,8 @@ class ProfileParsingTest(unittest.TestCase):
         self.assertIsNone(parsed.certificate_name)
         rendered = profiles.render_openvpn(
             parsed,
-            management_socket="/run/vpnhub/management.sock",
-            tmp_dir="/run/vpnhub/tmp",
+            management_socket="/run/tunnelboard/management.sock",
+            tmp_dir="/run/tunnelboard/tmp",
         )
         self.assertNotIn("verify-x509-name", rendered)
 
@@ -180,13 +180,13 @@ class RenderedProfileTest(unittest.TestCase):
     def rendered(self, **overrides) -> str:
         return profiles.render_openvpn(
             profiles.parse(azure_xml(**overrides)),
-            management_socket="/run/vpnhub/management.sock",
-            tmp_dir="/run/vpnhub/tmp",
+            management_socket="/run/tunnelboard/management.sock",
+            tmp_dir="/run/tunnelboard/tmp",
         )
 
     def test_the_client_uses_the_private_runtime_tmpfs(self):
         rendered = self.rendered()
-        self.assertIn("tmp-dir /run/vpnhub/tmp", rendered)
+        self.assertIn("tmp-dir /run/tunnelboard/tmp", rendered)
         self.assertNotIn("persist-key", rendered)
 
     def test_the_control_channel_options_the_gateway_requires_are_present(self):
@@ -226,8 +226,8 @@ class RenderedProfileTest(unittest.TestCase):
     def test_pushed_dns_is_applied_by_the_driver_owned_hook(self):
         rendered = self.rendered()
         self.assertIn("script-security 2", rendered)
-        self.assertIn("up /usr/local/bin/vpnhub-dns-hook", rendered)
-        self.assertIn("down /usr/local/bin/vpnhub-dns-hook", rendered)
+        self.assertIn("up /usr/local/bin/tunnelboard-dns-hook", rendered)
+        self.assertIn("down /usr/local/bin/tunnelboard-dns-hook", rendered)
 
     def test_profile_dns_is_exposed_to_the_driver_owned_hook(self):
         rendered = self.rendered(dnsservers=("10.20.0.10", "10.20.0.11"))
@@ -428,7 +428,7 @@ class ManagementProtocolTest(unittest.IsolatedAsyncioTestCase):
             )
 
         management = ManagementClient(
-            "/run/vpnhub/management.sock", on_password=on_password
+            "/run/tunnelboard/management.sock", on_password=on_password
         )
 
         async def record(command: str) -> None:
@@ -513,7 +513,7 @@ class DriverTest(unittest.IsolatedAsyncioTestCase):
     async def test_a_sign_in_cannot_be_answered_by_submitting_a_value(self):
         driver = plugin()
         driver._challenge = __import__(
-            "vpnhub_tunnel_contract", fromlist=["Challenge"]
+            "tunnelboard_tunnel_contract", fromlist=["Challenge"]
         ).Challenge("a" * 22, AuthMethod.OIDC, "Sign in", 600, 2023)
         with self.assertRaises(ValueError) as raised:
             await driver.submit_auth(ChallengeResponse("a" * 22, {"code": "x"}))
@@ -572,7 +572,7 @@ class DriverTest(unittest.IsolatedAsyncioTestCase):
         driver._launch = _done  # type: ignore[method-assign]
 
         worker = AsyncMock(return_value=tokens)
-        with patch("vpnhub_tunnel_azure.driver.asyncio.to_thread", worker):
+        with patch("tunnelboard_tunnel_azure.driver.asyncio.to_thread", worker):
             await driver._redeem()
 
         worker.assert_awaited_once()
@@ -598,7 +598,7 @@ class DriverTest(unittest.IsolatedAsyncioTestCase):
             username="ana@example.com",
         )
         driver._management = ManagementClient(
-            "/run/vpnhub/management.sock", on_password=driver._answer_password
+            "/run/tunnelboard/management.sock", on_password=driver._answer_password
         )
         driver._management.send = lambda command: sent.append(command) or _done()
 

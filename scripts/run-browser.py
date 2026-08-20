@@ -13,13 +13,13 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from vpnhub.app_paths import ApplicationPaths
-from vpnhub.errors import VpnHubError
-from vpnhub.web import create_server
+from tunnelboard.app_paths import ApplicationPaths
+from tunnelboard.errors import TunnelBoardError
+from tunnelboard.web import create_server
 
 
 def parser() -> argparse.ArgumentParser:
-    result = argparse.ArgumentParser(description="Run VPN Hub in the local browser.")
+    result = argparse.ArgumentParser(description="Run TunnelBoard in the local browser.")
     result.add_argument("--config", type=Path)
     result.add_argument("--port", type=int, default=8844)
     result.add_argument("--open-browser", action="store_true")
@@ -52,7 +52,7 @@ def main(arguments: list[str] | None = None) -> int:
         return 0
     except KeyboardInterrupt:
         return 0
-    except (OSError, VpnHubError) as error:
+    except (OSError, TunnelBoardError) as error:
         print(f"Error: {error}", file=sys.stderr)
         return 1
 

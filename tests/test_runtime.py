@@ -3,8 +3,8 @@ import subprocess
 import unittest
 from pathlib import Path
 
-from vpnhub.errors import VpnHubError
-from vpnhub.runtime import (
+from tunnelboard.errors import TunnelBoardError
+from tunnelboard.runtime import (
     RuntimeAdapter,
     RuntimeFailure,
     RuntimeProbeError,
@@ -109,7 +109,7 @@ class RuntimeAdapterTestCase(unittest.TestCase):
                 ),
             }
         )
-        with self.assertRaisesRegex(VpnHubError, "compose missing"):
+        with self.assertRaisesRegex(TunnelBoardError, "compose missing"):
             inspect_docker("docker", runner)
 
     def test_podman_discovery_requires_external_compose_provider(self):
@@ -124,48 +124,48 @@ class RuntimeAdapterTestCase(unittest.TestCase):
                 ),
             }
         )
-        with self.assertRaisesRegex(VpnHubError, "no compose provider"):
+        with self.assertRaisesRegex(TunnelBoardError, "no compose provider"):
             inspect_podman("podman", runner)
 
     def test_runtime_commands_use_selected_executable(self):
         adapter = RuntimeAdapter("podman", "/opt/bin/podman", "podman")
-        compose = adapter.compose_command("vpnhub-acme", Path("compose.yaml"))
-        self.assertEqual(compose[:4], ["/opt/bin/podman", "compose", "--project-name", "vpnhub-acme"])
-        inspect = adapter.inspect_command("vpnhub-acme")
+        compose = adapter.compose_command("tunnelboard-acme", Path("compose.yaml"))
+        self.assertEqual(compose[:4], ["/opt/bin/podman", "compose", "--project-name", "tunnelboard-acme"])
+        inspect = adapter.inspect_command("tunnelboard-acme")
         self.assertEqual(inspect[:3], ["/opt/bin/podman", "inspect", "--format"])
-        self.assertEqual(inspect[-1], "vpnhub-acme")
+        self.assertEqual(inspect[-1], "tunnelboard-acme")
         self.assertEqual(
-            adapter.stop_command("vpnhub-acme"),
-            ["/opt/bin/podman", "stop", "vpnhub-acme"],
+            adapter.stop_command("tunnelboard-acme"),
+            ["/opt/bin/podman", "stop", "tunnelboard-acme"],
         )
         self.assertEqual(
-            adapter.stop_many_command(("vpnhub-acme", "vpnhub-beta")),
-            ["/opt/bin/podman", "stop", "vpnhub-acme", "vpnhub-beta"],
+            adapter.stop_many_command(("tunnelboard-acme", "tunnelboard-beta")),
+            ["/opt/bin/podman", "stop", "tunnelboard-acme", "tunnelboard-beta"],
         )
         self.assertEqual(
-            adapter.exec_command("vpnhub-acme", ["/bin/sh"], True),
-            ["/opt/bin/podman", "exec", "-it", "vpnhub-acme", "/bin/sh"],
+            adapter.exec_command("tunnelboard-acme", ["/bin/sh"], True),
+            ["/opt/bin/podman", "exec", "-it", "tunnelboard-acme", "/bin/sh"],
         )
         self.assertEqual(
-            adapter.published_port_command("vpnhub-acme", 1080),
-            ["/opt/bin/podman", "port", "vpnhub-acme", "1080/tcp"],
+            adapter.published_port_command("tunnelboard-acme", 1080),
+            ["/opt/bin/podman", "port", "tunnelboard-acme", "1080/tcp"],
         )
         self.assertEqual(
-            adapter.container_labels_command("vpnhub-acme"),
+            adapter.container_labels_command("tunnelboard-acme"),
             [
                 "/opt/bin/podman",
                 "inspect",
                 "--format",
                 "{{json .Config.Labels}}",
-                "vpnhub-acme",
+                "tunnelboard-acme",
             ],
         )
 
     def test_a_driver_state_volume_can_be_removed_explicitly(self):
         adapter = RuntimeAdapter("docker", "docker", "docker-engine")
         self.assertEqual(
-            adapter.volume_remove_command("vpnhub-pangolin-3-state"),
-            ["docker", "volume", "rm", "vpnhub-pangolin-3-state"],
+            adapter.volume_remove_command("tunnelboard-pangolin-3-state"),
+            ["docker", "volume", "rm", "tunnelboard-pangolin-3-state"],
         )
 
 

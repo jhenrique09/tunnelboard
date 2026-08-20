@@ -3,15 +3,15 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "vpnhub-tunnel-pangolin"
-version = "1.0.0"
-description = "Pangolin plugin for the VPN Hub tunnel driver agent, built on the official CLI"
+name = "tunnelboard-tunnel-pangolin"
+version = "1.0"
+description = "Pangolin plugin for the TunnelBoard tunnel driver agent, built on the official CLI"
 requires-python = ">=3.11"
-dependencies = ["vpnhub-tunnel-agent==1.0.0"]
+dependencies = ["tunnelboard-tunnel-agent==1.0"]
 
-[project.entry-points.vpnhub_tunnel_drivers]
-pangolin = "vpnhub_tunnel_pangolin.driver:PangolinPlugin"
+[project.entry-points.tunnelboard_tunnel_drivers]
+pangolin = "tunnelboard_tunnel_pangolin.driver:PangolinPlugin"
 
 [tool.setuptools]
 package-dir = { "" = "src" }
-packages = ["vpnhub_tunnel_pangolin"]
+packages = ["tunnelboard_tunnel_pangolin"]

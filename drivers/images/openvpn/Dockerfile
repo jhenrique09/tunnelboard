@@ -1,4 +1,4 @@
-# VPN Hub tunnel driver image: OpenVPN 2, the client that runs headless.
+# TunnelBoard tunnel driver image: OpenVPN 2, the client that runs headless.
 #
 # Build context is `drivers/`, so the contract, the agent and this plugin are all
 # reachable without a package index.
@@ -86,8 +86,8 @@ COPY --from=builder /pyroot /
 
 # Read-only mounts and ephemeral state. Nothing durable lives in the image, and the
 # derived profile the driver renders is written under /run.
-RUN mkdir -p /vpnhub/config /run/vpnhub \
- && chmod 700 /run/vpnhub
+RUN mkdir -p /tunnelboard/config /run/tunnelboard \
+ && chmod 700 /run/tunnelboard
 
 # Record what this build actually produced, so a running container can be asked
 # what it is without trusting the tag it was started from.
@@ -96,20 +96,20 @@ RUN set -eu; \
       echo "openvpn=$(openvpn --version | head -n 1)"; \
       echo "architecture=$(dpkg --print-architecture)"; \
       echo "python=$(python3 --version)"; \
-      echo "agent=$(python3 -c "import importlib.metadata as m; print(m.version('vpnhub-tunnel-agent'))")"; \
-      echo "contract=$(python3 -c "import importlib.metadata as m; print(m.version('vpnhub-tunnel-contract'))")"; \
-    } > /vpnhub/build-metadata
+      echo "agent=$(python3 -c "import importlib.metadata as m; print(m.version('tunnelboard-tunnel-agent'))")"; \
+      echo "contract=$(python3 -c "import importlib.metadata as m; print(m.version('tunnelboard-tunnel-contract'))")"; \
+    } > /tunnelboard/build-metadata
 
-LABEL io.vpnhub.driver.kind="openvpn" \
-      io.vpnhub.driver.contract="1" \
-      io.vpnhub.driver.publishable="false"
+LABEL com.tunnelboard.driver.kind="openvpn" \
+      com.tunnelboard.driver.contract="1" \
+      com.tunnelboard.driver.publishable="false"
 
 # tini reaps whatever the client leaves behind. The agent runs as PID 2 rather than
 # PID 1 for exactly that reason.
-ENTRYPOINT ["/usr/bin/tini", "--", "vpnhub-driver"]
-CMD ["serve", "--config", "/vpnhub/config/driver.json"]
+ENTRYPOINT ["/usr/bin/tini", "--", "tunnelboard-driver"]
+CMD ["serve", "--config", "/tunnelboard/config/driver.json"]
 
 # Health is the agent's own conjunction: connected, kill switch loaded, endpoint
 # accepting. It contacts no third-party service.
 HEALTHCHECK --interval=10s --timeout=5s --start-period=30s --retries=3 \
-  CMD ["vpnhub-driver", "health"]
+  CMD ["tunnelboard-driver", "health"]

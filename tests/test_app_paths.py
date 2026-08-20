@@ -3,8 +3,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from vpnhub.app_paths import ApplicationPaths, RuntimeEnvironment
-from vpnhub.errors import VpnHubError
+from tunnelboard.app_paths import ApplicationPaths, RuntimeEnvironment
+from tunnelboard.errors import TunnelBoardError
 
 
 class ApplicationPathsTestCase(unittest.TestCase):
@@ -17,7 +17,7 @@ class ApplicationPathsTestCase(unittest.TestCase):
             self.assertEqual(paths.resources_root, root.resolve())
             self.assertEqual(paths.data_root, root.resolve())
             self.assertEqual(paths.web, root.resolve() / "web/build")
-            self.assertEqual(paths.database, root.resolve() / "data/vpnhub.sqlite3")
+            self.assertEqual(paths.database, root.resolve() / "data/tunnelboard.sqlite3")
 
     def test_bundled_data_locations_are_platform_specific(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -28,22 +28,22 @@ class ApplicationPathsTestCase(unittest.TestCase):
                 (
                     "Darwin",
                     {},
-                    home / "Library/Application Support/VPN Hub",
+                    home / "Library/Application Support/TunnelBoard",
                 ),
                 (
                     "Linux",
                     {},
-                    home / ".local/share/vpnhub",
+                    home / ".local/share/tunnelboard",
                 ),
                 (
                     "Linux",
                     {"XDG_DATA_HOME": str(root / "XDG Data")},
-                    root / "XDG Data/vpnhub",
+                    root / "XDG Data/tunnelboard",
                 ),
                 (
                     "Windows",
                     {"LOCALAPPDATA": str(root / "Local App Data")},
-                    root / "Local App Data/VPN Hub",
+                    root / "Local App Data/TunnelBoard",
                 ),
             )
             for system, environ, expected in cases:
@@ -93,9 +93,9 @@ class ApplicationPathsTestCase(unittest.TestCase):
             (data / "clients.json").mkdir()
             paths = ApplicationPaths(RuntimeEnvironment.BUNDLED, resources, data)
 
-            with self.assertRaisesRegex(VpnHubError, "invalid configuration path"):
+            with self.assertRaisesRegex(TunnelBoardError, "invalid configuration path"):
                 paths.initialize_data()
 
     def test_windows_requires_local_app_data(self):
-        with self.assertRaisesRegex(VpnHubError, "LOCALAPPDATA"):
+        with self.assertRaisesRegex(TunnelBoardError, "LOCALAPPDATA"):
             ApplicationPaths.platform_data_root(system="Windows", environ={})

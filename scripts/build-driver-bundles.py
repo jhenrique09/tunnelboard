@@ -11,8 +11,8 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from vpnhub.driver_bundles import build_driver_bundles
-from vpnhub.errors import VpnHubError
+from tunnelboard.driver_bundles import build_driver_bundles
+from tunnelboard.errors import TunnelBoardError
 
 
 def parser() -> argparse.ArgumentParser:
@@ -32,7 +32,7 @@ def main(arguments: list[str] | None = None) -> int:
             release_version=options.version,
             host_target=options.host_target,
         )
-    except (OSError, VpnHubError) as error:
+    except (OSError, TunnelBoardError) as error:
         print(f"Error: {error}", file=sys.stderr)
         return 1
     print(f"Driver image manifest: {manifest}")

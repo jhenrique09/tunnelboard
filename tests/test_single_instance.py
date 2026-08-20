@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from vpnhub.single_instance import SingleInstance
+from tunnelboard.single_instance import SingleInstance
 
 
 class SingleInstanceTestCase(unittest.TestCase):

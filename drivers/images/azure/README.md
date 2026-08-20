@@ -43,7 +43,7 @@ whole command through a 1024-byte accumulator. A long token is first rejected as
 parameter and, after the accumulator wraps, its tail can be mistaken for a second
 command. The third patch makes the parameter match `USER_PASS_LEN` and gives the
 complete quoted command an 8192-byte line. The management endpoint remains a private
-Unix socket under `/run/vpnhub`; no TCP management port is opened.
+Unix socket under `/run/tunnelboard`; no TCP management port is opened.
 
 The build fails if a patch stops applying, and then greps for the constant. That is
 not belt and braces: a silently skipped patch produces a binary that fails at connect
@@ -65,9 +65,9 @@ authentication meets the same 2 KB ceiling.
   `127.0.0.1:2023:2023/tcp` for the Entra sign-in redirect.
 
 No `--privileged`, and none of the PPP device-cgroup work the Fortinet driver needs.
-The generated OpenVPN profile points temporary files at `/run/vpnhub/tmp`, a private
+The generated OpenVPN profile points temporary files at `/run/tunnelboard/tmp`, a private
 directory on the container's ephemeral `/run` tmpfs, because the root filesystem
-remains read-only. Its only OpenVPN hook is the image-owned `vpnhub-dns-hook`, which
+remains read-only. Its only OpenVPN hook is the image-owned `tunnelboard-dns-hook`, which
 applies validated DNS addresses from the downloaded Azure profile or pushed by the
 gateway inside the container, and restores Docker's resolver when the tunnel goes
 down. The generated Compose project mounts only its `resolv.conf` file as writable;
@@ -76,7 +76,7 @@ root remains read-only.
 
 This is the same runtime envelope as the generic `openvpn` image: Ubuntu base,
 offline-built agent/contract/plugin wheels, `tini`, `nftables`, `iproute2`, a Unix
-management socket under `/run/vpnhub`, the agent-owned healthcheck, and no compiler,
+management socket under `/run/tunnelboard`, the agent-owned healthcheck, and no compiler,
 package cache, HTTP framework or database in the final stage. The intentional
 differences are the locally compiled OpenVPN binary, its two reviewed patches, and
 the Azure plugin that owns Entra authentication.
@@ -84,7 +84,7 @@ the Azure plugin that owns Entra authentication.
 ## Building
 
 ```sh
-python3 vpn.py drivers build azure
+python3 tunnelboard.py drivers build azure
 ```
 
 As with the generic image, the build works without overrides and records the image
@@ -111,8 +111,8 @@ allows the token service on TCP 443 so the driver can exchange the authorization
 before a tunnel interface exists.
 
 A successful redirect uses the agent's shared callback page, also used after a
-Fortinet SAML callback. It tells the operator that the tab can be closed and that VPN
-Hub will continue establishing the connection. Browsers do not let this page close a
+Fortinet SAML callback. It tells the operator that the tab can be closed and that
+TunnelBoard will continue establishing the connection. Browsers do not let this page close a
 tab opened externally by the operating system. Failure and stale-link pages remain
 visible so their explanation is not lost.
 

@@ -16,16 +16,16 @@ import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
 
-import vpnhub  # noqa: F401  installs the contract source path in a bare checkout
+import tunnelboard  # noqa: F401  installs the contract source path in a bare checkout
 
 for _source in ("drivers/agent/src", "drivers/plugins/fortinet/src"):
     _path = str(Path(__file__).resolve().parent.parent / _source)
     if _path not in sys.path:
         sys.path.insert(0, _path)
 
-from vpnhub_tunnel_agent.plugin import PluginContext  # noqa: E402
-from vpnhub_tunnel_agent.callback import SUCCESS_CALLBACK_RESPONSE  # noqa: E402
-from vpnhub_tunnel_contract import (  # noqa: E402
+from tunnelboard_tunnel_agent.plugin import PluginContext  # noqa: E402
+from tunnelboard_tunnel_agent.callback import SUCCESS_CALLBACK_RESPONSE  # noqa: E402
+from tunnelboard_tunnel_contract import (  # noqa: E402
     AuthMethod,
     ChallengeResponse,
     ContractError,
@@ -33,7 +33,7 @@ from vpnhub_tunnel_contract import (  # noqa: E402
     ErrorCode,
     TunnelState,
 )
-from vpnhub_tunnel_fortinet.driver import (  # noqa: E402
+from tunnelboard_tunnel_fortinet.driver import (  # noqa: E402
     CERTIFICATE_CONFIRMATION_TIMEOUT,
     FortinetPlugin,
     SAML_CALLBACK_TIMEOUT,
@@ -41,7 +41,7 @@ from vpnhub_tunnel_fortinet.driver import (  # noqa: E402
     _fortinet_callback_response,
     find_ppp_interface,
 )
-from vpnhub_tunnel_fortinet.pinentry import PINENTRY_BINARY, run as run_pinentry  # noqa: E402
+from tunnelboard_tunnel_fortinet.pinentry import PINENTRY_BINARY, run as run_pinentry  # noqa: E402
 
 
 def config(**overrides) -> DriverConfig:
@@ -336,7 +336,7 @@ class SignInFlowTest(unittest.IsolatedAsyncioTestCase):
 
         driver = plugin(authentication=AuthMethod.SAML, options={"sso_port": 8020})
         with (
-            patch("vpnhub_tunnel_fortinet.driver.LoopbackBridge", RecordingBridge),
+            patch("tunnelboard_tunnel_fortinet.driver.LoopbackBridge", RecordingBridge),
             patch.object(driver, "_launch", new=AsyncMock()),
         ):
             await driver.start()
@@ -401,7 +401,7 @@ class SignInFlowTest(unittest.IsolatedAsyncioTestCase):
             await driver.start()
             challenge = (await driver.observe()).challenge
             with patch(
-                "vpnhub_tunnel_fortinet.driver.SupervisedProcess",
+                "tunnelboard_tunnel_fortinet.driver.SupervisedProcess",
                 RecordingProcess,
             ):
                 await driver.submit_auth(
@@ -422,7 +422,7 @@ class SignInFlowTest(unittest.IsolatedAsyncioTestCase):
     async def test_a_saml_sign_in_cannot_be_answered_by_submitting_a_value(self):
         driver = plugin(authentication=AuthMethod.SAML, options={"sso_port": 8020})
         driver._challenge = __import__(
-            "vpnhub_tunnel_contract", fromlist=["Challenge"]
+            "tunnelboard_tunnel_contract", fromlist=["Challenge"]
         ).Challenge("s" * 22, AuthMethod.SAML, "Sign in", 300, 8020)
         with self.assertRaises(ValueError) as raised:
             await driver.submit_auth(ChallengeResponse("s" * 22, {"cookie": "x"}))
@@ -439,7 +439,7 @@ class SignInFlowTest(unittest.IsolatedAsyncioTestCase):
             submit_certificate=AsyncMock(),
         )
         with patch(
-            "vpnhub_tunnel_fortinet.driver.find_ppp_interface",
+            "tunnelboard_tunnel_fortinet.driver.find_ppp_interface",
             return_value=None,
         ):
             state = await driver.observe()
@@ -549,7 +549,7 @@ class PinentryProtocolTest(unittest.TestCase):
     def test_certificate_hint_carries_only_the_public_digest(self):
         digest = "b" * 64
         requested, _output = self.exchange(
-            f"vpnhub_certificate_{digest}", digest
+            f"tunnelboard_certificate_{digest}", digest
         )
         self.assertEqual(requested, [f"certificate:{digest}"])
 

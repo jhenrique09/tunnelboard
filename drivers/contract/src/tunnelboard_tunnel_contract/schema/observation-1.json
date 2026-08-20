@@ -1,0 +1,88 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tunnelboard.local/schema/observation-1.json",
+  "title": "TunnelBoard tunnel driver observation, contract version 1",
+  "description": "The bounded status document returned by `tunnelboard-driver status --json`. The same document reaches operation records and the UI, so it must contain no secrets and no complete SAML URL.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["contract_version", "state", "kind", "client"],
+  "properties": {
+    "contract_version": { "const": "1" },
+    "state": {
+      "enum": [
+        "stopped",
+        "starting",
+        "auth_required",
+        "connecting",
+        "connected",
+        "degraded",
+        "failed",
+        "stopping",
+        "unknown"
+      ]
+    },
+    "kind": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,62}$" },
+    "client": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,62}$" },
+    "killswitch_active": { "type": "boolean" },
+    "proxy_listening": { "type": "boolean" },
+    "tunnel_interface": { "type": ["string", "null"], "maxLength": 32 },
+    "connected_since": { "type": ["string", "null"], "maxLength": 64 },
+    "restart_count": { "type": "integer", "minimum": 0 },
+    "last_health_at": { "type": ["string", "null"], "maxLength": 64 },
+    "error_code": {
+      "enum": [
+        "none",
+        "config_invalid",
+        "endpoint_unreachable",
+        "certificate_rejected",
+        "credentials_rejected",
+        "auth_timeout",
+        "auth_cancelled",
+        "tunnel_setup_failed",
+        "tunnel_lost",
+        "killswitch_failed",
+        "proxy_failed",
+        "vendor_process_failed",
+        "unsupported_profile",
+        "internal"
+      ],
+      "description": "A stable code. Raw vendor, D-Bus, pppd, nftables, and proxy errors are sanitized into one of these before leaving the container."
+    },
+    "message": { "type": "string", "maxLength": 500 },
+    "gateway_certificate_sha256": {
+      "type": ["string", "null"],
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "A public gateway certificate fingerprint discovered by the driver. It is not session material and may be persisted as an explicit certificate pin."
+    },
+    "healthy": {
+      "type": "boolean",
+      "description": "Derived: connected AND kill switch active AND proxy listening. A running process is never sufficient."
+    },
+    "challenge": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["id", "method"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[A-Za-z0-9_-]{16,128}$" },
+        "method": { "enum": ["password", "certificate", "otp", "saml", "oidc", "device"] },
+        "prompt": { "type": "string", "maxLength": 200 },
+        "expires_in": { "type": "integer", "minimum": 1, "maximum": 900 },
+        "callback_port": { "type": ["integer", "null"], "minimum": 1, "maximum": 65535 },
+        "sign_in_url": {
+          "type": ["string", "null"],
+          "maxLength": 2048,
+          "pattern": "^https://",
+          "description": "Set only by a driver whose sign-in address it alone can build, such as an OAuth authorize URL carrying its own PKCE challenge. Not a credential, and dropped from the operation record once the sign-in settles."
+        },
+        "gateway_certificate_sha256": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "Public gateway certificate identity awaiting explicit operator confirmation."
+        }
+      }
+    }
+  }
+}

@@ -12,18 +12,18 @@ from httpx import ASGITransport, AsyncClient
 from starlette.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
-from vpnhub.api import create_app
-from vpnhub.clients import ClientFileStore, ClientService
-from vpnhub.credentials import MemoryCredentialStore
-from vpnhub.containers import ContainerObservation
-from vpnhub.operations import OperationExecutor, OperationStore
-from vpnhub.prerequisites import CheckResult, PrerequisiteReport
-from vpnhub.preferences import ApplicationPreferences
-from vpnhub.singbox import InstallationResult
-from vpnhub.storage import ConfigRepository
-from vpnhub.route_apply import RouteApplyStatus
-from vpnhub.runtime import RuntimeAvailability
-from vpnhub_tunnel_contract import AuthMethod, Challenge
+from tunnelboard.api import create_app
+from tunnelboard.clients import ClientFileStore, ClientService
+from tunnelboard.credentials import MemoryCredentialStore
+from tunnelboard.containers import ContainerObservation
+from tunnelboard.operations import OperationExecutor, OperationStore
+from tunnelboard.prerequisites import CheckResult, PrerequisiteReport
+from tunnelboard.preferences import ApplicationPreferences
+from tunnelboard.singbox import InstallationResult
+from tunnelboard.storage import ConfigRepository
+from tunnelboard.route_apply import RouteApplyStatus
+from tunnelboard.runtime import RuntimeAvailability
+from tunnelboard_tunnel_contract import AuthMethod, Challenge
 
 
 def configuration():
@@ -83,7 +83,7 @@ class ApiTestCase(unittest.IsolatedAsyncioTestCase):
             encoding="utf-8",
         )
         self.executor = OperationExecutor(
-            OperationStore(Path(self.temporary.name) / "data/vpnhub.sqlite3"),
+            OperationStore(Path(self.temporary.name) / "data/tunnelboard.sqlite3"),
             max_workers=1,
         )
         self.install_calls = []
@@ -149,7 +149,7 @@ class ApiTestCase(unittest.IsolatedAsyncioTestCase):
         )
         self.mutable_headers = {
             "Origin": "http://127.0.0.1:8844",
-            "X-VPNHub-CSRF": "test-csrf-token",
+            "X-TunnelBoard-CSRF": "test-csrf-token",
         }
 
     async def asyncTearDown(self):
@@ -251,7 +251,7 @@ class ApiTestCase(unittest.IsolatedAsyncioTestCase):
 
     async def test_non_loopback_host_is_rejected(self):
         response = await self.client.get(
-            "/api/v1/system", headers={"Host": "vpnhub.attacker.example"}
+            "/api/v1/system", headers={"Host": "tunnelboard.attacker.example"}
         )
         self.assertEqual(response.status_code, 400)
         self.assertEqual(response.json()["code"], "invalid_host")
@@ -586,7 +586,7 @@ class ApiTestCase(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_native_service_logs_are_read_locally_with_a_bounded_tail(self):
-        self.enterContext(patch("vpnhub.services.platform.system", return_value="Linux"))
+        self.enterContext(patch("tunnelboard.services.platform.system", return_value="Linux"))
         log_directory = Path(self.temporary.name) / "data/logs"
         log_directory.mkdir(parents=True, exist_ok=True)
         (log_directory / "sing-box.log").write_text(
@@ -613,8 +613,8 @@ class FakeTunnelAdapter:
     """
 
     def status(self, _settings, client):
-        from vpnhub.tunnel import DriverStatus
-        from vpnhub_tunnel_contract import Observation, TunnelState
+        from tunnelboard.tunnel import DriverStatus
+        from tunnelboard_tunnel_contract import Observation, TunnelState
 
         return DriverStatus(
             Observation(
@@ -726,7 +726,7 @@ class OnboardingApiTestCase(unittest.IsolatedAsyncioTestCase):
         self.config.write_text(json.dumps(empty), encoding="utf-8")
         self.containers = FakeContainerService()
         self.executor = OperationExecutor(
-            OperationStore(root / "data/vpnhub.sqlite3"), max_workers=1
+            OperationStore(root / "data/tunnelboard.sqlite3"), max_workers=1
         )
         app = create_app(
             self.config,
@@ -745,7 +745,7 @@ class OnboardingApiTestCase(unittest.IsolatedAsyncioTestCase):
         )
         self.headers = {
             "Origin": "http://127.0.0.1:8844",
-            "X-VPNHub-CSRF": "test-csrf-token",
+            "X-TunnelBoard-CSRF": "test-csrf-token",
         }
 
     async def asyncTearDown(self):
@@ -1184,7 +1184,7 @@ class ShellWebSocketTestCase(unittest.TestCase):
                             "Host": "127.0.0.1:8844",
                             "Origin": "http://127.0.0.1:8844",
                         },
-                        subprotocols=["vpnhub", "wrong-token"],
+                        subprotocols=["tunnelboard", "wrong-token"],
                     ):
                         pass
 
@@ -1194,9 +1194,9 @@ class ShellWebSocketTestCase(unittest.TestCase):
                         "Host": "127.0.0.1:8844",
                         "Origin": "http://127.0.0.1:8844",
                     },
-                    subprotocols=["vpnhub", "shell-token"],
+                    subprotocols=["tunnelboard", "shell-token"],
                 ) as websocket:
-                    self.assertEqual(websocket.accepted_subprotocol, "vpnhub")
+                    self.assertEqual(websocket.accepted_subprotocol, "tunnelboard")
                     self.assertEqual(websocket.receive_bytes(), b"shell ready\n")
                     websocket.send_bytes(b"\x03")
                     websocket.send_text(

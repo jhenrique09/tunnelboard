@@ -23,7 +23,7 @@ const FIELD_LABELS: Record<string, string> = {
 /**
  * The methods completed in the operator's own browser rather than by typing a value.
  *
- * Mirrors BROWSER_METHODS in `vpnhub/auth.py`: in both, the answer is a redirect the
+ * Mirrors BROWSER_METHODS in `tunnelboard/auth.py`: in both, the answer is a redirect the
  * gateway and the browser exchange between themselves, so the challenge carries no
  * field to render and there is nothing to submit. Treating only `saml` as such left
  * the Entra sign-in with an empty form and a Sign in button that posted no answer.
@@ -51,7 +51,7 @@ export function authPrompt(challenge: AuthChallenge): string {
  * connected" and "is it stopped" — left both enabled for everything in between: a
  * container waiting for a sign-in is neither. A failed connection keeps both, because
  * both are things an operator legitimately wants there: retry it, or tear down the
- * restart loop. A container VPN Hub did not start is never acted on at all.
+ * restart loop. A container TunnelBoard did not start is never acted on at all.
  */
 const RUNNING_STATUSES: ReadonlySet<VpnStatus> = new Set<VpnStatus>([
   'connected',
@@ -84,7 +84,7 @@ export function canStop(vpn: VpnSummary): boolean {
  *
  * `missing` is the whole point: after a delete there is nothing left, and offering the
  * action again invites an operation that can only report that it found nothing. A
- * container VPN Hub never created is not ours to remove either — the host refuses it,
+ * container TunnelBoard never created is not ours to remove either — the host refuses it,
  * and the card says so instead of offering a button that fails.
  */
 export function canRemoveContainer(vpn: VpnSummary): boolean {
@@ -126,19 +126,19 @@ export function credentialLookupWarning(vpn: VpnSummary): string | null {
 }
 
 /**
- * What to tell the operator about a container that is not the one VPN Hub started,
+ * What to tell the operator about a container that is not the one TunnelBoard started,
  * and what to do about it — which differs by case, and is the part they need.
  *
  * A stale image is the everyday one: rebuilding a driver leaves the running container
- * on the previous image, and recreating it is the whole fix. A container VPN Hub never
+ * on the previous image, and recreating it is the whole fix. A container TunnelBoard never
  * created is not ours to recreate at all.
  */
 export function identityWarning(vpn: VpnSummary): string | null {
   switch (vpn.container_identity) {
     case 'foreign_image':
-      return 'This container is running an older driver image. Restart it to replace it with the one VPN Hub built.';
+      return 'This container is running an older driver image. Restart it to replace it with the one TunnelBoard built.';
     case 'foreign_project':
-      return 'A container is using this connection\'s name but VPN Hub did not create it. It is never inspected or sent credentials; remove it outside VPN Hub.';
+      return 'A container is using this connection\'s name but TunnelBoard did not create it. It is never inspected or sent credentials; remove it outside TunnelBoard.';
     case 'unknown':
       return 'This container could not be identified, so it is never inspected or sent credentials.';
     default:

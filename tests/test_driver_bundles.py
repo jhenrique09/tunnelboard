@@ -6,10 +6,10 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from vpnhub.driver_bundles import build_driver_bundles, driver_source_hashes
-from vpnhub.drivers import DRIVERS_BY_KIND
-from vpnhub.errors import VpnHubError
-from vpnhub.runtime import RuntimeAdapter
+from tunnelboard.driver_bundles import build_driver_bundles, driver_source_hashes
+from tunnelboard.drivers import DRIVERS_BY_KIND
+from tunnelboard.errors import TunnelBoardError
+from tunnelboard.runtime import RuntimeAdapter
 
 
 IMAGE_ID = "sha256:" + "a" * 64
@@ -49,11 +49,11 @@ class DriverBundlesTestCase(unittest.TestCase):
         self.assertFalse(any("__pycache__" in name for name in hashes))
 
     def test_unsupported_target_is_rejected_before_runtime_work(self):
-        with self.assertRaisesRegex(VpnHubError, "unsupported desktop target"):
+        with self.assertRaisesRegex(TunnelBoardError, "unsupported desktop target"):
             build_driver_bundles(
                 root=self.root,
                 output_directory=self.output,
-                release_version="1.0.0",
+                release_version="1.0",
                 host_target="macos-x86_64",
                 runtime=self.runtime,
                 commit="b" * 40,
@@ -73,16 +73,16 @@ class DriverBundlesTestCase(unittest.TestCase):
                 return subprocess.CompletedProcess(command, 0, "", "")
             return subprocess.CompletedProcess(command, 0, "", "")
 
-        with patch("vpnhub.driver_bundles.DRIVERS", (driver,)), patch(
-            "vpnhub.driver_bundles.build_local_image", return_value=IMAGE_ID
+        with patch("tunnelboard.driver_bundles.DRIVERS", (driver,)), patch(
+            "tunnelboard.driver_bundles.build_local_image", return_value=IMAGE_ID
         ), patch(
-            "vpnhub.driver_bundles.runtime_image_identity",
+            "tunnelboard.driver_bundles.runtime_image_identity",
             return_value=(IMAGE_ID, "linux/arm64"),
         ):
             manifest_path = build_driver_bundles(
                 root=self.root,
                 output_directory=self.output,
-                release_version="1.0.0",
+                release_version="1.0",
                 host_target="macos-arm64",
                 runtime=self.runtime,
                 runner=runner,

@@ -8,9 +8,9 @@ from contextlib import redirect_stderr
 from pathlib import Path
 from types import SimpleNamespace
 
-from vpnhub.desktop_bridge import DesktopBridge
-from vpnhub.desktop_security import DesktopSession, DesktopUploadStore
-from vpnhub.errors import VpnHubError
+from tunnelboard.desktop_bridge import DesktopBridge
+from tunnelboard.desktop_security import DesktopSession, DesktopUploadStore
+from tunnelboard.errors import TunnelBoardError
 
 
 class StubApplication:
@@ -23,7 +23,7 @@ class StubApplication:
         return {"transport": transport, "api_version": "v1"}
 
     def prerequisites(self):
-        raise VpnHubError("bounded failure")
+        raise TunnelBoardError("bounded failure")
 
     def application_preferences(self):
         return {"show_in_tray": True, "start_at_login": False}
@@ -285,7 +285,7 @@ class DesktopBridgeTestCase(unittest.TestCase):
                 sys.executable,
                 "-c",
                 (
-                    "import sys; import vpnhub.desktop_bridge; "
+                    "import sys; import tunnelboard.desktop_bridge; "
                     "assert 'fastapi' not in sys.modules; "
                     "assert 'uvicorn' not in sys.modules"
                 ),

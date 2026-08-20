@@ -8,21 +8,21 @@ import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
 
-import vpnhub  # noqa: F401  installs the contract source path in a bare checkout
+import tunnelboard  # noqa: F401  installs the contract source path in a bare checkout
 
 for _source in ("drivers/agent/src", "drivers/plugins/pangolin/src"):
     _path = str(Path(__file__).resolve().parent.parent / _source)
     if _path not in sys.path:
         sys.path.insert(0, _path)
 
-from vpnhub_tunnel_agent.plugin import PluginContext  # noqa: E402
-from vpnhub_tunnel_contract import (  # noqa: E402
+from tunnelboard_tunnel_agent.plugin import PluginContext  # noqa: E402
+from tunnelboard_tunnel_contract import (  # noqa: E402
     AuthMethod,
     DriverConfig,
     Endpoint,
     TunnelState,
 )
-from vpnhub_tunnel_pangolin.driver import (  # noqa: E402
+from tunnelboard_tunnel_pangolin.driver import (  # noqa: E402
     LOGIN_TIMEOUT,
     PangolinPlugin,
     _active_account_matches_endpoint,
@@ -87,7 +87,7 @@ class LoginTest(unittest.TestCase):
 
     def test_the_tunnel_is_always_attached_and_never_receives_a_secret_argument(self):
         source = Path(
-            "drivers/plugins/pangolin/src/vpnhub_tunnel_pangolin/driver.py"
+            "drivers/plugins/pangolin/src/tunnelboard_tunnel_pangolin/driver.py"
         ).read_text(encoding="utf-8")
         self.assertIn('"--attach"', source)
         self.assertNotIn('"--secret"', source)
@@ -95,14 +95,14 @@ class LoginTest(unittest.TestCase):
 
     def test_the_agent_owns_dns_without_widening_the_read_only_root(self):
         source = Path(
-            "drivers/plugins/pangolin/src/vpnhub_tunnel_pangolin/driver.py"
+            "drivers/plugins/pangolin/src/tunnelboard_tunnel_pangolin/driver.py"
         ).read_text(encoding="utf-8")
         self.assertIn('"--override-dns=false"', source)
         self.assertIn('f"--netstack-dns={BOOTSTRAP_DNS}"', source)
 
     def test_the_tunnel_keeps_the_cli_holepunch_default_enabled(self):
         source = Path(
-            "drivers/plugins/pangolin/src/vpnhub_tunnel_pangolin/driver.py"
+            "drivers/plugins/pangolin/src/tunnelboard_tunnel_pangolin/driver.py"
         ).read_text(encoding="utf-8")
         self.assertNotIn('"--holepunch=false"', source)
 
@@ -124,7 +124,7 @@ class BootstrapTest(unittest.IsolatedAsyncioTestCase):
         driver = plugin()
 
         with tempfile.TemporaryDirectory() as directory, patch(
-            "vpnhub_tunnel_pangolin.driver.HOME", Path(directory) / "pangolin-home"
+            "tunnelboard_tunnel_pangolin.driver.HOME", Path(directory) / "pangolin-home"
         ):
             await driver.prepare()
 
@@ -151,7 +151,7 @@ class BootstrapTest(unittest.IsolatedAsyncioTestCase):
                 encoding="utf-8",
             )
             with patch(
-                "vpnhub_tunnel_pangolin.driver.ACCOUNTS_PATH", account_store
+                "tunnelboard_tunnel_pangolin.driver.ACCOUNTS_PATH", account_store
             ):
                 account = _load_active_account()
 
@@ -174,7 +174,7 @@ class BootstrapTest(unittest.IsolatedAsyncioTestCase):
             },
         }
         with patch(
-            "vpnhub_tunnel_pangolin.driver._load_active_account",
+            "tunnelboard_tunnel_pangolin.driver._load_active_account",
             return_value=account,
         ):
             self.assertTrue(_active_account_matches_endpoint(config()))
@@ -191,7 +191,7 @@ class BootstrapTest(unittest.IsolatedAsyncioTestCase):
         driver._start_tunnel = AsyncMock()
 
         with patch(
-            "vpnhub_tunnel_pangolin.driver._active_account_matches_endpoint",
+            "tunnelboard_tunnel_pangolin.driver._active_account_matches_endpoint",
             return_value=True,
         ):
             await driver.start()
@@ -214,11 +214,11 @@ class BootstrapTest(unittest.IsolatedAsyncioTestCase):
 
         with (
             patch(
-                "vpnhub_tunnel_pangolin.driver._active_account_matches_endpoint",
+                "tunnelboard_tunnel_pangolin.driver._active_account_matches_endpoint",
                 return_value=True,
             ),
             patch(
-                "vpnhub_tunnel_pangolin.driver.SupervisedProcess",
+                "tunnelboard_tunnel_pangolin.driver.SupervisedProcess",
                 return_value=process,
             ) as supervised,
         ):
@@ -270,15 +270,15 @@ class BootstrapTest(unittest.IsolatedAsyncioTestCase):
         resolved = (Endpoint("198.51.100.20", 21820, "udp"),)
         with (
             patch(
-                "vpnhub_tunnel_pangolin.driver._load_active_account",
+                "tunnelboard_tunnel_pangolin.driver._load_active_account",
                 return_value=account,
             ),
             patch(
-                "vpnhub_tunnel_pangolin.driver._request_exit_nodes",
+                "tunnelboard_tunnel_pangolin.driver._request_exit_nodes",
                 return_value=payload,
             ),
             patch(
-                "vpnhub_tunnel_pangolin.driver._resolve_udp_endpoint",
+                "tunnelboard_tunnel_pangolin.driver._resolve_udp_endpoint",
                 new=AsyncMock(return_value=resolved),
             ) as resolver,
         ):
@@ -299,11 +299,11 @@ class BootstrapTest(unittest.IsolatedAsyncioTestCase):
         }
         with (
             patch(
-                "vpnhub_tunnel_pangolin.driver._load_active_account",
+                "tunnelboard_tunnel_pangolin.driver._load_active_account",
                 return_value=account,
             ),
             patch(
-                "vpnhub_tunnel_pangolin.driver._request_exit_nodes",
+                "tunnelboard_tunnel_pangolin.driver._request_exit_nodes",
                 return_value={"success": True, "data": {"exitNodes": []}},
             ),
         ):
@@ -330,7 +330,7 @@ class StatusTest(unittest.IsolatedAsyncioTestCase):
         status = {"peers": {"5": {"endpoint": "relay.example:21820"}}}
         resolved = (Endpoint("198.51.100.20", 21820, "udp"),)
         with patch(
-            "vpnhub_tunnel_pangolin.driver._resolve_udp_endpoint",
+            "tunnelboard_tunnel_pangolin.driver._resolve_udp_endpoint",
             new=AsyncMock(side_effect=(resolved, ())),
         ):
             first = await driver._peer_endpoints(status)
@@ -361,11 +361,11 @@ class StatusTest(unittest.IsolatedAsyncioTestCase):
 
         with (
             patch(
-                "vpnhub_tunnel_pangolin.driver.find_interface",
+                "tunnelboard_tunnel_pangolin.driver.find_interface",
                 return_value="pangolin",
             ),
             patch(
-                "vpnhub_tunnel_pangolin.driver.activate_dns", return_value=True
+                "tunnelboard_tunnel_pangolin.driver.activate_dns", return_value=True
             ) as dns,
         ):
             state = await driver.observe()
@@ -401,10 +401,10 @@ class StatusTest(unittest.IsolatedAsyncioTestCase):
 
         with (
             patch(
-                "vpnhub_tunnel_pangolin.driver.find_interface",
+                "tunnelboard_tunnel_pangolin.driver.find_interface",
                 return_value="pangolin",
             ),
-            patch("vpnhub_tunnel_pangolin.driver.activate_dns", return_value=True),
+            patch("tunnelboard_tunnel_pangolin.driver.activate_dns", return_value=True),
         ):
             state = await driver.observe()
 
@@ -420,7 +420,7 @@ class StatusTest(unittest.IsolatedAsyncioTestCase):
         )
 
         with patch(
-            "vpnhub_tunnel_pangolin.driver.find_interface",
+            "tunnelboard_tunnel_pangolin.driver.find_interface",
             return_value="pangolin",
         ):
             state = await driver.observe()
@@ -438,11 +438,11 @@ class StatusTest(unittest.IsolatedAsyncioTestCase):
 
         with (
             patch(
-                "vpnhub_tunnel_pangolin.driver.find_interface",
+                "tunnelboard_tunnel_pangolin.driver.find_interface",
                 return_value="pangolin",
             ),
             patch(
-                "vpnhub_tunnel_pangolin.driver.activate_dns", return_value=False
+                "tunnelboard_tunnel_pangolin.driver.activate_dns", return_value=False
             ),
         ):
             state = await driver.observe()
@@ -455,7 +455,12 @@ class StatusTest(unittest.IsolatedAsyncioTestCase):
         driver._dns_proxy = "100.96.0.2"
         driver._dns_configured = True
 
-        with patch("vpnhub_tunnel_pangolin.driver.restore_dns") as restore:
+        with tempfile.TemporaryDirectory() as directory, patch(
+            "tunnelboard_tunnel_pangolin.driver.restore_dns"
+        ) as restore, patch(
+            "tunnelboard_tunnel_pangolin.driver.SOCKET_PATH",
+            Path(directory) / "olm.sock",
+        ):
             await driver.stop()
 
         restore.assert_called_once_with()
@@ -469,7 +474,7 @@ class StatusTest(unittest.IsolatedAsyncioTestCase):
             return_value={"connected": True, "registered": False, "peers": {}}
         )
         with patch(
-            "vpnhub_tunnel_pangolin.driver.find_interface",
+            "tunnelboard_tunnel_pangolin.driver.find_interface",
             return_value="pangolin",
         ):
             state = await driver.observe()

@@ -10,7 +10,7 @@
     "What the last build produced is NOT recorded here. That is a fact about one",
     "machine, so it lives in data/driver-images.json, which is not tracked and is",
     "not reachable from the container daemon. Every start compares the image",
-    "present against that record, so an image wearing this tag that VPN Hub did",
+    "present against that record, so an image wearing this tag that TunnelBoard did",
     "not build is rebuilt rather than started."
   ],
   "kind": "openvpn",

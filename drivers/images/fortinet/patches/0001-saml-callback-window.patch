@@ -5,5 +5,5 @@ index 0d5906d..182bb93 100644
 @@ -267 +267,3 @@ int run_http_server(struct vpn_config *config)
 -	int max_tries = 5;
 +	// Keep the local callback listener available for the three-minute browser
-+	// authentication window advertised by VPN Hub.
++	// authentication window advertised by TunnelBoard.
 +	int max_tries = 18;

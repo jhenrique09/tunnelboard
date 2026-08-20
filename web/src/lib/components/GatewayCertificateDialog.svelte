@@ -1,6 +1,6 @@
 <script lang="ts">
   import { X } from '@lucide/svelte';
-  import { VpnHubClient } from '$lib/api/client';
+  import { TunnelBoardClient } from '$lib/api/client';
   import type { AuthChallenge } from '$lib/api/types';
   import { formatCountdown } from '$lib/vpnTypes';
 
@@ -10,7 +10,7 @@
     onclose
   }: {
     challenge: AuthChallenge;
-    client: VpnHubClient;
+    client: TunnelBoardClient;
     onclose: (cancelled?: boolean) => void;
   } = $props();
 

@@ -5,8 +5,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from vpnhub.errors import VpnHubError
-from vpnhub.services import (
+from tunnelboard.errors import TunnelBoardError
+from tunnelboard.services import (
     HELPER_VERSION,
     LINUX_SERVICE_NAME,
     WINDOWS_SERVICE_NAME,
@@ -91,7 +91,7 @@ class NativeServiceTestCase(unittest.TestCase):
     def test_native_service_logs_are_bounded_and_report_the_latest_error(self):
         # Pin the platform: on macOS a helper running on the developer machine
         # would answer with the real service log instead of this fixture.
-        self.enterContext(patch("vpnhub.services.platform.system", return_value="Linux"))
+        self.enterContext(patch("tunnelboard.services.platform.system", return_value="Linux"))
         log_directory = self.root / "data/logs"
         log_directory.mkdir(parents=True)
         (log_directory / "sing-box.log").write_text(
@@ -105,7 +105,7 @@ class NativeServiceTestCase(unittest.TestCase):
         self.assertEqual(logs.last_error, "FATAL newest failure")
 
     def test_native_service_logs_do_not_call_healthy_output_an_error(self):
-        self.enterContext(patch("vpnhub.services.platform.system", return_value="Linux"))
+        self.enterContext(patch("tunnelboard.services.platform.system", return_value="Linux"))
         log_directory = self.root / "data/logs"
         log_directory.mkdir(parents=True)
         (log_directory / "sing-box.log").write_text(
@@ -118,7 +118,7 @@ class NativeServiceTestCase(unittest.TestCase):
         self.assertIsNone(logs.last_error)
 
     def test_native_service_logs_reject_an_unbounded_tail(self):
-        with self.assertRaisesRegex(VpnHubError, "between 1 and 2000"):
+        with self.assertRaisesRegex(TunnelBoardError, "between 1 and 2000"):
             native_service_logs(self.settings, tail=2001)
 
     def test_native_service_logs_report_an_unavailable_installed_macos_helper(self):
@@ -127,8 +127,8 @@ class NativeServiceTestCase(unittest.TestCase):
         marker.write_text("{}", encoding="utf-8")
 
         with (
-            patch("vpnhub.services.platform.system", return_value="Darwin"),
-            patch("vpnhub.services.MacOSHelperClient") as client_class,
+            patch("tunnelboard.services.platform.system", return_value="Darwin"),
+            patch("tunnelboard.services.MacOSHelperClient") as client_class,
         ):
             client_class.return_value.available.return_value = False
             logs = native_service_logs(self.settings)
@@ -157,9 +157,9 @@ class NativeServiceTestCase(unittest.TestCase):
         def missing(arguments):
             return subprocess.CompletedProcess(arguments, 1, "", "missing")
 
-        with self.assertRaisesRegex(VpnHubError, LINUX_SERVICE_NAME):
+        with self.assertRaisesRegex(TunnelBoardError, LINUX_SERVICE_NAME):
             LinuxSystemdService(self.settings, runner=missing).restart()
-        with self.assertRaisesRegex(VpnHubError, WINDOWS_SERVICE_NAME):
+        with self.assertRaisesRegex(TunnelBoardError, WINDOWS_SERVICE_NAME):
             WindowsService(self.settings, runner=missing).restart()
 
     def test_privileged_service_applies_only_the_installed_configuration(self):

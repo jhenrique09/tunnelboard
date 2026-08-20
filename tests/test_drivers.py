@@ -8,8 +8,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from vpnhub import drivers
-from vpnhub.drivers import (
+from tunnelboard import drivers
+from tunnelboard.drivers import (
     trust,
     DEFAULT_DRIVER,
     DRIVERS,
@@ -24,18 +24,18 @@ from vpnhub.drivers import (
     read_pins,
     resolve_driver_kind,
 )
-from vpnhub.errors import VpnHubError
-from vpnhub.images import ImageRecordStore
-from vpnhub.host_tun import (
+from tunnelboard.errors import TunnelBoardError
+from tunnelboard.images import ImageRecordStore
+from tunnelboard.host_tun import (
     HostTunCapabilities,
     LinuxSystemdProvider,
     MacOSHelperProvider,
     UnsupportedProvider,
     host_tun_provider,
 )
-from vpnhub.runtime import RuntimeAdapter
-from vpnhub.services import NativeServiceInspection
-from vpnhub_tunnel_contract import CONTRACT_VERSION, AuthMethod
+from tunnelboard.runtime import RuntimeAdapter
+from tunnelboard.services import NativeServiceInspection
+from tunnelboard_tunnel_contract import CONTRACT_VERSION, AuthMethod
 
 
 DIGEST = "sha256:" + "a" * 64
@@ -47,7 +47,7 @@ class RegistryTest(unittest.TestCase):
         # `openvpn3` was the kind while the driver ran OpenVPN 3 Linux. It resolves
         # to nothing now: aliasing it would silently start a different client than
         # the one the configuration names.
-        with self.assertRaises(VpnHubError):
+        with self.assertRaises(TunnelBoardError):
             resolve_driver_kind("openvpn3")
 
     def test_a_kind_resolves_to_itself(self):
@@ -57,7 +57,7 @@ class RegistryTest(unittest.TestCase):
         self.assertEqual(resolve_driver_kind(None), DEFAULT_DRIVER)
 
     def test_an_unknown_kind_names_what_is_supported(self):
-        with self.assertRaises(VpnHubError) as raised:
+        with self.assertRaises(TunnelBoardError) as raised:
             resolve_driver_kind("wireguard")
         self.assertIn("openvpn", str(raised.exception))
 
@@ -167,12 +167,12 @@ class AuthenticationSelectionTest(unittest.TestCase):
         )
 
     def test_a_method_outside_the_declaration_is_rejected_even_without_the_ui(self):
-        with self.assertRaises(VpnHubError) as raised:
+        with self.assertRaises(TunnelBoardError) as raised:
             parse_authentication("saml", "openvpn", "clients[0].authentication")
         self.assertIn("openvpn", str(raised.exception))
 
     def test_an_unknown_method_is_rejected(self):
-        with self.assertRaises(VpnHubError):
+        with self.assertRaises(TunnelBoardError):
             parse_authentication("kerberos", "openvpn", "label")
 
     def test_a_declared_method_is_accepted(self):
@@ -223,7 +223,7 @@ class ImagePinTest(unittest.TestCase):
 
     def test_a_build_argument_that_could_extend_the_command_is_rejected(self):
         self.write({"BASE_REF": "ubuntu:24.04 --network=host"}, None)
-        with self.assertRaises(VpnHubError):
+        with self.assertRaises(TunnelBoardError):
             read_pins(self.driver)
 
 
@@ -267,7 +267,7 @@ class ImageTrustTest(unittest.TestCase):
         # The hijack: something else attached our tag. It is never started.
         result = trust(self.driver, self.store, self.runtime, self.runner(DIGEST))
         self.assertEqual(result.state, "replaced")
-        self.assertIn("not the one VPN Hub built", result.reason)
+        self.assertIn("not the one TunnelBoard built", result.reason)
 
     def test_an_image_whose_content_differs_is_a_replacement(self):
         self.store.record("openvpn", DIGEST)
@@ -292,7 +292,7 @@ class ImageTrustTest(unittest.TestCase):
         self.assertFalse(trust(self.driver, self.store, self.runtime, self.runner(DIGEST)).trusted)
 
     def test_a_forged_id_is_refused_before_it_is_recorded(self):
-        with self.assertRaises(VpnHubError):
+        with self.assertRaises(TunnelBoardError):
             self.store.record("openvpn", "latest")
 
 
@@ -364,7 +364,7 @@ class HostTunProviderTest(unittest.TestCase):
         provider = self.provider(MacOSHelperProvider)
 
         def explode():
-            raise VpnHubError("the helper is unavailable")
+            raise TunnelBoardError("the helper is unavailable")
 
         provider._manager.inspect = explode
         info = provider.inspect()
@@ -384,7 +384,7 @@ class HostTunProviderTest(unittest.TestCase):
         info = provider.inspect()
         self.assertEqual(info.state, "unsupported")
         self.assertFalse(info.intercepts_host_applications)
-        with self.assertRaises(VpnHubError):
+        with self.assertRaises(TunnelBoardError):
             provider.activate()
 
     def test_the_rendered_payload_carries_what_the_ui_must_show(self):

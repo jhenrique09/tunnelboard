@@ -184,7 +184,7 @@ describe('start and stop availability', () => {
     expect(canStop(vpn('failed'))).toBe(true);
   });
 
-  it('offers neither for a container VPN Hub cannot identify as its own', () => {
+  it('offers neither for a container TunnelBoard cannot identify as its own', () => {
     expect(canStart(vpn('untrusted'))).toBe(false);
     expect(canStop(vpn('untrusted'))).toBe(false);
   });
@@ -232,7 +232,7 @@ describe('identityWarning', () => {
     expect(identityWarning(vpn('foreign_image'))).toContain('Restart');
   });
 
-  it('does not offer to recreate a container VPN Hub never created', () => {
+  it('does not offer to recreate a container TunnelBoard never created', () => {
     const warning = identityWarning(vpn('foreign_project')) ?? '';
     expect(warning).toContain('did not create it');
     expect(warning).not.toContain('Restart');
@@ -294,7 +294,7 @@ describe('canRemoveContainer', () => {
     expect(canRemoveContainer(vpn('foreign_image'))).toBe(true);
   });
 
-  it('does not offer to delete a container VPN Hub never created', () => {
+  it('does not offer to delete a container TunnelBoard never created', () => {
     expect(canRemoveContainer(vpn('foreign_project'))).toBe(false);
   });
 });

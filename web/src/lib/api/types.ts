@@ -175,7 +175,7 @@ export interface VpnSummary {
   error_code: string | null;
   tunnel_interface: string | null;
   killswitch_active: boolean | null;
-  /** Whether the container answering to this name is the one VPN Hub started. */
+  /** Whether the container answering to this name is the one TunnelBoard started. */
   container_identity: ContainerIdentity | null;
   container_identity_reason: string | null;
   container_running: boolean;

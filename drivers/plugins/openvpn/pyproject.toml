@@ -3,17 +3,17 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "vpnhub-tunnel-openvpn"
-version = "1.0.0"
-description = "OpenVPN 2 plugin for the VPN Hub tunnel driver agent"
+name = "tunnelboard-tunnel-openvpn"
+version = "1.0"
+description = "OpenVPN 2 plugin for the TunnelBoard tunnel driver agent"
 requires-python = ">=3.11"
 # The agent and the standard library. The client is a single binary the image
 # installs, driven over its own management interface, so nothing else is needed.
-dependencies = ["vpnhub-tunnel-agent==1.0.0"]
+dependencies = ["tunnelboard-tunnel-agent==1.0"]
 
-[project.entry-points.vpnhub_tunnel_drivers]
-openvpn = "vpnhub_tunnel_openvpn.driver:OpenvpnPlugin"
+[project.entry-points.tunnelboard_tunnel_drivers]
+openvpn = "tunnelboard_tunnel_openvpn.driver:OpenvpnPlugin"
 
 [tool.setuptools]
 package-dir = { "" = "src" }
-packages = ["vpnhub_tunnel_openvpn"]
+packages = ["tunnelboard_tunnel_openvpn"]

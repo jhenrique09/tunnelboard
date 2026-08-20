@@ -1,9 +1,9 @@
-name: vpnhub-$client_name
+name: tunnelboard-$client_name
 
 services:
   tunnel:
     image: $driver_image
-    container_name: vpnhub-$client_name
+    container_name: tunnelboard-$client_name
     hostname: $container_hostname
     # Everything dropped, then only what this driver's README documents as needed.
     cap_drop:
@@ -15,7 +15,7 @@ $device_block
       - "127.0.0.1:$socks_port:1080/tcp"
 $extra_port_block
     volumes:
-      - ./config:/vpnhub/config:ro
+      - ./config:/tunnelboard/config:ro
       # The root filesystem remains read-only. OpenVPN may update only this
       # generated resolver file when tunnel DNS becomes available.
       - ./resolv.conf:/etc/resolv.conf:rw
@@ -30,7 +30,7 @@ $state_volume_mount
     healthcheck:
       # The agent's own conjunction: connected, kill switch loaded, endpoint
       # accepting. A running process is never sufficient.
-      test: ["CMD", "vpnhub-driver", "health"]
+      test: ["CMD", "tunnelboard-driver", "health"]
       interval: 10s
       timeout: 5s
       start_period: 30s

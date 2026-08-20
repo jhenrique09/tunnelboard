@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from vpnhub.core import (
+from tunnelboard.core import (
     Client,
     bootstrap_domains,
     build_driver_config,
@@ -16,10 +16,10 @@ from vpnhub.core import (
     parse_clients,
     render_driver_compose,
 )
-from vpnhub.errors import VpnHubError
-from vpnhub.images import record_store
-from vpnhub.runtime import RuntimeAdapter
-from vpnhub.tunnel import (
+from tunnelboard.errors import TunnelBoardError
+from tunnelboard.images import record_store
+from tunnelboard.runtime import RuntimeAdapter
+from tunnelboard.tunnel import (
     TunnelAdapter,
     container_status_from_driver,
     operator_message,
@@ -27,7 +27,7 @@ from vpnhub.tunnel import (
     profile_endpoints,
     resolve_endpoints,
 )
-from vpnhub_tunnel_contract import (
+from tunnelboard_tunnel_contract import (
     CONTRACT_VERSION,
     AuthMethod,
     Challenge,
@@ -70,7 +70,7 @@ class ClientConfigurationTest(unittest.TestCase):
     def test_the_old_type_field_is_refused_rather_than_mapped(self):
         # Reading it would resolve an old value to whatever this build's default
         # happens to be, which is right by accident at best.
-        with self.assertRaises(VpnHubError) as raised:
+        with self.assertRaises(TunnelBoardError) as raised:
             self.parse({"type": "openvpn", "config": "customer-a.ovpn"})
         self.assertIn("driver", str(raised.exception))
 
@@ -105,7 +105,7 @@ class ClientConfigurationTest(unittest.TestCase):
         )
 
     def test_pangolin_rejects_a_login_page_instead_of_a_server_origin(self):
-        with self.assertRaisesRegex(VpnHubError, "HTTPS URL"):
+        with self.assertRaisesRegex(TunnelBoardError, "HTTPS URL"):
             self.parse(
                 {
                     "driver": "pangolin",
@@ -116,7 +116,7 @@ class ClientConfigurationTest(unittest.TestCase):
             )
 
     def test_a_gateway_driver_that_is_given_a_profile_is_refused(self):
-        with self.assertRaises(VpnHubError) as raised:
+        with self.assertRaises(TunnelBoardError) as raised:
             self.parse(
                 {
                     "driver": "fortinet",
@@ -127,7 +127,7 @@ class ClientConfigurationTest(unittest.TestCase):
         self.assertIn("imported profile", str(raised.exception))
 
     def test_a_required_driver_option_is_enforced(self):
-        with self.assertRaises(VpnHubError) as raised:
+        with self.assertRaises(TunnelBoardError) as raised:
             self.parse({"driver": "fortinet", "driver_config": {}})
         self.assertIn("gateway", str(raised.exception))
 
@@ -153,7 +153,7 @@ class ClientConfigurationTest(unittest.TestCase):
     def test_fortinet_saml_rejects_an_invalid_callback_port_override(self):
         for port in (0, 65536, "8020", True):
             with self.subTest(port=port), self.assertRaisesRegex(
-                VpnHubError, "sso_port"
+                TunnelBoardError, "sso_port"
             ):
                 self.parse(
                     {
@@ -180,7 +180,7 @@ class ClientConfigurationTest(unittest.TestCase):
 
         for interval in (-1, 61, "5", True):
             with self.subTest(interval=interval), self.assertRaisesRegex(
-                VpnHubError, "persistent_interval"
+                TunnelBoardError, "persistent_interval"
             ):
                 self.parse(
                     {
@@ -193,7 +193,7 @@ class ClientConfigurationTest(unittest.TestCase):
                 )
 
     def test_an_authentication_method_outside_the_driver_is_refused(self):
-        with self.assertRaises(VpnHubError):
+        with self.assertRaises(TunnelBoardError):
             self.parse(
                 {
                     "driver": "openvpn",
@@ -203,7 +203,7 @@ class ClientConfigurationTest(unittest.TestCase):
             )
 
     def test_a_profile_driver_still_requires_a_matching_suffix(self):
-        with self.assertRaises(VpnHubError):
+        with self.assertRaises(TunnelBoardError):
             self.parse({"driver": "openvpn", "config": "customer-a.conf"})
 
 
@@ -281,7 +281,7 @@ class EndpointResolutionTest(unittest.TestCase):
         directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
         profile = directory / "a.ovpn"
         profile.write_text("client\ndev tun\n", encoding="utf-8")
-        with self.assertRaises(VpnHubError):
+        with self.assertRaises(TunnelBoardError):
             profile_endpoints(profile)
 
 
@@ -359,7 +359,7 @@ class RuntimePreparationTest(unittest.TestCase):
     def test_a_gateway_that_does_not_resolve_stops_the_start(self):
         # Starting anyway would mean a kill switch with nothing to allow, which is
         # a tunnel that cannot connect and a failure with a confusing cause.
-        with self.assertRaises(VpnHubError):
+        with self.assertRaises(TunnelBoardError):
             prepare_runtime_configuration(self.settings, self.client, lambda _host: [])
 
     def test_a_missing_generated_tree_is_written_rather_than_demanded(self):
@@ -373,7 +373,7 @@ class RuntimePreparationTest(unittest.TestCase):
         )
         self.assertTrue((self.destination / "driver.json").is_file())
         compose = self.root / "generated/clients/customer-a/compose.yaml"
-        self.assertIn("container_name: vpnhub-customer-a", compose.read_text())
+        self.assertIn("container_name: tunnelboard-customer-a", compose.read_text())
         resolver = self.root / "generated/clients/customer-a/resolv.conf"
         self.assertEqual(resolver.stat().st_mode & 0o777, 0o666)
         # The generated tree holds client profiles and stays private, exactly as the
@@ -391,7 +391,7 @@ class RuntimePreparationTest(unittest.TestCase):
         resolver = output / "resolv.conf"
         resolver.symlink_to(self.root / "clients.json")
 
-        with self.assertRaisesRegex(VpnHubError, "not a regular file"):
+        with self.assertRaisesRegex(TunnelBoardError, "not a regular file"):
             prepare_runtime_configuration(
                 self.settings, self.client, lambda _host: ["203.0.113.10"]
             )
@@ -427,14 +427,14 @@ class AzureEndpointTest(unittest.TestCase):
         return path
 
     def test_the_gateway_is_read_from_the_vendor_profile(self):
-        from vpnhub.tunnel import azure_endpoint
+        from tunnelboard.tunnel import azure_endpoint
 
         host, port, protocol = azure_endpoint(self.profile(AZURE_XML))
         self.assertTrue(host.startswith("azuregateway-"))
         self.assertEqual((port, protocol), (443, "tcp"))
 
     def test_the_entra_token_service_is_a_pre_tunnel_endpoint(self):
-        from vpnhub.tunnel import azure_endpoints
+        from tunnelboard.tunnel import azure_endpoints
 
         self.assertEqual(
             azure_endpoints(self.profile(AZURE_XML))[1],
@@ -474,24 +474,24 @@ class AzureEndpointTest(unittest.TestCase):
         )
 
     def test_a_udp_profile_is_read_as_udp(self):
-        from vpnhub.tunnel import azure_endpoint
+        from tunnelboard.tunnel import azure_endpoint
 
         raw = AZURE_XML.replace("TCP", "UDP")
         self.assertEqual(azure_endpoint(self.profile(raw))[2], "udp")
 
     def test_a_profile_without_a_gateway_is_refused(self):
-        from vpnhub.tunnel import azure_endpoint
+        from tunnelboard.tunnel import azure_endpoint
 
-        with self.assertRaises(VpnHubError):
+        with self.assertRaises(TunnelBoardError):
             azure_endpoint(self.profile("<AzVpnProfile></AzVpnProfile>"))
 
     def test_a_profile_without_an_entra_tenant_is_refused(self):
-        from vpnhub.tunnel import azure_endpoints
+        from tunnelboard.tunnel import azure_endpoints
 
         raw = AZURE_XML.replace(
             "<tenant>https://login.microsoftonline.com/t</tenant>", ""
         )
-        with self.assertRaises(VpnHubError):
+        with self.assertRaises(TunnelBoardError):
             azure_endpoints(self.profile(raw))
 
     def test_the_azure_endpoint_reaches_the_resolved_hole(self):
@@ -595,18 +595,18 @@ class ComposeRenderingTest(unittest.TestCase):
 
     def test_the_health_check_asks_the_driver_rather_than_the_process(self):
         rendered = render_driver_compose(self.client())
-        self.assertIn('"vpnhub-driver", "health"', rendered)
+        self.assertIn('"tunnelboard-driver", "health"', rendered)
 
     def test_the_root_filesystem_is_read_only(self):
         self.assertIn("read_only: true", render_driver_compose(self.client()))
 
     def test_the_configuration_mount_is_read_only(self):
-        self.assertIn("./config:/vpnhub/config:ro", render_driver_compose(self.client()))
+        self.assertIn("./config:/tunnelboard/config:ro", render_driver_compose(self.client()))
 
     def test_every_container_hostname_matches_its_stable_container_name(self):
         rendered = render_driver_compose(self.client())
-        self.assertIn("container_name: vpnhub-customer-a", rendered)
-        self.assertIn("hostname: vpnhub-customer-a", rendered)
+        self.assertIn("container_name: tunnelboard-customer-a", rendered)
+        self.assertIn("hostname: tunnelboard-customer-a", rendered)
 
     def test_only_pangolin_mounts_persistent_driver_state(self):
         pangolin = self.client(
@@ -615,8 +615,8 @@ class ComposeRenderingTest(unittest.TestCase):
             driver_config={"endpoint": "https://pangolin.example"},
         )
         rendered = render_driver_compose(pangolin)
-        self.assertIn("driver-state:/vpnhub/state:rw", rendered)
-        self.assertIn('name: "vpnhub-pangolin-3-state"', rendered)
+        self.assertIn("driver-state:/tunnelboard/state:rw", rendered)
+        self.assertIn('name: "tunnelboard-pangolin-3-state"', rendered)
 
         self.assertNotIn("driver-state", render_driver_compose(self.client()))
 
@@ -649,7 +649,7 @@ class TunnelAdapterTest(unittest.TestCase):
         return StubSettings(root)
 
     def adapter(self, returncode: int = 0, stdout: str = "", stderr: str = "",
-                *, image: str = TRUSTED_IMAGE, project: str = "vpnhub-customer-a"):
+                *, image: str = TRUSTED_IMAGE, project: str = "tunnelboard-customer-a"):
         self.calls: list[dict] = []
         inspection = json.dumps(
             {
@@ -699,8 +699,8 @@ class TunnelAdapterTest(unittest.TestCase):
         adapter = self.adapter(stdout=json.dumps(observation().to_dict()))
         adapter.status(self.settings(), self.client())
         arguments = self.calls[-1]["arguments"]
-        self.assertEqual(arguments[:3], ["/usr/bin/docker", "exec", "vpnhub-customer-a"])
-        self.assertIn("vpnhub-driver", arguments)
+        self.assertEqual(arguments[:3], ["/usr/bin/docker", "exec", "tunnelboard-customer-a"])
+        self.assertIn("tunnelboard-driver", arguments)
 
     def test_an_unreachable_driver_is_reported_rather_than_raised(self):
         adapter = self.adapter(returncode=1, stderr='{"error": "not running"}')
@@ -726,13 +726,13 @@ class TunnelAdapterTest(unittest.TestCase):
 
     def test_a_rejected_answer_raises_with_the_sanitized_reason(self):
         adapter = self.adapter(returncode=1, stderr='{"error": "challenge expired"}')
-        with self.assertRaises(VpnHubError) as raised:
+        with self.assertRaises(TunnelBoardError) as raised:
             adapter.submit_auth(self.settings(), self.client(), "c" * 22, {"password": "x"})
         self.assertEqual(str(raised.exception), "challenge expired")
 
     def test_an_empty_answer_is_refused_before_it_reaches_the_container(self):
         adapter = self.adapter()
-        with self.assertRaises(VpnHubError):
+        with self.assertRaises(TunnelBoardError):
             adapter.submit_auth(self.settings(), self.client(), "c" * 22, {})
         self.assertEqual(self.calls, [])
 
@@ -742,12 +742,12 @@ class TunnelAdapterTest(unittest.TestCase):
         adapter = self.adapter(image="sha256:" + "f" * 64)
         status = adapter.status(self.settings(), self.client())
         self.assertFalse(status.reachable)
-        self.assertIn("an image VPN Hub did not build", status.error)
+        self.assertIn("an image TunnelBoard did not build", status.error)
         self.assertFalse([call for call in self.calls if "exec" in call["arguments"]])
 
     def test_an_answer_is_never_piped_into_an_unidentified_container(self):
         adapter = self.adapter(image="sha256:" + "f" * 64)
-        with self.assertRaises(VpnHubError):
+        with self.assertRaises(TunnelBoardError):
             adapter.submit_auth(
                 self.settings(), self.client(), "c" * 22, {"password": "hunter2"}
             )

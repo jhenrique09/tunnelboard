@@ -1,6 +1,6 @@
 <script lang="ts">
   import { X } from '@lucide/svelte';
-  import { ApiError, VpnHubClient } from '$lib/api/client';
+  import { ApiError, TunnelBoardClient } from '$lib/api/client';
   import type { RouteConflict, RouteKind, RouteValue, VpnSummary } from '$lib/api/types';
   import { validateRouteOwnership } from '$lib/routeValidation';
   import { userFacingError } from '$lib/userError';
@@ -17,7 +17,7 @@
     vpn: VpnSummary;
     vpns: VpnSummary[];
     localNetworks: string[];
-    client: VpnHubClient;
+    client: TunnelBoardClient;
     onclose: () => void;
     onsaved: () => void | Promise<void>;
   } = $props();
@@ -210,7 +210,7 @@
             {#if kind === 'ip'}
               <p>
                 {alias.trim()
-                  ? 'Access the Local DNS name above; VPN Hub will use a non-conflicting FakeIP and translate it inside sing-box.'
+                  ? 'Access the Local DNS name above; TunnelBoard will use a non-conflicting FakeIP and translate it inside sing-box.'
                   : 'Add a Local DNS name and access that alias to avoid the collision for this TCP destination.'}
               </p>
             {:else}

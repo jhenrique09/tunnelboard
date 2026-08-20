@@ -7,13 +7,13 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from vpnhub.api import create_app
-from vpnhub.application import VpnHubApplication
-from vpnhub.application_models import CreateVpnInput, UpdateVpnInput, UploadedFile
-from vpnhub.operations import OperationExecutor, OperationStore
-from vpnhub.prerequisites import CheckResult, PrerequisiteReport
-from vpnhub.preferences import ApplicationPreferences
-from vpnhub.runtime import RuntimeFailure, RuntimeUnavailableError
+from tunnelboard.api import create_app
+from tunnelboard.application import TunnelBoardApplication
+from tunnelboard.application_models import CreateVpnInput, UpdateVpnInput, UploadedFile
+from tunnelboard.operations import OperationExecutor, OperationStore
+from tunnelboard.prerequisites import CheckResult, PrerequisiteReport
+from tunnelboard.preferences import ApplicationPreferences
+from tunnelboard.runtime import RuntimeFailure, RuntimeUnavailableError
 
 
 def empty_configuration():
@@ -31,14 +31,14 @@ def empty_configuration():
     }
 
 
-class VpnHubApplicationTestCase(unittest.TestCase):
+class TunnelBoardApplicationTestCase(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.root = Path(self.temporary.name)
         self.config = self.root / "clients.json"
         self.config.write_text(json.dumps(empty_configuration()), encoding="utf-8")
         self.executor = OperationExecutor(
-            OperationStore(self.root / "data/vpnhub.sqlite3"), max_workers=1
+            OperationStore(self.root / "data/tunnelboard.sqlite3"), max_workers=1
         )
 
     def tearDown(self):
@@ -76,7 +76,7 @@ class VpnHubApplicationTestCase(unittest.TestCase):
                 (CheckResult("platform", "ready", True, "Supported"),),
             )
 
-        application = VpnHubApplication(
+        application = TunnelBoardApplication(
             self.config,
             operation_executor=self.executor,
             prerequisite_checker=checker,
@@ -88,7 +88,7 @@ class VpnHubApplicationTestCase(unittest.TestCase):
         )
         self.assertEqual(
             application.system_info(transport="pywebview")["application_version"],
-            "0.1.0",
+            "1.0",
         )
         self.assertTrue(application.prerequisites()["ready"])
         self.assertEqual(calls, [(self.config, {})])
@@ -112,7 +112,7 @@ class VpnHubApplicationTestCase(unittest.TestCase):
 
         preferences = Preferences()
         preference_updates = []
-        application = VpnHubApplication(
+        application = TunnelBoardApplication(
             self.config,
             operation_executor=self.executor,
             preference_service=preferences,
@@ -160,7 +160,7 @@ class VpnHubApplicationTestCase(unittest.TestCase):
 
         containers = Containers()
         provider = Provider()
-        application = VpnHubApplication(
+        application = TunnelBoardApplication(
             self.config,
             operation_executor=self.executor,
             container_service=containers,
@@ -171,7 +171,7 @@ class VpnHubApplicationTestCase(unittest.TestCase):
             install_path=self.config,
         )
 
-        with patch("vpnhub.application.load_settings", return_value=settings):
+        with patch("tunnelboard.application.load_settings", return_value=settings):
             self.assertTrue(application.reconcile_host_routing_at_startup())
             self.assertEqual(provider.calls, ["deactivate", "activate"])
 
@@ -202,7 +202,7 @@ class VpnHubApplicationTestCase(unittest.TestCase):
                 "startup must not inspect containers for an unavailable provider"
             )
         )
-        application = VpnHubApplication(
+        application = TunnelBoardApplication(
             self.config,
             operation_executor=self.executor,
             container_service=containers,
@@ -223,7 +223,7 @@ class VpnHubApplicationTestCase(unittest.TestCase):
                 (RuntimeFailure("docker", "stopped", "daemon starting", "orbstack"),)
             )
 
-        application = VpnHubApplication(
+        application = TunnelBoardApplication(
             self.config,
             operation_executor=self.executor,
             container_service=SimpleNamespace(is_running=unavailable),
@@ -234,11 +234,11 @@ class VpnHubApplicationTestCase(unittest.TestCase):
             install_path=self.config,
         )
 
-        with patch("vpnhub.application.load_settings", return_value=settings):
+        with patch("tunnelboard.application.load_settings", return_value=settings):
             self.assertFalse(application.reconcile_host_routing_at_startup())
 
     def test_fastapi_adapter_keeps_the_injected_facade(self):
-        application = VpnHubApplication(
+        application = TunnelBoardApplication(
             self.config,
             operation_executor=self.executor,
         )
@@ -252,12 +252,13 @@ class VpnHubApplicationTestCase(unittest.TestCase):
             sys.executable,
             "-c",
             (
-                "import sys; import vpnhub.application; "
+                "import sys; import tunnelboard.application; "
                 "assert 'fastapi' not in sys.modules; "
                 "assert 'uvicorn' not in sys.modules"
             ),
         ]
 
-        result = subprocess.run(command, cwd=self.root.parent, check=False)
+        repository_root = Path(__file__).resolve().parents[1]
+        result = subprocess.run(command, cwd=repository_root, check=False)
 
         self.assertEqual(result.returncode, 0)

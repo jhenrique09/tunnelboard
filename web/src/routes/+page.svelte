@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { Info, Network, Plus, RefreshCw, Settings } from '@lucide/svelte';
-  import { VpnHubClient } from '$lib/api/client';
+  import { TunnelBoardClient } from '$lib/api/client';
   import type {
     AuthChallenge,
     ApplicationPreferences,
@@ -40,7 +40,7 @@
   import { hostRoutingGuidance } from '$lib/vpnTypes';
 
   const INFORMATION_BANNER_TIMEOUT_MS = 5_000;
-  const client = new VpnHubClient();
+  const client = new TunnelBoardClient();
   let prerequisites = $state<PrerequisiteReport | null>(null);
   let vpns = $state<VpnSummary[]>([]);
   let containerRuntime = $state<ContainerRuntimeStatus | null>(null);
@@ -108,8 +108,8 @@
       : null;
     if (!anchor?.href) return;
     const desktopRequested =
-      new URLSearchParams(window.location.search).get('vpnhub_transport') === 'pywebview' ||
-      window.location.hash.includes('vpnhub_transport=pywebview');
+      new URLSearchParams(window.location.search).get('tunnelboard_transport') === 'pywebview' ||
+      window.location.hash.includes('tunnelboard_transport=pywebview');
     if (!desktopRequested) {
       return;
     }
@@ -263,7 +263,7 @@
       routeApplyStatus = nextRouteStatus;
     } catch (reason) {
       failureTitle = 'Local API unavailable';
-      failure = userFacingError(reason, 'Could not open VPN Hub. Close and reopen the application.');
+      failure = userFacingError(reason, 'Could not open TunnelBoard. Close and reopen the application.');
     } finally {
       await preferencesRequest;
       loading = false;
@@ -387,7 +387,7 @@
     confirmAction({
       eyebrow: 'Local runtime',
       title: `Install sing-box ${version}?`,
-      message: `Download sing-box ${version} from the official GitHub release and install it in local VPN Hub storage? No system service will be changed.`,
+      message: `Download sing-box ${version} from the official GitHub release and install it in local TunnelBoard storage? No system service will be changed.`,
       confirmLabel: 'Download and install',
       action: () => void performSingBoxInstall(version)
     });
@@ -797,7 +797,7 @@
 </script>
 
 <svelte:head>
-  <title>VPN Hub · Connections</title>
+  <title>TunnelBoard · Connections</title>
   <meta name="description" content="Private VPN connections and local routing" />
 </svelte:head>
 
@@ -829,7 +829,7 @@
             <Settings size={17} />
           </summary>
           <div class="application-menu-popover">
-            <button onclick={() => { applicationMenuOpen = false; aboutOpen = true; }}><span class="menu-label"><Info size={15} /> About VPN Hub</span></button>
+            <button onclick={() => { applicationMenuOpen = false; aboutOpen = true; }}><span class="menu-label"><Info size={15} /> About TunnelBoard</span></button>
             <button disabled title="Update checks will be available in a future release."><span class="menu-label"><RefreshCw size={15} /> Check for updates</span><span class="menu-meta">Coming soon</span></button>
             <div class="menu-separator"></div>
             <button
@@ -982,7 +982,7 @@
               <h3>No connections yet</h3>
               <p>Imported profiles stay on this machine; passwords use its credential vault.</p>
               <button class="button" disabled={connectionActionsBusy} onclick={() => (showWizard = true)}>Add your first connection</button>
-              <small>Profiles use VPN Hub application data. Passwords do not.</small>
+              <small>Profiles use TunnelBoard application data. Passwords do not.</small>
             </div>
           {/if}
           </section>
@@ -1172,7 +1172,7 @@
 
 {#if aboutOpen}
   <AboutDialog
-    applicationVersion={systemInfo?.application_version ?? '0.1.0'}
+    applicationVersion={systemInfo?.application_version ?? '1.0'}
     apiVersion={systemInfo?.api_version ?? 'v1'}
     onclose={() => (aboutOpen = false)}
   />

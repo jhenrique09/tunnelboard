@@ -3,9 +3,9 @@ import subprocess
 import unittest
 from types import SimpleNamespace
 
-from vpnhub.diagnostics import ContainerDiagnosticService
-from vpnhub.errors import VpnHubError
-from vpnhub.runtime import RuntimeAdapter
+from tunnelboard.diagnostics import ContainerDiagnosticService
+from tunnelboard.errors import TunnelBoardError
+from tunnelboard.runtime import RuntimeAdapter
 
 
 class FakeContainers:
@@ -43,13 +43,13 @@ class DiagnosticServiceTestCase(unittest.TestCase):
         self.assertEqual(result.output, "reply\n")
         self.assertEqual(
             self.commands[0][0],
-            ["docker", "exec", "vpnhub-alpha", "ping", "-c", "4", "-W", "3", "10.0.0.1"],
+            ["docker", "exec", "tunnelboard-alpha", "ping", "-c", "4", "-W", "3", "10.0.0.1"],
         )
 
     def test_curl_truncates_text_and_always_shows_received_headers(self):
         stderr = (
             b"> GET / HTTP/1.1\n< HTTP/1.1 200 OK\n< Content-Type: text/plain\n"
-            b"__VPNHUB_CURL_METADATA__200\ttext/plain"
+            b"__TUNNELBOARD_CURL_METADATA__200\ttext/plain"
         )
         service = self.service_with(
             subprocess.CompletedProcess([], 0, b"a" * 1200, stderr)
@@ -65,7 +65,7 @@ class DiagnosticServiceTestCase(unittest.TestCase):
     def test_curl_returns_non_text_bytes_for_explicit_download(self):
         service = self.service_with(
             subprocess.CompletedProcess(
-                [], 0, b"\x00\x01", b"__VPNHUB_CURL_METADATA__200\tapplication/octet-stream"
+                [], 0, b"\x00\x01", b"__TUNNELBOARD_CURL_METADATA__200\tapplication/octet-stream"
             )
         )
         result = service.run(
@@ -78,12 +78,12 @@ class DiagnosticServiceTestCase(unittest.TestCase):
     def test_diagnostics_refuse_a_stopped_container(self):
         self.containers.running = False
         service = self.service_with(subprocess.CompletedProcess([], 0, b"", b""))
-        with self.assertRaisesRegex(VpnHubError, "only while the container is running"):
+        with self.assertRaisesRegex(TunnelBoardError, "only while the container is running"):
             service.run(self.settings, self.client, "ping", "10.0.0.1")
 
     def test_targets_cannot_become_additional_command_arguments(self):
         service = self.service_with(subprocess.CompletedProcess([], 0, b"", b""))
-        with self.assertRaisesRegex(VpnHubError, "unsupported characters"):
+        with self.assertRaisesRegex(TunnelBoardError, "unsupported characters"):
             service.run(self.settings, self.client, "ping", "10.0.0.1 --help")
 
     def test_dns_failure_replaces_repeated_tool_noise(self):
@@ -128,7 +128,7 @@ class DiagnosticServiceTestCase(unittest.TestCase):
                 "docker",
                 "exec",
                 "-it",
-                "vpnhub-alpha",
+                "tunnelboard-alpha",
                 "/usr/bin/env",
                 "TERM=xterm-256color",
                 "COLORTERM=truecolor",

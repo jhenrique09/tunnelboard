@@ -1,7 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import { X } from '@lucide/svelte';
-  import { VpnHubClient } from '$lib/api/client';
+  import { TunnelBoardClient } from '$lib/api/client';
   import { userFacingError } from '$lib/userError';
   import type {
     AuthMethod,
@@ -25,7 +25,7 @@
   }: {
     vpn: VpnSummary;
     driver: DriverInfo;
-    client: VpnHubClient;
+    client: TunnelBoardClient;
     onclose: () => void;
     onsaved: () => void | Promise<void>;
   } = $props();

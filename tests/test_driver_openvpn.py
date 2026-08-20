@@ -14,27 +14,27 @@ import sys
 import unittest
 from pathlib import Path
 
-import vpnhub  # noqa: F401  installs the contract source path in a bare checkout
+import tunnelboard  # noqa: F401  installs the contract source path in a bare checkout
 
 for _source in ("drivers/agent/src", "drivers/plugins/openvpn/src"):
     _path = str(Path(__file__).resolve().parent.parent / _source)
     if _path not in sys.path:
         sys.path.insert(0, _path)
 
-from vpnhub_tunnel_agent.management import (  # noqa: E402
+from tunnelboard_tunnel_agent.management import (  # noqa: E402
     ManagementClient,
     parse_dynamic_challenge,
     parse_password_request,
 )
-from vpnhub_tunnel_agent.plugin import PluginContext  # noqa: E402
-from vpnhub_tunnel_contract import (  # noqa: E402
+from tunnelboard_tunnel_agent.plugin import PluginContext  # noqa: E402
+from tunnelboard_tunnel_contract import (  # noqa: E402
     AuthMethod,
     ChallengeResponse,
     DriverConfig,
     TunnelState,
 )
-from vpnhub_tunnel_openvpn.driver import MANAGEMENT_SOCKET, OpenvpnPlugin  # noqa: E402
-from vpnhub_tunnel_openvpn.profile import (  # noqa: E402
+from tunnelboard_tunnel_openvpn.driver import MANAGEMENT_SOCKET, OpenvpnPlugin  # noqa: E402
+from tunnelboard_tunnel_openvpn.profile import (  # noqa: E402
     ProfileError,
     inspect_profile,
     render_runtime_profile,
@@ -79,7 +79,7 @@ def rendered_profile(text: str = None) -> str:
     return render_runtime_profile(
         text if text is not None else ROUTED_PROFILE,
         management_socket=MANAGEMENT_SOCKET,
-        tmp_dir="/run/vpnhub/tmp",
+        tmp_dir="/run/tunnelboard/tmp",
     )
 
 
@@ -113,13 +113,13 @@ class RuntimeProfileTest(unittest.TestCase):
         return render_runtime_profile(
             ROUTED_PROFILE,
             management_socket=MANAGEMENT_SOCKET,
-            tmp_dir="/run/vpnhub/tmp",
+            tmp_dir="/run/tunnelboard/tmp",
         )
 
     def test_what_the_container_cannot_honour_is_commented_not_obeyed(self):
         rendered = self.rendered()
         for directive in ("user nobody", "group nogroup", "script-security 2"):
-            self.assertIn(f"# [vpnhub] not applied in this container: {directive}", rendered)
+            self.assertIn(f"# [tunnelboard] not applied in this container: {directive}", rendered)
         for line in rendered.splitlines():
             self.assertFalse(line.strip().startswith("user "), line)
             self.assertFalse(line.strip().startswith("group "), line)
@@ -128,8 +128,8 @@ class RuntimeProfileTest(unittest.TestCase):
         rendered = self.rendered()
         self.assertNotIn("\nup /etc/openvpn", rendered)
         self.assertIn("script-security 2", rendered)
-        self.assertIn("up /usr/local/bin/vpnhub-dns-hook", rendered)
-        self.assertIn("down /usr/local/bin/vpnhub-dns-hook", rendered)
+        self.assertIn("up /usr/local/bin/tunnelboard-dns-hook", rendered)
+        self.assertIn("down /usr/local/bin/tunnelboard-dns-hook", rendered)
 
     def test_the_driver_owns_the_control_channel(self):
         # A socket, not a port: this container publishes a SOCKS5 endpoint that will
@@ -146,12 +146,12 @@ class RuntimeProfileTest(unittest.TestCase):
     def test_the_client_is_given_a_writable_temporary_directory(self):
         # Without this OpenVPN refuses to start at all: it checks that it has
         # somewhere to write, and the root filesystem is read-only by design.
-        self.assertIn("tmp-dir /run/vpnhub/tmp", self.rendered())
+        self.assertIn("tmp-dir /run/tunnelboard/tmp", self.rendered())
 
     def test_an_imported_temporary_directory_is_not_used(self):
         rendered = rendered_profile(ROUTED_PROFILE + "tmp-dir /var/tmp\n")
         self.assertIn("not applied in this container: tmp-dir /var/tmp", rendered)
-        self.assertEqual(rendered.count("tmp-dir /run/vpnhub/tmp"), 1)
+        self.assertEqual(rendered.count("tmp-dir /run/tunnelboard/tmp"), 1)
 
     def test_the_tunnel_configuration_is_left_alone(self):
         rendered = self.rendered()

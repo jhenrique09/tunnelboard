@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build, package and verify VPN Hub for the current native desktop target."""
+"""Build, package and verify TunnelBoard for the current native desktop target."""
 
 from __future__ import annotations
 
@@ -11,8 +11,8 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from vpnhub.desktop_packaging import build_desktop_release
-from vpnhub.errors import VpnHubError
+from tunnelboard.desktop_packaging import build_desktop_release
+from tunnelboard.errors import TunnelBoardError
 
 
 def parser() -> argparse.ArgumentParser:
@@ -34,7 +34,7 @@ def main(arguments: list[str] | None = None) -> int:
             driver_images_directory=options.driver_images_dir,
             unsigned=options.unsigned,
         )
-    except (OSError, VpnHubError) as error:
+    except (OSError, TunnelBoardError) as error:
         print(f"Error: {error}", file=sys.stderr)
         return 1
     print(f"Desktop build manifest: {manifest}")

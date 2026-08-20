@@ -19,7 +19,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import vpnhub  # noqa: F401  installs the contract source path in a bare checkout
+import tunnelboard  # noqa: F401  installs the contract source path in a bare checkout
 
 # The agent is installed only inside driver images, so a checkout has to point at
 # its source explicitly. The host application must never do this; a test may.
@@ -27,37 +27,37 @@ AGENT_SOURCE = Path(__file__).resolve().parent.parent / "drivers/agent/src"
 if str(AGENT_SOURCE) not in sys.path:
     sys.path.insert(0, str(AGENT_SOURCE))
 
-from vpnhub_tunnel_agent.agent import DriverAgent  # noqa: E402
-from vpnhub_tunnel_agent.bridge import LoopbackBridge  # noqa: E402
-from vpnhub_tunnel_agent.callback import (  # noqa: E402
+from tunnelboard_tunnel_agent.agent import DriverAgent  # noqa: E402
+from tunnelboard_tunnel_agent.bridge import LoopbackBridge  # noqa: E402
+from tunnelboard_tunnel_agent.callback import (  # noqa: E402
     SUCCESS_CALLBACK_BODY,
     SUCCESS_CALLBACK_RESPONSE,
 )
-from vpnhub_tunnel_agent.cli import read_response_fields  # noqa: E402
-from vpnhub_tunnel_agent.control import ControlServer, request  # noqa: E402
-from vpnhub_tunnel_agent.firewall import (  # noqa: E402
+from tunnelboard_tunnel_agent.cli import read_response_fields  # noqa: E402
+from tunnelboard_tunnel_agent.control import ControlServer, request  # noqa: E402
+from tunnelboard_tunnel_agent.firewall import (  # noqa: E402
     Firewall,
     FirewallError,
     FirewallPolicy,
     render,
     render_transaction,
 )
-from vpnhub_tunnel_agent.plugin import (  # noqa: E402
+from tunnelboard_tunnel_agent.plugin import (  # noqa: E402
     PluginContext,
     TunnelPlugin,
     VendorState,
     new_challenge_id,
 )
-from vpnhub_tunnel_agent.redact import redact, redact_command, redact_line  # noqa: E402
-from vpnhub_tunnel_agent.socks import (  # noqa: E402
+from tunnelboard_tunnel_agent.redact import redact, redact_command, redact_line  # noqa: E402
+from tunnelboard_tunnel_agent.socks import (  # noqa: E402
     REPLY_HOST_UNREACHABLE,
     REPLY_NETWORK_UNREACHABLE,
     Socks5Proxy,
     _reply_for,
 )
-from vpnhub_tunnel_agent.dns_hook import activate, pushed_dns, restore  # noqa: E402
-from vpnhub_tunnel_agent.supervise import SupervisedProcess  # noqa: E402
-from vpnhub_tunnel_contract import (  # noqa: E402
+from tunnelboard_tunnel_agent.dns_hook import activate, pushed_dns, restore  # noqa: E402
+from tunnelboard_tunnel_agent.supervise import SupervisedProcess  # noqa: E402
+from tunnelboard_tunnel_contract import (  # noqa: E402
     AuthMethod,
     Challenge,
     ChallengeResponse,
@@ -102,7 +102,7 @@ class DnsHookTest(unittest.TestCase):
             )
             self.assertEqual(
                 resolv_conf.read_text(encoding="utf-8"),
-                "# Managed inside this VPN Hub driver container.\n"
+                "# Managed inside this TunnelBoard driver container.\n"
                 "nameserver 10.20.0.10\n"
                 "nameserver 10.20.0.11\n",
             )
@@ -263,7 +263,7 @@ class FirewallRenderTest(unittest.TestCase):
 
     def test_the_transaction_replaces_the_table_atomically(self):
         transaction = render_transaction(FirewallPolicy())
-        self.assertTrue(transaction.startswith("add table inet vpnhub\ndelete table"))
+        self.assertTrue(transaction.startswith("add table inet tunnelboard\ndelete table"))
 
 
 class RecordingFirewall(Firewall):
@@ -288,7 +288,7 @@ class RecordingFirewall(Firewall):
         self.queries += 1
         if not self.loaded:
             raise FirewallError("table not found")
-        return "table inet vpnhub { chain output { policy drop; } }"
+        return "table inet tunnelboard { chain output { policy drop; } }"
 
 
 class FirewallTransitionTest(unittest.IsolatedAsyncioTestCase):
@@ -862,7 +862,7 @@ class DriverAgentTest(unittest.IsolatedAsyncioTestCase):
             await asyncio.Event().wait()
 
         self.plugin.stop = blocked_stop  # type: ignore[method-assign]
-        with patch("vpnhub_tunnel_agent.agent.PLUGIN_STOP_TIMEOUT", 0.01):
+        with patch("tunnelboard_tunnel_agent.agent.PLUGIN_STOP_TIMEOUT", 0.01):
             await asyncio.wait_for(agent._shutdown(), timeout=0.1)
 
         self.assertFalse(self.firewall.installed)
@@ -875,7 +875,7 @@ class DriverAgentTest(unittest.IsolatedAsyncioTestCase):
             error_code=ErrorCode.CERTIFICATE_REJECTED,
             message="certificate pin required",
         )
-        with patch("vpnhub_tunnel_agent.agent.OPERATOR_FAILURE_GRACE", 0.01):
+        with patch("tunnelboard_tunnel_agent.agent.OPERATOR_FAILURE_GRACE", 0.01):
             self.assertEqual(await agent.run(), 0)
 
     async def test_a_transient_failure_still_uses_the_bounded_restart_policy(self):
@@ -906,7 +906,7 @@ class DriverAgentTest(unittest.IsolatedAsyncioTestCase):
             message="peer connection failed",
         )
 
-        with patch("vpnhub_tunnel_agent.agent.OPERATOR_FAILURE_GRACE", 0.01):
+        with patch("tunnelboard_tunnel_agent.agent.OPERATOR_FAILURE_GRACE", 0.01):
             self.assertEqual(await agent.run(), 0)
 
 

@@ -53,7 +53,7 @@ class DefaultApplicationTransport implements ApplicationTransport {
   }
 }
 
-export class VpnHubClient {
+export class TunnelBoardClient {
   private readonly transport: ApplicationTransport;
   private readonly shells: ShellTransport | null;
 

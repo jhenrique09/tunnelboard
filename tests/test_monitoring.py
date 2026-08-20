@@ -2,8 +2,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from vpnhub.containers import ContainerObservation
-from vpnhub.monitoring import VpnStateStore
+from tunnelboard.containers import ContainerObservation
+from tunnelboard.monitoring import VpnStateStore
 
 
 class VpnStateStoreTestCase(unittest.TestCase):

@@ -1,4 +1,4 @@
-# VPN Hub tunnel driver image: Pangolin through the official CLI.
+# TunnelBoard tunnel driver image: Pangolin through the official CLI.
 #
 # Build context is `drivers/`. The CLI version and both supported release-asset
 # digests are fixed here and repeated in digests.lock for explicit reproducibility.
@@ -60,24 +60,24 @@ RUN apt-get update \
 COPY --from=builder /usr/local/bin/pangolin /usr/local/bin/pangolin
 COPY --from=builder /pyroot /
 
-RUN mkdir -p /vpnhub/config /run/vpnhub \
- && chmod 0700 /run/vpnhub
+RUN mkdir -p /tunnelboard/config /run/tunnelboard \
+ && chmod 0700 /run/tunnelboard
 
 RUN set -eu; \
     { \
       echo "pangolin=$(pangolin version)"; \
       echo "architecture=$(dpkg --print-architecture)"; \
       echo "python=$(python3 --version)"; \
-      echo "agent=$(python3 -c "import importlib.metadata as m; print(m.version('vpnhub-tunnel-agent'))")"; \
-      echo "contract=$(python3 -c "import importlib.metadata as m; print(m.version('vpnhub-tunnel-contract'))")"; \
-    } > /vpnhub/build-metadata
+      echo "agent=$(python3 -c "import importlib.metadata as m; print(m.version('tunnelboard-tunnel-agent'))")"; \
+      echo "contract=$(python3 -c "import importlib.metadata as m; print(m.version('tunnelboard-tunnel-contract'))")"; \
+    } > /tunnelboard/build-metadata
 
-LABEL io.vpnhub.driver.kind="pangolin" \
-      io.vpnhub.driver.contract="1" \
-      io.vpnhub.driver.publishable="false"
+LABEL com.tunnelboard.driver.kind="pangolin" \
+      com.tunnelboard.driver.contract="1" \
+      com.tunnelboard.driver.publishable="false"
 
-ENTRYPOINT ["/usr/bin/tini", "--", "vpnhub-driver"]
-CMD ["serve", "--config", "/vpnhub/config/driver.json"]
+ENTRYPOINT ["/usr/bin/tini", "--", "tunnelboard-driver"]
+CMD ["serve", "--config", "/tunnelboard/config/driver.json"]
 
 HEALTHCHECK --interval=10s --timeout=5s --start-period=30s --retries=3 \
-  CMD ["vpnhub-driver", "health"]
+  CMD ["tunnelboard-driver", "health"]

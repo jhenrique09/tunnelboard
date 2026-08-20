@@ -1,8 +1,8 @@
 import base64
 import unittest
 
-from vpnhub.desktop_shell import DesktopShellManager
-from vpnhub.errors import VpnHubError
+from tunnelboard.desktop_shell import DesktopShellManager
+from tunnelboard.errors import TunnelBoardError
 
 
 class FakeProcess:
@@ -57,20 +57,20 @@ class DesktopShellManagerTestCase(unittest.TestCase):
         self.assertEqual(self.process.closed, 1)
 
     def test_session_is_owned_by_one_window(self):
-        with self.assertRaisesRegex(VpnHubError, "unavailable to this window"):
+        with self.assertRaisesRegex(TunnelBoardError, "unavailable to this window"):
             self.shells.read(self.identifier, "window-b")
 
     def test_input_and_dimensions_are_bounded(self):
-        with self.assertRaisesRegex(VpnHubError, "outside the allowed range"):
+        with self.assertRaisesRegex(TunnelBoardError, "outside the allowed range"):
             self.shells.read(self.identifier, "window-a", 0)
-        with self.assertRaisesRegex(VpnHubError, "outside the allowed range"):
+        with self.assertRaisesRegex(TunnelBoardError, "outside the allowed range"):
             self.shells.resize(self.identifier, "window-a", 1, 1)
-        with self.assertRaisesRegex(VpnHubError, "valid base64"):
+        with self.assertRaisesRegex(TunnelBoardError, "valid base64"):
             self.shells.write(self.identifier, "window-a", "not base64!")
 
     def test_closing_an_owner_releases_every_process(self):
         self.shells.close_owner("window-a")
 
         self.assertEqual(self.process.closed, 1)
-        with self.assertRaisesRegex(VpnHubError, "unavailable to this window"):
+        with self.assertRaisesRegex(TunnelBoardError, "unavailable to this window"):
             self.shells.read(self.identifier, "window-a")

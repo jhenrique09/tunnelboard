@@ -3,7 +3,7 @@ import time
 import unittest
 from pathlib import Path
 
-from vpnhub.operations import OperationExecutor, OperationStore, sanitize_message
+from tunnelboard.operations import OperationExecutor, OperationStore, sanitize_message
 
 
 class OperationTestCase(unittest.TestCase):

@@ -21,7 +21,7 @@ export class ShellWebSocketTransport implements ShellTransport {
     const scheme = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     const socket = new WebSocket(
       `${scheme}//${window.location.host}/api/v1/vpns/${encodeURIComponent(client)}/shell`,
-      ['vpnhub', token]
+      ['tunnelboard', token]
     );
     socket.binaryType = 'arraybuffer';
     let dataCallback = (_data: Uint8Array) => {};

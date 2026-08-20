@@ -10,7 +10,7 @@ from os import environ
 from pathlib import Path
 from unittest.mock import patch
 
-from vpnhub.desktop_packaging import (
+from tunnelboard.desktop_packaging import (
     DesktopTarget,
     MACOS_MINIMUM_VERSION,
     generate_icons,
@@ -22,9 +22,9 @@ from vpnhub.desktop_packaging import (
     verify_macos_binary_compatibility,
     write_catalogue_module,
 )
-from vpnhub.drivers import SUPPORTED_DRIVERS
-from vpnhub.errors import VpnHubError
-from vpnhub_tunnel_contract import CONTRACT_VERSION
+from tunnelboard.drivers import SUPPORTED_DRIVERS
+from tunnelboard.errors import TunnelBoardError
+from tunnelboard_tunnel_contract import CONTRACT_VERSION
 
 
 class DesktopTargetTestCase(unittest.TestCase):
@@ -55,7 +55,7 @@ class DesktopTargetTestCase(unittest.TestCase):
             ("Windows", "arm64"),
             ("FreeBSD", "x86_64"),
         ):
-            with self.subTest(system=system, machine=machine), self.assertRaises(VpnHubError):
+            with self.subTest(system=system, machine=machine), self.assertRaises(TunnelBoardError):
                 DesktopTarget.detect(system=system, machine=machine)
 
     def test_macos_build_host_must_meet_the_compatibility_floor(self):
@@ -65,14 +65,14 @@ class DesktopTargetTestCase(unittest.TestCase):
             validate_native_system_version(target, system_version="14.0"),
             "14.0",
         )
-        with self.assertRaisesRegex(VpnHubError, "macOS 14.0 or newer"):
+        with self.assertRaisesRegex(TunnelBoardError, "macOS 14.0 or newer"):
             validate_native_system_version(target, system_version="13.6.9")
 
     def test_macos_binary_verification_rejects_a_newer_deployment_target(self):
         target = DesktopTarget.detect(system="Darwin", machine="arm64")
         with tempfile.TemporaryDirectory() as temporary:
-            bundle = Path(temporary) / "VPN Hub.app"
-            executable = bundle / "Contents/MacOS/VPN Hub"
+            bundle = Path(temporary) / "TunnelBoard.app"
+            executable = bundle / "Contents/MacOS/TunnelBoard"
             executable.parent.mkdir(parents=True)
             executable.write_bytes(b"\xcf\xfa\xed\xfecontent")
             output = """
@@ -84,22 +84,22 @@ Load command 9
       sdk 15.2
 """
             with (
-                patch("vpnhub.desktop_packaging.shutil.which", return_value="otool"),
+                patch("tunnelboard.desktop_packaging.shutil.which", return_value="otool"),
                 patch(
-                    "vpnhub.desktop_packaging.subprocess.run",
+                    "tunnelboard.desktop_packaging.subprocess.run",
                     return_value=subprocess.CompletedProcess(
                         ["otool"], 0, stdout=output, stderr=""
                     ),
                 ),
-                self.assertRaisesRegex(VpnHubError, "requires macOS 15.0"),
+                self.assertRaisesRegex(TunnelBoardError, "requires macOS 15.0"),
             ):
                 verify_macos_binary_compatibility(bundle, target)
 
     def test_macos_binary_verification_records_compatible_slices(self):
         target = DesktopTarget.detect(system="Darwin", machine="arm64")
         with tempfile.TemporaryDirectory() as temporary:
-            bundle = Path(temporary) / "VPN Hub.app"
-            executable = bundle / "Contents/MacOS/VPN Hub"
+            bundle = Path(temporary) / "TunnelBoard.app"
+            executable = bundle / "Contents/MacOS/TunnelBoard"
             executable.parent.mkdir(parents=True)
             executable.write_bytes(b"\xcf\xfa\xed\xfecontent")
             output = """
@@ -111,9 +111,9 @@ Load command 9
       sdk 15.2
 """
             with (
-                patch("vpnhub.desktop_packaging.shutil.which", return_value="otool"),
+                patch("tunnelboard.desktop_packaging.shutil.which", return_value="otool"),
                 patch(
-                    "vpnhub.desktop_packaging.subprocess.run",
+                    "tunnelboard.desktop_packaging.subprocess.run",
                     return_value=subprocess.CompletedProcess(
                         ["otool"], 0, stdout=output, stderr=""
                     ),
@@ -126,15 +126,15 @@ Load command 9
 
     def test_spec_declares_the_contract_source_and_modules(self):
         root = Path(__file__).resolve().parent.parent
-        source = (root / "packaging/vpnhub-desktop.spec").read_text(encoding="utf-8")
+        source = (root / "packaging/tunnelboard-desktop.spec").read_text(encoding="utf-8")
 
         self.assertIn('drivers/contract/src', source)
-        self.assertIn('"vpnhub_tunnel_contract.models"', source)
-        self.assertIn('"vpnhub_tunnel_contract.protocol"', source)
+        self.assertIn('"tunnelboard_tunnel_contract.models"', source)
+        self.assertIn('"tunnelboard_tunnel_contract.protocol"', source)
 
     def test_spec_excludes_unused_gui_backends_for_each_target(self):
         root = Path(__file__).resolve().parent.parent
-        source = (root / "packaging/vpnhub-desktop.spec").read_text(encoding="utf-8")
+        source = (root / "packaging/tunnelboard-desktop.spec").read_text(encoding="utf-8")
 
         self.assertIn('excluded_by_target = {', source)
         self.assertIn('"_tkinter"', source)
@@ -142,7 +142,7 @@ Load command 9
 
     def test_spec_collects_only_explicit_native_credential_backends(self):
         root = Path(__file__).resolve().parent.parent
-        source = (root / "packaging/vpnhub-desktop.spec").read_text(encoding="utf-8")
+        source = (root / "packaging/tunnelboard-desktop.spec").read_text(encoding="utf-8")
 
         self.assertIn('"keyring.backends.macOS"', source)
         self.assertIn('"keyring.backends.SecretService"', source)
@@ -152,10 +152,10 @@ Load command 9
 
     def test_credential_dependencies_are_in_the_sbom_inventory(self):
         with patch(
-            "vpnhub.desktop_packaging.importlib.metadata.version",
+            "tunnelboard.desktop_packaging.importlib.metadata.version",
             side_effect=lambda name: "25.7.0" if name == "keyring" else "1.0.0",
         ):
-            components = sbom_document("1.0.0")["components"]
+            components = sbom_document("1.0")["components"]
 
         names = {component["name"] for component in components}
         self.assertIn("keyring", names)
@@ -165,23 +165,23 @@ Load command 9
 
     def test_desktop_packaging_builds_the_frontend_in_pywebview_mode(self):
         root = Path(__file__).resolve().parent.parent
-        source = (root / "vpnhub/desktop_packaging.py").read_text(encoding="utf-8")
+        source = (root / "tunnelboard/desktop_packaging.py").read_text(encoding="utf-8")
 
         self.assertIn(
-            'frontend_environment["VPNHUB_FRONTEND_MODE"] = "desktop"', source
+            'frontend_environment["TUNNELBOARD_FRONTEND_MODE"] = "desktop"', source
         )
 
     def test_macos_bundle_does_not_hide_the_dock_icon_unconditionally(self):
         root = Path(__file__).resolve().parent.parent
-        source = (root / "packaging/vpnhub-desktop.spec").read_text(encoding="utf-8")
+        source = (root / "packaging/tunnelboard-desktop.spec").read_text(encoding="utf-8")
 
         self.assertNotIn('"LSUIElement"', source)
 
     def test_spec_reads_the_macos_minimum_version_from_the_generator(self):
         root = Path(__file__).resolve().parent.parent
-        source = (root / "packaging/vpnhub-desktop.spec").read_text(encoding="utf-8")
+        source = (root / "packaging/tunnelboard-desktop.spec").read_text(encoding="utf-8")
 
-        self.assertIn('os.environ.get("VPNHUB_BUILD_MINIMUM_SYSTEM_VERSION")', source)
+        self.assertIn('os.environ.get("TUNNELBOARD_BUILD_MINIMUM_SYSTEM_VERSION")', source)
         self.assertIn('"LSMinimumSystemVersion": minimum_system_version', source)
 
 
@@ -207,7 +207,7 @@ class DesktopBundleTestCase(unittest.TestCase):
                     "kind": kind,
                     "contract_version": CONTRACT_VERSION,
                     "image_platform": "linux/arm64",
-                    "reference": f"vpnhub/{kind}:{CONTRACT_VERSION}",
+                    "reference": f"tunnelboard/{kind}:{CONTRACT_VERSION}",
                     "archive_name": name,
                     "archive_size": len(content),
                     "archive_sha256": hashlib.sha256(content).hexdigest(),
@@ -216,7 +216,7 @@ class DesktopBundleTestCase(unittest.TestCase):
             )
         document = {
             "schema_version": 1,
-            "release_version": "1.0.0",
+            "release_version": "1.0",
             "source_commit": "a" * 40,
             "host_target": "macos-arm64",
             "images": images,
@@ -231,9 +231,9 @@ class DesktopBundleTestCase(unittest.TestCase):
         destination = self.root / "staged-icons"
         source.mkdir()
         names = (
-            "vpnhub.png",
-            "vpnhub.ico",
-            "vpnhub.icns",
+            "tunnelboard.png",
+            "tunnelboard.ico",
+            "tunnelboard.icns",
             "tray-dark.png",
             "tray-white.png",
         )
@@ -262,20 +262,20 @@ class DesktopBundleTestCase(unittest.TestCase):
         self.assertEqual(module.CATALOGUE, document)
 
     def artifact(self, *, extra=(), minimum_system_version=MACOS_MINIMUM_VERSION):
-        artifact = self.root / "vpnhub-1.0.0-macos-arm64.zip"
+        artifact = self.root / "tunnelboard-1.0-macos-arm64.zip"
         names = [
-            "VPN Hub.app/Contents/MacOS/VPN Hub",
-            "VPN Hub.app/Contents/Info.plist",
-            "VPN Hub.app/Contents/Frameworks/web/build/index.html",
-            "VPN Hub.app/Contents/Frameworks/templates/driver-compose.yaml.tmpl",
-            "VPN Hub.app/Contents/Frameworks/templates/sing-box.json.tmpl",
-            "VPN Hub.app/Contents/Frameworks/clients.example.json",
-            "VPN Hub.app/Contents/Frameworks/docs/QUICK_START.md",
-            "VPN Hub.app/Contents/Frameworks/driver-images.manifest.json",
-            "VPN Hub.app/Contents/Frameworks/licenses/THIRD_PARTY_NOTICES.txt",
-            "VPN Hub.app/Contents/Frameworks/licenses/CREDENTIAL_DEPENDENCIES.txt",
+            "TunnelBoard.app/Contents/MacOS/TunnelBoard",
+            "TunnelBoard.app/Contents/Info.plist",
+            "TunnelBoard.app/Contents/Frameworks/web/build/index.html",
+            "TunnelBoard.app/Contents/Frameworks/templates/driver-compose.yaml.tmpl",
+            "TunnelBoard.app/Contents/Frameworks/templates/sing-box.json.tmpl",
+            "TunnelBoard.app/Contents/Frameworks/clients.example.json",
+            "TunnelBoard.app/Contents/Frameworks/docs/QUICK_START.md",
+            "TunnelBoard.app/Contents/Frameworks/driver-images.manifest.json",
+            "TunnelBoard.app/Contents/Frameworks/licenses/THIRD_PARTY_NOTICES.txt",
+            "TunnelBoard.app/Contents/Frameworks/licenses/CREDENTIAL_DEPENDENCIES.txt",
             *[
-                f"VPN Hub.app/Contents/Frameworks/driver-images/{kind}-linux-arm64.tar.gz"
+                f"TunnelBoard.app/Contents/Frameworks/driver-images/{kind}-linux-arm64.tar.gz"
                 for kind in SUPPORTED_DRIVERS
             ],
             *extra,
@@ -304,51 +304,51 @@ class DesktopBundleTestCase(unittest.TestCase):
     def test_artifact_refuses_another_macos_minimum_version(self):
         artifact = self.artifact(minimum_system_version="15.0")
 
-        with self.assertRaisesRegex(VpnHubError, "minimum version"):
+        with self.assertRaisesRegex(TunnelBoardError, "minimum version"):
             verify_artifact(artifact, self.target)
 
     def test_artifact_refuses_paths_frameworks_and_mutable_data(self):
         for extra, message in (
             (("/absolute",), "unsafe path"),
-            (("VPN Hub.app/Contents/Frameworks/fastapi/__init__.py",), "HTTP application"),
-            (("VPN Hub.app/Contents/Frameworks/clients.json",), "mutable data"),
-            (("VPN Hub.app/Contents/Frameworks/customer-a.ovpn",), "mutable data"),
+            (("TunnelBoard.app/Contents/Frameworks/fastapi/__init__.py",), "HTTP application"),
+            (("TunnelBoard.app/Contents/Frameworks/clients.json",), "mutable data"),
+            (("TunnelBoard.app/Contents/Frameworks/customer-a.ovpn",), "mutable data"),
         ):
             with self.subTest(extra=extra):
                 artifact = self.artifact(extra=extra)
-                with self.assertRaisesRegex(VpnHubError, message):
+                with self.assertRaisesRegex(TunnelBoardError, message):
                     verify_artifact(artifact, self.target)
                 artifact.unlink()
 
     def test_artifact_refuses_unused_gui_backend(self):
         artifact = self.artifact(
-            extra=("VPN Hub.app/Contents/Resources/_tk_data/tk.tcl",)
+            extra=("TunnelBoard.app/Contents/Resources/_tk_data/tk.tcl",)
         )
 
-        with self.assertRaisesRegex(VpnHubError, "unused GUI backend"):
+        with self.assertRaisesRegex(TunnelBoardError, "unused GUI backend"):
             verify_artifact(artifact, self.target)
 
     def test_artifact_refuses_unapproved_credential_backend(self):
         artifact = self.artifact(
-            extra=("VPN Hub.app/Contents/Frameworks/keyring/backends/file.pyc",)
+            extra=("TunnelBoard.app/Contents/Frameworks/keyring/backends/file.pyc",)
         )
 
-        with self.assertRaisesRegex(VpnHubError, "unapproved backend"):
+        with self.assertRaisesRegex(TunnelBoardError, "unapproved backend"):
             verify_artifact(artifact, self.target)
 
     def test_signed_macos_bundle_is_notarized_and_stapled(self):
-        bundle = self.root / "VPN Hub.app"
+        bundle = self.root / "TunnelBoard.app"
         bundle.mkdir()
         commands = []
 
         with patch.dict(
             environ,
-            {"VPNHUB_NOTARY_KEYCHAIN_PROFILE": "vpnhub-release"},
+            {"TUNNELBOARD_NOTARY_KEYCHAIN_PROFILE": "tunnelboard-release"},
             clear=True,
         ), patch(
-            "vpnhub.desktop_packaging.run_checked",
+            "tunnelboard.desktop_packaging.run_checked",
             side_effect=lambda arguments, **_kwargs: commands.append(arguments),
-        ), patch("vpnhub.desktop_packaging.package_directory") as package:
+        ), patch("tunnelboard.desktop_packaging.package_directory") as package:
             result = notarize_bundle(
                 bundle,
                 self.target,
@@ -365,11 +365,11 @@ class DesktopBundleTestCase(unittest.TestCase):
         self.assertEqual(commands[3][0], "spctl")
 
     def test_signed_macos_bundle_requires_notarization_credentials(self):
-        bundle = self.root / "VPN Hub.app"
+        bundle = self.root / "TunnelBoard.app"
         bundle.mkdir()
 
         with patch.dict(environ, {}, clear=True), self.assertRaisesRegex(
-            VpnHubError, "notarization requires"
+            TunnelBoardError, "notarization requires"
         ):
             notarize_bundle(
                 bundle,

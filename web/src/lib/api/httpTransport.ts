@@ -101,7 +101,7 @@ export class HttpTransport implements ApplicationTransport, LegacyTransport {
     }
     if (!['GET', 'HEAD', 'OPTIONS'].includes(method)) {
       if (!this.csrfToken) await this.request<SystemInfo>('system');
-      headers.set('X-VPNHub-CSRF', this.csrfToken ?? '');
+      headers.set('X-TunnelBoard-CSRF', this.csrfToken ?? '');
     }
     const response = await fetch(path, { ...init, method, headers });
     const body = await response.json();
