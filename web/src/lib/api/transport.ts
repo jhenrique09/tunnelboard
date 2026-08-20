@@ -1,0 +1,51 @@
+import type { ApiErrorBody } from './types';
+
+export type OperationName =
+  | 'system'
+  | 'drivers'
+  | 'driver_capabilities'
+  | 'host_tun_provider'
+  | 'prerequisites'
+  | 'check_prerequisites'
+  | 'install_sing_box'
+  | 'vpn_snapshot'
+  | 'compose_logs'
+  | 'diagnostic'
+  | 'service_logs'
+  | 'create_vpn'
+  | 'update_vpn'
+  | 'operation'
+  | 'lifecycle'
+  | 'remove_vpn'
+  | 'submit_auth'
+  | 'cancel_auth'
+  | 'confirm_gateway_certificate'
+  | 'list_routes'
+  | 'add_route'
+  | 'update_route'
+  | 'remove_route'
+  | 'route_apply_status'
+  | 'apply_routes'
+  | 'setup_routing_service'
+  | 'stop_routing_service'
+  | 'uninstall_routing_service';
+
+export type OperationPayload = Record<string, unknown>;
+
+export interface ApplicationTransport {
+  request<T>(operation: OperationName, payload?: OperationPayload): Promise<T>;
+}
+
+/** Compatibility boundary for callers that supplied the original HTTP transport. */
+export interface LegacyTransport {
+  send<T>(path: string, init?: RequestInit): Promise<T>;
+}
+
+export class ApiError extends Error {
+  constructor(
+    public readonly status: number,
+    public readonly body: ApiErrorBody
+  ) {
+    super(body.message ?? body.code);
+  }
+}

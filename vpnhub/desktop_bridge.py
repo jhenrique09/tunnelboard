@@ -91,6 +91,23 @@ class DesktopBridge:
             lambda: self._invoke(operation, payload),
         )
 
+    def handshake(self, correlation_id: object) -> dict[str, object]:
+        """Complete the bridge bootstrap without persisting or URL-encoding a token."""
+        correlation = correlation_id if isinstance(correlation_id, str) else "invalid"
+        try:
+            correlation = validate_correlation_id(correlation_id)
+            return {
+                "ok": True,
+                "correlation_id": correlation,
+                "result": {"token": self._session.token},
+            }
+        except VpnHubError as error:
+            return self._failure(
+                correlation,
+                400,
+                {"code": "invalid_request", "message": str(error)},
+            )
+
     def upload_begin(
         self,
         token: object,

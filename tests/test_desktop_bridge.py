@@ -77,6 +77,12 @@ class DesktopBridgeTestCase(unittest.TestCase):
         self.assertFalse(wrong["ok"])
         self.assertEqual(missing["error"]["message"], "invalid desktop session")
 
+    def test_handshake_returns_the_in_memory_token_for_the_trusted_page(self):
+        handshake = self.bridge.handshake(self.correlation)
+
+        self.assertTrue(handshake["ok"])
+        self.assertEqual(handshake["result"]["token"], self.session.token)
+
     def test_upload_is_staged_bounded_consumed_and_removed(self):
         started = self.bridge.upload_begin(
             self.session.token,

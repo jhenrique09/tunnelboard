@@ -1,0 +1,118 @@
+import type { SystemInfo } from './types';
+import {
+  ApiError,
+  type ApplicationTransport,
+  type LegacyTransport,
+  type OperationName,
+  type OperationPayload
+} from './transport';
+
+type HttpRequest = { path: string; init?: RequestInit };
+
+function json(method: string, body?: unknown): RequestInit {
+  return { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) };
+}
+
+function form(payload: OperationPayload, update: boolean): FormData {
+  const value = new FormData();
+  const fields = update
+    ? ['name', 'authentication', 'credentials', 'username', 'password']
+    : ['name', 'username', 'password', 'driver', 'authentication'];
+  for (const field of fields) {
+    if (payload[field] !== undefined) value.set(field, String(payload[field] ?? ''));
+  }
+  value.set('driver_config', JSON.stringify(payload.driver_config ?? {}));
+  if (payload.profile instanceof File) value.set('profile', payload.profile);
+  for (const file of (payload.support_files as File[] | undefined) ?? []) {
+    value.append('support_files', file);
+  }
+  return value;
+}
+
+export function httpRequest(
+  operation: OperationName,
+  payload: OperationPayload = {}
+): HttpRequest {
+  const client = encodeURIComponent(String(payload.client ?? ''));
+  const challenge = encodeURIComponent(String(payload.challenge ?? ''));
+  switch (operation) {
+    case 'system': return { path: '/api/v1/system' };
+    case 'drivers': return { path: '/api/v1/drivers' };
+    case 'driver_capabilities': return { path: `/api/v1/drivers/${encodeURIComponent(String(payload.kind))}/capabilities` };
+    case 'host_tun_provider': return { path: '/api/v1/host-tun-provider' };
+    case 'prerequisites': return { path: '/api/v1/prerequisites' };
+    case 'check_prerequisites': return { path: '/api/v1/prerequisites/check', init: json('POST', payload) };
+    case 'install_sing_box': return { path: '/api/v1/prerequisites/install-sing-box', init: json('POST', payload) };
+    case 'vpn_snapshot': return { path: '/api/v1/vpns' };
+    case 'compose_logs': return { path: `/api/v1/vpns/${client}/logs?tail=${encodeURIComponent(String(payload.tail ?? 500))}` };
+    case 'diagnostic': return { path: `/api/v1/vpns/${client}/diagnostics`, init: json('POST', { tool: payload.tool, target: payload.target }) };
+    case 'service_logs': return { path: `/api/v1/routing-service/logs?tail=${encodeURIComponent(String(payload.tail ?? 500))}` };
+    case 'create_vpn': return { path: '/api/v1/vpns', init: { method: 'POST', body: form(payload, false) } };
+    case 'update_vpn': return { path: `/api/v1/vpns/${client}/configuration`, init: { method: 'PUT', body: form(payload, true) } };
+    case 'operation': return { path: `/api/v1/operations/${encodeURIComponent(String(payload.id))}` };
+    case 'lifecycle': {
+      const action = String(payload.action);
+      return action === 'remove-container'
+        ? { path: `/api/v1/vpns/${client}/container`, init: { method: 'DELETE' } }
+        : { path: `/api/v1/vpns/${client}/${action}`, init: { method: 'POST' } };
+    }
+    case 'remove_vpn': return { path: `/api/v1/vpns/${client}`, init: json('DELETE', { confirm_name: payload.confirm_name }) };
+    case 'submit_auth': return { path: `/api/v1/vpns/${client}/auth/${challenge}/submit`, init: json('POST', { fields: payload.fields }) };
+    case 'cancel_auth': return { path: `/api/v1/vpns/${client}/auth/${challenge}/cancel`, init: { method: 'POST' } };
+    case 'confirm_gateway_certificate': return { path: `/api/v1/vpns/${client}/gateway-certificate/${challenge}/confirm`, init: json('POST', { gateway_certificate_sha256: payload.digest }) };
+    case 'list_routes': return { path: `/api/v1/vpns/${client}/routes` };
+    case 'add_route': return { path: `/api/v1/vpns/${client}/routes`, init: json('POST', withoutClient(payload)) };
+    case 'update_route': return { path: `/api/v1/vpns/${client}/routes`, init: json('PUT', withoutClient(payload)) };
+    case 'remove_route': {
+      const params = new URLSearchParams({ kind: String(payload.kind), value: String(payload.value) });
+      return { path: `/api/v1/vpns/${client}/routes?${params}`, init: { method: 'DELETE' } };
+    }
+    case 'route_apply_status': return { path: '/api/v1/routes/apply-status' };
+    case 'apply_routes': return { path: `/api/v1/routes/apply${payload.force ? '?force=true' : ''}`, init: { method: 'POST' } };
+    case 'setup_routing_service': return { path: '/api/v1/routing-service/setup', init: { method: 'POST' } };
+    case 'stop_routing_service': return { path: '/api/v1/routing-service/stop', init: { method: 'POST' } };
+    case 'uninstall_routing_service': return { path: '/api/v1/routing-service/uninstall', init: { method: 'POST' } };
+  }
+}
+
+function withoutClient(payload: OperationPayload): OperationPayload {
+  const { client: _client, ...body } = payload;
+  return body;
+}
+
+export class HttpTransport implements ApplicationTransport, LegacyTransport {
+  private csrfToken: string | null = null;
+
+  async request<T>(operation: OperationName, payload: OperationPayload = {}): Promise<T> {
+    const request = httpRequest(operation, payload);
+    const result = await this.send<T>(request.path, request.init);
+    if (operation === 'system') this.csrfToken = (result as SystemInfo).csrf_token;
+    return result;
+  }
+
+  async send<T>(path: string, init: RequestInit = {}): Promise<T> {
+    const method = (init.method ?? 'GET').toUpperCase();
+    const headers = new Headers(init.headers);
+    const isFormData = typeof FormData !== 'undefined' && init.body instanceof FormData;
+    if (init.body && !isFormData && !headers.has('Content-Type')) {
+      headers.set('Content-Type', 'application/json');
+    }
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(method)) {
+      if (!this.csrfToken) await this.request<SystemInfo>('system');
+      headers.set('X-VPNHub-CSRF', this.csrfToken ?? '');
+    }
+    const response = await fetch(path, { ...init, method, headers });
+    const body = await response.json();
+    if (!response.ok) throw new ApiError(response.status, body);
+    return body as T;
+  }
+}
+
+export class LegacyTransportAdapter implements ApplicationTransport {
+  constructor(private readonly legacy: LegacyTransport) {}
+
+  request<T>(operation: OperationName, payload: OperationPayload = {}): Promise<T> {
+    const request = httpRequest(operation, payload);
+    return this.legacy.send<T>(request.path, request.init);
+  }
+}

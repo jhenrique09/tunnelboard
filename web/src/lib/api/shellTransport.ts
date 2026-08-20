@@ -1,0 +1,134 @@
+import { ApiError } from './transport';
+import type { DesktopBootstrap } from './pywebviewTransport';
+
+export interface ShellConnection {
+  onData(callback: (data: Uint8Array) => void): void;
+  onClose(callback: () => void): void;
+  write(data: Uint8Array): void;
+  resize(rows: number, columns: number): void;
+  close(): void;
+}
+
+export interface ShellTransport {
+  open(client: string): Promise<ShellConnection>;
+}
+
+export class ShellWebSocketTransport implements ShellTransport {
+  constructor(private readonly csrf: () => Promise<string>) {}
+
+  async open(client: string): Promise<ShellConnection> {
+    const token = await this.csrf();
+    const scheme = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const socket = new WebSocket(
+      `${scheme}//${window.location.host}/api/v1/vpns/${encodeURIComponent(client)}/shell`,
+      ['vpnhub', token]
+    );
+    socket.binaryType = 'arraybuffer';
+    let dataCallback = (_data: Uint8Array) => {};
+    let closeCallback = () => {};
+    socket.onmessage = (event) => {
+      if (event.data instanceof ArrayBuffer) dataCallback(new Uint8Array(event.data));
+      else if (typeof event.data === 'string') dataCallback(new TextEncoder().encode(event.data));
+    };
+    socket.onclose = () => closeCallback();
+    await new Promise<void>((resolve, reject) => {
+      socket.onopen = () => resolve();
+      socket.onerror = () => reject(new Error('The shell connection failed.'));
+    });
+    return {
+      onData: (callback) => { dataCallback = callback; },
+      onClose: (callback) => { closeCallback = callback; },
+      write: (data) => {
+        if (socket.readyState !== WebSocket.OPEN) return;
+        const copy = new ArrayBuffer(data.byteLength);
+        new Uint8Array(copy).set(data);
+        socket.send(copy);
+      },
+      resize: (rows, columns) => socket.readyState === WebSocket.OPEN && socket.send(JSON.stringify({ type: 'resize', rows, columns })),
+      close: () => socket.close()
+    };
+  }
+}
+
+function correlation(): string {
+  return crypto.randomUUID().replaceAll('-', '_');
+}
+
+function unwrap<T>(envelope: { ok: boolean; result?: T; error?: { status: number; code: string; message?: string } }): T {
+  if (!envelope.ok || envelope.result === undefined) {
+    const error = envelope.error ?? { status: 500, code: 'desktop_shell_error' };
+    throw new ApiError(error.status, error);
+  }
+  return envelope.result;
+}
+
+function fromBase64(value: string): Uint8Array {
+  return Uint8Array.from(atob(value), (character) => character.charCodeAt(0));
+}
+
+function toBase64(value: Uint8Array): string {
+  let binary = '';
+  for (const byte of value) binary += String.fromCharCode(byte);
+  return btoa(binary);
+}
+
+export class ShellBridgeTransport implements ShellTransport {
+  constructor(private readonly desktop: DesktopBootstrap) {}
+
+  async open(client: string): Promise<ShellConnection> {
+    const opened = unwrap(
+      await this.desktop.api.shell_open(this.desktop.token, correlation(), client)
+    );
+    const session = opened.session_id;
+    let closed = false;
+    let dataCallback = (_data: Uint8Array) => {};
+    let closeCallback = () => {};
+    let hasDataCallback = false;
+    const buffered: Uint8Array[] = [];
+    let closePending = false;
+    const poll = async () => {
+      while (!closed) {
+        try {
+          const result = unwrap(
+            await this.desktop.api.shell_read(
+              this.desktop.token,
+              correlation(),
+              session,
+              4096
+            )
+          );
+          if (result.data) {
+            const data = fromBase64(result.data);
+            if (!hasDataCallback) buffered.push(data);
+            else dataCallback(data);
+          }
+          if (result.eof) break;
+        } catch {
+          break;
+        }
+      }
+      closed = true;
+      closePending = true;
+      closeCallback();
+    };
+    void poll();
+    return {
+      onData: (callback) => {
+        dataCallback = callback;
+        hasDataCallback = true;
+        for (const data of buffered.splice(0)) callback(data);
+      },
+      onClose: (callback) => {
+        closeCallback = callback;
+        if (closePending) callback();
+      },
+      write: (data) => { void this.desktop.api.shell_write(this.desktop.token, correlation(), session, toBase64(data)); },
+      resize: (rows, columns) => { void this.desktop.api.shell_resize(this.desktop.token, correlation(), session, rows, columns); },
+      close: () => {
+        if (closed) return;
+        closed = true;
+        void this.desktop.api.shell_close(this.desktop.token, correlation(), session);
+      }
+    };
+  }
+}

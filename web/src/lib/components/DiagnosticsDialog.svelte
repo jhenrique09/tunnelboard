@@ -4,6 +4,7 @@
   import { FitAddon } from '@xterm/addon-fit';
   import '@xterm/xterm/css/xterm.css';
   import type { VpnHubClient } from '$lib/api/client';
+  import type { ShellConnection } from '$lib/api/shellTransport';
   import type { DiagnosticResult, DiagnosticTool, VpnSummary } from '$lib/api/types';
 
   let { vpn, client, open, onclose }: {
@@ -19,7 +20,7 @@
   let result = $state<DiagnosticResult | null>(null);
   let error = $state('');
   let shellState = $state<'connecting' | 'open' | 'closed' | 'failed'>('connecting');
-  let socket: WebSocket | null = null;
+  let shell: ShellConnection | null = null;
   let shellConnectionPending = false;
   let terminalElement: HTMLDivElement;
   let terminal: Terminal | null = null;
@@ -39,60 +40,35 @@
       !event.shiftKey &&
       event.key.toLowerCase() === 'c'
     ) {
-      if (socket?.readyState === WebSocket.OPEN) {
-        socket.send(Uint8Array.of(3));
-      }
+      shell?.write(Uint8Array.of(3));
       return false;
     }
     return true;
   }
 
   function sendTerminalSize() {
-    if (socket?.readyState !== WebSocket.OPEN || !terminal) return;
-    socket.send(JSON.stringify({
-      type: 'resize',
-      rows: terminal.rows,
-      columns: terminal.cols
-    }));
+    if (!shell || !terminal) return;
+    shell.resize(terminal.rows, terminal.cols);
   }
 
   async function connectShell() {
     if (
-      shellConnectionPending ||
-      socket?.readyState === WebSocket.CONNECTING ||
-      socket?.readyState === WebSocket.OPEN
+      shellConnectionPending || shell
     ) return;
     shellConnectionPending = true;
     shellState = 'connecting';
     try {
-      const connection = await client.shellConnection(vpn.id);
-      const nextSocket = new WebSocket(connection.url, connection.protocols);
-      socket = nextSocket;
-      nextSocket.binaryType = 'arraybuffer';
-      nextSocket.onopen = () => {
-        if (socket !== nextSocket) return;
-        shellState = 'open';
-        sendTerminalSize();
-        terminal?.focus();
-      };
-      nextSocket.onmessage = (event) => {
-        if (socket !== nextSocket) return;
-        if (typeof event.data === 'string') {
-          writeTerminal(event.data);
-        } else if (event.data instanceof ArrayBuffer) {
-          writeTerminal(new Uint8Array(event.data));
-        }
-      };
-      nextSocket.onerror = () => {
-        if (socket !== nextSocket) return;
-        shellState = 'failed';
-        writeTerminal('\r\nThe shell connection failed.\r\n');
-      };
-      nextSocket.onclose = () => {
-        if (socket !== nextSocket) return;
-        socket = null;
+      const nextShell = await client.openShell(vpn.id);
+      shell = nextShell;
+      nextShell.onData(writeTerminal);
+      nextShell.onClose(() => {
+        if (shell !== nextShell) return;
+        shell = null;
         if (shellState !== 'failed') shellState = 'closed';
-      };
+      });
+      shellState = 'open';
+      sendTerminalSize();
+      terminal?.focus();
     } catch (reason) {
       shellState = 'failed';
       writeTerminal(
@@ -150,7 +126,7 @@
     requestAnimationFrame(() => {
       fitAddon?.fit();
       terminal?.focus();
-      if (terminal && (!socket || socket.readyState === WebSocket.CLOSED)) {
+      if (terminal && !shell) {
         void connectShell();
       }
     });
@@ -178,9 +154,7 @@
     terminal.attachCustomKeyEventHandler(handleTerminalKey);
     fitAddon.fit();
     const input = terminal.onData((data) => {
-      if (socket?.readyState === WebSocket.OPEN) {
-        socket.send(new TextEncoder().encode(data));
-      }
+      shell?.write(new TextEncoder().encode(data));
     });
     const resized = terminal.onResize(sendTerminalSize);
     resizeObserver = new ResizeObserver(() => {
@@ -189,7 +163,7 @@
     resizeObserver.observe(terminalElement);
     void connectShell();
     return () => {
-      socket?.close();
+      shell?.close();
       resizeObserver?.disconnect();
       input.dispose();
       resized.dispose();

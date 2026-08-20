@@ -1,0 +1,144 @@
+import { ApiError, type ApplicationTransport, type OperationName, type OperationPayload } from './transport';
+
+interface BridgeEnvelope<T> {
+  ok: boolean;
+  correlation_id: string;
+  result?: T;
+  error?: { status: number; code: string; message?: string };
+}
+
+interface DesktopBridgeApi {
+  handshake(correlation: string): Promise<BridgeEnvelope<{ token: string }>>;
+  invoke(token: string, correlation: string, operation: OperationName, payload: OperationPayload): Promise<BridgeEnvelope<unknown>>;
+  upload_begin(token: string, correlation: string, name: string, size: number, kind: 'profile' | 'support'): Promise<BridgeEnvelope<{ upload_id: string }>>;
+  upload_chunk(token: string, correlation: string, uploadId: string, data: string, final: boolean): Promise<BridgeEnvelope<unknown>>;
+  upload_cancel(token: string, correlation: string, uploadId: string): Promise<BridgeEnvelope<unknown>>;
+  shell_open(token: string, correlation: string, client: string): Promise<BridgeEnvelope<{ session_id: string }>>;
+  shell_read(token: string, correlation: string, sessionId: string, maximum: number): Promise<BridgeEnvelope<{ data: string; eof: boolean }>>;
+  shell_write(token: string, correlation: string, sessionId: string, data: string): Promise<BridgeEnvelope<{ written: number }>>;
+  shell_resize(token: string, correlation: string, sessionId: string, rows: number, columns: number): Promise<BridgeEnvelope<unknown>>;
+  shell_close(token: string, correlation: string, sessionId: string): Promise<BridgeEnvelope<unknown>>;
+}
+
+const CHUNK_SIZE = 192 * 1024;
+
+export interface DesktopBootstrap {
+  token: string;
+  api: DesktopBridgeApi;
+}
+
+function correlation(): string {
+  return crypto.randomUUID().replaceAll('-', '_');
+}
+
+function unwrap<T>(envelope: BridgeEnvelope<T>): T {
+  if (!envelope.ok || envelope.result === undefined) {
+    const error = envelope.error ?? { status: 500, code: 'desktop_bridge_error' };
+    throw new ApiError(error.status, error);
+  }
+  return envelope.result;
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let value = '';
+  for (let index = 0; index < bytes.length; index += 0x8000) {
+    value += String.fromCharCode(...bytes.subarray(index, index + 0x8000));
+  }
+  return btoa(value);
+}
+
+export class PyWebViewTransport implements ApplicationTransport {
+  constructor(private readonly desktop: DesktopBootstrap) {}
+
+  async request<T>(operation: OperationName, payload: OperationPayload = {}): Promise<T> {
+    const prepared = { ...payload };
+    const activeUploads: string[] = [];
+    try {
+      if (payload.profile instanceof File) {
+        prepared.profile = await this.upload(payload.profile, 'profile', activeUploads);
+      }
+      if (Array.isArray(payload.support_files)) {
+        prepared.support_files = await Promise.all(
+          payload.support_files.map((file) => this.upload(file as File, 'support', activeUploads))
+        );
+      }
+      return unwrap<T>(
+        await this.desktop.api.invoke(
+          this.desktop.token,
+          correlation(),
+          operation,
+          prepared
+        ) as BridgeEnvelope<T>
+      );
+    } catch (error) {
+      await Promise.allSettled(
+        activeUploads.map((id) =>
+          this.desktop.api.upload_cancel(this.desktop.token, correlation(), id)
+        )
+      );
+      throw error;
+    }
+  }
+
+  private async upload(file: File, kind: 'profile' | 'support', active: string[]) {
+    const started = unwrap(
+      await this.desktop.api.upload_begin(
+        this.desktop.token,
+        correlation(),
+        file.name,
+        file.size,
+        kind
+      )
+    );
+    active.push(started.upload_id);
+    for (let offset = 0; offset < file.size || (file.size === 0 && offset === 0); offset += CHUNK_SIZE) {
+      const end = Math.min(file.size, offset + CHUNK_SIZE);
+      const bytes = new Uint8Array(await file.slice(offset, end).arrayBuffer());
+      const final = end === file.size;
+      unwrap(
+        await this.desktop.api.upload_chunk(
+          this.desktop.token,
+          correlation(),
+          started.upload_id,
+          bytesToBase64(bytes),
+          final
+        )
+      );
+      if (file.size === 0) break;
+    }
+    return { upload_id: started.upload_id };
+  }
+}
+
+let bootstrapPromise: Promise<DesktopBootstrap | null> | null = null;
+
+export function desktopBootstrap(): DesktopBootstrap | null {
+  return window.__VPNHUB_DESKTOP__ ?? null;
+}
+
+export function resolveDesktopBootstrap(): Promise<DesktopBootstrap | null> {
+  const current = desktopBootstrap();
+  if (current) return Promise.resolve(current);
+  if (bootstrapPromise) return bootstrapPromise;
+  const desktopRequested = new URLSearchParams(window.location.search).get('vpnhub_transport') === 'pywebview';
+  if (!desktopRequested) return Promise.resolve(null);
+  bootstrapPromise = new Promise((resolve, reject) => {
+    const connect = async () => {
+      try {
+        const api = window.pywebview?.api;
+        if (!api) throw new Error('The pywebview bridge is unavailable.');
+        const result = unwrap(await api.handshake(correlation()));
+        const bootstrap = { token: result.token, api };
+        window.__VPNHUB_DESKTOP__ = bootstrap;
+        resolve(bootstrap);
+      } catch (error) {
+        reject(error);
+      }
+    };
+    if (window.pywebview?.api) void connect();
+    else window.addEventListener('pywebviewready', () => void connect(), { once: true });
+  });
+  return bootstrapPromise;
+}
+
+export { bytesToBase64, correlation, unwrap };
