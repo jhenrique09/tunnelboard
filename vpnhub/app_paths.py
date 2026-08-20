@@ -121,6 +121,10 @@ class ApplicationPaths:
         return self.data / "vpnhub.sqlite3"
 
     @property
+    def preferences(self) -> Path:
+        return self.data / "preferences.json"
+
+    @property
     def staging(self) -> Path:
         return self.data / "staging"
 

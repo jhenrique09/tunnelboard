@@ -1,5 +1,6 @@
 <script lang="ts">
   import { untrack } from 'svelte';
+  import { X } from '@lucide/svelte';
   import { VpnHubClient } from '$lib/api/client';
   import type {
     AuthMethod,
@@ -171,7 +172,7 @@
         <p class="eyebrow">{driver.label}</p>
         <h2 id="settings-title">Edit connection</h2>
       </div>
-      <button class="close" aria-label="Close" disabled={saving} onclick={onclose}>×</button>
+      <button class="icon-button" aria-label="Close connection settings" disabled={saving} onclick={onclose}><X size={16} /></button>
     </header>
 
     <form onsubmit={save}>
@@ -326,7 +327,6 @@
   header, footer { padding: 1.1rem 1.35rem; }
   header { display: flex; align-items: flex-start; justify-content: space-between; gap: 0.9rem; border-bottom: 1px solid var(--line); }
   h2 { margin: 0.15rem 0 0; font-size: 1.05rem; }
-  .close { padding: 0 0.35rem; border: 0; background: none; color: var(--muted); font-size: 1.35rem; line-height: 1; cursor: pointer; }
   form { display: grid; gap: 1rem; padding: 1.35rem; }
   label { display: grid; gap: 0.4rem; color: var(--muted); font-size: 0.74rem; font-weight: 750; }
   label span { font-weight: 400; }

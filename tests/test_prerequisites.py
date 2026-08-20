@@ -26,9 +26,8 @@ BASE_CONFIG = {
 
 
 class RecordingRunner:
-    def __init__(self, probe_returncode=0):
+    def __init__(self):
         self.calls = []
-        self.probe_returncode = probe_returncode
 
     def __call__(self, arguments):
         arguments = list(arguments)
@@ -38,10 +37,6 @@ class RecordingRunner:
         if arguments[-1:] == ["version"]:
             return subprocess.CompletedProcess(
                 arguments, 0, "sing-box version 1.13.14\n", ""
-            )
-        if "run" in arguments:
-            return subprocess.CompletedProcess(
-                arguments, self.probe_returncode, "", "probe failed"
             )
         return subprocess.CompletedProcess(arguments, 0, "", "")
 
@@ -123,7 +118,7 @@ class PrerequisiteTestCase(unittest.TestCase):
         self.assertNotIn("docker.sock", runtime_check.message)
         self.assertFalse(report.ready)
 
-    def test_default_check_is_read_only_and_omits_the_optional_deep_probe(self):
+    def test_check_is_read_only(self):
         runtime = RuntimeAdapter("docker", "docker", "orbstack", "28", "28", "2")
         runner = RecordingRunner()
         with tempfile.TemporaryDirectory() as temporary:
@@ -150,101 +145,6 @@ class PrerequisiteTestCase(unittest.TestCase):
         self.assertTrue(report.ready)
         self.assertFalse(any("run" in call for call in runner.calls))
         self.assertTrue(json.loads(json_report(report))["ready"])
-
-    def test_unapproved_deep_probe_is_reported_only_when_requested(self):
-        runtime = RuntimeAdapter("docker", "docker", "orbstack", "28", "28", "2")
-        runner = RecordingRunner()
-        with tempfile.TemporaryDirectory() as temporary:
-            config = self.make_project(temporary)
-            with (
-                patch(
-                    "vpnhub.prerequisites.find_sing_box_binary",
-                    return_value="/local/sing-box",
-                ),
-                patch("vpnhub.prerequisites.local_interface_networks", return_value=()),
-                patch("vpnhub.prerequisites._port_available", return_value=True),
-            ):
-                report = check_prerequisites(
-                    config,
-                    deep=True,
-                    runner=runner,
-                    runtime_resolver=lambda _preference: runtime,
-                )
-
-        checks = {check.id: check for check in report.checks}
-        self.assertEqual(checks["container_capabilities"].status, "not_checked")
-        self.assertFalse(report.ready)
-        self.assertFalse(any("run" in call for call in runner.calls))
-
-    def test_approved_deep_probe_is_cleaned_up(self):
-        runtime = RuntimeAdapter("podman", "podman", "podman", "5", "5", "1")
-        runner = RecordingRunner()
-        with tempfile.TemporaryDirectory() as temporary:
-            config = self.make_project(temporary)
-            with (
-                patch(
-                    "vpnhub.prerequisites.find_sing_box_binary",
-                    return_value="/local/sing-box",
-                ),
-                patch("vpnhub.prerequisites.local_interface_networks", return_value=()),
-                patch("vpnhub.prerequisites._port_available", return_value=True),
-            ):
-                report = check_prerequisites(
-                    config,
-                    deep=True,
-                    allow_deep_mutation=True,
-                    runner=runner,
-                    runtime_resolver=lambda _preference: runtime,
-                )
-        checks = {check.id: check for check in report.checks}
-        self.assertEqual(checks["container_capabilities"].status, "ready")
-        self.assertTrue(report.ready)
-        self.assertTrue(any("run" in call for call in runner.calls))
-        self.assertTrue(any(call[1:3] == ["rm", "--force"] for call in runner.calls))
-
-    def test_interrupted_deep_probe_still_removes_ephemeral_container(self):
-        runtime = RuntimeAdapter("docker", "docker", "docker", "28", "28", "2")
-        calls = []
-
-        def interrupted_runner(arguments):
-            arguments = list(arguments)
-            calls.append(arguments)
-            if "run" in arguments:
-                raise KeyboardInterrupt()
-            return subprocess.CompletedProcess(arguments, 0, "", "")
-
-        with tempfile.TemporaryDirectory() as temporary:
-            config = self.make_project(temporary)
-            with (
-                patch("vpnhub.prerequisites.find_sing_box_binary", return_value=None),
-                self.assertRaises(KeyboardInterrupt),
-            ):
-                check_prerequisites(
-                    config,
-                    deep=True,
-                    allow_deep_mutation=True,
-                    runner=interrupted_runner,
-                    runtime_resolver=lambda _preference: runtime,
-                )
-
-        self.assertTrue(any(call[1:3] == ["rm", "--force"] for call in calls))
-
-    def test_failed_deep_probe_is_cleaned_up(self):
-        runtime = RuntimeAdapter("docker", "docker", "docker", "28", "28", "2")
-        runner = RecordingRunner(probe_returncode=1)
-        with tempfile.TemporaryDirectory() as temporary:
-            config = self.make_project(temporary)
-            with patch("vpnhub.prerequisites.find_sing_box_binary", return_value=None):
-                report = check_prerequisites(
-                    config,
-                    deep=True,
-                    allow_deep_mutation=True,
-                    runner=runner,
-                    runtime_resolver=lambda _preference: runtime,
-                )
-        checks = {check.id: check for check in report.checks}
-        self.assertEqual(checks["container_capabilities"].status, "incompatible")
-        self.assertTrue(any(call[1:3] == ["rm", "--force"] for call in runner.calls))
 
     def test_port_published_by_vpnhub_container_is_not_a_conflict(self):
         runtime = RuntimeAdapter("docker", "docker", "orbstack", "28", "28", "2")

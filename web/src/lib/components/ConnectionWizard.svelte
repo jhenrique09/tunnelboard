@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
+  import { X } from '@lucide/svelte';
   import { VpnHubClient } from '$lib/api/client';
   import type { AuthChallenge, AuthMethod, DriverInfo, OperationRecord } from '$lib/api/types';
   import { authLabel, gatewayFields, isBrowserSignIn, profileAccept } from '$lib/vpnTypes';
@@ -207,7 +208,7 @@
         <p class="eyebrow">Local connection setup</p>
         <h2 id="wizard-title">Add connection</h2>
       </div>
-      <button class="icon-button" aria-label="Close connection setup" disabled={submitting} onclick={close}>×</button>
+      <button class="icon-button" aria-label="Close connection setup" disabled={submitting} onclick={close}><X size={16} /></button>
     </header>
 
     <ol aria-label="Setup progress">

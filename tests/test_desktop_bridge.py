@@ -15,12 +15,20 @@ class StubApplication:
     def __init__(self, root: Path):
         self.paths = SimpleNamespace(staging=root / "data/staging")
         self.created = None
+        self.preference_update = None
 
     def system_info(self, *, transport):
         return {"transport": transport, "api_version": "v1"}
 
     def prerequisites(self):
         raise VpnHubError("bounded failure")
+
+    def application_preferences(self):
+        return {"show_in_tray": True, "start_at_login": False}
+
+    def update_application_preferences(self, **preferences):
+        self.preference_update = preferences
+        return preferences
 
     def create_vpn(self, input_value):
         self.created = input_value
@@ -68,6 +76,45 @@ class DesktopBridgeTestCase(unittest.TestCase):
         self.assertEqual(failure["error"]["code"], "invalid_request")
         self.assertFalse(refused["ok"])
         self.assertNotIn("filesystem", str(refused))
+
+    def test_prerequisite_check_rejects_removed_deep_probe_fields(self):
+        response = self.bridge.invoke(
+            self.session.token,
+            self.correlation,
+            "check_prerequisites",
+            {"deep": True},
+        )
+
+        self.assertFalse(response["ok"])
+        self.assertIn("payload is invalid", response["error"]["message"])
+
+    def test_application_preferences_are_allowlisted_and_strictly_typed(self):
+        current = self.bridge.invoke(
+            self.session.token, self.correlation, "application_preferences", {}
+        )
+        updated = self.bridge.invoke(
+            self.session.token,
+            self.correlation,
+            "update_application_preferences",
+            {"show_in_tray": False, "start_at_login": True},
+        )
+        refused = self.bridge.invoke(
+            self.session.token,
+            self.correlation,
+            "update_application_preferences",
+            {"show_in_tray": "false", "start_at_login": True},
+        )
+
+        self.assertTrue(current["result"]["show_in_tray"])
+        self.assertEqual(
+            updated["result"],
+            {"show_in_tray": False, "start_at_login": True},
+        )
+        self.assertFalse(refused["ok"])
+        self.assertEqual(
+            self.application.preference_update,
+            {"show_in_tray": False, "start_at_login": True},
+        )
 
     def test_missing_or_wrong_session_token_is_rejected(self):
         missing = self.bridge.invoke(None, self.correlation, "system", {})

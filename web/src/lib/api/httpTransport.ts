@@ -37,6 +37,8 @@ export function httpRequest(
   const challenge = encodeURIComponent(String(payload.challenge ?? ''));
   switch (operation) {
     case 'system': return { path: '/api/v1/system' };
+    case 'application_preferences': return { path: '/api/v1/preferences' };
+    case 'update_application_preferences': return { path: '/api/v1/preferences', init: json('PUT', payload) };
     case 'drivers': return { path: '/api/v1/drivers' };
     case 'driver_capabilities': return { path: `/api/v1/drivers/${encodeURIComponent(String(payload.kind))}/capabilities` };
     case 'host_tun_provider': return { path: '/api/v1/host-tun-provider' };

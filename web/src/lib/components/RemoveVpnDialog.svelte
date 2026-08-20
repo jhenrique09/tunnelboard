@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { X } from '@lucide/svelte';
   import type { VpnSummary } from '$lib/api/types';
 
   let {
@@ -21,9 +22,9 @@
     <header>
       <div>
         <p class="eyebrow">Permanent local removal</p>
-        <h2 id="remove-vpn-title">Remove {vpn.name}?</h2>
+        <h2 id="remove-vpn-title">Remove “{vpn.name}”?</h2>
       </div>
-      <button class="icon-button" disabled={busy} aria-label="Close removal dialog" onclick={onclose}>×</button>
+      <button class="icon-button" disabled={busy} aria-label="Close removal dialog" onclick={onclose}><X size={16} /></button>
     </header>
 
     <div class="body">
@@ -32,7 +33,7 @@
         <p>The container, local profile, credentials and every owned route will be removed.</p>
       </div>
       <label>
-        Type <code>{vpn.name}</code> to confirm
+        Type <code>{vpn.name}</code> to confirm removal
         <input bind:value={confirmation} autocomplete="off" spellcheck="false" placeholder={vpn.name} />
       </label>
     </div>

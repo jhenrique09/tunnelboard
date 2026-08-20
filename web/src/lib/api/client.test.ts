@@ -155,6 +155,40 @@ describe('VpnHubClient', () => {
     });
   });
 
+  it('runs prerequisite checks without the removed deep probe fields', async () => {
+    const transport = new RecordingTransport();
+    const client = new VpnHubClient(transport);
+
+    await client.checkPrerequisites();
+
+    expect(transport.calls[0]).toMatchObject({
+      path: '/api/v1/prerequisites/check',
+      init: { method: 'POST', body: JSON.stringify({ runtime: 'auto' }) }
+    });
+  });
+
+  it('reads and updates application preferences through the typed transport', async () => {
+    const transport = new RecordingTransport();
+    const client = new VpnHubClient(transport);
+
+    await client.applicationPreferences();
+    await client.updateApplicationPreferences({
+      show_in_tray: false,
+      start_at_login: true
+    });
+
+    expect(transport.calls).toEqual([
+      { path: '/api/v1/preferences', init: undefined },
+      {
+        path: '/api/v1/preferences',
+        init: {
+          method: 'PUT',
+          body: JSON.stringify({ show_in_tray: false, start_at_login: true })
+        }
+      }
+    ]);
+  });
+
   it('starts route activation as an explicit operation', async () => {
     const transport = new RecordingTransport();
     const client = new VpnHubClient(transport);

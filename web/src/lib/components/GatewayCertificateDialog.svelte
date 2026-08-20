@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { X } from '@lucide/svelte';
   import { VpnHubClient } from '$lib/api/client';
   import type { AuthChallenge } from '$lib/api/types';
   import { formatCountdown } from '$lib/vpnTypes';
@@ -86,11 +87,11 @@
         <h2 id="gateway-certificate-title">Confirm the new gateway certificate</h2>
       </div>
       <button
-        class="close"
+      class="icon-button"
         aria-label="Cancel certificate confirmation and close"
         disabled={submitting}
         onclick={cancel}
-      >×</button>
+      ><X size={16} /></button>
     </header>
 
     <section>
@@ -142,5 +143,4 @@
   .verification input { width: 1rem; height: 1rem; min-height: 1rem; margin: 0; padding: 0; }
   small { color: #60727e; font-size: 0.7rem; line-height: 1.5; }
   .error { color: var(--coral); }
-  .close { padding: 0 0.35rem; border: 0; color: var(--muted); background: none; font-size: 1.35rem; cursor: pointer; }
 </style>

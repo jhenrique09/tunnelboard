@@ -1,20 +1,14 @@
 <script lang="ts">
-  import type { PrerequisiteReport } from '$lib/api/types';
+  import { ArrowLeftRight } from '@lucide/svelte';
+  import type { CheckResult, PrerequisiteReport } from '$lib/api/types';
   import StatusBadge from './StatusBadge.svelte';
 
   let {
-    report,
-    busy,
-    oncheck,
-    oninstall,
-    onsetup,
-    onstop,
-    onuninstall,
-    onlogs
+    report, busy, oncheck, oninstall, onsetup, onstop, onuninstall, onlogs
   }: {
     report: PrerequisiteReport;
     busy: boolean;
-    oncheck: (deep: boolean) => void;
+    oncheck: () => void;
     oninstall: (version: string) => void;
     onsetup: () => void;
     onstop: () => void;
@@ -22,223 +16,175 @@
     onlogs: () => void;
   } = $props();
 
+  const hiddenCheckIds = new Set([
+    'platform', 'python', 'local_storage', 'disk_space', 'node_development',
+    'configuration', 'local_ports', 'sing_box_binary', 'sing_box_service'
+  ]);
   const singBoxBinary = $derived(report.checks.find((check) => check.id === 'sing_box_binary'));
   const singBoxService = $derived(report.checks.find((check) => check.id === 'sing_box_service'));
   const helperRuntime = $derived(report.checks.find((check) => check.id === 'macos_helper_runtime'));
-  const regularChecks = $derived(
-    report.checks.filter((check) => !['sing_box_binary', 'sing_box_service'].includes(check.id))
-  );
+  const visibleChecks = $derived(report.checks.filter((check) =>
+    !hiddenCheckIds.has(check.id) &&
+    (check.id !== 'macos_helper_runtime' || report.platform === 'Darwin')
+  ));
   const serviceState = $derived.by(() => {
     const reported = singBoxService?.details.service_state;
-    if (
-      reported === 'running' ||
-      reported === 'not_configured' ||
-      reported === 'stopped' ||
-      reported === 'failed' ||
-      reported === 'outdated'
-    ) {
-      return reported;
-    }
+    if (reported === 'running' || reported === 'not_configured' || reported === 'stopped' || reported === 'failed' || reported === 'outdated') return reported;
     if (singBoxService?.status === 'ready') return 'running';
     if (singBoxService?.status === 'incompatible') return 'failed';
     return 'not_configured';
   });
-  // 'not_configured' is the one state with nothing installed to tear down.
-  const helperInstalled = $derived(
-    report.platform === 'Darwin' && serviceState !== 'not_configured'
-  );
+  const helperInstalled = $derived(report.platform === 'Darwin' && serviceState !== 'not_configured');
   const installedHelperVersion = $derived(singBoxService?.details.helper_version);
   const expectedHelperVersion = $derived(singBoxService?.details.expected_helper_version);
   const serviceBadgeStatus = $derived(
-    serviceState === 'running'
-      ? 'ready'
-      : serviceState === 'stopped' || serviceState === 'outdated'
-        ? 'warning'
-        : serviceState === 'failed'
-          ? 'failed'
-          : 'missing'
+    serviceState === 'running' ? 'ready' :
+    serviceState === 'stopped' || serviceState === 'outdated' ? 'warning' :
+    serviceState === 'failed' ? 'failed' : 'missing'
   );
   const serviceLabel = $derived(
-    serviceState === 'running'
-      ? 'Running'
-      : serviceState === 'stopped'
-        ? 'Stopped'
-        : serviceState === 'failed'
-          ? 'Failed'
-          : serviceState === 'outdated'
-            ? 'Update required'
-            : 'Not configured'
+    serviceState === 'running' ? 'Running' : serviceState === 'stopped' ? 'Stopped' :
+    serviceState === 'failed' ? 'Failed' : serviceState === 'outdated' ? 'Update required' : 'Not configured'
   );
+
+  function checkTitle(check: CheckResult): string {
+    const labels: Record<string, string> = {
+      container_runtime: 'Container runtime',
+      macos_helper_runtime: 'macOS helper runtime',
+      tun_network: 'TUN network',
+      vpn_route_networks: 'VPN route compatibility'
+    };
+    return labels[check.id] ?? check.id.replaceAll('_', ' ');
+  }
 </script>
 
-<section class="prerequisites" aria-labelledby="prerequisite-title">
+<section class="system-health" aria-labelledby="system-health-title">
   <div class="section-heading">
     <div>
-      <p class="eyebrow">Host readiness</p>
-      <h2 id="prerequisite-title">Prerequisites</h2>
-      <p>{report.platform} · {report.architecture}</p>
+      <p class="eyebrow">Troubleshooting</p>
+      <h2 id="system-health-title">System health</h2>
+      <p>Review the local services that VPN Hub needs to route traffic.</p>
     </div>
-    <div class="actions">
-      <button class="button secondary" disabled={busy} onclick={() => oncheck(false)}>Check again</button>
-      <button class="button" disabled={busy} onclick={() => oncheck(true)}>Run deep probe</button>
-    </div>
+    <button class="button secondary" disabled={busy} onclick={oncheck}>Check again</button>
   </div>
 
-  <article class="sing-box-service">
-    <div class="service-copy">
-      <StatusBadge status={serviceBadgeStatus} label={serviceLabel} />
-      <h3>Sing-box Service</h3>
-      <p>Native host routing managed by VPN Hub.</p>
-    </div>
-    <div class="service-facts">
-      <div>
-        <small>Binary</small>
-        <strong>
-          {singBoxBinary?.status === 'ready' && singBoxBinary.detected_version
-            ? `Version ${singBoxBinary.detected_version} installed`
-            : (singBoxBinary?.message ?? 'Not checked')}
-        </strong>
+  <article class="routing-service">
+    <div class="service-overview">
+      <div class="service-icon" aria-hidden="true">
+        <ArrowLeftRight size={20} />
       </div>
       <div>
-        <small>Native service</small>
+        <StatusBadge status={serviceBadgeStatus} label={serviceLabel} />
+        <h3>Host routing service</h3>
+        <p>sing-box routes configured destinations through your active connections.</p>
+      </div>
+    </div>
+
+    <div class="service-facts">
+      <div>
+        <small>sing-box</small>
+        <strong>{singBoxBinary?.status === 'ready' && singBoxBinary.detected_version ? `Version ${singBoxBinary.detected_version}` : (singBoxBinary?.message ?? 'Not checked')}</strong>
+      </div>
+      <div>
+        <small>Routing status</small>
         <strong>{singBoxService?.message ?? 'Not checked'}</strong>
       </div>
       {#if serviceState === 'outdated'}
-        <div class="outdated-helper">
+        <div class="attention-fact">
           <small>Helper version</small>
-          <strong>
-            {String(installedHelperVersion ?? 'unknown')} installed · {String(
-              expectedHelperVersion ?? 'unknown'
-            )} required
-          </strong>
+          <strong>{String(installedHelperVersion ?? 'unknown')} installed · {String(expectedHelperVersion ?? 'unknown')} required</strong>
         </div>
       {/if}
       {#if (serviceState === 'failed' || serviceState === 'stopped') && singBoxService?.details.last_error}
-        <div class="last-error">
+        <div class="error-fact">
           <small>Latest error</small>
           <strong>{String(singBoxService.details.last_error)}</strong>
         </div>
       {/if}
-      {#if singBoxService?.details.config}
-        <div>
-          <small>Configuration</small>
-          <strong>{String(singBoxService.details.config)}</strong>
-        </div>
-      {/if}
     </div>
-    <div class="service-action">
-      {#if singBoxBinary?.status === 'ready'}
-        <button class="button secondary logs" disabled={busy} onclick={onlogs}>View service logs</button>
-      {/if}
-      {#if singBoxBinary && singBoxBinary.status !== 'ready' && singBoxBinary.expected_version}
-        <button class="button install" disabled={busy} onclick={() => oninstall(singBoxBinary.expected_version ?? '')}>
-          Install sing-box {singBoxBinary.expected_version}
-        </button>
-      {:else if singBoxBinary?.status === 'ready' && serviceState !== 'running' && report.platform === 'Darwin'}
-        <span class="next-step">Next step</span>
-        <button
-          class="button install"
-          disabled={busy || helperRuntime?.status !== 'ready'}
-          title={helperRuntime?.status !== 'ready' ? (helperRuntime?.remediation ?? undefined) : undefined}
-          onclick={onsetup}
-        >
-          {serviceState === 'outdated'
-            ? 'Update routing helper'
-            : serviceState === 'failed'
-              ? 'Repair routing helper'
-              : 'Set up routing service'}
-        </button>
-        <small class="helper-explanation">
-          {#if serviceState === 'outdated'}
-            The installed helper speaks an older protocol than this VPN Hub build, so
-            routing stays inactive until it is replaced. Updating reinstalls it after a
-            system administrator prompt and keeps your current routes.
-          {:else}
-            macOS requires elevated permission to create the TUN interface. VPN Hub installs a restricted helper after a system administrator prompt; the web API remains unprivileged and never receives or stores your password.
-          {/if}
-        </small>
-      {:else if singBoxBinary?.status === 'ready' && singBoxService?.remediation && serviceState !== 'running'}
-        <span class="next-step">Next step</span>
-        <small>{singBoxService.remediation}</small>
-      {:else if serviceState === 'running'}
-        <small class="active-copy">The native routing service is active.</small>
-      {/if}
-      {#if helperInstalled}
-        <div class="service-teardown">
-          {#if serviceState === 'running'}
-            <button class="button secondary" disabled={busy} onclick={onstop}>
-              Stop routing service
-            </button>
-          {/if}
-          <button class="button danger" disabled={busy} onclick={onuninstall}>
-            Remove routing helper
+
+    <div class="service-actions">
+      <div class="primary-actions">
+        {#if singBoxBinary && singBoxBinary.status !== 'ready' && singBoxBinary.expected_version}
+          <button class="button" disabled={busy} onclick={() => oninstall(singBoxBinary.expected_version ?? '')}>Install sing-box {singBoxBinary.expected_version}</button>
+        {:else if singBoxBinary?.status === 'ready' && serviceState !== 'running' && report.platform === 'Darwin'}
+          <button class="button" disabled={busy || helperRuntime?.status !== 'ready'} title={helperRuntime?.status !== 'ready' ? (helperRuntime?.remediation ?? undefined) : undefined} onclick={onsetup}>
+            {serviceState === 'outdated' ? 'Update routing helper' : serviceState === 'failed' ? 'Repair routing helper' : 'Set up routing service'}
           </button>
-          <small class="helper-explanation">
-            Stopping keeps the helper installed and leaves routes ready to activate
-            again. Removing needs an administrator prompt and deletes the helper, its
-            sing-box copy, its logs, and the /etc/resolver entries it created.
-          </small>
+        {:else if singBoxBinary?.status === 'ready' && singBoxService?.remediation && serviceState !== 'running'}
+          <p class="remediation">{singBoxService.remediation}</p>
+        {:else if serviceState === 'running'}
+          <p class="active-copy">Routing is active and ready for your saved destinations.</p>
+        {/if}
+        {#if singBoxBinary?.status === 'ready'}
+          <button class="button secondary compact" disabled={busy} onclick={onlogs}>View logs</button>
+        {/if}
+      </div>
+      {#if helperInstalled}
+        <div class="service-management">
+          {#if serviceState === 'running'}<button class="text-action" disabled={busy} onclick={onstop}>Stop service</button>{/if}
+          <button class="text-action danger" disabled={busy} onclick={onuninstall}>Remove helper</button>
         </div>
       {/if}
     </div>
   </article>
 
-  <div class="check-grid">
-    {#each regularChecks as check (check.id)}
-      <article>
-        <StatusBadge status={check.status} />
-        <h3>{check.id.replaceAll('_', ' ')}</h3>
-        <p>{check.message}</p>
-        {#if check.remediation && check.status !== 'ready'}
-          <small>{check.remediation}</small>
-        {/if}
-      </article>
-    {/each}
-  </div>
+  {#if visibleChecks.length}
+    <div class="check-grid">
+      {#each visibleChecks as check (check.id)}
+        <article class:needs-attention={check.status !== 'ready'}>
+          <StatusBadge status={check.status} />
+          <h3>{checkTitle(check)}</h3>
+          <p>{check.message}</p>
+          {#if check.remediation && check.status !== 'ready'}<small>{check.remediation}</small>{/if}
+        </article>
+      {/each}
+    </div>
+  {/if}
 </section>
 
 <style>
-  .prerequisites { display: grid; gap: 1.25rem; }
+  .system-health { display: grid; gap: 1.25rem; }
   .section-heading { display: flex; align-items: end; justify-content: space-between; gap: 1rem; }
-  .section-heading p:not(.eyebrow) { margin: 0.4rem 0 0; color: var(--muted); }
-  .actions { display: flex; gap: 0.65rem; flex-wrap: wrap; }
-  .install { border-color: var(--blue); color: #03101c; background: var(--blue); }
-  .sing-box-service { min-height: 0; display: grid; grid-template-columns: 0.8fr 2fr auto; gap: 1.5rem; align-items: center; border: 1px solid var(--line); padding: 1.25rem; background: rgba(11, 19, 27, 0.8); }
-  .service-copy h3 { margin-top: 0.75rem; font-size: 1.05rem; text-transform: none; }
-  .service-copy p { color: var(--muted); }
-  .service-facts { display: grid; gap: 0.75rem; }
-  .service-facts div { display: grid; gap: 0.25rem; }
-  .service-facts small { margin: 0; color: var(--muted); text-transform: uppercase; letter-spacing: 0.08em; }
-  .service-facts strong { font-size: 0.8rem; line-height: 1.4; overflow-wrap: anywhere; }
-  .service-action { display: grid; justify-items: end; gap: 0.6rem; max-width: 18rem; }
-  .service-action small { margin: 0; text-align: right; }
-  .last-error strong { color: var(--coral); font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
-  .outdated-helper strong { color: var(--amber); font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
-  .logs { min-height: 2rem; padding: 0.35rem 0.65rem; }
-  .next-step { color: var(--amber); font-size: 0.62rem; font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase; }
-  .active-copy { color: var(--mint); }
-  .helper-explanation { max-width: 25rem; }
-  .service-teardown {
-    display: grid;
-    justify-items: end;
-    gap: 0.6rem;
-    padding-top: 0.6rem;
-    border-top: 1px solid var(--line);
-    width: 100%;
+  .section-heading p:not(.eyebrow) { max-width: 34rem; margin: 0.45rem 0 0; color: var(--muted); font-size: 0.82rem; }
+  .routing-service { display: grid; grid-template-columns: minmax(15rem, .9fr) minmax(16rem, 1.15fr) minmax(14rem, .8fr); gap: 1.5rem; align-items: center; padding: 1.4rem; border: 1px solid rgba(73, 229, 180, .24); background: linear-gradient(135deg, rgba(73, 229, 180, .07), rgba(11, 19, 27, .82) 42%); }
+  .service-overview { display: flex; align-items: flex-start; gap: 1rem; }
+  .service-icon { display: grid; flex: 0 0 auto; place-items: center; width: 2.8rem; height: 2.8rem; border: 1px solid rgba(73, 229, 180, .35); color: var(--mint); background: rgba(73, 229, 180, .08); }
+  .service-overview h3 { margin: .7rem 0 .3rem; font-size: 1.08rem; }
+  .service-overview p { margin: 0; color: var(--muted); font-size: .78rem; line-height: 1.5; }
+  .service-facts { display: grid; gap: .8rem; padding-inline: 1.5rem; border-inline: 1px solid var(--line); }
+  .service-facts div { display: grid; gap: .22rem; }
+  .service-facts small { margin: 0; color: var(--muted); font-size: .65rem; text-transform: uppercase; letter-spacing: .08em; }
+  .service-facts strong { font-size: .78rem; line-height: 1.45; overflow-wrap: anywhere; }
+  .error-fact strong { color: var(--coral); font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+  .attention-fact strong { color: var(--amber); }
+  .service-actions { display: grid; gap: .9rem; }
+  .primary-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .55rem; }
+  .compact { min-height: 2.35rem; padding: .52rem .75rem; }
+  .active-copy, .remediation { width: 100%; margin: 0; color: var(--mint); font-size: .75rem; line-height: 1.45; text-align: right; }
+  .remediation { color: var(--amber); }
+  .service-management { display: flex; justify-content: flex-end; gap: 1rem; padding-top: .8rem; border-top: 1px solid var(--line); }
+  .text-action { padding: 0; border: 0; color: var(--muted); background: transparent; font-size: .7rem; font-weight: 700; }
+  .text-action:hover:not(:disabled) { color: var(--text); }
+  .text-action.danger { color: var(--coral); }
+  .check-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .75rem; }
+  .check-grid article { min-height: 9rem; padding: 1.1rem; border: 1px solid var(--line); background: rgba(11, 19, 27, .62); }
+  .check-grid article.needs-attention { border-color: rgba(255, 183, 77, .3); }
+  .check-grid h3 { margin: .9rem 0 .35rem; font-size: .92rem; }
+  .check-grid p { margin: 0; font-size: .8rem; line-height: 1.45; }
+  .check-grid small { display: block; margin-top: .65rem; color: var(--muted); font-size: .72rem; line-height: 1.45; }
+  @media (max-width: 980px) {
+    .routing-service { grid-template-columns: 1fr 1fr; }
+    .service-actions { grid-column: 1 / -1; }
+    .primary-actions, .service-management { justify-content: flex-start; }
+    .active-copy, .remediation { text-align: left; }
+    .service-facts { padding-right: 0; border-right: 0; }
   }
-  .check-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border: 1px solid var(--line); }
-  article { min-height: 9.5rem; padding: 1.1rem; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); background: rgba(11, 19, 27, 0.6); }
-  article:nth-child(3n) { border-right: 0; }
-  h3 { margin: 1rem 0 0.35rem; font-size: 0.92rem; text-transform: capitalize; }
-  article p { margin: 0; color: var(--text); font-size: 0.82rem; line-height: 1.45; }
-  small { display: block; margin-top: 0.65rem; color: var(--muted); line-height: 1.4; }
-  @media (max-width: 850px) {
-    .sing-box-service { grid-template-columns: 1fr; align-items: start; }
-    .service-action { justify-items: start; max-width: none; }
-    .service-action small { text-align: left; }
-    .service-teardown { justify-items: start; }
+  @media (max-width: 720px) {
+    .section-heading { align-items: flex-start; flex-direction: column; }
+    .routing-service { grid-template-columns: 1fr; }
+    .service-actions { grid-column: auto; }
+    .service-facts { padding: 1rem 0; border: 0; border-block: 1px solid var(--line); }
     .check-grid { grid-template-columns: 1fr; }
-    article, article:nth-child(3n) { border-right: 0; }
-    .section-heading { align-items: start; flex-direction: column; }
   }
 </style>

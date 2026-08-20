@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { Terminal } from '@xterm/xterm';
   import { FitAddon } from '@xterm/addon-fit';
+  import { X } from '@lucide/svelte';
   import '@xterm/xterm/css/xterm.css';
   import type { VpnHubClient } from '$lib/api/client';
   import type { ShellConnection } from '$lib/api/shellTransport';
@@ -177,8 +178,8 @@
 <div class="scrim" class:hidden={!open} role="presentation">
   <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="diagnostics-title">
     <header>
-      <div><p class="eyebrow">Running container</p><h2 id="diagnostics-title">{vpn.name} debug tools</h2></div>
-      <button class="icon-button" aria-label="Close debug tools" onclick={close}>×</button>
+      <div><p class="eyebrow">Running container</p><h2 id="diagnostics-title">Debug tools for “{vpn.name}”</h2></div>
+      <button class="icon-button" aria-label="Close debug tools" onclick={close}><X size={16} /></button>
     </header>
 
     <nav aria-label="Debug tool">

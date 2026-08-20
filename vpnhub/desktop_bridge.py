@@ -51,6 +51,8 @@ class DesktopBridge:
         self.external_opener = external_opener
         self._operations: dict[str, Callable[[dict[str, Any]], Any]] = {
             "system": lambda _payload: application.system_info(transport="pywebview"),
+            "application_preferences": lambda _payload: application.application_preferences(),
+            "update_application_preferences": self._update_application_preferences,
             "drivers": lambda _payload: application.drivers(),
             "driver_capabilities": self._driver_capabilities,
             "host_tun_provider": lambda _payload: application.host_tun_provider_info(),
@@ -347,16 +349,19 @@ class DesktopBridge:
         return self.application.driver_capabilities(self._string(payload.get("kind"), "kind", 63))
 
     def _check_prerequisites(self, payload):
+        if set(payload) - {"runtime"}:
+            raise VpnHubError("prerequisite check payload is invalid")
         runtime = payload.get("runtime", "auto")
         if runtime not in {"auto", "docker", "podman"}:
             raise VpnHubError("runtime is invalid")
-        return self.application.check_prerequisites(
-            runtime=runtime,
-            deep=self._boolean(payload.get("deep"), "deep"),
-            confirm_ephemeral_container=self._boolean(
-                payload.get("confirm_ephemeral_container"),
-                "confirm_ephemeral_container",
-            ),
+        return self.application.check_prerequisites(runtime=runtime)
+
+    def _update_application_preferences(self, payload):
+        if set(payload) != {"show_in_tray", "start_at_login"}:
+            raise VpnHubError("application preferences payload is invalid")
+        return self.application.update_application_preferences(
+            show_in_tray=self._boolean(payload["show_in_tray"], "show_in_tray"),
+            start_at_login=self._boolean(payload["start_at_login"], "start_at_login"),
         )
 
     def _install_sing_box(self, payload):

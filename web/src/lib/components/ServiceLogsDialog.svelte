@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { X } from '@lucide/svelte';
   import type { VpnHubClient } from '$lib/api/client';
   import type { NativeServiceLogs } from '$lib/api/types';
 
@@ -41,7 +42,7 @@
         <p class="eyebrow">Native routing service</p>
         <h2 id="service-logs-title">Sing-box service logs</h2>
       </div>
-      <button class="icon-button" aria-label="Close sing-box service logs" onclick={onclose}>×</button>
+      <button class="icon-button" aria-label="Close sing-box service logs" onclick={onclose}><X size={16} /></button>
     </header>
 
     {#if logs?.last_error}

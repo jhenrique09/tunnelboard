@@ -253,7 +253,7 @@ class AuthCoordinator:
                     answered.add(challenge.id)
                     update(
                         "authenticating",
-                        f"Signing in to {client.name} with stored credentials",
+                        f'Signing in to "{client.name}" with stored credentials',
                     )
                     self.submit(settings, client, challenge.id, stored)
                     stored.clear()
@@ -275,13 +275,13 @@ class AuthCoordinator:
                         "Waiting for gateway certificate confirmation"
                         if challenge.gateway_certificate_sha256 is not None
                         else challenge.prompt
-                        or f"Waiting for you to sign in to {client.name}"
+                        or f'Waiting for you to sign in to "{client.name}"'
                     ),
                     view.to_dict(),
                 )
                 self._sleep(CHALLENGE_POLL_INTERVAL)
             raise VpnHubError(
-                f"the sign-in for {client.name} was not completed within "
+                f'the sign-in for "{client.name}" was not completed within '
                 f"{timeout:.0f} seconds"
             )
         finally:

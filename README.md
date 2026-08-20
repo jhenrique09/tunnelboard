@@ -485,10 +485,18 @@ dependência visual é carregada da internet em produção.
 
 Funcionalidades disponíveis nesta fase:
 
+- área de trabalho compacta inspirada em aplicativos desktop, com abas de conexões
+  e troubleshooting, indicador de itens que exigem atenção e estado vazio que não
+  força rolagem quando ainda não há conexões;
+- menu global ao lado de **Add connection**, com informações da versão, verificação
+  de atualizações reservada para uma versão futura e configurações persistentes para
+  exibir o ícone no tray — habilitado por padrão — e iniciar no login do sistema;
+- iconografia consistente com o pacote oficial `@lucide/svelte`, carregado localmente,
+  com imports tree-shakable e avisos ISC/MIT incluídos na distribuição desktop;
 - diagnóstico de pré-requisitos com Docker, OrbStack e Podman;
 - instalação assíncrona e explícita da versão fixada do sing-box no armazenamento
   local, com verificação de checksum, versão e configuração;
-- painel unificado **Sing-box Service**, com estado do binário, serviço nativo,
+- painel unificado **Host routing service**, com estado do binário, serviço nativo,
   configuração gerenciada, estados **Not configured**, **Stopped**, **Running** e
   **Failed**, além da próxima ação necessária;
 - leitor dos logs locais do serviço sing-box, com stdout, stderr, último erro fatal,
@@ -562,9 +570,12 @@ python3 scripts/run-desktop.py          # build estático + bridge pywebview
 python3 scripts/run-desktop-dev.py      # pywebview + Vite/HMR + restart Python
 ```
 
-A abertura manual mostra a janela e inicia o tray. O autostart usa o mesmo executável
-com `--tray-only`; abrir pelo tray mostra e focaliza a janela, enquanto fechá-la apenas
-a esconde. **Quit VPN Hub** encerra a apresentação, monitores e terminais próprios,
+A abertura manual mostra a janela e, por padrão, inicia o tray. As duas preferências
+podem ser alteradas em **Settings**; o estado fica em `data/preferences.json`, enquanto
+o autostart continua delegado ao mecanismo de login de cada sistema. O autostart usa
+o mesmo executável com `--tray-only`; abrir pelo tray mostra e focaliza a janela. Com
+o tray habilitado, fechar a janela apenas a esconde; sem ele, a janela fecha
+normalmente. **Quit VPN Hub** encerra a apresentação, monitores e terminais próprios,
 mas não para containers nem sing-box. As ações de parada da rede permanecem
 explícitas e separadas.
 
@@ -611,16 +622,6 @@ O diagnóstico padrão é somente leitura:
 python3 bootstrap.py check
 python3 bootstrap.py check --json
 ```
-
-A sonda profunda cria e remove um container Alpine efêmero. Ela exige aprovação
-explícita e valida `NET_ADMIN`, `NET_RAW`, um ping de loopback e `/dev/net/tun`:
-
-```bash
-python3 bootstrap.py check --deep --yes
-```
-
-A checagem normal não exibe um aviso permanente para essa sonda opcional. O card
-**Container Capabilities** aparece somente depois que a sonda profunda é solicitada.
 
 Para instalar apenas o binário sing-box fixado no diretório local ignorado pelo
 Git, com validação de tamanho, SHA-256 publicado, versão e configuração:
@@ -1057,7 +1058,7 @@ partir do estado gravado, cobrindo o caso de um daemon que morreu sem passar pel
 `stop`. Arquivos de outras ferramentas no mesmo diretório não têm o marcador do VPN
 Hub e nunca são removidos.
 
-Na interface, o card **Sing-box Service** oferece **Stop routing service** e
+Na interface, o card **Host routing service** oferece **Stop service** e
 **Remove routing helper**. Os mesmos fluxos estão em
 `POST /api/v1/routing-service/stop` e `POST /api/v1/routing-service/uninstall`.
 Fora do macOS não há helper instalado pelo VPN Hub, e a remoção falha
@@ -1066,7 +1067,7 @@ explicitamente em vez de mexer em units provisionadas pelo operador.
 Saída e erros do sing-box ficam em `/Library/Logs/VPNHub/`. Cada aplicação ou
 reinício explícito limpa os logs anteriores antes do novo processo, enquanto
 reinícios automáticos do helper por falha preservam os logs da mesma tentativa. A
-interface oferece **View service logs** no card **Sing-box Service** e mostra o
+interface oferece **View logs** no card **Host routing service** e mostra o
 último erro diretamente quando o serviço está **Stopped** ou **Failed**.
 
 O sing-box escreve todos os níveis em stderr e deixa o stdout vazio. Separar os dois

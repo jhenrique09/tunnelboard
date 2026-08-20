@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { X } from '@lucide/svelte';
+
   let {
     eyebrow = 'Confirm action',
     title,
@@ -33,7 +35,7 @@
         <p class="eyebrow">{eyebrow}</p>
         <h2 id="confirmation-title">{title}</h2>
       </div>
-      <button class="icon-button" aria-label="Close confirmation" onclick={onclose}>×</button>
+      <button class="icon-button" aria-label="Close confirmation" onclick={onclose}><X size={16} /></button>
     </header>
     <div class="body">
       <p id="confirmation-message">{message}</p>

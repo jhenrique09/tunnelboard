@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { X } from '@lucide/svelte';
   import { VpnHubClient } from '$lib/api/client';
   import type { AuthChallenge } from '$lib/api/types';
   import {
@@ -112,7 +113,7 @@
       </div>
       <!-- A closed credential dialog must not leave its container waiting forever.
            The explicit button and this window control perform the same cancellation. -->
-      <button class="close" aria-label="Cancel sign-in and close" disabled={submitting} onclick={cancel}>×</button>
+      <button class="icon-button" aria-label="Cancel sign-in and close" disabled={submitting} onclick={cancel}><X size={16} /></button>
     </header>
 
     <section>
@@ -208,9 +209,6 @@
   .dialog { width: min(30rem, 100%); border: 1px solid var(--line-strong); background: var(--panel); box-shadow: 0 1.5rem 6rem rgba(0, 0, 0, 0.55); }
   header, footer { padding: 1.1rem 1.35rem; }
   header { display: flex; align-items: flex-start; justify-content: space-between; gap: 0.9rem; border-bottom: 1px solid var(--line); }
-  .close { padding: 0 0.35rem; border: 0; background: none; color: var(--muted); font-size: 1.35rem; line-height: 1; cursor: pointer; }
-  .close:hover:not(:disabled) { color: var(--text); }
-  .close:disabled { cursor: default; opacity: 0.5; }
   footer { display: flex; align-items: center; justify-content: flex-end; gap: 0.6rem; border-top: 1px solid var(--line); }
   .countdown { margin-right: auto; color: var(--muted); font-size: 0.7rem; font-variant-numeric: tabular-nums; }
   h2 { margin: 0.15rem 0 0; font-size: 1.05rem; }

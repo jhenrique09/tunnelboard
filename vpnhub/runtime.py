@@ -200,26 +200,6 @@ class RuntimeAdapter:
         arguments.extend([container, *command])
         return arguments
 
-    def deep_probe_command(self, name: str) -> list[str]:
-        return [
-            self.executable,
-            "run",
-            "--rm",
-            "--name",
-            name,
-            "--cap-add",
-            "NET_ADMIN",
-            "--cap-add",
-            "NET_RAW",
-            "--device",
-            "/dev/net/tun:/dev/net/tun",
-            "alpine:3.21",
-            "sh",
-            "-c",
-            "test -c /dev/net/tun && ip link add vpnhubcheck type dummy && "
-            "ip link delete vpnhubcheck && ping -c 1 -W 1 127.0.0.1",
-        ]
-
     def force_remove_command(self, name: str) -> list[str]:
         return [self.executable, "rm", "--force", name]
 

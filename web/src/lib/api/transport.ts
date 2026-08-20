@@ -2,6 +2,8 @@ import type { ApiErrorBody } from './types';
 
 export type OperationName =
   | 'system'
+  | 'application_preferences'
+  | 'update_application_preferences'
   | 'drivers'
   | 'driver_capabilities'
   | 'host_tun_provider'

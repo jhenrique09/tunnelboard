@@ -1,5 +1,6 @@
 import type {
   AuthMethod,
+  ApplicationPreferences,
   ComposeLogs,
   CredentialUpdate,
   DriverInfo,
@@ -76,6 +77,16 @@ export class VpnHubClient {
     return this.request('system');
   }
 
+  applicationPreferences(): Promise<ApplicationPreferences> {
+    return this.request('application_preferences');
+  }
+
+  updateApplicationPreferences(
+    preferences: ApplicationPreferences
+  ): Promise<ApplicationPreferences> {
+    return this.request('update_application_preferences', { ...preferences });
+  }
+
   prerequisites(): Promise<PrerequisiteReport> {
     return this.request('prerequisites');
   }
@@ -111,11 +122,9 @@ export class VpnHubClient {
     }>('confirm_gateway_certificate', { client, challenge, digest });
   }
 
-  checkPrerequisites(deep = false): Promise<PrerequisiteReport> {
+  checkPrerequisites(): Promise<PrerequisiteReport> {
     return this.request('check_prerequisites', {
-      runtime: 'auto',
-      deep,
-      confirm_ephemeral_container: deep
+      runtime: 'auto'
     });
   }
 
@@ -176,7 +185,7 @@ export class VpnHubClient {
     const desktop = await resolveDesktopBootstrap();
     const selected: ShellTransport = desktop
       ? new ShellBridgeTransport(desktop)
-      : new ShellWebSocketTransport(async () => (await this.system()).csrf_token);
+      : new ShellWebSocketTransport(async () => (await this.system()).csrf_token ?? '');
     return selected.open(client);
   }
 

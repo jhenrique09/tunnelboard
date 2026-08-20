@@ -118,18 +118,9 @@ one `sing-box.log` and the UI shows a single chronological stream. Only genuine
 `ERROR` and `FATAL` lines are reported as the latest service error.
 
 When the installed helper answers with a different protocol version than this build
-expects, the **Sing-box Service** card reads **Update required**, shows both versions,
+expects, the **Host routing service** card reads **Update required**, shows both versions,
 and offers **Update routing helper**. A helper that does not answer at all is a
 different state and still reads as failed or not installed.
-
-The optional deep container probe creates and removes an ephemeral Alpine container:
-
-```bash
-.venv/bin/python bootstrap.py check --deep --yes
-```
-
-Normal prerequisite checks omit this optional capability probe. Its result is shown
-only after the operator explicitly requests the deep probe.
 
 ## 2. Build the driver images
 
@@ -253,6 +244,12 @@ configured VPN containers and sing-box, stop only sing-box, or stop only the VPN
 containers. **Quit VPN Hub UI** stops only the tray and Python web server; it does
 not stop containers or host routing.
 
+The application menu beside **Add connection** contains **About VPN Hub**, a disabled
+update check reserved for a future release, and **Settings**. **Show in system tray**
+is enabled by default; **Start automatically with the system** is opt-in. Tray
+visibility takes effect on the next application launch, while login startup is
+updated immediately.
+
 Every stopped connection has an **Edit** action. The shared editor can rename the
 connection, choose any authentication method declared by its driver, update the
 driver's field-based settings, and keep, replace, or remove protected credentials.
@@ -291,9 +288,10 @@ Run the desktop shell against the same compiled SPA:
 The desktop process uses `PyWebViewTransport` and `ShellBridgeTransport`. It does not
 import or start FastAPI, Uvicorn, or the API WebSocket. pywebview may bind an
 ephemeral loopback asset server for `web/build`, but `/api` and terminal operations
-are not exposed through it. Closing the window hides it while the tray remains;
-**Quit VPN Hub** closes the UI, monitors, and bridge sessions without stopping
-containers or sing-box.
+are not exposed through it. Closing the window hides it while the tray is enabled;
+without the tray, closing exits the desktop presentation normally. **Quit VPN Hub**
+closes the UI, monitors, and bridge sessions without stopping containers or
+sing-box.
 
 ## 4. Local development with hot reload
 

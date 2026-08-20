@@ -89,7 +89,10 @@ class IntegratedWebServerTestCase(unittest.TestCase):
         self.assertNotIn("window.confirm", combined)
         self.assertNotIn('class="scrim" role="presentation" onclick=', combined)
         self.assertIn("ConfirmationDialog", combined)
-        self.assertIn("{:else}\n                <button", (web_source / "routes/+page.svelte").read_text(encoding="utf-8"))
+        self.assertIn(
+            ">Reapply all routes</button>",
+            (web_source / "routes/+page.svelte").read_text(encoding="utf-8"),
+        )
 
     def test_saved_profile_connections_expose_transactional_bundle_replacement(self):
         root = Path(__file__).resolve().parent.parent
@@ -116,7 +119,71 @@ class IntegratedWebServerTestCase(unittest.TestCase):
         self.assertIn("!isBrowserSignIn(authentication)", settings)
         self.assertIn("{#if showStoredCredentials}", settings)
         self.assertNotIn("<footer>", card)
-        self.assertLess(card.index(">Manage routes</button>"), card.index(">Delete container</button>"))
+        self.assertIn("Connection settings for “${vpn.name}”", card)
+        self.assertLess(card.index("Manage routes</button>"), card.index("Delete container</button>"))
+        self.assertNotIn("critical-actions", card)
+        self.assertNotIn("Leak protection", card)
+        self.assertNotIn("Tunnel <b", card)
+
+    def test_workspace_uses_tabs_without_a_sidebar_and_keeps_system_checks_focused(self):
+        root = Path(__file__).resolve().parent.parent
+        page = (root / "web/src/routes/+page.svelte").read_text(encoding="utf-8")
+        checks = (
+            root / "web/src/lib/components/PrerequisitePanel.svelte"
+        ).read_text(encoding="utf-8")
+
+        self.assertNotIn("<aside>", page)
+        self.assertNotIn("Private routing workspace", page)
+        self.assertNotIn("Local only", page)
+        self.assertNotIn('class="brand"', page)
+        self.assertIn('role="tablist"', page)
+        self.assertIn("Troubleshooting", page)
+        self.assertIn("attentionCount", page)
+        self.assertIn("Host routing service", checks)
+        for hidden in (
+            "'platform'",
+            "'python'",
+            "'local_storage'",
+            "'disk_space'",
+            "'node_development'",
+            "'configuration'",
+            "'local_ports'",
+        ):
+            self.assertIn(hidden, checks)
+
+    def test_application_menu_exposes_about_updates_and_persistent_settings(self):
+        root = Path(__file__).resolve().parent.parent
+        page = (root / "web/src/routes/+page.svelte").read_text(encoding="utf-8")
+        settings = (
+            root / "web/src/lib/components/ApplicationSettingsDialog.svelte"
+        ).read_text(encoding="utf-8")
+
+        self.assertIn('class="application-menu"', page)
+        self.assertIn("About VPN Hub", page)
+        self.assertIn("Check for updates", page)
+        self.assertIn("Coming soon", page)
+        self.assertIn("Show in system tray", settings)
+        self.assertIn("Start automatically with the system", settings)
+        self.assertIn("client.updateApplicationPreferences", page)
+        self.assertIn("class:empty-workspace", page)
+
+    def test_frontend_icons_use_the_pinned_licensed_lucide_package(self):
+        root = Path(__file__).resolve().parent.parent
+        package = json.loads((root / "web/package.json").read_text(encoding="utf-8"))
+        sources = "\n".join(
+            path.read_text(encoding="utf-8")
+            for path in (root / "web/src").rglob("*.svelte")
+        )
+        notices = (
+            root / "packaging/licenses/THIRD_PARTY_NOTICES.txt"
+        ).read_text(encoding="utf-8")
+
+        self.assertEqual(package["dependencies"]["@lucide/svelte"], "1.33.0")
+        self.assertIn("from '@lucide/svelte'", sources)
+        self.assertNotIn("<svg", sources)
+        self.assertNotIn(">×</button>", sources)
+        self.assertIn("Copyright (c) 2026 Lucide Icons and Contributors", notices)
+        self.assertIn("Copyright (c) 2013-present Cole Bemis", notices)
 
     def test_gateway_certificate_confirmation_has_its_own_dialog(self):
         root = Path(__file__).resolve().parent.parent

@@ -27,6 +27,7 @@ from .errors import RouteConflictError, VpnHubError
 from .monitoring import VpnStateStore
 from .operations import OperationExecutor
 from .prerequisites import check_prerequisites
+from .preferences import PreferenceService
 from .route_apply import RouteApplyService
 from .runtime import ContainerRuntimeUnavailableError, resolve_runtime
 from .services import DEFAULT_SERVICE_LOG_TAIL, MAX_SERVICE_LOG_TAIL
@@ -65,8 +66,6 @@ class RouteEditRequest(RouteRequest):
 class PrerequisiteRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     runtime: Literal["auto", "docker", "podman"] = "auto"
-    deep: bool = False
-    confirm_ephemeral_container: bool = False
 
 
 class RemoveVpnRequest(BaseModel):
@@ -93,6 +92,12 @@ class DiagnosticRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     tool: Literal["ping", "traceroute", "curl"]
     target: str = Field(min_length=1, max_length=2048)
+
+
+class ApplicationPreferencesRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    show_in_tray: bool
+    start_at_login: bool
 
 
 def _host_name(host_header: str) -> str | None:
@@ -184,6 +189,7 @@ def create_app(
     image_builder=None,
     diagnostic_service: ContainerDiagnosticService | None = None,
     notification_sink=None,
+    preference_service: PreferenceService | None = None,
 ) -> FastAPI:
     token = csrf_token or secrets.token_urlsafe(32)
     owns_application = application is None
@@ -197,6 +203,7 @@ def create_app(
         "diagnostic_service": diagnostic_service,
         "notification_sink": notification_sink,
         "runtime_resolver": lambda preference: resolve_runtime(preference),
+        "preference_service": preference_service,
     }
     if sing_box_installer is not None:
         options["sing_box_installer"] = sing_box_installer
@@ -264,6 +271,17 @@ def create_app(
     def system_info():
         return {**domain.system_info(transport="http"), "csrf_token": token}
 
+    @app.get(f"/api/{API_VERSION}/preferences")
+    def application_preferences():
+        return domain.application_preferences()
+
+    @app.put(f"/api/{API_VERSION}/preferences")
+    def update_application_preferences(payload: ApplicationPreferencesRequest):
+        return domain.update_application_preferences(
+            show_in_tray=payload.show_in_tray,
+            start_at_login=payload.start_at_login,
+        )
+
     @app.get(f"/api/{API_VERSION}/drivers")
     def list_drivers():
         return domain.drivers()
@@ -282,7 +300,7 @@ def create_app(
 
     @app.post(f"/api/{API_VERSION}/prerequisites/check")
     def run_prerequisite_check(payload: PrerequisiteRequest):
-        return domain.check_prerequisites(runtime=payload.runtime, deep=payload.deep, confirm_ephemeral_container=payload.confirm_ephemeral_container)
+        return domain.check_prerequisites(runtime=payload.runtime)
 
     @app.post(f"/api/{API_VERSION}/prerequisites/install-sing-box", status_code=status.HTTP_202_ACCEPTED)
     def install_local_sing_box(payload: InstallSingBoxRequest):

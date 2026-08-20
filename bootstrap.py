@@ -25,8 +25,6 @@ def build_parser() -> argparse.ArgumentParser:
 
     check = commands.add_parser("check", help="inspect local prerequisites")
     check.add_argument("--runtime", choices=("auto", "docker", "podman"), default="auto")
-    check.add_argument("--deep", action="store_true", help="run an ephemeral capability probe")
-    check.add_argument("--yes", action="store_true", help="approve the ephemeral deep probe")
     check.add_argument("--json", action="store_true", help="emit machine-readable JSON")
 
     install = commands.add_parser("install-sing-box", help="install the pinned local sing-box binary")
@@ -56,16 +54,9 @@ def confirm(message: str) -> bool:
 
 
 def command_check(options: argparse.Namespace) -> int:
-    allow_deep = options.yes
-    if options.deep and not options.json and not options.yes:
-        allow_deep = confirm(
-            "Run a temporary Alpine container with NET_ADMIN and /dev/net/tun?"
-        )
     report = check_prerequisites(
         options.config,
         runtime_preference=options.runtime,
-        deep=options.deep,
-        allow_deep_mutation=allow_deep,
     )
     print(json_report(report) if options.json else human_report(report))
     return report.exit_code

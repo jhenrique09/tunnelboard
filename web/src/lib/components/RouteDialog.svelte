@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { X } from '@lucide/svelte';
   import { ApiError, VpnHubClient } from '$lib/api/client';
   import type { RouteConflict, RouteKind, RouteValue, VpnSummary } from '$lib/api/types';
   import { validateRouteOwnership } from '$lib/routeValidation';
@@ -145,10 +146,10 @@
       <div>
         <p class="eyebrow">Traffic ownership</p>
         <h2 id="route-title">
-          {formVisible ? `${original ? 'Edit' : 'Add'} route` : `Manage routes for ${vpn.name}`}
+          {formVisible ? `${original ? 'Edit' : 'Add'} route` : `Manage routes for “${vpn.name}”`}
         </h2>
       </div>
-      <button class="icon-button" aria-label="Close route dialog" onclick={onclose}>×</button>
+      <button class="icon-button" aria-label="Close route dialog" onclick={onclose}><X size={16} /></button>
     </header>
 
     {#if formVisible}
@@ -275,7 +276,7 @@
   <ConfirmationDialog
     eyebrow="Traffic ownership"
     title={`Remove ${routeToRemove.value}?`}
-    message={`Remove this route from ${vpn.name}? The saved route will become pending and must be applied before host routing changes.`}
+    message={`Remove this route from “${vpn.name}”? The saved route will become pending and must be applied before host routing changes.`}
     confirmLabel="Remove route"
     danger={true}
     onclose={() => (routeToRemove = null)}

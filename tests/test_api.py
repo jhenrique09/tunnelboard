@@ -17,6 +17,7 @@ from vpnhub.clients import ClientFileStore, ClientService
 from vpnhub.containers import ContainerObservation
 from vpnhub.operations import OperationExecutor, OperationStore
 from vpnhub.prerequisites import CheckResult, PrerequisiteReport
+from vpnhub.preferences import ApplicationPreferences
 from vpnhub.singbox import InstallationResult
 from vpnhub.storage import ConfigRepository
 from vpnhub.route_apply import RouteApplyStatus
@@ -87,6 +88,18 @@ class ApiTestCase(unittest.IsolatedAsyncioTestCase):
         self.install_calls = []
         self.notifications = []
 
+        class Preferences:
+            value = ApplicationPreferences()
+
+            def read(self):
+                return self.value
+
+            def update(self, *, show_in_tray, start_at_login):
+                self.value = ApplicationPreferences(show_in_tray, start_at_login)
+                return self.value
+
+        self.preferences = Preferences()
+
         def install_sing_box(config_path):
             self.install_calls.append(config_path)
             return InstallationResult(
@@ -127,6 +140,7 @@ class ApiTestCase(unittest.IsolatedAsyncioTestCase):
             notification_sink=lambda title, message, action_url: self.notifications.append(
                 (title, message, action_url)
             ),
+            preference_service=self.preferences,
         )
         self.client = AsyncClient(
             transport=ASGITransport(app=self.app),
@@ -148,6 +162,29 @@ class ApiTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.json()["csrf_token"], "test-csrf-token")
         self.assertEqual(response.headers["x-frame-options"], "DENY")
         self.assertEqual(response.headers["cache-control"], "no-store")
+
+    async def test_application_preferences_are_read_and_updated_explicitly(self):
+        current = await self.client.get("/api/v1/preferences")
+        updated = await self.client.put(
+            "/api/v1/preferences",
+            headers=self.mutable_headers,
+            json={"show_in_tray": False, "start_at_login": True},
+        )
+        invalid = await self.client.put(
+            "/api/v1/preferences",
+            headers=self.mutable_headers,
+            json={"show_in_tray": False, "start_at_login": True, "extra": True},
+        )
+
+        self.assertEqual(
+            current.json(),
+            {"show_in_tray": True, "start_at_login": False},
+        )
+        self.assertEqual(
+            updated.json(),
+            {"show_in_tray": False, "start_at_login": True},
+        )
+        self.assertEqual(invalid.status_code, 422)
 
     async def test_vpn_transitions_emit_deduplicated_named_notifications(self):
         first = await self.client.get("/api/v1/vpns")
@@ -395,14 +432,13 @@ class ApiTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(removed.status_code, 200)
         self.assertTrue(removed.json()["pending_apply"])
 
-    async def test_prerequisite_deep_probe_requires_explicit_confirmation(self):
+    async def test_prerequisite_check_rejects_removed_deep_probe_fields(self):
         response = await self.client.post(
             "/api/v1/prerequisites/check",
             json={"deep": True},
             headers=self.mutable_headers,
         )
-        self.assertEqual(response.status_code, 400)
-        self.assertIn("confirm_ephemeral_container", response.json()["message"])
+        self.assertEqual(response.status_code, 422)
 
     async def test_sing_box_install_requires_pinned_version_confirmation(self):
         rejected = await self.client.post(

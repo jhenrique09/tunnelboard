@@ -77,6 +77,8 @@ class FakeWebView:
 
 
 class FakeDomain:
+    show_in_tray = True
+
     def __init__(self, _config, *, paths, notification_sink):
         self.paths = paths
         self.notification_sink = notification_sink
@@ -87,6 +89,9 @@ class FakeDomain:
 
     def poll_connections(self):
         return None
+
+    def application_preferences(self):
+        return {"show_in_tray": self.show_in_tray, "start_at_login": False}
 
     def shutdown(self):
         self.shutdown_calls += 1
@@ -139,8 +144,10 @@ class DesktopApplicationTestCase(unittest.TestCase):
         self.temporary.cleanup()
 
     def application(
-        self, *, tray_only=False, dev_url=None, policies=None, load_count=1
+        self, *, tray_only=False, dev_url=None, policies=None, load_count=1,
+        show_in_tray=True
     ):
+        FakeDomain.show_in_tray = show_in_tray
         webview = FakeWebView(load_count=load_count)
         app = DesktopApplication(
             paths=self.paths,
@@ -195,12 +202,29 @@ class DesktopApplicationTestCase(unittest.TestCase):
     def test_close_hides_without_quitting_and_quit_does_not_stop_network(self):
         application, webview = self.application()
         application.window = FakeWindow(application.url)
+        application.tray = FakeTray()
 
         self.assertFalse(application._on_closing())
         application.quit()
 
         self.assertEqual(application.window.hidden, 1)
         self.assertEqual(application.window.destroyed, 1)
+
+    def test_disabling_tray_closes_normally_and_keeps_login_launch_visible(self):
+        policies = []
+        application, webview = self.application(
+            tray_only=True,
+            policies=policies,
+            show_in_tray=False,
+        )
+
+        application.run()
+
+        self.assertEqual(webview.window.shown, 1)
+        self.assertEqual(policies, [])
+        application.window = FakeWindow(application.url)
+        application.tray = None
+        self.assertTrue(application._on_closing())
 
     def test_only_the_approved_asset_or_dev_origin_can_use_the_bridge(self):
         application, _webview = self.application()

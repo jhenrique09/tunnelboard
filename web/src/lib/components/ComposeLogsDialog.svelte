@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { X } from '@lucide/svelte';
   import type { VpnHubClient } from '$lib/api/client';
   import type { ComposeLogs } from '$lib/api/types';
 
@@ -43,9 +44,9 @@
     <header>
       <div>
         <p class="eyebrow">Complete Compose project</p>
-        <h2 id="compose-logs-title">{vpnName} logs</h2>
+        <h2 id="compose-logs-title">Logs for “{vpnName}”</h2>
       </div>
-      <button class="icon-button" aria-label="Close Compose logs" onclick={onclose}>×</button>
+      <button class="icon-button" aria-label="Close Compose logs" onclick={onclose}><X size={16} /></button>
     </header>
 
     {#if reason}

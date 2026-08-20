@@ -196,26 +196,28 @@ class DesktopApplication:
     def _started(self) -> None:
         if self.application is None:
             return
-        lifecycle = LifecycleController(self.config_path)
-        executable = Path(sys.executable) if bool(getattr(sys, "frozen", False)) else None
-        autostart = AutostartManager(
-            self.config_path,
-            port=8844,
-            project_root=self.paths.data_root,
-            installed_executable=executable,
-        )
-        self.tray = self.tray_factory(
-            on_open=self.open_window,
-            on_quit=self.quit,
-            lifecycle=lifecycle,
-            autostart=autostart,
-        )
-        if self.window is not None and self.window.events.loaded.is_set():
-            self._schedule_tray_start()
+        preferences = self.application.application_preferences()
+        if preferences["show_in_tray"]:
+            lifecycle = LifecycleController(self.config_path)
+            executable = Path(sys.executable) if bool(getattr(sys, "frozen", False)) else None
+            autostart = AutostartManager(
+                self.config_path,
+                port=8844,
+                project_root=self.paths.data_root,
+                installed_executable=executable,
+            )
+            self.tray = self.tray_factory(
+                on_open=self.open_window,
+                on_quit=self.quit,
+                lifecycle=lifecycle,
+                autostart=autostart,
+            )
+            if self.window is not None and self.window.events.loaded.is_set():
+                self._schedule_tray_start()
         self.instance.watch(self.open_window)
         self.monitor = DesktopMonitor(self.application)
         self.monitor.start()
-        if not self.tray_only:
+        if not self.tray_only or self.tray is None:
             self.open_window()
 
     def _on_loaded(self) -> None:
@@ -242,6 +244,8 @@ class DesktopApplication:
 
     def _on_closing(self) -> bool:
         if self._quitting:
+            return True
+        if self.tray is None:
             return True
         if self.window is not None:
             self.window.hide()

@@ -28,9 +28,16 @@ export type VpnStatus =
 
 export interface SystemInfo {
   api_version: string;
-  authentication: 'none';
-  bind_address: string;
-  csrf_token: string;
+  application_version: string;
+  authentication: 'none' | 'session';
+  bind_address: string | null;
+  csrf_token: string | null;
+  transport: 'http' | 'pywebview';
+}
+
+export interface ApplicationPreferences {
+  show_in_tray: boolean;
+  start_at_login: boolean;
 }
 
 /**

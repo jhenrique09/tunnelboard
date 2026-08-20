@@ -1,4 +1,4 @@
-"""Read-only prerequisite diagnostics and explicit deep runtime probes."""
+"""Read-only prerequisite diagnostics."""
 
 from __future__ import annotations
 
@@ -139,8 +139,6 @@ def _runtime_metadata(runtime: RuntimeAdapter) -> dict[str, object]:
 def check_prerequisites(
     config_path: Path,
     runtime_preference: str = "auto",
-    deep: bool = False,
-    allow_deep_mutation: bool = False,
     runner: CommandRunner = command_runner,
     runtime_resolver: RuntimeResolver | None = None,
 ) -> PrerequisiteReport:
@@ -277,44 +275,6 @@ def check_prerequisites(
                 availability.message,
                 availability.remediation,
                 details=availability.to_dict(),
-            )
-        )
-
-    if runtime and deep and allow_deep_mutation:
-        probe_name = f"vpnhub-prereq-{os.getpid()}"
-        result: subprocess.CompletedProcess[str] | None = None
-        try:
-            result = runner(runtime.deep_probe_command(probe_name))
-        finally:
-            runner(runtime.force_remove_command(probe_name))
-        if result and result.returncode == 0:
-            checks.append(
-                CheckResult(
-                    "container_capabilities",
-                    "ready",
-                    True,
-                    "NET_ADMIN, NET_RAW, and /dev/net/tun are available",
-                )
-            )
-        else:
-            detail = (result.stderr or result.stdout or "runtime probe failed").strip() if result else "runtime probe failed"
-            checks.append(
-                CheckResult(
-                    "container_capabilities",
-                    "incompatible",
-                    True,
-                    detail,
-                    "Enable Linux containers, NET_ADMIN, NET_RAW, and /dev/net/tun in the selected runtime.",
-                )
-            )
-    elif runtime and deep:
-        checks.append(
-            CheckResult(
-                "container_capabilities",
-                "not_checked",
-                True,
-                "Deep runtime capability probe was not executed",
-                "Run bootstrap.py check --deep and explicitly approve the ephemeral container.",
             )
         )
 

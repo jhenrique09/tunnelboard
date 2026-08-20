@@ -9,6 +9,7 @@ from vpnhub.api import create_app
 from vpnhub.application import VpnHubApplication
 from vpnhub.operations import OperationExecutor, OperationStore
 from vpnhub.prerequisites import CheckResult, PrerequisiteReport
+from vpnhub.preferences import ApplicationPreferences
 
 
 def empty_configuration():
@@ -61,8 +62,43 @@ class VpnHubApplicationTestCase(unittest.TestCase):
             application.system_info(transport="pywebview")["transport"],
             "pywebview",
         )
+        self.assertEqual(
+            application.system_info(transport="pywebview")["application_version"],
+            "0.1.0",
+        )
         self.assertTrue(application.prerequisites()["ready"])
         self.assertEqual(calls, [(self.config, {})])
+
+    def test_facade_exposes_transport_neutral_application_preferences(self):
+        class Preferences:
+            def __init__(self):
+                self.value = ApplicationPreferences()
+
+            def read(self):
+                return self.value
+
+            def update(self, *, show_in_tray, start_at_login):
+                self.value = ApplicationPreferences(show_in_tray, start_at_login)
+                return self.value
+
+        preferences = Preferences()
+        application = VpnHubApplication(
+            self.config,
+            operation_executor=self.executor,
+            preference_service=preferences,
+        )
+
+        self.assertEqual(
+            application.application_preferences(),
+            {"show_in_tray": True, "start_at_login": False},
+        )
+        self.assertEqual(
+            application.update_application_preferences(
+                show_in_tray=False,
+                start_at_login=True,
+            ),
+            {"show_in_tray": False, "start_at_login": True},
+        )
 
     def test_fastapi_adapter_keeps_the_injected_facade(self):
         application = VpnHubApplication(

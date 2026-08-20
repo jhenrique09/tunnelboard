@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import functools
+import importlib.metadata
 import re
+import sys
 import threading
 from pathlib import Path
 from typing import Callable, Mapping
@@ -43,6 +45,7 @@ from .installation import install_configured_sing_box
 from .monitoring import VpnStateStore
 from .operations import OperationExecutor, OperationStore
 from .prerequisites import PrerequisiteReport, check_prerequisites
+from .preferences import PreferenceService
 from .route_activation import RouteActivationCoordinator
 from .route_apply import RouteApplyService
 from .routes import RouteService, client_routes
@@ -50,9 +53,11 @@ from .runtime import ContainerRuntimeUnavailableError, default_runner, resolve_r
 from .services import DEFAULT_SERVICE_LOG_TAIL, MAX_SERVICE_LOG_TAIL, native_service_logs
 from .storage import ConfigRepository
 from .tunnel import TunnelAdapter
+from .tray import AutostartManager
 
 
 API_VERSION = "v1"
+FALLBACK_APPLICATION_VERSION = "0.1.0"
 MAX_DRIVER_OPTIONS = 24
 NotificationSink = Callable[[str, str, str | None], None]
 PrerequisiteChecker = Callable[..., PrerequisiteReport]
@@ -105,6 +110,7 @@ class VpnHubApplication:
         diagnostic_service: ContainerDiagnosticService | None = None,
         notification_sink: NotificationSink | None = None,
         runtime_resolver=resolve_runtime,
+        preference_service: PreferenceService | None = None,
     ) -> None:
         selected_config = Path(config_path or (paths or DEFAULT_PATHS).config)
         resolved_config = selected_config.resolve()
@@ -149,6 +155,16 @@ class VpnHubApplication:
         )
         self.notification_sink = notification_sink
         self.runtime_resolver = runtime_resolver
+        executable = Path(sys.executable) if bool(getattr(sys, "frozen", False)) else None
+        self.preferences = preference_service or PreferenceService(
+            paths.preferences,
+            AutostartManager(
+                selected_config,
+                port=8844,
+                project_root=paths.data_root,
+                installed_executable=executable,
+            ),
+        )
         self.route_activation = RouteActivationCoordinator(
             self.route_apply,
             self.containers,
@@ -221,13 +237,29 @@ class VpnHubApplication:
         return current
 
     def system_info(self, *, transport: str) -> dict[str, object]:
+        try:
+            application_version = importlib.metadata.version("vpnhub-local")
+        except importlib.metadata.PackageNotFoundError:
+            application_version = FALLBACK_APPLICATION_VERSION
         return {
             "api_version": API_VERSION,
+            "application_version": application_version,
             "authentication": "session" if transport == "pywebview" else "none",
             "bind_address": None if transport == "pywebview" else "127.0.0.1",
             "csrf_token": "" if transport == "pywebview" else None,
             "transport": transport,
         }
+
+    def application_preferences(self) -> dict[str, bool]:
+        return self.preferences.read().to_dict()
+
+    def update_application_preferences(
+        self, *, show_in_tray: bool, start_at_login: bool
+    ) -> dict[str, bool]:
+        return self.preferences.update(
+            show_in_tray=show_in_tray,
+            start_at_login=start_at_login,
+        ).to_dict()
 
     def driver_catalogue(self) -> list[dict[str, object]]:
         settings = load_settings(self.config_path)
@@ -274,18 +306,10 @@ class VpnHubApplication:
         self,
         *,
         runtime: str = "auto",
-        deep: bool = False,
-        confirm_ephemeral_container: bool = False,
     ) -> dict[str, object]:
-        if deep and not confirm_ephemeral_container:
-            raise VpnHubError(
-                "confirm_ephemeral_container must be true for a deep runtime probe"
-            )
         return self.prerequisite_checker(
             self.config_path,
             runtime_preference=runtime,
-            deep=deep,
-            allow_deep_mutation=confirm_ephemeral_container,
         ).to_dict()
 
     def install_sing_box(self, confirm_version: str) -> dict[str, object]:
@@ -448,7 +472,7 @@ class VpnHubApplication:
             client, warnings = self.clients.create(imported)
             settings = load_settings(self.config_path)
             self.image_builder(settings, client, update)
-            update("starting_container", f"Starting the isolated {client.name} container")
+            update("starting_container", f'Starting "{client.name}" container')
             self.containers.start(settings, client)
             self.auth.await_authentication(settings, client, update)
             update("testing_connection", "Waiting for container health and local SOCKS")
@@ -497,10 +521,10 @@ class VpnHubApplication:
     ) -> None:
         self.image_builder(settings, client, update)
         if force_recreate:
-            update("recreating_container", f"Recreating {client.name}")
+            update("recreating_container", f'Recreating "{client.name}" container')
             self.containers.restart(settings, client)
         else:
-            update("starting_container", f"Starting {client.name}")
+            update("starting_container", f'Starting "{client.name}" container')
             self.containers.start(settings, client)
         self.auth.await_authentication(settings, client, update)
         update("testing_connection", "Waiting for container health and local SOCKS")
@@ -508,7 +532,7 @@ class VpnHubApplication:
 
     def _recreate_existing_connection(self, settings, client, update) -> None:
         self.image_builder(settings, client, update)
-        update("recreating_container", f"Recreating {client.name}")
+        update("recreating_container", f'Recreating "{client.name}" container')
         self.containers.restart(settings, client)
 
         def resume_authentication() -> None:
@@ -535,11 +559,11 @@ class VpnHubApplication:
             if action == "start":
                 self._start_existing_connection(settings, selected, update)
             elif action == "stop":
-                update("stopping_container", f"Stopping {client_name}")
+                update("stopping_container", f'Stopping "{client_name}" container')
                 self.containers.stop(settings, selected)
             elif action == "restart":
                 self.image_builder(settings, selected, update)
-                update("restarting_container", f"Restarting {client_name}")
+                update("restarting_container", f'Restarting "{client_name}" container')
                 self.containers.restart(settings, selected)
                 self.auth.await_authentication(settings, selected, update)
                 update("testing_connection", "Waiting for health and local SOCKS")
@@ -548,7 +572,7 @@ class VpnHubApplication:
                 started_for_test = not self.containers.is_running(settings, selected)
                 if started_for_test:
                     self.image_builder(settings, selected, update)
-                    update("starting_container", f"Starting {client_name} before testing")
+                    update("starting_container", f'Starting "{client_name}" container before testing')
                     self.containers.start(settings, selected)
                     self.auth.await_authentication(settings, selected, update)
                 update("testing_connection", "Checking container health and local SOCKS")
@@ -557,7 +581,7 @@ class VpnHubApplication:
                 else:
                     self.containers.wait_ready(settings, selected, timeout=15)
             else:
-                update("removing_container", f"Removing the {client_name} container")
+                update("removing_container", f'Removing "{client_name}" container')
                 self.containers.remove(settings, selected)
             return {"client": client_name, "action": action}
 
@@ -619,7 +643,7 @@ class VpnHubApplication:
             raise VpnHubError("confirm_name must exactly match the client name")
 
         def work(update):
-            update("removing_container", f"Removing the {client} container")
+            update("removing_container", f'Removing "{client}" container')
             self.containers.remove(settings, selected, purge_state=True)
             update(
                 "removing_registration",

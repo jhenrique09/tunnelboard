@@ -1,16 +1,21 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { Info, Network, Plus, RefreshCw, Settings } from '@lucide/svelte';
   import { VpnHubClient } from '$lib/api/client';
   import type {
     AuthChallenge,
+    ApplicationPreferences,
     ContainerRuntimeStatus,
     DriverInfo,
     HostTunProvider,
     OperationRecord,
     PrerequisiteReport,
     RouteApplyStatus,
-    VpnSummary
+    VpnSummary,
+    SystemInfo
   } from '$lib/api/types';
+  import AboutDialog from '$lib/components/AboutDialog.svelte';
+  import ApplicationSettingsDialog from '$lib/components/ApplicationSettingsDialog.svelte';
   import AuthChallengeDialog from '$lib/components/AuthChallengeDialog.svelte';
   import PrerequisitePanel from '$lib/components/PrerequisitePanel.svelte';
   import ComposeLogsDialog from '$lib/components/ComposeLogsDialog.svelte';
@@ -57,7 +62,15 @@
   let failure = $state('');
   let failureTitle = $state('Something went wrong');
   let notice = $state('');
+  let noticeTitle = $state('Routes activated');
   let refreshingVpns = $state(false);
+  let activeTab = $state<'connections' | 'troubleshooting'>('connections');
+  let systemInfo = $state<SystemInfo | null>(null);
+  let preferences = $state<ApplicationPreferences | null>(null);
+  let aboutOpen = $state(false);
+  let settingsOpen = $state(false);
+  let savingPreferences = $state(false);
+  let applicationMenuOpen = $state(false);
   let confirmation = $state<{
     eyebrow?: string;
     title: string;
@@ -104,6 +117,26 @@
     activeOperation ?? Object.values(vpnOperations)[0] ?? null
   );
   const visibleChallenge = $derived(certificateChallenge ?? challenge);
+  const attentionCount = $derived.by(() => {
+    if (!prerequisites) return 0;
+    const visibleCheckIds = new Set([
+      'container_runtime',
+      'macos_helper_runtime',
+      'sing_box_binary',
+      'sing_box_service',
+      'tun_network',
+      'vpn_route_networks'
+    ]);
+    let count = prerequisites.checks.filter((check) =>
+      visibleCheckIds.has(check.id) &&
+      (check.id !== 'macos_helper_runtime' || prerequisites?.platform === 'Darwin') &&
+      check.status !== 'ready'
+    ).length;
+    if (hostTun && (!hostTun.intercepts_host_applications || !hostTun.capabilities.manages_system_resolver)) {
+      count += 1;
+    }
+    return count;
+  });
 
   const actionFailureTitles = {
     start: 'VPN start failed',
@@ -137,13 +170,14 @@
     loading = true;
     failure = '';
     try {
-      await client.system();
-      const [nextPrerequisites, vpnSnapshot, nextDrivers, nextHostTun, nextRouteStatus] = await Promise.all([
+      systemInfo = await client.system();
+      const [nextPrerequisites, vpnSnapshot, nextDrivers, nextHostTun, nextRouteStatus, nextPreferences] = await Promise.all([
         client.prerequisites(),
         client.vpnSnapshot(),
         client.drivers(),
         client.hostTunProvider(),
-        client.routeApplyStatus()
+        client.routeApplyStatus(),
+        client.applicationPreferences()
       ]);
       prerequisites = nextPrerequisites;
       vpns = vpnSnapshot.items;
@@ -151,11 +185,28 @@
       drivers = nextDrivers;
       hostTun = nextHostTun;
       routeApplyStatus = nextRouteStatus;
+      preferences = nextPreferences;
     } catch (reason) {
       failureTitle = 'Local API unavailable';
       failure = reason instanceof Error ? reason.message : 'Could not reach the local VPN Hub API.';
     } finally {
       loading = false;
+    }
+  }
+
+  async function saveApplicationPreferences(nextPreferences: ApplicationPreferences) {
+    savingPreferences = true;
+    failure = '';
+    try {
+      preferences = await client.updateApplicationPreferences(nextPreferences);
+      settingsOpen = false;
+      noticeTitle = 'Settings saved';
+      notice = 'Application settings were saved.';
+    } catch (reason) {
+      failureTitle = 'Settings update failed';
+      failure = reason instanceof Error ? reason.message : 'Could not save application settings.';
+    } finally {
+      savingPreferences = false;
     }
   }
 
@@ -201,7 +252,7 @@
         // expired, the credential was refused, or the client stopped.
         failure =
           connection.error ??
-          `${connection.name} stopped waiting for the sign-in. Start it again to sign in.`;
+          `"${connection.name}" stopped waiting for sign-in. Start the connection again to sign in.`;
       }
     } else if (current.id !== visibleChallenge.id) {
       hiddenChallenge = null;
@@ -209,17 +260,17 @@
     }
   });
 
-  async function check(deep: boolean) {
+  async function check() {
     checking = true;
     failure = '';
     try {
-      prerequisites = await client.checkPrerequisites(deep);
+      prerequisites = await client.checkPrerequisites();
       const vpnSnapshot = await client.vpnSnapshot();
       vpns = vpnSnapshot.items;
       containerRuntime = vpnSnapshot.runtime;
     } catch (reason) {
-      failureTitle = 'Prerequisite check failed';
-      failure = reason instanceof Error ? reason.message : 'Prerequisite check failed.';
+      failureTitle = 'System check failed';
+      failure = reason instanceof Error ? reason.message : 'Could not refresh system health.';
     } finally {
       checking = false;
     }
@@ -278,6 +329,7 @@
   async function performRouteApply(force: boolean) {
     failure = '';
     notice = '';
+    noticeTitle = 'Routes activated';
     try {
       const completed = await waitForOperation(
         await client.applyRoutes(force),
@@ -308,7 +360,7 @@
   function setupSingBoxService() {
     confirmAction({
       eyebrow: 'Host routing',
-      title: 'Set up the Sing-box Service?',
+      title: 'Set up the host routing service?',
       message: 'Set up the restricted VPN Hub routing helper and activate the current routes? macOS will request administrator approval because creating a TUN interface requires elevated permission. The web API remains unprivileged and does not receive or store your password.',
       confirmLabel: 'Set up service',
       action: () => void performRoutingServiceSetup()
@@ -340,7 +392,7 @@
   function stopSingBoxService() {
     confirmAction({
       eyebrow: 'Host routing',
-      title: 'Stop the Sing-box Service?',
+      title: 'Stop the host routing service?',
       message: 'Traffic will stop going through the tunnel and the /etc/resolver entries for local aliases will be removed. The helper stays installed, so routes can be activated again without another administrator prompt.',
       confirmLabel: 'Stop service',
       danger: true,
@@ -535,7 +587,7 @@
     if (action === 'remove-container') {
       confirmAction({
         eyebrow: 'Disposable container',
-        title: `Delete the ${vpn.name} container?`,
+        title: `Delete the "${vpn.name}" container?`,
         message: 'The local profile, credentials and routes will be preserved. The next Start recreates the container from the current driver image and configuration.',
         confirmLabel: 'Delete container',
         danger: true,
@@ -605,44 +657,52 @@
 </script>
 
 <svelte:head>
-  <title>VPN Hub · Local control plane</title>
-  <meta name="description" content="Local VPN routing and observability dashboard" />
+  <title>VPN Hub · Connections</title>
+  <meta name="description" content="Private VPN connections and local routing" />
 </svelte:head>
 
 <div class="shell">
-  <aside>
-    <a class="brand" href="#dashboard" aria-label="VPN Hub home">
-      <span>VH</span>
-      <strong>VPN HUB</strong>
-    </a>
-    <nav aria-label="Main navigation">
-      <a class="active" href="#dashboard"><i>01</i> Dashboard</a>
-      <a href="#prerequisites"><i>02</i> Host checks</a>
-      <a href="#routes"><i>03</i> Routes</a>
-    </nav>
-    <div class="local-note">
-      <span></span>
-      <div><strong>Local only</strong><small>127.0.0.1 · No cloud</small></div>
-    </div>
-  </aside>
-
   <main id="dashboard">
-    <header class="topbar">
-      <div>
-        <p class="eyebrow">Local control plane</p>
-        <h1>Connections</h1>
+    <div class="workspace-bar">
+      <div class="tabs" aria-label="Workspace" role="tablist">
+        <button role="tab" aria-selected={activeTab === 'connections'} class:active={activeTab === 'connections'} onclick={() => (activeTab = 'connections')}>Connections</button>
+        <button role="tab" aria-selected={activeTab === 'troubleshooting'} class:active={activeTab === 'troubleshooting'} onclick={() => (activeTab = 'troubleshooting')}>
+          Troubleshooting
+          {#if attentionCount > 0}<span class="attention" aria-label={`${attentionCount} items require attention`}>{attentionCount}</span>{/if}
+        </button>
       </div>
-      <button
-        class="button"
-        disabled={!containerRuntimeReady}
-        title={!containerRuntimeReady ? (containerRuntime?.message ?? 'Container runtime is unavailable.') : undefined}
-        onclick={() => (showWizard = true)}
-      >
-        <span>+</span> Add connection
-      </button>
-    </header>
+      <div class="workspace-actions">
+        {#if activeTab === 'connections'}
+          <button
+            class="button add-connection"
+            disabled={!containerRuntimeReady}
+            title={!containerRuntimeReady ? (containerRuntime?.message ?? 'Container runtime is unavailable.') : undefined}
+            onclick={() => (showWizard = true)}
+          ><Plus size={15} /> Add connection</button>
+        {/if}
+        <details
+          class="application-menu"
+          open={applicationMenuOpen}
+          ontoggle={(event) => (applicationMenuOpen = event.currentTarget.open)}
+        >
+          <summary aria-label="Open application menu" title="Application menu">
+            <Settings size={17} />
+          </summary>
+          <div class="application-menu-popover">
+            <button onclick={() => { applicationMenuOpen = false; aboutOpen = true; }}><span class="menu-label"><Info size={15} /> About VPN Hub</span></button>
+            <button disabled title="Update checks will be available in a future release."><span class="menu-label"><RefreshCw size={15} /> Check for updates</span><span class="menu-meta">Coming soon</span></button>
+            <div class="menu-separator"></div>
+            <button
+              disabled={!preferences}
+              title={!preferences ? 'Application settings are still loading.' : undefined}
+              onclick={() => { applicationMenuOpen = false; settingsOpen = true; }}
+            ><span class="menu-label"><Settings size={15} /> Settings</span></button>
+          </div>
+        </details>
+      </div>
+    </div>
 
-    <div class="content">
+    <div class="content" class:empty-workspace={!loading && activeTab === 'connections' && vpns.length === 0}>
       {#if failure}
         <div class="banner" role="alert">
           <div><strong>{failureTitle}</strong><p>{failure}</p></div>
@@ -651,7 +711,7 @@
       {/if}
       {#if notice}
         <div class="banner success" role="status">
-          <div><strong>Routes activated</strong><p>{notice}</p></div>
+          <div><strong>{noticeTitle}</strong><p>{notice}</p></div>
           <button class="button secondary" onclick={() => (notice = '')}>Dismiss</button>
         </div>
       {/if}
@@ -703,46 +763,51 @@
           <span></span><p>Reading local configuration…</p>
         </section>
       {:else}
-        <section class="summary" aria-label="Connection summary">
-          <div><span>Configured VPNs</span><strong>{vpns.length}</strong></div>
-          <div><span>Connected</span><strong>{vpns.filter((vpn) => vpn.status === 'connected').length}</strong></div>
-          <div><span>Owned routes</span><strong>{vpns.reduce((count, vpn) => count + vpn.routes.length, 0)}</strong></div>
-          <div><span>Host readiness</span><strong class:ok={prerequisites?.ready}>{prerequisites?.ready ? 'Ready' : 'Action needed'}</strong></div>
-        </section>
+        {#if activeTab === 'connections'}
+          {#if vpns.length}
+            <section class="summary" aria-label="Connection summary">
+              <div><span>Configured connections</span><strong>{vpns.length}</strong></div>
+              <div><span>Connected</span><strong>{vpns.filter((vpn) => vpn.status === 'connected').length}</strong></div>
+              <div><span>Owned routes</span><strong>{vpns.reduce((count, vpn) => count + vpn.routes.length, 0)}</strong></div>
+              <div><span>System health</span><strong class:ok={attentionCount === 0}>{attentionCount === 0 ? 'Ready' : `${attentionCount} to review`}</strong></div>
+            </section>
+          {/if}
 
-        <section id="routes" class="vpn-section" aria-labelledby="vpn-title">
-          <div class="section-heading">
-            <div>
-              <p class="eyebrow">Isolated tunnels</p>
-              <h2 id="vpn-title">Your connections</h2>
-            </div>
-            <div class="route-actions">
-              <p>Destination ownership is exclusive across VPNs.</p>
-              {#if hasPendingRoutes}
-                <button
-                  class="button apply"
-                  disabled={activeOperation !== null || !singBoxServiceReady}
-                  title={!singBoxServiceReady ? 'The Sing-box Service must be running before routes can be applied.' : undefined}
-                  onclick={() => applyRoutes(false)}
-                >Apply pending routes</button>
-                {#if !singBoxServiceReady}
-                  <small class="route-recommendation">
-                    {singBoxBinaryReady
-                      ? 'Set up or start the Sing-box Service before applying routes.'
-                      : 'Install sing-box, then set up the routing service before applying routes.'}
-                    <a href="#prerequisites">Open service setup</a>
-                  </small>
+          <section id="routes" class="vpn-section" aria-labelledby="vpn-title">
+          {#if vpns.length}
+            <div class="section-heading">
+              <div>
+                <p class="eyebrow">Isolated connections</p>
+                <h2 id="vpn-title">Your connections</h2>
+              </div>
+              <div class="route-actions">
+                <p>Each destination belongs to one connection.</p>
+                {#if hasPendingRoutes}
+                  <button
+                    class="button apply"
+                    disabled={activeOperation !== null || !singBoxServiceReady}
+                    title={!singBoxServiceReady ? 'The host routing service must be running before routes can be applied.' : undefined}
+                    onclick={() => applyRoutes(false)}
+                  >Apply pending routes</button>
+                  {#if !singBoxServiceReady}
+                    <small class="route-recommendation">
+                      {singBoxBinaryReady
+                        ? 'Set up or start the host routing service before applying routes.'
+                        : 'Install sing-box, then set up the routing service before applying routes.'}
+                      <button class="inline-link" onclick={() => (activeTab = 'troubleshooting')}>Open service setup</button>
+                    </small>
+                  {/if}
+                {:else}
+                  <button
+                    class="button secondary"
+                    disabled={activeOperation !== null || !singBoxServiceReady}
+                    title={!singBoxServiceReady ? 'The host routing service must be running before routes can be reapplied.' : undefined}
+                    onclick={() => applyRoutes(true)}
+                  >Reapply all routes</button>
                 {/if}
-              {:else}
-                <button
-                  class="button secondary"
-                  disabled={activeOperation !== null || !singBoxServiceReady}
-                  title={!singBoxServiceReady ? 'The Sing-box Service must be running before routes can be reapplied.' : undefined}
-                  onclick={() => applyRoutes(true)}
-                >Reapply all routes</button>
-              {/if}
+              </div>
             </div>
-          </div>
+          {/if}
 
           {#if vpns.length}
             <div class="vpn-grid">
@@ -774,17 +839,16 @@
             </div>
           {:else}
             <div class="empty-state">
-              <div class="empty-mark">↗</div>
+              <div class="empty-mark"><Network size={25} /></div>
               <h3>No connections yet</h3>
               <p>Importing a connection keeps profiles and credentials on this machine.</p>
               <button class="button" onclick={() => (showWizard = true)}>Add your first connection</button>
-              <small>Profiles and credentials stay under the local project directory.</small>
+              <small>Profiles and credentials stay in VPN Hub application data.</small>
             </div>
           {/if}
-        </section>
-
-        {#if prerequisites}
-          <div id="prerequisites">
+          </section>
+        {:else if prerequisites}
+          <div id="troubleshooting" role="tabpanel">
             <PrerequisitePanel
               report={prerequisites}
               busy={checking || activeOperation !== null || hasVpnOperations}
@@ -881,9 +945,23 @@
   .route-actions { display: flex; align-items: end; flex-direction: column; gap: 0.65rem; }
   .route-actions p { max-width: 24rem; margin: 0; color: var(--muted); font-size: 0.76rem; text-align: right; }
   .route-recommendation { max-width: 27rem; color: var(--amber); font-size: 0.7rem; line-height: 1.4; text-align: right; }
-  .route-recommendation a { display: block; margin-top: 0.2rem; color: var(--blue); }
+  .inline-link { display: block; margin: 0.2rem 0 0 auto; padding: 0; border: 0; color: var(--blue); background: transparent; font-size: inherit; font-weight: 700; }
+  .inline-link:hover { text-decoration: underline; text-underline-offset: 0.18rem; }
   .route-actions .apply { min-height: 2.2rem; padding: 0.45rem 0.7rem; border-color: var(--amber); color: #180f02; background: var(--amber); }
-  @media (max-width: 760px) { .route-actions { align-items: start; } .route-actions p, .route-recommendation { text-align: left; } }
+  .workspace-actions { display: flex; align-items: center; gap: 0.55rem; }
+  .application-menu { position: relative; }
+  .application-menu summary { display: grid; width: 2.35rem; height: 2.35rem; place-items: center; border: 1px solid var(--line-strong); color: var(--muted); background: transparent; cursor: pointer; list-style: none; }
+  .application-menu summary::-webkit-details-marker { display: none; }
+  .application-menu summary:hover, .application-menu[open] summary { border-color: var(--mint); color: var(--text); background: rgba(73, 229, 180, 0.06); }
+  .application-menu summary:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+  .application-menu-popover { position: absolute; top: calc(100% + 0.55rem); right: 0; z-index: 20; display: grid; width: 15.5rem; padding: 0.35rem; border: 1px solid var(--line-strong); background: #0a131c; box-shadow: 0 1rem 3rem rgba(0, 0, 0, 0.48); }
+  .application-menu-popover button { display: flex; min-height: 2.35rem; align-items: center; justify-content: space-between; gap: 0.8rem; padding: 0.5rem 0.65rem; border: 0; color: var(--text); background: transparent; font-size: 0.74rem; text-align: left; }
+  .application-menu-popover button:not(:disabled):hover { background: rgba(255, 255, 255, 0.045); }
+  .application-menu-popover button:disabled { color: #51616c; opacity: 1; }
+  .menu-label { display: inline-flex; align-items: center; gap: 0.55rem; }
+  .menu-meta { font-size: 0.62rem; }
+  .menu-separator { height: 1px; margin: 0.3rem 0; background: var(--line); }
+  @media (max-width: 760px) { .route-actions { align-items: start; } .route-actions p, .route-recommendation { text-align: left; } .inline-link { margin-left: 0; } }
 </style>
 
 {#if showWizard}
@@ -939,5 +1017,22 @@
     danger={confirmation.danger}
     onclose={() => (confirmation = null)}
     onconfirm={acceptConfirmation}
+  />
+{/if}
+
+{#if aboutOpen}
+  <AboutDialog
+    applicationVersion={systemInfo?.application_version ?? '0.1.0'}
+    apiVersion={systemInfo?.api_version ?? 'v1'}
+    onclose={() => (aboutOpen = false)}
+  />
+{/if}
+
+{#if settingsOpen && preferences}
+  <ApplicationSettingsDialog
+    {preferences}
+    busy={savingPreferences}
+    onclose={() => (settingsOpen = false)}
+    onsave={(nextPreferences) => void saveApplicationPreferences(nextPreferences)}
   />
 {/if}
