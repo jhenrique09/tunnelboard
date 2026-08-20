@@ -553,9 +553,8 @@ class DriverTest(unittest.IsolatedAsyncioTestCase):
             writer,
         )
         self.assertIn(SUCCESS_CALLBACK_BODY, writer.written)
-        self.assertIn(
-            b"window.setTimeout(() => window.close(), 3000)", writer.written
-        )
+        self.assertIn(b"You can close this tab", writer.written)
+        self.assertNotIn(b"window.close", writer.written)
         self.assertEqual(driver._code, "abc")
 
     async def test_the_code_exchange_runs_off_the_control_event_loop(self):

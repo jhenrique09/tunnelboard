@@ -111,9 +111,10 @@ allows the token service on TCP 443 so the driver can exchange the authorization
 before a tunnel interface exists.
 
 A successful redirect uses the agent's shared callback page, also used after a
-Fortinet SAML callback. It tells the operator to return to VPN Hub and closes the
-browser tab after three seconds. Failure and stale-link pages remain visible so their
-explanation is not lost.
+Fortinet SAML callback. It tells the operator that the tab can be closed and that VPN
+Hub will continue establishing the connection. Browsers do not let this page close a
+tab opened externally by the operating system. Failure and stale-link pages remain
+visible so their explanation is not lost.
 
 ## The token lifecycle, which is the interesting part
 

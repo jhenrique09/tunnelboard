@@ -122,8 +122,9 @@ must exist from the first packet. It retries a callback until the vendor's loopb
 listener appears. After the one-shot callback succeeds, browser requests for icons or
 other auxiliary resources are closed silently instead of logged as connection errors.
 Only after `openfortivpn` accepts the SAML session id, the bridge replaces its success
-response with the same callback page the Azure driver uses. That page closes after
-three seconds; rejected callback responses keep the vendor's explanation.
+response with the same callback page the Azure driver uses. That page tells the
+operator that the tab can be closed; browsers do not allow the page to close a tab
+opened externally. Rejected callback responses keep the vendor's explanation.
 
 The image patches the upstream listener to wait eighteen times for ten seconds. The
 challenge reports that same three-minute window, shared with Azure browser sign-in,

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 
-CALLBACK_CLOSE_DELAY_SECONDS = 3
 SUCCESS_CALLBACK_BODY = b"".join(
     (
         b"<!doctype html><html lang=en><head><meta charset=utf-8>",
@@ -21,14 +20,9 @@ SUCCESS_CALLBACK_BODY = b"".join(
         b"</style></head><body><main>",
         b"<div class=mark aria-hidden=true>&#10003;</div>",
         b"<h1>Sign-in complete</h1>",
-        b"<p>Return to VPN Hub while the connection is established.</p>",
-        (
-            f"<p>This window will close automatically in "
-            f"{CALLBACK_CLOSE_DELAY_SECONDS} seconds.</p>"
-        ).encode("ascii"),
-        b"</main><script>window.setTimeout(() => window.close(), ",
-        str(CALLBACK_CLOSE_DELAY_SECONDS * 1000).encode("ascii"),
-        b");</script></body></html>",
+        b"<p>You can close this tab. VPN Hub will continue establishing the "
+        b"connection.</p>",
+        b"</main></body></html>",
     )
 )
 

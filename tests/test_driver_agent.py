@@ -474,12 +474,9 @@ class LoopbackBridgeTest(unittest.IsolatedAsyncioTestCase):
 
 
 class CallbackPageTest(unittest.TestCase):
-    def test_the_shared_success_page_closes_after_three_seconds(self):
-        self.assertIn(b"close automatically in 3 seconds", SUCCESS_CALLBACK_BODY)
-        self.assertIn(
-            b"window.setTimeout(() => window.close(), 3000)",
-            SUCCESS_CALLBACK_BODY,
-        )
+    def test_the_shared_success_page_does_not_promise_browser_control(self):
+        self.assertIn(b"You can close this tab", SUCCESS_CALLBACK_BODY)
+        self.assertNotIn(b"window.close", SUCCESS_CALLBACK_BODY)
         self.assertTrue(SUCCESS_CALLBACK_RESPONSE.endswith(SUCCESS_CALLBACK_BODY))
 
 
