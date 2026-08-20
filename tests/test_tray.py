@@ -20,6 +20,7 @@ from vpnhub.tray import (
     desktop_exec,
     install_macos_termination_handler,
     safe_browser_action_url,
+    set_macos_application_icon,
     tray_icon,
 )
 
@@ -421,6 +422,33 @@ class TrayApplicationTestCase(unittest.TestCase):
         )
 
         self.assertIs(selected, application)
+
+    def test_macos_application_icon_can_be_reapplied_after_dock_restore(self):
+        applied = []
+        loaded = []
+        application = SimpleNamespace(setApplicationIconImage_=applied.append)
+
+        class Image:
+            @classmethod
+            def alloc(cls):
+                return cls()
+
+            def initByReferencingFile_(self, path):
+                loaded.append(path)
+                return "reviewed-icon"
+
+        root = Path(__file__).resolve().parent.parent
+        icon = root / "packaging/icons/vpnhub.icns"
+
+        set_macos_application_icon(
+            application,
+            icon,
+            system="Darwin",
+            appkit=SimpleNamespace(NSImage=Image),
+        )
+
+        self.assertEqual(loaded, [str(icon)])
+        self.assertEqual(applied, ["reviewed-icon"])
 
     def test_non_macos_does_not_create_an_appkit_application(self):
         self.assertIsNone(configure_macos_accessory_application(system="Linux"))

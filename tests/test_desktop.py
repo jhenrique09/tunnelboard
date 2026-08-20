@@ -162,10 +162,11 @@ class DesktopApplicationTestCase(unittest.TestCase):
 
     def application(
         self, *, tray_only=False, dev_url=None, policies=None, load_count=1,
-        show_in_tray=True, termination_handlers=None
+        show_in_tray=True, termination_handlers=None, dock_icons=None
     ):
         FakeDomain.show_in_tray = show_in_tray
         webview = FakeWebView(load_count=load_count)
+        macos_application = object()
 
         def install_termination_handler(callback):
             if termination_handlers is None:
@@ -183,8 +184,13 @@ class DesktopApplicationTestCase(unittest.TestCase):
             instance_factory=FakeInstance,
             macos_application_factory=lambda *, accessory: (
                 policies.append(accessory) if policies is not None else None
-            ),
+            ) or macos_application,
             macos_termination_handler=install_termination_handler,
+            macos_icon_setter=lambda application, path: (
+                dock_icons.append((application, path))
+                if dock_icons is not None
+                else None
+            ),
             desktop_scheduler=lambda callback: callback(),
         )
         return app, webview
@@ -213,16 +219,22 @@ class DesktopApplicationTestCase(unittest.TestCase):
     def test_dock_policy_is_regular_manually_and_accessory_in_tray_only_mode(self):
         manual_policies = []
         tray_policies = []
+        dock_icons = []
 
         self.application(policies=manual_policies)[0].run()
         tray_application, _webview = self.application(
-            tray_only=True, policies=tray_policies
+            tray_only=True,
+            policies=tray_policies,
+            dock_icons=dock_icons,
         )
         tray_application.run()
         tray_application.open_window()
 
         self.assertEqual(manual_policies, [False])
         self.assertEqual(tray_policies, [True, False])
+        self.assertEqual(len(dock_icons), 1)
+        self.assertIsNotNone(dock_icons[0][0])
+        self.assertEqual(dock_icons[0][1], self.icon_path)
 
     def test_vite_reload_does_not_start_a_second_tray_icon(self):
         policies = []

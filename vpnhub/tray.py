@@ -372,6 +372,31 @@ def configure_macos_application(
     return application
 
 
+def set_macos_application_icon(
+    application: Any | None,
+    path: Path,
+    *,
+    system: str | None = None,
+    appkit: Any | None = None,
+) -> None:
+    """Reapply the reviewed icon after restoring an application to the Dock."""
+    if (system or platform.system()) != "Darwin" or application is None:
+        return
+    if path.is_symlink() or not path.is_file():
+        raise VpnHubError(f"application icon is missing or unsafe: {path}")
+    if appkit is None:
+        try:
+            import AppKit as appkit
+        except ImportError as error:  # pragma: no cover - dependency installation
+            raise VpnHubError(
+                "macOS application support is missing; install the project dependencies"
+            ) from error
+    image = appkit.NSImage.alloc().initByReferencingFile_(str(path))
+    if image is None:
+        raise VpnHubError(f"application icon is invalid: {path}")
+    application.setApplicationIconImage_(image)
+
+
 def configure_macos_accessory_application(
     *, system: str | None = None, appkit: Any | None = None
 ) -> Any | None:

@@ -26,6 +26,7 @@ from .tray import (
     application_icon_path,
     configure_macos_application,
     install_macos_termination_handler,
+    set_macos_application_icon,
 )
 
 
@@ -115,6 +116,7 @@ class DesktopApplication:
         instance_factory=SingleInstance,
         macos_application_factory=configure_macos_application,
         macos_termination_handler=install_macos_termination_handler,
+        macos_icon_setter=set_macos_application_icon,
         desktop_scheduler=schedule_desktop_callback,
     ) -> None:
         self.paths = paths
@@ -127,6 +129,7 @@ class DesktopApplication:
         self.instance = instance_factory(paths.runtime)
         self.macos_application_factory = macos_application_factory
         self.macos_termination_handler = macos_termination_handler
+        self.macos_icon_setter = macos_icon_setter
         self.desktop_scheduler = desktop_scheduler
         self.window: Any | None = None
         self.bridge: DesktopBridge | None = None
@@ -209,7 +212,11 @@ class DesktopApplication:
             return
         if self._dock_hidden:
             try:
-                self.macos_application_factory(accessory=False)
+                macos_application = self.macos_application_factory(accessory=False)
+                self.macos_icon_setter(
+                    macos_application,
+                    application_icon_path(self.paths),
+                )
             except (OSError, VpnHubError):
                 pass
             self._dock_hidden = False
