@@ -498,6 +498,7 @@ class ContainerServiceTestCase(unittest.TestCase):
             self.assertEqual(observation.status, "connected")
             self.assertEqual(observation.restart_count, 3)
             self.assertEqual(observation.identity, "ours")
+            self.assertTrue(observation.container_running)
             self.assertTrue(any("{{json .State}}" in item for item in runner.calls[0]))
 
     def test_a_container_running_another_image_is_not_read_as_ours(self):
@@ -515,6 +516,7 @@ class ContainerServiceTestCase(unittest.TestCase):
             observation = service.inspect(settings, client)
             self.assertEqual(observation.status, "untrusted")
             self.assertEqual(observation.identity, "foreign_image")
+            self.assertTrue(observation.container_running)
             self.assertIn("an image VPN Hub did not build", observation.error)
 
     def test_a_container_outside_the_compose_project_is_not_ours_either(self):

@@ -61,7 +61,14 @@ const RUNNING_STATUSES: ReadonlySet<VpnStatus> = new Set<VpnStatus>([
 ]);
 
 export function isContainerRunning(vpn: VpnSummary): boolean {
-  return vpn.container_identity === 'ours' && RUNNING_STATUSES.has(vpn.status);
+  return vpn.container_identity === 'ours' && vpn.container_running;
+}
+
+export function canRestart(vpn: VpnSummary): boolean {
+  return (
+    vpn.container_running &&
+    (vpn.container_identity === 'ours' || vpn.container_identity === 'foreign_image')
+  );
 }
 
 export function canStart(vpn: VpnSummary): boolean {

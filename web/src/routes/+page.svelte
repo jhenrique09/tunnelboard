@@ -110,6 +110,9 @@
   const hasPendingRoutes = $derived(
     routeApplyStatus?.pending ?? vpns.some((vpn) => vpn.routes_pending_apply)
   );
+  const showRouteControls = $derived(
+    vpns.length > 0 || (hasPendingRoutes && routeApplyStatus?.installed_sha256 !== null)
+  );
   const localNetworks = $derived.by(() => {
     const reported = prerequisites?.checks.find(
       (check) => check.id === 'vpn_route_networks'
@@ -692,6 +695,15 @@
     } catch (reason) {
       failureTitle = 'VPN removal failed';
       failure = reason instanceof Error ? reason.message : 'Could not remove this VPN.';
+    } finally {
+      try {
+        prerequisites = await client.prerequisites();
+      } catch (reason) {
+        if (!failure) {
+          failureTitle = 'Troubleshooting refresh failed';
+          failure = reason instanceof Error ? reason.message : 'Could not refresh troubleshooting checks.';
+        }
+      }
     }
   }
 
@@ -841,11 +853,11 @@
           {/if}
 
           <section id="routes" class="vpn-section" aria-labelledby="vpn-title">
-          {#if vpns.length}
+          {#if showRouteControls}
             <div class="section-heading">
               <div>
-                <p class="eyebrow">Isolated connections</p>
-                <h2 id="vpn-title">Your connections</h2>
+                <p class="eyebrow">{vpns.length ? 'Isolated connections' : 'Routing update'}</p>
+                <h2 id="vpn-title">{vpns.length ? 'Your connections' : 'Apply route changes'}</h2>
               </div>
               <div class="route-actions">
                 <p>Each destination belongs to one connection.</p>

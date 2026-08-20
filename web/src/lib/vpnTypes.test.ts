@@ -11,11 +11,13 @@ import type {
 import {
   authPrompt,
   canRemoveContainer,
+  canRestart,
   canStart,
   canStop,
   formatCountdown,
   identityWarning,
   isBrowserSignIn,
+  isContainerRunning,
   gatewayFields,
   pendingOperatorSignIn
 } from './vpnTypes';
@@ -131,6 +133,26 @@ describe('start and stop availability', () => {
   it('offers neither for a container VPN Hub cannot identify as its own', () => {
     expect(canStart(vpn('untrusted'))).toBe(false);
     expect(canStop(vpn('untrusted'))).toBe(false);
+  });
+});
+
+describe('running container actions', () => {
+  const vpn = (
+    container_running: boolean,
+    container_identity: ContainerIdentity = 'ours'
+  ) => ({ container_running, container_identity }) as VpnSummary;
+
+  it('offers restart only while an eligible container process is running', () => {
+    expect(canRestart(vpn(true))).toBe(true);
+    expect(canRestart(vpn(false))).toBe(false);
+    expect(canRestart(vpn(true, 'foreign_image'))).toBe(true);
+    expect(canRestart(vpn(true, 'foreign_project'))).toBe(false);
+  });
+
+  it('keeps debug restricted to a running container verified as ours', () => {
+    expect(isContainerRunning(vpn(true))).toBe(true);
+    expect(isContainerRunning(vpn(false))).toBe(false);
+    expect(isContainerRunning(vpn(true, 'foreign_image'))).toBe(false);
   });
 });
 

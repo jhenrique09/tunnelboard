@@ -178,6 +178,7 @@ export interface VpnSummary {
   /** Whether the container answering to this name is the one VPN Hub started. */
   container_identity: ContainerIdentity | null;
   container_identity_reason: string | null;
+  container_running: boolean;
   // The same shape an operation record carries, so a sign-in left pending by an
   // operation that ended is still answerable from the connection itself.
   challenge: AuthChallenge | null;

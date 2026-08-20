@@ -120,7 +120,10 @@ class IntegratedWebServerTestCase(unittest.TestCase):
         self.assertIn("{#if showStoredCredentials}", settings)
         self.assertNotIn("<footer>", card)
         self.assertIn("Connection settings for “${vpn.name}”", card)
-        self.assertLess(card.index("Manage routes</button>"), card.index("Delete container</button>"))
+        self.assertLess(card.index("View logs</button>"), card.index("Delete container</button>"))
+        self.assertLess(card.index("Debug tools</button>"), card.index("Delete container</button>"))
+        self.assertIn("!canRestart(vpn)", card)
+        self.assertIn("<span>Manage routes</span>", card)
         self.assertNotIn("critical-actions", card)
         self.assertNotIn("Leak protection", card)
         self.assertNotIn("Tunnel <b", card)
@@ -189,6 +192,15 @@ class IntegratedWebServerTestCase(unittest.TestCase):
         self.assertIn("onclick={openApplicationSettings}", page)
         self.assertNotIn("disabled={!preferences}", page)
         self.assertIn("class:empty-workspace", page)
+        self.assertIn(
+            "vpns.length > 0 || (hasPendingRoutes && routeApplyStatus?.installed_sha256 !== null)",
+            page,
+        )
+        removal = page[
+            page.index("async function removeVpn"):
+            page.index("async function configurationSaved")
+        ]
+        self.assertIn("prerequisites = await client.prerequisites()", removal)
 
     def test_frontend_icons_use_the_pinned_licensed_lucide_package(self):
         root = Path(__file__).resolve().parent.parent

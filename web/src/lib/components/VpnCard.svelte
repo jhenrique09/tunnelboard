@@ -11,7 +11,7 @@
     Trash2
   } from '@lucide/svelte';
   import type { VpnSummary } from '$lib/api/types';
-  import { authPrompt, canRemoveContainer, canStart, canStop, identityWarning, isContainerRunning, pendingOperatorSignIn } from '$lib/vpnTypes';
+  import { authPrompt, canRemoveContainer, canRestart, canStart, canStop, identityWarning, isContainerRunning, pendingOperatorSignIn } from '$lib/vpnTypes';
   import StatusBadge from './StatusBadge.svelte';
 
   let {
@@ -68,7 +68,8 @@
       </summary>
       <div class="menu" role="menu">
         <button role="menuitem" disabled={!runtimeAvailable || busy || vpn.status !== 'stopped'} title={vpn.status !== 'stopped' ? 'Stop the connection before editing it.' : undefined} onclick={(event) => { closeMenu(event); onconfigure(vpn); }}><Pencil size={14} /> Edit connection</button>
-        <button role="menuitem" disabled={!runtimeAvailable || busy} onclick={(event) => { closeMenu(event); onroutes(vpn); }}><RouteIcon size={14} /> Manage routes</button>
+        <button role="menuitem" disabled={!runtimeAvailable || busy} onclick={(event) => { closeMenu(event); onlogs(vpn); }}><FileText size={14} /> View logs</button>
+        <button role="menuitem" disabled={!runtimeAvailable || busy || !isContainerRunning(vpn)} title={!isContainerRunning(vpn) ? 'Debug tools are available only while the container is running.' : undefined} onclick={(event) => { closeMenu(event); ondebug(vpn); }}><Bug size={14} /> Debug tools</button>
         <button class="danger-item" role="menuitem" disabled={!runtimeAvailable || busy || !canRemoveContainer(vpn)} onclick={(event) => { closeMenu(event); onaction(vpn, 'remove-container'); }}><Trash2 size={14} /> Delete container</button>
         <button class="danger-item" role="menuitem" disabled={!runtimeAvailable || busy} onclick={(event) => { closeMenu(event); onremove(vpn); }}><Trash2 size={14} /> Remove connection</button>
       </div>
@@ -108,15 +109,12 @@
     <button class="action stop" disabled={!runtimeAvailable || stopping || (busy && !allowStopWhileBusy) || !canStop(vpn)} onclick={() => onaction(vpn, 'stop')}>
       <Square size={13} /><span>{stopping ? 'Stopping…' : 'Stop'}</span>
     </button>
-    <button class="action" disabled={!runtimeAvailable || busy} onclick={() => onaction(vpn, 'restart')}>
+    <button class="action" disabled={!runtimeAvailable || busy || !canRestart(vpn)} title={!canRestart(vpn) ? 'Restart is available only while the container is running.' : undefined} onclick={() => onaction(vpn, 'restart')}>
       <RotateCw size={14} /><span>Restart</span>
     </button>
     <span class="control-spacer"></span>
-    <button class="action quiet" disabled={!runtimeAvailable || busy} onclick={() => onlogs(vpn)}>
-      <FileText size={14} /><span>Logs</span>
-    </button>
-    <button class="action quiet" disabled={!runtimeAvailable || busy || !isContainerRunning(vpn)} title={!isContainerRunning(vpn) ? 'Debug tools are available only while the container is running.' : undefined} onclick={() => ondebug(vpn)}>
-      <Bug size={14} /><span>Debug</span>
+    <button class="action routes" disabled={!runtimeAvailable || busy} onclick={() => onroutes(vpn)}>
+      <RouteIcon size={14} /><span>Manage routes</span>
     </button>
   </div>
 
@@ -155,7 +153,7 @@
   .action { display: inline-flex; align-items: center; gap: .38rem; min-height: 2.2rem; padding: .45rem .66rem; border: 1px solid var(--line-strong); color: var(--text); background: rgba(255, 255, 255, .015); font-size: .68rem; font-weight: 750; }
   .action.start { border-color: var(--mint); color: #04100c; background: var(--mint); }
   .action.stop { border-color: rgba(255, 111, 114, .42); color: var(--coral); }
-  .action.quiet { color: var(--muted); }
+  .action.routes { border-color: rgba(91, 176, 255, .42); color: var(--blue); }
   .action:hover:not(:disabled) { border-color: var(--mint); color: var(--mint); background: rgba(73, 229, 180, .06); }
   .action.start:hover:not(:disabled) { color: #04100c; background: #6ceac2; }
   .control-spacer { flex: 1; }

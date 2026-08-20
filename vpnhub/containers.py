@@ -83,6 +83,9 @@ class ContainerObservation:
     tunnel_interface: str | None = None
     killswitch_active: bool | None = None
     challenge: dict[str, object] | None = None
+    # Runtime process state is kept separate from tunnel health. A container may be
+    # running while it connects, waits for authentication, or reports degraded.
+    container_running: bool = False
 
     @property
     def ours(self) -> bool:
@@ -98,6 +101,7 @@ class ContainerObservation:
             "tunnel_interface": self.tunnel_interface,
             "killswitch_active": self.killswitch_active,
             "challenge": self.challenge,
+            "container_running": self.container_running,
         }
 
 
@@ -523,6 +527,7 @@ class ContainerService:
                 driver=client.driver,
                 identity=identity.state,
                 identity_reason=identity.reason,
+                container_running=state.get("Running") is True,
             )
         health_value = state.get("Health")
         health = health_value.get("Status") if isinstance(health_value, dict) else None
@@ -555,6 +560,7 @@ class ContainerService:
             restart_count,
             driver=client.driver,
             identity=identity.state,
+            container_running=running,
         )
         if running:
             observation = self._with_driver_status(settings, client, observation)
@@ -592,6 +598,7 @@ class ContainerService:
             tunnel_interface=driver.tunnel_interface,
             killswitch_active=driver.killswitch_active,
             challenge=driver.challenge.to_dict() if driver.challenge else None,
+            container_running=observation.container_running,
         )
 
     def inspect_all(
