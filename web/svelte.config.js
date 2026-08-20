@@ -9,7 +9,10 @@ const config = {
       directives: {
         'default-src': ['self'],
         'script-src': ['self'],
-        'style-src': ['self'],
+        // xterm's DOM renderer calculates cell, cursor, and selection geometry at
+        // runtime. It writes only library-owned CSS; scripts remain restricted to
+        // the versioned application bundle.
+        'style-src': ['self', 'unsafe-inline'],
         'connect-src': ['self', 'ws://127.0.0.1:*', 'ws://localhost:*'],
         'img-src': ['self', 'data:'],
         'font-src': ['self'],

@@ -29,6 +29,23 @@
     terminal?.write(value);
   }
 
+  function handleTerminalKey(event: KeyboardEvent): boolean {
+    if (
+      event.type === 'keydown' &&
+      event.ctrlKey &&
+      !event.altKey &&
+      !event.metaKey &&
+      !event.shiftKey &&
+      event.key.toLowerCase() === 'c'
+    ) {
+      if (socket?.readyState === WebSocket.OPEN) {
+        socket.send(Uint8Array.of(3));
+      }
+      return false;
+    }
+    return true;
+  }
+
   function sendTerminalSize() {
     if (socket?.readyState !== WebSocket.OPEN || !terminal) return;
     socket.send(JSON.stringify({
@@ -145,6 +162,7 @@
     fitAddon = new FitAddon();
     terminal.loadAddon(fitAddon);
     terminal.open(terminalElement);
+    terminal.attachCustomKeyEventHandler(handleTerminalKey);
     fitAddon.fit();
     const input = terminal.onData((data) => {
       if (socket?.readyState === WebSocket.OPEN) {
@@ -183,7 +201,11 @@
     </nav>
 
     <section class="shell" class:hidden={tool !== 'shell'}>
-      <div class="terminal" bind:this={terminalElement} aria-label="Interactive container terminal"></div>
+      <div
+        class="terminal"
+        bind:this={terminalElement}
+        aria-label="Interactive container terminal"
+      ></div>
     </section>
 
     {#if tool !== 'shell'}

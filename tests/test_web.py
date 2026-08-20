@@ -53,6 +53,20 @@ class IntegratedWebServerTestCase(unittest.TestCase):
             self.assertTrue(os.access(root / "scripts" / name, os.X_OK))
         self.assertIn("web/build/", (root / ".gitignore").read_text(encoding="utf-8"))
 
+    def test_terminal_renderer_has_its_bounded_style_policy_and_control_key(self):
+        root = Path(__file__).resolve().parent.parent
+        svelte_config = (root / "web/svelte.config.js").read_text(encoding="utf-8")
+        vite_config = (root / "web/vite.config.ts").read_text(encoding="utf-8")
+        diagnostics = (
+            root / "web/src/lib/components/DiagnosticsDialog.svelte"
+        ).read_text(encoding="utf-8")
+
+        self.assertIn("'style-src': ['self', 'unsafe-inline']", svelte_config)
+        self.assertIn("'script-src': ['self']", svelte_config)
+        self.assertIn("attachCustomKeyEventHandler(handleTerminalKey)", diagnostics)
+        self.assertIn("socket.send(Uint8Array.of(3))", diagnostics)
+        self.assertIn("ws: true", vite_config)
+
     def test_macos_launcher_detaches_without_holding_a_terminal(self):
         root = Path(__file__).resolve().parent.parent
         launcher = (root / "scripts/start-vpnhub.sh").read_text(encoding="utf-8")

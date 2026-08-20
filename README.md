@@ -501,10 +501,10 @@ Funcionalidades disponíveis nesta fase:
 - painel **Debug** disponível somente para containers em execução, com terminal
   xterm.js ligado a um PTY/ConPTY real, ping, traceroute e curl verboso; o terminal
   ocupa a área útil do diálogo, suporta sinais como `Ctrl+C`, redimensionamento,
-  histórico e autocompletar, e preserva a sessão ao fechar e reabrir o painel na
-  mesma execução da UI; o curl sempre mostra os headers recebidos, suas respostas
-  textuais são limitadas a 1.000 caracteres na tela e respostas binárias podem ser
-  baixadas;
+  seleção de texto, histórico e autocompletar, e preserva a sessão ao fechar e
+  reabrir o painel na mesma execução da UI; o curl sempre mostra os headers
+  recebidos, suas respostas textuais são limitadas a 1.000 caracteres na tela e
+  respostas binárias podem ser baixadas;
 - edição de qualquer conexão parada, incluindo renomeação, método de autenticação,
   manutenção, substituição ou remoção de credenciais e campos declarados pelo
   driver; a porta de callback SAML do Fortinet usa `8020` por padrão;
@@ -628,10 +628,12 @@ API. Use dois terminais:
 npm --prefix web run dev
 ```
 
-Nesse modo, abra `http://127.0.0.1:5173/`. O Vite encaminha `/api` para a porta
-`8844`. Após um restart do backend, atualize a página para receber o novo token CSRF
-mantido em memória. `npm test`, `npm run check` e `npm run build` executam uma vez e
-encerram; apenas `npm run dev` permanece ativo como watcher do frontend.
+Nesse modo, abra `http://127.0.0.1:5173/`: a página estática em `8844` não recebe
+HMR. O Vite encaminha HTTP e WebSocket de `/api` para a porta `8844`. Após alterar
+`web/vite.config.ts`, reinicie o Vite; após um restart do backend, atualize a página
+para receber o novo token CSRF mantido em memória. `npm test`, `npm run check` e
+`npm run build` executam uma vez e encerram; apenas `npm run dev` permanece ativo
+como watcher do frontend.
 
 ## Configuração
 
