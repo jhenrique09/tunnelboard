@@ -75,7 +75,11 @@ evidence; it belongs to the future desktop shell, under its own review.
 - Reject ambiguous CIDR overlap across clients.
 - Do not use `FIREWALL_OUTBOUND_SUBNETS` for networks that must be reached through
   the VPN; that option routes those networks outside the tunnel.
-- Never silently install or restart the host sing-box service.
+- Never silently install the host sing-box service. Desktop startup may activate an
+  already installed, compatible provider and installed configuration without
+  elevation. If no configured VPN container is running, deactivate it first so VPN
+  Hub routes are removed before sing-box starts; never perform that cleanup while a
+  configured container is active.
 - On macOS, keep the web API unprivileged. TUN activation must go through the
   restricted root helper, installed only after explicit administrator approval;
   never pass administrator credentials through the API or persist them.

@@ -589,12 +589,20 @@ removido no momento em que a preferência é salva. O autostart usa o mesmo exec
 com `--tray-only`; abrir pelo tray mostra e focaliza a janela. Desabilitar o tray o
 remove da sessão atual; habilitá-lo o inicia sem reiniciar o aplicativo. Com o tray
 habilitado, fechar a janela apenas a esconde; sem ele, a janela fecha normalmente.
-**Quit VPN Hub** encerra a apresentação, monitores e terminais próprios,
-mas não para containers nem sing-box. As ações de parada da rede permanecem
-explícitas e separadas. No macOS, fechar a janela ou usar `Command+W` mantém somente
+**Quit** encerra a apresentação, monitores e terminais próprios, mas não para
+containers nem sing-box. **Stop All and Quit** para os containers configurados,
+confirma que nenhum continua em execução e somente então desativa o sing-box/TUN e
+suas rotas. No macOS, fechar a janela ou usar `Command+W` mantém somente
 o tray visível e remove o aplicativo do Dock; abrir a janela pelo tray restaura o
 ícone do Dock. Um Quit explícito pelo Dock, pelo menu da aplicação ou com `Command+Q`
 encerra também o tray, seguindo a convenção nativa sem alterar o estado da rede.
+
+No startup desktop, um provedor de roteamento já instalado e compatível, com uma
+configuração instalada disponível, é ativado sem nova autorização administrativa.
+Se nenhum container configurado estiver rodando, a aplicação primeiro desativa o
+provedor para remover o TUN e as rotas anteriores e só depois inicia o sing-box. Se
+houver container rodando, essa limpeza não ocorre. Um helper ausente, quebrado ou
+desatualizado nunca é instalado ou reparado silenciosamente por esse fluxo.
 
 Nos cards, **Restart** só fica disponível quando o processo do container está em
 execução. **Manage routes** permanece como ação direta; logs e ferramentas de debug

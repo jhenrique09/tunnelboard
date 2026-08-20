@@ -63,6 +63,15 @@ def schedule_desktop_callback(callback: Callable[[], None]) -> None:
     callAfter(callback)
 
 
+def run_desktop_startup_task(callback: Callable[[], None]) -> None:
+    """Run startup reconciliation without blocking the desktop event loop."""
+    threading.Thread(
+        target=callback,
+        name="vpnhub-routing-startup",
+        daemon=True,
+    ).start()
+
+
 class DesktopMonitor:
     """Run the shared status observation without an asyncio or HTTP server."""
 
@@ -118,6 +127,7 @@ class DesktopApplication:
         macos_termination_handler=install_macos_termination_handler,
         macos_icon_setter=set_macos_application_icon,
         desktop_scheduler=schedule_desktop_callback,
+        routing_start_runner=run_desktop_startup_task,
     ) -> None:
         self.paths = paths
         self.config_path = config_path or paths.config
@@ -131,6 +141,7 @@ class DesktopApplication:
         self.macos_termination_handler = macos_termination_handler
         self.macos_icon_setter = macos_icon_setter
         self.desktop_scheduler = desktop_scheduler
+        self.routing_start_runner = routing_start_runner
         self.window: Any | None = None
         self.bridge: DesktopBridge | None = None
         self.application: VpnHubApplication | None = None
@@ -230,6 +241,23 @@ class DesktopApplication:
         """End the desktop presentation without changing the network state."""
         if not self._begin_quit():
             return
+        self._destroy_window()
+
+    def _begin_tray_quit(self) -> None:
+        """Hide the desktop window as soon as tray exit begins."""
+        if not self._begin_quit():
+            return
+        if self.window is not None:
+            try:
+                self.window.hide()
+            except Exception:
+                pass
+
+    def _finish_tray_quit(self) -> None:
+        """Destroy the hidden window after the tray exit presentation."""
+        self._destroy_window()
+
+    def _destroy_window(self) -> None:
         if self.window is not None:
             try:
                 self.window.destroy()
@@ -253,11 +281,22 @@ class DesktopApplication:
             self._create_tray()
             if self.window is not None and self.window.events.loaded.is_set():
                 self._schedule_tray_start()
+        self.routing_start_runner(self._reconcile_host_routing_at_startup)
         self.instance.watch(self.open_window)
         self.monitor = DesktopMonitor(self.application)
         self.monitor.start()
         if not self.tray_only or self.tray is None:
             self.open_window()
+
+    def _reconcile_host_routing_at_startup(self) -> None:
+        application = self.application
+        if application is None:
+            return
+        try:
+            application.reconcile_host_routing_at_startup()
+        except Exception as error:
+            traceback.print_exc()
+            self._notify("VPN Hub — routing startup failed", str(error))
 
     def _on_loaded(self) -> None:
         self._schedule_tray_start()
@@ -308,7 +347,8 @@ class DesktopApplication:
         )
         self.tray = self.tray_factory(
             on_open=self.open_window,
-            on_quit=self.quit,
+            on_quit=self._finish_tray_quit,
+            on_quit_started=self._begin_tray_quit,
             lifecycle=lifecycle,
             autostart=autostart,
             paths=self.paths,

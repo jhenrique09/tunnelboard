@@ -87,6 +87,7 @@ class FakeWebView:
 
 class FakeDomain:
     show_in_tray = True
+    routing_reconciliations = 0
 
     def __init__(self, _config, *, paths, notification_sink, preference_sink):
         self.paths = paths
@@ -102,6 +103,10 @@ class FakeDomain:
 
     def application_preferences(self):
         return {"show_in_tray": self.show_in_tray, "start_at_login": False}
+
+    def reconcile_host_routing_at_startup(self):
+        type(self).routing_reconciliations += 1
+        return True
 
     def shutdown(self):
         self.shutdown_calls += 1
@@ -165,6 +170,7 @@ class DesktopApplicationTestCase(unittest.TestCase):
         show_in_tray=True, termination_handlers=None, dock_icons=None
     ):
         FakeDomain.show_in_tray = show_in_tray
+        FakeDomain.routing_reconciliations = 0
         webview = FakeWebView(load_count=load_count)
         macos_application = object()
 
@@ -192,6 +198,7 @@ class DesktopApplicationTestCase(unittest.TestCase):
                 else None
             ),
             desktop_scheduler=lambda callback: callback(),
+            routing_start_runner=lambda callback: callback(),
         )
         return app, webview
 
@@ -215,6 +222,13 @@ class DesktopApplicationTestCase(unittest.TestCase):
 
         self.assertTrue(webview.created[2]["hidden"])
         self.assertEqual(webview.window.shown, 0)
+
+    def test_desktop_startup_reconciles_host_routing_once(self):
+        application, _webview = self.application()
+
+        application.run()
+
+        self.assertEqual(FakeDomain.routing_reconciliations, 1)
 
     def test_dock_policy_is_regular_manually_and_accessory_in_tray_only_mode(self):
         manual_policies = []
@@ -306,6 +320,15 @@ class DesktopApplicationTestCase(unittest.TestCase):
         self.assertIsNotNone(tray)
         self.assertEqual(tray.started, 1)
         self.assertIs(tray.options["quit_scheduler"], application.desktop_scheduler)
+        self.assertIs(tray.options["on_quit_started"].__self__, application)
+
+        tray.options["on_quit_started"]()
+        self.assertTrue(application._quitting)
+        self.assertEqual(application.window.hidden, 1)
+        self.assertEqual(application.window.destroyed, 0)
+
+        tray.options["on_quit"]()
+        self.assertEqual(application.window.destroyed, 1)
 
         application._apply_tray_visibility(False)
         self.assertIsNone(application.tray)

@@ -6,6 +6,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from PIL import Image
+
 from vpnhub.app_paths import ApplicationPaths, RuntimeEnvironment
 from vpnhub.errors import VpnHubError
 from vpnhub.tray import (
@@ -29,12 +31,21 @@ from vpnhub.tray import (
 class FakeContainers:
     def __init__(self, failing=()):
         self.failing = set(failing)
+        self.running = {"alpha", "beta"}
         self.calls = []
+        self.wait_calls = 0
 
     def stop(self, _settings, client):
         self.calls.append(client.name)
         if client.name in self.failing:
             raise VpnHubError("container stop failed")
+        self.running.discard(client.name)
+
+    def wait_stopped(self, _settings, clients):
+        self.wait_calls += 1
+        remaining = sorted(client.name for client in clients if client.name in self.running)
+        if remaining:
+            raise VpnHubError(f"containers still running: {', '.join(remaining)}")
 
 
 class FakeProvider:
@@ -80,17 +91,29 @@ class LifecycleControllerTestCase(unittest.TestCase):
         self.assertEqual(containers.calls, [])
         self.assertEqual(provider.calls, 1)
 
-    def test_stop_all_attempts_every_target_and_aggregates_failures(self):
-        controller, containers, provider = self.make_controller(
-            failing=("alpha",), provider_error=VpnHubError("service stop failed")
-        )
+    def test_stop_all_keeps_routes_while_a_container_is_running(self):
+        controller, containers, provider = self.make_controller(failing=("alpha",))
 
         with self.assertRaisesRegex(
-            VpnHubError, "alpha: container stop failed; sing-box: service stop failed"
+            VpnHubError,
+            "alpha: container stop failed; container verification: containers still running: alpha",
         ):
             controller.stop_all()
 
         self.assertEqual(containers.calls, ["alpha", "beta"])
+        self.assertEqual(containers.wait_calls, 1)
+        self.assertEqual(provider.calls, 0)
+
+    def test_stop_all_reports_routing_failure_after_every_container_is_down(self):
+        controller, containers, provider = self.make_controller(
+            provider_error=VpnHubError("service stop failed")
+        )
+
+        with self.assertRaisesRegex(VpnHubError, "sing-box: service stop failed"):
+            controller.stop_all()
+
+        self.assertEqual(containers.calls, ["alpha", "beta"])
+        self.assertEqual(containers.wait_calls, 1)
         self.assertEqual(provider.calls, 1)
 
 
@@ -222,9 +245,76 @@ class DesktopTrayControllerTestCase(unittest.TestCase):
 
         self.assertEqual(calls, ["quit"])
 
+    def test_stop_all_connections_and_quit_cleans_network_before_exit(self):
+        calls = []
+        tray = DesktopTrayController(
+            on_open=lambda: None,
+            on_quit=lambda: calls.append("quit"),
+            on_quit_started=lambda: calls.append("hide"),
+            lifecycle=SimpleNamespace(stop_all=lambda: calls.append("stop")),
+            autostart=SimpleNamespace(enabled=lambda: False),
+            exit_delay=0,
+        )
+
+        with patch("vpnhub.tray.threading.Thread", self.ImmediateThread):
+            tray._stop_all_and_quit()
+
+        self.assertEqual(calls, ["hide", "stop", "quit"])
+
+    def test_desktop_menu_has_only_the_two_explicit_exit_actions(self):
+        labels = []
+
+        class Menu:
+            SEPARATOR = object()
+
+            def __init__(self, *_items):
+                pass
+
+        class Icon:
+            def __init__(self, *_args, **_kwargs):
+                pass
+
+            def run_detached(self):
+                pass
+
+        def menu_item(label, *_args, **_kwargs):
+            labels.append(label)
+            return object()
+
+        backend = SimpleNamespace(Menu=Menu, MenuItem=menu_item, Icon=Icon)
+        tray = DesktopTrayController(
+            on_open=lambda: None,
+            on_quit=lambda: None,
+            lifecycle=SimpleNamespace(),
+            autostart=SimpleNamespace(enabled=lambda: False),
+        )
+
+        image = Image.new("RGBA", (64, 64), (255, 255, 255, 255))
+        with patch("vpnhub.tray.load_tray_backend", return_value=backend), patch(
+            "vpnhub.tray.tray_icon", return_value=image
+        ):
+            tray.start()
+
+        self.assertEqual(labels[-2:], ["Stop All and Quit", "Quit"])
+        self.assertNotIn("Stop", labels)
+
     def test_quit_animates_immediately_and_waits_at_least_two_seconds(self):
         calls = []
-        icon = SimpleNamespace(update_menu=lambda: calls.append("menu"))
+
+        class Icon:
+            def __init__(self):
+                self._menu = object()
+
+            @property
+            def menu(self):
+                return self._menu
+
+            @menu.setter
+            def menu(self, value):
+                self._menu = value
+                calls.append(("menu", value))
+
+        icon = Icon()
         animation = SimpleNamespace(
             start=lambda selected: calls.append(("animate", selected)),
             stop=lambda **_kwargs: None,
@@ -232,6 +322,7 @@ class DesktopTrayControllerTestCase(unittest.TestCase):
         tray = DesktopTrayController(
             on_open=lambda: None,
             on_quit=lambda: calls.append("quit"),
+            on_quit_started=lambda: calls.append("hide"),
             lifecycle=SimpleNamespace(),
             autostart=SimpleNamespace(enabled=lambda: False),
         )
@@ -248,7 +339,13 @@ class DesktopTrayControllerTestCase(unittest.TestCase):
 
         self.assertEqual(
             calls,
-            ["menu", ("animate", icon), ("sleep", 2.0), "quit"],
+            [
+                ("menu", None),
+                ("animate", icon),
+                "hide",
+                ("sleep", 2.0),
+                "quit",
+            ],
         )
 
     def test_routine_status_is_not_written_when_notifications_are_unavailable(self):

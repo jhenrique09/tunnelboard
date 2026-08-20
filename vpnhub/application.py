@@ -115,6 +115,7 @@ class VpnHubApplication:
         preference_service: PreferenceService | None = None,
         preference_sink: PreferenceSink | None = None,
         credential_store: CredentialStore | None = None,
+        host_tun_provider_factory=host_tun_provider,
     ) -> None:
         selected_config = Path(config_path or (paths or DEFAULT_PATHS).config)
         resolved_config = selected_config.resolve()
@@ -171,6 +172,7 @@ class VpnHubApplication:
         self.notification_sink = notification_sink
         self.preference_sink = preference_sink
         self.runtime_resolver = runtime_resolver
+        self.host_tun_provider_factory = host_tun_provider_factory
         executable = Path(sys.executable) if bool(getattr(sys, "frozen", False)) else None
         self.preferences = preference_service or PreferenceService(
             paths.preferences,
@@ -316,7 +318,27 @@ class VpnHubApplication:
         )
 
     def host_tun_provider_info(self) -> dict[str, object]:
-        return host_tun_provider(load_settings(self.config_path)).inspect().to_dict()
+        provider = self.host_tun_provider_factory(load_settings(self.config_path))
+        return provider.inspect().to_dict()
+
+    def reconcile_host_routing_at_startup(self) -> bool:
+        """Start installed host routing after conditionally clearing stale routes."""
+        settings = load_settings(self.config_path)
+        provider = self.host_tun_provider_factory(settings)
+        state = provider.inspect().state
+        if state not in {"ready", "stopped"}:
+            return False
+        if not settings.install_path.is_file() or settings.install_path.is_symlink():
+            return False
+        any_running = any(
+            self.containers.is_running(settings, client) for client in settings.clients
+        )
+        if state == "ready" and any_running:
+            return False
+        if not any_running:
+            provider.deactivate()
+        provider.activate()
+        return True
 
     def prerequisites(self) -> dict[str, object]:
         return self.prerequisite_checker(self.config_path).to_dict()

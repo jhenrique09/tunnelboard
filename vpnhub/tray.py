@@ -74,12 +74,16 @@ class LifecycleController:
         if failures:
             raise VpnHubError("; ".join(failures))
 
-    def _stop_containers(self, settings: Any) -> tuple[int, list[str]]:
-        containers = self.container_service_factory()
+    def _stop_containers(
+        self, settings: Any, containers: Any | None = None
+    ) -> tuple[int, list[str]]:
+        selected_containers = (
+            containers if containers is not None else self.container_service_factory()
+        )
         failures: list[str] = []
         for client in settings.clients:
             try:
-                containers.stop(settings, client)
+                selected_containers.stop(settings, client)
             except (OSError, VpnHubError) as error:
                 failures.append(f"{client.name}: {error}")
         return len(settings.clients), failures
@@ -97,7 +101,13 @@ class LifecycleController:
 
     def stop_all(self) -> str:
         settings = self.settings_loader(self.config_path)
-        count, failures = self._stop_containers(settings)
+        containers = self.container_service_factory()
+        count, failures = self._stop_containers(settings, containers)
+        try:
+            containers.wait_stopped(settings, settings.clients)
+        except (OSError, VpnHubError) as error:
+            failures.append(f"container verification: {error}")
+            self._raise_failures(failures)
         try:
             self.provider_factory(settings).deactivate()
         except (OSError, VpnHubError) as error:
@@ -684,6 +694,7 @@ class DesktopTrayController:
         *,
         on_open: Callable[[], None],
         on_quit: Callable[[], None],
+        on_quit_started: Callable[[], None] | None = None,
         lifecycle: LifecycleController,
         autostart: AutostartManager,
         paths: ApplicationPaths = DEFAULT_PATHS,
@@ -693,6 +704,7 @@ class DesktopTrayController:
     ) -> None:
         self.on_open = on_open
         self.on_quit = on_quit
+        self.on_quit_started = on_quit_started or (lambda: None)
         self.lifecycle = lifecycle
         self.autostart = autostart
         self.paths = paths
@@ -714,29 +726,6 @@ class DesktopTrayController:
                 )
             except (OSError, VpnHubError):
                 self.action_notifications = None
-        stop_menu = pystray.Menu(
-            pystray.MenuItem(
-                "VPN containers",
-                lambda *_args: self._background(
-                    self.lifecycle.stop_containers, "VPN containers stopped"
-                ),
-                enabled=self._idle,
-            ),
-            pystray.MenuItem(
-                "sing-box routing",
-                lambda *_args: self._background(
-                    self.lifecycle.stop_sing_box, "sing-box stopped"
-                ),
-                enabled=self._idle,
-            ),
-            pystray.MenuItem(
-                "Everything",
-                lambda *_args: self._background(
-                    self.lifecycle.stop_all, "All connections stopped"
-                ),
-                enabled=self._idle,
-            ),
-        )
         menu = pystray.Menu(
             pystray.MenuItem("Open VPN Hub", lambda *_args: self.on_open(), default=True),
             pystray.MenuItem(
@@ -744,9 +733,13 @@ class DesktopTrayController:
                 self._toggle_autostart,
                 checked=lambda _item: self.autostart.enabled(),
             ),
-            pystray.MenuItem("Stop", stop_menu),
             pystray.Menu.SEPARATOR,
-            pystray.MenuItem("Quit VPN Hub", self._quit, enabled=self._idle),
+            pystray.MenuItem(
+                "Stop All and Quit",
+                self._stop_all_and_quit,
+                enabled=self._idle,
+            ),
+            pystray.MenuItem("Quit", self._quit, enabled=self._idle),
         )
         options = (
             {"darwin_nsapplication": macos_application}
@@ -815,17 +808,29 @@ class DesktopTrayController:
             self.icon.update_menu()
 
     def _quit(self, *_args: Any) -> None:
+        self._begin_exit()
+
+    def _stop_all_and_quit(self, *_args: Any) -> None:
+        self._begin_exit(cleanup=self.lifecycle.stop_all)
+
+    def _begin_exit(self, cleanup: Callable[[], str] | None = None) -> None:
         if not self._idle():
             return
         with self._lock:
             self._busy = True
         started = time.monotonic()
         if self.icon is not None:
-            self.icon.update_menu()
+            self.icon.menu = None
             if self.exit_animation is not None:
                 self.exit_animation.start(self.icon)
+        self.quit_scheduler(self.on_quit_started)
 
         def finish() -> None:
+            if cleanup is not None:
+                try:
+                    cleanup()
+                except (OSError, VpnHubError) as error:
+                    self.notify("VPN Hub — cleanup failed", str(error))
             remaining = self.exit_delay - (time.monotonic() - started)
             if remaining > 0:
                 time.sleep(remaining)
@@ -890,6 +895,7 @@ class TrayApplication:
         self.exit_delay = exit_delay
         self.action_notifications: MacOSActionNotificationCenter | None = None
         self.icon: Any | None = None
+        self.menu: Any | None = None
         self.exit_animation: TrayExitAnimation | None = None
         self.server_thread: threading.Thread | None = None
         self._busy = False
@@ -939,8 +945,10 @@ class TrayApplication:
         self._set_busy(True)
         selected = icon or self.icon
         started = time.monotonic()
-        if selected is not None and self.exit_animation is not None:
-            self.exit_animation.start(selected)
+        if selected is not None:
+            selected.menu = None
+            if self.exit_animation is not None:
+                self.exit_animation.start(selected)
         while True:
             try:
                 self.controller.stop_all()
@@ -954,6 +962,8 @@ class TrayApplication:
                     )
                     if self.exit_animation is not None:
                         self.exit_animation.stop(restore=True)
+                    if selected is not None:
+                        selected.menu = self.menu
                     self._set_busy(False)
                     return
                 if decision == "retry":
@@ -963,6 +973,8 @@ class TrayApplication:
                     return
                 if self.exit_animation is not None:
                     self.exit_animation.stop(restore=True)
+                if selected is not None:
+                    selected.menu = self.menu
                 self._set_busy(False)
                 return
             self._quit_after_minimum_delay(selected, started)
@@ -1033,6 +1045,7 @@ class TrayApplication:
                 enabled=self._is_idle,
             ),
         )
+        self.menu = menu
         icon_options = (
             {"darwin_nsapplication": macos_application}
             if macos_application is not None

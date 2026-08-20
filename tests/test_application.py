@@ -4,6 +4,8 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 from vpnhub.api import create_app
 from vpnhub.application import VpnHubApplication
@@ -126,6 +128,80 @@ class VpnHubApplicationTestCase(unittest.TestCase):
             preference_updates,
             [{"show_in_tray": False, "start_at_login": True}],
         )
+
+    def test_startup_clears_routes_only_when_no_container_is_running(self):
+        class Containers:
+            running = False
+
+            def is_running(self, _settings, _client):
+                return self.running
+
+        class Provider:
+            def __init__(self):
+                self.state = "ready"
+                self.calls = []
+
+            def inspect(self):
+                return SimpleNamespace(state=self.state)
+
+            def deactivate(self):
+                self.calls.append("deactivate")
+
+            def activate(self):
+                self.calls.append("activate")
+
+        containers = Containers()
+        provider = Provider()
+        application = VpnHubApplication(
+            self.config,
+            operation_executor=self.executor,
+            container_service=containers,
+            host_tun_provider_factory=lambda _settings: provider,
+        )
+        settings = SimpleNamespace(
+            clients=(SimpleNamespace(name="customer-a"),),
+            install_path=self.config,
+        )
+
+        with patch("vpnhub.application.load_settings", return_value=settings):
+            self.assertTrue(application.reconcile_host_routing_at_startup())
+            self.assertEqual(provider.calls, ["deactivate", "activate"])
+
+            provider.calls.clear()
+            containers.running = True
+            self.assertFalse(application.reconcile_host_routing_at_startup())
+            self.assertEqual(provider.calls, [])
+
+            provider.state = "stopped"
+            self.assertTrue(application.reconcile_host_routing_at_startup())
+            self.assertEqual(provider.calls, ["activate"])
+
+            provider.calls.clear()
+            provider.state = "ready"
+            containers.running = False
+            settings.install_path = self.root / "missing-config.json"
+            self.assertFalse(application.reconcile_host_routing_at_startup())
+            self.assertEqual(provider.calls, [])
+
+    def test_startup_does_not_install_or_repair_an_unavailable_provider(self):
+        provider = SimpleNamespace(
+            inspect=lambda: SimpleNamespace(state="missing"),
+            activate=lambda: self.fail("startup must not activate a missing provider"),
+            deactivate=lambda: self.fail("startup must not alter a missing provider"),
+        )
+        containers = SimpleNamespace(
+            is_running=lambda *_args: self.fail(
+                "startup must not inspect containers for an unavailable provider"
+            )
+        )
+        application = VpnHubApplication(
+            self.config,
+            operation_executor=self.executor,
+            container_service=containers,
+            host_tun_provider_factory=lambda _settings: provider,
+        )
+
+        self.assertFalse(application.reconcile_host_routing_at_startup())
 
     def test_fastapi_adapter_keeps_the_injected_facade(self):
         application = VpnHubApplication(
