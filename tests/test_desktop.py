@@ -88,6 +88,7 @@ class FakeWebView:
 class FakeDomain:
     show_in_tray = True
     routing_reconciliations = 0
+    autostart_reconciliations = 0
 
     def __init__(self, _config, *, paths, notification_sink, preference_sink):
         self.paths = paths
@@ -103,6 +104,10 @@ class FakeDomain:
 
     def application_preferences(self):
         return {"show_in_tray": self.show_in_tray, "start_at_login": False}
+
+    def reconcile_autostart_at_startup(self):
+        type(self).autostart_reconciliations += 1
+        return True
 
     def reconcile_host_routing_at_startup(self):
         type(self).routing_reconciliations += 1
@@ -171,6 +176,7 @@ class DesktopApplicationTestCase(unittest.TestCase):
     ):
         FakeDomain.show_in_tray = show_in_tray
         FakeDomain.routing_reconciliations = 0
+        FakeDomain.autostart_reconciliations = 0
         webview = FakeWebView(load_count=load_count)
         macos_application = object()
 
@@ -229,6 +235,13 @@ class DesktopApplicationTestCase(unittest.TestCase):
         application.run()
 
         self.assertEqual(FakeDomain.routing_reconciliations, 1)
+
+    def test_desktop_startup_reconciles_autostart_once(self):
+        application, _webview = self.application()
+
+        application.run()
+
+        self.assertEqual(FakeDomain.autostart_reconciliations, 1)
 
     def test_dock_policy_is_regular_manually_and_accessory_in_tray_only_mode(self):
         manual_policies = []

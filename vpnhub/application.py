@@ -271,6 +271,9 @@ class VpnHubApplication:
     def application_preferences(self) -> dict[str, bool]:
         return self.preferences.read().to_dict()
 
+    def reconcile_autostart_at_startup(self) -> bool:
+        return self.preferences.reconcile_autostart()
+
     def update_application_preferences(
         self, *, show_in_tray: bool, start_at_login: bool
     ) -> dict[str, bool]:

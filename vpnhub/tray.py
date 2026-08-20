@@ -215,6 +215,22 @@ class AutostartManager:
     def enabled(self) -> bool:
         return self._is_owned()
 
+    def reconcile(self) -> bool:
+        path = self.path
+        if not path.exists() and not path.is_symlink():
+            self.enable()
+            return True
+        if not self._is_owned():
+            raise VpnHubError(f"refusing to replace an unmanaged autostart entry: {path}")
+        try:
+            current = path.read_bytes()
+        except OSError as error:
+            raise VpnHubError(f"could not read the autostart entry: {path}") from error
+        if current == self._content():
+            return False
+        self.enable()
+        return True
+
     def enable(self) -> None:
         path = self.path
         if path.is_symlink() or (path.exists() and not self._is_owned()):

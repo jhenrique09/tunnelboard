@@ -20,6 +20,12 @@ class FakeAutostart:
         self.calls.append("enable")
         self.value = True
 
+    def reconcile(self) -> bool:
+        self.calls.append("reconcile")
+        changed = not self.value
+        self.value = True
+        return changed
+
     def disable(self) -> None:
         self.calls.append("disable")
         self.value = False
@@ -51,7 +57,7 @@ class PreferenceServiceTestCase(unittest.TestCase):
         self.assertEqual(self.autostart.calls, ["enable"])
         self.assertEqual(
             json.loads(self.path.read_text(encoding="utf-8")),
-            {"show_in_tray": False},
+            {"show_in_tray": False, "start_at_login": True},
         )
         if os.name != "nt":
             self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
@@ -62,6 +68,41 @@ class PreferenceServiceTestCase(unittest.TestCase):
             {"show_in_tray": True, "start_at_login": False},
         )
         self.assertEqual(self.autostart.calls, ["enable", "disable"])
+
+    def test_startup_recreates_an_enabled_but_missing_autostart_entry(self):
+        self.path.parent.mkdir(parents=True)
+        self.path.write_text(
+            '{"show_in_tray": true, "start_at_login": true}',
+            encoding="utf-8",
+        )
+
+        self.assertTrue(self.service.reconcile_autostart())
+
+        self.assertEqual(self.autostart.calls, ["reconcile"])
+        self.assertTrue(self.autostart.enabled())
+
+    def test_startup_migrates_the_legacy_preference_document(self):
+        self.path.parent.mkdir(parents=True)
+        self.path.write_text('{"show_in_tray": false}', encoding="utf-8")
+        self.autostart.value = True
+
+        self.assertFalse(self.service.reconcile_autostart())
+
+        self.assertEqual(self.autostart.calls, ["reconcile"])
+        self.assertEqual(
+            json.loads(self.path.read_text(encoding="utf-8")),
+            {"show_in_tray": False, "start_at_login": True},
+        )
+
+    def test_startup_does_not_create_a_disabled_autostart_entry(self):
+        self.path.parent.mkdir(parents=True)
+        self.path.write_text(
+            '{"show_in_tray": true, "start_at_login": false}',
+            encoding="utf-8",
+        )
+
+        self.assertFalse(self.service.reconcile_autostart())
+        self.assertEqual(self.autostart.calls, [])
 
     def test_invalid_or_linked_preference_documents_are_refused(self):
         self.path.parent.mkdir(parents=True)

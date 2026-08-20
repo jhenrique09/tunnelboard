@@ -15,6 +15,8 @@ from .errors import VpnHubError
 class AutostartController(Protocol):
     def enabled(self) -> bool: ...
 
+    def reconcile(self) -> bool: ...
+
     def enable(self) -> None: ...
 
     def disable(self) -> None: ...
@@ -37,34 +39,31 @@ class PreferenceService:
         self.autostart = autostart
 
     def read(self) -> ApplicationPreferences:
-        show_in_tray = True
-        if self.path.exists() or self.path.is_symlink():
-            if self.path.is_symlink() or not self.path.is_file():
-                raise VpnHubError(f"application preferences path is invalid: {self.path}")
-            try:
-                document = json.loads(self.path.read_text(encoding="utf-8"))
-            except (OSError, UnicodeError, json.JSONDecodeError) as error:
-                raise VpnHubError("application preferences are invalid") from error
-            if (
-                not isinstance(document, dict)
-                or set(document) != {"show_in_tray"}
-                or not isinstance(document["show_in_tray"], bool)
-            ):
-                raise VpnHubError("application preferences are invalid")
-            show_in_tray = document["show_in_tray"]
-        return ApplicationPreferences(
-            show_in_tray=show_in_tray,
-            start_at_login=self.autostart.enabled(),
-        )
+        preferences, _migration_required = self._load()
+        return preferences
+
+    def reconcile_autostart(self) -> bool:
+        preferences, migration_required = self._load()
+        changed = False
+        if preferences.start_at_login:
+            changed = self.autostart.reconcile()
+        if migration_required:
+            self._write(preferences.show_in_tray, preferences.start_at_login)
+        return changed
 
     def update(
         self, *, show_in_tray: bool, start_at_login: bool
     ) -> ApplicationPreferences:
         previous_autostart = self.autostart.enabled()
-        if start_at_login != previous_autostart:
-            (self.autostart.enable if start_at_login else self.autostart.disable)()
+        if start_at_login:
+            if previous_autostart:
+                self.autostart.reconcile()
+            else:
+                self.autostart.enable()
+        elif previous_autostart:
+            self.autostart.disable()
         try:
-            self._write(show_in_tray)
+            self._write(show_in_tray, start_at_login)
         except Exception:
             if start_at_login != previous_autostart:
                 try:
@@ -74,7 +73,36 @@ class PreferenceService:
             raise
         return self.read()
 
-    def _write(self, show_in_tray: bool) -> None:
+    def _load(self) -> tuple[ApplicationPreferences, bool]:
+        if not self.path.exists() and not self.path.is_symlink():
+            start_at_login = self.autostart.enabled()
+            return ApplicationPreferences(start_at_login=start_at_login), start_at_login
+        if self.path.is_symlink() or not self.path.is_file():
+            raise VpnHubError(f"application preferences path is invalid: {self.path}")
+        try:
+            document = json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, json.JSONDecodeError) as error:
+            raise VpnHubError("application preferences are invalid") from error
+        if not isinstance(document, dict) or not isinstance(
+            document.get("show_in_tray"), bool
+        ):
+            raise VpnHubError("application preferences are invalid")
+        keys = set(document)
+        if keys == {"show_in_tray"}:
+            return (
+                ApplicationPreferences(
+                    show_in_tray=document["show_in_tray"],
+                    start_at_login=self.autostart.enabled(),
+                ),
+                True,
+            )
+        if keys != {"show_in_tray", "start_at_login"} or not isinstance(
+            document["start_at_login"], bool
+        ):
+            raise VpnHubError("application preferences are invalid")
+        return ApplicationPreferences(**document), False
+
+    def _write(self, show_in_tray: bool, start_at_login: bool) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         if os.name != "nt":
             self.path.parent.chmod(0o700)
@@ -86,7 +114,14 @@ class PreferenceService:
         descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         try:
             with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
-                json.dump({"show_in_tray": show_in_tray}, stream, indent=2)
+                json.dump(
+                    {
+                        "show_in_tray": show_in_tray,
+                        "start_at_login": start_at_login,
+                    },
+                    stream,
+                    indent=2,
+                )
                 stream.write("\n")
                 stream.flush()
                 os.fsync(stream.fileno())

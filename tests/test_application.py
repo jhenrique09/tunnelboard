@@ -96,9 +96,14 @@ class VpnHubApplicationTestCase(unittest.TestCase):
         class Preferences:
             def __init__(self):
                 self.value = ApplicationPreferences()
+                self.reconciled = 0
 
             def read(self):
                 return self.value
+
+            def reconcile_autostart(self):
+                self.reconciled += 1
+                return True
 
             def update(self, *, show_in_tray, start_at_login):
                 self.value = ApplicationPreferences(show_in_tray, start_at_login)
@@ -117,6 +122,8 @@ class VpnHubApplicationTestCase(unittest.TestCase):
             application.application_preferences(),
             {"show_in_tray": True, "start_at_login": False},
         )
+        self.assertTrue(application.reconcile_autostart_at_startup())
+        self.assertEqual(preferences.reconciled, 1)
         self.assertEqual(
             application.update_application_preferences(
                 show_in_tray=False,

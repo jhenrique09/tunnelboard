@@ -276,6 +276,11 @@ class DesktopApplication:
     def _started(self) -> None:
         if self.application is None:
             return
+        try:
+            self.application.reconcile_autostart_at_startup()
+        except Exception as error:
+            traceback.print_exc()
+            self._notify("VPN Hub — login startup repair failed", str(error))
         preferences = self.application.application_preferences()
         if preferences["show_in_tray"]:
             self._create_tray()

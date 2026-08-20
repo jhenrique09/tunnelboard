@@ -154,9 +154,32 @@ class AutostartManagerTestCase(unittest.TestCase):
             with self.assertRaisesRegex(VpnHubError, "unmanaged autostart entry"):
                 manager.enable()
             with self.assertRaisesRegex(VpnHubError, "unmanaged autostart entry"):
+                manager.reconcile()
+            with self.assertRaisesRegex(VpnHubError, "unmanaged autostart entry"):
                 manager.disable()
 
             self.assertEqual(manager.path.read_text(), "foreign entry\n")
+
+    def test_reconcile_recreates_missing_and_updates_stale_owned_entries(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            manager = self.manager(root, "Darwin")
+
+            self.assertTrue(manager.reconcile())
+            self.assertFalse(manager.reconcile())
+
+            stale = AutostartManager(
+                root / "clients.json",
+                port=8844,
+                system="Darwin",
+                home=root / "home",
+                python_executable=root / "old/bin/python",
+                project_root=root,
+            )
+            stale.enable()
+
+            self.assertTrue(manager.reconcile())
+            self.assertEqual(manager.path.read_bytes(), manager._content())
 
     def test_a_symlink_is_not_treated_as_an_owned_entry(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -170,6 +193,8 @@ class AutostartManagerTestCase(unittest.TestCase):
             self.assertFalse(manager.enabled())
             with self.assertRaisesRegex(VpnHubError, "unmanaged autostart entry"):
                 manager.enable()
+            with self.assertRaisesRegex(VpnHubError, "unmanaged autostart entry"):
+                manager.reconcile()
             with self.assertRaisesRegex(VpnHubError, "unmanaged autostart entry"):
                 manager.disable()
 

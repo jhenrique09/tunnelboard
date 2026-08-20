@@ -587,10 +587,13 @@ python3 scripts/run-desktop-dev.py      # pywebview + Vite/HMR + restart Python
 A abertura manual mostra a janela e, por padrão, inicia o tray. As duas preferências
 podem ser alteradas em **Settings**; o estado fica em `data/preferences.json`, enquanto
 o autostart continua delegado ao mecanismo de login de cada sistema e é criado ou
-removido no momento em que a preferência é salva. O autostart usa o mesmo executável
-com `--tray-only`; abrir pelo tray mostra e focaliza a janela. Desabilitar o tray o
-remove da sessão atual; habilitá-lo o inicia sem reiniciar o aplicativo. Com o tray
-habilitado, fechar a janela apenas a esconde; sem ele, a janela fecha normalmente.
+removido no momento em que a preferência é salva. A intenção de iniciar no login é
+persistida separadamente; em cada startup, uma entrada gerenciada ausente ou
+desatualizada é recriada, sem substituir arquivos externos. O autostart usa o mesmo
+executável com `--tray-only`; abrir pelo tray mostra e focaliza a janela. Desabilitar
+o tray o remove da sessão atual; habilitá-lo o inicia sem reiniciar o aplicativo. Com
+o tray habilitado, fechar a janela apenas a esconde; sem ele, a janela fecha
+normalmente.
 **Quit** encerra a apresentação, monitores e terminais próprios, mas não para
 containers nem sing-box. **Stop All and Quit** para os containers configurados,
 confirma que nenhum continua em execução e somente então desativa o sing-box/TUN e
