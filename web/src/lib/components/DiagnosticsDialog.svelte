@@ -20,6 +20,7 @@
   let error = $state('');
   let shellState = $state<'connecting' | 'open' | 'closed' | 'failed'>('connecting');
   let socket: WebSocket | null = null;
+  let shellConnectionPending = false;
   let terminalElement: HTMLDivElement;
   let terminal: Terminal | null = null;
   let fitAddon: FitAddon | null = null;
@@ -56,29 +57,39 @@
   }
 
   async function connectShell() {
-    if (socket?.readyState === WebSocket.CONNECTING || socket?.readyState === WebSocket.OPEN) return;
+    if (
+      shellConnectionPending ||
+      socket?.readyState === WebSocket.CONNECTING ||
+      socket?.readyState === WebSocket.OPEN
+    ) return;
+    shellConnectionPending = true;
     shellState = 'connecting';
     try {
       const connection = await client.shellConnection(vpn.id);
-      socket = new WebSocket(connection.url, connection.protocols);
-      socket.binaryType = 'arraybuffer';
-      socket.onopen = () => {
+      const nextSocket = new WebSocket(connection.url, connection.protocols);
+      socket = nextSocket;
+      nextSocket.binaryType = 'arraybuffer';
+      nextSocket.onopen = () => {
+        if (socket !== nextSocket) return;
         shellState = 'open';
         sendTerminalSize();
         terminal?.focus();
       };
-      socket.onmessage = (event) => {
+      nextSocket.onmessage = (event) => {
+        if (socket !== nextSocket) return;
         if (typeof event.data === 'string') {
           writeTerminal(event.data);
         } else if (event.data instanceof ArrayBuffer) {
           writeTerminal(new Uint8Array(event.data));
         }
       };
-      socket.onerror = () => {
+      nextSocket.onerror = () => {
+        if (socket !== nextSocket) return;
         shellState = 'failed';
         writeTerminal('\r\nThe shell connection failed.\r\n');
       };
-      socket.onclose = () => {
+      nextSocket.onclose = () => {
+        if (socket !== nextSocket) return;
         socket = null;
         if (shellState !== 'failed') shellState = 'closed';
       };
@@ -87,6 +98,8 @@
       writeTerminal(
         reason instanceof Error ? reason.message : 'Could not open the container shell.'
       );
+    } finally {
+      shellConnectionPending = false;
     }
   }
 

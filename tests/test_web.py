@@ -65,6 +65,8 @@ class IntegratedWebServerTestCase(unittest.TestCase):
         self.assertIn("'script-src': ['self']", svelte_config)
         self.assertIn("attachCustomKeyEventHandler(handleTerminalKey)", diagnostics)
         self.assertIn("socket.send(Uint8Array.of(3))", diagnostics)
+        self.assertIn("shellConnectionPending", diagnostics)
+        self.assertIn("if (socket !== nextSocket) return", diagnostics)
         self.assertIn("ws: true", vite_config)
 
     def test_macos_launcher_detaches_without_holding_a_terminal(self):
