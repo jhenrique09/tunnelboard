@@ -1,0 +1,101 @@
+import os
+import tempfile
+import unittest
+from pathlib import Path
+
+from vpnhub.app_paths import ApplicationPaths, RuntimeEnvironment
+from vpnhub.errors import VpnHubError
+
+
+class ApplicationPathsTestCase(unittest.TestCase):
+    def test_checkout_uses_one_root_for_resources_and_data(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            paths = ApplicationPaths.detect(checkout_root=root, frozen=False)
+
+            self.assertEqual(paths.environment, RuntimeEnvironment.CHECKOUT)
+            self.assertEqual(paths.resources_root, root.resolve())
+            self.assertEqual(paths.data_root, root.resolve())
+            self.assertEqual(paths.web, root.resolve() / "web/build")
+            self.assertEqual(paths.database, root.resolve() / "data/vpnhub.sqlite3")
+
+    def test_bundled_data_locations_are_platform_specific(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            resources = root / "Bundle Resources"
+            home = root / "Home With Spaces"
+            cases = (
+                (
+                    "Darwin",
+                    {},
+                    home / "Library/Application Support/VPN Hub",
+                ),
+                (
+                    "Linux",
+                    {},
+                    home / ".local/share/vpnhub",
+                ),
+                (
+                    "Linux",
+                    {"XDG_DATA_HOME": str(root / "XDG Data")},
+                    root / "XDG Data/vpnhub",
+                ),
+                (
+                    "Windows",
+                    {"LOCALAPPDATA": str(root / "Local App Data")},
+                    root / "Local App Data/VPN Hub",
+                ),
+            )
+            for system, environ, expected in cases:
+                with self.subTest(system=system, environ=environ):
+                    paths = ApplicationPaths.detect(
+                        frozen=True,
+                        bundle_root=resources,
+                        system=system,
+                        home=home,
+                        environ=environ,
+                    )
+                    self.assertEqual(paths.environment, RuntimeEnvironment.BUNDLED)
+                    self.assertEqual(paths.resources_root, resources.resolve())
+                    self.assertEqual(paths.data_root, expected.resolve())
+
+    def test_first_use_is_atomic_private_and_never_overwrites_configuration(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            resources = root / "resources"
+            data = root / "data root"
+            resources.mkdir()
+            template = resources / "clients.example.json"
+            template.write_text('{"clients": []}\n', encoding="utf-8")
+            paths = ApplicationPaths(RuntimeEnvironment.BUNDLED, resources, data)
+
+            self.assertTrue(paths.initialize_data())
+            self.assertEqual(paths.config.read_text(), '{"clients": []}\n')
+            paths.config.write_text('{"preserved": true}\n', encoding="utf-8")
+            stale = paths.staging / "stale.bin"
+            stale.write_bytes(b"stale")
+
+            self.assertFalse(paths.initialize_data())
+            self.assertEqual(paths.config.read_text(), '{"preserved": true}\n')
+            self.assertFalse(stale.exists())
+            if os.name != "nt":
+                self.assertEqual(paths.data_root.stat().st_mode & 0o777, 0o700)
+                self.assertEqual(paths.config.stat().st_mode & 0o777, 0o600)
+
+    def test_invalid_existing_configuration_path_fails_closed(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            resources = root / "resources"
+            data = root / "data"
+            resources.mkdir()
+            (resources / "clients.example.json").write_text("{}\n")
+            data.mkdir()
+            (data / "clients.json").mkdir()
+            paths = ApplicationPaths(RuntimeEnvironment.BUNDLED, resources, data)
+
+            with self.assertRaisesRegex(VpnHubError, "invalid configuration path"):
+                paths.initialize_data()
+
+    def test_windows_requires_local_app_data(self):
+        with self.assertRaisesRegex(VpnHubError, "LOCALAPPDATA"):
+            ApplicationPaths.platform_data_root(system="Windows", environ={})
