@@ -4,7 +4,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
@@ -48,6 +48,8 @@ class FakeWindow:
         self.hidden = 0
         self.restored = 0
         self.destroyed = 0
+        self.page_title = "VPN Hub · Connections"
+        self.loaded_urls = []
 
     def get_current_url(self):
         return self.url
@@ -63,6 +65,12 @@ class FakeWindow:
 
     def destroy(self):
         self.destroyed += 1
+
+    def evaluate_js(self, _script):
+        return self.page_title
+
+    def load_url(self, url):
+        self.loaded_urls.append(url)
 
 
 class FakeWebView:
@@ -205,6 +213,7 @@ class DesktopApplicationTestCase(unittest.TestCase):
             ),
             desktop_scheduler=lambda callback: callback(),
             routing_start_runner=lambda callback: callback(),
+            delayed_task_runner=lambda callback: callback(),
         )
         return app, webview
 
@@ -278,6 +287,29 @@ class DesktopApplicationTestCase(unittest.TestCase):
 
         self.assertEqual(policies, [False])
         self.assertEqual(len(termination_handlers), 1)
+
+    def test_transient_frontend_internal_error_is_reloaded_once(self):
+        application, webview = self.application(tray_only=True)
+        webview.window = FakeWindow(application.url)
+        webview.window.page_title = "Internal Error"
+        application.window = webview.window
+
+        with redirect_stderr(io.StringIO()):
+            application._on_loaded()
+            application._on_loaded()
+
+        self.assertEqual(webview.window.loaded_urls, [application.url])
+        self.assertTrue(application._frontend_load_recovery_attempted)
+
+    def test_healthy_frontend_load_is_not_reloaded(self):
+        application, webview = self.application(tray_only=True)
+        webview.window = FakeWindow(application.url)
+        application.window = webview.window
+
+        application._on_loaded()
+
+        self.assertEqual(webview.window.loaded_urls, [])
+        self.assertTrue(application._frontend_load_confirmed)
 
     def test_close_hides_without_quitting_and_quit_does_not_stop_network(self):
         policies = []

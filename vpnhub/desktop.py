@@ -31,6 +31,7 @@ from .tray import (
 
 
 DESKTOP_FRAGMENT = "vpnhub_transport=pywebview"
+FRONTEND_LOAD_CHECK_DELAY_SECONDS = 0.5
 
 
 def load_webview() -> Any:
@@ -70,6 +71,13 @@ def run_desktop_startup_task(callback: Callable[[], None]) -> None:
         name="vpnhub-routing-startup",
         daemon=True,
     ).start()
+
+
+def run_delayed_desktop_task(callback: Callable[[], None]) -> None:
+    """Schedule a short non-blocking check after the native page load event."""
+    timer = threading.Timer(FRONTEND_LOAD_CHECK_DELAY_SECONDS, callback)
+    timer.daemon = True
+    timer.start()
 
 
 class DesktopMonitor:
@@ -128,6 +136,7 @@ class DesktopApplication:
         macos_icon_setter=set_macos_application_icon,
         desktop_scheduler=schedule_desktop_callback,
         routing_start_runner=run_desktop_startup_task,
+        delayed_task_runner=run_delayed_desktop_task,
     ) -> None:
         self.paths = paths
         self.config_path = config_path or paths.config
@@ -142,6 +151,7 @@ class DesktopApplication:
         self.macos_icon_setter = macos_icon_setter
         self.desktop_scheduler = desktop_scheduler
         self.routing_start_runner = routing_start_runner
+        self.delayed_task_runner = delayed_task_runner
         self.window: Any | None = None
         self.bridge: DesktopBridge | None = None
         self.application: VpnHubApplication | None = None
@@ -153,6 +163,8 @@ class DesktopApplication:
         self._tray_start_scheduled = False
         self._termination_handler_scheduled = False
         self._dock_hidden = False
+        self._frontend_load_confirmed = False
+        self._frontend_load_recovery_attempted = False
         self._approved_origin: tuple[str, str, int | None] | None = None
         self._macos_termination_delegate: Any | None = None
 
@@ -305,6 +317,33 @@ class DesktopApplication:
 
     def _on_loaded(self) -> None:
         self._schedule_tray_start()
+        if not self._frontend_load_confirmed:
+            self.delayed_task_runner(
+                lambda: self.desktop_scheduler(self._check_frontend_load)
+            )
+
+    def _check_frontend_load(self) -> None:
+        window = self.window
+        if window is None or self._frontend_load_confirmed or self._quitting:
+            return
+        try:
+            title = window.evaluate_js("document.title")
+        except Exception:
+            return
+        if title != "Internal Error":
+            self._frontend_load_confirmed = True
+            return
+        if self._frontend_load_recovery_attempted:
+            print(
+                "Desktop frontend still reports Internal Error after one reload.",
+                file=sys.stderr,
+            )
+            return
+        self._frontend_load_recovery_attempted = True
+        try:
+            window.load_url(self.url)
+        except Exception:
+            traceback.print_exc()
 
     def _on_shown(self) -> None:
         self._schedule_termination_handler()
