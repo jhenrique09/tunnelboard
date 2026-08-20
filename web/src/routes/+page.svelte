@@ -235,8 +235,8 @@
       eyebrow: 'Host routing',
       title: force ? 'Reapply all routes?' : 'Apply pending routes?',
       message: force
-        ? 'Regenerate, validate, and activate every route from the saved configuration now? All active VPN containers will be stopped together and recreated after the routing reload. Connections that require authentication will wait on their cards.'
-        : 'Activate pending routes now? All active VPN containers will be stopped together and recreated after the routing reload. Connections that require authentication will wait on their cards.',
+        ? 'Regenerate, validate, and activate every route from the saved configuration now? All active VPN containers will be stopped together and recreated after the routing reload.'
+        : 'Activate pending routes now? All active VPN containers will be stopped together and recreated after the routing reload.',
       confirmLabel: force ? 'Reapply all routes' : 'Apply pending routes',
       action: () => void performRouteApply(force)
     });
