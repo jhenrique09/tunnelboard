@@ -3,6 +3,7 @@
   import { X } from '@lucide/svelte';
   import type { VpnHubClient } from '$lib/api/client';
   import type { ComposeLogs } from '$lib/api/types';
+  import { userFacingError } from '$lib/userError';
 
   let {
     vpnName,
@@ -26,7 +27,7 @@
     try {
       logs = await client.logs(vpnName);
     } catch (reason) {
-      error = reason instanceof Error ? reason.message : 'Could not read Compose logs.';
+      error = userFacingError(reason, 'Could not read connection logs.');
     } finally {
       loading = false;
     }

@@ -157,7 +157,7 @@ export function resolveDesktopBootstrap(): Promise<DesktopBootstrap | null> {
     timeout = window.setTimeout(() => {
       cleanup();
       bootstrapPromise = null;
-      reject(new Error('The pywebview bridge did not become ready.'));
+      reject(new Error('VPN Hub could not finish starting. Close and reopen the application.'));
     }, BRIDGE_READY_TIMEOUT_MS);
     void connect();
   });

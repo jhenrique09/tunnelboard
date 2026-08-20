@@ -2,6 +2,7 @@
   import { untrack } from 'svelte';
   import { X } from '@lucide/svelte';
   import { VpnHubClient } from '$lib/api/client';
+  import { userFacingError } from '$lib/userError';
   import type {
     AuthMethod,
     CredentialUpdate,
@@ -152,7 +153,7 @@
       password = '';
       await onsaved();
     } catch (reason) {
-      error = reason instanceof Error ? reason.message : 'Could not save the connection.';
+      error = userFacingError(reason, 'Could not save the connection.');
     } finally {
       saving = false;
     }

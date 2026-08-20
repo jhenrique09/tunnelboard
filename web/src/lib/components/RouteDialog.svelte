@@ -3,6 +3,7 @@
   import { ApiError, VpnHubClient } from '$lib/api/client';
   import type { RouteConflict, RouteKind, RouteValue, VpnSummary } from '$lib/api/types';
   import { validateRouteOwnership } from '$lib/routeValidation';
+  import { userFacingError } from '$lib/userError';
   import ConfirmationDialog from './ConfirmationDialog.svelte';
 
   let {
@@ -113,7 +114,7 @@
       if (reason instanceof ApiError && reason.body.code === 'route_conflict') {
         serverConflicts = [reason.body as RouteConflict];
       } else {
-        error = reason instanceof Error ? reason.message : 'Could not save this route.';
+        error = userFacingError(reason, 'Could not save this route.');
       }
     } finally {
       busy = false;
@@ -128,7 +129,7 @@
       await client.removeRoute(vpn.id, route);
       await onsaved();
     } catch (reason) {
-      error = reason instanceof Error ? reason.message : 'Could not remove this route.';
+      error = userFacingError(reason, 'Could not remove this route.');
     } finally {
       busy = false;
     }

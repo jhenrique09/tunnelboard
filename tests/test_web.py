@@ -202,6 +202,17 @@ class IntegratedWebServerTestCase(unittest.TestCase):
         ]
         self.assertIn("prerequisites = await client.prerequisites()", removal)
 
+    def test_operator_status_hides_transport_implementation_details(self):
+        root = Path(__file__).resolve().parent.parent
+        page = (root / "web/src/routes/+page.svelte").read_text(encoding="utf-8")
+        desktop_transport = (
+            root / "web/src/lib/api/pywebviewTransport.ts"
+        ).read_text(encoding="utf-8")
+
+        self.assertIn("userFacingError", page)
+        self.assertNotIn("pywebview bridge did not become ready", desktop_transport.lower())
+        self.assertIn("Close and reopen the application", desktop_transport)
+
     def test_frontend_icons_use_the_pinned_licensed_lucide_package(self):
         root = Path(__file__).resolve().parent.parent
         package = json.loads((root / "web/package.json").read_text(encoding="utf-8"))

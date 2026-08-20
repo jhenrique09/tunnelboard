@@ -7,6 +7,7 @@
   import type { VpnHubClient } from '$lib/api/client';
   import type { ShellConnection } from '$lib/api/shellTransport';
   import type { DiagnosticResult, DiagnosticTool, VpnSummary } from '$lib/api/types';
+  import { userFacingError } from '$lib/userError';
 
   let { vpn, client, open, onclose }: {
     vpn: VpnSummary;
@@ -72,9 +73,7 @@
       terminal?.focus();
     } catch (reason) {
       shellState = 'failed';
-      writeTerminal(
-        reason instanceof Error ? reason.message : 'Could not open the container shell.'
-      );
+      writeTerminal(userFacingError(reason, 'Could not open the container shell.'));
     } finally {
       shellConnectionPending = false;
     }
@@ -100,7 +99,7 @@
     try {
       result = await client.diagnostic(vpn.id, tool, target);
     } catch (reason) {
-      error = reason instanceof Error ? reason.message : 'The diagnostic command failed.';
+      error = userFacingError(reason, 'The diagnostic command could not be completed.');
     } finally {
       running = false;
     }

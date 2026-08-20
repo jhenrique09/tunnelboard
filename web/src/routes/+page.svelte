@@ -32,6 +32,7 @@
   import VpnCard from '$lib/components/VpnCard.svelte';
   import { VPN_STATUS_POLL_INTERVAL_MS, shouldPollVpnStatus } from '$lib/statusPolling';
   import { openExternalUrl } from '$lib/api/pywebviewTransport';
+  import { userFacingError } from '$lib/userError';
 
   const client = new VpnHubClient();
   let prerequisites = $state<PrerequisiteReport | null>(null);
@@ -196,7 +197,7 @@
       } catch (reason) {
         if (reportFailure) {
           failureTitle = 'Settings unavailable';
-          failure = reason instanceof Error ? reason.message : 'Could not load application settings.';
+          failure = userFacingError(reason, 'Could not load application settings.');
         }
       } finally {
         loadingPreferences = false;
@@ -238,7 +239,7 @@
       routeApplyStatus = nextRouteStatus;
     } catch (reason) {
       failureTitle = 'Local API unavailable';
-      failure = reason instanceof Error ? reason.message : 'Could not reach the local VPN Hub API.';
+      failure = userFacingError(reason, 'Could not open VPN Hub. Close and reopen the application.');
     } finally {
       await preferencesRequest;
       loading = false;
@@ -255,7 +256,7 @@
       notice = 'Application settings were saved.';
     } catch (reason) {
       failureTitle = 'Settings update failed';
-      failure = reason instanceof Error ? reason.message : 'Could not save application settings.';
+      failure = userFacingError(reason, 'Could not save application settings.');
     } finally {
       savingPreferences = false;
     }
@@ -274,7 +275,7 @@
       routeApplyStatus = nextRouteStatus;
     } catch (reason) {
       failureTitle = 'VPN status refresh failed';
-      failure = reason instanceof Error ? reason.message : 'Could not refresh VPN status.';
+      failure = userFacingError(reason, 'Could not refresh connection status.');
     } finally {
       refreshingVpns = false;
     }
@@ -321,7 +322,7 @@
       containerRuntime = vpnSnapshot.runtime;
     } catch (reason) {
       failureTitle = 'System check failed';
-      failure = reason instanceof Error ? reason.message : 'Could not refresh system health.';
+      failure = userFacingError(reason, 'Could not refresh system health.');
     } finally {
       checking = false;
     }
@@ -359,7 +360,7 @@
     } catch (reason) {
       activeOperation = null;
       failureTitle = 'sing-box installation failed';
-      failure = reason instanceof Error ? reason.message : 'Could not install sing-box.';
+      failure = userFacingError(reason, 'Could not install sing-box.');
     } finally {
       checking = false;
     }
@@ -398,7 +399,7 @@
     } catch (reason) {
       activeOperation = null;
       failureTitle = 'Route activation failed';
-      failure = reason instanceof Error ? reason.message : 'Could not apply routes.';
+      failure = userFacingError(reason, 'Could not apply routes.');
     } finally {
       try {
         prerequisites = await client.prerequisites();
@@ -429,7 +430,7 @@
     } catch (reason) {
       activeOperation = null;
       failureTitle = 'sing-box service setup failed';
-      failure = reason instanceof Error ? reason.message : 'Could not set up the sing-box service.';
+      failure = userFacingError(reason, 'Could not set up the routing service.');
     } finally {
       try {
         prerequisites = await client.prerequisites();
@@ -462,7 +463,7 @@
     } catch (reason) {
       activeOperation = null;
       failureTitle = 'sing-box service stop failed';
-      failure = reason instanceof Error ? reason.message : 'Could not stop the sing-box service.';
+      failure = userFacingError(reason, 'Could not stop the routing service.');
     } finally {
       try {
         prerequisites = await client.prerequisites();
@@ -495,7 +496,7 @@
     } catch (reason) {
       activeOperation = null;
       failureTitle = 'routing helper removal failed';
-      failure = reason instanceof Error ? reason.message : 'Could not remove the routing helper.';
+      failure = userFacingError(reason, 'Could not remove the routing helper.');
     } finally {
       try {
         prerequisites = await client.prerequisites();
@@ -640,7 +641,7 @@
       }
     } catch (reason) {
       failureTitle = actionFailureTitles.stop;
-      failure = reason instanceof Error ? reason.message : 'VPN stop failed.';
+      failure = userFacingError(reason, 'Could not stop this connection.');
     } finally {
       const { [vpn.id]: _finished, ...remaining } = stoppingVpns;
       stoppingVpns = remaining;
@@ -682,7 +683,7 @@
       );
     } catch (reason) {
       failureTitle = actionFailureTitles[action];
-      failure = reason instanceof Error ? reason.message : 'Container operation failed.';
+      failure = userFacingError(reason, 'Could not complete the container action.');
     }
   }
 
@@ -694,14 +695,14 @@
       await waitForVpnOperation(vpn.id, operation, 'VPN removal failed');
     } catch (reason) {
       failureTitle = 'VPN removal failed';
-      failure = reason instanceof Error ? reason.message : 'Could not remove this VPN.';
+      failure = userFacingError(reason, 'Could not remove this connection.');
     } finally {
       try {
         prerequisites = await client.prerequisites();
       } catch (reason) {
         if (!failure) {
           failureTitle = 'Troubleshooting refresh failed';
-          failure = reason instanceof Error ? reason.message : 'Could not refresh troubleshooting checks.';
+          failure = userFacingError(reason, 'Could not refresh troubleshooting checks.');
         }
       }
     }

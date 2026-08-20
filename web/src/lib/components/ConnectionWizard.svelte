@@ -3,6 +3,7 @@
   import { X } from '@lucide/svelte';
   import { VpnHubClient } from '$lib/api/client';
   import type { AuthChallenge, AuthMethod, DriverInfo, OperationRecord } from '$lib/api/types';
+  import { userFacingError } from '$lib/userError';
   import { authLabel, gatewayFields, isBrowserSignIn, profileAccept } from '$lib/vpnTypes';
   import AuthChallengeDialog from './AuthChallengeDialog.svelte';
   import ComposeLogsDialog from './ComposeLogsDialog.svelte';
@@ -168,7 +169,7 @@
       operation = await client.lifecycle(name, 'start');
       await waitForOperation(operation.id);
     } catch (reason) {
-      error = reason instanceof Error ? reason.message : 'Could not retry this connection.';
+      error = userFacingError(reason, 'Could not retry this connection.');
     } finally {
       submitting = false;
     }
@@ -193,7 +194,7 @@
       step = 4;
       await waitForOperation(operation.id);
     } catch (reason) {
-      error = reason instanceof Error ? reason.message : 'Could not create this VPN.';
+      error = userFacingError(reason, 'Could not create this connection.');
       password = '';
     } finally {
       submitting = false;

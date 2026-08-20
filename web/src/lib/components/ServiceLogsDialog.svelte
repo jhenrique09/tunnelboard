@@ -3,6 +3,7 @@
   import { X } from '@lucide/svelte';
   import type { VpnHubClient } from '$lib/api/client';
   import type { NativeServiceLogs } from '$lib/api/types';
+  import { userFacingError } from '$lib/userError';
 
   let {
     client,
@@ -22,7 +23,7 @@
     try {
       logs = await client.serviceLogs();
     } catch (reason) {
-      error = reason instanceof Error ? reason.message : 'Could not read sing-box service logs.';
+      error = userFacingError(reason, 'Could not read routing service logs.');
     } finally {
       loading = false;
     }

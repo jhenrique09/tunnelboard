@@ -2,6 +2,7 @@
   import { X } from '@lucide/svelte';
   import { VpnHubClient } from '$lib/api/client';
   import type { AuthChallenge } from '$lib/api/types';
+  import { userFacingError } from '$lib/userError';
   import {
     authPrompt,
     fieldLabel,
@@ -73,7 +74,7 @@
       clear();
       onclose(false);
     } catch (reason) {
-      error = reason instanceof Error ? reason.message : 'The sign-in was not accepted.';
+      error = userFacingError(reason, 'The sign-in was not accepted.');
       clear();
     } finally {
       submitting = false;
@@ -88,10 +89,10 @@
       clear();
       onclose(true);
     } catch (reason) {
-      error =
-        reason instanceof Error
-          ? reason.message
-          : 'Could not cancel this sign-in. Stop the connection from its card.';
+      error = userFacingError(
+        reason,
+        'Could not cancel this sign-in. Stop the connection from its card.'
+      );
     } finally {
       submitting = false;
     }
