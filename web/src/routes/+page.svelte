@@ -311,6 +311,20 @@
     }
   }
 
+  async function refreshRoutingState() {
+    const [nextPrerequisites, vpnSnapshot, nextHostTun, nextRouteStatus] = await Promise.all([
+      client.prerequisites(),
+      client.vpnSnapshot(),
+      client.hostTunProvider(),
+      client.routeApplyStatus()
+    ]);
+    prerequisites = nextPrerequisites;
+    vpns = vpnSnapshot.items;
+    containerRuntime = vpnSnapshot.runtime;
+    hostTun = nextHostTun;
+    routeApplyStatus = nextRouteStatus;
+  }
+
   // A dialog opened from a card carries whatever challenge that poll reported, and the
   // driver can issue a new one underneath it: a restart, an expiry, a cancelled
   // attempt. The link in a stale dialog is then refused every single time it is
@@ -440,32 +454,54 @@
   }
 
   function setupSingBoxService() {
+    const updatingHelper = routingHelperUpdateRequired;
     confirmAction({
       eyebrow: 'Host routing',
-      title: 'Set up the host routing service?',
-      message: 'Set up the restricted VPN Hub routing helper and activate the current routes? macOS will request administrator approval because creating a TUN interface requires elevated permission. The web API remains unprivileged and does not receive or store your password.',
-      confirmLabel: 'Set up service',
+      title: updatingHelper ? 'Update the routing helper?' : 'Set up the host routing service?',
+      message: updatingHelper
+        ? 'Update the restricted routing helper and reapply the saved routes? macOS will request administrator approval.'
+        : 'Install the restricted routing helper and activate saved routes? macOS will request administrator approval.',
+      confirmLabel: updatingHelper ? 'Update helper' : 'Set up service',
       action: () => void performRoutingServiceSetup()
     });
   }
 
   async function performRoutingServiceSetup() {
+    const updatingHelper = routingHelperUpdateRequired;
+    let completed: OperationRecord | null = null;
     checking = true;
     failure = '';
+    notice = '';
     try {
-      await waitForOperation(
+      completed = await waitForOperation(
         await client.setupRoutingService(),
         'sing-box service setup failed'
       );
+      if (completed) {
+        const restarted = Number(completed.result?.restarted_connections ?? 0);
+        noticeTitle = updatingHelper ? 'Routing helper updated' : 'Routing service ready';
+        notice = updatingHelper
+          ? 'The helper was updated and saved routes were reapplied.'
+          : 'The routing service is ready and saved routes were applied.';
+        if (restarted > 0) {
+          notice += ` ${restarted} active connection(s) were restarted.`;
+        }
+      }
     } catch (reason) {
       activeOperation = null;
       failureTitle = 'sing-box service setup failed';
       failure = userFacingError(reason, 'Could not set up the routing service.');
     } finally {
       try {
-        prerequisites = await client.prerequisites();
-      } catch {
-        // Preserve the operation error; the next explicit check can retry diagnostics.
+        await refreshRoutingState();
+      } catch (reason) {
+        if (!failure) {
+          failureTitle = 'Status refresh failed';
+          failure = userFacingError(
+            reason,
+            'The routing operation finished, but the updated status could not be loaded.'
+          );
+        }
       }
       checking = false;
     }

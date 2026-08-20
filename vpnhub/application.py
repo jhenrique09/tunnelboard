@@ -817,7 +817,7 @@ class VpnHubApplication:
     def setup_routing_service(self):
         def work(update):
             update("preparing_service", "Preparing the native routing service")
-            return self.route_apply.apply(self.config_path, update).to_dict()
+            return self.route_activation.apply(self.config_path, update)
 
         return {
             "operation": self.executor.submit("setup_routing_service", work).to_dict()

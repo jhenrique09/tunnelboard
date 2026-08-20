@@ -574,7 +574,16 @@ class ApiTestCase(unittest.IsolatedAsyncioTestCase):
             await asyncio.sleep(0.01)
         self.assertEqual(operation.json()["status"], "succeeded")
         self.assertEqual(operation.json()["kind"], "setup_routing_service")
+        self.assertEqual(operation.json()["result"]["restarted_connections"], 0)
         self.assertEqual(self.route_apply.calls, [self.config])
+        self.assertEqual(
+            self.containers.calls,
+            [
+                ("is_running", "alpha"),
+                ("is_running", "beta"),
+                ("stop_many", ()),
+            ],
+        )
 
     async def test_native_service_logs_are_read_locally_with_a_bounded_tail(self):
         self.enterContext(patch("vpnhub.services.platform.system", return_value="Linux"))
