@@ -26,6 +26,9 @@ from .errors import VpnHubError
 
 
 VERSION_RE = re.compile(r"^[0-9A-Za-z][0-9A-Za-z._+-]{0,63}$")
+NOTARY_PROFILE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._ -]{0,127}$")
+NOTARY_KEY_ID_RE = re.compile(r"^[A-Za-z0-9]{4,64}$")
+NOTARY_ISSUER_RE = re.compile(r"^[0-9A-Fa-f][0-9A-Fa-f-]{7,63}$")
 SENSITIVE_SUFFIXES = {
     ".ovpn",
     ".env",
@@ -364,21 +367,111 @@ def sign_bundle(
         )
         run_checked(["codesign", "--verify", "--deep", "--strict", str(bundle)], cwd=root)
         return True
-    executable = bundle / "VPN Hub.exe"
+    signtool = windows_signtool()
+    candidates = sorted(
+        path
+        for path in bundle.rglob("*")
+        if path.is_file() and path.suffix.lower() in {".dll", ".exe"}
+    )
+    if not candidates or bundle / "VPN Hub.exe" not in candidates:
+        raise VpnHubError("the Windows bundle contains no signable executable")
+    for candidate in candidates:
+        run_checked(
+            [
+                signtool,
+                "sign",
+                "/fd",
+                "SHA256",
+                "/td",
+                "SHA256",
+                "/tr",
+                "http://timestamp.digicert.com",
+                "/a",
+                str(candidate),
+            ],
+            cwd=root,
+        )
+        run_checked([signtool, "verify", "/pa", str(candidate)], cwd=root)
+    return True
+
+
+def windows_signtool() -> str:
+    direct = shutil.which("signtool") or shutil.which("signtool.exe")
+    if direct is not None:
+        return direct
+    program_files = os.environ.get("ProgramFiles(x86)")
+    if program_files:
+        kits = Path(program_files) / "Windows Kits/10/bin"
+        candidates = sorted(kits.glob("*/x64/signtool.exe"), reverse=True)
+        if candidates:
+            return str(candidates[0])
+    raise VpnHubError("Windows signtool is unavailable")
+
+
+def notarize_bundle(
+    bundle: Path,
+    target: DesktopTarget,
+    *,
+    signed: bool,
+    staging: Path,
+) -> bool:
+    if target.name != "macos-arm64" or not signed:
+        return False
+    profile = os.environ.get("VPNHUB_NOTARY_KEYCHAIN_PROFILE")
+    key_path_value = os.environ.get("VPNHUB_NOTARY_KEY_PATH")
+    key_id = os.environ.get("VPNHUB_NOTARY_KEY_ID")
+    issuer = os.environ.get("VPNHUB_NOTARY_ISSUER")
+    if profile and any((key_path_value, key_id, issuer)):
+        raise VpnHubError("configure one macOS notarization authentication method")
+    authentication: list[str]
+    if profile:
+        if NOTARY_PROFILE_RE.fullmatch(profile) is None:
+            raise VpnHubError("macOS notarization keychain profile is invalid")
+        authentication = ["--keychain-profile", profile]
+    elif key_path_value and key_id and issuer:
+        key_path = Path(key_path_value)
+        if key_path.is_symlink() or not key_path.is_file():
+            raise VpnHubError("macOS notarization key is missing or unsafe")
+        key_path = key_path.resolve()
+        if key_path.stat().st_mode & 0o077:
+            raise VpnHubError("macOS notarization key permissions are unsafe")
+        if (
+            NOTARY_KEY_ID_RE.fullmatch(key_id) is None
+            or NOTARY_ISSUER_RE.fullmatch(issuer) is None
+        ):
+            raise VpnHubError("macOS notarization API key metadata is invalid")
+        authentication = [
+            "--key",
+            str(key_path),
+            "--key-id",
+            key_id,
+            "--issuer",
+            issuer,
+        ]
+    else:
+        raise VpnHubError(
+            "macOS notarization requires a keychain profile or protected API key"
+        )
+    submission = staging / "vpnhub-notarization.zip"
+    package_directory(bundle, submission, target)
     run_checked(
         [
-            "signtool",
-            "sign",
-            "/fd",
-            "SHA256",
-            "/td",
-            "SHA256",
-            "/tr",
-            "http://timestamp.digicert.com",
-            "/a",
-            str(executable),
+            "xcrun",
+            "notarytool",
+            "submit",
+            str(submission),
+            *authentication,
+            "--wait",
+            "--no-progress",
         ],
-        cwd=root,
+        cwd=staging,
+    )
+    submission.unlink(missing_ok=True)
+    run_checked(["xcrun", "stapler", "staple", str(bundle)], cwd=staging)
+    run_checked(["xcrun", "stapler", "validate", str(bundle)], cwd=staging)
+    run_checked(
+        ["spctl", "--assess", "--type", "execute", "--verbose=2", str(bundle)],
+        cwd=staging,
     )
     return True
 
@@ -517,6 +610,12 @@ def build_desktop_release(
             unsigned=unsigned,
             root=checkout,
         )
+        notarized = notarize_bundle(
+            bundle,
+            selected_target,
+            signed=signed,
+            staging=staging,
+        )
         diagnostic = staging / "frozen-diagnostic.json"
         executable = (
             bundle / "Contents/MacOS/VPN Hub"
@@ -543,6 +642,7 @@ def build_desktop_release(
         build_manifest = {
             **build_info,
             "signed": signed,
+            "notarized": notarized,
             "artifact": artifact_name,
             "artifact_size": staged_artifact.stat().st_size,
             "artifact_sha256": verification["sha256"],

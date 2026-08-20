@@ -4,10 +4,13 @@ import json
 import tempfile
 import unittest
 import zipfile
+from os import environ
 from pathlib import Path
+from unittest.mock import patch
 
 from vpnhub.desktop_packaging import (
     DesktopTarget,
+    notarize_bundle,
     read_driver_manifest,
     verify_artifact,
     write_catalogue_module,
@@ -164,3 +167,45 @@ class DesktopBundleTestCase(unittest.TestCase):
 
         with self.assertRaisesRegex(VpnHubError, "unused GUI backend"):
             verify_artifact(artifact, self.target)
+
+    def test_signed_macos_bundle_is_notarized_and_stapled(self):
+        bundle = self.root / "VPN Hub.app"
+        bundle.mkdir()
+        commands = []
+
+        with patch.dict(
+            environ,
+            {"VPNHUB_NOTARY_KEYCHAIN_PROFILE": "vpnhub-release"},
+            clear=True,
+        ), patch(
+            "vpnhub.desktop_packaging.run_checked",
+            side_effect=lambda arguments, **_kwargs: commands.append(arguments),
+        ), patch("vpnhub.desktop_packaging.package_directory") as package:
+            result = notarize_bundle(
+                bundle,
+                self.target,
+                signed=True,
+                staging=self.root,
+            )
+
+        self.assertTrue(result)
+        package.assert_called_once()
+        self.assertIn("notarytool", commands[0])
+        self.assertIn("--keychain-profile", commands[0])
+        self.assertEqual(commands[1][1:3], ["stapler", "staple"])
+        self.assertEqual(commands[2][1:3], ["stapler", "validate"])
+        self.assertEqual(commands[3][0], "spctl")
+
+    def test_signed_macos_bundle_requires_notarization_credentials(self):
+        bundle = self.root / "VPN Hub.app"
+        bundle.mkdir()
+
+        with patch.dict(environ, {}, clear=True), self.assertRaisesRegex(
+            VpnHubError, "notarization requires"
+        ):
+            notarize_bundle(
+                bundle,
+                self.target,
+                signed=True,
+                staging=self.root,
+            )

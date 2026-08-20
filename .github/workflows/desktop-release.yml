@@ -7,6 +7,11 @@ on:
         description: Release version
         required: true
         type: string
+      unsigned:
+        description: Build internal artifacts without signing or publication
+        required: true
+        default: true
+        type: boolean
   push:
     tags:
       - "v*"
@@ -16,6 +21,7 @@ permissions:
 
 env:
   RELEASE_VERSION: ${{ inputs.version || github.ref_name }}
+  RELEASE_UNSIGNED: ${{ github.event_name == 'workflow_dispatch' && inputs.unsigned }}
   PYTHON_VERSION: "3.13"
   NODE_VERSION: "24"
 
@@ -99,14 +105,58 @@ jobs:
         with:
           name: ${{ matrix.image_artifact }}
           path: driver-images
+      - name: Import macOS signing certificate
+        if: runner.os == 'macOS' && env.RELEASE_UNSIGNED != 'true'
+        uses: apple-actions/import-codesign-certs@v7
+        with:
+          p12-file-base64: ${{ secrets.VPNHUB_MACOS_CERTIFICATE_BASE64 }}
+          p12-password: ${{ secrets.VPNHUB_MACOS_CERTIFICATE_PASSWORD }}
+      - name: Prepare protected macOS notarization key
+        if: runner.os == 'macOS' && env.RELEASE_UNSIGNED != 'true'
+        shell: python
+        env:
+          VPNHUB_NOTARY_KEY_BASE64: ${{ secrets.VPNHUB_NOTARY_KEY_BASE64 }}
+        run: |
+          import base64
+          import os
+          from pathlib import Path
+
+          key = base64.b64decode(os.environ["VPNHUB_NOTARY_KEY_BASE64"], validate=True)
+          path = Path(os.environ["RUNNER_TEMP"]) / "vpnhub-notary-key.p8"
+          path.write_bytes(key)
+          path.chmod(0o600)
+      - name: Import Windows signing certificate
+        if: runner.os == 'Windows' && env.RELEASE_UNSIGNED != 'true'
+        shell: pwsh
+        env:
+          VPNHUB_WINDOWS_CERTIFICATE_BASE64: ${{ secrets.VPNHUB_WINDOWS_CERTIFICATE_BASE64 }}
+          VPNHUB_WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.VPNHUB_WINDOWS_CERTIFICATE_PASSWORD }}
+        run: |
+          $certificatePath = Join-Path $env:RUNNER_TEMP "vpnhub-signing.pfx"
+          $certificate = [Convert]::FromBase64String($env:VPNHUB_WINDOWS_CERTIFICATE_BASE64)
+          [IO.File]::WriteAllBytes($certificatePath, $certificate)
+          $password = ConvertTo-SecureString $env:VPNHUB_WINDOWS_CERTIFICATE_PASSWORD -AsPlainText -Force
+          Import-PfxCertificate -FilePath $certificatePath -CertStoreLocation Cert:\CurrentUser\My -Password $password | Out-Null
       - name: Build signed desktop artifact
-        if: runner.os != 'Linux'
+        if: runner.os != 'Linux' && env.RELEASE_UNSIGNED != 'true'
         env:
           VPNHUB_CODESIGN_IDENTITY: ${{ secrets.VPNHUB_CODESIGN_IDENTITY }}
+          VPNHUB_NOTARY_KEY_PATH: ${{ runner.temp }}/vpnhub-notary-key.p8
+          VPNHUB_NOTARY_KEY_ID: ${{ secrets.VPNHUB_NOTARY_KEY_ID }}
+          VPNHUB_NOTARY_ISSUER: ${{ secrets.VPNHUB_NOTARY_ISSUER }}
         run: python scripts/build-desktop.py --version "${{ env.RELEASE_VERSION }}" --output-dir desktop-artifacts --driver-images-dir driver-images
-      - name: Build Linux desktop artifact
-        if: runner.os == 'Linux'
+      - name: Build unsigned desktop artifact
+        if: runner.os == 'Linux' || env.RELEASE_UNSIGNED == 'true'
         run: python scripts/build-desktop.py --version "${{ env.RELEASE_VERSION }}" --output-dir desktop-artifacts --driver-images-dir driver-images --unsigned
+      - name: Remove temporary signing files
+        if: always()
+        shell: python
+        run: |
+          import os
+          from pathlib import Path
+
+          for name in ("vpnhub-notary-key.p8", "vpnhub-signing.pfx"):
+              (Path(os.environ["RUNNER_TEMP"]) / name).unlink(missing_ok=True)
       - uses: actions/upload-artifact@v6
         with:
           name: release-desktop-${{ runner.os }}
@@ -126,6 +176,11 @@ jobs:
           pattern: release-desktop-*
           path: release-artifacts
           merge-multiple: true
-      - run: gh release upload "${GITHUB_REF_NAME}" release-artifacts/* --clobber
+      - name: Require signed public artifacts
+        run: |
+          jq -e '.target == "windows-x86_64" and .signed == true and .notarized == false' release-artifacts/*windows-x86_64.build-manifest.json
+          jq -e '.target == "linux-x86_64" and .signed == false and .notarized == false' release-artifacts/*linux-x86_64.build-manifest.json
+          jq -e '.target == "macos-arm64" and .signed == true and .notarized == true' release-artifacts/*macos-arm64.build-manifest.json
+      - run: gh release upload "${GITHUB_REF_NAME}" release-artifacts/*
         env:
           GH_TOKEN: ${{ github.token }}
