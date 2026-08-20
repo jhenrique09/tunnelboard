@@ -49,6 +49,8 @@ RUN set -eu; \
     done; \
     grep -q "int max_tries = 18;" src/http_server.c; \
     grep -q 'cert_whitelist == NULL' src/tunnel.c; \
+    grep -q 'vpnhub_certificate_%s' src/tunnel.c; \
+    grep -q 'replace_trusted_cert' src/config.c; \
     ./autogen.sh \
  && ./configure --prefix=/usr --sysconfdir=/etc \
  && make -j"$(nproc)" \

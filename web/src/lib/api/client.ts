@@ -101,6 +101,20 @@ export class VpnHubClient {
     );
   }
 
+  confirmGatewayCertificate(client: string, challenge: string, digest: string) {
+    return this.transport.send<{
+      accepted: boolean;
+      client: string;
+      gateway_certificate_sha256: string;
+    }>(
+      `/api/v1/vpns/${encodeURIComponent(client)}/gateway-certificate/${encodeURIComponent(challenge)}/confirm`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ gateway_certificate_sha256: digest })
+      }
+    );
+  }
+
   checkPrerequisites(deep = false): Promise<PrerequisiteReport> {
     return this.transport.send('/api/v1/prerequisites/check', {
       method: 'POST',

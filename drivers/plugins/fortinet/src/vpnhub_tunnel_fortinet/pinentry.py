@@ -9,6 +9,7 @@ socket. It never receives a credential in argv or the environment and never logs
 from __future__ import annotations
 
 import json
+import re
 import socket
 import sys
 import urllib.parse
@@ -29,7 +30,11 @@ class PinentryError(RuntimeError):
 
 
 def request_secret(kind: str, *, path: Path = SECRET_SOCKET) -> str:
-    request = (json.dumps({"kind": kind}, separators=(",", ":")) + "\n").encode()
+    request_kind, separator, digest = kind.partition(":")
+    payload = {"kind": request_kind}
+    if separator:
+        payload["digest"] = digest
+    request = (json.dumps(payload, separators=(",", ":")) + "\n").encode()
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
             connection.settimeout(300)
@@ -59,6 +64,10 @@ def request_secret(kind: str, *, path: Path = SECRET_SOCKET) -> str:
 
 def _kind_from_hint(hint: str) -> str | None:
     decoded = urllib.parse.unquote(hint)
+    certificate_prefix = "vpnhub_certificate_"
+    if decoded.startswith(certificate_prefix):
+        digest = decoded.removeprefix(certificate_prefix).lower()
+        return f"certificate:{digest}" if re.fullmatch(r"[0-9a-f]{64}", digest) else None
     if decoded.endswith("_password"):
         return "password"
     if decoded.endswith(("_2fa", "_otp")):

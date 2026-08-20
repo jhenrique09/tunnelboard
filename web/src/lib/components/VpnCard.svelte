@@ -2,7 +2,6 @@
   import type { VpnSummary } from '$lib/api/types';
   import {
     authPrompt,
-    authLabel,
     canRemoveContainer,
     canStart,
     canStop,
@@ -18,7 +17,6 @@
     busy = false,
     stopping = false,
     allowStopWhileBusy = false,
-    certificateReview = false,
     onroutes,
     onlogs,
     ondebug,
@@ -32,7 +30,6 @@
     busy?: boolean;
     stopping?: boolean;
     allowStopWhileBusy?: boolean;
-    certificateReview?: boolean;
     onroutes: (vpn: VpnSummary) => void;
     onlogs: (vpn: VpnSummary) => void;
     ondebug: (vpn: VpnSummary) => void;
@@ -110,9 +107,17 @@
          the connection, because the operation that first published this challenge may
          be long gone while the driver still holds it. -->
     <div class="sign-in">
-      <p>{authPrompt(operatorChallenge)}</p>
+      <p>
+        {operatorChallenge.gateway_certificate_sha256
+          ? 'Confirm the new gateway certificate to continue.'
+          : authPrompt(operatorChallenge)}
+      </p>
       <button class="button" onclick={() => onsignin(vpn)}>
-        {operatorChallenge.fields.length === 0 ? 'Open the sign-in page' : 'Sign in'}
+        {operatorChallenge.gateway_certificate_sha256
+          ? 'Review certificate'
+          : operatorChallenge.fields.length === 0
+            ? 'Open the sign-in page'
+            : 'Sign in'}
       </button>
     </div>
   {/if}
@@ -136,7 +141,8 @@
       disabled={!runtimeAvailable || busy || vpn.status !== 'stopped'}
       title={vpn.status !== 'stopped' ? 'Stop the connection before editing it.' : undefined}
       onclick={() => onconfigure(vpn)}
-    >{certificateReview ? 'Review certificate' : 'Edit'}</button>
+    >Edit</button>
+    <button disabled={!runtimeAvailable || busy} onclick={() => onroutes(vpn)}>Manage routes</button>
     <button
       class="remove"
       disabled={!runtimeAvailable || busy || !canRemoveContainer(vpn)}
@@ -144,14 +150,6 @@
     >Delete container</button>
     <button class="remove-vpn" disabled={!runtimeAvailable || busy} onclick={() => onremove(vpn)}>Remove VPN</button>
   </div>
-
-  <footer>
-    <span>
-      {authLabel(vpn.authentication)} ·
-      {vpn.credentials_configured ? 'credentials stored locally' : 'no stored credentials'}
-    </span>
-    <button class="text-button" disabled={!runtimeAvailable || busy} onclick={() => onroutes(vpn)}>Manage routes →</button>
-  </footer>
 </article>
 
 <style>
@@ -168,7 +166,6 @@
   .metrics span { display: block; color: var(--muted); font-size: 0.68rem; }
   .metrics strong { display: block; margin-top: 0.3rem; font-size: 1rem; }
   .pending { flex: 0 0 auto; padding: 0.3rem 0.45rem; border: 1px solid rgba(255, 183, 77, 0.35); color: var(--amber); font-size: 0.62rem; font-weight: 800; text-transform: uppercase; }
-  footer { display: flex; align-items: center; justify-content: space-between; padding: 0.85rem 1.1rem; border-top: 1px solid var(--line); color: var(--muted); font-size: 0.72rem; }
   .sign-in { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem; padding: 0.85rem 1.1rem; border-top: 1px solid rgba(255, 183, 77, 0.35); background: rgba(255, 183, 77, 0.06); }
   .sign-in p { margin: 0; color: var(--amber); font-size: 0.74rem; font-weight: 650; }
   .details { display: flex; flex-wrap: wrap; gap: 1rem; padding: 0.7rem 1.1rem; border-top: 1px solid var(--line); color: var(--muted); font-size: 0.68rem; }
@@ -183,6 +180,5 @@
   @media (max-width: 520px) {
     .card-head { grid-template-columns: auto 1fr; }
     .card-status { grid-column: 2; align-items: start; flex-direction: column; }
-    footer { align-items: start; flex-direction: column; gap: 0.7rem; }
   }
 </style>

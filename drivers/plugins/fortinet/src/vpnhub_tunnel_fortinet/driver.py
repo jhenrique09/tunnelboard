@@ -136,6 +136,7 @@ def _fortinet_callback_response(response: bytes) -> bytes:
 
 _SAML_LISTENING = "listening for saml login"
 MAX_SECRET_REQUEST_BYTES = 1024
+CERTIFICATE_CONFIRMATION_TIMEOUT = 180
 
 
 class _SecretBroker:
@@ -146,12 +147,25 @@ class _SecretBroker:
         self._server: asyncio.AbstractServer | None = None
         self._password: str | None = None
         self._pending_otp: asyncio.Future[str] | None = None
+        self._pending_certificate: asyncio.Future[str] | None = None
+        self._certificate_digest: str | None = None
 
     @property
     def awaiting_otp(self) -> bool:
         return self._pending_otp is not None and not self._pending_otp.done()
 
-    async def start(self, password: str) -> None:
+    @property
+    def awaiting_certificate(self) -> bool:
+        return (
+            self._pending_certificate is not None
+            and not self._pending_certificate.done()
+        )
+
+    @property
+    def certificate_digest(self) -> str | None:
+        return self._certificate_digest if self.awaiting_certificate else None
+
+    async def start(self, password: str | None = None) -> None:
         self._password = password
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.path.parent.chmod(0o700)
@@ -165,11 +179,25 @@ class _SecretBroker:
             raise ValueError("the tunnel client is not asking for a token")
         pending.set_result(token)
 
+    async def submit_certificate(self, digest: str) -> None:
+        pending = self._pending_certificate
+        if (
+            pending is None
+            or pending.done()
+            or self._certificate_digest != digest
+        ):
+            raise ValueError("the gateway certificate confirmation is no longer pending")
+        pending.set_result(digest)
+
     async def stop(self) -> None:
         self._password = None
         pending, self._pending_otp = self._pending_otp, None
         if pending is not None and not pending.done():
             pending.cancel()
+        certificate, self._pending_certificate = self._pending_certificate, None
+        self._certificate_digest = None
+        if certificate is not None and not certificate.done():
+            certificate.cancel()
         server, self._server = self._server, None
         if server is not None:
             server.close()
@@ -192,6 +220,19 @@ class _SecretBroker:
                 pending = asyncio.get_running_loop().create_future()
                 self._pending_otp = pending
                 response = {"ok": True, "secret": await pending}
+            elif kind == "certificate" and not self.awaiting_certificate:
+                digest = request.get("digest")
+                if not isinstance(digest, str) or not CERT_DIGEST_RE.fullmatch(digest):
+                    raise ValueError("invalid certificate digest")
+                pending = asyncio.get_running_loop().create_future()
+                self._pending_certificate = pending
+                self._certificate_digest = digest
+                response = {
+                    "ok": True,
+                    "secret": await asyncio.wait_for(
+                        pending, CERTIFICATE_CONFIRMATION_TIMEOUT
+                    ),
+                }
         except (OSError, ValueError, json.JSONDecodeError, asyncio.TimeoutError):
             pass
         except asyncio.CancelledError:
@@ -199,6 +240,9 @@ class _SecretBroker:
         finally:
             if pending is not None and self._pending_otp is pending:
                 self._pending_otp = None
+            if pending is not None and self._pending_certificate is pending:
+                self._pending_certificate = None
+                self._certificate_digest = None
             try:
                 writer.write(
                     (json.dumps(response, separators=(",", ":")) + "\n").encode()
@@ -361,6 +405,10 @@ class FortinetPlugin(TunnelPlugin):
             # Username and password arrive later through the driver's protected
             # challenge channel. Neither may appear in this argument list.
             arguments.append(f"--pinentry={PINENTRY_BINARY}")
+        if config.authentication is AuthMethod.SAML:
+            # The patched certificate verifier uses the same owner-only broker to
+            # pause on a changed pin without discarding the completed SAML session.
+            arguments.append(f"--pinentry={PINENTRY_BINARY}")
         if config.option("realm"):
             arguments.append(f"--realm={str(config.option('realm'))}")
         if config.option("trusted_cert"):
@@ -400,6 +448,8 @@ class FortinetPlugin(TunnelPlugin):
                     *arguments[1:],
                 ]
                 pass_fds = (config_fd,)
+            elif self.context.config.authentication is AuthMethod.SAML:
+                await self._secrets.start()
             self._process = SupervisedProcess(
                 arguments,
                 on_line=self._on_line,
@@ -506,6 +556,25 @@ class FortinetPlugin(TunnelPlugin):
                 challenge=self._challenge,
                 message=self._challenge.prompt,
             )
+        if self._secrets.awaiting_certificate:
+            digest = self._secrets.certificate_digest
+            assert digest is not None
+            if (
+                self._challenge is None
+                or self._challenge.gateway_certificate_sha256 != digest
+            ):
+                self._challenge = Challenge(
+                    id=new_challenge_id(),
+                    method=AuthMethod.CERTIFICATE,
+                    expires_in=CERTIFICATE_CONFIRMATION_TIMEOUT,
+                    gateway_certificate_sha256=digest,
+                )
+            return VendorState(
+                TunnelState.AUTH_REQUIRED,
+                challenge=self._challenge,
+                message="Waiting for gateway certificate confirmation",
+                gateway_certificate_sha256=digest,
+            )
         if self._challenge is not None:
             return VendorState(
                 TunnelState.AUTH_REQUIRED,
@@ -531,6 +600,15 @@ class FortinetPlugin(TunnelPlugin):
             raise ValueError(
                 "a SAML sign-in is completed in the browser, not by submitting a value"
             )
+
+        if challenge.gateway_certificate_sha256 is not None:
+            digest = response.fields.get("gateway_certificate_sha256", "").lower()
+            if digest != challenge.gateway_certificate_sha256:
+                raise ValueError("the gateway certificate fingerprint does not match")
+            await self._secrets.submit_certificate(digest)
+            self._gateway_certificate_sha256 = digest
+            self._challenge = None
+            return
 
         if challenge.method is AuthMethod.OTP:
             token = response.fields.get("otp")

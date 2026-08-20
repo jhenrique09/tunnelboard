@@ -1,0 +1,74 @@
+diff --git a/src/config.c b/src/config.c
+--- a/src/config.c
++++ b/src/config.c
+@@ -118,6 +118,20 @@ int add_trusted_cert(struct vpn_config *cfg, const char *digest)
+ 
+ 	return 0;
+ }
++
++/* Replace every previous pin after the supervising application explicitly
++ * confirms a changed gateway certificate. */
++int replace_trusted_cert(struct vpn_config *cfg, const char *digest)
++{
++	while (cfg->cert_whitelist != NULL) {
++		struct x509_digest *next = cfg->cert_whitelist->next;
++
++		free(cfg->cert_whitelist);
++		cfg->cert_whitelist = next;
++	}
++
++	return add_trusted_cert(cfg, digest);
++}
+ 
+ /*
+  * Converts string to bool int
+diff --git a/src/config.h b/src/config.h
+--- a/src/config.h
++++ b/src/config.h
+@@ -142,0 +143 @@ int add_trusted_cert(struct vpn_config *cfg, const char *digest);
++int replace_trusted_cert(struct vpn_config *cfg, const char *digest);
+diff --git a/src/tunnel.c b/src/tunnel.c
+--- a/src/tunnel.c
++++ b/src/tunnel.c
+@@ -850,6 +850,7 @@ static int ssl_verify_cert(struct tunnel *tunnel)
+ 	unsigned int len;
+ 	struct x509_digest *elem;
+ 	char digest_str[SHA256STRLEN], *subject, *issuer;
++	char confirmation[SHA256STRLEN], confirmation_hint[SHA256STRLEN + 32];
+ 	X509_NAME *subj;
+ 	char *saveptr = NULL;
+ 
+@@ -912,6 +912,33 @@ static int ssl_verify_cert(struct tunnel *tunnel)
+ 		ret = 0;
+ 		goto free_cert;
+ 	}
++
++	/* VPN Hub's private pinentry bridge lets the supervisor pause this exact
++	 * TLS verification while the operator compares the public fingerprint.
++	 * The SAML cookie and this connection stay in the current process; nothing
++	 * is accepted until the bridge returns the exact digest being verified. */
++	if (tunnel->config->pinentry != NULL) {
++		confirmation[0] = '\0';
++		snprintf(confirmation_hint, sizeof(confirmation_hint),
++		         "vpnhub_certificate_%s", digest_str);
++		log_info("Waiting for VPN Hub to confirm the changed gateway certificate.\n");
++		read_password(tunnel->config->pinentry, confirmation_hint,
++		              "Gateway certificate SHA-256", confirmation,
++		              sizeof(confirmation));
++		if (strcmp(confirmation, digest_str) == 0) {
++			if (replace_trusted_cert(tunnel->config, digest_str)) {
++				OPENSSL_cleanse(confirmation, sizeof(confirmation));
++				log_error("Could not replace the gateway certificate pin.\n");
++				goto free_cert;
++			}
++			OPENSSL_cleanse(confirmation, sizeof(confirmation));
++			log_info("Gateway certificate change confirmed by VPN Hub.\n");
++			ret = 0;
++			goto free_cert;
++		}
++		OPENSSL_cleanse(confirmation, sizeof(confirmation));
++	}
++
+ 	subj = X509_get_subject_name(cert);
+ 
+ 	log_error("Gateway certificate validation failed, and the certificate digest is not in the local whitelist. If you trust it, rerun with:\n");

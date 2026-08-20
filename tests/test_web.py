@@ -92,6 +92,33 @@ class IntegratedWebServerTestCase(unittest.TestCase):
         self.assertIn("Replacement certificates and keys", settings)
         self.assertIn("form.set('profile', input.profile)", client)
 
+    def test_browser_profiles_hide_credentials_and_cards_keep_routes_with_actions(self):
+        root = Path(__file__).resolve().parent.parent
+        settings = (
+            root / "web/src/lib/components/ConnectionSettingsDialog.svelte"
+        ).read_text(encoding="utf-8")
+        card = (
+            root / "web/src/lib/components/VpnCard.svelte"
+        ).read_text(encoding="utf-8")
+
+        self.assertIn("!isBrowserSignIn(authentication)", settings)
+        self.assertIn("{#if showStoredCredentials}", settings)
+        self.assertNotIn("<footer>", card)
+        self.assertLess(card.index(">Manage routes</button>"), card.index(">Delete container</button>"))
+
+    def test_gateway_certificate_confirmation_has_its_own_dialog(self):
+        root = Path(__file__).resolve().parent.parent
+        dialog = (
+            root / "web/src/lib/components/GatewayCertificateDialog.svelte"
+        ).read_text(encoding="utf-8")
+        page = (root / "web/src/routes/+page.svelte").read_text(encoding="utf-8")
+
+        self.assertIn("Confirm the new gateway certificate", dialog)
+        self.assertIn("Trust certificate and continue", dialog)
+        self.assertIn("confirmGatewayCertificate", dialog)
+        self.assertIn("GatewayCertificateDialog", page)
+        self.assertNotIn("suggestedFingerprint", page)
+
     def test_macos_launcher_detaches_without_holding_a_terminal(self):
         root = Path(__file__).resolve().parent.parent
         launcher = (root / "scripts/start-vpnhub.sh").read_text(encoding="utf-8")

@@ -16,6 +16,7 @@
   import ComposeLogsDialog from '$lib/components/ComposeLogsDialog.svelte';
   import ConfirmationDialog from '$lib/components/ConfirmationDialog.svelte';
   import ConnectionSettingsDialog from '$lib/components/ConnectionSettingsDialog.svelte';
+  import GatewayCertificateDialog from '$lib/components/GatewayCertificateDialog.svelte';
   import DiagnosticsDialog from '$lib/components/DiagnosticsDialog.svelte';
   import ConnectionWizard from '$lib/components/ConnectionWizard.svelte';
   import RouteDialog from '$lib/components/RouteDialog.svelte';
@@ -23,7 +24,6 @@
   import ServiceLogsDialog from '$lib/components/ServiceLogsDialog.svelte';
   import VpnCard from '$lib/components/VpnCard.svelte';
   import { VPN_STATUS_POLL_INTERVAL_MS, shouldPollVpnStatus } from '$lib/statusPolling';
-  import { certificateFingerprint } from '$lib/vpnTypes';
 
   const client = new VpnHubClient();
   let prerequisites = $state<PrerequisiteReport | null>(null);
@@ -42,6 +42,7 @@
   let drivers = $state<DriverInfo[]>([]);
   let hostTun = $state<HostTunProvider | null>(null);
   let challenge = $state<AuthChallenge | null>(null);
+  let certificateChallenge = $state<AuthChallenge | null>(null);
   // Cancellation takes a poll to reach the operation record. Remember that specific
   // challenge meanwhile so the dialog does not reopen between the click and the
   // driver's stopped observation. A new request has a new id and is still shown.
@@ -52,7 +53,6 @@
   let vpnOperations = $state<Record<string, OperationRecord>>({});
   let stoppingVpns = $state<Record<string, boolean>>({});
   let interruptedVpnOperations = $state<Record<string, boolean>>({});
-  let certificateSuggestions = $state<Record<string, string>>({});
   let failure = $state('');
   let failureTitle = $state('Something went wrong');
   let notice = $state('');
@@ -87,6 +87,7 @@
   const displayedOperation = $derived(
     activeOperation ?? Object.values(vpnOperations)[0] ?? null
   );
+  const visibleChallenge = $derived(certificateChallenge ?? challenge);
 
   const actionFailureTitles = {
     start: 'VPN start failed',
@@ -94,6 +95,22 @@
     restart: 'VPN restart failed',
     'remove-container': 'Container removal failed'
   } as const;
+
+  function presentChallenge(pending: AuthChallenge | null) {
+    if (!pending) {
+      challenge = null;
+      certificateChallenge = null;
+      return;
+    }
+    if (pending.id === hiddenChallenge) return;
+    if (pending.gateway_certificate_sha256) {
+      challenge = null;
+      certificateChallenge = pending;
+    } else {
+      certificateChallenge = null;
+      challenge = pending;
+    }
+  }
 
   function openDiagnostics(vpn: VpnSummary) {
     debugSessionVpn = vpn;
@@ -154,11 +171,11 @@
   // Only while no operation is running: an operation is the source of its own
   // challenge, and the connection list is not refreshed while one is in flight.
   $effect(() => {
-    if (!challenge || activeOperation || vpnOperations[challenge.client]) return;
-    const connection = vpns.find((item) => item.id === challenge?.client);
+    if (!visibleChallenge || activeOperation || vpnOperations[visibleChallenge.client]) return;
+    const connection = vpns.find((item) => item.id === visibleChallenge?.client);
     const current = connection?.challenge ?? null;
     if (!current) {
-      challenge = null;
+      presentChallenge(null);
       // Closing the dialog is not an explanation. A completed sign-in needs none —
       // the card turns green — but a connection that stopped waiting looks exactly
       // the same from here unless it is said out loud.
@@ -170,9 +187,9 @@
           connection.error ??
           `${connection.name} stopped waiting for the sign-in. Start it again to sign in.`;
       }
-    } else if (current.id !== challenge.id) {
+    } else if (current.id !== visibleChallenge.id) {
       hiddenChallenge = null;
-      challenge = current;
+      presentChallenge(current);
     }
   });
 
@@ -397,19 +414,19 @@
       // operator hid is not asked again until they ask for it from the connection.
       const pending = activeOperation.challenge ?? null;
       if (!pending) {
-        challenge = null;
+        presentChallenge(null);
       } else if (pending.id !== hiddenChallenge) {
-        challenge = pending;
+        presentChallenge(pending);
       }
       if (activeOperation.status === 'succeeded') {
         const completed = activeOperation;
-        challenge = null;
+        presentChallenge(null);
         await refreshVpns();
         activeOperation = null;
         return completed;
       }
       if (activeOperation.status === 'failed') {
-        challenge = null;
+        presentChallenge(null);
         const operationError = activeOperation.error ?? 'Container operation failed.';
         failureTitle = operationFailureTitle;
         failure = operationError;
@@ -434,33 +451,22 @@
         vpnOperations = { ...vpnOperations, [vpnName]: current };
         const pending = current.challenge ?? null;
         if (!pending) {
-          if (challenge?.client === vpnName) challenge = null;
+          if (visibleChallenge?.client === vpnName) presentChallenge(null);
         } else if (pending.id !== hiddenChallenge) {
-          challenge = pending;
+          presentChallenge(pending);
         }
         if (current.status === 'succeeded') {
-          if (challenge?.client === vpnName) challenge = null;
+          if (visibleChallenge?.client === vpnName) presentChallenge(null);
           await refreshVpns();
           return;
         }
         if (current.status === 'failed') {
-          if (challenge?.client === vpnName) challenge = null;
+          if (visibleChallenge?.client === vpnName) presentChallenge(null);
           if (!interruptedVpnOperations[vpnName]) {
             const operationError = current.error ?? 'Container operation failed.';
-            const fingerprint = certificateFingerprint(operationError);
-            if (fingerprint) {
-              certificateSuggestions = {
-                ...certificateSuggestions,
-                [vpnName]: fingerprint
-              };
-              failureTitle = 'Gateway certificate changed';
-              failure = 'Confirm the new fingerprint before replacing the certificate saved on first use.';
-              await openCertificateReviewWhenStopped(vpnName);
-            } else {
-              failureTitle = operationFailureTitle;
-              failure = operationError;
-              await onfailure?.(operationError);
-            }
+            failureTitle = operationFailureTitle;
+            failure = operationError;
+            await onfailure?.(operationError);
           }
           return;
         }
@@ -472,28 +478,6 @@
       const { [vpnName]: _interrupted, ...uninterrupted } = interruptedVpnOperations;
       interruptedVpnOperations = uninterrupted;
     }
-  }
-
-  async function openCertificateReviewWhenStopped(vpnName: string) {
-    // A deterministic driver failure stays observable for a few seconds so the
-    // operation can retain its typed reason. Configuration is intentionally blocked
-    // while the container is running, so wait for that observation window to close
-    // before presenting a form the operator can save.
-    for (let attempt = 0; attempt < 40; attempt += 1) {
-      try {
-        vpns = await client.vpns();
-      } catch {
-        return;
-      }
-      const current = vpns.find((vpn) => vpn.id === vpnName) ?? null;
-      if (!current) return;
-      if (current.status === 'stopped') {
-        vpnToConfigure = current;
-        return;
-      }
-      await new Promise((resolve) => setTimeout(resolve, 250));
-    }
-    failure += ' Stop the connection, then select Review certificate on its card.';
   }
 
   async function stopDuringOperation(vpn: VpnSummary) {
@@ -576,11 +560,6 @@
   }
 
   async function configurationSaved() {
-    const configured = vpnToConfigure?.id;
-    if (configured) {
-      const { [configured]: _reviewed, ...remaining } = certificateSuggestions;
-      certificateSuggestions = remaining;
-    }
     vpnToConfigure = null;
     await refreshVpns();
   }
@@ -756,7 +735,6 @@
                   busy={activeOperation !== null || Boolean(vpnOperations[vpn.id])}
                   stopping={Boolean(stoppingVpns[vpn.id])}
                   allowStopWhileBusy={Boolean(vpnOperations[vpn.id])}
-                  certificateReview={Boolean(certificateSuggestions[vpn.id])}
                   onroutes={(item) => {
                     selectedVpn = item;
                   }}
@@ -771,7 +749,7 @@
                   onsignin={(item) => {
                     // Asked for explicitly, so an earlier dismissal no longer applies.
                     hiddenChallenge = null;
-                    challenge = item.challenge;
+                    presentChallenge(item.challenge);
                   }}
                 />
               {/each}
@@ -846,7 +824,6 @@
       vpn={vpnToConfigure}
       driver={configurationDriver}
       {client}
-      suggestedFingerprint={certificateSuggestions[vpnToConfigure.id] ?? null}
       onclose={() => (vpnToConfigure = null)}
       onsaved={configurationSaved}
     />
@@ -911,6 +888,25 @@
         }
         hiddenChallenge = challenge?.id ?? null;
         challenge = null;
+      }}
+    />
+  {/key}
+{/if}
+
+{#if certificateChallenge}
+  {#key certificateChallenge.id}
+    <GatewayCertificateDialog
+      challenge={certificateChallenge}
+      {client}
+      onclose={(cancelled) => {
+        if (cancelled && vpnOperations[certificateChallenge?.client ?? '']) {
+          interruptedVpnOperations = {
+            ...interruptedVpnOperations,
+            [certificateChallenge?.client ?? '']: true
+          };
+        }
+        hiddenChallenge = certificateChallenge?.id ?? null;
+        certificateChallenge = null;
       }}
     />
   {/key}

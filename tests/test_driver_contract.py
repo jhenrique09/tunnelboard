@@ -181,6 +181,22 @@ class ChallengeTest(unittest.TestCase):
         with self.assertRaises(ContractError):
             Challenge("a" * 22, AuthMethod.SAML, expires_in=86400)
 
+    def test_gateway_certificate_confirmation_round_trips_as_typed_metadata(self):
+        challenge = Challenge(
+            "a" * 22,
+            AuthMethod.CERTIFICATE,
+            gateway_certificate_sha256="b" * 64,
+        )
+        self.assertEqual(Challenge.from_dict(challenge.to_dict()), challenge)
+
+    def test_gateway_certificate_confirmation_rejects_an_invalid_digest(self):
+        with self.assertRaises(ContractError):
+            Challenge(
+                "a" * 22,
+                AuthMethod.CERTIFICATE,
+                gateway_certificate_sha256="not-a-digest",
+            )
+
     def test_response_repr_does_not_leak_the_answer(self):
         response = ChallengeResponse("a" * 22, {"password": "s3cret"})
         self.assertNotIn("s3cret", repr(response))
@@ -228,6 +244,11 @@ class SchemaTest(unittest.TestCase):
         self.assertEqual(
             sorted(schema["properties"]["error_code"]["enum"]),
             sorted(code.value for code in ErrorCode),
+        )
+        challenge = Challenge("a" * 22, AuthMethod.SAML).to_dict()
+        self.assertEqual(
+            sorted(schema["properties"]["challenge"]["properties"]),
+            sorted(challenge),
         )
 
     def test_driver_config_schema_matches_the_emitted_document(self):
@@ -374,6 +395,24 @@ class DependencyDirectionTest(unittest.TestCase):
 
         dockerfile = (image / "Dockerfile").read_text(encoding="utf-8")
         self.assertIn("grep -q 'cert_whitelist == NULL' src/tunnel.c", dockerfile)
+
+    def test_fortinet_image_pauses_a_changed_pin_inside_the_saml_process(self):
+        image = ROOT / "drivers/images/fortinet"
+        patch_source = (
+            image / "patches" / "0003-confirm-changed-certificate-in-process.patch"
+        ).read_text(encoding="utf-8")
+        self.assertIn('+\t\t         "vpnhub_certificate_%s", digest_str);', patch_source)
+        self.assertIn(
+            "+\t\tif (strcmp(confirmation, digest_str) == 0) {",
+            patch_source,
+        )
+        self.assertIn(
+            "+int replace_trusted_cert(struct vpn_config *cfg, const char *digest)",
+            patch_source,
+        )
+        dockerfile = (image / "Dockerfile").read_text(encoding="utf-8")
+        self.assertIn("grep -q 'vpnhub_certificate_%s'", dockerfile)
+        self.assertIn("grep -q 'replace_trusted_cert'", dockerfile)
 
 
 if __name__ == "__main__":

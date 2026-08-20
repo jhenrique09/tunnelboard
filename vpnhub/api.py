@@ -152,6 +152,14 @@ class AuthSubmitRequest(BaseModel):
     fields: dict[str, str] = Field(min_length=1, max_length=8)
 
 
+class GatewayCertificateConfirmRequest(BaseModel):
+    """One reviewed public fingerprint, never an instruction to trust any value."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    gateway_certificate_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
 class DiagnosticRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -874,6 +882,61 @@ def create_app(
         require_container_runtime(settings)
         auth.submit(settings, selected, challenge, payload.fields)
         return {"accepted": True, "client": selected.name}
+
+    @app.post(
+        f"/api/{API_VERSION}/vpns/{{client}}/gateway-certificate/"
+        "{challenge}/confirm"
+    )
+    def confirm_gateway_certificate(
+        client: str,
+        challenge: str,
+        payload: GatewayCertificateConfirmRequest,
+    ):
+        """Persist and answer the exact certificate challenge still in flight.
+
+        The running driver remains blocked inside TLS verification until this
+        endpoint first commits the reviewed pin to this connection and then answers
+        that same single-use challenge. A stale or substituted fingerprint is never
+        written and never reaches the container.
+        """
+        settings, selected = selected_client(client)
+        require_container_runtime(settings)
+        if selected.driver != "fortinet":
+            raise VpnHubError(
+                "gateway certificate confirmation is available only for Fortinet"
+            )
+        status = tunnels.status(settings, selected)
+        observation = status.observation
+        pending = observation.challenge if observation is not None else None
+        expected = pending.gateway_certificate_sha256 if pending is not None else None
+        if (
+            pending is None
+            or pending.id != challenge
+            or expected is None
+            or expected != payload.gateway_certificate_sha256
+        ):
+            raise VpnHubError(
+                "the gateway certificate confirmation expired or no longer matches"
+            )
+
+        options = dict(selected.driver_options)
+        options["trusted_cert"] = expected
+        clients.update_gateway(
+            selected.name,
+            selected.authentication.value,
+            options,
+        )
+        auth.submit(
+            settings,
+            selected,
+            challenge,
+            {"gateway_certificate_sha256": expected},
+        )
+        return {
+            "accepted": True,
+            "client": selected.name,
+            "gateway_certificate_sha256": expected,
+        }
 
     @app.post(f"/api/{API_VERSION}/vpns/{{client}}/auth/{{challenge}}/cancel")
     def cancel_auth(client: str, challenge: str):

@@ -101,6 +101,7 @@ class ChallengeView:
     fields: tuple[str, ...]
     sign_in_url: str | None = None
     callback_port: int | None = None
+    gateway_certificate_sha256: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -113,6 +114,7 @@ class ChallengeView:
             "fields": list(self.fields),
             "sign_in_url": self.sign_in_url,
             "callback_port": self.callback_port,
+            "gateway_certificate_sha256": self.gateway_certificate_sha256,
         }
 
 
@@ -144,7 +146,11 @@ def challenge_view(
         expires_in=challenge.expires_in,
         client=client.name,
         interactive=challenge.method.interactive,
-        fields=METHOD_FIELDS.get(challenge.method, ()),
+        fields=(
+            ()
+            if challenge.gateway_certificate_sha256 is not None
+            else METHOD_FIELDS.get(challenge.method, ())
+        ),
         # A driver that can build its own address wins, because only it knows what
         # the address must contain. The host's fallback covers the drivers that
         # cannot. Either way this reaches the active local UI and is dropped from
@@ -154,6 +160,7 @@ def challenge_view(
             or (sign_in_url if challenge.method in BROWSER_METHODS else None)
         ),
         callback_port=challenge.callback_port,
+        gateway_certificate_sha256=challenge.gateway_certificate_sha256,
     )
 
 
@@ -264,7 +271,12 @@ class AuthCoordinator:
                 )
                 update(
                     "awaiting_authentication",
-                    challenge.prompt or f"Waiting for you to sign in to {client.name}",
+                    (
+                        "Waiting for gateway certificate confirmation"
+                        if challenge.gateway_certificate_sha256 is not None
+                        else challenge.prompt
+                        or f"Waiting for you to sign in to {client.name}"
+                    ),
                     view.to_dict(),
                 )
                 self._sleep(CHALLENGE_POLL_INTERVAL)

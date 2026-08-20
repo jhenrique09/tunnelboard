@@ -350,6 +350,10 @@ class Challenge:
     # redeems it never leaves the container. It is still shown only to the active
     # local UI and dropped from the operation record once the sign-in settles.
     sign_in_url: str | None = None
+    # A public certificate identity that needs explicit operator confirmation.
+    # Keeping it typed avoids scraping a vendor error or embedding presentation
+    # copy in the driver contract.
+    gateway_certificate_sha256: str | None = None
 
     def __post_init__(self) -> None:
         _require_str(self.id, "challenge.id", CHALLENGE_ID_RE)
@@ -364,6 +368,12 @@ class Challenge:
                     "challenge.sign_in_url must be an HTTPS address of at most 2048 "
                     "characters"
                 )
+        if self.gateway_certificate_sha256 is not None:
+            _require_str(
+                self.gateway_certificate_sha256,
+                "challenge.gateway_certificate_sha256",
+                SHA256_DIGEST_RE,
+            )
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -373,6 +383,7 @@ class Challenge:
             "expires_in": self.expires_in,
             "callback_port": self.callback_port,
             "sign_in_url": self.sign_in_url,
+            "gateway_certificate_sha256": self.gateway_certificate_sha256,
         }
 
     @classmethod
@@ -394,6 +405,15 @@ class Challenge:
             if port is not None
             else None,
             sign_in_url=data.get("sign_in_url") or None,
+            gateway_certificate_sha256=(
+                _require_str(
+                    data.get("gateway_certificate_sha256"),
+                    f"{label}.gateway_certificate_sha256",
+                    SHA256_DIGEST_RE,
+                )
+                if data.get("gateway_certificate_sha256") is not None
+                else None
+            ),
         )
 
 

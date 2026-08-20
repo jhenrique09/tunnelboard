@@ -98,6 +98,7 @@ export interface AuthChallenge {
   fields: string[];
   sign_in_url: string | null;
   callback_port: number | null;
+  gateway_certificate_sha256: string | null;
 }
 
 export interface CheckResult {

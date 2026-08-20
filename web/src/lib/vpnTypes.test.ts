@@ -13,8 +13,6 @@ import {
   canRemoveContainer,
   canStart,
   canStop,
-  certificateDigest,
-  certificateFingerprint,
   formatCountdown,
   identityWarning,
   isBrowserSignIn,
@@ -102,23 +100,6 @@ describe('gatewayFields', () => {
   });
 });
 
-describe('gateway certificate fingerprints', () => {
-  const fingerprint = Array.from({ length: 32 }, (_, index) =>
-    index.toString(16).padStart(2, '0')
-  ).join(':');
-
-  it('extracts only a complete colon-separated SHA-256 fingerprint', () => {
-    expect(certificateFingerprint(`Gateway SHA-256 ${fingerprint}; verify it.`)).toBe(
-      fingerprint
-    );
-    expect(certificateFingerprint('certificate rejected without a fingerprint')).toBeNull();
-  });
-
-  it('normalizes a reviewed fingerprint for the driver option', () => {
-    expect(certificateDigest(fingerprint)).toBe(fingerprint.replaceAll(':', ''));
-  });
-});
-
 describe('start and stop availability', () => {
   const vpn = (status: VpnStatus) => ({ status }) as VpnSummary;
 
@@ -183,7 +164,7 @@ describe('identityWarning', () => {
 
 describe('pendingOperatorSignIn', () => {
   const challenge = (method: AuthMethod) =>
-    ({ id: 'c'.repeat(22), method, prompt: '', expires_in: 300, client: 'a', interactive: true, fields: [], sign_in_url: null, callback_port: null }) as AuthChallenge;
+    ({ id: 'c'.repeat(22), method, prompt: '', expires_in: 300, client: 'a', interactive: true, fields: [], sign_in_url: null, callback_port: null, gateway_certificate_sha256: null }) as AuthChallenge;
   const vpn = (method: AuthMethod, credentials_configured: boolean) =>
     ({ challenge: challenge(method), credentials_configured }) as VpnSummary;
 

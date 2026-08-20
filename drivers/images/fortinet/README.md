@@ -100,11 +100,19 @@ bounded patch lets that same process continue with exactly the observed certific
 so the in-memory SAML cookie is not discarded. The driver reports only that public
 SHA-256 fingerprint while keeping all other raw vendor output behind the redaction
 boundary, and the host persists it after the tunnel becomes healthy. This is trust on
-first use, not disabled validation: a later,
-different fingerprint never replaces the saved pin until the operator explicitly
-confirms it in the web interface. A certificate rejection exits cleanly, so the
-bounded on-failure restart policy does not reopen the same sign-in on its own. Note
-that a successful pinned run still logs
+first use, not disabled validation.
+
+When a later certificate differs, a second bounded patch pauses the same
+`openfortivpn` process inside TLS verification and asks the owner-only pinentry
+broker to wait. The driver publishes the exact public SHA-256 digest as a typed
+challenge. The local API accepts only that active challenge and exact digest,
+persists it to that connection's `trusted_cert`, and then releases the process. The
+patch replaces the old in-memory whitelist rather than accepting both pins. The
+already completed SAML session therefore continues without opening the browser
+again; a fresh sign-in is needed only if the confirmation challenge expires or is
+cancelled. A changed certificate is never accepted merely because it was observed.
+
+Note that a successful pinned run still logs
 `Gateway certificate validation failed` at debug level, immediately followed by
 `Gateway certificate digest found in white list` — that is the whitelist path
 working, and the driver deliberately does not treat the first line as a failure.

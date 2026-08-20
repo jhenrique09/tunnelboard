@@ -9,7 +9,6 @@
   } from '$lib/api/types';
   import {
     authLabel,
-    certificateDigest,
     gatewayFields,
     isBrowserSignIn,
     profileAccept
@@ -19,14 +18,12 @@
     vpn,
     driver,
     client,
-    suggestedFingerprint = null,
     onclose,
     onsaved
   }: {
     vpn: VpnSummary;
     driver: DriverInfo;
     client: VpnHubClient;
-    suggestedFingerprint?: string | null;
     onclose: () => void;
     onsaved: () => void | Promise<void>;
   } = $props();
@@ -44,7 +41,6 @@
   );
   let saving = $state(false);
   let error = $state('');
-  let fingerprintVerified = $state(false);
   let credentials = $state<CredentialUpdate>('keep');
   let username = $state('');
   let password = $state('');
@@ -53,7 +49,11 @@
 
   const fields = $derived(gatewayFields(driver, authentication));
   const supportsStoredCredentials = $derived(
-    driver.auth_methods.includes('password') || driver.auth_methods.includes('otp')
+    authentication === 'password' || authentication === 'otp'
+  );
+  const showStoredCredentials = $derived(
+    !isBrowserSignIn(authentication) &&
+      (supportsStoredCredentials || vpn.credentials_configured)
   );
   const validName = $derived(/^[a-z][a-z0-9-]{0,62}$/.test(name));
   const validCredentials = $derived(
@@ -94,18 +94,6 @@
       })
       .map((field) => field.name)
   );
-  const suggestedDigest = $derived(
-    suggestedFingerprint ? certificateDigest(suggestedFingerprint) : null
-  );
-  const suggestionApplied = $derived(
-    suggestedDigest !== null && options.trusted_cert === suggestedDigest
-  );
-
-  function useVerifiedFingerprint() {
-    if (!fingerprintVerified || !suggestedDigest) return;
-    options = { ...options, trusted_cert: suggestedDigest };
-  }
-
   function chooseProfile(event: Event) {
     const input = event.currentTarget as HTMLInputElement;
     profile = input.files?.[0] ?? null;
@@ -180,28 +168,6 @@
     </header>
 
     <form onsubmit={save}>
-      {#if suggestedFingerprint}
-        <section class="certificate-review" aria-labelledby="certificate-review-title">
-          <p class="eyebrow">Gateway identity</p>
-          <h3 id="certificate-review-title">Confirm the gateway certificate change</h3>
-          <p>
-            This gateway previously used another certificate. VPN Hub will keep the saved
-            fingerprint until you explicitly approve this replacement.
-          </p>
-          <code>{suggestedFingerprint}</code>
-          <label class="verification">
-            <input type="checkbox" bind:checked={fingerprintVerified} disabled={saving} />
-            I recognize this gateway and want to replace its saved fingerprint.
-          </label>
-          <button
-            class="button secondary"
-            type="button"
-            disabled={saving || !fingerprintVerified || suggestionApplied}
-            onclick={useVerifiedFingerprint}
-          >{suggestionApplied ? 'Fingerprint ready to save' : 'Use new fingerprint'}</button>
-        </section>
-      {/if}
-
       <label>
         Connection identifier
         <input
@@ -286,7 +252,7 @@
         </label>
       {/each}
 
-      {#if supportsStoredCredentials || vpn.credentials_configured}
+      {#if showStoredCredentials}
         <fieldset>
           <legend>Stored credentials</legend>
           <label>
@@ -355,14 +321,6 @@
   h2 { margin: 0.15rem 0 0; font-size: 1.05rem; }
   .close { padding: 0 0.35rem; border: 0; background: none; color: var(--muted); font-size: 1.35rem; line-height: 1; cursor: pointer; }
   form { display: grid; gap: 1rem; padding: 1.35rem; }
-  .certificate-review { display: grid; gap: 0.7rem; padding: 1rem; border: 1px solid rgba(255, 183, 77, 0.45); background: rgba(255, 183, 77, 0.06); }
-  .certificate-review h3, .certificate-review p { margin: 0; }
-  .certificate-review h3 { font-size: 0.92rem; }
-  .certificate-review p:not(.eyebrow) { color: var(--muted); font-size: 0.74rem; line-height: 1.5; }
-  .certificate-review code { overflow-wrap: anywhere; color: var(--amber); font-size: 0.7rem; }
-  .certificate-review .verification { grid-template-columns: auto 1fr; align-items: start; }
-  .certificate-review .verification input { margin-top: 0.15rem; }
-  .certificate-review .button { justify-self: start; }
   label { display: grid; gap: 0.4rem; color: var(--muted); font-size: 0.74rem; font-weight: 750; }
   label span { font-weight: 400; }
   .read-only-field { display: grid; gap: 0.4rem; padding: 0.8rem; border: 1px solid var(--line); }

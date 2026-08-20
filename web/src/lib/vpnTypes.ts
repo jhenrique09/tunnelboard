@@ -44,16 +44,6 @@ export function authPrompt(challenge: AuthChallenge): string {
   return challenge.prompt || 'The gateway is asking you to sign in.';
 }
 
-const CERTIFICATE_FINGERPRINT_RE = /\b(?:[0-9a-f]{2}:){31}[0-9a-f]{2}\b/i;
-
-export function certificateFingerprint(message: string | null | undefined): string | null {
-  return message?.match(CERTIFICATE_FINGERPRINT_RE)?.[0].toLowerCase() ?? null;
-}
-
-export function certificateDigest(fingerprint: string): string {
-  return fingerprint.replaceAll(':', '').toLowerCase();
-}
-
 /**
  * The statuses in which this connection's container is up.
  *

@@ -14,7 +14,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import vpnhub  # noqa: F401  installs the contract source path in a bare checkout
 
@@ -34,6 +34,7 @@ from vpnhub_tunnel_contract import (  # noqa: E402
     TunnelState,
 )
 from vpnhub_tunnel_fortinet.driver import (  # noqa: E402
+    CERTIFICATE_CONFIRMATION_TIMEOUT,
     FortinetPlugin,
     SAML_CALLBACK_TIMEOUT,
     _SecretBroker,
@@ -138,6 +139,7 @@ class ArgumentTest(unittest.TestCase):
             authentication=AuthMethod.SAML, options={"sso_port": 8020}
         )._arguments()
         self.assertIn("--saml-login=8020", arguments)
+        self.assertIn(f"--pinentry={PINENTRY_BINARY}", arguments)
         # And it does not also try to sign in with a username.
         self.assertFalse([item for item in arguments if item.startswith("--username=")])
 
@@ -426,6 +428,41 @@ class SignInFlowTest(unittest.IsolatedAsyncioTestCase):
             await driver.submit_auth(ChallengeResponse("s" * 22, {"cookie": "x"}))
         self.assertIn("browser", str(raised.exception))
 
+    async def test_a_changed_certificate_pauses_and_continues_the_same_process(self):
+        digest = "b" * 64
+        driver = plugin(authentication=AuthMethod.SAML)
+        driver._process = Mock(running=True)
+        driver._secrets = Mock(
+            awaiting_otp=False,
+            awaiting_certificate=True,
+            certificate_digest=digest,
+            submit_certificate=AsyncMock(),
+        )
+        with patch(
+            "vpnhub_tunnel_fortinet.driver.find_ppp_interface",
+            return_value=None,
+        ):
+            state = await driver.observe()
+
+        self.assertIs(state.state, TunnelState.AUTH_REQUIRED)
+        self.assertIs(state.challenge.method, AuthMethod.CERTIFICATE)
+        self.assertEqual(state.challenge.gateway_certificate_sha256, digest)
+        self.assertEqual(
+            state.challenge.expires_in,
+            CERTIFICATE_CONFIRMATION_TIMEOUT,
+        )
+
+        await driver.submit_auth(
+            ChallengeResponse(
+                state.challenge.id,
+                {"gateway_certificate_sha256": digest},
+            )
+        )
+
+        driver._secrets.submit_certificate.assert_awaited_once_with(digest)
+        self.assertIs(driver._process.running, True)
+        self.assertIsNone(driver._challenge)
+
     async def test_the_saml_callback_port_is_declared_as_an_inbound_hole(self):
         driver = plugin(authentication=AuthMethod.SAML, options={"sso_port": 8020})
         # The device node cannot be created in a test, so only the port declaration
@@ -448,9 +485,9 @@ class SecretBrokerTest(unittest.IsolatedAsyncioTestCase):
         await self.broker.stop()
         self.temporary.cleanup()
 
-    async def request(self, kind: str) -> dict:
+    async def request(self, kind: str, **fields: str) -> dict:
         reader, writer = await asyncio.open_unix_connection(str(self.broker.path))
-        writer.write((json.dumps({"kind": kind}) + "\n").encode())
+        writer.write((json.dumps({"kind": kind, **fields}) + "\n").encode())
         await writer.drain()
         response = json.loads(await reader.readline())
         writer.close()
@@ -471,6 +508,19 @@ class SecretBrokerTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.broker.awaiting_otp)
         await self.broker.submit_otp("123456")
         self.assertEqual((await request)["secret"], "123456")
+
+    async def test_certificate_request_waits_for_the_exact_reviewed_digest(self):
+        digest = "b" * 64
+        request = asyncio.create_task(self.request("certificate", digest=digest))
+        for _ in range(10):
+            if self.broker.awaiting_certificate:
+                break
+            await asyncio.sleep(0)
+        self.assertEqual(self.broker.certificate_digest, digest)
+        with self.assertRaises(ValueError):
+            await self.broker.submit_certificate("c" * 64)
+        await self.broker.submit_certificate(digest)
+        self.assertEqual((await request)["secret"], digest)
 
 
 class PinentryProtocolTest(unittest.TestCase):
@@ -495,6 +545,13 @@ class PinentryProtocolTest(unittest.TestCase):
     def test_otp_hint_requests_the_one_time_token(self):
         requested, _output = self.exchange("ana_realm_gateway_2fa", "123456")
         self.assertEqual(requested, ["otp"])
+
+    def test_certificate_hint_carries_only_the_public_digest(self):
+        digest = "b" * 64
+        requested, _output = self.exchange(
+            f"vpnhub_certificate_{digest}", digest
+        )
+        self.assertEqual(requested, [f"certificate:{digest}"])
 
 
 if __name__ == "__main__":

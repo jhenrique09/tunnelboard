@@ -73,6 +73,14 @@
           "maxLength": 2048,
           "pattern": "^https://",
           "description": "Set only by a driver whose sign-in address it alone can build, such as an OAuth authorize URL carrying its own PKCE challenge. Not a credential, and dropped from the operation record once the sign-in settles."
+        },
+        "gateway_certificate_sha256": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "Public gateway certificate identity awaiting explicit operator confirmation."
         }
       }
     }
