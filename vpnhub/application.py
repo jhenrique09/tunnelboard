@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 import re
 import threading
 from pathlib import Path
@@ -13,7 +14,7 @@ from vpnhub_tunnel_contract import Challenge, ContractError, Observation
 from .app_paths import ApplicationPaths, DEFAULT_PATHS, RuntimeEnvironment
 from .application_models import CreateVpnInput, RouteEditInput, RouteInput, UpdateVpnInput
 from .auth import AuthCoordinator, challenge_view, has_stored_credentials
-from .build import ensure_image
+from .build import ensure_image, image_trust
 from .clients import (
     MAX_BUNDLE_BYTES,
     MAX_PROFILE_BYTES,
@@ -141,7 +142,11 @@ class VpnHubApplication:
             self.executor = operation_executor
         self.states = state_store or VpnStateStore(paths.database)
         self.sing_box_installer = sing_box_installer
-        self.image_builder = image_builder
+        self.image_builder = (
+            functools.partial(image_builder, paths=paths)
+            if image_builder is ensure_image
+            else image_builder
+        )
         self.notification_sink = notification_sink
         self.runtime_resolver = runtime_resolver
         self.route_activation = RouteActivationCoordinator(
@@ -231,7 +236,11 @@ class VpnHubApplication:
         items = []
         for entry in catalogue():
             descriptor = driver_for(entry["kind"])
-            trust = driver_trust(descriptor, store, runtime, runner)
+            trust = (
+                image_trust(settings, descriptor, runner, paths=self.paths)
+                if self.paths.bundled
+                else driver_trust(descriptor, store, runtime, runner)
+            )
             items.append(
                 {
                     **entry,

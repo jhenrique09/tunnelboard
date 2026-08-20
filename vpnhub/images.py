@@ -38,7 +38,7 @@ from .runtime import RuntimeAdapter
 
 IMAGE_ID_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 RECORD_NAME = "driver-images.json"
-RECORD_VERSION = 1
+RECORD_VERSION = 2
 
 Runner = Callable[[Sequence[str]], subprocess.CompletedProcess[str]]
 
@@ -52,6 +52,8 @@ class ImageTrust:
     reference: str
     image_id: str | None = None
     built_at: str | None = None
+    origin: str | None = None
+    release_version: str | None = None
 
     @property
     def trusted(self) -> bool:
@@ -59,12 +61,33 @@ class ImageTrust:
 
     @property
     def needs_build(self) -> bool:
-        return self.state in {"unbuilt", "absent", "replaced"}
+        return self.origin != "bundled_release" and self.state in {
+            "unbuilt",
+            "absent",
+            "replaced",
+        }
+
+    @property
+    def needs_import(self) -> bool:
+        return self.origin == "bundled_release" and self.state in {
+            "unbuilt",
+            "absent",
+            "replaced",
+        }
 
     @property
     def reason(self) -> str | None:
         if self.state == "trusted":
             return None
+        if self.origin == "bundled_release":
+            if self.state == "unbuilt":
+                return f"the bundled {self.kind} release image has not been imported yet"
+            if self.state == "absent":
+                return f"the bundled {self.kind} release image is absent from the runtime"
+            if self.state == "replaced":
+                return (
+                    f"the image tagged {self.reference} does not match this desktop release"
+                )
         if self.state == "unbuilt":
             return f"the {self.kind} image has not been built on this machine yet"
         if self.state == "absent":
@@ -85,10 +108,13 @@ class ImageTrust:
             "state": self.state,
             "trusted": self.trusted,
             "needs_build": self.needs_build,
+            "needs_import": self.needs_import,
             "reason": self.reason,
             "image": self.reference,
             "image_id": self.image_id,
             "built_at": self.built_at,
+            "origin": self.origin,
+            "release_version": self.release_version,
         }
 
 
@@ -115,24 +141,60 @@ class ImageRecordStore:
         images = document.get("images") if isinstance(document, dict) else None
         return images if isinstance(images, dict) else {}
 
-    def recorded(self, kind: str) -> tuple[str | None, str | None]:
+    def entry(self, kind: str) -> dict[str, str] | None:
         entry = self._read().get(kind)
         if not isinstance(entry, dict):
-            return None, None
+            return None
         image_id = entry.get("image_id")
         if not isinstance(image_id, str) or not IMAGE_ID_RE.fullmatch(image_id):
+            return None
+        result = {"image_id": image_id}
+        for name in (
+            "built_at",
+            "origin",
+            "release_version",
+            "archive_sha256",
+        ):
+            value = entry.get(name)
+            if isinstance(value, str):
+                result[name] = value
+        return result
+
+    def recorded(self, kind: str) -> tuple[str | None, str | None]:
+        entry = self.entry(kind)
+        if entry is None:
             return None, None
+        image_id = entry["image_id"]
         built_at = entry.get("built_at")
         return image_id, built_at if isinstance(built_at, str) else None
 
-    def record(self, kind: str, image_id: str, *, now: str | None = None) -> None:
+    def record(
+        self,
+        kind: str,
+        image_id: str,
+        *,
+        now: str | None = None,
+        origin: str = "local_build",
+        release_version: str | None = None,
+        archive_sha256: str | None = None,
+    ) -> None:
         if not IMAGE_ID_RE.fullmatch(image_id):
             raise VpnHubError(f"refusing to record an invalid image id: {image_id!r}")
+        if origin not in {"local_build", "bundled_release"}:
+            raise VpnHubError(f"refusing to record an invalid image origin: {origin!r}")
+        if origin == "bundled_release" and (not release_version or not archive_sha256):
+            raise VpnHubError("bundled image records require release provenance")
         images = self._read()
-        images[kind] = {
+        record = {
             "image_id": image_id,
             "built_at": now or datetime.now(UTC).isoformat(),
+            "origin": origin,
         }
+        if release_version is not None:
+            record["release_version"] = release_version
+        if archive_sha256 is not None:
+            record["archive_sha256"] = archive_sha256
+        images[kind] = record
         self._write(images)
 
     def forget(self, kind: str) -> None:
@@ -190,7 +252,11 @@ def verify(
     Without a runtime to ask, the record is the only evidence there is, and it can
     only answer "was this ever built here".
     """
-    recorded_id, built_at = store.recorded(kind)
+    entry = store.entry(kind)
+    recorded_id = entry.get("image_id") if entry else None
+    built_at = entry.get("built_at") if entry else None
+    origin = entry.get("origin", "local_build") if entry else None
+    release_version = entry.get("release_version") if entry else None
     if runtime is None or runner is None:
         return ImageTrust(
             kind,
@@ -198,6 +264,8 @@ def verify(
             reference,
             recorded_id,
             built_at,
+            origin,
+            release_version,
         )
     present = inspect_image_id(runtime, runner, reference)
     if recorded_id is None:
@@ -207,10 +275,34 @@ def verify(
             kind, "replaced" if present else "unbuilt", reference, None, None
         )
     if present is None:
-        return ImageTrust(kind, "absent", reference, recorded_id, built_at)
+        return ImageTrust(
+            kind,
+            "absent",
+            reference,
+            recorded_id,
+            built_at,
+            origin,
+            release_version,
+        )
     if present != recorded_id:
-        return ImageTrust(kind, "replaced", reference, recorded_id, built_at)
-    return ImageTrust(kind, "trusted", reference, recorded_id, built_at)
+        return ImageTrust(
+            kind,
+            "replaced",
+            reference,
+            recorded_id,
+            built_at,
+            origin,
+            release_version,
+        )
+    return ImageTrust(
+        kind,
+        "trusted",
+        reference,
+        recorded_id,
+        built_at,
+        origin,
+        release_version,
+    )
 
 
 # --------------------------------------------------------------- containers

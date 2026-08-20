@@ -16,10 +16,11 @@ import subprocess
 from pathlib import Path
 from typing import Callable, Sequence
 
+from .app_paths import ApplicationPaths
 from .core import Client, Settings, settings_runtime
 from .drivers import DriverDescriptor, build_local_image, driver_for, local_image_reference
 from .errors import VpnHubError
-from .images import ImageTrust, record_store
+from .images import ImageTrust, inspect_image_id, record_store
 from .images import verify as verify_image
 
 
@@ -52,18 +53,65 @@ def build_runner(timeout: float = BUILD_TIMEOUT) -> Runner:
 
 
 def image_trust(
-    settings: Settings, driver: DriverDescriptor, runner: Runner | None = None
+    settings: Settings,
+    driver: DriverDescriptor,
+    runner: Runner | None = None,
+    *,
+    paths: ApplicationPaths | None = None,
 ) -> ImageTrust:
     """Ask whether this driver's image is the one this machine built."""
     store = record_store(settings.source.parent)
     reference = local_image_reference(driver.kind)
+    runtime = None
     try:
         runtime = settings_runtime(settings)
     except VpnHubError:
-        return verify_image(driver.kind, reference, store)
-    return verify_image(
-        driver.kind, reference, store, runtime, runner or build_runner()
-    )
+        current = verify_image(driver.kind, reference, store)
+    else:
+        current = verify_image(
+            driver.kind,
+            reference,
+            store,
+            runtime,
+            runner or build_runner(),
+        )
+    if paths is not None and paths.bundled:
+        from .embedded_images import parse_catalogue
+
+        entry = parse_catalogue().get(driver.kind)
+        if entry is not None:
+            record = store.entry(driver.kind)
+            present = (
+                inspect_image_id(runtime, runner or build_runner(), reference)
+                if runtime is not None
+                else None
+            )
+            provenance_matches = bool(
+                record
+                and record.get("image_id") == entry.image_id
+                and record.get("origin") == "bundled_release"
+                and record.get("release_version") == entry.release_version
+                and record.get("archive_sha256") == entry.archive_sha256
+            )
+            state = (
+                "trusted"
+                if present == entry.image_id and provenance_matches
+                else "absent"
+                if present is None and record is not None
+                else "unbuilt"
+                if present in {None, entry.image_id}
+                else "replaced"
+            )
+            return ImageTrust(
+                driver.kind,
+                state,
+                reference,
+                entry.image_id,
+                record.get("built_at") if record else None,
+                origin="bundled_release",
+                release_version=entry.release_version,
+            )
+    return current
 
 
 def ensure_image(
@@ -72,6 +120,7 @@ def ensure_image(
     update: Progress | None = None,
     *,
     runner: Runner | None = None,
+    paths: ApplicationPaths | None = None,
 ) -> ImageTrust:
     """Make sure a trusted image exists, building it if one does not.
 
@@ -81,12 +130,35 @@ def ensure_image(
     """
     driver = driver_for(client.driver)
     if driver.image_path is None:  # pragma: no cover - every driver builds one today
-        return image_trust(settings, driver, runner)
+        return image_trust(settings, driver, runner, paths=paths)
 
     runner = runner or build_runner()
-    current = image_trust(settings, driver, runner)
+    current = image_trust(settings, driver, runner, paths=paths)
     if current.trusted:
         return current
+
+    if paths is not None and paths.bundled:
+        if update is not None:
+            update(
+                "importing_image",
+                f"Importing the verified {driver.label} release image",
+            )
+        from .embedded_images import import_embedded_image
+
+        runtime = settings_runtime(settings)
+        import_embedded_image(
+            driver.kind,
+            paths,
+            runtime,
+            runner,
+            record_store(paths.data_root),
+        )
+        imported = image_trust(settings, driver, runner, paths=paths)
+        if not imported.trusted or imported.origin != "bundled_release":
+            raise VpnHubError(
+                f"the bundled {driver.kind} image was imported but cannot be verified"
+            )
+        return imported
 
     if update is not None:
         # The operator sees why, not only that something is happening. "Replaced" in
@@ -99,7 +171,7 @@ def ensure_image(
     build_local_image(
         driver, runtime, runner, store=record_store(settings.source.parent)
     )
-    rebuilt = image_trust(settings, driver, runner)
+    rebuilt = image_trust(settings, driver, runner, paths=paths)
     if not rebuilt.trusted:
         raise VpnHubError(
             f"the {driver.kind} image was built but still cannot be verified: "

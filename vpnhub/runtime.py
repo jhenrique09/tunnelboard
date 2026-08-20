@@ -137,6 +137,27 @@ class RuntimeAdapter:
             container,
         ]
 
+    def image_load_command(self, archive: Path) -> list[str]:
+        return [self.executable, "image", "load", "--input", str(archive)]
+
+    def image_inspect_command(self, reference: str) -> list[str]:
+        return [
+            self.executable,
+            "image",
+            "inspect",
+            "--format",
+            '{"id":{{json .Id}},"os":{{json .Os}},'
+            '"architecture":{{json .Architecture}}}',
+            reference,
+        ]
+
+    def image_save_command(self, reference: str, archive: Path) -> list[str]:
+        command = [self.executable, "image", "save"]
+        if self.kind == "podman":
+            command.extend(["--format", "docker-archive"])
+        command.extend(["--output", str(archive), reference])
+        return command
+
     def restart_count_command(self, container: str) -> list[str]:
         return [self.executable, "inspect", "--format", "{{.RestartCount}}", container]
 
