@@ -1,6 +1,8 @@
 import hashlib
 import importlib.util
 import json
+import plistlib
+import subprocess
 import tempfile
 import unittest
 import zipfile
@@ -10,10 +12,13 @@ from unittest.mock import patch
 
 from vpnhub.desktop_packaging import (
     DesktopTarget,
+    MACOS_MINIMUM_VERSION,
     generate_icons,
     notarize_bundle,
     read_driver_manifest,
+    validate_native_system_version,
     verify_artifact,
+    verify_macos_binary_compatibility,
     write_catalogue_module,
 )
 from vpnhub.drivers import SUPPORTED_DRIVERS
@@ -26,6 +31,12 @@ class DesktopTargetTestCase(unittest.TestCase):
         self.assertEqual(
             DesktopTarget.detect(system="Darwin", machine="aarch64").name,
             "macos-arm64",
+        )
+        self.assertEqual(
+            DesktopTarget.detect(
+                system="Darwin", machine="aarch64"
+            ).minimum_system_version,
+            "14.0",
         )
         self.assertEqual(
             DesktopTarget.detect(system="Linux", machine="AMD64").name,
@@ -45,6 +56,72 @@ class DesktopTargetTestCase(unittest.TestCase):
         ):
             with self.subTest(system=system, machine=machine), self.assertRaises(VpnHubError):
                 DesktopTarget.detect(system=system, machine=machine)
+
+    def test_macos_build_host_must_meet_the_compatibility_floor(self):
+        target = DesktopTarget.detect(system="Darwin", machine="arm64")
+
+        self.assertEqual(
+            validate_native_system_version(target, system_version="14.0"),
+            "14.0",
+        )
+        with self.assertRaisesRegex(VpnHubError, "macOS 14.0 or newer"):
+            validate_native_system_version(target, system_version="13.6.9")
+
+    def test_macos_binary_verification_rejects_a_newer_deployment_target(self):
+        target = DesktopTarget.detect(system="Darwin", machine="arm64")
+        with tempfile.TemporaryDirectory() as temporary:
+            bundle = Path(temporary) / "VPN Hub.app"
+            executable = bundle / "Contents/MacOS/VPN Hub"
+            executable.parent.mkdir(parents=True)
+            executable.write_bytes(b"\xcf\xfa\xed\xfecontent")
+            output = """
+Load command 9
+      cmd LC_BUILD_VERSION
+  cmdsize 32
+ platform 1
+    minos 15.0
+      sdk 15.2
+"""
+            with (
+                patch("vpnhub.desktop_packaging.shutil.which", return_value="otool"),
+                patch(
+                    "vpnhub.desktop_packaging.subprocess.run",
+                    return_value=subprocess.CompletedProcess(
+                        ["otool"], 0, stdout=output, stderr=""
+                    ),
+                ),
+                self.assertRaisesRegex(VpnHubError, "requires macOS 15.0"),
+            ):
+                verify_macos_binary_compatibility(bundle, target)
+
+    def test_macos_binary_verification_records_compatible_slices(self):
+        target = DesktopTarget.detect(system="Darwin", machine="arm64")
+        with tempfile.TemporaryDirectory() as temporary:
+            bundle = Path(temporary) / "VPN Hub.app"
+            executable = bundle / "Contents/MacOS/VPN Hub"
+            executable.parent.mkdir(parents=True)
+            executable.write_bytes(b"\xcf\xfa\xed\xfecontent")
+            output = """
+Load command 9
+      cmd LC_BUILD_VERSION
+  cmdsize 32
+ platform 1
+    minos 11.0
+      sdk 15.2
+"""
+            with (
+                patch("vpnhub.desktop_packaging.shutil.which", return_value="otool"),
+                patch(
+                    "vpnhub.desktop_packaging.subprocess.run",
+                    return_value=subprocess.CompletedProcess(
+                        ["otool"], 0, stdout=output, stderr=""
+                    ),
+                ),
+            ):
+                result = verify_macos_binary_compatibility(bundle, target)
+
+        self.assertEqual(result["declared_minimum"], "14.0")
+        self.assertEqual(result["mach_o_files"][0]["minimum_versions"], ["11.0"])
 
     def test_spec_declares_the_contract_source_and_modules(self):
         root = Path(__file__).resolve().parent.parent
@@ -75,6 +152,13 @@ class DesktopTargetTestCase(unittest.TestCase):
         source = (root / "packaging/vpnhub-desktop.spec").read_text(encoding="utf-8")
 
         self.assertNotIn('"LSUIElement"', source)
+
+    def test_spec_reads_the_macos_minimum_version_from_the_generator(self):
+        root = Path(__file__).resolve().parent.parent
+        source = (root / "packaging/vpnhub-desktop.spec").read_text(encoding="utf-8")
+
+        self.assertIn('os.environ.get("VPNHUB_BUILD_MINIMUM_SYSTEM_VERSION")', source)
+        self.assertIn('"LSMinimumSystemVersion": minimum_system_version', source)
 
 
 class DesktopBundleTestCase(unittest.TestCase):
@@ -153,10 +237,11 @@ class DesktopBundleTestCase(unittest.TestCase):
         self.assertEqual(module.SCHEMA_VERSION, 1)
         self.assertEqual(module.CATALOGUE, document)
 
-    def artifact(self, *, extra=()):
+    def artifact(self, *, extra=(), minimum_system_version=MACOS_MINIMUM_VERSION):
         artifact = self.root / "vpnhub-1.0.0-macos-arm64.zip"
         names = [
             "VPN Hub.app/Contents/MacOS/VPN Hub",
+            "VPN Hub.app/Contents/Info.plist",
             "VPN Hub.app/Contents/Frameworks/web/build/index.html",
             "VPN Hub.app/Contents/Frameworks/templates/driver-compose.yaml.tmpl",
             "VPN Hub.app/Contents/Frameworks/templates/sing-box.json.tmpl",
@@ -172,7 +257,14 @@ class DesktopBundleTestCase(unittest.TestCase):
         ]
         with zipfile.ZipFile(artifact, "w") as archive:
             for name in names:
-                archive.writestr(name, b"content")
+                content = (
+                    plistlib.dumps(
+                        {"LSMinimumSystemVersion": minimum_system_version}
+                    )
+                    if name.endswith("Info.plist")
+                    else b"content"
+                )
+                archive.writestr(name, content)
         return artifact
 
     def test_verified_artifact_has_executable_resources_and_all_images(self):
@@ -181,7 +273,14 @@ class DesktopBundleTestCase(unittest.TestCase):
         result = verify_artifact(artifact, self.target)
 
         self.assertEqual(result["target"], "macos-arm64")
+        self.assertEqual(result["minimum_system_version"], "14.0")
         self.assertEqual(result["sha256"], hashlib.sha256(artifact.read_bytes()).hexdigest())
+
+    def test_artifact_refuses_another_macos_minimum_version(self):
+        artifact = self.artifact(minimum_system_version="15.0")
+
+        with self.assertRaisesRegex(VpnHubError, "minimum version"):
+            verify_artifact(artifact, self.target)
 
     def test_artifact_refuses_paths_frameworks_and_mutable_data(self):
         for extra, message in (

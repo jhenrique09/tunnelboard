@@ -14,6 +14,7 @@ images = Path(os.environ["VPNHUB_BUILD_DRIVER_IMAGES"]).resolve()
 catalogue_modules = Path(os.environ["VPNHUB_BUILD_CATALOGUE_MODULES"]).resolve()
 icons = Path(os.environ["VPNHUB_BUILD_ICONS"]).resolve()
 metadata = Path(os.environ["VPNHUB_BUILD_METADATA"]).resolve()
+minimum_system_version = os.environ.get("VPNHUB_BUILD_MINIMUM_SYSTEM_VERSION")
 
 hidden_by_target = {
     "macos-arm64": [
@@ -80,6 +81,10 @@ excluded_by_target = {
 }
 if target not in hidden_by_target:
     raise SystemExit(f"unsupported PyInstaller target: {target}")
+if target == "macos-arm64" and not minimum_system_version:
+    raise SystemExit("the macOS minimum system version is required")
+if target != "macos-arm64" and minimum_system_version:
+    raise SystemExit("a minimum system version is valid only for the macOS target")
 
 datas = [
     (str(root / "web/build"), "web/build"),
@@ -169,7 +174,7 @@ if target == "macos-arm64":
         info_plist={
             "CFBundleDisplayName": "VPN Hub",
             "CFBundleName": "VPN Hub",
-            "LSMinimumSystemVersion": "14.0",
+            "LSMinimumSystemVersion": minimum_system_version,
             "NSHighResolutionCapable": True,
         },
     )

@@ -6,6 +6,7 @@ import importlib.metadata
 import json
 import os
 import platform
+import plistlib
 import pprint
 import re
 import shutil
@@ -26,6 +27,7 @@ from .errors import VpnHubError
 
 
 VERSION_RE = re.compile(r"^[0-9A-Za-z][0-9A-Za-z._+-]{0,63}$")
+MACOS_MINIMUM_VERSION = "14.0"
 NOTARY_PROFILE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._ -]{0,127}$")
 NOTARY_KEY_ID_RE = re.compile(r"^[A-Za-z0-9]{4,64}$")
 NOTARY_ISSUER_RE = re.compile(r"^[0-9A-Fa-f][0-9A-Fa-f-]{7,63}$")
@@ -87,6 +89,14 @@ DESKTOP_ICON_ASSETS = {
     "tray_dark": "tray-dark.png",
     "tray_white": "tray-white.png",
 }
+MACHO_MAGICS = {
+    b"\xca\xfe\xba\xbe",
+    b"\xca\xfe\xba\xbf",
+    b"\xce\xfa\xed\xfe",
+    b"\xcf\xfa\xed\xfe",
+    b"\xfe\xed\xfa\xce",
+    b"\xfe\xed\xfa\xcf",
+}
 
 
 @dataclass(frozen=True)
@@ -96,6 +106,7 @@ class DesktopTarget:
     machine: str
     image_platform: str
     extension: str
+    minimum_system_version: str | None = None
 
     @classmethod
     def detect(
@@ -112,7 +123,12 @@ class DesktopTarget:
         }.get(detected_machine, detected_machine)
         values = {
             ("Darwin", "arm64"): cls(
-                "macos-arm64", "Darwin", "arm64", "linux/arm64", ".zip"
+                "macos-arm64",
+                "Darwin",
+                "arm64",
+                "linux/arm64",
+                ".zip",
+                MACOS_MINIMUM_VERSION,
             ),
             ("Linux", "x86_64"): cls(
                 "linux-x86_64", "Linux", "x86_64", "linux/amd64", ".tar.gz"
@@ -127,6 +143,124 @@ class DesktopTarget:
             raise VpnHubError(
                 f"unsupported desktop build host: {detected_system} {detected_machine}"
             ) from error
+
+
+def _version_tuple(value: str) -> tuple[int, ...]:
+    try:
+        parts = tuple(int(part) for part in value.split("."))
+    except ValueError as error:
+        raise VpnHubError(f"invalid system version: {value!r}") from error
+    if not parts or any(part < 0 for part in parts):
+        raise VpnHubError(f"invalid system version: {value!r}")
+    return parts + (0,) * max(0, 3 - len(parts))
+
+
+def validate_native_system_version(
+    target: DesktopTarget,
+    *,
+    system_version: str | None = None,
+) -> str | None:
+    """Refuse a native build host older than the release compatibility floor."""
+    minimum = target.minimum_system_version
+    if minimum is None:
+        return None
+    detected = system_version if system_version is not None else platform.mac_ver()[0]
+    if not detected:
+        raise VpnHubError("could not determine the native macOS build host version")
+    if _version_tuple(detected) < _version_tuple(minimum):
+        raise VpnHubError(
+            f"macOS {minimum} or newer is required to build {target.name}"
+        )
+    return detected
+
+
+def _macho_minimum_versions(output: str) -> tuple[str, ...]:
+    versions: list[str] = []
+    command = None
+    for raw_line in output.splitlines():
+        line = raw_line.strip()
+        if line.startswith("cmd "):
+            command = line.removeprefix("cmd ")
+        elif command == "LC_BUILD_VERSION" and line.startswith("minos "):
+            versions.append(line.removeprefix("minos ").split()[0])
+        elif command == "LC_VERSION_MIN_MACOSX" and line.startswith("version "):
+            versions.append(line.removeprefix("version ").split()[0])
+    return tuple(versions)
+
+
+def verify_macos_binary_compatibility(
+    bundle: Path,
+    target: DesktopTarget,
+) -> dict[str, object] | None:
+    """Ensure no Mach-O entry silently raises the declared macOS floor."""
+    if target.name != "macos-arm64":
+        return None
+    minimum = target.minimum_system_version
+    if minimum is None:
+        raise VpnHubError("the macOS target has no minimum system version")
+    otool = shutil.which("otool")
+    if otool is None:
+        raise VpnHubError("otool is required to verify the macOS desktop bundle")
+    checked: list[dict[str, object]] = []
+    resolved_paths: set[Path] = set()
+    resolved_bundle = bundle.resolve()
+    for item in sorted(bundle.rglob("*")):
+        if not item.is_file():
+            continue
+        try:
+            resolved = item.resolve(strict=True)
+            if not resolved.is_relative_to(resolved_bundle):
+                raise VpnHubError(
+                    f"bundled file resolves outside the application: {item.name}"
+                )
+            if resolved in resolved_paths:
+                continue
+            resolved_paths.add(resolved)
+            with resolved.open("rb") as stream:
+                magic = stream.read(4)
+        except OSError as error:
+            raise VpnHubError(f"could not inspect bundled file: {item.name}") from error
+        if magic not in MACHO_MAGICS:
+            continue
+        try:
+            result = subprocess.run(
+                [otool, "-l", str(resolved)],
+                check=False,
+                text=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+            )
+        except OSError as error:
+            raise VpnHubError("could not execute otool") from error
+        if result.returncode != 0:
+            raise VpnHubError(f"otool could not inspect bundled Mach-O file: {item.name}")
+        versions = _macho_minimum_versions(result.stdout)
+        if not versions:
+            raise VpnHubError(
+                f"bundled Mach-O file has no macOS deployment target: {item.name}"
+            )
+        incompatible = [
+            version
+            for version in versions
+            if _version_tuple(version) > _version_tuple(minimum)
+        ]
+        if incompatible:
+            raise VpnHubError(
+                f"bundled Mach-O file requires macOS {max(incompatible, key=_version_tuple)}: "
+                f"{item.name}"
+            )
+        checked.append(
+            {
+                "path": item.relative_to(bundle).as_posix(),
+                "minimum_versions": list(versions),
+            }
+        )
+    if not checked:
+        raise VpnHubError("the macOS desktop bundle contains no Mach-O files")
+    return {
+        "declared_minimum": minimum,
+        "mach_o_files": checked,
+    }
 
 
 def read_driver_manifest(directory: Path, target: DesktopTarget) -> dict[str, object]:
@@ -313,6 +447,23 @@ def verify_artifact(
             for name in normalized
         ):
             raise VpnHubError(f"desktop artifact is missing the {kind} image")
+    minimum_system_version = None
+    if target.name == "macos-arm64":
+        plist_names = [
+            name for name in normalized if name.endswith("VPN Hub.app/Contents/Info.plist")
+        ]
+        if len(plist_names) != 1:
+            raise VpnHubError("desktop artifact must contain one macOS Info.plist")
+        try:
+            with zipfile.ZipFile(artifact) as archive:
+                info_plist = plistlib.loads(archive.read(plist_names[0]))
+        except (KeyError, plistlib.InvalidFileException, ValueError) as error:
+            raise VpnHubError("desktop artifact contains an invalid macOS Info.plist") from error
+        minimum_system_version = info_plist.get("LSMinimumSystemVersion")
+        if minimum_system_version != target.minimum_system_version:
+            raise VpnHubError(
+                "desktop artifact macOS minimum version does not match the target"
+            )
     executable_suffix = (
         "VPN Hub.app/Contents/MacOS/VPN Hub"
         if target.name == "macos-arm64"
@@ -325,13 +476,16 @@ def verify_artifact(
     digest = file_sha256(artifact)
     if expected_sha256 is not None and digest != expected_sha256:
         raise VpnHubError("desktop artifact SHA-256 does not match the build manifest")
-    return {
+    result = {
         "artifact": artifact.name,
         "target": target.name,
         "size": artifact.stat().st_size,
         "sha256": digest,
         "entries": len(normalized),
     }
+    if minimum_system_version is not None:
+        result["minimum_system_version"] = minimum_system_version
+    return result
 
 
 def write_json(path: Path, document: object) -> None:
@@ -496,6 +650,7 @@ def build_desktop_release(
     detected_target = DesktopTarget.detect()
     if selected_target != detected_target:
         raise VpnHubError("desktop target override does not match the native build host")
+    native_system_version = validate_native_system_version(selected_target)
     if VERSION_RE.fullmatch(version) is None:
         raise VpnHubError("desktop release version is invalid")
     checkout = root.resolve()
@@ -567,6 +722,8 @@ def build_desktop_release(
             "target": selected_target.name,
             "system": selected_target.system,
             "machine": selected_target.machine,
+            "minimum_system_version": selected_target.minimum_system_version,
+            "native_system_version": native_system_version,
             "image_platform": selected_target.image_platform,
             "source_commit": commit,
             "python_version": platform.python_version(),
@@ -591,6 +748,13 @@ def build_desktop_release(
                 "VPNHUB_BUILD_METADATA": str(metadata_directory),
             }
         )
+        if selected_target.minimum_system_version is not None:
+            environment["VPNHUB_BUILD_MINIMUM_SYSTEM_VERSION"] = (
+                selected_target.minimum_system_version
+            )
+            environment["MACOSX_DEPLOYMENT_TARGET"] = (
+                selected_target.minimum_system_version
+            )
         dist = staging / "dist"
         work = staging / "work"
         run_checked(
@@ -616,6 +780,10 @@ def build_desktop_release(
         )
         if not bundle.is_dir():
             raise VpnHubError("PyInstaller did not produce the expected onedir bundle")
+        macos_compatibility = verify_macos_binary_compatibility(
+            bundle,
+            selected_target,
+        )
         signed = sign_bundle(
             bundle,
             selected_target,
@@ -655,6 +823,7 @@ def build_desktop_release(
             **build_info,
             "signed": signed,
             "notarized": notarized,
+            "macos_compatibility": macos_compatibility,
             "artifact": artifact_name,
             "artifact_size": staged_artifact.stat().st_size,
             "artifact_sha256": verification["sha256"],
