@@ -336,6 +336,13 @@ class DesktopApplication:
         if scheduled_tray is None or scheduled_tray is not self.tray or self._quitting:
             return
         macos_application = self.macos_application_factory(accessory=self.tray_only)
+        try:
+            self.macos_icon_setter(
+                macos_application,
+                application_icon_path(self.paths),
+            )
+        except (OSError, VpnHubError):
+            pass
         self._dock_hidden = self.tray_only
         scheduled_tray.start(macos_application=macos_application)
 

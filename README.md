@@ -597,7 +597,7 @@ o tray o remove da sessão atual; habilitá-lo o inicia sem reiniciar o aplicati
 o tray habilitado, fechar a janela apenas a esconde; sem ele, a janela fecha
 normalmente.
 **Quit** encerra a apresentação, monitores e terminais próprios, mas não para
-containers nem sing-box. **Stop All and Quit** para os containers configurados,
+containers nem sing-box. **Stop all containers and quit** para os containers configurados,
 confirma que nenhum continua em execução e somente então desativa o sing-box/TUN e
 suas rotas. No macOS, fechar a janela ou usar `Command+W` mantém somente
 o tray visível e remove o aplicativo do Dock; abrir a janela pelo tray restaura o
@@ -720,7 +720,7 @@ No macOS, o launcher se desacopla do Terminal, grava a saída em
 Para diagnóstico em primeiro plano, use `./scripts/start-vpnhub.sh --foreground`.
 
 O tray oferece abertura da Web UI, início automático no login da sessão gráfica e a
-ação única **Stop All Connections and Exit**. Essa ação para todos os containers,
+ação única **Stop all containers and quit**. Essa ação para todos os containers,
 desativa o sing-box/TUN e suas rotas e só então encerra o tray e o servidor Python.
 Se a limpeza falhar, o tray permanece aberto para mostrar o erro. No macOS, depois
 da primeira aplicação de rotas, o helper privilegiado mantém o sing-box habilitado

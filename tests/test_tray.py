@@ -15,6 +15,7 @@ from vpnhub.tray import (
     DesktopTrayController,
     LifecycleController,
     MacOSActionNotificationCenter,
+    notification_content_icon_path,
     TrayApplication,
     application_icon_path,
     configure_macos_accessory_application,
@@ -320,7 +321,7 @@ class DesktopTrayControllerTestCase(unittest.TestCase):
         ):
             tray.start()
 
-        self.assertEqual(labels[-2:], ["Stop All and Quit", "Quit"])
+        self.assertEqual(labels[-2:], ["Stop all containers and quit", "Quit"])
         self.assertNotIn("Stop", labels)
 
     def test_quit_animates_immediately_and_waits_at_least_two_seconds(self):
@@ -426,6 +427,13 @@ class TrayApplicationTestCase(unittest.TestCase):
         self.assertEqual(application_icon_path(paths, system="Windows").suffix, ".ico")
         self.assertEqual(application_icon_path(paths, system="Linux").suffix, ".png")
 
+    def test_bundled_notification_relies_on_the_application_bundle_icon(self):
+        root = Path(__file__).resolve().parent.parent
+        paths = ApplicationPaths(RuntimeEnvironment.FROZEN, root, root)
+
+        with patch("vpnhub.tray.sys.frozen", True, create=True):
+            self.assertIsNone(notification_content_icon_path(paths))
+
     def test_macos_notification_action_opens_the_sign_in_url(self):
         opened = []
 
@@ -453,8 +461,11 @@ class TrayApplicationTestCase(unittest.TestCase):
             def setUserInfo_(self, value):
                 self.info = value
 
+            def setContentImage_(self, value):
+                self.content_image = value
+
             def userInfo(self):
-                return self.info
+                return getattr(self, "info", {})
 
             def activationType(self):
                 return 2
@@ -466,6 +477,11 @@ class TrayApplicationTestCase(unittest.TestCase):
         appkit = SimpleNamespace(
             NSObject=Object,
             NSUserNotification=Notification,
+            NSImage=SimpleNamespace(
+                alloc=lambda: SimpleNamespace(
+                    initByReferencingFile_=lambda _path: "vpn-hub-icon"
+                )
+            ),
             NSUserNotificationCenter=SimpleNamespace(
                 defaultUserNotificationCenter=lambda: center
             ),
@@ -474,6 +490,10 @@ class TrayApplicationTestCase(unittest.TestCase):
         )
         notifications = MacOSActionNotificationCenter(
             opened.append,
+            icon_path=(
+                Path(__file__).resolve().parent.parent
+                / "packaging/icons/vpnhub.icns"
+            ),
             appkit=appkit,
             scheduler=lambda callback, *arguments: callback(*arguments),
         )
@@ -486,6 +506,7 @@ class TrayApplicationTestCase(unittest.TestCase):
         notification = center.delivered[0]
         self.assertTrue(notification.has_action)
         self.assertEqual(notification.action_title, "Open sign-in")
+        self.assertEqual(notification.content_image, "vpn-hub-icon")
 
         center.delegate.userNotificationCenter_didActivateNotification_(
             center, notification
@@ -493,6 +514,11 @@ class TrayApplicationTestCase(unittest.TestCase):
 
         self.assertEqual(opened, ["https://login.example/authorize"])
         self.assertEqual(center.removed, [notification])
+
+        notifications.notify("VPN Hub", "Connected")
+        routine = center.delivered[1]
+        self.assertEqual(routine.content_image, "vpn-hub-icon")
+        self.assertFalse(hasattr(routine, "has_action"))
 
     def test_only_http_browser_actions_are_accepted(self):
         self.assertEqual(
@@ -529,6 +555,28 @@ class TrayApplicationTestCase(unittest.TestCase):
                 )
             ],
         )
+
+    def test_macos_routine_notification_uses_the_branded_center(self):
+        delivered = []
+        tray = DesktopTrayController(
+            on_open=lambda: None,
+            on_quit=lambda: None,
+            lifecycle=SimpleNamespace(),
+            autostart=SimpleNamespace(enabled=lambda: False),
+        )
+        tray.action_notifications = SimpleNamespace(
+            notify=lambda title, message, url=None: delivered.append(
+                (title, message, url)
+            )
+        )
+        tray.icon = SimpleNamespace(
+            HAS_NOTIFICATION=True,
+            notify=lambda *_args: self.fail("pystray notification should not be used"),
+        )
+
+        tray.notify("VPN Hub", "Connected")
+
+        self.assertEqual(delivered, [("VPN Hub", "Connected", None)])
 
     def test_macos_uses_an_accessory_application_without_a_dock_icon(self):
         application = SimpleNamespace(policy=None)
@@ -666,7 +714,7 @@ class TrayApplicationTestCase(unittest.TestCase):
             application.run()
 
         self.assertIs(captured["darwin_nsapplication"], selected_application)
-        self.assertIn("Stop All Connections and Exit", captured["labels"])
+        self.assertIn("Stop all containers and quit", captured["labels"])
         self.assertNotIn("Stop", captured["labels"])
         self.assertNotIn("Quit VPN Hub UI", captured["labels"])
 

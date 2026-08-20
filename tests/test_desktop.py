@@ -259,9 +259,11 @@ class DesktopApplicationTestCase(unittest.TestCase):
 
         self.assertEqual(manual_policies, [False])
         self.assertEqual(tray_policies, [True, False])
-        self.assertEqual(len(dock_icons), 1)
-        self.assertIsNotNone(dock_icons[0][0])
-        self.assertEqual(dock_icons[0][1], self.icon_path)
+        self.assertEqual(len(dock_icons), 2)
+        self.assertTrue(
+            all(application is not None for application, _path in dock_icons)
+        )
+        self.assertTrue(all(path == self.icon_path for _application, path in dock_icons))
 
     def test_vite_reload_does_not_start_a_second_tray_icon(self):
         policies = []

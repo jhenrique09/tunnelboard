@@ -39,6 +39,13 @@ def safe_browser_action_url(value: str | None) -> str | None:
     return value if parsed.scheme in {"http", "https"} and parsed.hostname else None
 
 
+def notification_content_icon_path(paths: ApplicationPaths) -> Path | None:
+    """Add branding only when the notification sender is an unbundled runtime."""
+    if bool(getattr(sys, "frozen", False)):
+        return None
+    return application_icon_path(paths)
+
+
 def desktop_exec(arguments: list[str]) -> str:
     """Quote an argv for the Desktop Entry Exec grammar, not for a shell."""
     quoted = []
@@ -581,11 +588,12 @@ def install_macos_termination_handler(
 
 
 class MacOSActionNotificationCenter:
-    """Deliver an AppKit notification whose action opens a bounded sign-in URL."""
+    """Deliver branded notifications with an optional bounded sign-in action."""
 
     def __init__(
         self,
         browser_opener: Callable[[str], Any],
+        icon_path: Path | None = None,
         appkit: Any | None = None,
         scheduler: Callable[..., Any] | None = None,
     ):
@@ -626,17 +634,31 @@ class MacOSActionNotificationCenter:
         self.delegate = NotificationDelegate.alloc().init()
         self.center.setDelegate_(self.delegate)
         self.scheduler = scheduler
+        self.content_image = None
+        if icon_path is not None:
+            if icon_path.is_symlink() or not icon_path.is_file():
+                raise VpnHubError(
+                    f"application icon is missing or unsafe: {icon_path}"
+                )
+            self.content_image = appkit.NSImage.alloc().initByReferencingFile_(
+                str(icon_path)
+            )
+            if self.content_image is None:
+                raise VpnHubError(f"application icon is invalid: {icon_path}")
 
-    def notify(self, title: str, message: str, action_url: str) -> None:
+    def notify(self, title: str, message: str, action_url: str | None = None) -> None:
         self.scheduler(self._deliver, title, message, action_url)
 
-    def _deliver(self, title: str, message: str, action_url: str) -> None:
+    def _deliver(self, title: str, message: str, action_url: str | None) -> None:
         notification = self.appkit.NSUserNotification.alloc().init()
         notification.setTitle_(title)
         notification.setInformativeText_(message)
-        notification.setHasActionButton_(True)
-        notification.setActionButtonTitle_("Open sign-in")
-        notification.setUserInfo_({"action_url": action_url})
+        if self.content_image is not None:
+            notification.setContentImage_(self.content_image)
+        if action_url is not None:
+            notification.setHasActionButton_(True)
+            notification.setActionButtonTitle_("Open sign-in")
+            notification.setUserInfo_({"action_url": action_url})
         self.center.deliverNotification_(notification)
 
 
@@ -738,7 +760,8 @@ class DesktopTrayController:
         if macos_application is not None:
             try:
                 self.action_notifications = MacOSActionNotificationCenter(
-                    self.browser_opener
+                    self.browser_opener,
+                    icon_path=notification_content_icon_path(self.paths),
                 )
             except (OSError, VpnHubError):
                 self.action_notifications = None
@@ -751,7 +774,7 @@ class DesktopTrayController:
             ),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem(
-                "Stop All and Quit",
+                "Stop all containers and quit",
                 self._stop_all_and_quit,
                 enabled=self._idle,
             ),
@@ -775,7 +798,7 @@ class DesktopTrayController:
 
     def notify(self, title: str, message: str, action_url: str | None = None) -> None:
         safe_action = safe_browser_action_url(action_url)
-        if safe_action is not None and self.action_notifications is not None:
+        if self.action_notifications is not None:
             try:
                 self.action_notifications.notify(title, message, safe_action)
                 return
@@ -925,7 +948,7 @@ class TrayApplication:
         action_url: str | None = None,
     ) -> None:
         safe_action = safe_browser_action_url(action_url)
-        if safe_action is not None and self.action_notifications is not None:
+        if self.action_notifications is not None:
             try:
                 self.action_notifications.notify(title, message, safe_action)
                 return
@@ -1042,7 +1065,8 @@ class TrayApplication:
         if macos_application is not None:
             try:
                 self.action_notifications = self.action_notification_factory(
-                    self.browser_opener
+                    self.browser_opener,
+                    icon_path=notification_content_icon_path(self.paths),
                 )
             except (OSError, VpnHubError):
                 self.action_notifications = None
@@ -1056,7 +1080,7 @@ class TrayApplication:
             ),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem(
-                "Stop All Connections and Exit",
+                "Stop all containers and quit",
                 self.stop_all_connections_and_exit,
                 enabled=self._is_idle,
             ),
