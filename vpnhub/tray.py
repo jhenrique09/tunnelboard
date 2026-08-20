@@ -266,10 +266,10 @@ def load_tray_backend() -> Any:
     return pystray
 
 
-def configure_macos_accessory_application(
-    *, system: str | None = None, appkit: Any | None = None
+def configure_macos_application(
+    *, accessory: bool, system: str | None = None, appkit: Any | None = None
 ) -> Any | None:
-    """Keep the unbundled tray in the menu bar and out of the macOS Dock."""
+    """Select whether the macOS application participates in the Dock."""
     if (system or platform.system()) != "Darwin":
         return None
     if appkit is None:
@@ -280,12 +280,26 @@ def configure_macos_accessory_application(
                 "macOS tray support is missing; install the project dependencies"
             ) from error
     application = appkit.NSApplication.sharedApplication()
-    accepted = application.setActivationPolicy_(
+    policy = (
         appkit.NSApplicationActivationPolicyAccessory
+        if accessory
+        else appkit.NSApplicationActivationPolicyRegular
     )
+    accepted = application.setActivationPolicy_(policy)
     if accepted is False:
-        raise VpnHubError("macOS refused the tray accessory activation policy")
+        raise VpnHubError("macOS refused the requested application activation policy")
     return application
+
+
+def configure_macos_accessory_application(
+    *, system: str | None = None, appkit: Any | None = None
+) -> Any | None:
+    """Keep the legacy tray in the menu bar and out of the macOS Dock."""
+    return configure_macos_application(
+        accessory=True,
+        system=system,
+        appkit=appkit,
+    )
 
 
 class MacOSActionNotificationCenter:

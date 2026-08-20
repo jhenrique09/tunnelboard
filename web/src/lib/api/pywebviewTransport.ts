@@ -22,6 +22,7 @@ interface DesktopBridgeApi {
 }
 
 const CHUNK_SIZE = 192 * 1024;
+const BRIDGE_READY_TIMEOUT_MS = 10_000;
 
 export interface DesktopBootstrap {
   token: string;
@@ -126,20 +127,39 @@ export function resolveDesktopBootstrap(): Promise<DesktopBootstrap | null> {
     window.location.hash.includes('vpnhub_transport=pywebview');
   if (!desktopRequested) return Promise.resolve(null);
   bootstrapPromise = new Promise((resolve, reject) => {
+    let connecting = false;
+    let timeout: number | undefined;
+
+    const readyApi = (): DesktopBridgeApi | null => {
+      const api = window.pywebview?.api;
+      return api && typeof api.handshake === 'function' ? api : null;
+    };
+    const cleanup = () => {
+      window.removeEventListener('pywebviewready', connect);
+      if (timeout !== undefined) window.clearTimeout(timeout);
+    };
     const connect = async () => {
+      const api = readyApi();
+      if (!api || connecting) return;
+      connecting = true;
+      cleanup();
       try {
-        const api = window.pywebview?.api;
-        if (!api) throw new Error('The pywebview bridge is unavailable.');
         const result = unwrap(await api.handshake(correlation()));
         const bootstrap = { token: result.token, api };
         window.__VPNHUB_DESKTOP__ = bootstrap;
         resolve(bootstrap);
       } catch (error) {
+        bootstrapPromise = null;
         reject(error);
       }
     };
-    if (window.pywebview?.api) void connect();
-    else window.addEventListener('pywebviewready', () => void connect(), { once: true });
+    window.addEventListener('pywebviewready', connect);
+    timeout = window.setTimeout(() => {
+      cleanup();
+      bootstrapPromise = null;
+      reject(new Error('The pywebview bridge did not become ready.'));
+    }, BRIDGE_READY_TIMEOUT_MS);
+    void connect();
   });
   return bootstrapPromise;
 }

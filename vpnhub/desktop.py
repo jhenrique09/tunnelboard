@@ -21,7 +21,7 @@ from .tray import (
     AutostartManager,
     DesktopTrayController,
     LifecycleController,
-    configure_macos_accessory_application,
+    configure_macos_application,
 )
 
 
@@ -104,7 +104,7 @@ class DesktopApplication:
         application_factory=VpnHubApplication,
         tray_factory=DesktopTrayController,
         instance_factory=SingleInstance,
-        accessory_factory=configure_macos_accessory_application,
+        macos_application_factory=configure_macos_application,
         desktop_scheduler=schedule_desktop_callback,
     ) -> None:
         self.paths = paths
@@ -115,7 +115,7 @@ class DesktopApplication:
         self.application_factory = application_factory
         self.tray_factory = tray_factory
         self.instance = instance_factory(paths.runtime)
-        self.accessory_factory = accessory_factory
+        self.macos_application_factory = macos_application_factory
         self.desktop_scheduler = desktop_scheduler
         self.window: Any | None = None
         self.bridge: DesktopBridge | None = None
@@ -217,7 +217,7 @@ class DesktopApplication:
     def _start_tray(self) -> None:
         if self.tray is None or self._quitting:
             return
-        macos_application = self.accessory_factory()
+        macos_application = self.macos_application_factory(accessory=self.tray_only)
         self.tray.start(macos_application=macos_application)
 
     def _notify(self, title: str, message: str, action_url: str | None = None) -> None:

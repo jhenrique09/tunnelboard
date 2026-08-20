@@ -170,7 +170,6 @@ if target == "macos-arm64":
             "CFBundleDisplayName": "VPN Hub",
             "CFBundleName": "VPN Hub",
             "LSMinimumSystemVersion": "14.0",
-            "LSUIElement": True,
             "NSHighResolutionCapable": True,
         },
     )

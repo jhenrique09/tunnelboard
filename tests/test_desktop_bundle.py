@@ -61,6 +61,12 @@ class DesktopTargetTestCase(unittest.TestCase):
         self.assertIn('"_tkinter"', source)
         self.assertIn('"webview.platforms.qt"', source)
 
+    def test_macos_bundle_does_not_hide_the_dock_icon_unconditionally(self):
+        root = Path(__file__).resolve().parent.parent
+        source = (root / "packaging/vpnhub-desktop.spec").read_text(encoding="utf-8")
+
+        self.assertNotIn('"LSUIElement"', source)
+
 
 class DesktopBundleTestCase(unittest.TestCase):
     def setUp(self):

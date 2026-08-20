@@ -121,7 +121,7 @@ class DesktopApplicationTestCase(unittest.TestCase):
     def tearDown(self):
         self.temporary.cleanup()
 
-    def application(self, *, tray_only=False, dev_url=None):
+    def application(self, *, tray_only=False, dev_url=None, policies=None):
         webview = FakeWebView()
         app = DesktopApplication(
             paths=self.paths,
@@ -131,7 +131,9 @@ class DesktopApplicationTestCase(unittest.TestCase):
             application_factory=FakeDomain,
             tray_factory=FakeTray,
             instance_factory=FakeInstance,
-            accessory_factory=lambda: None,
+            macos_application_factory=lambda *, accessory: (
+                policies.append(accessory) if policies is not None else None
+            ),
             desktop_scheduler=lambda callback: callback(),
         )
         return app, webview
@@ -152,6 +154,16 @@ class DesktopApplicationTestCase(unittest.TestCase):
 
         self.assertTrue(webview.created[2]["hidden"])
         self.assertEqual(webview.window.shown, 0)
+
+    def test_dock_policy_is_regular_manually_and_accessory_in_tray_only_mode(self):
+        manual_policies = []
+        tray_policies = []
+
+        self.application(policies=manual_policies)[0].run()
+        self.application(tray_only=True, policies=tray_policies)[0].run()
+
+        self.assertEqual(manual_policies, [False])
+        self.assertEqual(tray_policies, [True])
 
     def test_close_hides_without_quitting_and_quit_does_not_stop_network(self):
         application, webview = self.application()

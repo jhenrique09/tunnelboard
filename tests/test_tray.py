@@ -12,6 +12,7 @@ from vpnhub.tray import (
     MacOSActionNotificationCenter,
     TrayApplication,
     configure_macos_accessory_application,
+    configure_macos_application,
     desktop_exec,
     generic_icon,
     safe_browser_action_url,
@@ -327,6 +328,24 @@ class TrayApplicationTestCase(unittest.TestCase):
 
         self.assertIs(selected, application)
         self.assertEqual(application.policy, "accessory")
+
+    def test_macos_manual_application_uses_the_regular_dock_policy(self):
+        application = SimpleNamespace(policy=None)
+        application.setActivationPolicy_ = lambda policy: (
+            setattr(application, "policy", policy) or True
+        )
+        appkit = SimpleNamespace(
+            NSApplication=SimpleNamespace(sharedApplication=lambda: application),
+            NSApplicationActivationPolicyAccessory="accessory",
+            NSApplicationActivationPolicyRegular="regular",
+        )
+
+        selected = configure_macos_application(
+            accessory=False, system="Darwin", appkit=appkit
+        )
+
+        self.assertIs(selected, application)
+        self.assertEqual(application.policy, "regular")
 
     def test_non_macos_does_not_create_an_appkit_application(self):
         self.assertIsNone(configure_macos_accessory_application(system="Linux"))

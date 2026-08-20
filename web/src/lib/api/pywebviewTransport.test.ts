@@ -1,5 +1,9 @@
-import { describe, expect, it } from 'vitest';
-import { PyWebViewTransport, type DesktopBootstrap } from './pywebviewTransport';
+import { describe, expect, it, vi } from 'vitest';
+import {
+  PyWebViewTransport,
+  resolveDesktopBootstrap,
+  type DesktopBootstrap
+} from './pywebviewTransport';
 
 function envelope<T>(result: T) {
   return { ok: true, correlation_id: 'request_12345678', result };
@@ -55,5 +59,40 @@ describe('PyWebViewTransport', () => {
       status: 400,
       body: { code: 'invalid_request' }
     });
+  });
+
+  it('waits until pywebview has injected the handshake method', async () => {
+    const originalWindow = globalThis.window;
+    const bridgeWindow = new EventTarget() as Window;
+    const handshake = vi.fn(async () => envelope({ token: 'session-token' }));
+    Object.assign(bridgeWindow, {
+      location: { search: '', hash: '#vpnhub_transport=pywebview' },
+      pywebview: { api: {} },
+      setTimeout,
+      clearTimeout
+    });
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: bridgeWindow
+    });
+
+    try {
+      const pending = resolveDesktopBootstrap();
+      await Promise.resolve();
+      expect(handshake).not.toHaveBeenCalled();
+
+      bridgeWindow.pywebview = {
+        api: { handshake } as unknown as DesktopBootstrap['api']
+      };
+      bridgeWindow.dispatchEvent(new Event('pywebviewready'));
+
+      await expect(pending).resolves.toMatchObject({ token: 'session-token' });
+      expect(handshake).toHaveBeenCalledOnce();
+    } finally {
+      Object.defineProperty(globalThis, 'window', {
+        configurable: true,
+        value: originalWindow
+      });
+    }
   });
 });
