@@ -305,6 +305,7 @@ class DesktopApplicationTestCase(unittest.TestCase):
         tray = application.tray
         self.assertIsNotNone(tray)
         self.assertEqual(tray.started, 1)
+        self.assertIs(tray.options["quit_scheduler"], application.desktop_scheduler)
 
         application._apply_tray_visibility(False)
         self.assertIsNone(application.tray)

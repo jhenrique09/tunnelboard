@@ -21,6 +21,7 @@ from vpnhub.tray import (
     install_macos_termination_handler,
     safe_browser_action_url,
     set_macos_application_icon,
+    tray_exit_frames,
     tray_icon,
 )
 
@@ -194,6 +195,13 @@ class AutostartManagerTestCase(unittest.TestCase):
 
 
 class DesktopTrayControllerTestCase(unittest.TestCase):
+    class ImmediateThread:
+        def __init__(self, *, target, **_kwargs):
+            self.target = target
+
+        def start(self):
+            self.target()
+
     def test_quit_exits_the_presentation_without_stopping_network(self):
         calls = []
 
@@ -206,11 +214,42 @@ class DesktopTrayControllerTestCase(unittest.TestCase):
             on_quit=lambda: calls.append("quit"),
             lifecycle=Lifecycle(),
             autostart=SimpleNamespace(enabled=lambda: False),
+            exit_delay=0,
         )
 
-        tray._quit()
+        with patch("vpnhub.tray.threading.Thread", self.ImmediateThread):
+            tray._quit()
 
         self.assertEqual(calls, ["quit"])
+
+    def test_quit_animates_immediately_and_waits_at_least_two_seconds(self):
+        calls = []
+        icon = SimpleNamespace(update_menu=lambda: calls.append("menu"))
+        animation = SimpleNamespace(
+            start=lambda selected: calls.append(("animate", selected)),
+            stop=lambda **_kwargs: None,
+        )
+        tray = DesktopTrayController(
+            on_open=lambda: None,
+            on_quit=lambda: calls.append("quit"),
+            lifecycle=SimpleNamespace(),
+            autostart=SimpleNamespace(enabled=lambda: False),
+        )
+        tray.icon = icon
+        tray.exit_animation = animation
+
+        with patch("vpnhub.tray.threading.Thread", self.ImmediateThread), patch(
+            "vpnhub.tray.time.monotonic", side_effect=[10.0, 10.0]
+        ), patch(
+            "vpnhub.tray.time.sleep",
+            side_effect=lambda delay: calls.append(("sleep", delay)),
+        ):
+            tray._quit()
+
+        self.assertEqual(
+            calls,
+            ["menu", ("animate", icon), ("sleep", 2.0), "quit"],
+        )
 
     def test_routine_status_is_not_written_when_notifications_are_unavailable(self):
         tray = DesktopTrayController(
@@ -519,6 +558,20 @@ class TrayApplicationTestCase(unittest.TestCase):
         self.assertEqual(tray_icon(paths, dark_interface=False).size, (64, 64))
         self.assertNotEqual(dark_pixels, white_pixels)
 
+    def test_exit_animation_keeps_the_reviewed_icon_behind_three_distinct_frames(self):
+        root = Path(__file__).resolve().parent.parent
+        paths = ApplicationPaths(RuntimeEnvironment.CHECKOUT, root, root)
+        original = tray_icon(paths, dark_interface=False)
+        original_bytes = original.tobytes()
+
+        frames = tray_exit_frames(original)
+
+        self.assertEqual(len(frames), 3)
+        self.assertTrue(all(frame.size == original.size for frame in frames))
+        self.assertEqual(len({frame.tobytes() for frame in frames}), 3)
+        self.assertEqual(original.tobytes(), original_bytes)
+        self.assertTrue(all(frame.getpixel((32, 10))[3] > 0 for frame in frames))
+
     def test_stop_all_connections_and_exit_cleans_network_before_quitting(self):
         server = SimpleNamespace(should_exit=False, force_exit=False)
         icon = SimpleNamespace(stopped=False)
@@ -531,6 +584,7 @@ class TrayApplicationTestCase(unittest.TestCase):
             Path("clients.json"),
             controller=controller,
             server_factory=lambda *_args, **_kwargs: server,
+            exit_delay=0,
         )
 
         application.stop_all_connections_and_exit(icon)
@@ -558,6 +612,7 @@ class TrayApplicationTestCase(unittest.TestCase):
             cleanup_failure_dialog=lambda message: (
                 self.assertEqual(message, "network cleanup failed") or "retry"
             ),
+            exit_delay=0,
         )
 
         application.stop_all_connections_and_exit(icon)
@@ -579,6 +634,7 @@ class TrayApplicationTestCase(unittest.TestCase):
             ),
             server_factory=lambda *_args, **_kwargs: server,
             cleanup_failure_dialog=lambda _message: "force_exit",
+            exit_delay=0,
         )
 
         application.stop_all_connections_and_exit(icon)

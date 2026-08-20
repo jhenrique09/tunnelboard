@@ -312,6 +312,7 @@ class DesktopApplication:
             lifecycle=lifecycle,
             autostart=autostart,
             paths=self.paths,
+            quit_scheduler=self.desktop_scheduler,
         )
 
     def _preferences_changed(self, preferences: dict[str, bool]) -> None:

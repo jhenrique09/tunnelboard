@@ -24,6 +24,8 @@ from .host_tun import host_tun_provider
 
 AUTOSTART_MARKER = "VPNHubManaged"
 AUTOSTART_LABEL = "io.vpnhub.tray"
+EXIT_ANIMATION_INTERVAL_SECONDS = 0.24
+EXIT_ANIMATION_MINIMUM_SECONDS = 2.0
 
 
 def safe_browser_action_url(value: str | None) -> str | None:
@@ -333,6 +335,118 @@ def tray_icon(
         raise VpnHubError(f"tray icon is invalid: {path}") from error
 
 
+def tray_exit_frames(image: Any) -> tuple[Any, Any, Any]:
+    """Overlay a three-dot progress cycle while keeping the reviewed icon visible."""
+    try:
+        from PIL import ImageDraw
+    except ImportError as error:  # pragma: no cover - exercised by an installation
+        raise VpnHubError(
+            "tray image support is missing; install the project dependencies"
+        ) from error
+
+    original = image.convert("RGBA")
+    visible_pixels = [
+        pixel
+        for pixel in original.get_flattened_data()
+        if len(pixel) == 4 and pixel[3] >= 200
+    ]
+    if not visible_pixels:
+        raise VpnHubError("tray icon has no visible foreground")
+    foreground = visible_pixels[0][:3]
+    background = original.copy()
+    background.putalpha(
+        original.getchannel("A").point(lambda opacity: round(opacity * 0.38))
+    )
+
+    width, height = original.size
+    radius = max(2, min(width, height) // 24)
+    spacing = radius * 2 + 2
+    center_x = width // 2
+    center_y = height // 2 + height // 4
+    centers = (center_x - spacing, center_x, center_x + spacing)
+    frames = []
+    for active in range(3):
+        frame = background.copy()
+        draw = ImageDraw.Draw(frame)
+        draw.rounded_rectangle(
+            (
+                centers[0] - radius - 2,
+                center_y - radius - 2,
+                centers[-1] + radius + 2,
+                center_y + radius + 2,
+            ),
+            radius=radius + 2,
+            fill=(0, 0, 0, 0),
+        )
+        for index, x in enumerate(centers):
+            opacity = 255 if index == active else 128
+            draw.ellipse(
+                (x - radius, center_y - radius, x + radius, center_y + radius),
+                fill=(*foreground, opacity),
+            )
+        frames.append(frame)
+    return frames[0], frames[1], frames[2]
+
+
+class TrayExitAnimation:
+    """Cycle exit frames through pystray until presentation shutdown completes."""
+
+    def __init__(
+        self,
+        image: Any,
+        *,
+        interval: float = EXIT_ANIMATION_INTERVAL_SECONDS,
+    ) -> None:
+        self.original = image
+        self.frames = tray_exit_frames(image)
+        self.interval = interval
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._icon: Any | None = None
+        self._lock = threading.Lock()
+
+    def start(self, icon: Any) -> None:
+        with self._lock:
+            if self._thread is not None and self._thread.is_alive():
+                return
+            self._stop.clear()
+            self._icon = icon
+            icon.icon = self.frames[0]
+            self._thread = threading.Thread(
+                target=self._run,
+                args=(icon, 1),
+                name="vpnhub-tray-exit-animation",
+                daemon=True,
+            )
+            thread = self._thread
+        thread.start()
+
+    def _run(self, icon: Any, index: int) -> None:
+        while not self._stop.is_set():
+            if self._stop.wait(self.interval):
+                return
+            try:
+                icon.icon = self.frames[index]
+            except Exception:
+                return
+            index = (index + 1) % len(self.frames)
+
+    def stop(self, *, restore: bool = False) -> None:
+        with self._lock:
+            thread = self._thread
+            icon = self._icon
+            self._thread = None
+            self._icon = None
+            self._stop.set()
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(timeout=max(1.0, self.interval * 2))
+        if restore and icon is not None:
+            try:
+                icon.icon = self.original
+            except Exception:
+                pass
+
+
 def load_tray_backend() -> Any:
     try:
         import pystray
@@ -574,6 +688,8 @@ class DesktopTrayController:
         autostart: AutostartManager,
         paths: ApplicationPaths = DEFAULT_PATHS,
         browser_opener: Callable[[str], Any] = webbrowser.open,
+        exit_delay: float = EXIT_ANIMATION_MINIMUM_SECONDS,
+        quit_scheduler: Callable[[Callable[[], None]], None] | None = None,
     ) -> None:
         self.on_open = on_open
         self.on_quit = on_quit
@@ -581,7 +697,10 @@ class DesktopTrayController:
         self.autostart = autostart
         self.paths = paths
         self.browser_opener = browser_opener
+        self.exit_delay = exit_delay
+        self.quit_scheduler = quit_scheduler or (lambda callback: callback())
         self.icon: Any | None = None
+        self.exit_animation: TrayExitAnimation | None = None
         self.action_notifications: MacOSActionNotificationCenter | None = None
         self._busy = False
         self._lock = threading.Lock()
@@ -627,19 +746,21 @@ class DesktopTrayController:
             ),
             pystray.MenuItem("Stop", stop_menu),
             pystray.Menu.SEPARATOR,
-            pystray.MenuItem("Quit VPN Hub", self._quit),
+            pystray.MenuItem("Quit VPN Hub", self._quit, enabled=self._idle),
         )
         options = (
             {"darwin_nsapplication": macos_application}
             if macos_application is not None
             else {}
         )
-        self.icon = pystray.Icon(
-            "vpnhub", tray_icon(self.paths), "VPN Hub", menu, **options
-        )
+        image = tray_icon(self.paths)
+        self.exit_animation = TrayExitAnimation(image)
+        self.icon = pystray.Icon("vpnhub", image, "VPN Hub", menu, **options)
         self.icon.run_detached()
 
     def stop(self) -> None:
+        if self.exit_animation is not None:
+            self.exit_animation.stop()
         if self.icon is not None:
             self.icon.stop()
 
@@ -694,7 +815,39 @@ class DesktopTrayController:
             self.icon.update_menu()
 
     def _quit(self, *_args: Any) -> None:
-        self.on_quit()
+        if not self._idle():
+            return
+        with self._lock:
+            self._busy = True
+        started = time.monotonic()
+        if self.icon is not None:
+            self.icon.update_menu()
+            if self.exit_animation is not None:
+                self.exit_animation.start(self.icon)
+
+        def finish() -> None:
+            remaining = self.exit_delay - (time.monotonic() - started)
+            if remaining > 0:
+                time.sleep(remaining)
+            self.quit_scheduler(self._finish_quit)
+
+        threading.Thread(
+            target=finish,
+            name="vpnhub-tray-exit-delay",
+            daemon=True,
+        ).start()
+
+    def _finish_quit(self) -> None:
+        try:
+            self.on_quit()
+        except Exception:
+            if self.exit_animation is not None:
+                self.exit_animation.stop(restore=True)
+            with self._lock:
+                self._busy = False
+            if self.icon is not None:
+                self.icon.update_menu()
+            raise
 
 
 class TrayApplication:
@@ -711,6 +864,7 @@ class TrayApplication:
         cleanup_failure_dialog: Callable[[str], str] = show_cleanup_failure_dialog,
         action_notification_factory=MacOSActionNotificationCenter,
         paths: ApplicationPaths = DEFAULT_PATHS,
+        exit_delay: float = EXIT_ANIMATION_MINIMUM_SECONDS,
     ) -> None:
         self.config_path = config_path
         self.port = port
@@ -733,8 +887,10 @@ class TrayApplication:
         self.cleanup_failure_dialog = cleanup_failure_dialog
         self.action_notification_factory = action_notification_factory
         self.paths = paths
+        self.exit_delay = exit_delay
         self.action_notifications: MacOSActionNotificationCenter | None = None
         self.icon: Any | None = None
+        self.exit_animation: TrayExitAnimation | None = None
         self.server_thread: threading.Thread | None = None
         self._busy = False
         self._busy_lock = threading.Lock()
@@ -782,6 +938,9 @@ class TrayApplication:
             return
         self._set_busy(True)
         selected = icon or self.icon
+        started = time.monotonic()
+        if selected is not None and self.exit_animation is not None:
+            self.exit_animation.start(selected)
         while True:
             try:
                 self.controller.stop_all()
@@ -793,17 +952,27 @@ class TrayApplication:
                         f"{error}; {dialog_error}",
                         title="VPN Hub — cleanup failed",
                     )
+                    if self.exit_animation is not None:
+                        self.exit_animation.stop(restore=True)
                     self._set_busy(False)
                     return
                 if decision == "retry":
                     continue
                 if decision == "force_exit":
-                    self._quit(selected)
+                    self._quit_after_minimum_delay(selected, started)
                     return
+                if self.exit_animation is not None:
+                    self.exit_animation.stop(restore=True)
                 self._set_busy(False)
                 return
-            self._quit(selected)
+            self._quit_after_minimum_delay(selected, started)
             return
+
+    def _quit_after_minimum_delay(self, icon: Any | None, started: float) -> None:
+        remaining = self.exit_delay - (time.monotonic() - started)
+        if remaining > 0:
+            time.sleep(remaining)
+        self._quit(icon)
 
     def toggle_autostart(self, *_args: Any) -> None:
         try:
@@ -869,9 +1038,9 @@ class TrayApplication:
             if macos_application is not None
             else {}
         )
-        self.icon = pystray.Icon(
-            "vpnhub", tray_icon(self.paths), "VPN Hub", menu, **icon_options
-        )
+        image = tray_icon(self.paths)
+        self.exit_animation = TrayExitAnimation(image)
+        self.icon = pystray.Icon("vpnhub", image, "VPN Hub", menu, **icon_options)
         self.server_thread = threading.Thread(
             target=self._serve, name="vpnhub-web", daemon=True
         )
@@ -883,6 +1052,8 @@ class TrayApplication:
             self.icon.run()
         finally:
             self.server.should_exit = True
+            if self.exit_animation is not None:
+                self.exit_animation.stop()
             self.icon.stop()
             self.server_thread.join(timeout=10)
             if self.server_thread.is_alive():
