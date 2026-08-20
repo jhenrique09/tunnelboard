@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import urlparse
 
+from .app_paths import ApplicationPaths, DEFAULT_PATHS
 from .containers import ContainerService
 from .core import DEFAULT_CONFIG, ROOT, load_settings
 from .errors import VpnHubError
@@ -238,22 +239,98 @@ def subprocess_list2cmdline(arguments: list[str]) -> str:
     return subprocess.list2cmdline(arguments)
 
 
-def generic_icon() -> Any:
-    """Draw a dependency-light placeholder until the product icon is selected."""
+def icon_directory(paths: ApplicationPaths = DEFAULT_PATHS) -> Path:
+    """Resolve immutable icon assets in a checkout or packaged application."""
+    if paths.bundled:
+        return paths.icons
+    return paths.resources_root / "packaging/icons"
+
+
+def application_icon_path(
+    paths: ApplicationPaths = DEFAULT_PATHS,
+    *,
+    system: str | None = None,
+) -> Path:
+    selected_system = system or platform.system()
+    name = {
+        "Darwin": "vpnhub.icns",
+        "Windows": "vpnhub.ico",
+        "Linux": "vpnhub.png",
+    }.get(selected_system, "vpnhub.png")
+    path = icon_directory(paths) / name
+    if path.is_symlink() or not path.is_file():
+        raise VpnHubError(f"application icon is missing or unsafe: {path}")
+    return path
+
+
+def _uses_dark_interface(
+    *, system: str, appkit: Any | None = None, environment: dict[str, str] | None = None
+) -> bool:
+    if system == "Darwin":
+        if appkit is None:
+            try:
+                import AppKit as appkit
+            except ImportError:
+                return False
+        application = appkit.NSApplication.sharedApplication()
+        appearance = application.effectiveAppearance()
+        match = appearance.bestMatchFromAppearancesWithNames_(
+            [appkit.NSAppearanceNameDarkAqua, appkit.NSAppearanceNameAqua]
+        )
+        return match == appkit.NSAppearanceNameDarkAqua
+    if system == "Windows":
+        try:
+            import winreg
+
+            with winreg.OpenKey(
+                winreg.HKEY_CURRENT_USER,
+                r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+            ) as key:
+                light_theme, _kind = winreg.QueryValueEx(key, "SystemUsesLightTheme")
+            return light_theme == 0
+        except (ImportError, OSError):
+            return False
+    variables = os.environ if environment is None else environment
+    theme = " ".join(
+        variables.get(name, "") for name in ("GTK_THEME", "XDG_CURRENT_DESKTOP")
+    )
+    return "dark" in theme.lower()
+
+
+def tray_icon(
+    paths: ApplicationPaths = DEFAULT_PATHS,
+    *,
+    dark_interface: bool | None = None,
+    system: str | None = None,
+    appkit: Any | None = None,
+    environment: dict[str, str] | None = None,
+) -> Any:
+    """Load the reviewed monochrome tray variant for the current interface."""
     try:
-        from PIL import Image, ImageDraw
+        from PIL import Image
     except ImportError as error:  # pragma: no cover - exercised by an installation
         raise VpnHubError(
             "tray image support is missing; install the project dependencies"
         ) from error
-    image = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
-    draw = ImageDraw.Draw(image)
-    draw.rounded_rectangle((4, 4, 60, 60), radius=14, fill=(31, 96, 180, 255))
-    draw.line((19, 22, 32, 32, 45, 22), fill="white", width=5, joint="curve")
-    draw.line((32, 32, 32, 47), fill="white", width=5)
-    for x, y in ((19, 22), (45, 22), (32, 47)):
-        draw.ellipse((x - 6, y - 6, x + 6, y + 6), fill="white")
-    return image
+    selected_system = system or platform.system()
+    dark = (
+        _uses_dark_interface(
+            system=selected_system,
+            appkit=appkit,
+            environment=environment,
+        )
+        if dark_interface is None
+        else dark_interface
+    )
+    name = "tray-white.png" if dark else "tray-dark.png"
+    path = icon_directory(paths) / name
+    if path.is_symlink() or not path.is_file():
+        raise VpnHubError(f"tray icon is missing or unsafe: {path}")
+    try:
+        with Image.open(path) as image:
+            return image.convert("RGBA").copy()
+    except (OSError, ValueError) as error:
+        raise VpnHubError(f"tray icon is invalid: {path}") from error
 
 
 def load_tray_backend() -> Any:
@@ -438,12 +515,14 @@ class DesktopTrayController:
         on_quit: Callable[[], None],
         lifecycle: LifecycleController,
         autostart: AutostartManager,
+        paths: ApplicationPaths = DEFAULT_PATHS,
         browser_opener: Callable[[str], Any] = webbrowser.open,
     ) -> None:
         self.on_open = on_open
         self.on_quit = on_quit
         self.lifecycle = lifecycle
         self.autostart = autostart
+        self.paths = paths
         self.browser_opener = browser_opener
         self.icon: Any | None = None
         self.action_notifications: MacOSActionNotificationCenter | None = None
@@ -499,7 +578,7 @@ class DesktopTrayController:
             else {}
         )
         self.icon = pystray.Icon(
-            "vpnhub", generic_icon(), "VPN Hub", menu, **options
+            "vpnhub", tray_icon(self.paths), "VPN Hub", menu, **options
         )
         self.icon.run_detached()
 
@@ -575,6 +654,7 @@ class TrayApplication:
         browser_opener: Callable[[str], Any] = webbrowser.open,
         cleanup_failure_dialog: Callable[[str], str] = show_cleanup_failure_dialog,
         action_notification_factory=MacOSActionNotificationCenter,
+        paths: ApplicationPaths = DEFAULT_PATHS,
     ) -> None:
         self.config_path = config_path
         self.port = port
@@ -596,6 +676,7 @@ class TrayApplication:
         self.browser_opener = browser_opener
         self.cleanup_failure_dialog = cleanup_failure_dialog
         self.action_notification_factory = action_notification_factory
+        self.paths = paths
         self.action_notifications: MacOSActionNotificationCenter | None = None
         self.icon: Any | None = None
         self.server_thread: threading.Thread | None = None
@@ -734,7 +815,7 @@ class TrayApplication:
             else {}
         )
         self.icon = pystray.Icon(
-            "vpnhub", generic_icon(), "VPN Hub", menu, **icon_options
+            "vpnhub", tray_icon(self.paths), "VPN Hub", menu, **icon_options
         )
         self.server_thread = threading.Thread(
             target=self._serve, name="vpnhub-web", daemon=True

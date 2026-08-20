@@ -80,6 +80,13 @@ DESKTOP_COMPONENTS = (
     "pyobjc-framework-Cocoa",
     "pyobjc-framework-WebKit",
 )
+DESKTOP_ICON_ASSETS = {
+    "png": "vpnhub.png",
+    "ico": "vpnhub.ico",
+    "icns": "vpnhub.icns",
+    "tray_dark": "tray-dark.png",
+    "tray_white": "tray-white.png",
+}
 
 
 @dataclass(frozen=True)
@@ -157,27 +164,25 @@ def write_catalogue_module(directory: Path, catalogue: Mapping[str, object]) -> 
     return target
 
 
-def generate_icons(directory: Path) -> dict[str, Path]:
-    try:
-        from PIL import Image, ImageDraw
-    except ImportError as error:
-        raise VpnHubError("Pillow is required to generate desktop icons") from error
+def generate_icons(
+    directory: Path,
+    *,
+    source_directory: Path | None = None,
+) -> dict[str, Path]:
+    """Stage the reviewed application and tray artwork without transforming it."""
+    source = source_directory or Path(__file__).resolve().parent.parent / "packaging/icons"
+    if source.is_symlink() or not source.is_dir():
+        raise VpnHubError("desktop icon source directory is missing or unsafe")
     directory.mkdir(parents=True, exist_ok=True)
-    base = Image.new("RGBA", (1024, 1024), (7, 16, 23, 255))
-    draw = ImageDraw.Draw(base)
-    mint = (73, 229, 180, 255)
-    white = (247, 251, 252, 255)
-    draw.line((256, 348, 512, 528, 768, 348), fill=mint, width=84, joint="curve")
-    draw.line((512, 528, 512, 764), fill=mint, width=84)
-    for x, y in ((256, 348), (768, 348), (512, 764)):
-        draw.ellipse((x - 90, y - 90, x + 90, y + 90), fill=white)
-    png = directory / "vpnhub.png"
-    ico = directory / "vpnhub.ico"
-    icns = directory / "vpnhub.icns"
-    base.save(png, format="PNG")
-    base.save(ico, format="ICO", sizes=[(16, 16), (32, 32), (48, 48), (256, 256)])
-    base.save(icns, format="ICNS")
-    return {"png": png, "ico": ico, "icns": icns}
+    staged: dict[str, Path] = {}
+    for key, name in DESKTOP_ICON_ASSETS.items():
+        asset = source / name
+        if asset.is_symlink() or not asset.is_file():
+            raise VpnHubError(f"desktop icon asset is missing or unsafe: {name}")
+        target = directory / name
+        shutil.copy2(asset, target)
+        staged[key] = target
+    return staged
 
 
 def run_checked(

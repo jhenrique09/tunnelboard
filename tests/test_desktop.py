@@ -1,3 +1,4 @@
+import platform
 import subprocess
 import sys
 import tempfile
@@ -64,13 +65,15 @@ class FakeWebView:
         self.created = None
         self.window = None
         self.load_count = load_count
+        self.started_options = None
 
     def create_window(self, title, url, **options):
         self.created = (title, url, options)
         self.window = FakeWindow(url)
         return self.window
 
-    def start(self, callback, **_options):
+    def start(self, callback, **options):
+        self.started_options = options
         callback()
         for _index in range(self.load_count):
             self.window.events.loaded.emit()
@@ -136,6 +139,13 @@ class DesktopApplicationTestCase(unittest.TestCase):
         (self.root / "web/build/index.html").write_text("<!doctype html>")
         (self.root / "docs").mkdir()
         (self.root / "docs/QUICK_START.md").write_text("# Quick start\n")
+        (self.root / "packaging/icons").mkdir(parents=True)
+        icon_name = {
+            "Darwin": "vpnhub.icns",
+            "Windows": "vpnhub.ico",
+        }.get(platform.system(), "vpnhub.png")
+        self.icon_path = self.root / "packaging/icons" / icon_name
+        self.icon_path.write_bytes(b"app-icon")
         self.paths = ApplicationPaths(
             RuntimeEnvironment.CHECKOUT, self.root, self.root
         )
@@ -171,6 +181,10 @@ class DesktopApplicationTestCase(unittest.TestCase):
 
         self.assertFalse(webview.created[2]["hidden"])
         self.assertIn("vpnhub_transport=pywebview", webview.created[1])
+        self.assertEqual(
+            webview.started_options["icon"],
+            str(self.icon_path),
+        )
         self.assertGreater(webview.window.shown, 0)
 
     def test_tray_only_starts_with_the_window_hidden(self):

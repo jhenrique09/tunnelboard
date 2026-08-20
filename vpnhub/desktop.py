@@ -21,6 +21,7 @@ from .tray import (
     AutostartManager,
     DesktopTrayController,
     LifecycleController,
+    application_icon_path,
     configure_macos_application,
 )
 
@@ -171,7 +172,12 @@ class DesktopApplication:
             self.window.events.closed += self._on_closed
             self.window.events.before_load += self._before_load
             self.window.events.loaded += self._on_loaded
-            webview.start(self._started, gui=desktop_backend(), debug=False)
+            webview.start(
+                self._started,
+                gui=desktop_backend(),
+                debug=False,
+                icon=str(application_icon_path(self.paths)),
+            )
             return 0
         finally:
             self._cleanup()
@@ -211,6 +217,7 @@ class DesktopApplication:
                 on_quit=self.quit,
                 lifecycle=lifecycle,
                 autostart=autostart,
+                paths=self.paths,
             )
             if self.window is not None and self.window.events.loaded.is_set():
                 self._schedule_tray_start()

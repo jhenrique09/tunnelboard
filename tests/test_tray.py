@@ -4,6 +4,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from vpnhub.app_paths import ApplicationPaths, RuntimeEnvironment
 from vpnhub.errors import VpnHubError
 from vpnhub.tray import (
     AutostartManager,
@@ -11,11 +12,12 @@ from vpnhub.tray import (
     LifecycleController,
     MacOSActionNotificationCenter,
     TrayApplication,
+    application_icon_path,
     configure_macos_accessory_application,
     configure_macos_application,
     desktop_exec,
-    generic_icon,
     safe_browser_action_url,
+    tray_icon,
 )
 
 
@@ -208,6 +210,14 @@ class DesktopTrayControllerTestCase(unittest.TestCase):
 
 
 class TrayApplicationTestCase(unittest.TestCase):
+    def test_application_icon_uses_each_platform_native_format(self):
+        root = Path(__file__).resolve().parent.parent
+        paths = ApplicationPaths(RuntimeEnvironment.CHECKOUT, root, root)
+
+        self.assertEqual(application_icon_path(paths, system="Darwin").suffix, ".icns")
+        self.assertEqual(application_icon_path(paths, system="Windows").suffix, ".ico")
+        self.assertEqual(application_icon_path(paths, system="Linux").suffix, ".png")
+
     def test_macos_notification_action_opens_the_sign_in_url(self):
         opened = []
 
@@ -425,8 +435,15 @@ class TrayApplicationTestCase(unittest.TestCase):
         self.assertNotIn("Stop", captured["labels"])
         self.assertNotIn("Quit VPN Hub UI", captured["labels"])
 
-    def test_the_placeholder_icon_has_a_native_tray_size(self):
-        self.assertEqual(generic_icon().size, (64, 64))
+    def test_reviewed_tray_icon_selects_the_interface_variant(self):
+        root = Path(__file__).resolve().parent.parent
+        paths = ApplicationPaths(RuntimeEnvironment.CHECKOUT, root, root)
+
+        dark_pixels = tray_icon(paths, dark_interface=False).tobytes()
+        white_pixels = tray_icon(paths, dark_interface=True).tobytes()
+
+        self.assertEqual(tray_icon(paths, dark_interface=False).size, (64, 64))
+        self.assertNotEqual(dark_pixels, white_pixels)
 
     def test_stop_all_connections_and_exit_cleans_network_before_quitting(self):
         server = SimpleNamespace(should_exit=False, force_exit=False)

@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 from vpnhub.desktop_packaging import (
     DesktopTarget,
+    generate_icons,
     notarize_bundle,
     read_driver_manifest,
     verify_artifact,
@@ -116,6 +117,26 @@ class DesktopBundleTestCase(unittest.TestCase):
             json.dumps(document), encoding="utf-8"
         )
         return directory, document
+
+    def test_reviewed_application_and_tray_icons_are_staged_verbatim(self):
+        source = self.root / "source-icons"
+        destination = self.root / "staged-icons"
+        source.mkdir()
+        names = (
+            "vpnhub.png",
+            "vpnhub.ico",
+            "vpnhub.icns",
+            "tray-dark.png",
+            "tray-white.png",
+        )
+        for index, name in enumerate(names):
+            (source / name).write_bytes(f"icon-{index}".encode())
+
+        generated = generate_icons(destination, source_directory=source)
+
+        self.assertEqual(set(generated), {"png", "ico", "icns", "tray_dark", "tray_white"})
+        for name in names:
+            self.assertEqual((destination / name).read_bytes(), (source / name).read_bytes())
 
     def test_downloaded_driver_input_is_validated_independently_of_directory_name(self):
         directory, expected = self.driver_input()

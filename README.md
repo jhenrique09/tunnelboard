@@ -579,6 +579,16 @@ normalmente. **Quit VPN Hub** encerra a apresentação, monitores e terminais pr
 mas não para containers nem sing-box. As ações de parada da rede permanecem
 explícitas e separadas.
 
+O aplicativo e o tray usam os assets revisados em `packaging/icons`. O tray escolhe
+o desenho monocromático branco ou escuro conforme a aparência do sistema no início
+da sessão. A GUI informa ao backend nativo o formato apropriado para cada plataforma:
+`.icns` no macOS, `.ico` no Windows e `.png` no Linux. Isso também substitui o ícone
+do Python no Dock durante o desenvolvimento desktop no macOS; a listagem de processos
+continua identificando o interpretador Python porque o modo de desenvolvimento não é
+um bundle. Na distribuição empacotada, o executável e a aplicação se chamam
+**VPN Hub**. O Windows ainda exibe subprocessos `msedgewebview2.exe` do WebView2 e o
+Linux pode depender da integração do ambiente desktop para agrupar e nomear a janela.
+
 No checkout, recursos e dados continuam na raiz do projeto. No aplicativo empacotado,
 SPA, templates, schemas, helper e imagens são recursos somente leitura, enquanto os
 dados mutáveis ficam nestes diretórios:
