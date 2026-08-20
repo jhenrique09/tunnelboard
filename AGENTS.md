@@ -127,16 +127,22 @@ evidence; it belongs to the future desktop shell, under its own review.
 1. Update `IMPLEMENTATION_PLAN.md`, in the `vpnhub-doc` repository, when scope or
    acceptance criteria change.
 2. Make the smallest coherent change that preserves the architecture invariants.
-3. Run `python3 -m unittest discover -s tests -v`.
-4. Run `python3 -m py_compile vpn.py`.
-5. Run `python3 vpn.py gen --skip-host-checks` for offline generation validation.
-6. When frontend files change, run the Svelte type, unit, and production build
+3. Run the narrowest relevant automated tests. For frontend-only changes, do not
+   run Python tests; use the frontend checks in step 7. For Python changes, run the
+   focused `unittest` modules or test classes that cover the affected behavior.
+4. Run `python3 -m unittest discover -s tests -v` only for cross-cutting changes,
+   shared contract or infrastructure changes, broad refactors, release validation,
+   or when the affected Python test scope cannot be isolated confidently.
+5. When Python source files change, run `python3 -m py_compile vpn.py`.
+6. When configuration generation changes, run
+   `python3 vpn.py gen --skip-host-checks` for offline generation validation.
+7. When frontend files change, run the Svelte type, unit, and production build
    checks defined in `web/package.json`.
-7. When desktop packaging changes, run the focused bundle tests and, on a supported
+8. When desktop packaging changes, run the focused bundle tests and, on a supported
    native host, `python scripts/build-desktop.py --version <version> --output-dir
    <directory> --unsigned`; never use a target override to simulate cross-build.
-8. Inspect `git status --short` and ensure no sensitive file is tracked.
-9. Create an atomic Git commit for the completed operation.
+9. Inspect `git status --short` and ensure no sensitive file is tracked.
+10. Create an atomic Git commit for the completed operation.
 
 Automated validation must not start a VPN container, install system files, restart
 services, alter host routes, or create a TUN interface. Those operations require an
