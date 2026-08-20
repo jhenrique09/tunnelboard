@@ -579,9 +579,10 @@ remove da sessão atual; habilitá-lo o inicia sem reiniciar o aplicativo. Com o
 habilitado, fechar a janela apenas a esconde; sem ele, a janela fecha normalmente.
 **Quit VPN Hub** encerra a apresentação, monitores e terminais próprios,
 mas não para containers nem sing-box. As ações de parada da rede permanecem
-explícitas e separadas. No macOS, fechar a janela ou usar `Command+W` mantém o tray;
-um Quit explícito pelo Dock, pelo menu da aplicação ou com `Command+Q` encerra também
-o tray, seguindo a convenção nativa sem alterar o estado da rede.
+explícitas e separadas. No macOS, fechar a janela ou usar `Command+W` mantém somente
+o tray visível e remove o aplicativo do Dock; abrir a janela pelo tray restaura o
+ícone do Dock. Um Quit explícito pelo Dock, pelo menu da aplicação ou com `Command+Q`
+encerra também o tray, seguindo a convenção nativa sem alterar o estado da rede.
 
 Nos cards, **Restart** só fica disponível quando o processo do container está em
 execução. **Manage routes** permanece como ação direta; logs e ferramentas de debug

@@ -41,6 +41,7 @@ class FakeWindow:
             closing=Event(),
             closed=Event(),
             before_load=Event(),
+            shown=Event(),
             loaded=Event(),
         )
         self.shown = 0
@@ -79,6 +80,7 @@ class FakeWebView:
     def start(self, callback, **options):
         self.started_options = options
         callback()
+        self.window.events.shown.emit()
         for _index in range(self.load_count):
             self.window.events.loaded.emit()
 
@@ -160,10 +162,17 @@ class DesktopApplicationTestCase(unittest.TestCase):
 
     def application(
         self, *, tray_only=False, dev_url=None, policies=None, load_count=1,
-        show_in_tray=True
+        show_in_tray=True, termination_handlers=None
     ):
         FakeDomain.show_in_tray = show_in_tray
         webview = FakeWebView(load_count=load_count)
+
+        def install_termination_handler(callback):
+            if termination_handlers is None:
+                return None
+            termination_handlers.append(callback)
+            return object()
+
         app = DesktopApplication(
             paths=self.paths,
             tray_only=tray_only,
@@ -175,7 +184,7 @@ class DesktopApplicationTestCase(unittest.TestCase):
             macos_application_factory=lambda *, accessory: (
                 policies.append(accessory) if policies is not None else None
             ),
-            macos_termination_handler=lambda _on_quit: None,
+            macos_termination_handler=install_termination_handler,
             desktop_scheduler=lambda callback: callback(),
         )
         return app, webview
@@ -206,46 +215,57 @@ class DesktopApplicationTestCase(unittest.TestCase):
         tray_policies = []
 
         self.application(policies=manual_policies)[0].run()
-        self.application(tray_only=True, policies=tray_policies)[0].run()
+        tray_application, _webview = self.application(
+            tray_only=True, policies=tray_policies
+        )
+        tray_application.run()
+        tray_application.open_window()
 
         self.assertEqual(manual_policies, [False])
-        self.assertEqual(tray_policies, [True])
+        self.assertEqual(tray_policies, [True, False])
 
     def test_vite_reload_does_not_start_a_second_tray_icon(self):
         policies = []
-        application, _webview = self.application(policies=policies, load_count=2)
+        termination_handlers = []
+        application, _webview = self.application(
+            policies=policies,
+            load_count=2,
+            termination_handlers=termination_handlers,
+        )
 
         application.run()
 
         self.assertEqual(policies, [False])
+        self.assertEqual(len(termination_handlers), 1)
 
     def test_close_hides_without_quitting_and_quit_does_not_stop_network(self):
-        application, webview = self.application()
+        policies = []
+        application, webview = self.application(policies=policies)
         application.window = FakeWindow(application.url)
         application.tray = FakeTray()
-        tray = application.tray
 
         self.assertFalse(application._on_closing())
+        application.open_window()
         application.quit()
 
         self.assertEqual(application.window.hidden, 1)
+        self.assertEqual(application.window.shown, 1)
         self.assertEqual(application.window.destroyed, 1)
-        self.assertEqual(tray.stopped, 1)
-        self.assertIsNone(application.tray)
+        self.assertEqual(policies, [True, False])
+        self.assertIsNotNone(application.tray)
 
-    def test_native_quit_closes_the_window_and_tray_once(self):
+    def test_native_quit_allows_appkit_to_close_the_window_and_tray(self):
         application, _webview = self.application()
         application.window = FakeWindow(application.url)
         application.tray = FakeTray()
-        tray = application.tray
 
         application._on_native_quit()
         application._on_native_quit()
 
         self.assertTrue(application._quitting)
-        self.assertEqual(application.window.destroyed, 1)
-        self.assertEqual(tray.stopped, 1)
-        self.assertIsNone(application.tray)
+        self.assertTrue(application._on_closing())
+        self.assertEqual(application.window.destroyed, 0)
+        self.assertIsNotNone(application.tray)
 
     def test_disabling_tray_closes_normally_and_keeps_login_launch_visible(self):
         policies = []

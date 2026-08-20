@@ -137,6 +137,8 @@ class DesktopApplication:
         self._quit_lock = threading.Lock()
         self._tray_start_lock = threading.Lock()
         self._tray_start_scheduled = False
+        self._termination_handler_scheduled = False
+        self._dock_hidden = False
         self._approved_origin: tuple[str, str, int | None] | None = None
         self._macos_termination_delegate: Any | None = None
 
@@ -184,6 +186,7 @@ class DesktopApplication:
             self.window.events.closing += self._on_closing
             self.window.events.closed += self._on_closed
             self.window.events.before_load += self._before_load
+            self.window.events.shown += self._on_shown
             self.window.events.loaded += self._on_loaded
             webview.start(
                 self._started,
@@ -196,8 +199,20 @@ class DesktopApplication:
             self._cleanup()
 
     def open_window(self) -> None:
+        if self._dock_hidden:
+            self.desktop_scheduler(self._show_window)
+            return
+        self._show_window()
+
+    def _show_window(self) -> None:
         if self.window is None:
             return
+        if self._dock_hidden:
+            try:
+                self.macos_application_factory(accessory=False)
+            except (OSError, VpnHubError):
+                pass
+            self._dock_hidden = False
         try:
             self.window.show()
             self.window.restore()
@@ -206,32 +221,26 @@ class DesktopApplication:
 
     def quit(self) -> None:
         """End the desktop presentation without changing the network state."""
+        if not self._begin_quit():
+            return
+        if self.window is not None:
+            try:
+                self.window.destroy()
+            except Exception:
+                pass
+
+    def _begin_quit(self) -> bool:
         with self._quit_lock:
             if self._quitting:
-                return
+                return False
             self._quitting = True
-            tray = self.tray
-            self.tray = None
-            window = self.window
         with self._tray_start_lock:
             self._tray_start_scheduled = False
-        if tray is not None:
-            try:
-                tray.stop()
-            except Exception:
-                pass
-        if window is not None:
-            try:
-                window.destroy()
-            except Exception:
-                pass
+        return True
 
     def _started(self) -> None:
         if self.application is None:
             return
-        self._macos_termination_delegate = self.macos_termination_handler(
-            self._on_native_quit
-        )
         preferences = self.application.application_preferences()
         if preferences["show_in_tray"]:
             self._create_tray()
@@ -245,6 +254,22 @@ class DesktopApplication:
 
     def _on_loaded(self) -> None:
         self._schedule_tray_start()
+
+    def _on_shown(self) -> None:
+        self._schedule_termination_handler()
+
+    def _schedule_termination_handler(self) -> None:
+        if self._termination_handler_scheduled:
+            return
+        self._termination_handler_scheduled = True
+        self.desktop_scheduler(self._install_termination_handler)
+
+    def _install_termination_handler(self) -> None:
+        if self._quitting:
+            return
+        self._macos_termination_delegate = self.macos_termination_handler(
+            self._on_native_quit
+        )
 
     def _schedule_tray_start(self) -> None:
         if self.tray is None or self._quitting:
@@ -260,6 +285,7 @@ class DesktopApplication:
         if scheduled_tray is None or scheduled_tray is not self.tray or self._quitting:
             return
         macos_application = self.macos_application_factory(accessory=self.tray_only)
+        self._dock_hidden = self.tray_only
         scheduled_tray.start(macos_application=macos_application)
 
     def _create_tray(self) -> None:
@@ -303,8 +329,8 @@ class DesktopApplication:
             self.tray.notify(title, message, action_url)
 
     def _on_native_quit(self) -> None:
-        """Handle macOS Dock/App-menu Quit like every explicit Quit action."""
-        self.quit()
+        """Allow AppKit to complete an explicit Dock/App-menu termination."""
+        self._begin_quit()
 
     def _on_closing(self) -> bool:
         if self._quitting:
@@ -313,6 +339,11 @@ class DesktopApplication:
             return True
         if self.window is not None:
             self.window.hide()
+        self._dock_hidden = True
+        try:
+            self.macos_application_factory(accessory=True)
+        except (OSError, VpnHubError):
+            pass
         return False
 
     def _on_closed(self) -> None:
