@@ -179,6 +179,41 @@ class DesktopBridgeTestCase(unittest.TestCase):
         self.assertFalse(mismatch["ok"])
         self.assertEqual(list((self.root / "data/staging/desktop-uploads").iterdir()), [])
 
+    def test_bridge_preserves_the_shared_support_file_limit(self):
+        references = []
+        for index in range(32):
+            started = self.bridge.upload_begin(
+                self.session.token,
+                self.correlation,
+                f"support-{index}.pem",
+                1,
+                "support",
+            )
+            upload_id = started["result"]["upload_id"]
+            completed = self.bridge.upload_chunk(
+                self.session.token,
+                self.correlation,
+                upload_id,
+                base64.b64encode(b"x").decode("ascii"),
+                True,
+            )
+            self.assertTrue(completed["ok"])
+            references.append({"upload_id": upload_id})
+
+        result = self.bridge.invoke(
+            self.session.token,
+            self.correlation,
+            "create_vpn",
+            {
+                "name": "customer-a",
+                "driver": "pangolin",
+                "support_files": references,
+            },
+        )
+
+        self.assertTrue(result["ok"])
+        self.assertEqual(len(self.application.created.support_files), 32)
+
     def test_importing_bridge_does_not_import_fastapi_or_uvicorn(self):
         result = subprocess.run(
             [

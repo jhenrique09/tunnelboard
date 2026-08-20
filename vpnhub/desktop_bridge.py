@@ -15,6 +15,7 @@ from .application_models import (
     UpdateVpnInput,
     UploadedFile,
 )
+from .clients import MAX_SUPPORT_FILES
 from .desktop_security import (
     DesktopSession,
     DesktopUploadStore,
@@ -338,7 +339,7 @@ class DesktopBridge:
     def _uploaded_many(self, value: object) -> tuple[UploadedFile, ...]:
         if value is None:
             return ()
-        if not isinstance(value, list) or len(value) > 16:
+        if not isinstance(value, list) or len(value) > MAX_SUPPORT_FILES:
             raise VpnHubError("support upload references are invalid")
         return tuple(self._uploaded(item) for item in value if item is not None)
 
