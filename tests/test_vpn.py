@@ -467,6 +467,23 @@ class VpnHubTestCase(unittest.TestCase):
         self.assertLess(direct_dns, wildcard_dns)
         self.assertLess(direct_route, wildcard_route)
 
+    def test_fortinet_certificate_pin_is_validated_before_container_generation(self):
+        client = {
+            "name": "customer-a",
+            "index": 3,
+            "driver": "fortinet",
+            "authentication": "saml",
+            "driver_config": {
+                "gateway": "vpn.department.example",
+                "trusted_cert": "not-a-sha256-digest",
+            },
+            "routes": [],
+            "internal_dns": None,
+        }
+
+        with self.assertRaisesRegex(vpn.VpnHubError, "trusted_cert.*64 hexadecimal"):
+            self.write_config(base_config([client]))
+
     def test_profile_gateway_uses_the_same_direct_bootstrap_rule(self):
         self.write_client_files(
             profile="client\nremote vpn.service.example.com 443 tcp\n"

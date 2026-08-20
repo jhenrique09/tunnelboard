@@ -119,6 +119,16 @@ class IntegratedWebServerTestCase(unittest.TestCase):
         self.assertIn("GatewayCertificateDialog", page)
         self.assertNotIn("suggestedFingerprint", page)
 
+    def test_gateway_certificate_pin_is_internal_and_preserved_by_connection_edits(self):
+        root = Path(__file__).resolve().parent.parent
+        types = (root / "web/src/lib/vpnTypes.ts").read_text(encoding="utf-8")
+        settings = (
+            root / "web/src/lib/components/ConnectionSettingsDialog.svelte"
+        ).read_text(encoding="utf-8")
+
+        self.assertNotIn("name: 'trusted_cert'", types)
+        self.assertIn("config.trusted_cert = trustedCertificate", settings)
+
     def test_macos_launcher_detaches_without_holding_a_terminal(self):
         root = Path(__file__).resolve().parent.parent
         launcher = (root / "scripts/start-vpnhub.sh").read_text(encoding="utf-8")

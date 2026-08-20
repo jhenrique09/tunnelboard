@@ -98,6 +98,12 @@ describe('gatewayFields', () => {
       );
     }
   });
+
+  it('keeps the Fortinet certificate pin out of editable gateway fields', () => {
+    expect(
+      gatewayFields(fortinetDriver, 'saml').some((field) => field.name === 'trusted_cert')
+    ).toBe(false);
+  });
 });
 
 describe('start and stop availability', () => {

@@ -64,6 +64,7 @@ DEFAULT_CONTAINER_RESOLV_CONF = (
 # references a certificate by relative name is rewritten to this prefix.
 DRIVER_MOUNT_PREFIX = "/vpnhub/config"
 CLIENT_NAME_RE = re.compile(r"^[a-z][a-z0-9-]{0,62}$")
+CERTIFICATE_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 IMAGE_RE = re.compile(r"^[a-z0-9][a-z0-9./_-]*:[A-Za-z0-9][A-Za-z0-9_.-]*$")
 DOMAIN_RE = re.compile(
     r"^(?=.{1,253}\.?$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+"
@@ -422,6 +423,15 @@ def parse_clients(items: list[Any]) -> tuple[Client, ...]:
         if descriptor.endpoint_option:
             configured_endpoint(descriptor, driver_options)
         if driver_kind == "fortinet":
+            trusted_certificate = driver_options.get("trusted_cert")
+            if trusted_certificate is not None and (
+                not isinstance(trusted_certificate, str)
+                or CERTIFICATE_SHA256_RE.fullmatch(trusted_certificate) is None
+            ):
+                raise VpnHubError(
+                    f"{label}.driver_config.trusted_cert must be a lowercase "
+                    "SHA-256 digest with exactly 64 hexadecimal characters"
+                )
             reconnect_interval = driver_options.get(
                 "persistent_interval", DEFAULT_FORTINET_RECONNECT_INTERVAL
             )

@@ -205,14 +205,6 @@ const GATEWAY_FIELDS: Record<string, GatewayField[]> = {
       kind: 'text'
     },
     {
-      name: 'trusted_cert',
-      label: 'Saved gateway certificate SHA-256',
-      hint:
-        'Saved automatically on first use. Changing it later requires explicit confirmation.',
-      required: false,
-      kind: 'text'
-    },
-    {
       name: 'sso_port',
       label: 'Single sign-on callback port',
       hint:
