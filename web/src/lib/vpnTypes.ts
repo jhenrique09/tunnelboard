@@ -96,18 +96,33 @@ export function canRemoveContainer(vpn: VpnSummary): boolean {
 /**
  * A pending sign-in that actually needs the operator, or null.
  *
- * Mirrors `AuthCoordinator._answer_from_store`: a password request on a connection
- * with a credential stored locally is answered by the host, with nobody asked
- * anything. Offering it to the operator invites them to duplicate work the host is
- * already doing — and to doubt whether the credential they saved is really there.
- * Everything else — a one-time code, a key passphrase, a browser sign-in — is by
- * definition theirs to produce.
+ * Suppress only the exact password challenge whose bounded vault lookup is active.
+ * A configured reference alone is insufficient: its item may be missing, corrupt,
+ * locked, or denied, in which case the operator must still see the live challenge.
  */
 export function pendingOperatorSignIn(vpn: VpnSummary): AuthChallenge | null {
   const challenge = vpn.challenge;
   if (!challenge) return null;
-  if (challenge.method === 'password' && vpn.credentials_configured) return null;
+  if (challenge.method === 'password' && vpn.automatic_credential_lookup_pending) return null;
   return challenge;
+}
+
+export function credentialLookupWarning(vpn: VpnSummary): string | null {
+  switch (vpn.automatic_credential_lookup_error) {
+    case 'not_found':
+      return 'The stored credential item is missing. Enter a one-time answer, replace the stored credentials, or remove the stale reference.';
+    case 'corrupt':
+      return 'The stored credential item is invalid. Enter a one-time answer, then replace or remove it.';
+    case 'locked_or_denied':
+      return 'The credential vault is locked or access was cancelled. Unlock or authorize it, retry, or enter a one-time answer.';
+    case 'dependency_missing':
+    case 'service_unavailable':
+      return 'Secure credential storage is unavailable. Restore the operating-system vault service or enter a one-time answer.';
+    case 'operation_failed':
+      return 'The credential vault could not load this item. Retry or enter a one-time answer.';
+    default:
+      return null;
+  }
 }
 
 /**

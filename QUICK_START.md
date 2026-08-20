@@ -420,8 +420,10 @@ workflow artifacts; no build step pushes or pulls them through a registry.
 - `clients.json` is the local, ignored configuration source of truth. The bootstrap,
   API, or CLI creates it from the template on first use and never overwrites an
   existing file.
-- Imported profiles, credentials, certificates, and keys stay under
-  `clients/<client>/`.
+- Imported profiles, certificates, and keys stay under `clients/<client>/`.
+- Durable usernames and passwords stay in the logged-in user's native credential
+  vault: Keychain on macOS, local-machine Credential Manager on Windows, and Secret
+  Service in a Linux desktop D-Bus session. There is no file or environment fallback.
 - Operational state and the managed sing-box binary stay under `data/`.
 - Generated Compose, sing-box and driver configuration stay under `generated/`. The
   per-connection `driver.json` is written there and mounted read-only; it never
@@ -440,7 +442,10 @@ state moves to platform AppData:
 
 The first packaged run copies `clients.example.json` atomically to `clients.json`
 without replacing an existing file. Upgrades reuse AppData. Uninstalling the bundle
-does not delete it automatically; remove that directory only after reviewing any
-profiles, credentials, generated configuration, logs, and database it contains.
+does not delete AppData or credential-vault items automatically. Remove connections
+explicitly before uninstalling when their stored credentials should also be deleted.
+
+Legacy `.env` credential files are not supported, read, migrated, or deleted. Remove
+development-only leftovers yourself or reset the local AppData root before starting.
 
 Sensitive and generated paths are ignored by Git. Do not force-add them.

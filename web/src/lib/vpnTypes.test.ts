@@ -14,6 +14,7 @@ import {
   canRestart,
   canStart,
   canStop,
+  credentialLookupWarning,
   formatCountdown,
   identityWarning,
   isBrowserSignIn,
@@ -193,8 +194,8 @@ describe('identityWarning', () => {
 describe('pendingOperatorSignIn', () => {
   const challenge = (method: AuthMethod) =>
     ({ id: 'c'.repeat(22), method, prompt: '', expires_in: 300, client: 'a', interactive: true, fields: [], sign_in_url: null, callback_port: null, gateway_certificate_sha256: null }) as AuthChallenge;
-  const vpn = (method: AuthMethod, credentials_configured: boolean) =>
-    ({ challenge: challenge(method), credentials_configured }) as VpnSummary;
+  const vpn = (method: AuthMethod, automatic_credential_lookup_pending: boolean) =>
+    ({ challenge: challenge(method), automatic_credential_lookup_pending }) as VpnSummary;
 
   it('does not ask for a password the host answers from the store', () => {
     // The coordinator answers this one without anyone being asked; offering it invites
@@ -202,7 +203,7 @@ describe('pendingOperatorSignIn', () => {
     expect(pendingOperatorSignIn(vpn('password', true))).toBeNull();
   });
 
-  it('asks for a password when nothing is stored', () => {
+  it('asks for a password after the vault lookup is no longer pending', () => {
     expect(pendingOperatorSignIn(vpn('password', false))).not.toBeNull();
   });
 
@@ -214,6 +215,16 @@ describe('pendingOperatorSignIn', () => {
 
   it('asks nothing when nothing is pending', () => {
     expect(pendingOperatorSignIn({ challenge: null } as VpnSummary)).toBeNull();
+  });
+});
+
+describe('credentialLookupWarning', () => {
+  it('offers recovery without exposing a backend or item reference', () => {
+    const warning = credentialLookupWarning({ automatic_credential_lookup_error: 'not_found' } as VpnSummary) ?? '';
+    expect(warning).toContain('one-time answer');
+    expect(warning).toContain('replace');
+    expect(warning).not.toContain('keyring');
+    expect(warning).not.toContain('vpn_');
   });
 });
 

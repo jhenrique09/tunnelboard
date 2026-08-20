@@ -7,6 +7,7 @@ from pathlib import Path
 
 from vpnhub.api import create_app
 from vpnhub.application import VpnHubApplication
+from vpnhub.application_models import CreateVpnInput, UpdateVpnInput, UploadedFile
 from vpnhub.operations import OperationExecutor, OperationStore
 from vpnhub.prerequisites import CheckResult, PrerequisiteReport
 from vpnhub.preferences import ApplicationPreferences
@@ -40,6 +41,26 @@ class VpnHubApplicationTestCase(unittest.TestCase):
     def tearDown(self):
         self.executor.shutdown()
         self.temporary.cleanup()
+
+    def test_transport_inputs_have_secret_free_representations(self):
+        profile = UploadedFile("alpha.ovpn", b"private profile")
+        created = CreateVpnInput(
+            "alpha", "private-user", "private-password", profile=profile
+        )
+        updated = UpdateVpnInput(
+            "alpha",
+            "password",
+            {},
+            credentials="replace",
+            username="private-user",
+            password="private-password",
+            profile=profile,
+        )
+
+        rendered = repr(profile) + repr(created) + repr(updated)
+        self.assertNotIn("private-user", rendered)
+        self.assertNotIn("private-password", rendered)
+        self.assertNotIn("private profile", rendered)
 
     def test_facade_owns_transport_neutral_system_and_prerequisite_operations(self):
         calls = []

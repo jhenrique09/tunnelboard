@@ -184,6 +184,9 @@ export interface VpnSummary {
   challenge: AuthChallenge | null;
   socks_port: number;
   credentials_configured: boolean;
+  credential_store: 'available' | 'dependency_missing' | 'service_unavailable' | 'locked_or_denied' | 'operation_failed';
+  automatic_credential_lookup_pending: boolean;
+  automatic_credential_lookup_error: 'dependency_missing' | 'service_unavailable' | 'locked_or_denied' | 'not_found' | 'corrupt' | 'operation_failed' | null;
   status: VpnStatus;
   health: string | null;
   socks_reachable: boolean;

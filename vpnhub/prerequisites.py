@@ -21,6 +21,7 @@ from .core import (
     local_interface_networks,
     parse_sing_box_version,
 )
+from .credentials import CredentialStore, CredentialStoreReadiness, create_credential_store
 from .errors import VpnHubError
 from .macos_helper import trusted_system_python
 from .runtime import RuntimeAdapter, inspect_runtime_availability, resolve_runtime
@@ -141,11 +142,35 @@ def check_prerequisites(
     runtime_preference: str = "auto",
     runner: CommandRunner = command_runner,
     runtime_resolver: RuntimeResolver | None = None,
+    credential_store: CredentialStore | None = None,
 ) -> PrerequisiteReport:
     checks: list[CheckResult] = []
     project_root = config_path.resolve().parent
     system = platform.system()
     architecture = platform.machine()
+
+    vault = credential_store or create_credential_store()
+    vault_state = vault.readiness()
+    vault_ready = vault_state is CredentialStoreReadiness.AVAILABLE
+    checks.append(
+        CheckResult(
+            "credential_vault",
+            "ready" if vault_ready else "missing",
+            False,
+            (
+                "Operating-system credential vault is available"
+                if vault_ready
+                else f"Secure credential storage is unavailable ({vault_state.value})"
+            ),
+            (
+                None
+                if vault_ready
+                else "Install the credentials dependency and make the current user's "
+                "native credential service available; VPN Hub will not install or start it."
+            ),
+            details={"state": vault_state.value},
+        )
+    )
 
     if system in {"Darwin", "Linux", "Windows"}:
         checks.append(CheckResult("platform", "ready", True, f"Supported platform: {system}"))

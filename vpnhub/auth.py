@@ -13,25 +13,22 @@ nobody is asked anything.
 
 from __future__ import annotations
 
-import re
+import threading
 import time
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any, Callable, Mapping
 
 from vpnhub_tunnel_contract import AuthMethod, Challenge, TunnelState
 
 from .core import Client, Settings
+from .credentials import (
+    CredentialStore,
+    CredentialStoreError,
+    CredentialStoreOutcome,
+)
 from .errors import VpnHubError
 from .tunnel import TunnelAdapter, interactive_sign_in_lock
 
-
-# The ignored `.env` compatibility store. Future desktop builds should prefer the
-# operating-system keychain; until then this is where a password already lives.
-ENV_LINE_RE = re.compile(r'^\s*(?:export\s+)?([A-Z0-9_]{1,64})\s*=\s*(.*)\s*$')
-USERNAME_KEYS = ("OPENVPN_USER", "VPN_USERNAME", "FORTIVPN_USER")
-PASSWORD_KEYS = ("OPENVPN_PASSWORD", "VPN_PASSWORD", "FORTIVPN_PASSWORD")
-MAX_ENV_BYTES = 64 * 1024
 
 CHALLENGE_POLL_INTERVAL = 1.0
 DEFAULT_CHALLENGE_TIMEOUT = 180.0
@@ -47,45 +44,6 @@ SETTLE_GRACE = 30.0
 # sign-in pending" is how a start hands over to the readiness wait while a credential
 # nobody is going to deliver holds the endpoint closed.
 UNSETTLED_STATES = frozenset({TunnelState.STARTING, TunnelState.CONNECTING})
-
-
-def read_env_credentials(project_root: Path, client: Client) -> dict[str, str]:
-    """Read the stored username and password, or return nothing.
-
-    Values are returned to the caller and never logged, echoed, or written back.
-    """
-    path = project_root / "clients" / client.name / ".env"
-    try:
-        if path.is_symlink() or path.stat().st_size > MAX_ENV_BYTES:
-            return {}
-        text = path.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError):
-        return {}
-    values: dict[str, str] = {}
-    for line in text.splitlines():
-        if not line.strip() or line.lstrip().startswith("#"):
-            continue
-        match = ENV_LINE_RE.match(line)
-        if not match:
-            continue
-        raw = match.group(2).strip()
-        if len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in "\"'":
-            raw = raw[1:-1]
-        values[match.group(1)] = raw
-    credentials: dict[str, str] = {}
-    for key in USERNAME_KEYS:
-        if values.get(key):
-            credentials["username"] = values[key]
-            break
-    for key in PASSWORD_KEYS:
-        if values.get(key):
-            credentials["password"] = values[key]
-            break
-    return credentials if credentials.get("password") else {}
-
-
-def has_stored_credentials(project_root: Path, client: Client) -> bool:
-    return bool(read_env_credentials(project_root, client))
 
 
 @dataclass(frozen=True)
@@ -170,15 +128,34 @@ class AuthCoordinator:
     def __init__(
         self,
         tunnels: TunnelAdapter,
-        project_root: Path,
+        credential_store: CredentialStore,
         *,
         sleep: Callable[[float], None] = time.sleep,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self.tunnels = tunnels
-        self.project_root = project_root
+        self.credentials = credential_store
         self._sleep = sleep
         self._clock = clock
+        self._lookup_lock = threading.Lock()
+        self._pending_lookups: set[tuple[str, str]] = set()
+        self._lookup_failures: dict[tuple[str, str], str] = {}
+
+    def lookup_pending(self, client: str, challenge: str) -> bool:
+        with self._lookup_lock:
+            return (client, challenge) in self._pending_lookups
+
+    def lookup_failure(self, client: str, challenge: str) -> str | None:
+        with self._lookup_lock:
+            return self._lookup_failures.get((client, challenge))
+
+    def _clear_lookup_state(self, client: str, challenge: str | None = None) -> None:
+        with self._lookup_lock:
+            if challenge is not None:
+                self._lookup_failures.pop((client, challenge), None)
+                return
+            for marker in [item for item in self._lookup_failures if item[0] == client]:
+                self._lookup_failures.pop(marker, None)
 
     def submit(
         self,
@@ -189,6 +166,7 @@ class AuthCoordinator:
     ) -> None:
         """Forward the operator's answer. Single use and expiry are the driver's."""
         self.tunnels.submit_auth(settings, client, challenge_id, fields)
+        self._clear_lookup_state(client.name, challenge_id)
 
     def cancel(self, settings: Settings, client: Client, challenge_id: str) -> None:
         self.tunnels.cancel_auth(settings, client, challenge_id)
@@ -210,6 +188,8 @@ class AuthCoordinator:
         deadline = started + timeout
         settle_deadline = started + min(SETTLE_GRACE, timeout)
         answered: set[str] = set()
+        lookup_attempted: set[str] = set()
+        lookup_failures: dict[str, CredentialStoreError] = {}
         challenge_seen = False
         holding_lock = False
         lock = interactive_sign_in_lock()
@@ -224,6 +204,7 @@ class AuthCoordinator:
                         # has ended; retaining the old 30-second settle grace keeps
                         # the start operation and its UI controls stuck after the
                         # container has already exited.
+                        self._clear_lookup_state(client.name)
                         return
                     # Not answering yet, or still deciding. Bounded, then handed to
                     # the caller's readiness wait, which is where a container that
@@ -233,6 +214,7 @@ class AuthCoordinator:
                     self._sleep(CHALLENGE_POLL_INTERVAL)
                     continue
                 if observation.state is not TunnelState.AUTH_REQUIRED:
+                    self._clear_lookup_state(client.name)
                     return
                 challenge = observation.challenge
                 if challenge is None:
@@ -248,7 +230,19 @@ class AuthCoordinator:
                     self._sleep(CHALLENGE_POLL_INTERVAL)
                     continue
 
-                stored = self._answer_from_store(client, challenge)
+                stored: dict[str, str] = {}
+                lookup_error = lookup_failures.get(challenge.id)
+                if challenge.id not in lookup_attempted:
+                    lookup_attempted.add(challenge.id)
+                    try:
+                        stored = self._answer_from_store(client, challenge)
+                    except CredentialStoreError as error:
+                        lookup_error = error
+                        lookup_failures[challenge.id] = error
+                        with self._lookup_lock:
+                            self._lookup_failures[(client.name, challenge.id)] = (
+                                error.outcome.value
+                            )
                 if stored:
                     answered.add(challenge.id)
                     update(
@@ -274,6 +268,8 @@ class AuthCoordinator:
                     (
                         "Waiting for gateway certificate confirmation"
                         if challenge.gateway_certificate_sha256 is not None
+                        else "Stored credentials could not be loaded; enter a one-time answer"
+                        if lookup_error is not None
                         else challenge.prompt
                         or f'Waiting for you to sign in to "{client.name}"'
                     ),
@@ -300,4 +296,20 @@ class AuthCoordinator:
             return {}
         if challenge.method is not AuthMethod.PASSWORD:
             return {}
-        return read_env_credentials(self.project_root, client)
+        if client.credential_ref is None:
+            return {}
+        marker = (client.name, challenge.id)
+        with self._lookup_lock:
+            self._pending_lookups.add(marker)
+        try:
+            credential = self.credentials.get(client.credential_ref)
+            if credential is None:
+                raise CredentialStoreError(
+                    CredentialStoreOutcome.NOT_FOUND,
+                    "get",
+                    client.credential_ref,
+                )
+            return {"username": credential.username, "password": credential.password}
+        finally:
+            with self._lookup_lock:
+                self._pending_lookups.discard(marker)

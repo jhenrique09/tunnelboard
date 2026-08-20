@@ -11,7 +11,7 @@
     Trash2
   } from '@lucide/svelte';
   import type { VpnSummary } from '$lib/api/types';
-  import { authPrompt, canRemoveContainer, canRestart, canStart, canStop, identityWarning, isContainerRunning, pendingOperatorSignIn } from '$lib/vpnTypes';
+  import { authPrompt, canRemoveContainer, canRestart, canStart, canStop, credentialLookupWarning, identityWarning, isContainerRunning, pendingOperatorSignIn } from '$lib/vpnTypes';
   import StatusBadge from './StatusBadge.svelte';
 
   let {
@@ -95,6 +95,7 @@
 
   {#if runtimeAvailable && operatorChallenge}
     <div class="sign-in">
+      {#if credentialLookupWarning(vpn)}<p class="last-error">{credentialLookupWarning(vpn)}</p>{/if}
       <p>{operatorChallenge.gateway_certificate_sha256 ? 'Confirm the new gateway certificate to continue.' : authPrompt(operatorChallenge)}</p>
       <button class="button" onclick={() => onsignin(vpn)}>
         {operatorChallenge.gateway_certificate_sha256 ? 'Review certificate' : operatorChallenge.fields.length === 0 ? 'Open sign-in page' : 'Sign in'}

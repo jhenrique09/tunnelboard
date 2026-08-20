@@ -6,6 +6,7 @@ from pathlib import Path
 
 from vpnhub.clients import ClientFileStore, ClientImport, ClientService, ClientUpdate
 from vpnhub.errors import VpnHubError
+from vpnhub.credentials import MemoryCredentialStore
 from vpnhub.storage import ConfigRepository
 
 
@@ -45,7 +46,25 @@ AZURE_PROFILE = b"""<?xml version="1.0" encoding="utf-8"?>
 
 
 class ClientServiceTestCase(unittest.TestCase):
-    def make_service(self, temporary, generator=None):
+    class UncertainStore(MemoryCredentialStore):
+        def __init__(self):
+            super().__init__()
+            self.replace_failures = 0
+            self.delete_failures = 0
+
+        def replace(self, reference, credential):
+            super().replace(reference, credential)
+            if self.replace_failures:
+                self.replace_failures -= 1
+                raise VpnHubError("uncertain credential replace")
+
+        def delete(self, reference):
+            super().delete(reference)
+            if self.delete_failures:
+                self.delete_failures -= 1
+                raise VpnHubError("uncertain credential delete")
+
+    def make_service(self, temporary, generator=None, credential_store=None):
         root = Path(temporary)
         (root / "clients").mkdir()
         config = root / "clients.json"
@@ -54,7 +73,10 @@ class ClientServiceTestCase(unittest.TestCase):
         if generator:
             arguments["generator"] = generator
         return root, config, ClientService(
-            ConfigRepository(config), ClientFileStore(root), **arguments
+            ConfigRepository(config),
+            ClientFileStore(root),
+            credential_store or MemoryCredentialStore(),
+            **arguments,
         )
 
     def test_create_persists_profile_credentials_and_empty_routes(self):
@@ -69,12 +91,15 @@ class ClientServiceTestCase(unittest.TestCase):
             self.assertEqual(client.subnets, ())
             self.assertEqual(warnings, [])
             profile = root / "clients/alpha/alpha.ovpn"
-            credentials = root / "clients/alpha/.env"
             self.assertTrue(profile.is_file())
             self.assertNotIn("secret value", profile.read_text(encoding="utf-8"))
-            self.assertIn('VPN_PASSWORD="secret value"', credentials.read_text())
-            self.assertEqual(stat.S_IMODE(credentials.stat().st_mode), 0o600)
+            self.assertFalse((root / "clients/alpha/.env").exists())
+            self.assertIsNotNone(client.credential_ref)
+            stored = service.credentials.get(client.credential_ref)
+            self.assertEqual(stored.username, "alice")
+            self.assertEqual(stored.password, "secret value")
             document = json.loads(config.read_text(encoding="utf-8"))
+            self.assertEqual(document["clients"][0]["credential_ref"], client.credential_ref)
             self.assertEqual(document["clients"][0]["routes"], [])
             self.assertTrue((root / "generated/clients/alpha/compose.yaml").is_file())
 
@@ -204,19 +229,161 @@ class ClientServiceTestCase(unittest.TestCase):
             root, config, service = self.make_service(temporary, fail_generation)
             before = config.read_bytes()
             with self.assertRaisesRegex(VpnHubError, "generation failed"):
-                service.create(ClientImport("alpha", "alpha.ovpn", PROFILE))
+                service.create(
+                    ClientImport("alpha", "alpha.ovpn", PROFILE, "alice", "secret")
+                )
             self.assertEqual(json.loads(config.read_bytes()), json.loads(before))
             self.assertFalse((root / "clients/alpha").exists())
+            self.assertEqual(service.credentials.items, {})
 
-    def test_credentials_must_be_complete_and_single_line(self):
+    def test_uncertain_create_write_is_reconciled_without_an_orphan(self):
+        store = self.UncertainStore()
+        store.replace_failures = 1
+        with tempfile.TemporaryDirectory() as temporary:
+            _root, config, service = self.make_service(
+                temporary, credential_store=store
+            )
+
+            with self.assertRaisesRegex(VpnHubError, "uncertain credential replace"):
+                service.create(
+                    ClientImport("alpha", "alpha.ovpn", PROFILE, "alice", "secret")
+                )
+
+            self.assertEqual(json.loads(config.read_text())["clients"], [])
+            self.assertEqual(store.items, {})
+
+    def test_uncertain_replace_restores_the_previous_credential(self):
+        store = self.UncertainStore()
+        with tempfile.TemporaryDirectory() as temporary:
+            _root, _config, service = self.make_service(
+                temporary, credential_store=store
+            )
+            created, _warnings = service.create(
+                ClientImport("alpha", "alpha.ovpn", PROFILE, "alice", "old secret")
+            )
+            store.replace_failures = 1
+
+            with self.assertRaisesRegex(VpnHubError, "uncertain credential replace"):
+                service.update(
+                    "alpha",
+                    ClientUpdate(
+                        name="alpha",
+                        authentication="password",
+                        credentials="replace",
+                        username="bob",
+                        password="new secret",
+                    ),
+                )
+
+            restored = store.get(created.credential_ref)
+            self.assertEqual(restored.username, "alice")
+            self.assertEqual(restored.password, "old secret")
+
+    def test_uncertain_delete_restores_the_previous_credential(self):
+        store = self.UncertainStore()
+        with tempfile.TemporaryDirectory() as temporary:
+            _root, config, service = self.make_service(
+                temporary, credential_store=store
+            )
+            created, _warnings = service.create(
+                ClientImport("alpha", "alpha.ovpn", PROFILE, "alice", "secret")
+            )
+            before = config.read_bytes()
+            store.delete_failures = 1
+
+            with self.assertRaisesRegex(VpnHubError, "uncertain credential delete"):
+                service.update(
+                    "alpha",
+                    ClientUpdate(
+                        name="alpha",
+                        authentication="password",
+                        credentials="remove",
+                    ),
+                )
+
+            self.assertEqual(config.read_bytes(), before)
+            self.assertEqual(store.get(created.credential_ref).password, "secret")
+
+    def test_uncertain_write_with_failed_reconciliation_reports_cleanup(self):
+        store = self.UncertainStore()
+        store.replace_failures = 1
+        store.delete_failures = 1
+        with tempfile.TemporaryDirectory() as temporary:
+            _root, config, service = self.make_service(
+                temporary, credential_store=store
+            )
+
+            with self.assertRaisesRegex(VpnHubError, "cleanup failed.*manual recovery"):
+                service.create(
+                    ClientImport("alpha", "alpha.ovpn", PROFILE, "alice", "secret")
+                )
+
+            self.assertEqual(json.loads(config.read_text())["clients"], [])
+
+    def test_corrupt_item_can_be_replaced_and_removed_explicitly(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            _root, _config, service = self.make_service(temporary)
+            created, _warnings = service.create(
+                ClientImport("alpha", "alpha.ovpn", PROFILE, "alice", "old secret")
+            )
+            service.credentials.items[created.credential_ref] = "{corrupt"
+
+            updated, _warnings = service.update(
+                "alpha",
+                ClientUpdate(
+                    name="alpha",
+                    authentication="password",
+                    credentials="replace",
+                    username="bob",
+                    password="new secret",
+                ),
+            )
+            self.assertEqual(
+                service.credentials.get(updated.credential_ref).password,
+                "new secret",
+            )
+
+            service.credentials.items[updated.credential_ref] = "{corrupt"
+            removed, _warnings = service.update(
+                "alpha",
+                ClientUpdate(
+                    name="alpha",
+                    authentication="password",
+                    credentials="remove",
+                ),
+            )
+            self.assertIsNone(removed.credential_ref)
+            self.assertEqual(service.credentials.items, {})
+
+    def test_credentials_must_be_complete_and_preserve_supported_characters(self):
         with tempfile.TemporaryDirectory() as temporary:
             _root, _config, service = self.make_service(temporary)
             with self.assertRaisesRegex(VpnHubError, "both be provided"):
                 service.create(ClientImport("alpha", "alpha.ovpn", PROFILE, "alice", ""))
-            with self.assertRaisesRegex(VpnHubError, "line breaks"):
-                service.create(
-                    ClientImport("alpha", "alpha.ovpn", PROFILE, "alice", "bad\nvalue")
-                )
+            client, _warnings = service.create(
+                ClientImport("alpha", "alpha.ovpn", PROFILE, "alice", "line one\nline two")
+            )
+            self.assertEqual(
+                service.credentials.get(client.credential_ref).password,
+                "line one\nline two",
+            )
+
+    def test_transaction_inputs_have_secret_free_representations(self):
+        imported = ClientImport(
+            "alpha", "alpha.ovpn", PROFILE, "private-user", "private-password"
+        )
+        update = ClientUpdate(
+            name="alpha",
+            authentication="password",
+            credentials="replace",
+            username="private-user",
+            password="private-password",
+        )
+
+        rendered = repr(imported) + repr(update)
+        self.assertNotIn("private-user", rendered)
+        self.assertNotIn("private-password", rendered)
+        self.assertNotIn("test certificate data", rendered)
 
     def test_gateway_configuration_can_change_to_saml_without_touching_local_state(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -235,8 +402,8 @@ class ClientServiceTestCase(unittest.TestCase):
                 {"type": "domain", "value": "service.internal.example"}
             ]
             config.write_text(json.dumps(document), encoding="utf-8")
-            credentials = root / "clients/customer-a/.env"
-            before_credentials = credentials.read_bytes()
+            reference = document["clients"][0]["credential_ref"]
+            before_credentials = service.credentials.get(reference)
 
             updated, warnings = service.update_gateway(
                 "customer-a",
@@ -247,7 +414,7 @@ class ClientServiceTestCase(unittest.TestCase):
             self.assertEqual(updated.authentication.value, "saml")
             self.assertEqual(updated.domains, ("service.internal.example",))
             self.assertEqual(updated.driver_options["sso_port"], 8020)
-            self.assertEqual(credentials.read_bytes(), before_credentials)
+            self.assertEqual(service.credentials.get(reference), before_credentials)
             self.assertEqual(warnings, [])
 
     def test_gateway_configuration_update_rolls_back_on_generation_failure(self):
@@ -321,10 +488,11 @@ class ClientServiceTestCase(unittest.TestCase):
             self.assertFalse((root / "clients/alpha").exists())
             self.assertTrue((root / "clients/renamed/renamed.ovpn").is_file())
             self.assertTrue((root / "clients/renamed/support.pem").is_file())
-            credentials = (root / "clients/renamed/.env").read_text(encoding="utf-8")
-            self.assertIn('VPN_USERNAME="bob"', credentials)
-            self.assertIn('VPN_PASSWORD="new secret"', credentials)
-            self.assertNotIn("old secret", credentials)
+            self.assertEqual(updated.credential_ref, created.credential_ref)
+            credentials = service.credentials.get(updated.credential_ref)
+            self.assertEqual(credentials.username, "bob")
+            self.assertEqual(credentials.password, "new secret")
+            self.assertFalse((root / "clients/renamed/.env").exists())
             self.assertFalse((root / "generated/clients/alpha").exists())
             self.assertTrue((root / "generated/clients/renamed/compose.yaml").is_file())
 
@@ -335,7 +503,7 @@ class ClientServiceTestCase(unittest.TestCase):
                 ClientImport("alpha", "alpha.ovpn", PROFILE, "alice", "secret")
             )
 
-            service.update(
+            updated, _warnings = service.update(
                 "alpha",
                 ClientUpdate(
                     name="alpha",
@@ -345,6 +513,7 @@ class ClientServiceTestCase(unittest.TestCase):
             )
 
             self.assertFalse((root / "clients/alpha/.env").exists())
+            self.assertIsNone(updated.credential_ref)
 
     def test_connection_edit_replaces_the_complete_profile_bundle(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -377,13 +546,15 @@ class ClientServiceTestCase(unittest.TestCase):
                 ),
             )
 
+            self.assertEqual(service.credentials.read_count, 0)
             self.assertEqual(updated.domains, ("service.internal.example",))
             self.assertTrue((root / "clients/alpha/alpha.ovpn").is_file())
             self.assertTrue((root / "clients/alpha/replacement.pem").is_file())
             self.assertFalse((root / "clients/alpha/old.pem").exists())
-            credentials = (root / "clients/alpha/.env").read_text(encoding="utf-8")
-            self.assertIn('VPN_USERNAME="alice"', credentials)
-            self.assertIn('VPN_PASSWORD="secret"', credentials)
+            self.assertIsNotNone(updated.credential_ref)
+            credentials = service.credentials.get(updated.credential_ref)
+            self.assertEqual(credentials.username, "alice")
+            self.assertEqual(credentials.password, "secret")
 
     def test_azure_connection_edit_replaces_the_vendor_profile_verbatim(self):
         replacement = AZURE_PROFILE.replace(
@@ -459,7 +630,10 @@ class ClientServiceTestCase(unittest.TestCase):
     def test_connection_edit_validates_before_runtime_cleanup(self):
         with tempfile.TemporaryDirectory() as temporary:
             _root, _config, service = self.make_service(temporary)
-            service.create(ClientImport("alpha", "alpha.ovpn", PROFILE))
+            created, _warnings = service.create(
+                ClientImport("alpha", "alpha.ovpn", PROFILE, "alice", "secret")
+            )
+            reference = created.credential_ref
             cleanup_calls = []
 
             with self.assertRaisesRegex(VpnHubError, "cannot perform"):
@@ -536,9 +710,10 @@ class ClientServiceTestCase(unittest.TestCase):
             self.assertEqual(config.read_bytes(), before)
             self.assertTrue((root / "clients/alpha/alpha.ovpn").is_file())
             self.assertFalse((root / "clients/renamed").exists())
-            credentials = (root / "clients/alpha/.env").read_text(encoding="utf-8")
-            self.assertIn("old secret", credentials)
-            self.assertNotIn("new secret", credentials)
+            restored = service.credentials.get(
+                json.loads(config.read_text(encoding="utf-8"))["clients"][0]["credential_ref"]
+            )
+            self.assertEqual(restored.password, "old secret")
             self.assertTrue((root / "generated/clients/alpha/compose.yaml").is_file())
 
     def test_imported_profile_configuration_cannot_be_replaced_by_fields(self):
@@ -553,7 +728,10 @@ class ClientServiceTestCase(unittest.TestCase):
     def test_remove_deletes_registration_files_and_generated_runtime(self):
         with tempfile.TemporaryDirectory() as temporary:
             root, config, service = self.make_service(temporary)
-            service.create(ClientImport("alpha", "alpha.ovpn", PROFILE))
+            created, _warnings = service.create(
+                ClientImport("alpha", "alpha.ovpn", PROFILE, "alice", "secret")
+            )
+            reference = created.credential_ref
 
             removed, warnings = service.remove("alpha")
 
@@ -562,6 +740,7 @@ class ClientServiceTestCase(unittest.TestCase):
             self.assertEqual(json.loads(config.read_text())["clients"], [])
             self.assertFalse((root / "clients/alpha").exists())
             self.assertFalse((root / "generated/clients/alpha").exists())
+            self.assertIsNone(service.credentials.get(reference))
 
     def test_remove_rolls_back_registration_and_files_when_generation_fails(self):
         calls = 0
@@ -577,7 +756,10 @@ class ClientServiceTestCase(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as temporary:
             root, config, service = self.make_service(temporary, fail_second_generation)
-            service.create(ClientImport("alpha", "alpha.ovpn", PROFILE))
+            created, _warnings = service.create(
+                ClientImport("alpha", "alpha.ovpn", PROFILE, "alice", "secret")
+            )
+            reference = created.credential_ref
             before = config.read_bytes()
 
             with self.assertRaisesRegex(VpnHubError, "generation failed"):
@@ -586,6 +768,7 @@ class ClientServiceTestCase(unittest.TestCase):
             self.assertEqual(config.read_bytes(), before)
             self.assertTrue((root / "clients/alpha/alpha.ovpn").is_file())
             self.assertTrue((root / "generated/clients/alpha/compose.yaml").is_file())
+            self.assertEqual(service.credentials.get(reference).password, "secret")
 
     def test_remove_rejects_unknown_client_without_touching_files(self):
         with tempfile.TemporaryDirectory() as temporary:

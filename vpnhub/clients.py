@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import os
 import shutil
-import stat
 import tempfile
 import threading
 from dataclasses import dataclass, field
@@ -22,6 +21,13 @@ from .core import (
     parse_clients,
 )
 from .drivers import DriverDescriptor, driver_for, parse_authentication, resolve_driver_kind
+from .credentials import (
+    CredentialStore,
+    CredentialStoreError,
+    CredentialStoreOutcome,
+    VpnCredential,
+    new_credential_reference,
+)
 from .errors import VpnHubError
 from .endpoints import profile_gateways
 from .storage import ConfigDocument, ConfigRepository
@@ -32,7 +38,7 @@ MAX_BUNDLE_BYTES = 10 * 1024 * 1024
 MAX_SUPPORT_FILES = 32
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, repr=False)
 class ClientImport:
     name: str
     profile_filename: str = ""
@@ -49,7 +55,7 @@ class ClientImport:
         return driver_for(self.driver)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, repr=False)
 class ClientUpdate:
     """Editable connection metadata and credential-store intent.
 
@@ -86,12 +92,6 @@ def _safe_bundle_filename(filename: str) -> str:
     ):
         raise VpnHubError(f"bundle filename must be a safe base name: {filename!r}")
     return filename
-
-
-def _dotenv_value(value: str, label: str) -> str:
-    if "\x00" in value or "\n" in value or "\r" in value:
-        raise VpnHubError(f"{label} cannot contain line breaks or NUL bytes")
-    return json.dumps(value, ensure_ascii=False)
 
 
 def next_client_index(document: ConfigDocument) -> int:
@@ -159,7 +159,6 @@ class ClientFileStore:
             output = staging / f"{imported.name}{suffix}"
             self._store_profile(imported.descriptor, uploaded, output, staging)
             output.chmod(0o600)
-            self._write_credentials(staging, imported)
             return staging
         except Exception:
             shutil.rmtree(staging, ignore_errors=True)
@@ -189,8 +188,8 @@ class ClientFileStore:
     def _stage_without_profile(self, imported: ClientImport) -> Path:
         """Stage a gateway-configured driver, which imports no file at all.
 
-        Its whole configuration is typed fields in clients.json; the only thing
-        that can land here is the credential store, and only if one was given.
+        Its whole configuration is typed fields in clients.json. Durable credentials
+        belong exclusively to the operating-system vault.
         """
         if imported.profile or imported.support_files:
             raise VpnHubError(
@@ -202,28 +201,7 @@ class ClientFileStore:
         self.staging_root.mkdir(parents=True, exist_ok=True)
         staging = Path(tempfile.mkdtemp(prefix=f"{imported.name}-", dir=self.staging_root))
         staging.chmod(0o700)
-        try:
-            self._write_credentials(staging, imported)
-            return staging
-        except Exception:
-            shutil.rmtree(staging, ignore_errors=True)
-            raise
-
-    @staticmethod
-    def _write_credentials(staging: Path, imported: ClientImport) -> None:
-        if not imported.username:
-            return
-        # No driver ever reads this file: it stays on the host, which answers the
-        # driver's own credential challenge on stdin when one arrives.
-        username_key, password_key = "VPN_USERNAME", "VPN_PASSWORD"
-        credentials = staging / ".env"
-        credentials.write_text(
-            f"{username_key}={_dotenv_value(imported.username, 'username')}\n"
-            f"{password_key}={_dotenv_value(imported.password, 'password')}\n",
-            encoding="utf-8",
-            newline="\n",
-        )
-        credentials.chmod(0o600)
+        return staging
 
     def commit(self, name: str, staging: Path) -> Path:
         target = self.clients_root / name
@@ -299,65 +277,6 @@ class ClientFileStore:
             raise
         return True
 
-    def credentials_snapshot(self, name: str) -> tuple[bytes, int] | None:
-        directory = self.clients_root / name
-        if directory.is_symlink():
-            raise VpnHubError(f"client directory is missing or unsafe: {name}")
-        if not directory.exists():
-            return None
-        if not directory.is_dir():
-            raise VpnHubError(f"client directory is missing or unsafe: {name}")
-        credentials = directory / ".env"
-        if credentials.is_symlink():
-            raise VpnHubError(f"refusing to read symlinked credentials for {name}")
-        if not credentials.exists():
-            return None
-        if not credentials.is_file():
-            raise VpnHubError(f"credentials path is not a regular file for {name}")
-        return credentials.read_bytes(), stat.S_IMODE(credentials.stat().st_mode)
-
-    def replace_credentials(self, name: str, content: bytes | None) -> None:
-        directory = self.clients_root / name
-        if directory.is_symlink():
-            raise VpnHubError(f"client directory is missing or unsafe: {name}")
-        if not directory.exists():
-            directory.mkdir(parents=True, mode=0o700)
-        if not directory.is_dir():
-            raise VpnHubError(f"client directory is missing or unsafe: {name}")
-        credentials = directory / ".env"
-        if credentials.is_symlink():
-            raise VpnHubError(f"refusing to replace symlinked credentials for {name}")
-        if content is None:
-            credentials.unlink(missing_ok=True)
-            return
-        descriptor, temporary_name = tempfile.mkstemp(
-            prefix=".credentials-", dir=directory
-        )
-        temporary = Path(temporary_name)
-        try:
-            with os.fdopen(descriptor, "wb") as stream:
-                stream.write(content)
-                stream.flush()
-                os.fsync(stream.fileno())
-            temporary.chmod(0o600)
-            os.replace(temporary, credentials)
-        finally:
-            temporary.unlink(missing_ok=True)
-
-    def preserve_credentials_in_staging(
-        self, staging: Path, snapshot: tuple[bytes, int] | None
-    ) -> None:
-        """Copy an opaque protected credential store into a replacement bundle."""
-        if snapshot is None:
-            return
-        if staging.parent.resolve() != self.staging_root.resolve():
-            raise VpnHubError("refusing to modify an unexpected staging directory")
-        credentials = staging / ".env"
-        if credentials.exists() or credentials.is_symlink():
-            raise VpnHubError("replacement staging already contains credentials")
-        credentials.write_bytes(snapshot[0])
-        credentials.chmod(snapshot[1])
-
     def discard(self, staging: Path) -> None:
         if staging.parent.resolve() != self.staging_root.resolve():
             raise VpnHubError("refusing to discard an unexpected staging directory")
@@ -396,12 +315,71 @@ class ClientService:
         self,
         repository: ConfigRepository,
         files: ClientFileStore,
+        credential_store: CredentialStore,
         generator=generate,
     ) -> None:
         self.repository = repository
         self.files = files
+        self.credentials = credential_store
         self.generator = generator
         self._lock = threading.Lock()
+
+    def _snapshot_credential(
+        self, reference: str
+    ) -> tuple[VpnCredential | None, bool]:
+        """Return a rollback value and whether the existing payload was corrupt."""
+        try:
+            return self.credentials.get(reference), False
+        except CredentialStoreError as error:
+            if error.outcome is CredentialStoreOutcome.CORRUPT:
+                return None, True
+            raise
+
+    def _restore_credential(
+        self,
+        reference: str,
+        previous: VpnCredential | None,
+        context: str,
+    ) -> None:
+        try:
+            if previous is None:
+                self.credentials.delete(reference)
+            else:
+                self.credentials.replace(reference, previous)
+        except Exception as cleanup_error:
+            raise VpnHubError(
+                f"credential vault cleanup failed {context}; manual recovery is required"
+            ) from cleanup_error
+
+    def _replace_credential(
+        self,
+        reference: str,
+        credential: VpnCredential,
+        previous: VpnCredential | None,
+        context: str,
+    ) -> None:
+        try:
+            self.credentials.replace(reference, credential)
+        except Exception as operation_error:
+            # A native API failure may be reported after the write happened. Never
+            # assume that an exception means the item was left untouched.
+            self._restore_credential(reference, previous, context)
+            raise operation_error
+
+    def _delete_credential(
+        self,
+        reference: str,
+        previous: VpnCredential | None,
+        context: str,
+    ) -> None:
+        try:
+            self.credentials.delete(reference)
+        except Exception as operation_error:
+            # If deletion had an unknown result, put a usable prior value back.
+            # A missing or corrupt prior item has no secret that can be restored.
+            if previous is not None:
+                self._restore_credential(reference, previous, context)
+            raise operation_error
 
     def create(self, imported: ClientImport) -> tuple[Client, list[str]]:
         with self._lock:
@@ -466,8 +444,8 @@ class ClientService:
         """Update one stopped connection's editable local registration.
 
         The API owns the runtime precondition. This transaction owns the source of
-        truth, protected credential file, imported bundle name and generated tree;
-        if validation or generation fails, all four return to their prior state.
+        truth, operating-system vault item, imported bundle name and generated tree;
+        if validation or generation fails, all resources return to their prior state.
         """
         with self._lock:
             original = self.repository.read()
@@ -503,16 +481,13 @@ class ClientService:
                     raise VpnHubError(
                         "username and password must both be provided when replacing credentials"
                     )
-                credential_content = (
-                    f"VPN_USERNAME={_dotenv_value(update.username, 'username')}\n"
-                    f"VPN_PASSWORD={_dotenv_value(update.password, 'password')}\n"
-                ).encode("utf-8")
+                replacement_credential = VpnCredential(update.username, update.password)
             else:
                 if update.username or update.password:
                     raise VpnHubError(
                         "username and password are accepted only when replacing credentials"
                     )
-                credential_content = None
+                replacement_credential = None
 
             method = parse_authentication(
                 update.authentication, current.driver, "authentication"
@@ -530,12 +505,20 @@ class ClientService:
             entry["name"] = update.name
             entry["authentication"] = method.value
             entry["driver_config"] = dict(update.driver_options)
+            credential_reference = current.credential_ref
+            reference_was_new = False
+            if update.credentials == "replace":
+                if credential_reference is None:
+                    credential_reference = new_credential_reference()
+                    reference_was_new = True
+                entry["credential_ref"] = credential_reference
+            elif update.credentials == "remove":
+                entry.pop("credential_ref", None)
             updated_clients = parse_clients(candidate["clients"])
             updated = next(
                 client for client in updated_clients if client.name == update.name
             )
 
-            credentials_before = self.files.credentials_snapshot(current_name)
             directory_existed = (self.files.clients_root / current_name).is_dir()
             replacement_staging: Path | None = None
             if update.replaces_profile:
@@ -544,18 +527,12 @@ class ClientService:
                         name=update.name,
                         profile_filename=update.profile_filename or "",
                         profile=update.profile or b"",
-                        username=update.username if update.credentials == "replace" else "",
-                        password=update.password if update.credentials == "replace" else "",
                         support_files=update.support_files,
                         driver=current.driver,
                         authentication=method.value,
                         driver_options=update.driver_options,
                     )
                 )
-                if update.credentials == "keep":
-                    self.files.preserve_credentials_in_staging(
-                        replacement_staging, credentials_before
-                    )
             if before_commit is not None:
                 # Runtime cleanup belongs to the caller, but happens only after the
                 # complete candidate and protected store have passed validation.
@@ -566,6 +543,50 @@ class ClientService:
                     if replacement_staging is not None and replacement_staging.exists():
                         self.files.discard(replacement_staging)
                     raise
+
+            credential_before: VpnCredential | None = None
+            credential_was_corrupt = False
+            credential_mutated = False
+            if update.credentials == "replace":
+                assert credential_reference is not None
+                assert replacement_credential is not None
+                if not reference_was_new:
+                    credential_before, credential_was_corrupt = (
+                        self._snapshot_credential(credential_reference)
+                    )
+                self._replace_credential(
+                    credential_reference,
+                    replacement_credential,
+                    credential_before,
+                    "during connection update",
+                )
+                credential_mutated = True
+                replacement_credential = None
+            elif update.credentials == "remove" and credential_reference is not None:
+                credential_before, credential_was_corrupt = self._snapshot_credential(
+                    credential_reference
+                )
+                self._delete_credential(
+                    credential_reference,
+                    credential_before,
+                    "during connection update",
+                )
+                credential_mutated = True
+
+            def compensate_vault() -> None:
+                if not credential_mutated or credential_reference is None:
+                    return
+                self._restore_credential(
+                    credential_reference,
+                    credential_before,
+                    "during connection update rollback",
+                )
+                if credential_was_corrupt:
+                    raise VpnHubError(
+                        "connection update rollback removed a corrupt credential; "
+                        "replace or remove the stored credential before retrying"
+                    )
+
             if replacement_staging is not None:
                 previous_bundle: Path | None = None
                 replacement_committed = False
@@ -577,7 +598,7 @@ class ClientService:
                     warnings = self.generator(
                         load_settings(self.repository.path), skip_host_checks=True
                     )
-                except Exception:
+                except Exception as operation_error:
                     self.repository.replace(original)
                     if replacement_committed:
                         failed_bundle = self.files.quarantine(update.name)
@@ -593,43 +614,27 @@ class ClientService:
                         )
                     except Exception:
                         pass
-                    raise
+                    compensate_vault()
+                    raise operation_error
                 if previous_bundle is not None:
                     self.files.purge(previous_bundle)
                 return updated, warnings
 
             renamed = current_name != update.name
-            credentials_changed = update.credentials != "keep"
             bundle_renamed = False
             bundle_source_moved = False
-            credentials_applied = False
             try:
                 if renamed:
                     bundle_source_moved = self.files.rename_bundle(
                         current_name, update.name, current.config, new_config
                     )
                     bundle_renamed = True
-                if update.credentials == "replace":
-                    self.files.replace_credentials(update.name, credential_content)
-                    credentials_applied = True
-                elif update.credentials == "remove":
-                    self.files.replace_credentials(update.name, None)
-                    credentials_applied = True
                 self.repository.replace(candidate)
                 warnings = self.generator(
                     load_settings(self.repository.path), skip_host_checks=True
                 )
-            except Exception:
+            except Exception as operation_error:
                 self.repository.replace(original)
-                if credentials_changed and credentials_applied:
-                    restore_content = (
-                        credentials_before[0] if credentials_before is not None else None
-                    )
-                    self.files.replace_credentials(update.name, restore_content)
-                    if credentials_before is not None:
-                        (self.files.clients_root / update.name / ".env").chmod(
-                            credentials_before[1]
-                        )
                 if bundle_renamed:
                     if bundle_source_moved:
                         self.files.rename_bundle(
@@ -637,7 +642,7 @@ class ClientService:
                         )
                     else:
                         (self.files.clients_root / update.name).rmdir()
-                elif not directory_existed and credentials_applied:
+                elif not directory_existed and (self.files.clients_root / current_name).is_dir():
                     (self.files.clients_root / current_name).rmdir()
                 try:
                     self.generator(
@@ -645,6 +650,7 @@ class ClientService:
                     )
                 except Exception:
                     pass
+                compensate_vault()
                 raise
             return updated, warnings
 
@@ -677,6 +683,10 @@ class ClientService:
             "test_hosts": [],
             "databases": [],
         }
+        credential_reference: str | None = None
+        if imported.username:
+            credential_reference = new_credential_reference()
+            entry["credential_ref"] = credential_reference
         if entry["config"] is None:
             del entry["config"]
         candidate = json.loads(json.dumps(original))
@@ -686,19 +696,34 @@ class ClientService:
         selected = next(client for client in parsed if client.name == imported.name)
         staging = self.files.stage(imported)
         committed: Path | None = None
+        credential_stored = False
         try:
+            if credential_reference is not None:
+                self._replace_credential(
+                    credential_reference,
+                    VpnCredential(imported.username, imported.password),
+                    None,
+                    "during connection creation",
+                )
+                credential_stored = True
             committed = self.files.commit(imported.name, staging)
             self.repository.replace(candidate)
             warnings = self.generator(
                 load_settings(self.repository.path), skip_host_checks=True
             )
-        except Exception:
+        except Exception as operation_error:
             if committed:
                 shutil.rmtree(committed, ignore_errors=True)
             elif staging.exists():
                 self.files.discard(staging)
             self.repository.replace(original)
-            raise
+            if credential_stored and credential_reference is not None:
+                self._restore_credential(
+                    credential_reference,
+                    None,
+                    "after connection creation",
+                )
+            raise operation_error
         return selected, warnings
 
     def remove(self, name: str) -> tuple[Client, list[str]]:
@@ -716,17 +741,42 @@ class ClientService:
                 if not (isinstance(item, dict) and item.get("name") == name)
             ]
             parse_clients(candidate["clients"])
-            quarantine = self.files.quarantine(name)
+            credential_before: VpnCredential | None = None
+            credential_was_corrupt = False
+            credential_deleted = False
+            if selected.credential_ref is not None:
+                credential_before, credential_was_corrupt = self._snapshot_credential(
+                    selected.credential_ref
+                )
+                self._delete_credential(
+                    selected.credential_ref,
+                    credential_before,
+                    "during connection removal",
+                )
+                credential_deleted = True
+            quarantine: Path | None = None
             try:
+                quarantine = self.files.quarantine(name)
                 self.repository.replace(candidate)
                 warnings = self.generator(
                     load_settings(self.repository.path), skip_host_checks=True
                 )
-            except Exception:
+            except Exception as operation_error:
                 self.repository.replace(original)
                 if quarantine is not None and quarantine.exists():
                     self.files.restore(name, quarantine)
-                raise
+                if credential_deleted:
+                    self._restore_credential(
+                        selected.credential_ref,
+                        credential_before,
+                        "after connection removal",
+                    )
+                    if credential_was_corrupt:
+                        raise VpnHubError(
+                            "connection removal rollback removed a corrupt credential; "
+                            "replace or remove the stored credential before retrying"
+                        )
+                raise operation_error
             if quarantine is not None:
                 self.files.purge(quarantine)
             return selected, warnings

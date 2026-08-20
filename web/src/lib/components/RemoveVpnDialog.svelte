@@ -30,7 +30,7 @@
     <div class="body">
       <div class="warning" id="remove-vpn-description">
         <strong>This cannot be undone.</strong>
-        <p>The container, local profile, credentials and every owned route will be removed.</p>
+        <p>The container, local profile, credential-vault item and every owned route will be removed. Unlock the vault first if the operating system requires it.</p>
       </div>
       <label>
         Type <code>{vpn.name}</code> to confirm removal

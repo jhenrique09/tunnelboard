@@ -246,9 +246,15 @@ viaja no próprio registro da operação e a interface, que já faz polling nele
 renderiza a ação.
 
 O host responde o que puder sozinho: se a conexão usa senha e há credenciais
-guardadas em `clients/<cliente>/.env`, ninguém é perguntado. OTP, SAML, OIDC e
-autorização de dispositivo pausam de verdade, porque só o operador consegue
-produzi-los.
+guardadas no cofre do usuário do sistema operacional, ninguém é perguntado. OTP,
+SAML, OIDC e autorização de dispositivo pausam de verdade, porque só o operador
+consegue produzi-los.
+
+O armazenamento usa Keychain no macOS, Credential Manager da conta atual com
+persistência limitada à máquina local no Windows e Secret Service da sessão gráfica
+no Linux. Não existe fallback em arquivo, variável de ambiente ou backend alternativo.
+Este é um corte limpo: arquivos `.env` de versões de desenvolvimento anteriores não
+são lidos, migrados nem removidos.
 
 No driver Fortinet, o usuário segue por um descritor anônimo herdado e senha/OTP
 seguem pela interface `pinentry` do `openfortivpn`, ligada a um socket Unix `0600`
@@ -407,7 +413,7 @@ templates/
 │   └── acme/
 │       ├── acme.ovpn            # local and ignored
 │       ├── ca.crt               # local and ignored
-│       └── .env                 # local and ignored
+│       └── client.key           # local, sensitive and ignored
 ├── tests/
 │   └── test_vpn.py
 └── generated/                   # generated and ignored
@@ -420,28 +426,25 @@ templates/
 
 ## Segurança dos arquivos locais
 
-Cada perfil deve ficar em `clients/<name>/`, ao lado do respectivo `.env` e dos
-arquivos auxiliares referenciados pelo OpenVPN.
+Cada perfil deve ficar em `clients/<name>/`, ao lado dos arquivos auxiliares
+referenciados pelo OpenVPN.
 
 ```text
 clients/
 └── acme/
     ├── acme.ovpn
     ├── ca.crt
-    ├── client.key
-    └── .env
+    └── client.key
 ```
 
 Um `.ovpn` pode conter certificados, chaves privadas e outros dados sensíveis em
 blocos inline. Por isso, o diretório completo de cada cliente é tratado como local e
 ignorado pelo Git, assim como `clients.json` e `generated/`.
 
-Quando a VPN exige usuário e senha, o `.env` pode ter:
-
-```dotenv
-OPENVPN_USER=replace-me
-OPENVPN_PASSWORD=replace-me
-```
+Quando a VPN exige usuário e senha, a interface grava o par como um único item no
+cofre de credenciais do usuário. `clients.json` contém somente uma referência opaca
+`credential_ref`; usuário e senha não são gravados no AppData nem em arquivos do
+projeto. A aplicação nunca exibe ou preenche novamente os valores armazenados.
 
 Nunca use `git add -f` para incluir perfis, credenciais, chaves ou artefatos gerados.
 
@@ -449,10 +452,17 @@ Nunca use `git add -f` para incluir perfis, credenciais, chaves ou artefatos ger
 
 - Docker com Compose v2, containers Linux, `NET_ADMIN`, `NET_RAW` e `/dev/net/tun`;
 - Python 3.10 ou superior;
+- a dependência opcional `credentials` e o cofre nativo da sessão do usuário
+  disponível; no Linux, isso significa um Secret Service funcional na sessão D-Bus;
 - sing-box na versão exata configurada, instalado pelo bootstrap no armazenamento
   local do projeto;
 - no macOS, Apple Command Line Tools para fornecer o Python de sistema protegido
   usado pelo helper privilegiado, sem executar o `.venv` como root.
+
+Para usar o CLI sem a interface e ainda responder automaticamente aos desafios de
+senha, instale `.[credentials]`. Os extras `browser` e `desktop` já incluem exatamente
+o mesmo conjunto fixado. Sem ele, os demais comandos do CLI continuam disponíveis e
+`up` orienta o uso transitório de `auth submit`.
 
 O ciclo de vida nativo varia conforme a plataforma:
 
@@ -506,7 +516,8 @@ Funcionalidades disponíveis nesta fase:
   helper restrito e que a API continuará sem privilégio;
 - assistente para importar um perfil OpenVPN, arquivos externos referenciados e
   credenciais opcionais;
-- armazenamento local de perfil e `.env`, com permissões restritas;
+- armazenamento local do perfil com permissões restritas e credenciais duráveis no
+  cofre nativo do sistema operacional;
 - criação assíncrona, início do container e teste de health/SOCKS;
 - resolução do domínio do endpoint OpenVPN antes de cada início ou reinício;
 - dashboard com polling visível a cada dez segundos, status, uptimes, health,
@@ -1031,8 +1042,10 @@ selecionados. Sem nomes, inicia todos os clientes habilitados. Ele não recarreg
 sing-box automaticamente.
 
 Depois de subir cada contêiner, `up` conclui o login pendente do mesmo jeito que a
-API faz: se o driver pedir usuário e senha e houver credencial guardada em
-`clients/<nome>/.env`, ele responde sozinho. Se o pedido for algo que só o operador
+API faz: se o driver pedir usuário e senha e houver credencial guardada no cofre do
+sistema operacional, ele responde sozinho. Se o cofre estiver indisponível ou o item
+estiver ausente ou inválido, o desafio continua visível para uma resposta transitória.
+Se o pedido for algo que só o operador
 produz — um código de uso único, por exemplo — ele imprime o desafio e o comando
 `auth submit` para respondê-lo, em vez de deixar um contêiner esperando em silêncio
 com o endpoint fechado.
@@ -1221,8 +1234,10 @@ pelo gateway alcançável e provisionamento nativo do sing-box.
 - Cada projeto Compose possui sua própria rede Docker.
 - O kill switch é obrigatório e é do agente: política `default-deny` instalada antes
   de o endpoint existir, mais o fechamento do endpoint quando o túnel cai.
-- Perfis, credenciais, chaves e cópias geradas ficam fora do Git.
-- Valores de `.env` nunca são exibidos pelo CLI.
+- Perfis, chaves e cópias geradas ficam fora do Git; credenciais duráveis ficam fora
+  do sistema de arquivos da aplicação, no cofre nativo do usuário.
+- O CLI nunca revela valores do cofre e não aceita senha em argumento ou variável de
+  ambiente.
 - Instalação da configuração e reload do serviço são ações separadas.
 - No macOS, apenas o helper restrito roda como root; API, UI e containers não são
   elevados. A senha administrativa é tratada pelo sistema e não pelo VPN Hub.

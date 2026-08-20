@@ -921,9 +921,9 @@
             <div class="empty-state">
               <div class="empty-mark"><Network size={25} /></div>
               <h3>No connections yet</h3>
-              <p>Importing a connection keeps profiles and credentials on this machine.</p>
+              <p>Imported profiles stay on this machine; passwords use its credential vault.</p>
               <button class="button" onclick={() => (showWizard = true)}>Add your first connection</button>
-              <small>Profiles and credentials stay in VPN Hub application data.</small>
+              <small>Profiles use VPN Hub application data. Passwords do not.</small>
             </div>
           {/if}
           </section>

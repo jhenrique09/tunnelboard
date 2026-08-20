@@ -23,16 +23,22 @@ hidden_by_target = {
         "Foundation",
         "PyObjCTools.AppHelper",
         "ptyprocess",
+        "keyring.backends.macOS",
     ],
     "linux-x86_64": [
         "webview.platforms.gtk",
         "pystray._gtk",
         "ptyprocess",
+        "keyring.backends.SecretService",
+        "secretstorage",
+        "jeepney",
     ],
     "windows-x86_64": [
         "webview.platforms.edgechromium",
         "pystray._win32",
         "winpty",
+        "keyring.backends.Windows",
+        "win32ctypes.pywin32.win32cred",
     ],
 }
 excluded_by_target = {
@@ -111,6 +117,12 @@ excluded = [
     "setuptools",
     "pip",
     "pytest",
+    "keyrings",
+    "keyring.backends.file",
+    "keyring.backends.kwallet",
+    "keyring.backends.libsecret",
+    "keyring.backends.chainer",
+    "keyring.backends.null",
     *excluded_by_target[target],
 ]
 target_arch = "arm64" if target == "macos-arm64" else None
