@@ -9,7 +9,7 @@ import re
 import stat
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Mapping
+from typing import Iterable, Mapping
 
 from vpnhub_tunnel_contract import CONTRACT_VERSION
 
@@ -128,7 +128,7 @@ def parse_catalogue(
 def verify_manifest(paths: ApplicationPaths, catalogue: Mapping[str, object]) -> None:
     """Require the inventory manifest to exactly mirror the Python trust root."""
     manifest = paths.driver_images_manifest
-    if manifest.is_symlink() or not manifest.is_file():
+    if not _safe_regular_file(manifest, _bundle_resource_roots(paths)):
         raise VpnHubError("bundled driver image manifest is missing or unsafe")
     try:
         decoded = json.loads(manifest.read_text(encoding="utf-8"))
@@ -139,17 +139,51 @@ def verify_manifest(paths: ApplicationPaths, catalogue: Mapping[str, object]) ->
 
 
 def verify_archive(paths: ApplicationPaths, entry: EmbeddedDriverImage) -> Path:
-    return verify_archive_file(paths.driver_images / entry.archive_name, entry)
+    return verify_archive_file(
+        paths.driver_images / entry.archive_name,
+        entry,
+        allowed_symlink_roots=_bundle_resource_roots(paths),
+    )
 
 
-def verify_archive_file(archive: Path, entry: EmbeddedDriverImage) -> Path:
+def _bundle_resource_roots(paths: ApplicationPaths) -> tuple[Path, ...]:
+    if not paths.bundled:
+        return ()
+    resources = paths.resources_root.resolve()
+    return (resources, (resources.parent / "Resources").resolve())
+
+
+def _safe_regular_file(path: Path, allowed_symlink_roots: Iterable[Path]) -> bool:
+    try:
+        metadata = path.lstat()
+    except OSError:
+        return False
+    if stat.S_ISREG(metadata.st_mode):
+        return True
+    if not stat.S_ISLNK(metadata.st_mode):
+        return False
+    try:
+        resolved = path.resolve(strict=True)
+        if not resolved.is_file():
+            return False
+        return any(resolved.is_relative_to(root) for root in allowed_symlink_roots)
+    except OSError:
+        return False
+
+
+def verify_archive_file(
+    archive: Path,
+    entry: EmbeddedDriverImage,
+    *,
+    allowed_symlink_roots: Iterable[Path] = (),
+) -> Path:
     try:
         metadata = archive.lstat()
     except OSError as error:
         raise VpnHubError(f"bundled {entry.kind} image archive is missing") from error
-    if not stat.S_ISREG(metadata.st_mode) or archive.is_symlink():
+    if not _safe_regular_file(archive, allowed_symlink_roots):
         raise VpnHubError(f"bundled {entry.kind} image archive is unsafe")
-    if metadata.st_size != entry.archive_size:
+    if archive.stat().st_size != entry.archive_size:
         raise VpnHubError(f"bundled {entry.kind} image archive has the wrong size")
     digest = hashlib.sha256()
     try:

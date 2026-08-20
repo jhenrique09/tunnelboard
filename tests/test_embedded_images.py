@@ -245,3 +245,23 @@ class EmbeddedImagesTestCase(unittest.TestCase):
 
         with self.assertRaisesRegex(VpnHubError, "unsafe"):
             verify_archive(self.paths, entry)
+
+    def test_pyinstaller_resource_symlink_inside_the_app_is_accepted(self):
+        contents = self.root / "VPN Hub.app/Contents"
+        frameworks = contents / "Frameworks"
+        resources = contents / "Resources/driver-images"
+        frameworks.joinpath("driver-images").mkdir(parents=True)
+        resources.mkdir(parents=True)
+        target = resources / self.archive.name
+        target.write_bytes(self.archive_content)
+        link = frameworks / "driver-images" / self.archive.name
+        link.unlink(missing_ok=True)
+        link.symlink_to(target)
+        paths = ApplicationPaths(
+            RuntimeEnvironment.BUNDLED,
+            frameworks,
+            self.data,
+        )
+        entry = parse_catalogue(self.catalogue)["openvpn"]
+
+        self.assertEqual(verify_archive(paths, entry), link)
