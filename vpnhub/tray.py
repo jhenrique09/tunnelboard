@@ -945,7 +945,7 @@ class TrayPresentationController:
             ),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem(
-                "Stop all containers and quit",
+                "Stop all connections and quit",
                 self.stop_all_connections_and_quit,
                 enabled=self.is_idle,
             ),

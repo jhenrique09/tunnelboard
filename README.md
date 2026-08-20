@@ -600,7 +600,7 @@ aplicativo. Com
 o tray habilitado, fechar a janela apenas a esconde; sem ele, a janela fecha
 normalmente.
 **Quit** encerra a apresentação, monitores e terminais próprios, mas não para
-containers nem sing-box. **Stop all containers and quit** para os containers configurados,
+containers nem sing-box. **Stop all connections and quit** para os containers configurados,
 confirma que nenhum continua em execução e somente então desativa o sing-box/TUN e
 suas rotas. No macOS, fechar a janela ou usar `Command+W` mantém somente
 o tray visível e remove o aplicativo do Dock; abrir a janela pelo tray restaura o

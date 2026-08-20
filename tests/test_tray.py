@@ -403,7 +403,7 @@ class DesktopTrayControllerTestCase(unittest.TestCase):
         self.assertIsInstance(
             tray.lifecycle_adapter, DesktopTrayLifecycleAdapter
         )
-        self.assertEqual(labels[-2:], ["Stop all containers and quit", "Quit"])
+        self.assertEqual(labels[-2:], ["Stop all connections and quit", "Quit"])
         self.assertNotIn("Stop", labels)
 
     def test_quit_animates_immediately_and_waits_at_least_two_seconds(self):
@@ -805,7 +805,7 @@ class TrayApplicationTestCase(unittest.TestCase):
             application.lifecycle_adapter, BrowserTrayLifecycleAdapter
         )
         self.assertIn("Open VPN Hub", captured["labels"])
-        self.assertIn("Stop all containers and quit", captured["labels"])
+        self.assertIn("Stop all connections and quit", captured["labels"])
         self.assertNotIn("Stop", captured["labels"])
         self.assertIn("Quit", captured["labels"])
 
