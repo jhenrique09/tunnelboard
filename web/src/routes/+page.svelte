@@ -34,6 +34,7 @@
   import { openExternalUrl } from '$lib/api/pywebviewTransport';
   import { userFacingError } from '$lib/userError';
 
+  const INFORMATION_BANNER_TIMEOUT_MS = 5_000;
   const client = new VpnHubClient();
   let prerequisites = $state<PrerequisiteReport | null>(null);
   let vpns = $state<VpnSummary[]>([]);
@@ -86,6 +87,14 @@
     danger?: boolean;
     action: () => void;
   } | null>(null);
+
+  $effect(() => {
+    if (!notice) return;
+    const timer = window.setTimeout(() => {
+      notice = '';
+    }, INFORMATION_BANNER_TIMEOUT_MS);
+    return () => window.clearTimeout(timer);
+  });
 
   function openDesktopLink(event: MouseEvent) {
     const anchor = event.target instanceof Element
