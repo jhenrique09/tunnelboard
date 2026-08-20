@@ -156,7 +156,7 @@ def check_prerequisites(
         CheckResult(
             "credential_vault",
             "ready" if vault_ready else "missing",
-            False,
+            True,
             (
                 "Operating-system credential vault is available"
                 if vault_ready

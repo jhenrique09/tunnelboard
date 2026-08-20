@@ -166,8 +166,9 @@ class PrerequisiteTestCase(unittest.TestCase):
 
         check = next(item for item in report.checks if item.id == "credential_vault")
         self.assertEqual(check.status, "missing")
-        self.assertFalse(check.required)
+        self.assertTrue(check.required)
         self.assertEqual(check.details, {"state": "locked_or_denied"})
+        self.assertFalse(report.ready)
 
     def test_port_published_by_vpnhub_container_is_not_a_conflict(self):
         runtime = RuntimeAdapter("docker", "docker", "orbstack", "28", "28", "2")

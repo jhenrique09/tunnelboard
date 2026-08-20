@@ -452,8 +452,9 @@ Nunca use `git add -f` para incluir perfis, credenciais, chaves ou artefatos ger
 
 - Docker com Compose v2, containers Linux, `NET_ADMIN`, `NET_RAW` e `/dev/net/tun`;
 - Python 3.10 ou superior;
-- a dependência opcional `credentials` e o cofre nativo da sessão do usuário
-  disponível; no Linux, isso significa um Secret Service funcional na sessão D-Bus;
+- nas interfaces browser e desktop, a dependência `credentials` e o cofre nativo da
+  sessão do usuário são obrigatórios; no Linux, isso significa um Secret Service
+  funcional na sessão D-Bus;
 - sing-box na versão exata configurada, instalado pelo bootstrap no armazenamento
   local do projeto;
 - no macOS, Apple Command Line Tools para fornecer o Python de sistema protegido
