@@ -719,13 +719,17 @@ No macOS, o launcher se desacopla do Terminal, grava a saída em
 `data/logs/tray.log` e mantém somente o ícone da barra de menus, sem ícone no Dock.
 Para diagnóstico em primeiro plano, use `./scripts/start-vpnhub.sh --foreground`.
 
-O tray oferece abertura da Web UI, início automático no login da sessão gráfica e a
-ação única **Stop all containers and quit**. Essa ação para todos os containers,
-desativa o sing-box/TUN e suas rotas e só então encerra o tray e o servidor Python.
-Se a limpeza falhar, o tray permanece aberto para mostrar o erro. No macOS, depois
-da primeira aplicação de rotas, o helper privilegiado mantém o sing-box habilitado
-e o relança após o boot. O diálogo da falha permite tentar a limpeza novamente ou
-forçar a saída, deixando explícito que containers ou rotas podem continuar ativos;
+O tray usa a mesma apresentação visual do desktop pywebview: oferece **Open VPN Hub**,
+início automático no login da sessão gráfica, **Quit** e **Stop all containers and
+quit**. O controlador visual comum não conhece pywebview, FastAPI nem Uvicorn; dois
+adaptadores separados conectam suas ações ao ciclo de vida do desktop ou ao launcher
+HTTP legado. **Quit** encerra somente o tray e o servidor Python. **Stop all containers
+and quit** para todos os containers, desativa o sing-box/TUN e suas rotas e só então
+encerra o processo. Se a limpeza falhar, o tray permanece aberto para mostrar o
+erro. No macOS, depois da primeira aplicação de rotas, o helper privilegiado mantém
+o sing-box habilitado e o relança após o boot. O diálogo da falha permite tentar a
+limpeza novamente ou forçar a saída, deixando explícito que containers ou rotas
+podem continuar ativos;
 a desativação normal durante a saída desabilita o relançamento até uma nova aplicação
 de rotas.
 

@@ -724,8 +724,292 @@ def show_cleanup_failure_dialog(message: str) -> str:
         ) from error
 
 
+class DesktopTrayLifecycleAdapter:
+    """Adapt the shared tray presentation to the pywebview process lifecycle."""
+
+    def __init__(
+        self,
+        *,
+        on_open: Callable[[], None],
+        on_quit: Callable[[], None],
+        on_quit_started: Callable[[], None],
+        lifecycle: LifecycleController,
+        scheduler: Callable[[Callable[[], None]], None],
+        cleanup_failure_sink: Callable[[str], None],
+    ) -> None:
+        self.on_open = on_open
+        self.on_quit = on_quit
+        self.on_quit_started = on_quit_started
+        self.lifecycle = lifecycle
+        self.scheduler = scheduler
+        self.cleanup_failure_sink = cleanup_failure_sink
+
+    def open(self) -> None:
+        self.on_open()
+
+    def exit_started(self) -> None:
+        self.on_quit_started()
+
+    def stop_all(self) -> str:
+        return self.lifecycle.stop_all()
+
+    def resolve_cleanup_failure(self, message: str) -> str:
+        self.cleanup_failure_sink(message)
+        return "force_exit"
+
+    def schedule(self, callback: Callable[[], None]) -> None:
+        self.scheduler(callback)
+
+    def run_exit(self, callback: Callable[[], None]) -> None:
+        threading.Thread(
+            target=callback,
+            name="vpnhub-tray-exit-delay",
+            daemon=True,
+        ).start()
+
+    def quit(self) -> None:
+        self.on_quit()
+
+
+class BrowserTrayLifecycleAdapter:
+    """Adapt the shared tray presentation to the legacy HTTP server lifecycle."""
+
+    def __init__(
+        self,
+        *,
+        url: str,
+        server: Any,
+        lifecycle: LifecycleController,
+        browser_opener: Callable[[str], Any],
+        cleanup_failure_dialog: Callable[[str], str],
+    ) -> None:
+        self.url = url
+        self.server = server
+        self.lifecycle = lifecycle
+        self.browser_opener = browser_opener
+        self.cleanup_failure_dialog = cleanup_failure_dialog
+
+    def open(self) -> None:
+        self.browser_opener(self.url)
+
+    def exit_started(self) -> None:
+        pass
+
+    def stop_all(self) -> str:
+        return self.lifecycle.stop_all()
+
+    def resolve_cleanup_failure(self, message: str) -> str:
+        return self.cleanup_failure_dialog(message)
+
+    @staticmethod
+    def schedule(callback: Callable[[], None]) -> None:
+        callback()
+
+    @staticmethod
+    def run_exit(callback: Callable[[], None]) -> None:
+        callback()
+
+    def quit(self) -> None:
+        self.server.should_exit = True
+
+
+class TrayPresentationController:
+    """Own the tray visuals independently from its host process lifecycle."""
+
+    def __init__(
+        self,
+        *,
+        lifecycle_adapter: DesktopTrayLifecycleAdapter | BrowserTrayLifecycleAdapter,
+        autostart: AutostartManager,
+        paths: ApplicationPaths = DEFAULT_PATHS,
+        browser_opener: Callable[[str], Any] = webbrowser.open,
+        action_notification_factory=MacOSActionNotificationCenter,
+        exit_delay: float = EXIT_ANIMATION_MINIMUM_SECONDS,
+    ) -> None:
+        self.lifecycle_adapter = lifecycle_adapter
+        self.autostart = autostart
+        self.paths = paths
+        self.browser_opener = browser_opener
+        self.action_notification_factory = action_notification_factory
+        self.exit_delay = exit_delay
+        self.action_notifications: MacOSActionNotificationCenter | None = None
+        self.icon: Any | None = None
+        self.menu: Any | None = None
+        self.exit_animation: TrayExitAnimation | None = None
+        self._busy = False
+        self._busy_lock = threading.Lock()
+
+    def create(self, *, macos_application: Any | None = None) -> None:
+        if self.icon is not None:
+            return
+        if macos_application is not None:
+            try:
+                self.action_notifications = self.action_notification_factory(
+                    self.browser_opener,
+                    icon_path=notification_content_icon_path(self.paths),
+                )
+            except (OSError, VpnHubError):
+                self.action_notifications = None
+        pystray = load_tray_backend()
+        self.menu = pystray.Menu(
+            pystray.MenuItem(
+                "Open VPN Hub",
+                lambda *_args: self.lifecycle_adapter.open(),
+                default=True,
+            ),
+            pystray.MenuItem(
+                "Start automatically at login",
+                self.toggle_autostart,
+                checked=lambda _item: self.autostart.enabled(),
+            ),
+            pystray.Menu.SEPARATOR,
+            pystray.MenuItem(
+                "Stop all containers and quit",
+                self.stop_all_connections_and_quit,
+                enabled=self.is_idle,
+            ),
+            pystray.MenuItem("Quit", self.quit, enabled=self.is_idle),
+        )
+        options = (
+            {"darwin_nsapplication": macos_application}
+            if macos_application is not None
+            else {}
+        )
+        image = tray_icon(self.paths)
+        self.exit_animation = TrayExitAnimation(image)
+        self.icon = pystray.Icon("vpnhub", image, "VPN Hub", self.menu, **options)
+
+    def start(self, *, macos_application: Any | None = None) -> None:
+        self.create(macos_application=macos_application)
+        self.icon.run_detached()
+
+    def run(self) -> None:
+        if self.icon is None:
+            raise VpnHubError("the tray presentation has not been created")
+        self.icon.run()
+
+    def stop(self) -> None:
+        if self.exit_animation is not None:
+            self.exit_animation.stop()
+        stop_icon = getattr(self.icon, "stop", None)
+        if stop_icon is not None:
+            stop_icon()
+
+    def notify(self, title: str, message: str, action_url: str | None = None) -> None:
+        safe_action = safe_browser_action_url(action_url)
+        if self.action_notifications is not None:
+            try:
+                self.action_notifications.notify(title, message, safe_action)
+                return
+            except Exception:
+                pass
+        if self.icon is not None and getattr(self.icon, "HAS_NOTIFICATION", False):
+            try:
+                self.icon.notify(message, title)
+            except Exception:
+                pass
+
+    def _set_busy(self, value: bool) -> None:
+        with self._busy_lock:
+            self._busy = value
+        update_menu = getattr(self.icon, "update_menu", None)
+        if update_menu is not None:
+            update_menu()
+
+    def is_idle(self, _item: Any = None) -> bool:
+        with self._busy_lock:
+            return not self._busy
+
+    def toggle_autostart(self, *_args: Any) -> None:
+        try:
+            if self.autostart.enabled():
+                self.autostart.disable()
+                message = "Automatic start at graphical login was disabled."
+            else:
+                self.autostart.enable()
+                message = "Automatic start at graphical login was enabled."
+            self.notify("VPN Hub", message)
+        except (OSError, VpnHubError) as error:
+            self.notify("VPN Hub — autostart failed", str(error))
+        if self.icon is not None:
+            self.icon.update_menu()
+
+    def quit(self, icon: Any | None = None, *_args: Any) -> None:
+        self._begin_exit(icon=icon)
+
+    def stop_all_connections_and_quit(
+        self, icon: Any | None = None, *_args: Any
+    ) -> None:
+        self._begin_exit(icon=icon, cleanup=True)
+
+    def _begin_exit(self, *, icon: Any | None = None, cleanup: bool = False) -> None:
+        if not self.is_idle():
+            self.notify("VPN Hub", "Another tray action is still running.")
+            return
+        with self._busy_lock:
+            self._busy = True
+        selected = icon or self.icon
+        started = time.monotonic()
+        if selected is not None:
+            selected.menu = None
+            if self.exit_animation is not None:
+                self.exit_animation.start(selected)
+        self.lifecycle_adapter.schedule(self.lifecycle_adapter.exit_started)
+
+        def finish() -> None:
+            if cleanup and not self._complete_cleanup(selected):
+                return
+            remaining = self.exit_delay - (time.monotonic() - started)
+            if remaining > 0:
+                time.sleep(remaining)
+            self.lifecycle_adapter.schedule(lambda: self._finish_quit(selected))
+
+        self.lifecycle_adapter.run_exit(finish)
+
+    def _complete_cleanup(self, selected: Any | None) -> bool:
+        while True:
+            try:
+                self.lifecycle_adapter.stop_all()
+                return True
+            except (OSError, VpnHubError) as error:
+                try:
+                    decision = self.lifecycle_adapter.resolve_cleanup_failure(str(error))
+                except (OSError, VpnHubError) as dialog_error:
+                    self.notify(
+                        "VPN Hub — cleanup failed",
+                        f"{error}; {dialog_error}",
+                    )
+                    self.lifecycle_adapter.schedule(
+                        lambda: self._cancel_exit(selected)
+                    )
+                    return False
+                if decision == "retry":
+                    continue
+                if decision == "force_exit":
+                    return True
+                self.lifecycle_adapter.schedule(lambda: self._cancel_exit(selected))
+                return False
+
+    def _cancel_exit(self, selected: Any | None) -> None:
+        if self.exit_animation is not None:
+            self.exit_animation.stop(restore=True)
+        if selected is not None:
+            selected.menu = self.menu
+        self._set_busy(False)
+
+    def _finish_quit(self, selected: Any | None) -> None:
+        try:
+            self.lifecycle_adapter.quit()
+            if selected is not None and selected is not self.icon:
+                selected.stop()
+            self.stop()
+        except Exception:
+            self._cancel_exit(selected)
+            raise
+
+
 class DesktopTrayController:
-    """Desktop tray presentation with no web server and no implicit network stop."""
+    """Connect the shared tray presentation to the pywebview lifecycle."""
 
     def __init__(
         self,
@@ -740,158 +1024,71 @@ class DesktopTrayController:
         exit_delay: float = EXIT_ANIMATION_MINIMUM_SECONDS,
         quit_scheduler: Callable[[Callable[[], None]], None] | None = None,
     ) -> None:
-        self.on_open = on_open
-        self.on_quit = on_quit
-        self.on_quit_started = on_quit_started or (lambda: None)
-        self.lifecycle = lifecycle
-        self.autostart = autostart
-        self.paths = paths
-        self.browser_opener = browser_opener
-        self.exit_delay = exit_delay
-        self.quit_scheduler = quit_scheduler or (lambda callback: callback())
-        self.icon: Any | None = None
-        self.exit_animation: TrayExitAnimation | None = None
-        self.action_notifications: MacOSActionNotificationCenter | None = None
-        self._busy = False
-        self._lock = threading.Lock()
+        scheduler = quit_scheduler or (lambda callback: callback())
+        self.lifecycle_adapter = DesktopTrayLifecycleAdapter(
+            on_open=on_open,
+            on_quit=on_quit,
+            on_quit_started=on_quit_started or (lambda: None),
+            lifecycle=lifecycle,
+            scheduler=scheduler,
+            cleanup_failure_sink=lambda message: self.notify(
+                "VPN Hub — cleanup failed", message
+            ),
+        )
+        self.presentation = TrayPresentationController(
+            lifecycle_adapter=self.lifecycle_adapter,
+            autostart=autostart,
+            paths=paths,
+            browser_opener=browser_opener,
+            exit_delay=exit_delay,
+        )
+
+    @property
+    def icon(self) -> Any | None:
+        return self.presentation.icon
+
+    @icon.setter
+    def icon(self, value: Any | None) -> None:
+        self.presentation.icon = value
+
+    @property
+    def exit_animation(self) -> TrayExitAnimation | None:
+        return self.presentation.exit_animation
+
+    @exit_animation.setter
+    def exit_animation(self, value: TrayExitAnimation | None) -> None:
+        self.presentation.exit_animation = value
+
+    @property
+    def action_notifications(self) -> MacOSActionNotificationCenter | None:
+        return self.presentation.action_notifications
+
+    @action_notifications.setter
+    def action_notifications(
+        self, value: MacOSActionNotificationCenter | None
+    ) -> None:
+        self.presentation.action_notifications = value
 
     def start(self, *, macos_application: Any | None = None) -> None:
-        pystray = load_tray_backend()
-        if macos_application is not None:
-            try:
-                self.action_notifications = MacOSActionNotificationCenter(
-                    self.browser_opener,
-                    icon_path=notification_content_icon_path(self.paths),
-                )
-            except (OSError, VpnHubError):
-                self.action_notifications = None
-        menu = pystray.Menu(
-            pystray.MenuItem("Open VPN Hub", lambda *_args: self.on_open(), default=True),
-            pystray.MenuItem(
-                "Start automatically at login",
-                self._toggle_autostart,
-                checked=lambda _item: self.autostart.enabled(),
-            ),
-            pystray.Menu.SEPARATOR,
-            pystray.MenuItem(
-                "Stop all containers and quit",
-                self._stop_all_and_quit,
-                enabled=self._idle,
-            ),
-            pystray.MenuItem("Quit", self._quit, enabled=self._idle),
-        )
-        options = (
-            {"darwin_nsapplication": macos_application}
-            if macos_application is not None
-            else {}
-        )
-        image = tray_icon(self.paths)
-        self.exit_animation = TrayExitAnimation(image)
-        self.icon = pystray.Icon("vpnhub", image, "VPN Hub", menu, **options)
-        self.icon.run_detached()
+        self.presentation.start(macos_application=macos_application)
 
     def stop(self) -> None:
-        if self.exit_animation is not None:
-            self.exit_animation.stop()
-        if self.icon is not None:
-            self.icon.stop()
+        self.presentation.stop()
 
     def notify(self, title: str, message: str, action_url: str | None = None) -> None:
-        safe_action = safe_browser_action_url(action_url)
-        if self.action_notifications is not None:
-            try:
-                self.action_notifications.notify(title, message, safe_action)
-                return
-            except Exception:
-                pass
-        if self.icon is not None and getattr(self.icon, "HAS_NOTIFICATION", False):
-            try:
-                self.icon.notify(message, title)
-                return
-            except Exception:
-                pass
+        self.presentation.notify(title, message, action_url)
 
-    def _idle(self, _item: Any = None) -> bool:
-        with self._lock:
-            return not self._busy
+    def _idle(self, item: Any = None) -> bool:
+        return self.presentation.is_idle(item)
 
-    def _background(self, action: Callable[[], str], success: str) -> None:
-        if not self._idle():
-            return
-        with self._lock:
-            self._busy = True
+    def _toggle_autostart(self, *args: Any) -> None:
+        self.presentation.toggle_autostart(*args)
 
-        def work() -> None:
-            try:
-                action()
-                self.notify("VPN Hub", success)
-            except (OSError, VpnHubError) as error:
-                self.notify("VPN Hub — action failed", str(error))
-            finally:
-                with self._lock:
-                    self._busy = False
-                if self.icon is not None:
-                    self.icon.update_menu()
+    def _quit(self, icon: Any | None = None, *args: Any) -> None:
+        self.presentation.quit(icon, *args)
 
-        threading.Thread(target=work, name="vpnhub-tray-action", daemon=True).start()
-
-    def _toggle_autostart(self, *_args: Any) -> None:
-        try:
-            if self.autostart.enabled():
-                self.autostart.disable()
-            else:
-                self.autostart.enable()
-        except (OSError, VpnHubError) as error:
-            self.notify("VPN Hub — autostart failed", str(error))
-        if self.icon is not None:
-            self.icon.update_menu()
-
-    def _quit(self, *_args: Any) -> None:
-        self._begin_exit()
-
-    def _stop_all_and_quit(self, *_args: Any) -> None:
-        self._begin_exit(cleanup=self.lifecycle.stop_all)
-
-    def _begin_exit(self, cleanup: Callable[[], str] | None = None) -> None:
-        if not self._idle():
-            return
-        with self._lock:
-            self._busy = True
-        started = time.monotonic()
-        if self.icon is not None:
-            self.icon.menu = None
-            if self.exit_animation is not None:
-                self.exit_animation.start(self.icon)
-        self.quit_scheduler(self.on_quit_started)
-
-        def finish() -> None:
-            if cleanup is not None:
-                try:
-                    cleanup()
-                except (OSError, VpnHubError) as error:
-                    self.notify("VPN Hub — cleanup failed", str(error))
-            remaining = self.exit_delay - (time.monotonic() - started)
-            if remaining > 0:
-                time.sleep(remaining)
-            self.quit_scheduler(self._finish_quit)
-
-        threading.Thread(
-            target=finish,
-            name="vpnhub-tray-exit-delay",
-            daemon=True,
-        ).start()
-
-    def _finish_quit(self) -> None:
-        try:
-            self.on_quit()
-        except Exception:
-            if self.exit_animation is not None:
-                self.exit_animation.stop(restore=True)
-            with self._lock:
-                self._busy = False
-            if self.icon is not None:
-                self.icon.update_menu()
-            raise
+    def _stop_all_and_quit(self, icon: Any | None = None, *args: Any) -> None:
+        self.presentation.stop_all_connections_and_quit(icon, *args)
 
 
 class TrayApplication:
@@ -932,13 +1129,56 @@ class TrayApplication:
         self.action_notification_factory = action_notification_factory
         self.paths = paths
         self.exit_delay = exit_delay
-        self.action_notifications: MacOSActionNotificationCenter | None = None
-        self.icon: Any | None = None
-        self.menu: Any | None = None
-        self.exit_animation: TrayExitAnimation | None = None
+        self.lifecycle_adapter = BrowserTrayLifecycleAdapter(
+            url=self.url,
+            server=self.server,
+            lifecycle=self.controller,
+            browser_opener=self.browser_opener,
+            cleanup_failure_dialog=self.cleanup_failure_dialog,
+        )
+        self.presentation = TrayPresentationController(
+            lifecycle_adapter=self.lifecycle_adapter,
+            autostart=self.autostart,
+            paths=self.paths,
+            browser_opener=self.browser_opener,
+            action_notification_factory=self.action_notification_factory,
+            exit_delay=self.exit_delay,
+        )
         self.server_thread: threading.Thread | None = None
-        self._busy = False
-        self._busy_lock = threading.Lock()
+
+    @property
+    def action_notifications(self) -> MacOSActionNotificationCenter | None:
+        return self.presentation.action_notifications
+
+    @action_notifications.setter
+    def action_notifications(
+        self, value: MacOSActionNotificationCenter | None
+    ) -> None:
+        self.presentation.action_notifications = value
+
+    @property
+    def icon(self) -> Any | None:
+        return self.presentation.icon
+
+    @icon.setter
+    def icon(self, value: Any | None) -> None:
+        self.presentation.icon = value
+
+    @property
+    def menu(self) -> Any | None:
+        return self.presentation.menu
+
+    @menu.setter
+    def menu(self, value: Any | None) -> None:
+        self.presentation.menu = value
+
+    @property
+    def exit_animation(self) -> TrayExitAnimation | None:
+        return self.presentation.exit_animation
+
+    @exit_animation.setter
+    def exit_animation(self, value: TrayExitAnimation | None) -> None:
+        self.presentation.exit_animation = value
 
     def _notify(
         self,
@@ -947,103 +1187,15 @@ class TrayApplication:
         title: str = "VPN Hub",
         action_url: str | None = None,
     ) -> None:
-        safe_action = safe_browser_action_url(action_url)
-        if self.action_notifications is not None:
-            try:
-                self.action_notifications.notify(title, message, safe_action)
-                return
-            except Exception:
-                pass
-        icon = self.icon
-        if icon is not None and getattr(icon, "HAS_NOTIFICATION", False):
-            try:
-                icon.notify(message, title)
-                return
-            except Exception:
-                pass
+        self.presentation.notify(title, message, action_url)
 
     def open_web_ui(self, *_args: Any) -> None:
-        self.browser_opener(self.url)
-
-    def _set_busy(self, value: bool) -> None:
-        with self._busy_lock:
-            self._busy = value
-        if self.icon is not None:
-            self.icon.update_menu()
-
-    def _is_idle(self, _item: Any = None) -> bool:
-        with self._busy_lock:
-            return not self._busy
+        self.lifecycle_adapter.open()
 
     def stop_all_connections_and_exit(
         self, icon: Any | None = None, *_args: Any
     ) -> None:
-        if not self._is_idle():
-            self._notify("Another tray action is still running.")
-            return
-        self._set_busy(True)
-        selected = icon or self.icon
-        started = time.monotonic()
-        if selected is not None:
-            selected.menu = None
-            if self.exit_animation is not None:
-                self.exit_animation.start(selected)
-        while True:
-            try:
-                self.controller.stop_all()
-            except (OSError, VpnHubError) as error:
-                try:
-                    decision = self.cleanup_failure_dialog(str(error))
-                except (OSError, VpnHubError) as dialog_error:
-                    self._notify(
-                        f"{error}; {dialog_error}",
-                        title="VPN Hub — cleanup failed",
-                    )
-                    if self.exit_animation is not None:
-                        self.exit_animation.stop(restore=True)
-                    if selected is not None:
-                        selected.menu = self.menu
-                    self._set_busy(False)
-                    return
-                if decision == "retry":
-                    continue
-                if decision == "force_exit":
-                    self._quit_after_minimum_delay(selected, started)
-                    return
-                if self.exit_animation is not None:
-                    self.exit_animation.stop(restore=True)
-                if selected is not None:
-                    selected.menu = self.menu
-                self._set_busy(False)
-                return
-            self._quit_after_minimum_delay(selected, started)
-            return
-
-    def _quit_after_minimum_delay(self, icon: Any | None, started: float) -> None:
-        remaining = self.exit_delay - (time.monotonic() - started)
-        if remaining > 0:
-            time.sleep(remaining)
-        self._quit(icon)
-
-    def toggle_autostart(self, *_args: Any) -> None:
-        try:
-            if self.autostart.enabled():
-                self.autostart.disable()
-                message = "Automatic start at graphical login was disabled."
-            else:
-                self.autostart.enable()
-                message = "Automatic start at graphical login was enabled."
-            self._notify(message)
-        except (OSError, VpnHubError) as error:
-            self._notify(str(error), title="VPN Hub — autostart failed")
-        if self.icon is not None:
-            self.icon.update_menu()
-
-    def _quit(self, icon: Any | None = None) -> None:
-        self.server.should_exit = True
-        selected = icon or self.icon
-        if selected is not None:
-            selected.stop()
+        self.presentation.stop_all_connections_and_quit(icon, *_args)
 
     def _serve(self) -> None:
         self.server.run()
@@ -1062,38 +1214,7 @@ class TrayApplication:
 
     def run(self) -> int:
         macos_application = configure_macos_accessory_application()
-        if macos_application is not None:
-            try:
-                self.action_notifications = self.action_notification_factory(
-                    self.browser_opener,
-                    icon_path=notification_content_icon_path(self.paths),
-                )
-            except (OSError, VpnHubError):
-                self.action_notifications = None
-        pystray = load_tray_backend()
-        menu = pystray.Menu(
-            pystray.MenuItem("Open Web UI", self.open_web_ui, default=True),
-            pystray.MenuItem(
-                "Start automatically at login",
-                self.toggle_autostart,
-                checked=lambda _item: self.autostart.enabled(),
-            ),
-            pystray.Menu.SEPARATOR,
-            pystray.MenuItem(
-                "Stop all containers and quit",
-                self.stop_all_connections_and_exit,
-                enabled=self._is_idle,
-            ),
-        )
-        self.menu = menu
-        icon_options = (
-            {"darwin_nsapplication": macos_application}
-            if macos_application is not None
-            else {}
-        )
-        image = tray_icon(self.paths)
-        self.exit_animation = TrayExitAnimation(image)
-        self.icon = pystray.Icon("vpnhub", image, "VPN Hub", menu, **icon_options)
+        self.presentation.create(macos_application=macos_application)
         self.server_thread = threading.Thread(
             target=self._serve, name="vpnhub-web", daemon=True
         )
@@ -1102,12 +1223,10 @@ class TrayApplication:
             self._wait_for_server()
             if self.open_browser_on_start:
                 self.open_web_ui()
-            self.icon.run()
+            self.presentation.run()
         finally:
             self.server.should_exit = True
-            if self.exit_animation is not None:
-                self.exit_animation.stop()
-            self.icon.stop()
+            self.presentation.stop()
             self.server_thread.join(timeout=10)
             if self.server_thread.is_alive():
                 self.server.force_exit = True

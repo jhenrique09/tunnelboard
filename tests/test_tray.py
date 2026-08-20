@@ -12,11 +12,14 @@ from vpnhub.app_paths import ApplicationPaths, RuntimeEnvironment
 from vpnhub.errors import VpnHubError
 from vpnhub.tray import (
     AutostartManager,
+    BrowserTrayLifecycleAdapter,
+    DesktopTrayLifecycleAdapter,
     DesktopTrayController,
     LifecycleController,
     MacOSActionNotificationCenter,
     notification_content_icon_path,
     TrayApplication,
+    TrayPresentationController,
     application_icon_path,
     configure_macos_accessory_application,
     configure_macos_application,
@@ -321,6 +324,10 @@ class DesktopTrayControllerTestCase(unittest.TestCase):
         ):
             tray.start()
 
+        self.assertIsInstance(tray.presentation, TrayPresentationController)
+        self.assertIsInstance(
+            tray.lifecycle_adapter, DesktopTrayLifecycleAdapter
+        )
         self.assertEqual(labels[-2:], ["Stop all containers and quit", "Quit"])
         self.assertNotIn("Stop", labels)
 
@@ -705,18 +712,27 @@ class TrayApplicationTestCase(unittest.TestCase):
         application = TrayApplication(
             Path("clients.json"),
             server_factory=lambda *_args, **_kwargs: server,
+            action_notification_factory=lambda *_args, **_kwargs: SimpleNamespace(),
         )
 
         with patch(
             "vpnhub.tray.configure_macos_accessory_application",
             return_value=selected_application,
-        ), patch("vpnhub.tray.load_tray_backend", return_value=backend):
+        ), patch("vpnhub.tray.load_tray_backend", return_value=backend), patch(
+            "vpnhub.tray.tray_icon",
+            return_value=Image.new("RGBA", (64, 64), (255, 255, 255, 255)),
+        ):
             application.run()
 
         self.assertIs(captured["darwin_nsapplication"], selected_application)
+        self.assertIsInstance(application.presentation, TrayPresentationController)
+        self.assertIsInstance(
+            application.lifecycle_adapter, BrowserTrayLifecycleAdapter
+        )
+        self.assertIn("Open VPN Hub", captured["labels"])
         self.assertIn("Stop all containers and quit", captured["labels"])
         self.assertNotIn("Stop", captured["labels"])
-        self.assertNotIn("Quit VPN Hub UI", captured["labels"])
+        self.assertIn("Quit", captured["labels"])
 
     def test_reviewed_tray_icon_selects_the_interface_variant(self):
         root = Path(__file__).resolve().parent.parent
@@ -760,6 +776,25 @@ class TrayApplicationTestCase(unittest.TestCase):
         application.stop_all_connections_and_exit(icon)
 
         self.assertEqual(cleaned, [True])
+        self.assertTrue(server.should_exit)
+        self.assertTrue(icon.stopped)
+
+    def test_browser_quit_stops_only_the_legacy_presentation(self):
+        server = SimpleNamespace(should_exit=False, force_exit=False)
+        icon = SimpleNamespace(stopped=False)
+        icon.stop = lambda: setattr(icon, "stopped", True)
+        lifecycle = SimpleNamespace(
+            stop_all=lambda: self.fail("plain quit must not clean up the network")
+        )
+        application = TrayApplication(
+            Path("clients.json"),
+            controller=lifecycle,
+            server_factory=lambda *_args, **_kwargs: server,
+            exit_delay=0,
+        )
+
+        application.presentation.quit(icon)
+
         self.assertTrue(server.should_exit)
         self.assertTrue(icon.stopped)
 

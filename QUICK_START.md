@@ -239,10 +239,12 @@ On macOS, this command detaches from the terminal, writes output to
 `./scripts/start-vpnhub.sh --foreground` when terminal output is useful for
 diagnosis.
 
-The tray can open the web UI, enable per-user startup at graphical login, stop all
-configured VPN containers and sing-box, stop only sing-box, or stop only the VPN
-containers. **Quit VPN Hub UI** stops only the tray and Python web server; it does
-not stop containers or host routing.
+The browser launcher and pywebview desktop use the same tray presentation, backed by
+separate lifecycle adapters so the desktop process remains independent from FastAPI
+and Uvicorn. The tray can open VPN Hub and enable per-user startup at graphical
+login. **Quit** stops only the current presentation (and the Python web server in
+browser mode); it does not stop containers or host routing. **Stop all containers
+and quit** cleans up the configured containers and sing-box before exiting.
 
 The application menu beside **Add connection** contains **About VPN Hub**, a disabled
 update check reserved for a future release, and **Settings**. **Show in system tray**
