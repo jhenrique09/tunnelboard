@@ -62,12 +62,18 @@ class HostTunProviderInfo:
         return self.state == "ready"
 
     def to_dict(self) -> dict[str, Any]:
+        code_kind = self.kind.replace("-", "_")
         return {
             "kind": self.kind,
-            "label": self.label,
+            "label_code": f"host_tun.{code_kind}.label",
             "state": self.state,
-            "message": self.message,
-            "remediation": self.remediation,
+            "message_code": f"host_tun.{code_kind}.{self.state}",
+            "message_arguments": {},
+            "fallback": self.message,
+            "remediation_code": (
+                f"host_tun.{code_kind}.remediation" if self.remediation else None
+            ),
+            "remediation_fallback": self.remediation,
             "ready": self.ready,
             "intercepts_host_applications": self.intercepts_host_applications,
             "capabilities": self.capabilities.to_dict(),
@@ -129,10 +135,7 @@ class _ServiceBackedProvider:
             # Stated rather than left to fail silently: the resolver is a separate
             # control plane from the packet path, so a provider that cannot manage
             # it means tunnel-only names will not resolve even when routing works.
-            details["resolver_warning"] = (
-                "this platform's provider does not manage the system resolver, so "
-                "names that only resolve inside a tunnel will not resolve here"
-            )
+            details["resolver_warning_code"] = "host_tun.resolver.unmanaged"
         return HostTunProviderInfo(
             kind=self.kind,
             label=self.label,

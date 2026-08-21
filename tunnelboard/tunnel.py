@@ -391,10 +391,7 @@ def operator_message(observation: Observation) -> str:
         ErrorCode.UNSUPPORTED_PROFILE: "This driver cannot run the supplied profile.",
         ErrorCode.INTERNAL: "The driver failed unexpectedly.",
     }
-    explanation = explanations.get(observation.error_code)
-    if explanation and observation.message:
-        return f"{explanation} {observation.message}"
-    return explanation or observation.message
+    return explanations.get(observation.error_code, "The driver failed unexpectedly.")
 
 
 def _sanitize(value: str | None) -> str:
@@ -405,6 +402,6 @@ def _sanitize(value: str | None) -> str:
         document = json.loads(text)
     except json.JSONDecodeError:
         return text[:500]
-    if isinstance(document, dict) and document.get("error"):
-        return str(document["error"])[:500]
+    if isinstance(document, dict) and isinstance(document.get("code"), str):
+        return str(document["code"])[:128]
     return text[:500]

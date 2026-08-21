@@ -1,0 +1,70 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import {
+  applyLocale,
+  formatDate,
+  formatList,
+  formatNumber,
+  formatPlural,
+  formatRelativeDuration,
+  t
+} from './i18n';
+
+
+function browserGlobals() {
+  const values = new Map<string, string>();
+  vi.stubGlobal('navigator', { languages: ['en-US'] });
+  vi.stubGlobal('document', {
+    documentElement: { lang: '', dir: '' }
+  });
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => values.set(key, value)
+  });
+}
+
+
+afterEach(() => vi.unstubAllGlobals());
+
+
+describe('localized presentation helpers', () => {
+  it('switches messages immediately and preserves named interpolation', () => {
+    browserGlobals();
+
+    applyLocale('pt-BR');
+    expect(t('wizard_driver_profile', { driver: 'OpenVPN' })).toBe('Perfil do OpenVPN');
+    expect(document.documentElement.lang).toBe('pt-BR');
+
+    applyLocale('en');
+    expect(t('wizard_driver_profile', { driver: 'OpenVPN' })).toBe('OpenVPN profile');
+    expect(document.documentElement.lang).toBe('en');
+  });
+
+  it('uses Intl for number, date, duration, and list presentation', () => {
+    browserGlobals();
+    applyLocale('pt-BR');
+
+    expect(formatNumber(1234.5)).toMatch(/1\.234,5/);
+    expect(formatDate('2026-08-20T12:30:00Z')).toContain('2026');
+    expect(formatRelativeDuration(120)).toMatch(/2 min/);
+    expect(formatList(['OpenVPN', 'Pangolin'])).toContain(' e ');
+    expect(
+      formatPlural(
+        2,
+        'page_one_connection_restarted_notice',
+        'page_connections_restarted_notice',
+        { summary: 'Rotas ativadas.' }
+      )
+    ).toContain('2 conexões VPN ativas foram reiniciadas');
+
+    applyLocale('en');
+    expect(
+      formatPlural(
+        1,
+        'page_one_connection_restarted_notice',
+        'page_connections_restarted_notice',
+        { summary: 'Routes activated.' }
+      )
+    ).toContain('One active VPN connection was restarted');
+  });
+});

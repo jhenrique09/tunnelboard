@@ -47,8 +47,13 @@ class RuntimeAvailability:
             "state": self.state,
             "kind": self.kind,
             "provider": self.provider,
-            "message": self.message,
-            "remediation": self.remediation,
+            "message_code": f"prerequisite.runtime.{self.state}",
+            "message_arguments": {},
+            "fallback": self.message,
+            "remediation_code": (
+                "prerequisite.runtime.remediation" if self.remediation else None
+            ),
+            "remediation_fallback": self.remediation,
             "ready": self.ready,
         }
 

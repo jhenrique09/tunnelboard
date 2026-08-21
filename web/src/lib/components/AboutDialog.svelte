@@ -1,5 +1,6 @@
 <script lang="ts">
   import { X } from '@lucide/svelte';
+  import { t } from '$lib/i18n';
 
   let {
     applicationVersion,
@@ -18,19 +19,19 @@
   <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="about-title">
     <header>
       <div>
-        <p class="eyebrow">Application information</p>
-        <h2 id="about-title">About TunnelBoard</h2>
+        <p class="eyebrow">{t('about_eyebrow')}</p>
+        <h2 id="about-title">{t('about_title')}</h2>
       </div>
-      <button class="icon-button" aria-label="Close About TunnelBoard" onclick={onclose}><X size={16} /></button>
+      <button class="icon-button" aria-label={t('about_close')} onclick={onclose}><X size={16} /></button>
     </header>
     <div class="body">
-      <p>Manage isolated VPN connections and route selected destinations from one desktop workspace.</p>
+      <p>{t('about_description')}</p>
       <dl>
-        <div><dt>Application version</dt><dd>{applicationVersion}</dd></div>
-        <div><dt>API contract</dt><dd>{apiVersion}</dd></div>
+        <div><dt>{t('about_application_version')}</dt><dd>{applicationVersion}</dd></div>
+        <div><dt>{t('about_api_contract')}</dt><dd>{apiVersion}</dd></div>
       </dl>
     </div>
-    <footer><button class="button" onclick={onclose}>Close</button></footer>
+    <footer><button class="button" onclick={onclose}>{t('common_close')}</button></footer>
   </div>
 </div>
 

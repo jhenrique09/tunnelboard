@@ -119,7 +119,7 @@ class OpenvpnPlugin(TunnelPlugin):
         except ProfileError as error:
             raise ValueError(str(error)) from error
         for warning in warnings:
-            self.context.log(warning.message)
+            self.context.log(warning.message_code)
         self._profile = text
 
     def _read_profile(self) -> str:
@@ -168,7 +168,7 @@ class OpenvpnPlugin(TunnelPlugin):
     async def observe(self) -> VendorState:
         if self._failure is not None:
             code, message = self._failure
-            return VendorState(TunnelState.FAILED, error_code=code, message=message)
+            return VendorState(TunnelState.FAILED, error_code=code, message_code=f"driver.error.{code.value}")
         if self._process is None:
             return VendorState(TunnelState.STARTING)
         if not self._process.running:
@@ -191,21 +191,21 @@ class OpenvpnPlugin(TunnelPlugin):
             return VendorState(
                 TunnelState.AUTH_REQUIRED,
                 challenge=self._challenge,
-                message=self._challenge.prompt,
+                message_code=self._challenge.prompt_code,
             )
         interface = find_interface(TUN_PREFIXES)
         if interface is not None and management is not None and management.connected:
-            return VendorState(TunnelState.CONNECTED, interface, message="Tunnel is up")
+            return VendorState(TunnelState.CONNECTED, interface, message_code="driver.state.connected")
         return VendorState(
             TunnelState.CONNECTING,
-            message=f"Negotiating the tunnel ({management.state.lower()})"
-            if management
-            else "Negotiating the tunnel",
+            message_code="driver.state.negotiating",
+            message_arguments={"state": management.state.lower()} if management else {},
         )
 
     def _fail(self, code: ErrorCode, message: str) -> VendorState:
         self._failure = (code, message)
-        return VendorState(TunnelState.FAILED, error_code=code, message=message)
+        self.context.log(message)
+        return VendorState(TunnelState.FAILED, error_code=code, message_code=f"driver.error.{code.value}")
 
     def _on_rejection(self, notice: str) -> VendorState | None:
         """Decide what a refused credential means, and return a state if it is fatal.
@@ -287,8 +287,14 @@ class OpenvpnPlugin(TunnelPlugin):
     def _ask(self, method: AuthMethod, prompt: str) -> None:
         if self._challenge is not None and self._challenge.method is method:
             return
+        self.context.log(f"authentication prompt classified for {method.value}")
+        prompt_code = {
+            AuthMethod.PASSWORD: "driver.auth.credentials_required",
+            AuthMethod.CERTIFICATE: "driver.auth.certificate_required",
+            AuthMethod.OTP: "driver.auth.otp_required",
+        }.get(method, "driver.auth.waiting")
         self._challenge = Challenge(
-            id=new_challenge_id(), method=method, prompt=prompt
+            id=new_challenge_id(), method=method, prompt_code=prompt_code
         )
 
     def _settled(self) -> None:

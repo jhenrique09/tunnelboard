@@ -15,6 +15,7 @@
     isBrowserSignIn,
     profileAccept
   } from '$lib/vpnTypes';
+  import { formatList, formatNumber, t } from '$lib/i18n';
 
   let {
     vpn,
@@ -153,7 +154,7 @@
       password = '';
       await onsaved();
     } catch (reason) {
-      error = userFacingError(reason, 'Could not save the connection.');
+      error = userFacingError(reason, t('connection_settings_save_failed'));
     } finally {
       saving = false;
     }
@@ -171,14 +172,14 @@
     <header>
       <div>
         <p class="eyebrow">{driver.label}</p>
-        <h2 id="settings-title">Edit connection</h2>
+        <h2 id="settings-title">{t('connection_settings_title')}</h2>
       </div>
-      <button class="icon-button" aria-label="Close connection settings" disabled={saving} onclick={onclose}><X size={16} /></button>
+      <button class="icon-button" aria-label={t('connection_settings_close')} disabled={saving} onclick={onclose}><X size={16} /></button>
     </header>
 
     <form onsubmit={save}>
       <label>
-        Connection identifier
+        {t('wizard_identifier')}
         <input
           bind:value={name}
           autocomplete="off"
@@ -187,51 +188,50 @@
           placeholder="company-vpn"
         />
         <small>
-          Lowercase letters, numbers and hyphens. Renaming preserves the SOCKS port and
-          routes, and renames the managed profile file when one exists.
+          {t('connection_settings_identifier_help')}
         </small>
       </label>
       {#if name && !validName}
-        <p class="error">Use a safe identifier such as company-vpn.</p>
+        <p class="error">{t('wizard_identifier_error')}</p>
       {/if}
 
       <div class="read-only-field">
-        <span>Connection driver</span>
+        <span>{t('wizard_driver')}</span>
         <strong>{driver.label}</strong>
-        <small>The driver cannot be changed because it determines the profile format and container image.</small>
+        <small>{t('connection_settings_driver_help')}</small>
       </div>
 
       {#if driver.needs_profile}
         <fieldset>
-          <legend>Imported profile</legend>
+          <legend>{t('connection_settings_imported_profile')}</legend>
           <div class="read-only-field">
-            <span>Current profile</span>
-            <code>{vpn.profile_name ?? 'Missing'}</code>
-            <small>The managed filename follows the connection identifier when you rename it.</small>
+            <span>{t('connection_settings_current_profile')}</span>
+            <code>{vpn.profile_name ?? t('status_missing')}</code>
+            <small>{t('connection_settings_profile_name_help')}</small>
           </div>
           <label class="file-field">
-            Replacement profile <span>(optional)</span>
+            {t('connection_settings_replacement_profile')} <span>({t('common_optional')})</span>
             <input type="file" accept={profileAccept(driver)} onchange={chooseProfile} disabled={saving} />
-            <span class="picker">{profile?.name ?? 'Keep the current profile and support bundle'}</span>
-            <small>Selecting a new profile replaces the complete imported bundle atomically.</small>
+            <span class="picker">{profile?.name ?? t('connection_settings_keep_profile')}</span>
+            <small>{t('connection_settings_replace_profile_help')}</small>
           </label>
           <label class="file-field support-files">
-            Replacement certificates and keys <span>(optional)</span>
+            {t('connection_settings_replacement_support')} <span>({t('common_optional')})</span>
             <input type="file" multiple onchange={chooseSupportFiles} disabled={saving || !profile} />
             <span class="picker">
               {supportFiles.length
-                ? `${supportFiles.length} support file${supportFiles.length === 1 ? '' : 's'} selected`
+                ? t('wizard_support_selected', { count: formatNumber(supportFiles.length) })
                 : profile
-                  ? 'Add files referenced by the replacement profile'
-                  : 'Choose a replacement profile first'}
+                  ? t('connection_settings_add_referenced')
+                  : t('connection_settings_choose_replacement')}
             </span>
-            <small>Choose every relative file referenced by the new profile. Up to 32 files.</small>
+            <small>{t('connection_settings_support_help')}</small>
           </label>
         </fieldset>
       {/if}
 
       <label>
-        How you sign in
+        {t('wizard_sign_in_method')}
         <select bind:value={authentication} disabled={saving}>
           {#each driver.auth_methods as method (method)}
             <option value={method}>{authLabel(method)}</option>
@@ -239,14 +239,14 @@
         </select>
         <small>
           {isBrowserSignIn(authentication)
-            ? 'The gateway opens its sign-in page in your browser when this connection starts.'
-            : 'The driver asks for the credentials required by this method.'}
+            ? t('connection_settings_browser_help')
+            : t('connection_settings_method_help')}
         </small>
       </label>
 
       {#each fields as field (field.name)}
         <label>
-          {field.label} {#if !field.required}<span>(optional)</span>{/if}
+          {field.label} {#if !field.required}<span>({t('common_optional')})</span>{/if}
           <input
             type={field.kind === 'number' ? 'number' : 'text'}
             placeholder={field.placeholder ?? ''}
@@ -263,60 +263,59 @@
 
       {#if showStoredCredentials}
         <fieldset>
-          <legend>Stored credentials</legend>
+          <legend>{t('connection_settings_stored_credentials')}</legend>
           <label>
-            Credential action
+            {t('connection_settings_credential_action')}
             <select bind:value={credentials} disabled={saving}>
               <option value="keep">
-                {vpn.credentials_configured ? 'Keep current credentials' : 'Keep without stored credentials'}
+                {vpn.credentials_configured ? t('connection_settings_keep_credentials') : t('connection_settings_keep_empty')}
               </option>
               {#if supportsStoredCredentials}
                 <option value="replace">
-                  {vpn.credentials_configured ? 'Replace credentials' : 'Store credentials'}
+                  {vpn.credentials_configured ? t('connection_settings_replace_credentials') : t('connection_settings_store_credentials')}
                 </option>
               {/if}
               {#if vpn.credentials_configured}
-                <option value="remove">Remove stored credentials</option>
+                <option value="remove">{t('connection_settings_remove_credentials')}</option>
               {/if}
             </select>
-            <small>Stored values remain in your operating system's credential vault, are never displayed, and are loaded only when the driver requests them.</small>
+            <small>{t('connection_settings_credentials_help')}</small>
           </label>
           {#if credentials === 'replace'}
             <label>
-              Username
+              {t('auth_field_username')}
               <input bind:value={username} autocomplete="username" disabled={saving} maxlength="1024" />
             </label>
             <label>
-              Password
+              {t('auth_field_password')}
               <input type="password" bind:value={password} autocomplete="new-password" disabled={saving} maxlength="1024" />
             </label>
             {#if !validCredentials}
-              <p class="error">Fill in both username and password.</p>
+              <p class="error">{t('connection_settings_credentials_error')}</p>
             {/if}
           {/if}
         </fieldset>
       {/if}
 
       {#if missingRequired.length}
-        <p class="error">Fill in: {missingRequired.join(', ')}.</p>
+        <p class="error">{t('wizard_fill_fields', { fields: formatList(missingRequired) })}</p>
       {/if}
       {#if invalidNumbers.length}
-        <p class="error">Use whole numbers within the displayed limits for: {invalidNumbers.join(', ')}.</p>
+        <p class="error">{t('connection_settings_number_error', { fields: formatList(invalidNumbers) })}</p>
       {/if}
       {#if !validProfileReplacement}
-        <p class="error">Choose a replacement profile before selecting support files.</p>
+        <p class="error">{t('connection_settings_replacement_required')}</p>
       {/if}
       {#if error}<p class="error" role="alert">{error}</p>{/if}
       <p class="notice">
-        Saving preserves routes and the allocated SOCKS port. The stopped container is removed
-        so the next Start recreates it with this configuration.
+        {t('connection_settings_save_notice')}
       </p>
     </form>
 
     <footer>
-      <button class="button secondary" disabled={saving} onclick={onclose}>Cancel</button>
+      <button class="button secondary" disabled={saving} onclick={onclose}>{t('common_cancel')}</button>
       <button class="button" disabled={saving || !validName || !validCredentials || !validProfileReplacement || missingRequired.length > 0 || invalidNumbers.length > 0} onclick={save}>
-        Save changes
+        {t('route_save_changes')}
       </button>
     </footer>
   </div>

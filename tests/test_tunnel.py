@@ -703,10 +703,13 @@ class TunnelAdapterTest(unittest.TestCase):
         self.assertIn("tunnelboard-driver", arguments)
 
     def test_an_unreachable_driver_is_reported_rather_than_raised(self):
-        adapter = self.adapter(returncode=1, stderr='{"error": "not running"}')
+        adapter = self.adapter(
+            returncode=1,
+            stderr='{"code": "control.status.unavailable", "arguments": {}}',
+        )
         status = adapter.status(self.settings(), self.client())
         self.assertFalse(status.reachable)
-        self.assertEqual(status.error, "not running")
+        self.assertEqual(status.error, "control.status.unavailable")
 
     def test_an_unusable_wire_format_is_refused_rather_than_guessed(self):
         payload = observation().to_dict()
@@ -725,10 +728,13 @@ class TunnelAdapterTest(unittest.TestCase):
         self.assertIn("-i", call["arguments"])
 
     def test_a_rejected_answer_raises_with_the_sanitized_reason(self):
-        adapter = self.adapter(returncode=1, stderr='{"error": "challenge expired"}')
+        adapter = self.adapter(
+            returncode=1,
+            stderr='{"code": "control.auth.expired", "arguments": {}}',
+        )
         with self.assertRaises(TunnelBoardError) as raised:
             adapter.submit_auth(self.settings(), self.client(), "c" * 22, {"password": "x"})
-        self.assertEqual(str(raised.exception), "challenge expired")
+        self.assertEqual(str(raised.exception), "control.auth.expired")
 
     def test_an_empty_answer_is_refused_before_it_reaches_the_container(self):
         adapter = self.adapter()
@@ -789,7 +795,13 @@ class StatusMappingTest(unittest.TestCase):
         pending = observation(
             state=TunnelState.AUTH_REQUIRED,
             proxy_listening=False,
-            challenge=Challenge("c" * 22, AuthMethod.SAML, "Sign in", 300, 8020),
+            challenge=Challenge(
+                "c" * 22,
+                AuthMethod.SAML,
+                "driver.auth.browser_required",
+                expires_in=300,
+                callback_port=8020,
+            ),
         )
         self.assertEqual(container_status_from_driver(pending), "auth_required")
 
@@ -799,21 +811,29 @@ class StatusMappingTest(unittest.TestCase):
                 continue
             with self.subTest(code=code):
                 self.assertTrue(
-                    operator_message(observation(error_code=code, message=""))
+                    operator_message(
+                        observation(
+                            error_code=code,
+                            message_code=f"driver.error.{code.value}",
+                        )
+                    )
                 )
 
     def test_a_healthy_driver_reports_no_fault(self):
         # "Tunnel established" is a driver saying what it is doing, not a fault. It
         # reached the UI through a field named error and was rendered as one.
         self.assertEqual(
-            operator_message(observation(message="Tunnel established")), ""
+            operator_message(observation(message_code="driver.state.connected")), ""
         )
 
-    def test_the_explanation_keeps_the_driver_detail(self):
+    def test_the_explanation_comes_from_the_stable_error_code(self):
         message = operator_message(
-            observation(error_code=ErrorCode.TUNNEL_LOST, message="ppp0 disappeared")
+            observation(
+                error_code=ErrorCode.TUNNEL_LOST,
+                message_code="driver.error.tunnel_lost",
+            )
         )
-        self.assertIn("ppp0 disappeared", message)
+        self.assertEqual(message, "The established tunnel was lost.")
 
 
 if __name__ == "__main__":

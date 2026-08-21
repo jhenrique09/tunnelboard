@@ -34,6 +34,7 @@ from pathlib import Path
 from tunnelboard_tunnel_agent.bridge import BridgeError, LoopbackBridge
 from tunnelboard_tunnel_agent.callback import (
     SUCCESS_CALLBACK_BODY,
+    callback_body,
     html_response,
 )
 from tunnelboard_tunnel_agent.interfaces import find_interface
@@ -80,19 +81,12 @@ RUNTIME_TMP = f"{RUNTIME_DIRECTORY}/tmp"
 MANAGEMENT_SOCKET = f"{RUNTIME_DIRECTORY}/management.sock"
 SIGN_IN_EXPIRY = 180
 REDIRECT_BODY = SUCCESS_CALLBACK_BODY
-REDIRECT_FAILED = (
-    b"<!doctype html><meta charset=utf-8><title>Sign-in failed</title>"
-    b"<h2>No authorization code was received. Return to TunnelBoard and try again.</h2>"
-)
+REDIRECT_FAILED = callback_body("failed")
 # A code that belongs to a different request is not a missing code, and saying it is
 # sends the operator looking for the wrong problem. The state changes every time the
 # driver starts, so an earlier link -- a tab left open, a restarted container -- lands
 # here rather than in the failure above.
-REDIRECT_STALE = (
-    b"<!doctype html><meta charset=utf-8><title>Sign-in expired</title>"
-    b"<h2>This sign-in link belongs to an earlier attempt.</h2>"
-    b"<p>Return to TunnelBoard, open the sign-in page again, and use the new link.</p>"
-)
+REDIRECT_STALE = callback_body("stale")
 
 
 class AzurePlugin(TunnelPlugin):
@@ -167,6 +161,7 @@ class AzurePlugin(TunnelPlugin):
         self._challenge = Challenge(
             id=new_challenge_id(),
             method=AuthMethod.OIDC,
+            prompt_code="driver.auth.browser_required",
             expires_in=SIGN_IN_EXPIRY,
             callback_port=REDIRECT_PORT,
             # Built here because only this process knows the PKCE challenge it
@@ -244,18 +239,17 @@ class AzurePlugin(TunnelPlugin):
     async def observe(self) -> VendorState:
         if self._failure is not None:
             code, message = self._failure
-            return VendorState(TunnelState.FAILED, error_code=code, message=message)
+            return VendorState(TunnelState.FAILED, error_code=code, message_code=f"driver.error.{code.value}")
 
         if self._tokens is None:
             if self._code is None:
                 return VendorState(
                     TunnelState.AUTH_REQUIRED,
                     challenge=self._challenge,
-                    message=(
-                        "A sign-in link from an earlier attempt was opened, so it was "
-                        "refused. Use the link here, in a new tab."
+                    message_code=(
+                        "driver.auth.stale_callback"
                         if self._stale_redirect
-                        else "Waiting for the browser sign-in"
+                        else "driver.auth.browser_required"
                     ),
                 )
             try:
@@ -264,7 +258,7 @@ class AzurePlugin(TunnelPlugin):
                 return self._fail(ErrorCode.CREDENTIALS_REJECTED, str(error))
             except EntraError as error:
                 return self._fail(ErrorCode.ENDPOINT_UNREACHABLE, str(error))
-            return VendorState(TunnelState.CONNECTING, message="Starting the tunnel")
+            return VendorState(TunnelState.CONNECTING, message_code="driver.state.starting")
 
         if self._process is not None and not self._process.running:
             return self._fail(
@@ -285,17 +279,17 @@ class AzurePlugin(TunnelPlugin):
         interface = find_interface(TUN_PREFIXES)
         if interface is not None and management is not None and management.connected:
             self._challenge = None
-            return VendorState(TunnelState.CONNECTED, interface, message="Tunnel is up")
+            return VendorState(TunnelState.CONNECTED, interface, message_code="driver.state.connected")
         return VendorState(
             TunnelState.CONNECTING,
-            message=f"Negotiating the tunnel ({management.state.lower()})"
-            if management
-            else "Negotiating the tunnel",
+            message_code="driver.state.negotiating",
+            message_arguments={"state": management.state.lower()} if management else {},
         )
 
     def _fail(self, code: ErrorCode, message: str) -> VendorState:
         self._failure = (code, message)
-        return VendorState(TunnelState.FAILED, error_code=code, message=message)
+        self.context.log(message)
+        return VendorState(TunnelState.FAILED, error_code=code, message_code=f"driver.error.{code.value}")
 
     # ------------------------------------------------------------- the tunnel
 

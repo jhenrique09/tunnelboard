@@ -52,7 +52,6 @@ class DriverReportedFailure(TunnelBoardError):
         self.observation = observation
         super().__init__(
             operator_message(observation)
-            or observation.message
             or "the tunnel driver failed before becoming ready"
         )
 
@@ -78,7 +77,8 @@ class ContainerObservation:
     # code and its own explanation — and not a challenge. It is how a driver reports
     # something the operator needs while nothing has gone wrong: a redirect it refused,
     # a listener it opened, a state it is negotiating.
-    driver_message: str | None = None
+    driver_message_code: str | None = None
+    driver_message_arguments: dict[str, object] | None = None
     error_code: str | None = None
     tunnel_interface: str | None = None
     killswitch_active: bool | None = None
@@ -96,7 +96,8 @@ class ContainerObservation:
             "container_identity": self.identity,
             "container_identity_reason": self.identity_reason,
             "driver_state": self.driver_state,
-            "driver_message": self.driver_message,
+            "driver_message_code": self.driver_message_code,
+            "driver_message_arguments": self.driver_message_arguments,
             "error_code": self.error_code,
             "tunnel_interface": self.tunnel_interface,
             "killswitch_active": self.killswitch_active,
@@ -593,7 +594,8 @@ class ContainerService:
             error=operator_message(driver) or observation.error,
             driver=client.driver,
             driver_state=driver.state.value,
-            driver_message=driver.message or None,
+            driver_message_code=driver.message_code,
+            driver_message_arguments=dict(driver.message_arguments),
             error_code=driver.error_code.value,
             tunnel_interface=driver.tunnel_interface,
             killswitch_active=driver.killswitch_active,

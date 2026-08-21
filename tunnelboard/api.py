@@ -98,6 +98,7 @@ class ApplicationPreferencesRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     show_in_tray: bool
     start_at_login: bool
+    locale: Literal["system", "en", "pt-BR"]
 
 
 def _host_name(host_header: str) -> str | None:
@@ -136,8 +137,15 @@ def _driver_options(raw: str) -> dict[str, object]:
     return validated_driver_options(document)
 
 
-def _error(status_code: int, code: str, message: str) -> JSONResponse:
-    return JSONResponse(status_code=status_code, content={"code": code, "message": message})
+def _error(
+    status_code: int,
+    code: str,
+    arguments: dict[str, object] | None = None,
+) -> JSONResponse:
+    return JSONResponse(
+        status_code=status_code,
+        content={"code": code, "arguments": arguments or {}},
+    )
 
 
 def _secure(response: Response) -> Response:
@@ -235,41 +243,62 @@ def create_app(
     @app.middleware("http")
     async def local_security(request: Request, call_next):
         if _host_name(request.headers.get("host", "")) not in LOOPBACK_HOSTS:
-            return _secure(_error(400, "invalid_host", "Host must resolve to loopback"))
+            return _secure(_error(400, "error.invalid_host"))
         length = request.headers.get("content-length")
         if length:
             try:
                 if int(length) > MAX_REQUEST_BYTES:
-                    return _secure(_error(413, "request_too_large", "Request body is too large"))
+                    return _secure(_error(413, "error.request_too_large"))
             except ValueError:
-                return _secure(_error(400, "invalid_content_length", "Invalid Content-Length"))
+                return _secure(_error(400, "error.invalid_content_length"))
         if request.method in MUTATING_METHODS:
             if not _origin_is_loopback(_request_origin(request)):
-                return _secure(_error(403, "invalid_origin", "A loopback Origin is required"))
+                return _secure(_error(403, "error.invalid_origin"))
             supplied = request.headers.get("x-tunnelboard-csrf")
             if not supplied or not secrets.compare_digest(supplied, token):
-                return _secure(_error(403, "invalid_csrf", "A valid CSRF token is required"))
+                return _secure(_error(403, "error.invalid_csrf"))
         return _secure(await call_next(request))
 
     @app.exception_handler(RouteConflictError)
     async def route_conflict_handler(_request: Request, error: RouteConflictError):
-        return JSONResponse(status_code=409, content=error.to_dict())
+        return JSONResponse(
+            status_code=409,
+            content={**error.to_dict(), "code": "error.route_conflict", "arguments": {}},
+        )
 
     @app.exception_handler(ContainerRuntimeUnavailableError)
     async def runtime_unavailable_handler(_request: Request, error: ContainerRuntimeUnavailableError):
-        return JSONResponse(status_code=503, content={"code": "container_runtime_unavailable", "message": str(error), "runtime": error.availability.to_dict()})
+        return JSONResponse(
+            status_code=503,
+            content={
+                "code": "prerequisite.runtime.unavailable",
+                "arguments": {},
+                "runtime": error.availability.to_dict(),
+            },
+        )
 
     @app.exception_handler(TunnelBoardError)
     async def vpn_hub_error_handler(_request: Request, error: TunnelBoardError):
-        return _error(400, "invalid_request", str(error))
+        operator_message = error.operator_message
+        return _error(
+            400,
+            operator_message.code if operator_message else "error.invalid_request",
+            dict(operator_message.arguments) if operator_message else None,
+        )
 
     @app.exception_handler(RequestValidationError)
     async def validation_error_handler(_request: Request, error: RequestValidationError):
-        return JSONResponse(status_code=422, content={"code": "validation_error", "errors": error.errors()})
+        return _error(422, "error.validation")
 
     @app.get(f"/api/{API_VERSION}/system")
-    def system_info():
-        return {**domain.system_info(transport="http"), "csrf_token": token}
+    def system_info(request: Request):
+        return {
+            **domain.system_info(
+                transport="http",
+                accept_language=request.headers.get("accept-language"),
+            ),
+            "csrf_token": token,
+        }
 
     @app.get(f"/api/{API_VERSION}/preferences")
     def application_preferences():
@@ -280,6 +309,7 @@ def create_app(
         return domain.update_application_preferences(
             show_in_tray=payload.show_in_tray,
             start_at_login=payload.start_at_login,
+            locale=payload.locale,
         )
 
     @app.get(f"/api/{API_VERSION}/drivers")

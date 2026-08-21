@@ -24,7 +24,10 @@ for _source in ("drivers/agent/src", "drivers/plugins/fortinet/src"):
         sys.path.insert(0, _path)
 
 from tunnelboard_tunnel_agent.plugin import PluginContext  # noqa: E402
-from tunnelboard_tunnel_agent.callback import SUCCESS_CALLBACK_RESPONSE  # noqa: E402
+from tunnelboard_tunnel_agent.callback import (  # noqa: E402
+    SUCCESS_CALLBACK_RESPONSE,
+    callback_response,
+)
 from tunnelboard_tunnel_contract import (  # noqa: E402
     AuthMethod,
     ChallengeResponse,
@@ -76,7 +79,10 @@ class ValidationTest(unittest.TestCase):
             config(options={"trusted_cert": None})
         )
         self.assertEqual([warning.code for warning in warnings], ["no_pinned_certificate"])
-        self.assertIn("save the first fingerprint", warnings[0].message)
+        self.assertEqual(
+            warnings[0].message_code,
+            "driver.warning.certificate_first_use",
+        )
 
     def test_a_gateway_that_could_be_an_argument_injection_is_refused(self):
         for gateway in ("vpn.example --set-routes=0", "vpn example", "-flag", ""):
@@ -257,9 +263,11 @@ class OutputClassificationTest(unittest.TestCase):
             _fortinet_callback_response(vendor), SUCCESS_CALLBACK_RESPONSE
         )
 
-    def test_a_rejected_saml_callback_keeps_the_vendor_explanation(self):
+    def test_a_rejected_saml_callback_discards_the_vendor_explanation(self):
         vendor = b"HTTP/1.1 200 OK\r\n\r\nInvalid redirect response"
-        self.assertIs(_fortinet_callback_response(vendor), vendor)
+        rendered = _fortinet_callback_response(vendor)
+        self.assertEqual(rendered, callback_response("failed"))
+        self.assertNotIn(b"Invalid redirect response", rendered)
 
     def test_callback_acceptance_is_logged_without_its_session_id(self):
         driver = plugin()
@@ -342,7 +350,7 @@ class SignInFlowTest(unittest.IsolatedAsyncioTestCase):
             await driver.start()
 
         self.assertEqual(driver._challenge.expires_in, SAML_CALLBACK_TIMEOUT)
-        self.assertEqual(driver._challenge.prompt, "")
+        self.assertEqual(driver._challenge.prompt_code, "driver.auth.browser_required")
 
     async def test_a_password_connection_asks_before_it_starts_the_client(self):
         driver = plugin()
@@ -423,7 +431,13 @@ class SignInFlowTest(unittest.IsolatedAsyncioTestCase):
         driver = plugin(authentication=AuthMethod.SAML, options={"sso_port": 8020})
         driver._challenge = __import__(
             "tunnelboard_tunnel_contract", fromlist=["Challenge"]
-        ).Challenge("s" * 22, AuthMethod.SAML, "Sign in", 300, 8020)
+        ).Challenge(
+            "s" * 22,
+            AuthMethod.SAML,
+            prompt_code="driver.auth.browser_required",
+            expires_in=300,
+            callback_port=8020,
+        )
         with self.assertRaises(ValueError) as raised:
             await driver.submit_auth(ChallengeResponse("s" * 22, {"cookie": "x"}))
         self.assertIn("browser", str(raised.exception))

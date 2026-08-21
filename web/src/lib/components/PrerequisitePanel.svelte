@@ -3,6 +3,7 @@
   import type { CheckResult, PrerequisiteReport, VpnRouteOverlap } from '$lib/api/types';
   import { helperUpdateCopy } from '$lib/vpnTypes';
   import StatusBadge from './StatusBadge.svelte';
+  import { formatList, formatNumber, t, type MessageId } from '$lib/i18n';
 
   let {
     report, busy, oncheck, oninstall, onsetup, onstop, onuninstall, onlogs, onoverlaps
@@ -57,30 +58,86 @@
     serviceState === 'stopped' || serviceState === 'outdated' ? 'warning' :
     serviceState === 'failed' ? 'failed' : 'missing'
   );
-  const serviceLabel = $derived(
-    serviceState === 'running' ? 'Running' : serviceState === 'stopped' ? 'Stopped' :
-    serviceState === 'failed' ? 'Failed' : serviceState === 'outdated' ? 'Update required' : 'Not configured'
-  );
+  const serviceLabels: Record<string, MessageId> = {
+    running: 'prerequisite_running', stopped: 'status_stopped', failed: 'status_failed',
+    outdated: 'prerequisite_update_required', not_configured: 'prerequisite_not_configured'
+  };
+  const serviceLabel = $derived(t(serviceLabels[serviceState] ?? 'status_unknown'));
 
   function checkTitle(check: CheckResult): string {
-    const labels: Record<string, string> = {
-      container_runtime: 'Container runtime',
-      macos_helper_runtime: 'macOS helper runtime',
-      tun_network: 'TUN network',
-      vpn_route_networks: 'VPN route compatibility'
+    const labels: Record<string, MessageId> = {
+      container_runtime: 'prerequisite_container_runtime',
+      macos_helper_runtime: 'prerequisite_macos_runtime',
+      tun_network: 'prerequisite_tun_network',
+      vpn_route_networks: 'prerequisite_route_compatibility'
     };
-    return labels[check.id] ?? check.id.replaceAll('_', ' ');
+    return labels[check.id] ? t(labels[check.id]) : check.id.replaceAll('_', ' ');
+  }
+
+  function checkMessage(check: CheckResult): string {
+    if (check.id === 'container_runtime') {
+      return check.status === 'ready'
+        ? t('prerequisite_runtime_ready', {
+            provider: String(check.details.provider ?? check.details.kind ?? '')
+          })
+        : t('prerequisite_runtime_unavailable');
+    }
+    if (check.id === 'macos_helper_runtime') {
+      return check.status === 'ready'
+        ? t('prerequisite_macos_runtime_ready')
+        : t('prerequisite_macos_runtime_missing');
+    }
+    if (check.id === 'tun_network') {
+      return check.status === 'ready'
+        ? t('prerequisite_tun_ready')
+        : t('prerequisite_tun_conflict');
+    }
+    if (check.id === 'vpn_route_networks') {
+      return routeOverlaps.length
+        ? t('prerequisite_routes_overlap', { count: formatNumber(routeOverlaps.length) })
+        : t('prerequisite_routes_ready');
+    }
+    return t('prerequisite_check_state', { state: check.status });
+  }
+
+  function checkRemediation(check: CheckResult): string {
+    if (check.id === 'container_runtime') return t('prerequisite_runtime_remediation');
+    if (check.id === 'macos_helper_runtime') return t('prerequisite_macos_runtime_remediation');
+    if (check.id === 'tun_network') return t('prerequisite_tun_remediation');
+    if (check.id === 'vpn_route_networks') return t('prerequisite_routes_remediation');
+    return t('prerequisite_generic_remediation');
+  }
+
+  function singBoxBinaryMessage(): string {
+    if (!singBoxBinary) return t('status_not_checked');
+    if (singBoxBinary.status === 'ready' && singBoxBinary.detected_version) {
+      return t('prerequisite_version', { version: singBoxBinary.detected_version });
+    }
+    return singBoxBinary.status === 'missing'
+      ? t('prerequisite_sing_box_missing')
+      : t('prerequisite_sing_box_incompatible');
+  }
+
+  function singBoxServiceMessage(): string {
+    const messages: Record<string, MessageId> = {
+      running: 'prerequisite_service_running',
+      stopped: 'prerequisite_service_stopped',
+      failed: 'prerequisite_service_failed',
+      outdated: 'prerequisite_service_outdated',
+      not_configured: 'prerequisite_service_missing'
+    };
+    return t(messages[serviceState] ?? 'status_not_checked');
   }
 </script>
 
 <section class="system-health" aria-labelledby="system-health-title">
   <div class="section-heading">
     <div>
-      <p class="eyebrow">Troubleshooting</p>
-      <h2 id="system-health-title">System health</h2>
-      <p>Review the local services that TunnelBoard needs to route traffic.</p>
+      <p class="eyebrow">{t('page_troubleshooting')}</p>
+      <h2 id="system-health-title">{t('page_system_health')}</h2>
+      <p>{t('prerequisite_description')}</p>
     </div>
-    <button class="button secondary" disabled={busy} onclick={oncheck}>Check again</button>
+    <button class="button secondary" disabled={busy} onclick={oncheck}>{t('prerequisite_check_again')}</button>
   </div>
 
   <article class="routing-service">
@@ -90,29 +147,29 @@
       </div>
       <div>
         <StatusBadge status={serviceBadgeStatus} label={serviceLabel} />
-        <h3>Host routing service</h3>
-        <p>Sends each configured destination through its assigned VPN connection.</p>
+        <h3>{t('prerequisite_routing_service')}</h3>
+        <p>{t('prerequisite_routing_description')}</p>
       </div>
     </div>
 
     <div class="service-facts">
       <div>
         <small>sing-box</small>
-        <strong>{singBoxBinary?.status === 'ready' && singBoxBinary.detected_version ? `Version ${singBoxBinary.detected_version}` : (singBoxBinary?.message ?? 'Not checked')}</strong>
+        <strong>{singBoxBinaryMessage()}</strong>
       </div>
       <div>
-        <small>Routing status</small>
-        <strong>{singBoxService?.message ?? 'Not checked'}</strong>
+        <small>{t('prerequisite_routing_status')}</small>
+        <strong>{singBoxServiceMessage()}</strong>
       </div>
       {#if serviceState === 'outdated'}
         <div class="attention-fact">
-          <small>Helper version</small>
+          <small>{t('prerequisite_helper_version')}</small>
           <strong>{helperUpdateCopy(installedHelperVersion, expectedHelperVersion)}</strong>
         </div>
       {/if}
       {#if (serviceState === 'failed' || serviceState === 'stopped') && singBoxService?.details.last_error}
         <div class="error-fact">
-          <small>Latest error</small>
+          <small>{t('prerequisite_latest_error')}</small>
           <strong>{String(singBoxService.details.last_error)}</strong>
         </div>
       {/if}
@@ -121,24 +178,24 @@
     <div class="service-actions">
       <div class="primary-actions">
         {#if singBoxBinary && singBoxBinary.status !== 'ready' && singBoxBinary.expected_version}
-          <button class="button" disabled={busy} onclick={() => oninstall(singBoxBinary.expected_version ?? '')}>Install sing-box {singBoxBinary.expected_version}</button>
+          <button class="button" disabled={busy} onclick={() => oninstall(singBoxBinary.expected_version ?? '')}>{t('prerequisite_install_sing_box', { version: singBoxBinary.expected_version })}</button>
         {:else if singBoxBinary?.status === 'ready' && serviceState !== 'running' && report.platform === 'Darwin'}
-          <button class="button" disabled={busy || helperRuntime?.status !== 'ready'} title={helperRuntime?.status !== 'ready' ? (helperRuntime?.remediation ?? undefined) : undefined} onclick={onsetup}>
-            {serviceState === 'outdated' ? 'Update routing helper' : serviceState === 'failed' ? 'Repair routing helper' : 'Set up routing service'}
+          <button class="button" disabled={busy || helperRuntime?.status !== 'ready'} title={helperRuntime && helperRuntime.status !== 'ready' ? checkRemediation(helperRuntime) : undefined} onclick={onsetup}>
+            {serviceState === 'outdated' ? t('prerequisite_update_helper') : serviceState === 'failed' ? t('prerequisite_repair_helper') : t('prerequisite_setup_service')}
           </button>
-        {:else if singBoxBinary?.status === 'ready' && singBoxService?.remediation && serviceState !== 'running'}
-          <p class="remediation">{singBoxService.remediation}</p>
+        {:else if singBoxBinary?.status === 'ready' && serviceState !== 'running'}
+          <p class="remediation">{t('prerequisite_service_remediation')}</p>
         {:else if serviceState === 'running'}
-          <p class="active-copy">Routing is active and ready for your saved destinations.</p>
+          <p class="active-copy">{t('prerequisite_routing_active')}</p>
         {/if}
         {#if singBoxBinary?.status === 'ready'}
-          <button class="button secondary compact" disabled={busy} onclick={onlogs}>View logs</button>
+          <button class="button secondary compact" disabled={busy} onclick={onlogs}>{t('card_view_logs')}</button>
         {/if}
       </div>
       {#if helperInstalled}
         <div class="service-management">
-          {#if serviceState === 'running'}<button class="text-action" disabled={busy} onclick={onstop}>Stop service</button>{/if}
-          <button class="text-action danger" disabled={busy} onclick={onuninstall}>Remove helper</button>
+          {#if serviceState === 'running'}<button class="text-action" disabled={busy} onclick={onstop}>{t('page_routing_stop_action')}</button>{/if}
+          <button class="text-action danger" disabled={busy} onclick={onuninstall}>{t('page_helper_remove_action')}</button>
         </div>
       {/if}
     </div>
@@ -150,17 +207,17 @@
         <article class:needs-attention={check.status !== 'ready'}>
           <StatusBadge status={check.status} />
           <h3>{checkTitle(check)}</h3>
-          <p>{check.message}</p>
+          <p>{checkMessage(check)}</p>
           {#if check.id === 'vpn_route_networks' && routeOverlaps.length}
             <div class="overlap-summary">
-              <small>Connections</small>
-              <p>{overlappingConnections.map((name) => `“${name}”`).join(', ')}</p>
+              <small>{t('page_connections')}</small>
+              <p>{formatList(overlappingConnections.map((name) => `“${name}”`))}</p>
             </div>
             <button class="review-action" disabled={busy} onclick={onoverlaps}>
-              Review overlaps <ChevronRight size={14} />
+              {t('prerequisite_review_overlaps')} <ChevronRight size={14} />
             </button>
-          {:else if check.remediation && check.status !== 'ready'}
-            <small>{check.remediation}</small>
+          {:else if check.status !== 'ready'}
+            <small>{checkRemediation(check)}</small>
           {/if}
         </article>
       {/each}

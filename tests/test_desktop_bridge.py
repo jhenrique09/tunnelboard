@@ -26,7 +26,7 @@ class StubApplication:
         raise TunnelBoardError("bounded failure")
 
     def application_preferences(self):
-        return {"show_in_tray": True, "start_at_login": False}
+        return {"show_in_tray": True, "start_at_login": False, "locale": "system"}
 
     def update_application_preferences(self, **preferences):
         self.preference_update = preferences
@@ -75,7 +75,8 @@ class DesktopBridgeTestCase(unittest.TestCase):
         self.assertTrue(success["ok"])
         self.assertEqual(success["result"]["transport"], "pywebview")
         self.assertFalse(failure["ok"])
-        self.assertEqual(failure["error"]["code"], "invalid_request")
+        self.assertEqual(failure["error"]["code"], "error.invalid_request")
+        self.assertEqual(failure["error"]["arguments"], {})
         self.assertFalse(refused["ok"])
         self.assertNotIn("filesystem", str(refused))
 
@@ -91,7 +92,8 @@ class DesktopBridgeTestCase(unittest.TestCase):
             )
 
         self.assertFalse(response["ok"])
-        self.assertEqual(response["error"]["message"], "The desktop operation failed")
+        self.assertEqual(response["error"]["code"], "error.internal")
+        self.assertEqual(response["error"]["arguments"], {})
         self.assertIn("Traceback (most recent call last)", output.getvalue())
         self.assertIn("RuntimeError: unexpected marker", output.getvalue())
 
@@ -104,7 +106,7 @@ class DesktopBridgeTestCase(unittest.TestCase):
         )
 
         self.assertFalse(response["ok"])
-        self.assertIn("payload is invalid", response["error"]["message"])
+        self.assertEqual(response["error"]["code"], "error.invalid_request")
 
     def test_application_preferences_are_allowlisted_and_strictly_typed(self):
         current = self.bridge.invoke(
@@ -114,24 +116,24 @@ class DesktopBridgeTestCase(unittest.TestCase):
             self.session.token,
             self.correlation,
             "update_application_preferences",
-            {"show_in_tray": False, "start_at_login": True},
+            {"show_in_tray": False, "start_at_login": True, "locale": "pt-BR"},
         )
         refused = self.bridge.invoke(
             self.session.token,
             self.correlation,
             "update_application_preferences",
-            {"show_in_tray": "false", "start_at_login": True},
+            {"show_in_tray": "false", "start_at_login": True, "locale": "en"},
         )
 
         self.assertTrue(current["result"]["show_in_tray"])
         self.assertEqual(
             updated["result"],
-            {"show_in_tray": False, "start_at_login": True},
+            {"show_in_tray": False, "start_at_login": True, "locale": "pt-BR"},
         )
         self.assertFalse(refused["ok"])
         self.assertEqual(
             self.application.preference_update,
-            {"show_in_tray": False, "start_at_login": True},
+            {"show_in_tray": False, "start_at_login": True, "locale": "pt-BR"},
         )
 
     def test_missing_or_wrong_session_token_is_rejected(self):
@@ -140,7 +142,7 @@ class DesktopBridgeTestCase(unittest.TestCase):
 
         self.assertFalse(missing["ok"])
         self.assertFalse(wrong["ok"])
-        self.assertEqual(missing["error"]["message"], "invalid desktop session")
+        self.assertEqual(missing["error"]["code"], "error.invalid_request")
 
     def test_handshake_returns_the_in_memory_token_for_the_trusted_page(self):
         handshake = self.bridge.handshake(self.correlation)
@@ -164,7 +166,7 @@ class DesktopBridgeTestCase(unittest.TestCase):
 
         self.assertFalse(handshake["ok"])
         self.assertFalse(call["ok"])
-        self.assertIn("origin", call["error"]["message"])
+        self.assertEqual(call["error"]["code"], "error.invalid_request")
 
     def test_only_http_links_open_in_the_system_browser(self):
         opened = []

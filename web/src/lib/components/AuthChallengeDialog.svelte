@@ -10,6 +10,7 @@
     isBrowserSignIn,
     isSecretField
   } from '$lib/vpnTypes';
+  import { t } from '$lib/i18n';
 
   let {
     challenge,
@@ -74,7 +75,7 @@
       clear();
       onclose(false);
     } catch (reason) {
-      error = userFacingError(reason, 'The sign-in was not accepted.');
+      error = userFacingError(reason, t('sign_in_not_accepted'));
       clear();
     } finally {
       submitting = false;
@@ -91,7 +92,7 @@
     } catch (reason) {
       error = userFacingError(
         reason,
-        'Could not cancel this sign-in. Stop the connection from its card.'
+        t('sign_in_cancel_failed')
       );
     } finally {
       submitting = false;
@@ -110,11 +111,11 @@
     <header>
       <div>
         <p class="eyebrow">{challenge.client}</p>
-        <h2 id="auth-title">Sign in to continue</h2>
+        <h2 id="auth-title">{t('sign_in_title')}</h2>
       </div>
       <!-- A closed credential dialog must not leave its container waiting forever.
            The explicit button and this window control perform the same cancellation. -->
-      <button class="icon-button" aria-label="Cancel sign-in and close" disabled={submitting} onclick={cancel}><X size={16} /></button>
+      <button class="icon-button" aria-label={t('sign_in_close')} disabled={submitting} onclick={cancel}><X size={16} /></button>
     </header>
 
     <section>
@@ -124,22 +125,18 @@
         <!-- Said out loud rather than letting the window vanish: a completed sign-in
              and an expired one looked identical from here. -->
         <p class="error" role="alert">
-          The sign-in time limit expired. Start the connection again to sign in.
+          {t('sign_in_expired')}
         </p>
       {:else if browserSignIn}
         <div class="sso">
-          <p>
-            This sign-in happens in your own browser. Open the link, complete it, and the
-            connection continues on its own. Closing this window cancels the attempt;
-            leave it open while the browser sign-in is pending.
-          </p>
+          <p>{t('sign_in_browser_description')}</p>
           {#if challenge.sign_in_url}
             <!-- Opened only by an explicit operator action: the web interface never
                  opens a browser on its own. -->
             {#if opened}
               <p class="waiting" aria-live="polite">
                 <span class="spinner" aria-hidden="true"></span>
-                Waiting for the gateway to confirm…
+                {t('sign_in_waiting_gateway')}
               </p>
               <!-- Kept available: a browser window closed too early, or a sign-in
                    that was abandoned halfway, needs the page again. -->
@@ -148,7 +145,7 @@
                 href={challenge.sign_in_url}
                 target="_blank"
                 rel="noreferrer noopener"
-              >Open the sign-in page again</a>
+              >{t('sign_in_open_again')}</a>
             {:else}
               <a
                 class="button"
@@ -156,15 +153,14 @@
                 target="_blank"
                 rel="noreferrer noopener"
                 onclick={() => (opened = true)}
-              >Open the sign-in page</a>
+              >{t('sign_in_open')}</a>
             {/if}
           {:else}
-            <p class="error">This connection has no sign-in address configured.</p>
+            <p class="error">{t('sign_in_address_missing')}</p>
           {/if}
           {#if challenge.callback_port}
             <small>
-              Your browser is redirected back to 127.0.0.1:{challenge.callback_port}, which the
-              gateway chose. Only one browser sign-in runs at a time.
+              {t('sign_in_callback', { port: challenge.callback_port })}
             </small>
           {/if}
         </div>
@@ -182,8 +178,7 @@
             </label>
           {/each}
           <small>
-            This is sent to the connection once and is not stored. A rejected sign-in is not
-            retried automatically.
+            {t('sign_in_not_stored')}
           </small>
         </form>
       {/if}
@@ -193,13 +188,13 @@
 
     <footer>
       {#if !lapsed}
-        <span class="countdown" aria-live="off">Expires in {formatCountdown(remaining)}</span>
-        <button class="button secondary" disabled={submitting} onclick={cancel}>Cancel sign-in</button>
+        <span class="countdown" aria-live="off">{t('sign_in_expires', { time: formatCountdown(remaining) })}</span>
+        <button class="button secondary" disabled={submitting} onclick={cancel}>{t('sign_in_cancel')}</button>
       {/if}
       {#if lapsed}
-        <button class="button" onclick={dismiss}>Close</button>
+        <button class="button" onclick={dismiss}>{t('common_close')}</button>
       {:else if !browserSignIn}
-        <button class="button" disabled={!complete || submitting} onclick={submit}>Sign in</button>
+        <button class="button" disabled={!complete || submitting} onclick={submit}>{t('sign_in_action')}</button>
       {/if}
     </footer>
   </div>

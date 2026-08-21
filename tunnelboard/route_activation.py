@@ -47,10 +47,10 @@ class RouteActivationCoordinator:
     def apply(
         self,
         config_path: Path,
-        update: Callable[..., None] = lambda _step, _message: None,
+        update: Callable[..., None] = lambda *_args: None,
     ) -> dict[str, object]:
         settings = self.settings_loader(config_path)
-        update("checking_connections", "Checking for active VPN connections")
+        update("checking_connections", "operation.routes.checking_connections")
         active = tuple(
             client
             for client in settings.clients
@@ -61,14 +61,15 @@ class RouteActivationCoordinator:
         if active:
             update(
                 "stopping_connections",
-                f"Stopping {len(active)} active VPN connection(s) before route activation",
+                "operation.routes.stopping_connections",
+                {"count": len(active)},
             )
         try:
             self.containers.stop_named_many(settings, active)
             if active:
                 update(
                     "waiting_for_connections",
-                    "Verifying that every active VPN container has stopped",
+                    "operation.routes.waiting_connections",
                 )
                 self.containers.wait_stopped(settings, active)
                 self.reconnect_confirmation(
@@ -121,7 +122,8 @@ class RouteActivationCoordinator:
         if clients:
             update(
                 "restarting_connections",
-                f"Restarting {len(clients)} previously active VPN connection(s)",
+                "operation.routes.restarting_connections",
+                {"count": len(clients)},
             )
         failures: list[str] = []
         for client in clients:

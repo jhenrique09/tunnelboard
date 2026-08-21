@@ -95,8 +95,8 @@ class ApiTestCase(unittest.IsolatedAsyncioTestCase):
             def read(self):
                 return self.value
 
-            def update(self, *, show_in_tray, start_at_login):
-                self.value = ApplicationPreferences(show_in_tray, start_at_login)
+            def update(self, *, show_in_tray, start_at_login, locale):
+                self.value = ApplicationPreferences(show_in_tray, start_at_login, locale)
                 return self.value
 
         self.preferences = Preferences()
@@ -122,7 +122,7 @@ class ApiTestCase(unittest.IsolatedAsyncioTestCase):
 
             def apply(self, config_path, update):
                 self.calls.append(config_path)
-                update("reloading_sing_box", "Reloading")
+                update("reloading_sing_box", "operation.routes.activating")
                 return RouteApplyStatus(False, True, "same", "same")
 
         self.route_apply = RouteApply()
@@ -169,25 +169,26 @@ class ApiTestCase(unittest.IsolatedAsyncioTestCase):
         updated = await self.client.put(
             "/api/v1/preferences",
             headers=self.mutable_headers,
-            json={"show_in_tray": False, "start_at_login": True},
+            json={"show_in_tray": False, "start_at_login": True, "locale": "pt-BR"},
         )
         invalid = await self.client.put(
             "/api/v1/preferences",
             headers=self.mutable_headers,
-            json={"show_in_tray": False, "start_at_login": True, "extra": True},
+            json={"show_in_tray": False, "start_at_login": True, "locale": "en", "extra": True},
         )
 
         self.assertEqual(
             current.json(),
-            {"show_in_tray": True, "start_at_login": False},
+            {"show_in_tray": True, "start_at_login": False, "locale": "system"},
         )
         self.assertEqual(
             updated.json(),
-            {"show_in_tray": False, "start_at_login": True},
+            {"show_in_tray": False, "start_at_login": True, "locale": "pt-BR"},
         )
         self.assertEqual(invalid.status_code, 422)
 
     async def test_vpn_transitions_emit_deduplicated_named_notifications(self):
+        self.preferences.value = ApplicationPreferences(locale="en")
         first = await self.client.get("/api/v1/vpns")
         self.assertEqual(first.status_code, 200)
         self.assertIn(("alpha · OpenVPN", "Connected", None), self.notifications)
@@ -221,12 +222,13 @@ class ApiTestCase(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_authentication_notification_carries_the_direct_sign_in_action(self):
+        self.preferences.value = ApplicationPreferences(locale="en")
         await self.client.get("/api/v1/vpns")
         self.containers.observation_status = "auth_required"
         self.containers.observation_challenge = Challenge(
             "a" * 22,
             AuthMethod.OIDC,
-            "Sign in",
+            prompt_code="driver.auth.browser_required",
             sign_in_url="https://login.example/authorize",
         ).to_dict()
 
@@ -254,7 +256,8 @@ class ApiTestCase(unittest.IsolatedAsyncioTestCase):
             "/api/v1/system", headers={"Host": "tunnelboard.attacker.example"}
         )
         self.assertEqual(response.status_code, 400)
-        self.assertEqual(response.json()["code"], "invalid_host")
+        self.assertEqual(response.json()["code"], "error.invalid_host")
+        self.assertEqual(response.json()["arguments"], {})
         self.assertEqual(response.headers["x-frame-options"], "DENY")
 
     async def test_mutation_requires_origin_and_csrf(self):
@@ -263,14 +266,14 @@ class ApiTestCase(unittest.IsolatedAsyncioTestCase):
             "/api/v1/vpns/beta/routes", json=payload
         )
         self.assertEqual(missing_origin.status_code, 403)
-        self.assertEqual(missing_origin.json()["code"], "invalid_origin")
+        self.assertEqual(missing_origin.json()["code"], "error.invalid_origin")
         missing_csrf = await self.client.post(
             "/api/v1/vpns/beta/routes",
             json=payload,
             headers={"Origin": "http://127.0.0.1:8844"},
         )
         self.assertEqual(missing_csrf.status_code, 403)
-        self.assertEqual(missing_csrf.json()["code"], "invalid_csrf")
+        self.assertEqual(missing_csrf.json()["code"], "error.invalid_csrf")
 
     async def test_route_conflict_is_structured(self):
         payload = {"kind": "ip", "value": "10.0.0.8"}
@@ -280,7 +283,7 @@ class ApiTestCase(unittest.IsolatedAsyncioTestCase):
             headers=self.mutable_headers,
         )
         self.assertEqual(add.status_code, 409)
-        self.assertEqual(add.json()["code"], "route_conflict")
+        self.assertEqual(add.json()["code"], "error.route_conflict")
         self.assertEqual(add.json()["existing"], "10.0.0.0/24")
 
     async def test_route_preview_endpoint_is_not_exposed(self):
@@ -528,6 +531,7 @@ class ApiTestCase(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_route_apply_reports_the_recreated_connection_as_reconnected(self):
+        self.preferences.value = ApplicationPreferences(locale="en")
         self.containers.running = True
         await self.client.get("/api/v1/vpns")
         self.notifications.clear()
@@ -558,7 +562,7 @@ class ApiTestCase(unittest.IsolatedAsyncioTestCase):
         )
 
         self.assertEqual(response.status_code, 503)
-        self.assertEqual(response.json()["code"], "container_runtime_unavailable")
+        self.assertEqual(response.json()["code"], "prerequisite.runtime.unavailable")
         self.assertEqual(self.route_apply.calls, [])
 
     async def test_routing_service_setup_has_a_dedicated_operation(self):
@@ -803,7 +807,7 @@ class OnboardingApiTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(listed.status_code, 200)
         self.assertEqual(listed.json()["runtime"]["state"], "stopped")
         self.assertEqual(rejected.status_code, 503)
-        self.assertEqual(rejected.json()["code"], "container_runtime_unavailable")
+        self.assertEqual(rejected.json()["code"], "prerequisite.runtime.unavailable")
         self.assertEqual(self.containers.calls, [])
         self.assertEqual(json.loads(self.config.read_text())["clients"], [])
 
@@ -842,7 +846,7 @@ class OnboardingApiTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(all(response.status_code == 503 for response in requests))
         self.assertTrue(
             all(
-                response.json()["code"] == "container_runtime_unavailable"
+                response.json()["code"] == "prerequisite.runtime.unavailable"
                 for response in requests
             )
         )

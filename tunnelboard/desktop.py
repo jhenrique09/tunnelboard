@@ -18,6 +18,7 @@ from .application import TunnelBoardApplication
 from .desktop_bridge import DesktopBridge
 from .desktop_logging import desktop_output
 from .errors import TunnelBoardError
+from .localization import effective_locale, localize, message, system_locale
 from .single_instance import SingleInstance
 from .tray import (
     AutostartManager,
@@ -179,6 +180,14 @@ class DesktopApplication:
             )
         return f"{index}#{DESKTOP_FRAGMENT}"
 
+    def _text(self, code: str) -> str:
+        preference = "system"
+        if self.application is not None:
+            preference = str(
+                self.application.application_preferences().get("locale", "system")
+            )
+        return localize(message(code), effective_locale(preference))
+
     def run(self) -> int:
         if self.paths.bundled:
             self.paths.initialize_data()
@@ -290,9 +299,12 @@ class DesktopApplication:
             return
         try:
             self.application.reconcile_autostart_at_startup()
-        except Exception as error:
+        except Exception:
             traceback.print_exc()
-            self._notify("TunnelBoard — login startup repair failed", str(error))
+            self._notify(
+                self._text("notification.autostart_repair.title"),
+                self._text("notification.autostart_repair.body"),
+            )
         preferences = self.application.application_preferences()
         if preferences["show_in_tray"]:
             self._create_tray()
@@ -311,9 +323,12 @@ class DesktopApplication:
             return
         try:
             application.reconcile_host_routing_at_startup()
-        except Exception as error:
+        except Exception:
             traceback.print_exc()
-            self._notify("TunnelBoard — routing startup failed", str(error))
+            self._notify(
+                self._text("notification.routing_startup.title"),
+                self._text("notification.routing_startup.body"),
+            )
 
     def _on_loaded(self) -> None:
         self._schedule_tray_start()
@@ -402,10 +417,17 @@ class DesktopApplication:
             autostart=autostart,
             paths=self.paths,
             quit_scheduler=self.desktop_scheduler,
+            locale_preference=(
+                str(self.application.application_preferences().get("locale", "system"))
+                if self.application is not None
+                else "system"
+            ),
         )
 
-    def _preferences_changed(self, preferences: dict[str, bool]) -> None:
-        show_in_tray = preferences["show_in_tray"]
+    def _preferences_changed(self, preferences: dict[str, object]) -> None:
+        show_in_tray = preferences["show_in_tray"] is True
+        if self.tray is not None and isinstance(preferences.get("locale"), str):
+            self.tray.set_locale(str(preferences["locale"]))
         self.desktop_scheduler(lambda: self._apply_tray_visibility(show_in_tray))
 
     def _apply_tray_visibility(self, show_in_tray: bool) -> None:
@@ -524,13 +546,19 @@ class DesktopApplication:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Run TunnelBoard as a pywebview desktop app.")
+    parser = argparse.ArgumentParser(description=_desktop_text("desktop.description"))
     parser.add_argument("--config", type=Path)
     parser.add_argument("--tray-only", action="store_true")
     parser.add_argument("--dev-url")
     parser.add_argument("--diagnose", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--diagnostic-output", type=Path, help=argparse.SUPPRESS)
     return parser
+
+
+def _desktop_text(
+    code: str, **arguments: str | int | float | bool | None
+) -> str:
+    return localize(message(code, **arguments), system_locale())
 
 
 def frozen_diagnostics(paths: ApplicationPaths) -> dict[str, object]:
@@ -592,7 +620,7 @@ def main(arguments: list[str] | None = None) -> int:
                 print(payload, end="")
             return 0
         except (OSError, TunnelBoardError) as error:
-            print(f"Error: {error}", file=sys.stderr)
+            print(_desktop_text("cli.error", detail=str(error)), file=sys.stderr)
             return 1
     try:
         with desktop_output(paths):
@@ -607,7 +635,7 @@ def main(arguments: list[str] | None = None) -> int:
                 traceback.print_exc()
                 return 1
     except (OSError, TunnelBoardError) as error:
-        print(f"Error: {error}", file=sys.stderr)
+        print(_desktop_text("cli.error", detail=str(error)), file=sys.stderr)
         return 1
 
 

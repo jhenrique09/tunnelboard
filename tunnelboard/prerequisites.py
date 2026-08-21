@@ -10,7 +10,7 @@ import shutil
 import socket
 import subprocess
 import sys
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Sequence
 
@@ -24,6 +24,7 @@ from .core import (
 from .credentials import CredentialStore, CredentialStoreReadiness, create_credential_store
 from .errors import TunnelBoardError
 from .macos_helper import trusted_system_python
+from .localization import effective_locale, localize, message
 from .runtime import RuntimeAdapter, inspect_runtime_availability, resolve_runtime
 from .services import native_service_logs, native_service_manager
 from .singbox import find_sing_box_binary
@@ -39,6 +40,33 @@ class CheckResult:
     detected_version: str | None = None
     expected_version: str | None = None
     details: dict[str, object] = field(default_factory=dict)
+
+    def to_dict(self) -> dict[str, object]:
+        arguments = {
+            key: value
+            for key, value in (
+                ("detected_version", self.detected_version),
+                ("expected_version", self.expected_version),
+            )
+            if value is not None
+        }
+        return {
+            "id": self.id,
+            "status": self.status,
+            "required": self.required,
+            "message_code": f"prerequisite.check.{self.id}.{self.status}",
+            "message_arguments": arguments,
+            "fallback": self.message,
+            "remediation_code": (
+                f"prerequisite.check.{self.id}.remediation"
+                if self.remediation
+                else None
+            ),
+            "remediation_fallback": self.remediation,
+            "detected_version": self.detected_version,
+            "expected_version": self.expected_version,
+            "details": self.details,
+        }
 
 
 @dataclass(frozen=True)
@@ -63,7 +91,7 @@ class PrerequisiteReport:
             "architecture": self.architecture,
             "ready": self.ready,
             "runtime": self.runtime,
-            "checks": [asdict(check) for check in self.checks],
+            "checks": [check.to_dict() for check in self.checks],
         }
 
 
@@ -494,21 +522,39 @@ def check_prerequisites(
     )
 
 
-def human_report(report: PrerequisiteReport) -> str:
+def human_report(report: PrerequisiteReport, locale: str = "system") -> str:
+    selected_locale = effective_locale(locale)
+    text = lambda code, **arguments: localize(message(code, **arguments), selected_locale)
     labels = {
-        "ready": "OK",
-        "stopped": "STOPPED",
-        "warning": "WARN",
-        "missing": "MISSING",
-        "incompatible": "ERROR",
-        "not_checked": "SKIP",
+        status: text(f"prerequisite.status.{status}")
+        for status in (
+            "ready",
+            "stopped",
+            "warning",
+            "missing",
+            "incompatible",
+            "not_checked",
+        )
     }
-    lines = [f"TunnelBoard prerequisites: {report.platform}/{report.architecture}"]
+    lines = [text("prerequisite.report_title", platform=report.platform, architecture=report.architecture)]
     for check in report.checks:
-        lines.append(f"[{labels[check.status]:7}] {check.id}: {check.message}")
+        lines.append(
+            f"[{labels[check.status]:7}] "
+            + text(
+                "prerequisite.report_check",
+                check=check.id,
+                status=text(f"prerequisite.status.{check.status}"),
+            )
+        )
         if check.remediation and check.status != "ready":
-            lines.append(f"          {check.remediation}")
-    lines.append(f"Overall: {'ready' if report.ready else 'not ready'}")
+            lines.append("          " + text("prerequisite.report_review"))
+    lines.append(
+        text(
+            "prerequisite.report_overall_ready"
+            if report.ready
+            else "prerequisite.report_overall_not_ready"
+        )
+    )
     return "\n".join(lines)
 
 

@@ -8,6 +8,8 @@ versioned wire format: changing a field is a contract change for every image.
 from __future__ import annotations
 
 import ipaddress
+import json
+import math
 import re
 from dataclasses import asdict, dataclass, field
 from enum import Enum
@@ -27,6 +29,14 @@ CLIENT_NAME_RE = re.compile(r"^[a-z][a-z0-9-]{0,62}$")
 DRIVER_KIND_RE = re.compile(r"^[a-z][a-z0-9-]{0,62}$")
 CHALLENGE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{16,128}$")
 SHA256_DIGEST_RE = re.compile(r"^[0-9a-f]{64}$")
+MESSAGE_CODE_RE = re.compile(r"^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+$")
+SAFE_MESSAGE_ARGUMENT_NAMES = frozenset(
+    {"count", "driver", "duration", "exit_code", "port", "state", "version"}
+)
+MAX_MESSAGE_CODE_LENGTH = 96
+MAX_MESSAGE_ARGUMENTS = 8
+MAX_MESSAGE_ARGUMENT_STRING_LENGTH = 80
+MAX_MESSAGE_PAYLOAD_BYTES = 1024
 
 
 class ContractError(ValueError):
@@ -134,12 +144,48 @@ def _require_version(value: Any, label: str) -> str:
     return version
 
 
+def _require_message_code(value: Any, label: str) -> str:
+    code = _require_str(value, label, MESSAGE_CODE_RE)
+    if len(code) > MAX_MESSAGE_CODE_LENGTH:
+        raise ContractError(f"{label} is too long")
+    return code
+
+
+def _require_message_arguments(value: Any, label: str) -> dict[str, Any]:
+    data = _require_mapping(value, label)
+    if len(data) > MAX_MESSAGE_ARGUMENTS:
+        raise ContractError(f"{label} has too many fields")
+    clean: dict[str, Any] = {}
+    for name, argument in data.items():
+        if name not in SAFE_MESSAGE_ARGUMENT_NAMES:
+            raise ContractError(f"{label} contains an unreviewed field")
+        if not isinstance(argument, (str, int, float, bool)):
+            raise ContractError(f"{label}.{name} must be a scalar value")
+        if isinstance(argument, str) and len(argument) > MAX_MESSAGE_ARGUMENT_STRING_LENGTH:
+            raise ContractError(f"{label}.{name} is too long")
+        if isinstance(argument, float) and not math.isfinite(argument):
+            raise ContractError(f"{label}.{name} must be finite")
+        clean[name] = argument
+    if len(json.dumps(clean, ensure_ascii=False).encode("utf-8")) > MAX_MESSAGE_PAYLOAD_BYTES:
+        raise ContractError(f"{label} is too large")
+    return clean
+
+
 @dataclass(frozen=True)
 class ValidationWarning:
     """A non-fatal finding from driver configuration validation."""
 
     code: str
-    message: str
+    message_code: str
+    message_arguments: Mapping[str, Any] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        _require_message_code(self.message_code, "warning.message_code")
+        object.__setattr__(
+            self,
+            "message_arguments",
+            _require_message_arguments(self.message_arguments, "warning.message_arguments"),
+        )
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -337,7 +383,8 @@ class Challenge:
 
     id: str
     method: AuthMethod
-    prompt: str = ""
+    prompt_code: str = "driver.auth.waiting"
+    prompt_arguments: Mapping[str, Any] = field(default_factory=dict)
     # How long this request still has, not how long it was given. A plugin declares
     # the initial window when it asks; the agent recomputes this on every observation,
     # because it is the only number a poller can act on — counting down from the
@@ -357,6 +404,12 @@ class Challenge:
 
     def __post_init__(self) -> None:
         _require_str(self.id, "challenge.id", CHALLENGE_ID_RE)
+        _require_message_code(self.prompt_code, "challenge.prompt_code")
+        object.__setattr__(
+            self,
+            "prompt_arguments",
+            _require_message_arguments(self.prompt_arguments, "challenge.prompt_arguments"),
+        )
         if not 1 <= self.expires_in <= 900:
             raise ContractError("challenge.expires_in must be between 1 and 900 seconds")
         if self.callback_port is not None:
@@ -379,7 +432,8 @@ class Challenge:
         return {
             "id": self.id,
             "method": self.method.value,
-            "prompt": self.prompt,
+            "prompt_code": self.prompt_code,
+            "prompt_arguments": dict(self.prompt_arguments),
             "expires_in": self.expires_in,
             "callback_port": self.callback_port,
             "sign_in_url": self.sign_in_url,
@@ -399,7 +453,12 @@ class Challenge:
         return cls(
             id=_require_str(data.get("id"), f"{label}.id", CHALLENGE_ID_RE),
             method=method,
-            prompt=str(data.get("prompt", ""))[:200],
+            prompt_code=_require_message_code(
+                data.get("prompt_code"), f"{label}.prompt_code"
+            ),
+            prompt_arguments=_require_message_arguments(
+                data.get("prompt_arguments", {}), f"{label}.prompt_arguments"
+            ),
             expires_in=int(data.get("expires_in", 300)),
             callback_port=_require_port(port, f"{label}.callback_port")
             if port is not None
@@ -467,10 +526,21 @@ class Observation:
     restart_count: int = 0
     last_health_at: str | None = None
     error_code: ErrorCode = ErrorCode.NONE
-    message: str = ""
+    message_code: str = "driver.state.unknown"
+    message_arguments: Mapping[str, Any] = field(default_factory=dict)
     challenge: Challenge | None = None
     gateway_certificate_sha256: str | None = None
     contract_version: str = CONTRACT_VERSION
+
+    def __post_init__(self) -> None:
+        _require_message_code(self.message_code, "observation.message_code")
+        object.__setattr__(
+            self,
+            "message_arguments",
+            _require_message_arguments(
+                self.message_arguments, "observation.message_arguments"
+            ),
+        )
 
     @property
     def healthy(self) -> bool:
@@ -498,7 +568,8 @@ class Observation:
             "restart_count": self.restart_count,
             "last_health_at": self.last_health_at,
             "error_code": self.error_code.value,
-            "message": self.message,
+            "message_code": self.message_code,
+            "message_arguments": dict(self.message_arguments),
             "challenge": self.challenge.to_dict() if self.challenge else None,
             "gateway_certificate_sha256": self.gateway_certificate_sha256,
             "healthy": self.healthy,
@@ -507,6 +578,26 @@ class Observation:
     @classmethod
     def from_dict(cls, payload: Any, label: str = "observation") -> "Observation":
         data = _require_mapping(payload, label)
+        allowed_fields = {
+            "contract_version",
+            "state",
+            "kind",
+            "client",
+            "killswitch_active",
+            "proxy_listening",
+            "tunnel_interface",
+            "connected_since",
+            "restart_count",
+            "last_health_at",
+            "error_code",
+            "message_code",
+            "message_arguments",
+            "challenge",
+            "gateway_certificate_sha256",
+            "healthy",
+        }
+        if set(data) - allowed_fields:
+            raise ContractError(f"{label} contains unsupported fields")
         try:
             state = TunnelState(data.get("state"))
         except ValueError as error:
@@ -531,7 +622,12 @@ class Observation:
             restart_count=int(data.get("restart_count", 0)),
             last_health_at=data.get("last_health_at") or None,
             error_code=error_code,
-            message=str(data.get("message", ""))[:500],
+            message_code=_require_message_code(
+                data.get("message_code"), f"{label}.message_code"
+            ),
+            message_arguments=_require_message_arguments(
+                data.get("message_arguments", {}), f"{label}.message_arguments"
+            ),
             challenge=Challenge.from_dict(challenge, f"{label}.challenge")
             if challenge
             else None,

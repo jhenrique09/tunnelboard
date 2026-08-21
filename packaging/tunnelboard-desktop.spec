@@ -109,6 +109,7 @@ if target == "macos-arm64":
         (str(root / "tunnelboard/macos_privileged_helper.py"), "tunnelboard")
     )
 datas += collect_data_files("tunnelboard_tunnel_contract")
+datas += collect_data_files("tunnelboard", includes=["localization/catalogues/*.json"])
 
 excluded = [
     "fastapi",

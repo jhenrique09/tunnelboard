@@ -13,6 +13,7 @@
   import type { VpnSummary } from '$lib/api/types';
   import { authPrompt, canRemoveContainer, canRestart, canStart, canStop, credentialLookupWarning, identityWarning, isContainerRunning, pendingOperatorSignIn } from '$lib/vpnTypes';
   import StatusBadge from './StatusBadge.svelte';
+  import { formatMessage, formatNumber, formatRelativeDuration, t } from '$lib/i18n';
 
   let {
     vpn, now, runtimeAvailable = true, busy = false, onroutes, onlogs, ondebug, onaction,
@@ -36,12 +37,7 @@
   function elapsed(timestamp: string | null): string {
     if (!timestamp) return '—';
     const seconds = Math.max(0, Math.floor((now - new Date(timestamp).getTime()) / 1000));
-    const days = Math.floor(seconds / 86400);
-    const hours = Math.floor((seconds % 86400) / 3600);
-    const minutes = Math.floor((seconds % 3600) / 60);
-    if (days) return `${days}d ${hours}h`;
-    if (hours) return `${hours}h ${minutes}m`;
-    return `${minutes}m ${seconds % 60}s`;
+    return formatRelativeDuration(seconds);
   }
 
   function closeMenu(event: MouseEvent) {
@@ -57,61 +53,61 @@
       <p>{vpn.driver_label}</p>
     </div>
     <div class="card-status">
-      {#if vpn.routes_pending_apply}<span class="pending">Routes pending</span>{/if}
-      {#if runtimeAvailable}<StatusBadge status={vpn.status} />{:else}<StatusBadge status="stopped" label="Runtime stopped" />{/if}
+      {#if vpn.routes_pending_apply}<span class="pending">{t('card_routes_pending')}</span>{/if}
+      {#if runtimeAvailable}<StatusBadge status={vpn.status} />{:else}<StatusBadge status="stopped" label={t('card_runtime_stopped')} />{/if}
     </div>
     <details class="settings-menu">
-      <summary aria-label={`Connection settings for “${vpn.name}”`} title="Connection settings">
+      <summary aria-label={t('card_settings_for', { name: vpn.name })} title={t('card_settings')}>
         <Settings size={16} />
       </summary>
       <div class="menu" role="menu">
-        <button role="menuitem" disabled={!runtimeAvailable || busy || vpn.status !== 'stopped'} title={vpn.status !== 'stopped' ? 'Stop the connection before editing it.' : undefined} onclick={(event) => { closeMenu(event); onconfigure(vpn); }}><Pencil size={14} /> Edit connection</button>
-        <button role="menuitem" disabled={!runtimeAvailable || busy} onclick={(event) => { closeMenu(event); onlogs(vpn); }}><FileText size={14} /> View logs</button>
-        <button role="menuitem" disabled={!runtimeAvailable || busy || !isContainerRunning(vpn)} title={!isContainerRunning(vpn) ? 'Debug tools are available only while the container is running.' : undefined} onclick={(event) => { closeMenu(event); ondebug(vpn); }}><Bug size={14} /> Debug tools</button>
-        <button class="danger-item" role="menuitem" disabled={!runtimeAvailable || busy || !canRemoveContainer(vpn)} onclick={(event) => { closeMenu(event); onaction(vpn, 'remove-container'); }}><Trash2 size={14} /> Delete container</button>
-        <button class="danger-item" role="menuitem" disabled={!runtimeAvailable || busy} onclick={(event) => { closeMenu(event); onremove(vpn); }}><Trash2 size={14} /> Remove connection</button>
+        <button role="menuitem" disabled={!runtimeAvailable || busy || vpn.status !== 'stopped'} title={vpn.status !== 'stopped' ? t('card_stop_before_edit') : undefined} onclick={(event) => { closeMenu(event); onconfigure(vpn); }}><Pencil size={14} /> {t('card_edit')}</button>
+        <button role="menuitem" disabled={!runtimeAvailable || busy} onclick={(event) => { closeMenu(event); onlogs(vpn); }}><FileText size={14} /> {t('card_view_logs')}</button>
+        <button role="menuitem" disabled={!runtimeAvailable || busy || !isContainerRunning(vpn)} title={!isContainerRunning(vpn) ? t('card_debug_running_only') : undefined} onclick={(event) => { closeMenu(event); ondebug(vpn); }}><Bug size={14} /> {t('card_debug')}</button>
+        <button class="danger-item" role="menuitem" disabled={!runtimeAvailable || busy || !canRemoveContainer(vpn)} onclick={(event) => { closeMenu(event); onaction(vpn, 'remove-container'); }}><Trash2 size={14} /> {t('card_delete_container')}</button>
+        <button class="danger-item" role="menuitem" disabled={!runtimeAvailable || busy} onclick={(event) => { closeMenu(event); onremove(vpn); }}><Trash2 size={14} /> {t('card_remove_connection')}</button>
       </div>
     </details>
   </div>
 
   <div class="metrics">
-    <div><span>Connection uptime</span><strong>{elapsed(vpn.connected_since)}</strong></div>
-    <div><span>Routes</span><strong>{vpn.routes.length}</strong></div>
+    <div><span>{t('card_uptime')}</span><strong>{elapsed(vpn.connected_since)}</strong></div>
+    <div><span>{t('card_routes')}</span><strong>{formatNumber(vpn.routes.length)}</strong></div>
   </div>
 
   <div class="details">
-    <span>Health <b>{vpn.health ?? '—'}</b></span>
-    <span>Restarts <b>{vpn.restart_count}</b></span>
+    <span>{t('card_health')} <b>{vpn.health ?? '—'}</b></span>
+    <span>{t('card_restarts')} <b>{formatNumber(vpn.restart_count)}</b></span>
   </div>
   {#if runtimeAvailable && identityWarning(vpn)}
     <p class="last-error">{identityWarning(vpn)}</p>
-  {:else if runtimeAvailable && vpn.error && vpn.error !== vpn.container_identity_reason}
-    <p class="last-error">{vpn.error}</p>
+  {:else if runtimeAvailable && vpn.operator_error_code}
+    <p class="last-error">{formatMessage(vpn.operator_error_code, vpn.operator_error_arguments)}</p>
   {/if}
 
   {#if runtimeAvailable && operatorChallenge}
     <div class="sign-in">
       {#if credentialLookupWarning(vpn)}<p class="last-error">{credentialLookupWarning(vpn)}</p>{/if}
-      <p>{operatorChallenge.gateway_certificate_sha256 ? 'Confirm the new gateway certificate to continue.' : authPrompt(operatorChallenge)}</p>
+      <p>{operatorChallenge.gateway_certificate_sha256 ? t('card_confirm_certificate') : authPrompt(operatorChallenge)}</p>
       <button class="button" disabled={busy} onclick={() => onsignin(vpn)}>
-        {operatorChallenge.gateway_certificate_sha256 ? 'Review certificate' : operatorChallenge.fields.length === 0 ? 'Open sign-in page' : 'Sign in'}
+        {operatorChallenge.gateway_certificate_sha256 ? t('card_review_certificate') : operatorChallenge.fields.length === 0 ? t('sign_in_open') : t('sign_in_action')}
       </button>
     </div>
   {/if}
 
   <div class="controls">
     <button class="action start" disabled={!runtimeAvailable || busy || !canStart(vpn)} onclick={() => onaction(vpn, 'start')}>
-      <Play size={14} /><span>Start</span>
+      <Play size={14} /><span>{t('card_start')}</span>
     </button>
     <button class="action stop" disabled={!runtimeAvailable || busy || !canStop(vpn)} onclick={() => onaction(vpn, 'stop')}>
-      <Square size={13} /><span>Stop</span>
+      <Square size={13} /><span>{t('card_stop')}</span>
     </button>
-    <button class="action" disabled={!runtimeAvailable || busy || !canRestart(vpn)} title={!canRestart(vpn) ? 'Restart is available only while the container is running.' : undefined} onclick={() => onaction(vpn, 'restart')}>
-      <RotateCw size={14} /><span>Restart</span>
+    <button class="action" disabled={!runtimeAvailable || busy || !canRestart(vpn)} title={!canRestart(vpn) ? t('card_restart_running_only') : undefined} onclick={() => onaction(vpn, 'restart')}>
+      <RotateCw size={14} /><span>{t('card_restart')}</span>
     </button>
     <span class="control-spacer"></span>
     <button class="action routes" disabled={!runtimeAvailable || busy} onclick={() => onroutes(vpn)}>
-      <RouteIcon size={14} /><span>Manage routes</span>
+      <RouteIcon size={14} /><span>{t('card_manage_routes')}</span>
     </button>
   </div>
 

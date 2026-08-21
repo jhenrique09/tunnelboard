@@ -116,7 +116,7 @@ class DesktopBridge:
             return self._failure(
                 correlation,
                 400,
-                {"code": "invalid_request", "message": str(error)},
+                {"code": "error.invalid_request", "arguments": {}},
             )
 
     def open_external(
@@ -258,8 +258,8 @@ class DesktopBridge:
                 correlation,
                 503,
                 {
-                    "code": "container_runtime_unavailable",
-                    "message": str(error),
+                    "code": "prerequisite.runtime.unavailable",
+                    "arguments": {},
                     "runtime": error.availability.to_dict(),
                 },
             )
@@ -268,20 +268,31 @@ class DesktopBridge:
             return self._failure(
                 correlation,
                 400,
-                {"code": "invalid_request", "message": str(error)},
+                {
+                    "code": (
+                        error.operator_message.code
+                        if error.operator_message
+                        else "error.invalid_request"
+                    ),
+                    "arguments": (
+                        dict(error.operator_message.arguments)
+                        if error.operator_message
+                        else {}
+                    ),
+                },
             )
         except (TypeError, ValueError) as error:
             return self._failure(
                 correlation,
                 422,
-                {"code": "validation_error", "message": str(error)},
+                {"code": "error.validation", "arguments": {}},
             )
         except Exception:
             traceback.print_exc()
             return self._failure(
                 correlation,
                 500,
-                {"code": "internal_error", "message": "The desktop operation failed"},
+                {"code": "error.internal", "arguments": {}},
             )
 
     def _validate_origin(self) -> None:
@@ -359,11 +370,15 @@ class DesktopBridge:
         return self.application.check_prerequisites(runtime=runtime)
 
     def _update_application_preferences(self, payload):
-        if set(payload) != {"show_in_tray", "start_at_login"}:
+        if set(payload) != {"show_in_tray", "start_at_login", "locale"}:
             raise TunnelBoardError("application preferences payload is invalid")
+        locale = self._string(payload["locale"], "locale", 5)
+        if locale not in {"system", "en", "pt-BR"}:
+            raise TunnelBoardError("application locale is invalid")
         return self.application.update_application_preferences(
             show_in_tray=self._boolean(payload["show_in_tray"], "show_in_tray"),
             start_at_login=self._boolean(payload["start_at_login"], "start_at_login"),
+            locale=locale,
         )
 
     def _install_sing_box(self, payload):

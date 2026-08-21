@@ -42,6 +42,7 @@ from .errors import TunnelBoardError
 from .credentials import REFERENCE_RE
 from .endpoints import configured_endpoint, profile_gateways
 from .host_tun import host_tun_provider
+from .localization import localize, message, system_locale
 from .runtime import RuntimeAdapter, default_runner, resolve_runtime
 from .services import native_service_manager, uninstall_native_service
 from .singbox import find_sing_box_binary
@@ -1486,20 +1487,20 @@ def run_compose(settings: Settings, client: Client, action: str) -> None:
 
 def command_gen(settings: Settings, skip_host_checks: bool) -> None:
     warnings = generate(settings, skip_host_checks=skip_host_checks)
-    print(f"Generated runtime files in {settings.source.parent / 'generated'}")
+    print(_cli_text("cli.generated", path=str(settings.source.parent / "generated")))
     if skip_host_checks:
-        print("Host checks were skipped; the result is not approved for installation.")
+        print(_cli_text("cli.host_checks_skipped"))
     for warning in warnings:
-        print(f"Warning: {warning}", file=sys.stderr)
+        print(_cli_warning(warning), file=sys.stderr)
 
 
 def command_up(settings: Settings, names: Sequence[str]) -> None:
     clients = selected_clients(settings, names)
     warnings = generate(settings, skip_host_checks=False)
     for warning in warnings:
-        print(f"Warning: {warning}", file=sys.stderr)
+        print(_cli_warning(warning), file=sys.stderr)
     for client in clients:
-        print(f"Starting {client.name}...")
+        print(_cli_text("cli.connection_starting", name=client.name))
         run_compose(settings, client, "up")
         complete_sign_in(settings, client)
 
@@ -1553,34 +1554,38 @@ def complete_sign_in(
                     }
             except CredentialStoreError as error:
                 print(
-                    "Secure stored credentials are unavailable "
-                    f"({error.outcome.value}); answer this challenge manually.",
+                    _cli_text(
+                        "cli.credentials_unavailable", outcome=error.outcome.value
+                    ),
                     file=sys.stderr,
                 )
         if stored:
             adapter.submit_auth(settings, client, challenge.id, stored)
             stored.clear()
-            print(f"Signed in to {client.name} with stored credentials.")
+            print(_cli_text("cli.signed_in_stored", name=client.name))
             return
         # Only the operator can produce this one. Say what it is and how to answer
         # it, rather than leaving a silent container behind.
         print(
-            f"{client.name} is waiting for a {challenge.method.value} sign-in: "
-            f"{challenge.prompt}"
+            _cli_text(
+                "cli.sign_in_waiting",
+                name=client.name,
+                method=_cli_auth_method(challenge.method.value),
+                prompt=_cli_text(challenge.prompt_code),
+            )
         )
         print(
-            f"  answer it with: tunnelboard.py auth submit {client.name} {challenge.id}"
+            _cli_text(
+                "cli.sign_in_answer_command", name=client.name, challenge=challenge.id
+            )
         )
         return
-    print(
-        f"{client.name} did not report a sign-in state within {grace:.0f} seconds; "
-        "check tunnelboard.py status"
-    )
+    print(_cli_text("cli.sign_in_timeout", name=client.name, seconds=round(grace)))
 
 
 def command_down(settings: Settings, names: Sequence[str]) -> None:
     for client in selected_clients(settings, names):
-        print(f"Stopping {client.name}...")
+        print(_cli_text("cli.connection_stopping", name=client.name))
         run_compose(settings, client, "down")
 
 
@@ -1613,7 +1618,7 @@ def command_install(settings: Settings) -> None:
     if manifest.get("source_sha256") != sha256_file(settings.source):
         raise TunnelBoardError("clients.json changed after generation; run gen again")
     target = settings.install_path
-    print(f"Installing sing-box configuration to {target}")
+    print(_cli_text("cli.installing_configuration", path=str(target)))
     temporary = target.with_name(f".{target.name}.tunnelboard-{os.getpid()}")
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -1625,7 +1630,7 @@ def command_install(settings: Settings) -> None:
             f"permission denied while installing {target}; rerun this explicit command "
             "with administrator privileges"
         ) from error
-    print("Configuration installed. Run reload explicitly to activate it.")
+    print(_cli_text("cli.configuration_installed"))
 
 
 def command_reload(settings: Settings) -> None:
@@ -1659,7 +1664,7 @@ def container_state(client: Client, runtime: RuntimeAdapter | None = None) -> st
     except TunnelBoardError as error:
         return str(error)
     if result.returncode != 0:
-        return "not created"
+        return "not_created"
     try:
         state = json.loads(result.stdout)
     except json.JSONDecodeError:
@@ -1671,7 +1676,7 @@ def container_state(client: Client, runtime: RuntimeAdapter | None = None) -> st
 
 def sing_box_service_state(settings: Settings) -> str:
     try:
-        return native_service_manager(settings).state()
+        return native_service_manager(settings).inspect().status
     except TunnelBoardError as error:
         return str(error)
 
@@ -1689,9 +1694,9 @@ def tun_interface_state(*, system: str | None = None) -> str:
         try:
             result = run_process(command, capture=True, check=False)
         except TunnelBoardError:
-            return "inspection command unavailable"
+            return "inspection_unavailable"
         return "present" if result.returncode == 0 else "absent"
-    return "not inspected"
+    return "not_inspected"
 
 
 def command_status(settings: Settings) -> None:
@@ -1699,48 +1704,77 @@ def command_status(settings: Settings) -> None:
     generated_hash = sha256_file(generated)
     installed_hash = sha256_file(settings.install_path)
     if not generated_hash:
-        config_state = "generated configuration is missing"
+        config_state = "configuration_generated_missing"
     elif not installed_hash:
-        config_state = f"not installed at {settings.install_path}"
+        config_state = "configuration_not_installed"
     elif generated_hash == installed_hash:
-        config_state = "generated and installed configurations match"
+        config_state = "configuration_matches"
     else:
-        config_state = "generated and installed configurations differ"
-    print(f"sing-box service: {sing_box_service_state(settings)}")
+        config_state = "configuration_differs"
+    print(
+        _cli_text(
+            "cli.status_sing_box",
+            state=_cli_value(sing_box_service_state(settings)),
+        )
+    )
     if platform.system() == "Darwin":
-        print("TUN interface: managed by macOS (dynamic utun device)")
+        print(_cli_text("cli.status_tun_macos"))
     else:
-        print(f"TUN interface tunnelboard0: {tun_interface_state()}")
-    print(f"Configuration: {config_state}")
+        print(_cli_text("cli.status_tun", state=_cli_value(tun_interface_state())))
+    print(_cli_text("cli.status_configuration", state=_cli_value(config_state)))
     try:
         runtime = settings_runtime(settings)
     except TunnelBoardError:
         runtime = None
     provider = host_tun_provider(settings).inspect()
-    print(f"Host TUN provider: {provider.kind} ({provider.state})")
+    print(
+        _cli_text(
+            "cli.status_host_tun",
+            kind=provider.kind,
+            state=_cli_value(provider.state),
+        )
+    )
     for client in settings.clients:
         reachable = socks5_reachable("127.0.0.1", client.socks_port)
         print(
-            f"{client.name}: driver={client.driver}; "
-            f"container={container_state(client, runtime)}; "
-            f"SOCKS 127.0.0.1:{client.socks_port}="
-            f"{'reachable' if reachable else 'unreachable'}"
+            _cli_text(
+                "cli.status_connection",
+                name=client.name,
+                driver=client.driver,
+                container=_cli_container_state(container_state(client, runtime)),
+                port=client.socks_port,
+                endpoint=_cli_value("reachable" if reachable else "unreachable"),
+            )
         )
         status = _tunnel_adapter().status(settings, client)
         if status.observation is None:
-            print(f"  driver: not answering ({status.error})")
+            print(
+                _cli_text(
+                    "cli.status_driver_unavailable", detail=status.error or "unknown"
+                )
+            )
             continue
         observation = status.observation
         print(
-            f"  driver: {observation.state.value}; "
-            f"kill switch={'active' if observation.killswitch_active else 'INACTIVE'}; "
-            f"endpoint={'open' if observation.proxy_listening else 'closed'}"
-            + (f"; interface={observation.tunnel_interface}" if observation.tunnel_interface else "")
+            _cli_text(
+                "cli.status_driver",
+                state=_cli_text(observation.message_code),
+                killswitch=_cli_value(
+                    "active" if observation.killswitch_active else "inactive"
+                ),
+                endpoint=_cli_value(
+                    "open" if observation.proxy_listening else "closed"
+                ),
+                interface=observation.tunnel_interface or "-",
+            )
         )
         if observation.challenge is not None:
             print(
-                f"  sign-in pending: {observation.challenge.method.value} "
-                f"(challenge {observation.challenge.id})"
+                _cli_text(
+                    "cli.status_sign_in",
+                    method=_cli_auth_method(observation.challenge.method.value),
+                    challenge=observation.challenge.id,
+                )
             )
 
 
@@ -1767,26 +1801,54 @@ def command_drivers(settings: Settings) -> None:
         runner = default_runner
     except TunnelBoardError:
         runtime, runner = None, None
-        print("No container runtime is ready; images were not verified.\n")
+        print(_cli_text("cli.drivers_runtime_unavailable") + "\n")
     for entry in catalogue():
         entry = {**entry, **driver_trust(driver_for(entry["kind"]), store, runtime, runner).to_dict()}
-        marks = [mark for mark, on in (
-            ("local build only", not entry["publishable"]),
-        ) if on]
+        marks = [
+            _cli_text("cli.driver_local_build_only")
+            for on in (not entry["publishable"],)
+            if on
+        ]
         print(f"{entry['kind']}  ({entry['label']})")
-        print(f"  {entry['description']}")
+        print("  " + _cli_text(str(entry["description_code"])))
         print(
-            f"  authentication: {', '.join(entry['auth_methods'])}"
-            + (f"; profile: {entry['profile_suffix']}" if entry["needs_profile"]
-               else "; configured by fields")
+            _cli_text(
+                "cli.driver_authentication",
+                methods=", ".join(
+                    _cli_auth_method(str(method)) for method in entry["auth_methods"]
+                ),
+                configuration=(
+                    str(entry["profile_suffix"])
+                    if entry["needs_profile"]
+                    else _cli_text("cli.driver_fields")
+                ),
+            )
         )
         if marks:
-            print(f"  notes: {', '.join(marks)}")
+            print(_cli_text("cli.driver_notes", notes=", ".join(marks)))
         if entry.get("trusted"):
-            print(f"  image verified (built {entry.get('built_at')})")
+            print(
+                _cli_text(
+                    "cli.driver_image_verified", built_at=entry.get("built_at") or "-"
+                )
+            )
         else:
-            print(f"  image: {entry.get('reason')}")
-            print(f"  it will be built automatically on the next start")
+            reason_code = entry.get("reason_code")
+            reason_arguments = entry.get("reason_arguments")
+            reason = (
+                _cli_text(
+                    str(reason_code),
+                    **(
+                        reason_arguments
+                        if isinstance(reason_arguments, dict)
+                        else {}
+                    ),
+                )
+                if reason_code
+                else _cli_text("error.generic")
+            )
+            print(_cli_text("cli.driver_image", reason=reason))
+            print(_cli_text("cli.driver_image_next_start"))
         print()
 
 
@@ -1799,7 +1861,11 @@ def command_driver_build(
             f"{driver.kind} uses a published image; there is nothing to build locally"
         )
     runtime = settings_runtime(settings)
-    print(f"Building {driver.kind} locally from {driver.image_path}")
+    print(
+        _cli_text(
+            "cli.driver_building", driver=driver.kind, path=str(driver.image_path)
+        )
+    )
     from .images import record_store
 
     digest = build_local_image(
@@ -1809,9 +1875,8 @@ def command_driver_build(
         platform=platform_name,
         store=record_store(settings.source.parent),
     )
-    print(f"Recorded local build {digest}")
-    print("Every later start compares against this id, so an image wearing this tag")
-    print("that TunnelBoard did not build is rebuilt rather than started.")
+    print(_cli_text("cli.driver_build_recorded", digest=digest))
+    print(_cli_text("cli.driver_build_trust"))
 
 
 def command_driver_capabilities(kind: str) -> None:
@@ -1820,22 +1885,49 @@ def command_driver_capabilities(kind: str) -> None:
 
 def command_host_tun(settings: Settings) -> None:
     info = host_tun_provider(settings).inspect()
-    print(f"Host TUN provider: {info.label} ({info.kind})")
-    print(f"  state: {info.state} — {info.message}")
-    print(f"  intercepts host applications: {'yes' if info.intercepts_host_applications else 'no'}")
     print(
-        "  manages the system resolver: "
-        f"{'yes' if info.capabilities.manages_system_resolver else 'no'}"
+        _cli_text(
+            "cli.host_tun_provider",
+            label=_cli_text(f"host_tun.{info.kind.replace('-', '_')}.label"),
+            kind=info.kind,
+        )
     )
     print(
-        "  requires administrator approval once: "
-        f"{'yes' if info.capabilities.requires_administrator_once else 'no'}"
+        _cli_text(
+            "cli.host_tun_state",
+            state=info.state,
+            detail=_cli_text("host_tun.state." + info.state),
+        )
+    )
+    print(
+        _cli_text(
+            "cli.host_tun_intercepts",
+            value=_cli_text("cli.yes")
+            if info.intercepts_host_applications
+            else _cli_text("cli.no"),
+        )
+    )
+    print(
+        _cli_text(
+            "cli.host_tun_resolver",
+            value=_cli_text("cli.yes")
+            if info.capabilities.manages_system_resolver
+            else _cli_text("cli.no"),
+        )
+    )
+    print(
+        _cli_text(
+            "cli.host_tun_approval",
+            value=_cli_text("cli.yes")
+            if info.capabilities.requires_administrator_once
+            else _cli_text("cli.no"),
+        )
     )
     if info.remediation:
-        print(f"  next step: {info.remediation}")
-    warning = info.details.get("resolver_warning")
-    if warning:
-        print(f"  warning: {warning}")
+        print(_cli_text("cli.next_step", detail=_cli_text("host_tun.remediation")))
+    warning_code = info.details.get("resolver_warning_code")
+    if isinstance(warning_code, str):
+        print(_cli_text("cli.warning_indented", detail=_cli_text(warning_code)))
 
 
 def read_auth_response() -> dict[str, str]:
@@ -1871,13 +1963,13 @@ def command_auth_submit(settings: Settings, name: str, challenge: str) -> None:
     fields = read_auth_response()
     _tunnel_adapter().submit_auth(settings, client, challenge, fields)
     fields.clear()
-    print(f"Answer accepted for {client.name}.")
+    print(_cli_text("cli.auth_answer_accepted", name=client.name))
 
 
 def command_auth_cancel(settings: Settings, name: str, challenge: str) -> None:
     client = selected_clients(settings, [name])[0]
     _tunnel_adapter().cancel_auth(settings, client, challenge)
-    print(f"Sign-in cancelled for {client.name}.")
+    print(_cli_text("cli.auth_cancelled", name=client.name))
 
 
 def command_shell(settings: Settings, name: str) -> None:
@@ -2062,7 +2154,7 @@ def command_test(settings: Settings, name: str) -> None:
         raise TunnelBoardError(
             f"SOCKS5 proxy for {client.name} is unreachable at 127.0.0.1:{client.socks_port}"
         )
-    print(f"SOCKS5 proxy: reachable at 127.0.0.1:{client.socks_port}")
+    print(_cli_text("cli.test_proxy_reachable", port=client.socks_port))
     failures: list[str] = []
     database_hosts = {database.host for database in client.databases}
     for hostname in client.test_hosts:
@@ -2080,9 +2172,14 @@ def command_test(settings: Settings, name: str) -> None:
         addresses = list(dict.fromkeys(addresses))
         aliases = list(dict.fromkeys(aliases))
         print(
-            f"{hostname}: internal DNS returned "
-            f"{', '.join(addresses) if addresses else 'no addresses'}"
-            + (f"; CNAME {', '.join(aliases)}" if aliases else "")
+            _cli_text(
+                "cli.test_dns",
+                target=hostname,
+                addresses=", ".join(addresses)
+                if addresses
+                else _cli_text("cli.no_addresses"),
+                aliases=", ".join(aliases) if aliases else "-",
+            )
         )
         if not addresses:
             failures.append(f"{hostname}: internal DNS returned no A or AAAA address")
@@ -2103,9 +2200,14 @@ def command_test(settings: Settings, name: str) -> None:
             addresses = list(dict.fromkeys(addresses))
             aliases = list(dict.fromkeys(aliases))
             print(
-                f"{database.name}: internal DNS returned "
-                f"{', '.join(addresses) if addresses else 'no addresses'}"
-                + (f"; CNAME {', '.join(aliases)}" if aliases else "")
+                _cli_text(
+                    "cli.test_dns",
+                    target=database.name,
+                    addresses=", ".join(addresses)
+                    if addresses
+                    else _cli_text("cli.no_addresses"),
+                    aliases=", ".join(aliases) if aliases else "-",
+                )
             )
         connected = False
         for address in addresses:
@@ -2114,8 +2216,14 @@ def command_test(settings: Settings, name: str) -> None:
                 with socks5_connect(client.socks_port, address, database.port):
                     elapsed_ms = (time.monotonic() - started) * 1000
                 print(
-                    f"{database.name}: TCP {address}:{database.port} reachable "
-                    f"through {client.name} ({elapsed_ms:.0f} ms)"
+                    _cli_text(
+                        "cli.test_tcp",
+                        target=database.name,
+                        address=address,
+                        port=database.port,
+                        name=client.name,
+                        milliseconds=round(elapsed_ms),
+                    )
                 )
                 connected = True
                 break
@@ -2125,72 +2233,144 @@ def command_test(settings: Settings, name: str) -> None:
             failures.append(f"{database.name}: no address available for TCP test")
     if failures:
         raise TunnelBoardError("connectivity test failed:\n- " + "\n- ".join(failures))
-    print(f"All configured tests passed for {client.name}.")
+    print(_cli_text("cli.tests_passed", name=client.name))
+
+
+def _cli_text(code: str, **arguments: str | int | float | bool | None) -> str:
+    return localize(message(code, **arguments), system_locale())
+
+
+_CLI_VALUE_CODES = frozenset(
+    {
+        "absent",
+        "active",
+        "closed",
+        "configuration_differs",
+        "configuration_generated_missing",
+        "configuration_matches",
+        "configuration_not_installed",
+        "created",
+        "dead",
+        "exited",
+        "failed",
+        "healthy",
+        "inactive",
+        "inspection_unavailable",
+        "missing",
+        "not_created",
+        "not_inspected",
+        "open",
+        "outdated",
+        "paused",
+        "present",
+        "reachable",
+        "ready",
+        "removing",
+        "restarting",
+        "running",
+        "starting",
+        "stopped",
+        "unhealthy",
+        "unknown",
+        "unreachable",
+        "unsupported",
+    }
+)
+
+
+def _cli_value(value: str) -> str:
+    return _cli_text(f"cli.value.{value}") if value in _CLI_VALUE_CODES else value
+
+
+def _cli_container_state(value: str) -> str:
+    state, separator, health = value.partition(", health=")
+    if separator:
+        return _cli_text(
+            "cli.container_health",
+            state=_cli_value(state),
+            health=_cli_value(health),
+        )
+    return _cli_value(value)
+
+
+def _cli_auth_method(value: str) -> str:
+    known = {method.value for method in AuthMethod}
+    return _cli_text(f"cli.auth_method.{value}") if value in known else value
+
+
+def _cli_warning(value: str) -> str:
+    if "remote hostname" in value:
+        detail = _cli_text("cli.warning_remote_hostname")
+    elif "remote directives" in value:
+        detail = _cli_text("cli.warning_multiple_remotes")
+    else:
+        detail = _cli_text("cli.warning_configuration")
+    return _cli_text("cli.warning", detail=detail)
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Generate and operate the OpenVPN-only local VPN hub."
+        description=_cli_text("cli.description")
     )
     parser.add_argument(
         "--config",
         type=Path,
         default=DEFAULT_CONFIG,
-        help=f"source configuration (default: {DEFAULT_CONFIG})",
+        help=_cli_text("cli.config_help", path=str(DEFAULT_CONFIG)),
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
 
-    gen_parser = subparsers.add_parser("gen", help="generate runtime files")
+    gen_parser = subparsers.add_parser("gen", help=_cli_text("cli.gen_help"))
     gen_parser.add_argument(
         "--skip-host-checks",
         action="store_true",
-        help="skip sing-box version, syntax, and local TUN collision checks",
+        help=_cli_text("cli.skip_checks_help"),
     )
-    for name, help_text in (("up", "start client containers"), ("down", "stop client containers")):
+    for name, help_text in (("up", _cli_text("cli.up_help")), ("down", _cli_text("cli.down_help"))):
         command_parser = subparsers.add_parser(name, help=help_text)
         command_parser.add_argument("clients", nargs="*", metavar="CLIENT")
-    subparsers.add_parser("install", help="install the generated sing-box config")
-    subparsers.add_parser("reload", help="restart the native sing-box service")
-    subparsers.add_parser("deactivate", help="stop the native sing-box service")
+    subparsers.add_parser("install", help=_cli_text("cli.install_help"))
+    subparsers.add_parser("reload", help=_cli_text("cli.reload_help"))
+    subparsers.add_parser("deactivate", help=_cli_text("cli.deactivate_help"))
     subparsers.add_parser(
-        "uninstall-service", help="remove the privileged routing helper (macOS)"
+        "uninstall-service", help=_cli_text("cli.uninstall_service_help")
     )
-    subparsers.add_parser("status", help="show host and client state")
+    subparsers.add_parser("status", help=_cli_text("cli.status_help"))
     subparsers.add_parser(
-        "host-tun", help="show the host TUN provider and its declared capabilities"
+        "host-tun", help=_cli_text("cli.host_tun_help")
     )
 
-    drivers_parser = subparsers.add_parser("drivers", help="inspect and build tunnel drivers")
+    drivers_parser = subparsers.add_parser("drivers", help=_cli_text("cli.drivers_help"))
     driver_commands = drivers_parser.add_subparsers(dest="driver_command")
-    driver_commands.add_parser("list", help="list drivers and their availability")
+    driver_commands.add_parser("list", help=_cli_text("cli.drivers_list_help"))
     capabilities_parser = driver_commands.add_parser(
-        "capabilities", help="print one driver's declared capabilities"
+        "capabilities", help=_cli_text("cli.capabilities_help")
     )
     capabilities_parser.add_argument("kind")
     build_parser_ = driver_commands.add_parser(
-        "build", help="build a driver image locally from its recorded pins"
+        "build", help=_cli_text("cli.driver_build_help")
     )
     build_parser_.add_argument("kind")
     build_parser_.add_argument(
-        "--platform", help="target one platform, such as linux/arm64"
+        "--platform", help=_cli_text("cli.platform_help")
     )
 
     auth_parser = subparsers.add_parser(
-        "auth", help="answer or cancel a pending sign-in"
+        "auth", help=_cli_text("cli.auth_help")
     )
     auth_commands = auth_parser.add_subparsers(dest="auth_command", required=True)
     submit_parser = auth_commands.add_parser(
-        "submit", help="answer a challenge; the response is read from stdin"
+        "submit", help=_cli_text("cli.auth_submit_help")
     )
     submit_parser.add_argument("client")
     submit_parser.add_argument("challenge")
-    cancel_parser = auth_commands.add_parser("cancel", help="abandon a pending sign-in")
+    cancel_parser = auth_commands.add_parser("cancel", help=_cli_text("cli.auth_cancel_help"))
     cancel_parser.add_argument("client")
     cancel_parser.add_argument("challenge")
 
-    shell_parser = subparsers.add_parser("shell", help="open a client container shell")
+    shell_parser = subparsers.add_parser("shell", help=_cli_text("cli.shell_help"))
     shell_parser.add_argument("client")
-    test_parser = subparsers.add_parser("test", help="test a client's DNS and TCP targets")
+    test_parser = subparsers.add_parser("test", help=_cli_text("cli.test_help"))
     test_parser.add_argument("client")
     return parser
 
@@ -2212,10 +2392,10 @@ def main(arguments: Sequence[str] | None = None) -> int:
             command_reload(settings)
         elif options.command == "deactivate":
             command_deactivate(settings)
-            print("Native sing-box service stopped.")
+            print(_cli_text("cli.service_stopped"))
         elif options.command == "uninstall-service":
             command_uninstall_service(settings)
-            print("Privileged routing helper removed.")
+            print(_cli_text("cli.helper_removed"))
         elif options.command == "status":
             command_status(settings)
         elif options.command == "host-tun":
@@ -2240,13 +2420,13 @@ def main(arguments: Sequence[str] | None = None) -> int:
         else:
             parser.error(f"unknown command: {options.command}")
     except TunnelBoardError as error:
-        print(f"Error: {error}", file=sys.stderr)
+        print(_cli_text("cli.error", detail=str(error)), file=sys.stderr)
         return 1
     except OSError as error:
-        print(f"Error: {error}", file=sys.stderr)
+        print(_cli_text("cli.error", detail=str(error)), file=sys.stderr)
         return 1
     except KeyboardInterrupt:
-        print("Interrupted.", file=sys.stderr)
+        print(_cli_text("cli.interrupted"), file=sys.stderr)
         return 130
     return 0
 

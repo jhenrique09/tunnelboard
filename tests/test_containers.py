@@ -288,7 +288,7 @@ class ContainerServiceTestCase(unittest.TestCase):
             )
             runtime = RuntimeAdapter("docker", "docker", "docker-engine")
             service = ContainerService(runner, lambda _preference: runtime)
-            fingerprint = "37:ee:ce:cd"
+            fingerprint = "37" * 32
             service.tunnels.status = lambda _settings, _client: DriverStatus(
                 Observation(
                     state=TunnelState.FAILED,
@@ -297,19 +297,22 @@ class ContainerServiceTestCase(unittest.TestCase):
                     killswitch_active=True,
                     proxy_listening=False,
                     error_code=ErrorCode.CERTIFICATE_REJECTED,
-                    message=f"gateway fingerprint {fingerprint}",
+                    message_code="driver.error.certificate_rejected",
+                    gateway_certificate_sha256=fingerprint,
                 )
             )
 
             with patch(
                 "tunnelboard.containers.socks5_reachable", return_value=False
-            ), self.assertRaisesRegex(
-                DriverReportedFailure, fingerprint
-            ) as raised:
+            ), self.assertRaises(DriverReportedFailure) as raised:
                 service.wait_ready(settings, client, timeout=1, interval=0)
             self.assertIs(
                 raised.exception.observation.error_code,
                 ErrorCode.CERTIFICATE_REJECTED,
+            )
+            self.assertEqual(
+                raised.exception.observation.gateway_certificate_sha256,
+                fingerprint,
             )
 
     def test_a_container_removed_while_waiting_is_not_waited_out(self):

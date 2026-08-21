@@ -400,6 +400,7 @@ class DesktopTrayControllerTestCase(unittest.TestCase):
             on_quit=lambda: None,
             lifecycle=SimpleNamespace(),
             autostart=SimpleNamespace(enabled=lambda: False),
+            locale_preference="en",
         )
 
         image = Image.new("RGBA", (64, 64), (255, 255, 255, 255))
@@ -587,6 +588,7 @@ class TrayApplicationTestCase(unittest.TestCase):
             ),
             appkit=appkit,
             scheduler=lambda callback, *arguments: callback(*arguments),
+            locale_preference="en",
         )
 
         notifications.notify(
@@ -798,6 +800,7 @@ class TrayApplicationTestCase(unittest.TestCase):
             server_factory=lambda *_args, **_kwargs: server,
             action_notification_factory=lambda *_args, **_kwargs: SimpleNamespace(),
         )
+        application.presentation.locale_preference = "en"
 
         with patch(
             "tunnelboard.tray.configure_macos_accessory_application",

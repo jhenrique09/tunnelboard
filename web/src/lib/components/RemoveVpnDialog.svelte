@@ -1,6 +1,7 @@
 <script lang="ts">
   import { X } from '@lucide/svelte';
   import type { VpnSummary } from '$lib/api/types';
+  import { t } from '$lib/i18n';
 
   let {
     vpn,
@@ -21,31 +22,31 @@
   <div class="dialog" role="alertdialog" aria-modal="true" aria-labelledby="remove-vpn-title" aria-describedby="remove-vpn-description">
     <header>
       <div>
-        <p class="eyebrow">Permanent local removal</p>
-        <h2 id="remove-vpn-title">Remove “{vpn.name}”?</h2>
+        <p class="eyebrow">{t('removal_eyebrow')}</p>
+        <h2 id="remove-vpn-title">{t('removal_title', { name: vpn.name })}</h2>
       </div>
-      <button class="icon-button" disabled={busy} aria-label="Close removal dialog" onclick={onclose}><X size={16} /></button>
+      <button class="icon-button" disabled={busy} aria-label={t('removal_close')} onclick={onclose}><X size={16} /></button>
     </header>
 
     <div class="body">
       <div class="warning" id="remove-vpn-description">
-        <strong>This cannot be undone.</strong>
-        <p>The container, local profile, credential-vault item and every owned route will be removed. Unlock the vault first if the operating system requires it.</p>
+        <strong>{t('removal_irreversible')}</strong>
+        <p>{t('removal_description')}</p>
       </div>
       <label>
-        Type <code>{vpn.name}</code> to confirm removal
+        {t('removal_confirmation', { name: vpn.name })}
         <input bind:value={confirmation} autocomplete="off" spellcheck="false" placeholder={vpn.name} />
       </label>
     </div>
 
     <footer>
-      <button class="button secondary" disabled={busy} onclick={onclose}>Cancel</button>
+      <button class="button secondary" disabled={busy} onclick={onclose}>{t('common_cancel')}</button>
       <button
         class="button danger"
         disabled={busy || confirmation !== vpn.name}
         onclick={() => onconfirm(vpn, confirmation)}
       >
-        {busy ? 'Removing…' : 'Remove VPN and local files'}
+        {busy ? t('removal_progress') : t('removal_action')}
       </button>
     </footer>
   </div>
@@ -63,5 +64,4 @@
   .warning strong { color: var(--coral); }
   .warning p { margin: 0.4rem 0 0; color: var(--muted); font-size: 0.8rem; line-height: 1.5; }
   label { display: grid; gap: 0.5rem; color: var(--muted); font-size: 0.75rem; font-weight: 700; }
-  label code { color: var(--text); }
 </style>

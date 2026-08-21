@@ -8,6 +8,7 @@
   import type { ShellConnection } from '$lib/api/shellTransport';
   import type { DiagnosticResult, DiagnosticTool, VpnSummary } from '$lib/api/types';
   import { userFacingError } from '$lib/userError';
+  import { formatNumber, t, type MessageId } from '$lib/i18n';
 
   let { vpn, client, open, onclose }: {
     vpn: VpnSummary;
@@ -28,6 +29,10 @@
   let terminal: Terminal | null = null;
   let fitAddon: FitAddon | null = null;
   let resizeObserver: ResizeObserver | null = null;
+  const toolLabels: Record<DiagnosticTool | 'shell', MessageId> = {
+    shell: 'diagnostics_shell', ping: 'diagnostics_ping',
+    traceroute: 'diagnostics_traceroute', curl: 'diagnostics_curl'
+  };
 
   function writeTerminal(value: string | Uint8Array) {
     terminal?.write(value);
@@ -73,7 +78,7 @@
       terminal?.focus();
     } catch (reason) {
       shellState = 'failed';
-      writeTerminal(userFacingError(reason, 'Could not open the container shell.'));
+      writeTerminal(userFacingError(reason, t('diagnostics_shell_failed')));
     } finally {
       shellConnectionPending = false;
     }
@@ -99,7 +104,7 @@
     try {
       result = await client.diagnostic(vpn.id, tool, target);
     } catch (reason) {
-      error = userFacingError(reason, 'The diagnostic command could not be completed.');
+      error = userFacingError(reason, t('diagnostics_command_failed'));
     } finally {
       running = false;
     }
@@ -177,13 +182,13 @@
 <div class="scrim" class:hidden={!open} role="presentation">
   <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="diagnostics-title">
     <header>
-      <div><p class="eyebrow">Running container</p><h2 id="diagnostics-title">Debug tools for “{vpn.name}”</h2></div>
-      <button class="icon-button" aria-label="Close debug tools" onclick={close}><X size={16} /></button>
+      <div><p class="eyebrow">{t('diagnostics_eyebrow')}</p><h2 id="diagnostics-title">{t('diagnostics_title', { name: vpn.name })}</h2></div>
+      <button class="icon-button" aria-label={t('diagnostics_close')} onclick={close}><X size={16} /></button>
     </header>
 
-    <nav aria-label="Debug tool">
-      {#each [['shell', 'Shell'], ['ping', 'Ping'], ['traceroute', 'Trace route'], ['curl', 'Curl']] as entry}
-        <button class:active={tool === entry[0]} onclick={() => selectTool(entry[0] as typeof tool)}>{entry[1]}</button>
+    <nav aria-label={t('diagnostics_tool')}>
+      {#each ['shell', 'ping', 'traceroute', 'curl'] as entry}
+        <button class:active={tool === entry} onclick={() => selectTool(entry as typeof tool)}>{t(toolLabels[entry as typeof tool])}</button>
       {/each}
     </nav>
 
@@ -191,7 +196,7 @@
       <div
         class="terminal"
         bind:this={terminalElement}
-        aria-label="Interactive container terminal"
+        aria-label={t('diagnostics_terminal')}
       ></div>
     </section>
 
@@ -199,11 +204,11 @@
       <div class="diagnostic">
         <section class="command">
           <label>
-            <span>{tool === 'curl' ? 'HTTP or HTTPS URL' : 'Host or IP address'}</span>
+            <span>{tool === 'curl' ? t('diagnostics_url') : t('diagnostics_host')}</span>
             <input bind:value={target} placeholder={tool === 'curl' ? 'https://example.com/' : '10.0.0.1'} />
           </label>
           <button class="button" disabled={running || !target.trim()} onclick={runDiagnostic}>
-            {running ? 'Running…' : `Run ${tool}`}
+            {running ? t('diagnostics_running') : t('diagnostics_run', { tool: t(toolLabels[tool]) })}
           </button>
         </section>
 
@@ -211,23 +216,23 @@
           {#if error}<p class="error" role="alert">{error}</p>{/if}
           {#if result}
             <div class="metadata">
-              <span>Exit {result.exit_code}</span>
+              <span>{t('diagnostics_exit', { code: result.exit_code })}</span>
               {#if result.status_code !== null}<span>HTTP {result.status_code}</span>{/if}
               {#if result.content_type}<span>{result.content_type}</span>{/if}
-              {#if result.body_bytes}<span>{result.body_bytes} bytes</span>{/if}
+              {#if result.body_bytes}<span>{t('diagnostics_bytes', { count: formatNumber(result.body_bytes) })}</span>{/if}
             </div>
-            {#if result.output}<h3>{tool === 'curl' ? 'Verbose output' : 'Command output'}</h3><pre>{result.output}</pre>{/if}
+            {#if result.output}<h3>{tool === 'curl' ? t('diagnostics_verbose_output') : t('diagnostics_command_output')}</h3><pre>{result.output}</pre>{/if}
             {#if result.body !== null}
-              <h3>Response body{result.body_truncated ? ' · first 1000 characters' : ''}</h3>
+              <h3>{result.body_truncated ? t('diagnostics_response_truncated') : t('diagnostics_response_body')}</h3>
               <pre>{result.body}</pre>
             {:else if result.download_base64}
               <div class="download">
-                <p>The response is not text. Download it to inspect the original bytes.</p>
-                <button class="button secondary" onclick={downloadResponse}>Download {result.download_name}</button>
+                <p>{t('diagnostics_binary_response')}</p>
+                <button class="button secondary" onclick={downloadResponse}>{t('diagnostics_download', { name: result.download_name ?? 'response.bin' })}</button>
               </div>
             {/if}
           {:else if !error}
-            <p class="placeholder">Run a command to see its bounded output here.</p>
+            <p class="placeholder">{t('diagnostics_empty')}</p>
           {/if}
         </section>
       </div>

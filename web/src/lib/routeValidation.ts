@@ -4,6 +4,7 @@ import type {
   RouteValue,
   VpnSummary
 } from '$lib/api/types';
+import { t } from '$lib/i18n';
 
 const DOMAIN_PATTERN = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 
@@ -31,21 +32,21 @@ function normalizeDomain(value: string, allowWildcard: boolean): string {
   const wildcard = allowWildcard && raw.startsWith('*.');
   const domain = wildcard ? raw.slice(2) : raw;
   if (!DOMAIN_PATTERN.test(domain)) {
-    throw new Error('Enter a valid domain name.');
+    throw new Error(t('route_error_domain'));
   }
   return wildcard ? `*.${domain}` : domain;
 }
 
 function parseIpv4(value: string): Address {
   const parts = value.split('.');
-  if (parts.length !== 4) throw new Error('Enter a valid IP address.');
+  if (parts.length !== 4) throw new Error(t('route_error_ip'));
   let address = 0n;
   for (const part of parts) {
     if (!/^(0|[1-9][0-9]{0,2})$/.test(part)) {
-      throw new Error('Enter a valid IP address.');
+      throw new Error(t('route_error_ip'));
     }
     const octet = Number(part);
-    if (octet > 255) throw new Error('Enter a valid IP address.');
+    if (octet > 255) throw new Error(t('route_error_ip'));
     address = (address << 8n) | BigInt(octet);
   }
   return { bits: 32, value: address };
@@ -55,7 +56,7 @@ function parseIpv6(value: string): Address {
   let source = value.toLowerCase();
   if (source.includes('.')) {
     const separator = source.lastIndexOf(':');
-    if (separator < 0) throw new Error('Enter a valid IP address.');
+    if (separator < 0) throw new Error(t('route_error_ip'));
     const ipv4 = parseIpv4(source.slice(separator + 1));
     source = `${source.slice(0, separator)}:${(ipv4.value >> 16n).toString(16)}:${(
       ipv4.value & 0xffffn
@@ -64,13 +65,13 @@ function parseIpv6(value: string): Address {
 
   const compression = source.indexOf('::');
   if (compression !== source.lastIndexOf('::')) {
-    throw new Error('Enter a valid IP address.');
+    throw new Error(t('route_error_ip'));
   }
   const read = (part: string): number[] => {
     if (!part) return [];
     const groups = part.split(':');
     if (groups.some((group) => !/^[0-9a-f]{1,4}$/.test(group))) {
-      throw new Error('Enter a valid IP address.');
+      throw new Error(t('route_error_ip'));
     }
     return groups.map((group) => Number.parseInt(group, 16));
   };
@@ -80,11 +81,11 @@ function parseIpv6(value: string): Address {
     const left = read(source.slice(0, compression));
     const right = read(source.slice(compression + 2));
     const missing = 8 - left.length - right.length;
-    if (missing < 1) throw new Error('Enter a valid IP address.');
+    if (missing < 1) throw new Error(t('route_error_ip'));
     groups = [...left, ...Array<number>(missing).fill(0), ...right];
   } else {
     groups = read(source);
-    if (groups.length !== 8) throw new Error('Enter a valid IP address.');
+    if (groups.length !== 8) throw new Error(t('route_error_ip'));
   }
 
   let address = 0n;
@@ -94,7 +95,7 @@ function parseIpv6(value: string): Address {
 
 function parseAddress(value: string): Address {
   const raw = value.trim();
-  if (!raw) throw new Error('Enter an IP address.');
+  if (!raw) throw new Error(t('route_error_ip_required'));
   return raw.includes(':') ? parseIpv6(raw) : parseIpv4(raw);
 }
 
@@ -135,13 +136,13 @@ function formatAddress(address: Address): string {
 
 function networkFrom(address: Address, prefix: number, strict: boolean): Network {
   if (!Number.isInteger(prefix) || prefix < 0 || prefix > address.bits) {
-    throw new Error(`The prefix must be between 0 and ${address.bits}.`);
+    throw new Error(t('route_error_prefix', { maximum: address.bits }));
   }
   const hostBits = address.bits - prefix;
   const hostMask = hostBits === 0 ? 0n : (1n << BigInt(hostBits)) - 1n;
   const first = address.value & ~hostMask;
   if (strict && first !== address.value) {
-    throw new Error('The CIDR has host bits set. Use the network address.');
+    throw new Error(t('route_error_host_bits'));
   }
   return {
     ...address,
@@ -156,7 +157,7 @@ function networkFrom(address: Address, prefix: number, strict: boolean): Network
 function parseNetwork(value: string, strict = true): Network {
   const parts = value.trim().split('/');
   if (parts.length !== 2 || !/^(0|[1-9][0-9]{0,2})$/.test(parts[1])) {
-    throw new Error('Enter a valid CIDR.');
+    throw new Error(t('route_error_cidr'));
   }
   return networkFrom(parseAddress(parts[0]), Number(parts[1]), strict);
 }
@@ -182,7 +183,7 @@ function floorLog2(value: bigint): number {
 
 function summarizeRange(start: Address, end: Address): Network[] {
   if (start.bits !== end.bits || start.value > end.value) {
-    throw new Error('Range endpoints must use the same address family and be ordered.');
+    throw new Error(t('route_error_range'));
   }
   const networks: Network[] = [];
   let current = start.value;
@@ -209,7 +210,7 @@ function normalizeRoutes(input: RouteInput): RouteValue[] {
       address = networkFrom(parsed, parsed.bits, true);
     }
     if (address.prefix !== address.bits) {
-      throw new Error('An IP route must identify exactly one address.');
+      throw new Error(t('route_error_exact_ip'));
     }
     const alias = input.alias ? normalizeDomain(input.alias, false) : undefined;
     return [{ kind: 'ip', value: address.text, ...(alias ? { alias } : {}) }];
@@ -268,7 +269,7 @@ function overlappingLocalNetworks(routes: RouteValue[], localNetworks: string[])
 }
 
 function conflict(requested: string, owner: string, existing: string): RouteConflict {
-  return { code: 'route_conflict', requested, owner, existing };
+  return { code: 'error.route_conflict', requested, owner, existing };
 }
 
 function validateTargetAlias(
@@ -284,17 +285,17 @@ function validateTargetAlias(
     const address = parseNetwork(route.value).first;
     for (const existing of existingRoutes) {
       if (existing.kind === 'domain' && domainPatternsOverlap(route.alias, existing.value)) {
-        throw new Error(`Local alias ${route.alias} overlaps routed domain ${existing.value}.`);
+        throw new Error(t('route_error_alias_domain', { alias: route.alias, domain: existing.value }));
       }
       if (!existing.alias) continue;
       const existingNetwork = parseNetwork(existing.value);
       const existingAddress = existingNetwork.first;
       if (existingAddress === address && existing.alias === route.alias) continue;
       if (existingAddress === address) {
-        throw new Error(`IP address ${formatAddress({ bits: existingNetwork.bits, value: address })} already uses alias ${existing.alias}.`);
+        throw new Error(t('route_error_ip_alias', { address: formatAddress({ bits: existingNetwork.bits, value: address }), alias: existing.alias }));
       }
       if (domainPatternsOverlap(route.alias, existing.alias)) {
-        throw new Error(`Local alias ${route.alias} overlaps existing alias ${existing.alias}.`);
+        throw new Error(t('route_error_alias_overlap', { alias: route.alias, existing: existing.alias }));
       }
     }
   }
@@ -352,7 +353,7 @@ export function validateRouteOwnership(
       routes: [],
       conflicts: [],
       localOverlaps: [],
-      error: reason instanceof Error ? reason.message : 'Could not validate this route.'
+      error: reason instanceof Error ? reason.message : t('route_error_validation')
     };
   }
 }

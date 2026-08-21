@@ -52,7 +52,8 @@ class ChallengeView:
 
     id: str
     method: str
-    prompt: str
+    prompt_code: str
+    prompt_arguments: dict[str, object]
     expires_in: int
     client: str
     interactive: bool
@@ -65,7 +66,8 @@ class ChallengeView:
         return {
             "id": self.id,
             "method": self.method,
-            "prompt": self.prompt,
+            "prompt_code": self.prompt_code,
+            "prompt_arguments": self.prompt_arguments,
             "expires_in": self.expires_in,
             "client": self.client,
             "interactive": self.interactive,
@@ -100,7 +102,8 @@ def challenge_view(
     return ChallengeView(
         id=challenge.id,
         method=challenge.method.value,
-        prompt=challenge.prompt,
+        prompt_code=challenge.prompt_code,
+        prompt_arguments=dict(challenge.prompt_arguments),
         expires_in=challenge.expires_in,
         client=client.name,
         interactive=challenge.method.interactive,
@@ -247,7 +250,7 @@ class AuthCoordinator:
                     answered.add(challenge.id)
                     update(
                         "authenticating",
-                        f'Signing in to "{client.name}" with stored credentials',
+                        "operation.auth.stored_credentials",
                     )
                     self.submit(settings, client, challenge.id, stored)
                     stored.clear()
@@ -266,13 +269,13 @@ class AuthCoordinator:
                 update(
                     "awaiting_authentication",
                     (
-                        "Waiting for gateway certificate confirmation"
+                        "operation.auth.certificate_required"
                         if challenge.gateway_certificate_sha256 is not None
-                        else "Stored credentials could not be loaded; enter a one-time answer"
+                        else "operation.auth.credential_lookup_failed"
                         if lookup_error is not None
-                        else challenge.prompt
-                        or f'Waiting for you to sign in to "{client.name}"'
+                        else "operation.auth.waiting"
                     ),
+                    {},
                     view.to_dict(),
                 )
                 self._sleep(CHALLENGE_POLL_INTERVAL)

@@ -141,7 +141,8 @@ def ensure_image(
         if update is not None:
             update(
                 "importing_image",
-                f"Importing the verified {driver.label} release image",
+                "operation.image.importing",
+                {"driver": driver.label},
             )
         from .embedded_images import import_embedded_image
 
@@ -165,7 +166,8 @@ def ensure_image(
         # particular is worth reading: it means something else is wearing this tag.
         update(
             "building_image",
-            f"Building the {driver.label} image ({current.reason})",
+            "operation.image.building",
+            {"driver": driver.label},
         )
     runtime = settings_runtime(settings)
     build_local_image(

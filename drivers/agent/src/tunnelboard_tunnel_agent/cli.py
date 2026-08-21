@@ -31,7 +31,6 @@ from tunnelboard_tunnel_contract import (
 
 from .agent import DriverAgent
 from .control import ControlError, request
-from .redact import redact_line
 from .registry import RegistryError, resolve, sole
 
 
@@ -78,9 +77,12 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _fail(message: str, code: int = EXIT_ERROR) -> int:
-    print(json.dumps({"error": redact_line(message)}), file=sys.stderr)
-    return code
+def _fail(message_code: str, exit_code: int = EXIT_ERROR) -> int:
+    print(
+        json.dumps({"code": message_code, "arguments": {}}),
+        file=sys.stderr,
+    )
+    return exit_code
 
 
 def load_config(path: Path) -> DriverConfig:
@@ -139,7 +141,7 @@ def command_capabilities() -> int:
 def command_status(socket_path: str) -> int:
     response = request({"command": "status"}, path=socket_path)
     if not response.get("ok"):
-        return _fail(str(response.get("error", "the driver did not report a status")))
+        return _fail(str(response.get("code", "control.status.unavailable")))
     print(json.dumps(response["observation"], ensure_ascii=False))
     return EXIT_OK
 
@@ -166,7 +168,7 @@ def command_auth_submit(socket_path: str, challenge_id: str) -> int:
     # The response body is never echoed back, here or anywhere else.
     del fields
     if not response.get("ok"):
-        return _fail(str(response.get("error", "the challenge was not accepted")))
+        return _fail(str(response.get("code", "control.auth.rejected")))
     print(json.dumps({"accepted": True}))
     return EXIT_OK
 
@@ -176,7 +178,7 @@ def command_auth_cancel(socket_path: str, challenge_id: str) -> int:
         {"command": "auth-cancel", "challenge_id": challenge_id}, path=socket_path
     )
     if not response.get("ok"):
-        return _fail(str(response.get("error", "the challenge could not be cancelled")))
+        return _fail(str(response.get("code", "control.auth.cancel_failed")))
     print(json.dumps({"cancelled": True}))
     return EXIT_OK
 
@@ -184,7 +186,7 @@ def command_auth_cancel(socket_path: str, challenge_id: str) -> int:
 def command_stop(socket_path: str) -> int:
     response = request({"command": "stop"}, path=socket_path)
     if not response.get("ok"):
-        return _fail(str(response.get("error", "the driver did not accept stop")))
+        return _fail(str(response.get("code", "control.stop.rejected")))
     print(json.dumps({"stopping": True}))
     return EXIT_OK
 
@@ -206,13 +208,13 @@ def main(arguments: list[str] | None = None) -> int:
             return command_auth_cancel(options.socket, options.challenge)
         if options.command == COMMAND_STOP:
             return command_stop(options.socket)
-    except (ContractError, RegistryError) as error:
-        return _fail(str(error))
-    except ControlError as error:
-        return _fail(str(error), EXIT_UNAVAILABLE)
+    except (ContractError, RegistryError):
+        return _fail("driver.error.config_invalid")
+    except ControlError:
+        return _fail("control.socket.unavailable", EXIT_UNAVAILABLE)
     except KeyboardInterrupt:  # pragma: no cover - interactive only
         return 130
-    return _fail(f"unknown command: {options.command!r}")
+    return _fail("control.command.unknown")
 
 
 if __name__ == "__main__":  # pragma: no cover

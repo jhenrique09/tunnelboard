@@ -55,14 +55,14 @@ describe('connection profile selection', () => {
 });
 
 describe('connection setup status', () => {
-  const operation = (step: string, status = 'running') =>
-    ({ step, status }) as OperationRecord;
+  const operation = (message_code: string, status = 'running') =>
+    ({ message_code, message_arguments: {}, status }) as OperationRecord;
 
   it('hides image and container implementation details', () => {
-    expect(connectionSetupStatus(operation('building_image'))).toBe('Preparing connection');
-    expect(connectionSetupStatus(operation('importing_image'))).toBe('Preparing connection');
-    expect(connectionSetupStatus(operation('starting_container'))).toBe('Starting connection');
-    expect(connectionSetupStatus(operation('testing_connection'))).toBe('Checking connection');
+    expect(connectionSetupStatus(operation('operation.image.building'))).toBe('Preparing connection');
+    expect(connectionSetupStatus(operation('operation.image.importing'))).toBe('Preparing connection');
+    expect(connectionSetupStatus(operation('operation.container.starting'))).toBe('Starting connection');
+    expect(connectionSetupStatus(operation('operation.connection.testing'))).toBe('Checking connection');
   });
 });
 
@@ -100,20 +100,20 @@ describe('isBrowserSignIn', () => {
 });
 
 describe('authPrompt', () => {
-  const challenge = (method: AuthMethod, prompt = '') =>
-    ({ method, prompt }) as AuthChallenge;
+  const challenge = (method: AuthMethod, prompt_code = 'driver.auth.waiting') =>
+    ({ method, prompt_code, prompt_arguments: {} }) as AuthChallenge;
 
   it('uses one UI-owned message for every browser sign-in', () => {
     for (const method of ['saml', 'oidc', 'device'] as const) {
-      expect(authPrompt(challenge(method, 'Driver-specific text'))).toBe(
-        'Complete the sign-in in your browser'
+      expect(authPrompt(challenge(method, 'driver.auth.waiting'))).toBe(
+        'Complete sign-in in your browser.'
       );
     }
   });
 
   it('preserves gateway prompts for typed challenges', () => {
-    expect(authPrompt(challenge('otp', 'Enter the code from your token'))).toBe(
-      'Enter the code from your token'
+    expect(authPrompt(challenge('otp', 'driver.auth.otp_required'))).toBe(
+      'The gateway is asking for a one-time code'
     );
   });
 });
@@ -246,7 +246,7 @@ describe('identityWarning', () => {
 
 describe('pendingOperatorSignIn', () => {
   const challenge = (method: AuthMethod) =>
-    ({ id: 'c'.repeat(22), method, prompt: '', expires_in: 300, client: 'a', interactive: true, fields: [], sign_in_url: null, callback_port: null, gateway_certificate_sha256: null }) as AuthChallenge;
+    ({ id: 'c'.repeat(22), method, prompt_code: 'driver.auth.waiting', prompt_arguments: {}, expires_in: 300, client: 'a', interactive: true, fields: [], sign_in_url: null, callback_port: null, gateway_certificate_sha256: null }) as AuthChallenge;
   const vpn = (method: AuthMethod, automatic_credential_lookup_pending: boolean) =>
     ({ challenge: challenge(method), automatic_credential_lookup_pending }) as VpnSummary;
 

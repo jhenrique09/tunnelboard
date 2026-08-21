@@ -32,6 +32,7 @@ from tunnelboard_tunnel_agent.bridge import LoopbackBridge  # noqa: E402
 from tunnelboard_tunnel_agent.callback import (  # noqa: E402
     SUCCESS_CALLBACK_BODY,
     SUCCESS_CALLBACK_RESPONSE,
+    callback_body,
 )
 from tunnelboard_tunnel_agent.cli import read_response_fields  # noqa: E402
 from tunnelboard_tunnel_agent.control import ControlServer, request  # noqa: E402
@@ -476,8 +477,16 @@ class LoopbackBridgeTest(unittest.IsolatedAsyncioTestCase):
 class CallbackPageTest(unittest.TestCase):
     def test_the_shared_success_page_does_not_promise_browser_control(self):
         self.assertIn(b"You can close this tab", SUCCESS_CALLBACK_BODY)
+        self.assertIn("Você pode fechar esta aba".encode(), SUCCESS_CALLBACK_BODY)
         self.assertNotIn(b"window.close", SUCCESS_CALLBACK_BODY)
         self.assertTrue(SUCCESS_CALLBACK_RESPONSE.endswith(SUCCESS_CALLBACK_BODY))
+
+    def test_callback_outcomes_are_allowlisted(self):
+        self.assertIn(b"Return to TunnelBoard", callback_body("failed"))
+        self.assertIn(b"document.title=", callback_body("completed"))
+        self.assertIn("Acesso concluído".encode(), callback_body("completed"))
+        with self.assertRaises(ValueError):
+            callback_body("vendor-output")
 
 
 class Socks5ProxyTest(unittest.IsolatedAsyncioTestCase):
@@ -873,7 +882,7 @@ class DriverAgentTest(unittest.IsolatedAsyncioTestCase):
         self.plugin.next_state = VendorState(
             TunnelState.FAILED,
             error_code=ErrorCode.CERTIFICATE_REJECTED,
-            message="certificate pin required",
+            message_code="driver.error.certificate_rejected",
         )
         with patch("tunnelboard_tunnel_agent.agent.OPERATOR_FAILURE_GRACE", 0.01):
             self.assertEqual(await agent.run(), 0)
@@ -883,7 +892,7 @@ class DriverAgentTest(unittest.IsolatedAsyncioTestCase):
         self.plugin.next_state = VendorState(
             TunnelState.FAILED,
             error_code=ErrorCode.ENDPOINT_UNREACHABLE,
-            message="gateway unavailable",
+            message_code="driver.error.endpoint_unreachable",
         )
         self.assertEqual(await agent.run(), 1)
 
@@ -895,7 +904,7 @@ class DriverAgentTest(unittest.IsolatedAsyncioTestCase):
                 challenge=Challenge(
                     id=new_challenge_id(),
                     method=AuthMethod.SAML,
-                    prompt="Sign in in the browser",
+                    prompt_code="driver.auth.browser_required",
                     expires_in=180,
                 ),
             )
@@ -903,7 +912,7 @@ class DriverAgentTest(unittest.IsolatedAsyncioTestCase):
         self.plugin.next_state = VendorState(
             TunnelState.FAILED,
             error_code=ErrorCode.TUNNEL_SETUP_FAILED,
-            message="peer connection failed",
+            message_code="driver.error.tunnel_setup_failed",
         )
 
         with patch("tunnelboard_tunnel_agent.agent.OPERATOR_FAILURE_GRACE", 0.01):
@@ -924,9 +933,9 @@ class FailureLoggingTest(unittest.IsolatedAsyncioTestCase):
             log_sink=lines.append,
         )
         agent._fail(ErrorCode.TUNNEL_SETUP_FAILED, "the gateway never answered")
-        failure = next(line for line in lines if "-> failed" in line)
-        self.assertIn("tunnel_setup_failed", failure)
-        self.assertIn("the gateway never answered", failure)
+        output = "\n".join(lines)
+        self.assertIn("tunnel_setup_failed", output)
+        self.assertIn("the gateway never answered", output)
 
 
 class ChallengeLifecycleTest(unittest.IsolatedAsyncioTestCase):
@@ -943,7 +952,13 @@ class ChallengeLifecycleTest(unittest.IsolatedAsyncioTestCase):
         return agent
 
     async def raise_challenge(self, agent: DriverAgent) -> Challenge:
-        challenge = Challenge(new_challenge_id(), AuthMethod.SAML, "Sign in", 300, 8020)
+        challenge = Challenge(
+            new_challenge_id(),
+            AuthMethod.SAML,
+            prompt_code="driver.auth.browser_required",
+            expires_in=300,
+            callback_port=8020,
+        )
         self.plugin.next_state = VendorState(
             TunnelState.AUTH_REQUIRED, challenge=challenge
         )
@@ -1047,7 +1062,8 @@ class ChallengeLifecycleTest(unittest.IsolatedAsyncioTestCase):
                 "response": {"challenge_id": challenge.id, "fields": {"password": "y"}},
             }
         )
-        self.assertIn("rejected", str(retried["error"]))
+        self.assertEqual(retried["code"], "control.auth.retry_required")
+        self.assertEqual(retried["arguments"], {})
 
     async def test_cancelling_stops_the_attempt(self):
         agent = self.build()

@@ -4,6 +4,7 @@
   import { TunnelBoardClient } from '$lib/api/client';
   import type { AuthChallenge, AuthMethod, DriverInfo, OperationRecord } from '$lib/api/types';
   import { userFacingError } from '$lib/userError';
+  import { formatList, formatMessage, formatNumber, t } from '$lib/i18n';
   import {
     authLabel,
     connectionSetupStatus,
@@ -75,6 +76,16 @@
   // Credentials are only asked for here when the method actually uses them and the
   // driver has no interactive flow of its own to ask through.
   const wantsStoredCredentials = $derived(method === 'password' || method === 'otp');
+
+  function driverDescription(kind: string): string {
+    const descriptions = {
+      openvpn: 'driver_openvpn_description',
+      fortinet: 'driver_fortinet_description',
+      pangolin: 'driver_pangolin_description',
+      azure: 'driver_azure_description'
+    } as const;
+    return t(descriptions[kind as keyof typeof descriptions] ?? 'driver_generic_description');
+  }
 
   onDestroy(() => {
     active = false;
@@ -175,7 +186,9 @@
         return;
       }
       if (operation.status === 'failed') {
-        error = operation.error ?? 'The connection could not be established.';
+        error = operation.error_code
+          ? formatMessage(operation.error_code, operation.error_arguments)
+          : t('wizard_connection_failed');
         password = '';
         challenge = null;
         if (reachedConnectionTest) showLogs = true;
@@ -196,7 +209,7 @@
       operation = await client.lifecycle(name, 'start');
       await waitForOperation(operation.id);
     } catch (reason) {
-      error = userFacingError(reason, 'Could not retry this connection.');
+      error = userFacingError(reason, t('wizard_retry_failed'));
     } finally {
       submitting = false;
     }
@@ -221,7 +234,7 @@
       step = 4;
       await waitForOperation(operation.id);
     } catch (reason) {
-      error = userFacingError(reason, 'Could not create this connection.');
+      error = userFacingError(reason, t('wizard_create_failed'));
       password = '';
     } finally {
       submitting = false;
@@ -240,23 +253,23 @@
   <div class="wizard" role="dialog" aria-modal="true" aria-labelledby="wizard-title">
     <header>
       <div>
-        <p class="eyebrow">Local connection setup</p>
-        <h2 id="wizard-title">Add connection</h2>
+        <p class="eyebrow">{t('wizard_eyebrow')}</p>
+        <h2 id="wizard-title">{t('wizard_title')}</h2>
       </div>
-      <button class="icon-button" aria-label="Close connection setup" disabled={submitting} onclick={close}><X size={16} /></button>
+      <button class="icon-button" aria-label={t('wizard_close')} disabled={submitting} onclick={close}><X size={16} /></button>
     </header>
 
-    <ol aria-label="Setup progress">
-      <li class:active={step >= 1}><span>1</span> Identify</li>
-      <li class:active={step >= 2}><span>2</span> Configure</li>
-      <li class:active={step >= 3}><span>3</span> Review</li>
-      <li class:active={step >= 4}><span>4</span> Connect</li>
+    <ol aria-label={t('wizard_progress')}>
+      <li class:active={step >= 1}><span>1</span> {t('wizard_identify')}</li>
+      <li class:active={step >= 2}><span>2</span> {t('wizard_configure')}</li>
+      <li class:active={step >= 3}><span>3</span> {t('wizard_review')}</li>
+      <li class:active={step >= 4}><span>4</span> {t('wizard_connect')}</li>
     </ol>
 
     <section>
       {#if step === 1}
         <label>
-          Connection driver
+          {t('wizard_driver')}
           <select
             value={driver?.kind ?? ''}
             onchange={chooseDriver}
@@ -265,26 +278,26 @@
                  hidden, so the operator learns why a type cannot be used. -->
             {#each drivers as item (item.kind)}
               <option value={item.kind} disabled={!item.available}>
-                {item.label}{item.available ? '' : ' — unavailable'}
+                {item.label}{item.available ? '' : ` — ${t('wizard_unavailable')}`}
               </option>
             {/each}
           </select>
           {#if driver}
-            <small>{driver.description}</small>
+            <small>{driverDescription(driver.kind)}</small>
             {#if !driver.available}
-              <p class="error">{driver.unavailable_reason}</p>
+              <p class="error">{formatMessage(driver.unavailable_reason_code, driver.unavailable_reason_arguments)}</p>
             {/if}
           {/if}
         </label>
         <label>
-          Connection identifier
+          {t('wizard_identifier')}
           <input bind:value={name} autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" placeholder="company-vpn" />
-          <small>Lowercase letters, numbers and hyphens. This becomes the local container name.</small>
+          <small>{t('wizard_identifier_help')}</small>
         </label>
-        {#if name && !validName}<p class="error">Use a safe identifier such as company-vpn.</p>{/if}
+        {#if name && !validName}<p class="error">{t('wizard_identifier_error')}</p>{/if}
       {:else if step === 2}
         <label>
-          How you sign in
+          {t('wizard_sign_in_method')}
           <select
             value={method}
             disabled={methods.length < 2}
@@ -296,29 +309,29 @@
           </select>
           <small>
             {isBrowserSignIn(method)
-              ? 'You complete this sign-in in your own browser each time the connection starts.'
-              : 'The driver can perform every method listed; this connection uses one of them.'}
+              ? t('wizard_browser_method_help')
+              : t('wizard_method_help')}
           </small>
         </label>
 
         {#if driver?.needs_profile}
           <label class="file-field">
-            {driver.label} profile
+            {t('wizard_driver_profile', { driver: driver.label })}
             <input type="file" accept={profileAccept(driver)} onchange={chooseProfile} />
-            <span class="picker">{profile?.name ?? 'Choose one profile file'}</span>
-            <small>The complete bundle can use up to 10 MiB.</small>
+            <span class="picker">{profile?.name ?? t('wizard_choose_profile')}</span>
+            <small>{t('wizard_bundle_limit')}</small>
           </label>
           {#if profileError}<p class="error" role="alert">{profileError}</p>{/if}
           <label class="file-field support-files">
-            Referenced certificates and keys <em>(optional)</em>
+            {t('wizard_support_files')} <em>({t('common_optional')})</em>
             <input type="file" multiple onchange={chooseSupportFiles} />
-            <span class="picker">{supportFiles.length ? `${supportFiles.length} support file${supportFiles.length === 1 ? '' : 's'} selected` : 'Add CA, certificate or key files'}</span>
-            <small>Select the files referenced by relative name in the profile. Up to 32 support files.</small>
+            <span class="picker">{supportFiles.length ? t('wizard_support_selected', { count: formatNumber(supportFiles.length) }) : t('wizard_add_support')}</span>
+            <small>{t('wizard_support_help')}</small>
           </label>
         {:else}
           {#each fields as field (field.name)}
             <label>
-              {field.label} {#if !field.required}<span>(optional)</span>{/if}
+              {field.label} {#if !field.required}<span>({t('common_optional')})</span>{/if}
               <input
                 type={field.kind === 'number' ? 'number' : 'text'}
                 placeholder={field.placeholder ?? ''}
@@ -335,62 +348,60 @@
             </label>
           {/each}
           {#if missingRequired.length}
-            <p class="error">Fill in: {missingRequired.join(', ')}.</p>
+            <p class="error">{t('wizard_fill_fields', { fields: formatList(missingRequired) })}</p>
           {/if}
           {#if invalidNumbers}
-            <p class="error">Use whole numbers within the limits shown for each field.</p>
+            <p class="error">{t('wizard_number_error')}</p>
           {/if}
         {/if}
 
         {#if wantsStoredCredentials}
           <div class="credential-grid">
             <label>
-              VPN username <span>(optional)</span>
+              {t('wizard_username')} <span>({t('common_optional')})</span>
               <input bind:value={username} autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" />
             </label>
             <label>
-              VPN password <span>(optional)</span>
+              {t('wizard_password')} <span>({t('common_optional')})</span>
               <input bind:value={password} type="password" autocomplete="off" />
             </label>
           </div>
           <small class="hint">
-            Stored locally so the connection signs in without asking. Leave both empty to be
-            prompted each time.
+            {t('wizard_credentials_help')}
           </small>
-          {#if !validCredentials}<p class="error">Provide both username and password, or leave both empty.</p>{/if}
+          {#if !validCredentials}<p class="error">{t('wizard_credentials_error')}</p>{/if}
         {/if}
       {:else if step === 3}
         <div class="review">
-          <div><span>Driver</span><strong>{driver?.label ?? '—'}</strong></div>
-          <div><span>Identifier</span><strong>{name}</strong></div>
-          <div><span>Sign-in</span><strong>{authLabel(method)}</strong></div>
+          <div><span>{t('wizard_driver')}</span><strong>{driver?.label ?? '—'}</strong></div>
+          <div><span>{t('wizard_identifier')}</span><strong>{name}</strong></div>
+          <div><span>{t('wizard_sign_in')}</span><strong>{authLabel(method)}</strong></div>
           <div>
-            <span>{driver?.needs_profile ? 'Profile' : 'Gateway'}</span>
+            <span>{driver?.needs_profile ? t('wizard_profile') : t('wizard_gateway')}</span>
             <strong>{driver?.needs_profile ? (profile?.name ?? '—') : (options.gateway ?? '—')}</strong>
           </div>
           {#if driver?.needs_profile}
-            <div><span>Support files</span><strong>{supportFiles.length || 'None'}</strong></div>
+            <div><span>{t('wizard_support_files')}</span><strong>{supportFiles.length ? formatNumber(supportFiles.length) : t('common_none')}</strong></div>
           {/if}
           <div>
-            <span>Credentials</span>
-            <strong>{username ? 'Operating-system vault' : isBrowserSignIn(method) ? 'Browser sign-in' : 'Prompted'}</strong>
+            <span>{t('wizard_credentials')}</span>
+            <strong>{username ? t('wizard_os_vault') : isBrowserSignIn(method) ? t('wizard_browser_sign_in') : t('wizard_prompted')}</strong>
           </div>
         </div>
         <div class="notice">
-          The profile remains in TunnelBoard application data. The username and password are stored
-          together in your operating system's credential vault and are never shown again.
+          {t('wizard_storage_notice')}
         </div>
       {:else}
         <div class="operation" class:failed={operation?.status === 'failed'}>
           <div class="spinner" class:complete={operation?.status === 'succeeded'}></div>
-          <p class="eyebrow">{operation?.status === 'failed' ? 'Needs attention' : 'Setting up'}</p>
+          <p class="eyebrow">{operation?.status === 'failed' ? t('wizard_needs_attention') : t('wizard_setting_up')}</p>
           <h3>{setupStatus}</h3>
         </div>
       {/if}
       {#if error}<p class="error error-box" role="alert">{error}</p>{/if}
       {#if error && persisted}
         <p class="hint">
-          This connection is saved. Try again here, or close and start it from the list.
+          {t('wizard_saved_retry')}
         </p>
       {/if}
     </section>
@@ -398,22 +409,22 @@
     <footer>
       {#if step < 4}
         <button class="button secondary" disabled={submitting} onclick={step === 1 ? close : () => step--}>
-          {step === 1 ? 'Cancel' : 'Back'}
+          {step === 1 ? t('common_cancel') : t('common_back')}
         </button>
         {#if step === 1}
-          <button class="button" disabled={!validName || !driver?.available} onclick={() => step = 2}>Continue</button>
+          <button class="button" disabled={!validName || !driver?.available} onclick={() => step = 2}>{t('common_continue')}</button>
         {:else if step === 2}
-          <button class="button" disabled={!readyToImport} onclick={() => step = 3}>Review</button>
+          <button class="button" disabled={!readyToImport} onclick={() => step = 3}>{t('wizard_review')}</button>
         {:else}
-          <button class="button" disabled={submitting} onclick={createVpn}>Create and connect</button>
+          <button class="button" disabled={submitting} onclick={createVpn}>{t('wizard_create_connect')}</button>
         {/if}
       {:else if operation?.status === 'failed'}
         {#if persisted}
-          <button class="button secondary" disabled={submitting} onclick={close}>Close</button>
-          <button class="button" disabled={submitting} onclick={retry}>Try again</button>
+          <button class="button secondary" disabled={submitting} onclick={close}>{t('common_close')}</button>
+          <button class="button" disabled={submitting} onclick={retry}>{t('common_retry')}</button>
         {:else}
-          <button class="button secondary" disabled={submitting} onclick={close}>Cancel</button>
-          <button class="button" disabled={submitting} onclick={returnToConfiguration}>Back</button>
+          <button class="button secondary" disabled={submitting} onclick={close}>{t('common_cancel')}</button>
+          <button class="button" disabled={submitting} onclick={returnToConfiguration}>{t('common_back')}</button>
         {/if}
       {/if}
     </footer>

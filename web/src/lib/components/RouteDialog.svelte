@@ -5,6 +5,7 @@
   import { validateRouteOwnership } from '$lib/routeValidation';
   import { userFacingError } from '$lib/userError';
   import ConfirmationDialog from './ConfirmationDialog.svelte';
+  import { formatList, t } from '$lib/i18n';
 
   let {
     vpn,
@@ -111,10 +112,10 @@
       await onsaved();
       backToRoutes();
     } catch (reason) {
-      if (reason instanceof ApiError && reason.body.code === 'route_conflict') {
+      if (reason instanceof ApiError && reason.body.code === 'error.route_conflict') {
         serverConflicts = [reason.body as RouteConflict];
       } else {
-        error = userFacingError(reason, 'Could not save this route.');
+        error = userFacingError(reason, t('route_save_failed'));
       }
     } finally {
       busy = false;
@@ -129,7 +130,7 @@
       await client.removeRoute(vpn.id, route);
       await onsaved();
     } catch (reason) {
-      error = userFacingError(reason, 'Could not remove this route.');
+      error = userFacingError(reason, t('route_remove_failed'));
     } finally {
       busy = false;
     }
@@ -145,76 +146,75 @@
   <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="route-title">
     <header>
       <div>
-        <p class="eyebrow">Traffic ownership</p>
+        <p class="eyebrow">{t('route_eyebrow')}</p>
         <h2 id="route-title">
-          {formVisible ? `${original ? 'Edit' : 'Add'} route` : `Manage routes for “${vpn.name}”`}
+          {formVisible ? (original ? t('route_edit_title') : t('route_add_title')) : t('route_manage_title', { name: vpn.name })}
         </h2>
       </div>
-      <button class="icon-button" aria-label="Close route dialog" onclick={onclose}><X size={16} /></button>
+      <button class="icon-button" aria-label={t('route_close')} onclick={onclose}><X size={16} /></button>
     </header>
 
     {#if formVisible}
       <div class="body">
         <label>
-          Route type
+          {t('route_type')}
           <select bind:value={kind} onchange={resetFeedback}>
-            <option value="domain">Domain</option>
-            <option value="ip">IP address</option>
-            <option value="network">IP range / CIDR</option>
+            <option value="domain">{t('route_domain')}</option>
+            <option value="ip">{t('route_ip')}</option>
+            <option value="network">{t('route_network')}</option>
           </select>
         </label>
         {#if kind === 'domain'}
           <label>
-            Domain match
+            {t('route_domain_match')}
             <select bind:value={domainMatch} onchange={resetFeedback}>
-              <option value="exact">Exact domain</option>
-              <option value="wildcard">Subdomains (wildcard)</option>
+              <option value="exact">{t('route_exact_domain')}</option>
+              <option value="wildcard">{t('route_wildcard_domain')}</option>
             </select>
-            <small>{domainMatch === 'exact' ? 'Matches only this exact hostname.' : 'Matches subdomains, but not the base domain itself.'}</small>
+            <small>{domainMatch === 'exact' ? t('route_exact_help') : t('route_wildcard_help')}</small>
           </label>
         {/if}
         <label>
-          {kind === 'domain' ? 'Domain' : kind === 'ip' ? 'IP address' : 'CIDR or first IP'}
+          {kind === 'domain' ? t('route_domain') : kind === 'ip' ? t('route_ip') : t('route_cidr_or_first')}
           <input bind:value oninput={routeValueChanged} placeholder={kind === 'domain' ? 'corp.example' : kind === 'ip' ? '10.20.0.8' : '10.20.0.0/24'} />
         </label>
         {#if kind === 'network'}
           <label>
-            Last IP <span>(optional when CIDR is used)</span>
+            {t('route_last_ip')} <span>{t('route_optional_cidr')}</span>
             <input bind:value={end} oninput={resetFeedback} placeholder="10.20.0.255" />
           </label>
         {/if}
         {#if kind === 'ip'}
           <label>
-            Local DNS name <span>(optional)</span>
+            {t('route_local_dns')} <span>({t('common_optional')})</span>
             <input bind:value={alias} oninput={resetFeedback} placeholder="servicename.internal" />
-            <small>The sing-box DNS will resolve this exact name to the IP address.</small>
+            <small>{t('route_local_dns_help')}</small>
           </label>
         {/if}
 
         {#if conflicts.length}
           <div class="conflict" role="alert">
-            <strong>Route already owned</strong>
+            <strong>{t('route_already_owned')}</strong>
             {#each conflicts as conflict}
-              <p><code>{conflict.existing}</code> belongs to <b>{conflict.owner}</b>.</p>
+              <p>{t('route_owned_by', { route: conflict.existing, owner: conflict.owner })}</p>
             {/each}
-            <p>Transfer is explicit and can interrupt existing connections.</p>
+            <p>{t('route_transfer_warning')}</p>
           </div>
         {/if}
         {#if validation.localOverlaps.length}
           <div class="local-overlap" role="alert">
-            <strong>Route overlaps this host's local network</strong>
+            <strong>{t('route_local_overlap_title')}</strong>
             <p>
-              This destination overlaps <code>{validation.localOverlaps.join(', ')}</code>.
-              Direct IP access may stay on the LAN instead of entering the VPN.
+              {t('route_local_overlap_description', { networks: formatList(validation.localOverlaps) })}
             </p>
             {#if kind === 'ip'}
               <p>
                 {alias.trim()
-                  ? 'Access the Local DNS name above; TunnelBoard will use a non-conflicting FakeIP and translate it inside sing-box.'
-                  : 'Add a Local DNS name and access that alias to avoid the collision for this TCP destination.'}
+                  ? t('route_local_overlap_alias_ready')
+                  : t('route_local_overlap_alias_needed')}
               </p>
             {:else}
-              <p>Ranges cannot be disambiguated safely. Prefer domain routes or exact IP routes with local aliases.</p>
+              <p>{t('route_local_overlap_range')}</p>
             {/if}
           </div>
         {/if}
@@ -223,14 +223,14 @@
       </div>
 
       <footer>
-        <button class="button secondary" disabled={busy} onclick={backToRoutes}>Back to routes</button>
+        <button class="button secondary" disabled={busy} onclick={backToRoutes}>{t('route_back')}</button>
         {#if conflicts.length}
           <button class="button danger" disabled={busy} onclick={() => save(true)}>
-            {original ? 'Transfer and save' : 'Transfer route'}
+            {original ? t('route_transfer_save') : t('route_transfer')}
           </button>
         {:else}
           <button class="button" disabled={busy || !normalized.length || Boolean(validation.error)} onclick={() => save(false)}>
-            {original ? 'Save changes' : 'Add route'}
+            {original ? t('route_save_changes') : t('route_add')}
           </button>
         {/if}
       </footer>
@@ -240,7 +240,7 @@
           <div class="table-wrap">
             <table>
               <thead>
-                <tr><th>Type</th><th>Destination</th><th>Local DNS name</th><th><span class="sr-only">Actions</span></th></tr>
+                <tr><th>{t('route_table_type')}</th><th>{t('route_table_destination')}</th><th>{t('route_local_dns')}</th><th><span class="sr-only">{t('route_table_actions')}</span></th></tr>
               </thead>
               <tbody>
                 {#each vpn.routes as route}
@@ -249,8 +249,8 @@
                     <td><code>{route.value}</code></td>
                     <td>{route.alias ?? '—'}</td>
                     <td class="row-actions">
-                      <button disabled={busy} onclick={() => editRoute(route)}>Edit</button>
-                      <button class="danger-text" disabled={busy} onclick={() => (routeToRemove = route)}>Remove</button>
+                      <button disabled={busy} onclick={() => editRoute(route)}>{t('common_edit')}</button>
+                      <button class="danger-text" disabled={busy} onclick={() => (routeToRemove = route)}>{t('common_remove')}</button>
                     </td>
                   </tr>
                 {/each}
@@ -259,15 +259,15 @@
           </div>
         {:else}
           <div class="empty-routes">
-            <strong>No traffic routes configured</strong>
-            <p>Add a domain, IP address, or network owned by this VPN.</p>
+            <strong>{t('route_empty_title')}</strong>
+            <p>{t('route_empty_description')}</p>
           </div>
         {/if}
         {#if error}<p class="error" role="alert">{error}</p>{/if}
       </div>
       <footer>
-        <button class="button secondary" onclick={onclose}>Close</button>
-        <button class="button" disabled={busy} onclick={addRoute}>Add route</button>
+        <button class="button secondary" onclick={onclose}>{t('common_close')}</button>
+        <button class="button" disabled={busy} onclick={addRoute}>{t('route_add')}</button>
       </footer>
     {/if}
   </div>
@@ -275,10 +275,10 @@
 
 {#if routeToRemove}
   <ConfirmationDialog
-    eyebrow="Traffic ownership"
-    title={`Remove ${routeToRemove.value}?`}
-    message={`Remove this route from “${vpn.name}”? The saved route will become pending and must be applied before host routing changes.`}
-    confirmLabel="Remove route"
+    eyebrow={t('route_eyebrow')}
+    title={t('route_remove_title', { route: routeToRemove.value })}
+    message={t('route_remove_description', { name: vpn.name })}
+    confirmLabel={t('route_remove_action')}
     danger={true}
     onclose={() => (routeToRemove = null)}
     onconfirm={confirmRouteRemoval}
@@ -300,11 +300,9 @@
   .conflict { display: block; border-color: rgba(255, 183, 77, 0.35); background: rgba(255, 183, 77, 0.06); }
   .conflict strong { color: var(--amber); }
   .conflict p { margin: 0.45rem 0 0; }
-  .conflict code { color: var(--text); }
   .local-overlap { padding: 0.8rem; border: 1px solid rgba(255, 183, 77, 0.35); background: rgba(255, 183, 77, 0.06); color: var(--muted); font-size: 0.76rem; }
   .local-overlap strong { color: var(--amber); }
   .local-overlap p { margin: 0.45rem 0 0; line-height: 1.5; }
-  .local-overlap code { color: var(--text); }
   .error { margin: 0; color: var(--coral); font-size: 0.8rem; }
   .route-list { display: grid; gap: 1rem; padding: 1.3rem; }
   .table-wrap { overflow-x: auto; border: 1px solid var(--line); }

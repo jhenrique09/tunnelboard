@@ -1,7 +1,18 @@
 <script lang="ts">
+  import { t, type MessageId } from '$lib/i18n';
+
+  const statusMessages: Record<string, MessageId> = {
+    ready: 'status_ready', stopped: 'status_stopped', warning: 'status_warning',
+    missing: 'status_missing', incompatible: 'status_incompatible',
+    not_checked: 'status_not_checked', connected: 'status_connected',
+    connecting: 'status_connecting', auth_required: 'status_auth_required',
+    untrusted: 'status_untrusted', degraded: 'status_degraded', failed: 'status_failed',
+    unknown: 'status_unknown', outdated: 'status_outdated', unsupported: 'status_incompatible'
+  };
+
   let {
     status,
-    label = status.replace('_', ' ')
+    label = statusMessages[status] ? t(statusMessages[status]) : status
   }: { status: string; label?: string } = $props();
 </script>
 

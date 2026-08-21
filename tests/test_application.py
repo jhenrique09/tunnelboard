@@ -106,8 +106,8 @@ class TunnelBoardApplicationTestCase(unittest.TestCase):
                 self.reconciled += 1
                 return True
 
-            def update(self, *, show_in_tray, start_at_login):
-                self.value = ApplicationPreferences(show_in_tray, start_at_login)
+            def update(self, *, show_in_tray, start_at_login, locale):
+                self.value = ApplicationPreferences(show_in_tray, start_at_login, locale)
                 return self.value
 
         preferences = Preferences()
@@ -121,7 +121,7 @@ class TunnelBoardApplicationTestCase(unittest.TestCase):
 
         self.assertEqual(
             application.application_preferences(),
-            {"show_in_tray": True, "start_at_login": False},
+            {"show_in_tray": True, "start_at_login": False, "locale": "system"},
         )
         self.assertTrue(application.reconcile_autostart_at_startup())
         self.assertEqual(preferences.reconciled, 1)
@@ -129,12 +129,13 @@ class TunnelBoardApplicationTestCase(unittest.TestCase):
             application.update_application_preferences(
                 show_in_tray=False,
                 start_at_login=True,
+                locale="pt-BR",
             ),
-            {"show_in_tray": False, "start_at_login": True},
+            {"show_in_tray": False, "start_at_login": True, "locale": "pt-BR"},
         )
         self.assertEqual(
             preference_updates,
-            [{"show_in_tray": False, "start_at_login": True}],
+            [{"show_in_tray": False, "start_at_login": True, "locale": "pt-BR"}],
         )
 
     def test_startup_clears_routes_only_when_no_container_is_running(self):

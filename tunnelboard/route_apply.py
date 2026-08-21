@@ -175,24 +175,24 @@ class RouteApplyService:
                 pending.append(client.name)
         return tuple(pending)
 
-    def apply(self, config_path: Path, update=lambda _step, _message: None) -> RouteApplyStatus:
+    def apply(self, config_path: Path, update=lambda *_args: None) -> RouteApplyStatus:
         settings = load_settings(config_path)
         target = settings.install_path
         previous = target.read_bytes() if target.is_file() else None
         previous_mode = stat.S_IMODE(target.stat().st_mode) if target.is_file() else None
         installed = False
         try:
-            update("validating_routes", "Generating and validating sing-box routes")
+            update("validating_routes", "operation.routes.validating")
             self.generator(settings, skip_host_checks=False)
-            update("installing_routes", f"Installing routes at {target}")
+            update("installing_routes", "operation.routes.installing")
             self.installer(settings)
             installed = True
             update(
                 "reloading_sing_box",
-                "Activating the native sing-box service; approve the macOS prompt if shown",
+                "operation.routes.activating",
             )
             self.reloader(settings)
-            update("verifying_routes", "Verifying the activated configuration")
+            update("verifying_routes", "operation.routes.verifying")
             self.verifier(settings)
         except Exception as error:
             if installed:

@@ -174,7 +174,8 @@ describe('TunnelBoardClient', () => {
     await client.applicationPreferences();
     await client.updateApplicationPreferences({
       show_in_tray: false,
-      start_at_login: true
+      start_at_login: true,
+      locale: 'pt-BR'
     });
 
     expect(transport.calls).toEqual([
@@ -183,7 +184,7 @@ describe('TunnelBoardClient', () => {
         path: '/api/v1/preferences',
         init: {
           method: 'PUT',
-          body: JSON.stringify({ show_in_tray: false, start_at_login: true })
+          body: JSON.stringify({ show_in_tray: false, start_at_login: true, locale: 'pt-BR' })
         }
       }
     ]);

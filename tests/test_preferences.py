@@ -44,7 +44,7 @@ class PreferenceServiceTestCase(unittest.TestCase):
     def test_defaults_to_tray_enabled_and_login_start_disabled(self):
         self.assertEqual(
             self.service.read().to_dict(),
-            {"show_in_tray": True, "start_at_login": False},
+            {"show_in_tray": True, "start_at_login": False, "locale": "system"},
         )
 
     def test_update_persists_app_owned_value_and_delegates_login_start(self):
@@ -52,12 +52,12 @@ class PreferenceServiceTestCase(unittest.TestCase):
 
         self.assertEqual(
             result.to_dict(),
-            {"show_in_tray": False, "start_at_login": True},
+            {"show_in_tray": False, "start_at_login": True, "locale": "system"},
         )
         self.assertEqual(self.autostart.calls, ["enable"])
         self.assertEqual(
             json.loads(self.path.read_text(encoding="utf-8")),
-            {"show_in_tray": False, "start_at_login": True},
+            {"show_in_tray": False, "start_at_login": True, "locale": "system"},
         )
         if os.name != "nt":
             self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
@@ -65,7 +65,7 @@ class PreferenceServiceTestCase(unittest.TestCase):
         disabled = self.service.update(show_in_tray=True, start_at_login=False)
         self.assertEqual(
             disabled.to_dict(),
-            {"show_in_tray": True, "start_at_login": False},
+            {"show_in_tray": True, "start_at_login": False, "locale": "system"},
         )
         self.assertEqual(self.autostart.calls, ["enable", "disable"])
 
@@ -91,8 +91,24 @@ class PreferenceServiceTestCase(unittest.TestCase):
         self.assertEqual(self.autostart.calls, ["reconcile"])
         self.assertEqual(
             json.loads(self.path.read_text(encoding="utf-8")),
-            {"show_in_tray": False, "start_at_login": True},
+            {"show_in_tray": False, "start_at_login": True, "locale": "system"},
         )
+
+    def test_locale_allowlist_is_persisted_and_applies_immediately(self):
+        updated = self.service.update(
+            show_in_tray=True,
+            start_at_login=False,
+            locale="pt-BR",
+        )
+
+        self.assertEqual(updated.locale, "pt-BR")
+        self.assertEqual(self.service.read().locale, "pt-BR")
+        with self.assertRaisesRegex(TunnelBoardError, "locale is invalid"):
+            self.service.update(
+                show_in_tray=True,
+                start_at_login=False,
+                locale="pt_BR",
+            )
 
     def test_startup_does_not_create_a_disabled_autostart_entry(self):
         self.path.parent.mkdir(parents=True)

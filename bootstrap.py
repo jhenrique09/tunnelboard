@@ -11,6 +11,7 @@ from pathlib import Path
 from tunnelboard.core import DEFAULT_CONFIG, ensure_local_config, load_settings
 from tunnelboard.errors import TunnelBoardError
 from tunnelboard.installation import install_configured_sing_box
+from tunnelboard.localization import localize, message, system_locale
 from tunnelboard.macos_helper import (
     install_macos_privileged_helper,
     uninstall_macos_privileged_helper,
@@ -18,30 +19,34 @@ from tunnelboard.macos_helper import (
 from tunnelboard.prerequisites import check_prerequisites, human_report, json_report
 
 
+def _text(code: str, **arguments: str | int | float | bool | None) -> str:
+    return localize(message(code, **arguments), system_locale())
+
+
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Validate and prepare TunnelBoard prerequisites.")
+    parser = argparse.ArgumentParser(description=_text("bootstrap.description"))
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
     commands = parser.add_subparsers(dest="command", required=True)
 
-    check = commands.add_parser("check", help="inspect local prerequisites")
+    check = commands.add_parser("check", help=_text("bootstrap.check_help"))
     check.add_argument("--runtime", choices=("auto", "docker", "podman"), default="auto")
-    check.add_argument("--json", action="store_true", help="emit machine-readable JSON")
+    check.add_argument("--json", action="store_true", help=_text("bootstrap.json_help"))
 
-    install = commands.add_parser("install-sing-box", help="install the pinned local sing-box binary")
-    install.add_argument("--yes", action="store_true", help="skip the interactive confirmation")
+    install = commands.add_parser("install-sing-box", help=_text("bootstrap.install_help"))
+    install.add_argument("--yes", action="store_true", help=_text("bootstrap.yes_help"))
     helper = commands.add_parser(
         "install-routing-helper",
-        help="install the restricted privileged macOS routing helper",
+        help=_text("bootstrap.install_helper_help"),
     )
     helper.add_argument(
-        "--yes", action="store_true", help="skip the interactive confirmation"
+        "--yes", action="store_true", help=_text("bootstrap.yes_help")
     )
     remove_helper = commands.add_parser(
         "uninstall-routing-helper",
-        help="remove the privileged macOS routing helper and its resolver files",
+        help=_text("bootstrap.remove_helper_help"),
     )
     remove_helper.add_argument(
-        "--yes", action="store_true", help="skip the interactive confirmation"
+        "--yes", action="store_true", help=_text("bootstrap.yes_help")
     )
     return parser
 
@@ -49,8 +54,8 @@ def build_parser() -> argparse.ArgumentParser:
 def confirm(message: str) -> bool:
     if not sys.stdin.isatty():
         return False
-    answer = input(f"{message} [y/N] ").strip().lower()
-    return answer in {"y", "yes"}
+    answer = input(_text("bootstrap.confirm", prompt=message)).strip().lower()
+    return answer in {"y", "yes", "s", "sim"}
 
 
 def command_check(options: argparse.Namespace) -> int:
@@ -65,16 +70,13 @@ def command_check(options: argparse.Namespace) -> int:
 def command_install(options: argparse.Namespace) -> int:
     settings = load_settings(options.config)
     if not options.yes and not confirm(
-        f"Download and install sing-box {settings.sing_box_version} into local TunnelBoard storage?"
+        _text("bootstrap.install_confirm", version=settings.sing_box_version)
     ):
-        print("Installation cancelled.")
+        print(_text("bootstrap.install_cancelled"))
         return 1
     result = install_configured_sing_box(options.config)
-    print(f"Installed sing-box {settings.sing_box_version} at {result.binary}")
-    print(
-        "The native service was not started. On macOS, install the restricted "
-        "routing helper before activating TUN routes."
-    )
+    print(_text("bootstrap.sing_box_installed", version=settings.sing_box_version, path=str(result.binary)))
+    print(_text("bootstrap.service_not_started"))
     return 0
 
 
@@ -83,17 +85,13 @@ def command_install_helper(options: argparse.Namespace) -> int:
         raise TunnelBoardError("the privileged routing helper is only used on macOS")
     settings = load_settings(options.config)
     if not options.yes and not confirm(
-        "Install the restricted TunnelBoard helper with administrator approval? "
-        "The web API will remain unprivileged"
+        _text("bootstrap.helper_install_confirm")
     ):
-        print("Installation cancelled.")
+        print(_text("bootstrap.install_cancelled"))
         return 1
     client = install_macos_privileged_helper(settings)
-    print(
-        "Installed privileged routing helper "
-        f"{client.ping().get('helper_version', 'unknown')}."
-    )
-    print("The helper is installed, but routes were not activated.")
+    print(_text("bootstrap.helper_installed", version=str(client.ping().get("helper_version", "unknown"))))
+    print(_text("bootstrap.routes_not_activated"))
     return 0
 
 
@@ -102,14 +100,13 @@ def command_uninstall_helper(options: argparse.Namespace) -> int:
         raise TunnelBoardError("the privileged routing helper is only used on macOS")
     settings = load_settings(options.config)
     if not options.yes and not confirm(
-        "Stop routing and remove the TunnelBoard helper, its sing-box copy, logs, and "
-        "/etc/resolver entries with administrator approval?"
+        _text("bootstrap.helper_remove_confirm")
     ):
-        print("Removal cancelled.")
+        print(_text("bootstrap.removal_cancelled"))
         return 1
     uninstall_macos_privileged_helper(settings)
-    print("Removed the privileged routing helper.")
-    print("Routes are no longer active. Reinstall the helper to activate them again.")
+    print(_text("bootstrap.helper_removed"))
+    print(_text("bootstrap.routes_inactive"))
     return 0
 
 
@@ -126,7 +123,7 @@ def main(arguments: list[str] | None = None) -> int:
         if options.command == "uninstall-routing-helper":
             return command_uninstall_helper(options)
     except TunnelBoardError as error:
-        print(f"Error: {error}", file=sys.stderr)
+        print(_text("cli.error", detail=str(error)), file=sys.stderr)
         return 1
     return 2
 

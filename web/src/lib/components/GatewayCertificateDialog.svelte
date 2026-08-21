@@ -3,6 +3,8 @@
   import { TunnelBoardClient } from '$lib/api/client';
   import type { AuthChallenge } from '$lib/api/types';
   import { formatCountdown } from '$lib/vpnTypes';
+  import { t } from '$lib/i18n';
+  import { userFacingError } from '$lib/userError';
 
   let {
     challenge,
@@ -41,10 +43,7 @@
       await client.confirmGatewayCertificate(challenge.client, challenge.id, digest);
       onclose(false);
     } catch (reason) {
-      error =
-        reason instanceof Error
-          ? reason.message
-          : 'Could not confirm the gateway certificate.';
+      error = userFacingError(reason, t('certificate_confirm_failed'));
     } finally {
       submitting = false;
     }
@@ -58,10 +57,7 @@
       await client.cancelAuth(challenge.client, challenge.id);
       onclose(true);
     } catch (reason) {
-      error =
-        reason instanceof Error
-          ? reason.message
-          : 'Could not cancel this certificate confirmation.';
+      error = userFacingError(reason, t('certificate_cancel_failed'));
     } finally {
       submitting = false;
     }
@@ -84,46 +80,40 @@
     <header>
       <div>
         <p class="eyebrow">{challenge.client}</p>
-        <h2 id="gateway-certificate-title">Confirm the new gateway certificate</h2>
+        <h2 id="gateway-certificate-title">{t('certificate_title')}</h2>
       </div>
       <button
       class="icon-button"
-        aria-label="Cancel certificate confirmation and close"
+        aria-label={t('certificate_close')}
         disabled={submitting}
         onclick={cancel}
       ><X size={16} /></button>
     </header>
 
     <section>
-      <p>
-        The gateway presented a certificate that differs from the one saved for this
-        connection. Compare the SHA-256 fingerprint with a trusted source before continuing.
-      </p>
+      <p>{t('certificate_description')}</p>
       <code>{fingerprint}</code>
 
       {#if lapsed}
-        <p class="error" role="alert">
-          This confirmation expired. Start the connection again; browser sign-in will be
-          required only because the original challenge is no longer active.
-        </p>
+        <p class="error" role="alert">{t('certificate_expired')}</p>
       {:else}
         <label class="verification">
           <input type="checkbox" bind:checked={verified} disabled={submitting} />
-          I recognize this gateway.
+          {t('certificate_recognize')}
         </label>
-        <small>Time remaining: {formatCountdown(remaining)}</small>
+        <small>{t('certificate_time_remaining', { time: formatCountdown(remaining) })}</small>
       {/if}
 
       {#if error}<p class="error" role="alert">{error}</p>{/if}
     </section>
 
     <footer>
-      <button class="button secondary" disabled={submitting} onclick={cancel}>Cancel</button>
+      <button class="button secondary" disabled={submitting} onclick={cancel}>{t('common_cancel')}</button>
       <button
         class="button"
         disabled={submitting || lapsed || !verified || !digest}
         onclick={confirm}
-      >{submitting ? 'Confirming…' : 'Trust certificate and continue'}</button>
+      >{submitting ? t('certificate_confirming') : t('certificate_trust')}</button>
     </footer>
   </div>
 </div>

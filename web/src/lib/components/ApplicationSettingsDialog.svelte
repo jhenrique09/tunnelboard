@@ -2,6 +2,7 @@
   import { untrack } from 'svelte';
   import { X } from '@lucide/svelte';
   import type { ApplicationPreferences } from '$lib/api/types';
+  import { t } from '$lib/i18n';
 
   let {
     preferences,
@@ -17,6 +18,7 @@
 
   let showInTray = $state(untrack(() => preferences.show_in_tray));
   let startAtLogin = $state(untrack(() => preferences.start_at_login));
+  let locale = $state(untrack(() => preferences.locale));
 </script>
 
 <svelte:window onkeydown={(event) => event.key === 'Escape' && !busy && onclose()} />
@@ -25,36 +27,47 @@
   <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="settings-title">
     <header>
       <div>
-        <p class="eyebrow">Application preferences</p>
-        <h2 id="settings-title">Settings</h2>
+        <p class="eyebrow">{t('settings_eyebrow')}</p>
+        <h2 id="settings-title">{t('settings_title')}</h2>
       </div>
-      <button class="icon-button" disabled={busy} aria-label="Close settings" onclick={onclose}><X size={16} /></button>
+      <button class="icon-button" disabled={busy} aria-label={t('settings_close')} onclick={onclose}><X size={16} /></button>
     </header>
 
     <div class="body">
       <label class="setting">
         <span>
-          <strong>Show in system tray</strong>
-          <small>Keep TunnelBoard available after its window closes. Turning this off removes the tray icon immediately.</small>
+          <strong>{t('settings_tray_label')}</strong>
+          <small>{t('settings_tray_help')}</small>
         </span>
         <input type="checkbox" role="switch" bind:checked={showInTray} />
       </label>
       <label class="setting">
         <span>
-          <strong>Start automatically with the system</strong>
-          <small>Open TunnelBoard when you sign in to this computer.</small>
+          <strong>{t('settings_login_label')}</strong>
+          <small>{t('settings_login_help')}</small>
         </span>
         <input type="checkbox" role="switch" bind:checked={startAtLogin} />
+      </label>
+      <label class="setting">
+        <span>
+          <strong>{t('settings_language_label')}</strong>
+          <small>{t('settings_language_help')}</small>
+        </span>
+        <select bind:value={locale}>
+          <option value="system">{t('locale_system')}</option>
+          <option value="en">{t('locale_en')}</option>
+          <option value="pt-BR">{t('locale_pt_br')}</option>
+        </select>
       </label>
     </div>
 
     <footer>
-      <button class="button secondary" disabled={busy} onclick={onclose}>Cancel</button>
+      <button class="button secondary" disabled={busy} onclick={onclose}>{t('common_cancel')}</button>
       <button
         class="button"
         disabled={busy}
-        onclick={() => onsave({ show_in_tray: showInTray, start_at_login: startAtLogin })}
-      >{busy ? 'Saving…' : 'Save settings'}</button>
+        onclick={() => onsave({ show_in_tray: showInTray, start_at_login: startAtLogin, locale })}
+      >{busy ? t('common_saving') : t('common_save_settings')}</button>
     </footer>
   </div>
 </div>
@@ -78,4 +91,5 @@
   .setting input:checked { border-color: var(--mint); background: rgba(73, 229, 180, 0.18); }
   .setting input:checked::after { background: var(--mint); transform: translateX(1.05rem); }
   .setting input:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+  .setting select { width: auto; min-width: 12rem; }
 </style>

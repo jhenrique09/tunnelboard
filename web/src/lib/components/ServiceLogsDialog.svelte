@@ -4,6 +4,7 @@
   import type { TunnelBoardClient } from '$lib/api/client';
   import type { NativeServiceLogs } from '$lib/api/types';
   import { userFacingError } from '$lib/userError';
+  import { formatNumber, t } from '$lib/i18n';
 
   let {
     client,
@@ -23,7 +24,7 @@
     try {
       logs = await client.serviceLogs();
     } catch (reason) {
-      error = userFacingError(reason, 'Could not read routing service logs.');
+      error = userFacingError(reason, t('logs_service_read_failed'));
     } finally {
       loading = false;
     }
@@ -40,23 +41,23 @@
   <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="service-logs-title">
     <header>
       <div>
-        <p class="eyebrow">Native routing service</p>
-        <h2 id="service-logs-title">Sing-box service logs</h2>
+        <p class="eyebrow">{t('logs_service_eyebrow')}</p>
+        <h2 id="service-logs-title">{t('logs_service_title')}</h2>
       </div>
-      <button class="icon-button" aria-label="Close sing-box service logs" onclick={onclose}><X size={16} /></button>
+      <button class="icon-button" aria-label={t('logs_service_close')} onclick={onclose}><X size={16} /></button>
     </header>
 
     {#if logs?.last_error}
       <div class="failure-context" role="alert">
-        <strong>Latest service error</strong>
+        <strong>{t('logs_service_latest_error')}</strong>
         <p>{logs.last_error}</p>
       </div>
     {/if}
 
     <div class="toolbar">
-      <span>Last {logs?.tail ?? 500} lines · local sing-box output</span>
+      <span>{t('logs_service_tail', { count: formatNumber(logs?.tail ?? 500) })}</span>
       <button class="button secondary" disabled={loading} onclick={refresh}>
-        {loading ? 'Reading…' : 'Refresh'}
+        {loading ? t('logs_reading') : t('logs_refresh')}
       </button>
     </div>
 
@@ -64,17 +65,17 @@
       {#if error}
         <p class="error" role="alert">{error}</p>
       {:else if loading && !logs}
-        <p class="placeholder">Reading local sing-box logs…</p>
+        <p class="placeholder">{t('logs_service_reading')}</p>
       {:else}
         <section>
-          <pre>{logs?.output || 'No sing-box output is available.'}</pre>
+          <pre>{logs?.output || t('logs_service_empty')}</pre>
         </section>
       {/if}
     </div>
 
     <footer>
-      <small>Logs stay on this machine and are read only while this panel is open.</small>
-      <button class="button" onclick={onclose}>Close</button>
+      <small>{t('logs_local_notice')}</small>
+      <button class="button" onclick={onclose}>{t('common_close')}</button>
     </footer>
   </div>
 </div>

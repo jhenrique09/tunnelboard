@@ -25,10 +25,14 @@ class VpnState:
     consecutive_failures: int
     restart_count: int
     error: str | None
+    operator_error_code: str | None
+    operator_error_arguments: dict[str, str | int | float | bool] | None
     updated_at: str
 
     def to_dict(self) -> dict[str, object]:
-        return asdict(self)
+        document = asdict(self)
+        document.pop("error", None)
+        return document
 
 
 @dataclass(frozen=True)
@@ -61,10 +65,24 @@ class VpnStateStore:
                         consecutive_failures INTEGER NOT NULL,
                         restart_count INTEGER NOT NULL,
                         error TEXT,
+                        operator_error_code TEXT,
+                        operator_error_arguments TEXT,
                         updated_at TEXT NOT NULL
                     )
                     """
                 )
+                columns = {
+                    row[1]
+                    for row in connection.execute("PRAGMA table_info(vpn_state)")
+                }
+                if "operator_error_code" not in columns:
+                    connection.execute(
+                        "ALTER TABLE vpn_state ADD COLUMN operator_error_code TEXT"
+                    )
+                if "operator_error_arguments" not in columns:
+                    connection.execute(
+                        "ALTER TABLE vpn_state ADD COLUMN operator_error_arguments TEXT"
+                    )
 
     def _connect(self) -> sqlite3.Connection:
         connection = sqlite3.connect(self.path, timeout=10)
@@ -102,6 +120,16 @@ class VpnStateStore:
         )
         failures = 0 if connected else (previous.consecutive_failures + 1 if previous else 1)
         error = " ".join((observation.error or "").splitlines())[:500] or None
+        operator_error_code = (
+            f"driver.error.{observation.error_code}"
+            if observation.error_code and observation.error_code != "none"
+            else "error.container_inspection_failed"
+            if error and observation.identity == "ours"
+            else None
+        )
+        operator_error_arguments: dict[str, str | int | float | bool] | None = (
+            {} if operator_error_code else None
+        )
         state = VpnState(
             client=client,
             status=observation.status,
@@ -114,6 +142,8 @@ class VpnStateStore:
             consecutive_failures=failures,
             restart_count=observation.restart_count,
             error=error,
+            operator_error_code=operator_error_code,
+            operator_error_arguments=operator_error_arguments,
             updated_at=now,
         )
         with closing(self._connect()) as connection:
@@ -123,8 +153,9 @@ class VpnStateStore:
                     INSERT INTO vpn_state (
                         client, status, health, socks_reachable, container_started_at,
                         connected_since, last_healthy_at, last_disconnected_at,
-                        consecutive_failures, restart_count, error, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        consecutive_failures, restart_count, error,
+                        operator_error_code, operator_error_arguments, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     ON CONFLICT(client) DO UPDATE SET
                         status=excluded.status,
                         health=excluded.health,
@@ -136,6 +167,8 @@ class VpnStateStore:
                         consecutive_failures=excluded.consecutive_failures,
                         restart_count=excluded.restart_count,
                         error=excluded.error,
+                        operator_error_code=excluded.operator_error_code,
+                        operator_error_arguments=excluded.operator_error_arguments,
                         updated_at=excluded.updated_at
                     """,
                     (
@@ -149,7 +182,9 @@ class VpnStateStore:
                         last_disconnected,
                         failures,
                         observation.restart_count,
-                        error,
+                        None,
+                        operator_error_code,
+                        "{}" if operator_error_code else None,
                         now,
                     ),
                 )
@@ -226,6 +261,10 @@ class VpnStateStore:
             consecutive_failures=row["consecutive_failures"],
             restart_count=row["restart_count"],
             error=row["error"],
+            operator_error_code=row["operator_error_code"],
+            operator_error_arguments=(
+                {} if row["operator_error_code"] else None
+            ),
             updated_at=row["updated_at"],
         )
 

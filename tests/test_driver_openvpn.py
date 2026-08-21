@@ -215,7 +215,7 @@ class CredentialTest(unittest.IsolatedAsyncioTestCase):
         # Still not enough: the gateway asked for a code as well.
         self.assertIsNotNone(driver._challenge)
         self.assertIs(driver._challenge.method, AuthMethod.OTP)
-        self.assertEqual(driver._challenge.prompt, "Enter your token")
+        self.assertEqual(driver._challenge.prompt_code, "driver.auth.otp_required")
         self.assertEqual(self.sent, [])
 
         await driver.submit_auth(ChallengeResponse(driver._challenge.id, {"otp": "123456"}))

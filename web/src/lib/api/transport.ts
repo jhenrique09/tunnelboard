@@ -1,4 +1,5 @@
 import type { ApiErrorBody } from './types';
+import { formatMessage } from '$lib/i18n';
 
 export type OperationName =
   | 'system'
@@ -48,6 +49,6 @@ export class ApiError extends Error {
     public readonly status: number,
     public readonly body: ApiErrorBody
   ) {
-    super(body.message ?? body.code);
+    super(formatMessage(body.code, body.arguments));
   }
 }

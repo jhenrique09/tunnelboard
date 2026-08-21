@@ -136,7 +136,11 @@ class ObservationTest(unittest.TestCase):
 
     def test_round_trip(self):
         original = self.observation(
-            challenge=Challenge("a" * 22, AuthMethod.OTP, "Enter the code"),
+            challenge=Challenge(
+                "a" * 22,
+                AuthMethod.OTP,
+                prompt_code="driver.auth.otp_required",
+            ),
             gateway_certificate_sha256="a" * 64,
         )
         self.assertEqual(Observation.from_dict(original.to_dict()), original)
@@ -158,11 +162,20 @@ class ObservationTest(unittest.TestCase):
             self.observation(state=TunnelState.CONNECTING).healthy
         )
 
-    def test_message_is_bounded(self):
-        observed = Observation.from_dict(
-            {**self.observation().to_dict(), "message": "x" * 4000}
-        )
-        self.assertEqual(len(observed.message), 500)
+    def test_message_arguments_are_bounded(self):
+        with self.assertRaises(ContractError):
+            Observation.from_dict(
+                {
+                    **self.observation().to_dict(),
+                    "message_arguments": {"state": "x" * 600},
+                }
+            )
+
+    def test_legacy_presentation_prose_is_rejected(self):
+        with self.assertRaises(ContractError):
+            Observation.from_dict(
+                {**self.observation().to_dict(), "message": "Connecting"}
+            )
 
     def test_unknown_state_is_rejected_rather_than_mapped_to_unknown(self):
         with self.assertRaises(ContractError):

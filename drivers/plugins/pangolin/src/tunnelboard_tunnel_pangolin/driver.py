@@ -202,6 +202,7 @@ class PangolinPlugin(TunnelPlugin):
         self._challenge = Challenge(
             id=new_challenge_id(),
             method=AuthMethod.DEVICE,
+            prompt_code="driver.auth.device_required",
             expires_in=LOGIN_TIMEOUT,
             sign_in_url=sign_in_url,
         )
@@ -224,20 +225,20 @@ class PangolinPlugin(TunnelPlugin):
     async def observe(self) -> VendorState:
         if self._failure is not None:
             code, message = self._failure
-            return VendorState(TunnelState.FAILED, error_code=code, message=message)
+            return VendorState(TunnelState.FAILED, error_code=code, message_code=f"driver.error.{code.value}")
 
         if self._tunnel is None:
             if self._bootstrap_approval_pending:
                 self._bootstrap_approval_pending = False
                 return VendorState(
                     TunnelState.CONNECTING,
-                    message="Approving Pangolin bootstrap transport endpoints",
+                    message_code="driver.pangolin.bootstrap_approving",
                     transport_endpoints=self._transport_endpoints,
                 )
             await self._advance_login()
             if self._failure is not None:
                 code, message = self._failure
-                return VendorState(TunnelState.FAILED, error_code=code, message=message)
+                return VendorState(TunnelState.FAILED, error_code=code, message_code=f"driver.error.{code.value}")
             if self._tunnel is None:
                 state = (
                     TunnelState.AUTH_REQUIRED
@@ -247,14 +248,12 @@ class PangolinPlugin(TunnelPlugin):
                 return VendorState(
                     state,
                     challenge=self._challenge,
-                    message=(
-                        "Approving Pangolin bootstrap transport endpoints"
+                    message_code=(
+                        "driver.pangolin.bootstrap_approving"
                         if self._bootstrap_ready
-                        else (
-                            "Waiting for Pangolin device authorization"
-                            if self._challenge
-                            else "Requesting Pangolin device authorization"
-                        )
+                        else "driver.auth.device_required"
+                        if self._challenge
+                        else "driver.auth.device_requesting"
                     ),
                     transport_endpoints=self._transport_endpoints,
                 )
@@ -266,9 +265,8 @@ class PangolinPlugin(TunnelPlugin):
             return VendorState(
                 TunnelState.FAILED,
                 error_code=ErrorCode.VENDOR_PROCESS_FAILED,
-                message=(
-                    f"{BINARY} exited with status {self._tunnel.returncode}{detail}"
-                ),
+                message_code="driver.error.vendor_process_failed",
+                message_arguments={"exit_code": self._tunnel.returncode or 1},
                 transport_endpoints=self._transport_endpoints,
             )
 
@@ -276,7 +274,7 @@ class PangolinPlugin(TunnelPlugin):
         if status is None:
             return VendorState(
                 TunnelState.CONNECTING,
-                message="Waiting for the Pangolin status socket",
+                message_code="driver.pangolin.status_waiting",
                 transport_endpoints=self._transport_endpoints,
             )
         # Olm may publish the peer that just failed and its error in the same
@@ -295,7 +293,7 @@ class PangolinPlugin(TunnelPlugin):
             return VendorState(
                 TunnelState.FAILED,
                 error_code=ErrorCode.TUNNEL_SETUP_FAILED,
-                message=f"Pangolin tunnel error: {detail}",
+                message_code="driver.error.tunnel_setup_failed",
                 transport_endpoints=self._transport_endpoints,
             )
 
@@ -308,7 +306,7 @@ class PangolinPlugin(TunnelPlugin):
             if self._dns_proxy is None:
                 return VendorState(
                     TunnelState.CONNECTING,
-                    message="Waiting for the Pangolin DNS proxy",
+                    message_code="driver.pangolin.dns_waiting",
                     transport_endpoints=self._transport_endpoints,
                 )
             if not self._dns_configured:
@@ -320,7 +318,7 @@ class PangolinPlugin(TunnelPlugin):
                     return VendorState(
                         TunnelState.FAILED,
                         error_code=ErrorCode.TUNNEL_SETUP_FAILED,
-                        message="Pangolin tunnel DNS could not be installed",
+                        message_code="driver.pangolin.dns_failed",
                         transport_endpoints=self._transport_endpoints,
                     )
                 self._dns_configured = True
@@ -337,18 +335,18 @@ class PangolinPlugin(TunnelPlugin):
             ):
                 return VendorState(
                     TunnelState.CONNECTING,
-                    message="Waiting for Pangolin peer connectivity",
+                    message_code="driver.pangolin.peer_waiting",
                     transport_endpoints=self._transport_endpoints,
                 )
             return VendorState(
                 TunnelState.CONNECTED,
                 tunnel_interface=interface,
-                message="Tunnel is up",
+                message_code="driver.state.connected",
                 transport_endpoints=self._transport_endpoints,
             )
         return VendorState(
             TunnelState.CONNECTING,
-            message="Pangolin is establishing peer connectivity",
+            message_code="driver.pangolin.peer_connecting",
             transport_endpoints=self._transport_endpoints,
         )
 

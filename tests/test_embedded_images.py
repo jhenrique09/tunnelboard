@@ -127,7 +127,9 @@ class EmbeddedImagesTestCase(unittest.TestCase):
             trust = ensure_image(
                 settings,
                 client,
-                lambda state, message: updates.append((state, message)),
+                lambda state, code, arguments=None: updates.append(
+                    (state, code, arguments)
+                ),
                 runner=runner,
                 paths=self.paths,
             )

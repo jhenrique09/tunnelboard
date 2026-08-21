@@ -90,7 +90,7 @@ class IntegratedWebServerTestCase(unittest.TestCase):
         self.assertNotIn('class="scrim" role="presentation" onclick=', combined)
         self.assertIn("ConfirmationDialog", combined)
         self.assertIn(
-            ">Reapply all routes</button>",
+            ">{t('page_reapply_action')}</button>",
             (web_source / "routes/+page.svelte").read_text(encoding="utf-8"),
         )
 
@@ -103,8 +103,8 @@ class IntegratedWebServerTestCase(unittest.TestCase):
             root / "web/src/lib/api/httpTransport.ts"
         ).read_text(encoding="utf-8")
 
-        self.assertIn("Replacement profile", settings)
-        self.assertIn("Replacement certificates and keys", settings)
+        self.assertIn("t('connection_settings_replacement_profile')", settings)
+        self.assertIn("t('connection_settings_replacement_support')", settings)
         self.assertIn("value.set('profile', payload.profile)", http_transport)
 
     def test_browser_profiles_hide_credentials_and_cards_keep_routes_with_actions(self):
@@ -119,11 +119,11 @@ class IntegratedWebServerTestCase(unittest.TestCase):
         self.assertIn("!isBrowserSignIn(authentication)", settings)
         self.assertIn("{#if showStoredCredentials}", settings)
         self.assertNotIn("<footer>", card)
-        self.assertIn("Connection settings for “${vpn.name}”", card)
-        self.assertLess(card.index("View logs</button>"), card.index("Delete container</button>"))
-        self.assertLess(card.index("Debug tools</button>"), card.index("Delete container</button>"))
+        self.assertIn("t('card_settings_for', { name: vpn.name })", card)
+        self.assertLess(card.index("t('card_view_logs')"), card.index("t('card_delete_container')"))
+        self.assertLess(card.index("t('card_debug')"), card.index("t('card_delete_container')"))
         self.assertIn("!canRestart(vpn)", card)
-        self.assertIn("<span>Manage routes</span>", card)
+        self.assertIn("<span>{t('card_manage_routes')}</span>", card)
         self.assertNotIn("critical-actions", card)
         self.assertNotIn("Leak protection", card)
         self.assertNotIn("Tunnel <b", card)
@@ -140,9 +140,9 @@ class IntegratedWebServerTestCase(unittest.TestCase):
         self.assertNotIn("Local only", page)
         self.assertNotIn('class="brand"', page)
         self.assertIn('role="tablist"', page)
-        self.assertIn("Troubleshooting", page)
+        self.assertIn("t('page_troubleshooting')", page)
         self.assertIn("attentionCount", page)
-        self.assertIn("Host routing service", checks)
+        self.assertIn("t('prerequisite_routing_service')", checks)
         for hidden in (
             "'platform'",
             "'python'",
@@ -163,14 +163,14 @@ class IntegratedWebServerTestCase(unittest.TestCase):
             root / "web/src/lib/components/RouteOverlapDialog.svelte"
         ).read_text(encoding="utf-8")
 
-        self.assertIn("Active routes", page)
+        self.assertIn("t('page_active_routes')", page)
         self.assertNotIn("Owned routes", page)
-        self.assertIn("Connections", checks)
-        self.assertIn("Review overlaps", checks)
+        self.assertIn("t('page_connections')", checks)
+        self.assertIn("t('prerequisite_review_overlaps')", checks)
         self.assertIn("overlappingConnections", checks)
-        self.assertIn("Review overlapping VPN routes", dialog)
-        self.assertIn("Edit routes", dialog)
-        self.assertIn("Apply routes", dialog)
+        self.assertIn("t('overlap_title')", dialog)
+        self.assertIn("t('overlap_edit_routes')", dialog)
+        self.assertIn("t('overlap_apply_routes')", dialog)
         self.assertIn("overlap.local_network", dialog)
         self.assertIn("client.prerequisites()", page)
 
@@ -182,11 +182,11 @@ class IntegratedWebServerTestCase(unittest.TestCase):
         ).read_text(encoding="utf-8")
 
         self.assertIn('class="application-menu"', page)
-        self.assertIn("About TunnelBoard", page)
-        self.assertIn("Check for updates", page)
-        self.assertIn("Coming soon", page)
-        self.assertIn("Show in system tray", settings)
-        self.assertIn("Start automatically with the system", settings)
+        self.assertIn("t('about_title')", page)
+        self.assertIn("t('page_check_updates')", page)
+        self.assertIn("t('page_coming_soon')", page)
+        self.assertIn("t('settings_tray_label')", settings)
+        self.assertIn("t('settings_login_label')", settings)
         self.assertIn("client.updateApplicationPreferences", page)
         self.assertIn("onclick={openApplicationSettings}", page)
         self.assertNotIn("disabled={!preferences}", page)
@@ -210,7 +210,7 @@ class IntegratedWebServerTestCase(unittest.TestCase):
 
         self.assertIn("userFacingError", page)
         self.assertNotIn("pywebview bridge did not become ready", desktop_transport.lower())
-        self.assertIn("Close and reopen the application", desktop_transport)
+        self.assertIn("t('page_open_failed')", desktop_transport)
 
     def test_frontend_icons_use_the_pinned_licensed_lucide_package(self):
         root = Path(__file__).resolve().parent.parent
@@ -237,9 +237,9 @@ class IntegratedWebServerTestCase(unittest.TestCase):
         ).read_text(encoding="utf-8")
         page = (root / "web/src/routes/+page.svelte").read_text(encoding="utf-8")
 
-        self.assertIn("Confirm the new gateway certificate", dialog)
-        self.assertIn("Trust certificate and continue", dialog)
-        self.assertIn("Time remaining:", dialog)
+        self.assertIn("t('certificate_title')", dialog)
+        self.assertIn("t('certificate_trust')", dialog)
+        self.assertIn("t('certificate_time_remaining'", dialog)
         self.assertNotIn("The current SAML session remains paused", dialog)
         self.assertIn("grid-template-columns: 1rem minmax(0, 1fr)", dialog)
         self.assertIn("min-height: 1rem", dialog)

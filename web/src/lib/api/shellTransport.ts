@@ -33,7 +33,7 @@ export class ShellWebSocketTransport implements ShellTransport {
     socket.onclose = () => closeCallback();
     await new Promise<void>((resolve, reject) => {
       socket.onopen = () => resolve();
-      socket.onerror = () => reject(new Error('The shell connection failed.'));
+      socket.onerror = () => reject(new Error(t('diagnostics_shell_failed')));
     });
     return {
       onData: (callback) => { dataCallback = callback; },
@@ -132,3 +132,4 @@ export class ShellBridgeTransport implements ShellTransport {
     };
   }
 }
+import { t } from '$lib/i18n';

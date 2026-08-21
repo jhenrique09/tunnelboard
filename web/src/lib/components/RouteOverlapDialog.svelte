@@ -1,6 +1,7 @@
 <script lang="ts">
   import { Pencil, Route, TriangleAlert, X } from '@lucide/svelte';
   import type { VpnRouteOverlap, VpnSummary } from '$lib/api/types';
+  import { formatNumber, t } from '$lib/i18n';
 
   let {
     overlaps,
@@ -39,17 +40,16 @@
       <div class="title-block">
         <div class="title-icon" aria-hidden="true"><TriangleAlert size={18} /></div>
         <div>
-          <p class="eyebrow">Route compatibility</p>
-          <h2 id="route-overlap-title">Review overlapping VPN routes</h2>
+          <p class="eyebrow">{t('overlap_eyebrow')}</p>
+          <h2 id="route-overlap-title">{t('overlap_title')}</h2>
         </div>
       </div>
-      <button class="icon-button" aria-label="Close route overlap dialog" onclick={onclose}><X size={16} /></button>
+      <button class="icon-button" aria-label={t('overlap_close')} onclick={onclose}><X size={16} /></button>
     </header>
 
     <div class="body">
       <p class="introduction">
-        These routes overlap networks attached directly to this computer. Local traffic may
-        stay on the LAN instead of entering the intended VPN.
+        {t('overlap_introduction')}
       </p>
 
       {#if groups.length}
@@ -61,22 +61,22 @@
                   <span class="connection-icon" aria-hidden="true"><Route size={16} /></span>
                   <div>
                     <h3>“{group.client}”</h3>
-                    <p>{group.items.length} overlapping {group.items.length === 1 ? 'route' : 'routes'}</p>
+                    <p>{t('overlap_count', { count: formatNumber(group.items.length) })}</p>
                   </div>
                 </div>
                 <button
                   class="button secondary compact"
                   disabled={busy || !group.vpn}
-                  title={!group.vpn ? `Connection “${group.client}” is not available.` : undefined}
+                  title={!group.vpn ? t('overlap_connection_unavailable', { name: group.client }) : undefined}
                   onclick={() => group.vpn && onedit(group.vpn)}
-                ><Pencil size={14} /> Edit routes</button>
+                ><Pencil size={14} /> {t('overlap_edit_routes')}</button>
               </div>
 
               <div class="overlap-list">
                 {#each group.items as overlap (`${overlap.route}:${overlap.local_network}`)}
                   <div>
-                    <span><small>VPN route</small><code>{overlap.route}</code></span>
-                    <span><small>Overlaps local network</small><code>{overlap.local_network}</code></span>
+                    <span><small>{t('overlap_vpn_route')}</small><code>{overlap.route}</code></span>
+                    <span><small>{t('overlap_local_network')}</small><code>{overlap.local_network}</code></span>
                   </div>
                 {/each}
               </div>
@@ -85,25 +85,24 @@
         </div>
       {:else}
         <div class="resolved" role="status">
-          <strong>No overlapping routes remain</strong>
-          <p>The saved route changes are ready to be applied.</p>
+          <strong>{t('overlap_resolved_title')}</strong>
+          <p>{t('overlap_resolved_description')}</p>
         </div>
       {/if}
 
       <p class="guidance">
-        Prefer a domain route when possible. For one exact IP address, a local DNS name can
-        avoid the collision; direct IP ranges cannot be disambiguated safely.
+        {t('overlap_guidance')}
       </p>
     </div>
 
     <footer>
-      <button class="button secondary" disabled={busy} onclick={onclose}>Close</button>
+      <button class="button secondary" disabled={busy} onclick={onclose}>{t('common_close')}</button>
       <button
         class="button"
         disabled={busy || !canApply}
-        title={!canApply ? 'The host routing service must be running before routes can be applied.' : undefined}
+        title={!canApply ? t('routing_must_run_apply') : undefined}
         onclick={onapply}
-      >Apply routes</button>
+      >{t('overlap_apply_routes')}</button>
     </footer>
   </div>
 </div>

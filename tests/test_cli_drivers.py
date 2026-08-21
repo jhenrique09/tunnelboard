@@ -11,6 +11,7 @@ import unittest
 from contextlib import redirect_stdout
 from dataclasses import replace
 from pathlib import Path
+from unittest.mock import patch
 
 from tunnelboard import drivers
 from tunnelboard.core import build_parser, read_auth_response
@@ -183,6 +184,17 @@ class LocalBuildTest(unittest.TestCase):
 
 
 class ListingTest(unittest.TestCase):
+    def test_cli_status_values_are_localized_without_changing_protocol_values(self):
+        from tunnelboard.core import _cli_auth_method, _cli_container_state, _cli_value
+
+        with patch("tunnelboard.core.system_locale", return_value="pt-BR"):
+            self.assertEqual(_cli_value("not_created"), "não criado")
+            self.assertEqual(
+                _cli_container_state("running, health=failed"),
+                "em execução, saúde=com falha",
+            )
+            self.assertEqual(_cli_auth_method("password"), "senha")
+
     def test_every_driver_is_listed_with_its_image_state(self):
         from tunnelboard.core import command_drivers
 
@@ -193,15 +205,33 @@ class ListingTest(unittest.TestCase):
             source = directory / "clients.json"
 
         buffer = io.StringIO()
-        with redirect_stdout(buffer):
+        with patch("tunnelboard.core.system_locale", return_value="en"), redirect_stdout(buffer):
             command_drivers(Stub())
         output = buffer.getvalue()
         for kind in DRIVERS_BY_KIND:
             with self.subTest(kind=kind):
                 self.assertIn(kind, output)
         # A driver whose image is missing says so, and says it will be built.
-        self.assertIn("has not been built", output)
+        self.assertIn("is not prepared on this machine", output)
         self.assertIn("built automatically", output)
+
+    def test_driver_image_reason_uses_the_selected_locale(self):
+        from tunnelboard.core import command_drivers
+
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+
+        class Stub:
+            container_runtime = "does-not-exist"
+            source = directory / "clients.json"
+
+        buffer = io.StringIO()
+        with patch(
+            "tunnelboard.core.system_locale", return_value="pt-BR"
+        ), redirect_stdout(buffer):
+            command_drivers(Stub())
+        output = buffer.getvalue()
+        self.assertIn("ainda não está preparada nesta máquina", output)
+        self.assertNotIn("has not been built", output)
 
 
 if __name__ == "__main__":

@@ -19,3 +19,6 @@ tunnelboard-dns-hook = "tunnelboard_tunnel_agent.dns_hook:main"
 [tool.setuptools]
 package-dir = { "" = "src" }
 packages = ["tunnelboard_tunnel_agent"]
+
+[tool.setuptools.package-data]
+tunnelboard_tunnel_agent = ["callback_catalogues/*.json"]

@@ -1,10 +1,15 @@
 import { ApiError, type ApplicationTransport, type OperationName, type OperationPayload } from './transport';
+import { t } from '$lib/i18n';
 
 interface BridgeEnvelope<T> {
   ok: boolean;
   correlation_id: string;
   result?: T;
-  error?: { status: number; code: string; message?: string };
+  error?: {
+    status: number;
+    code: string;
+    arguments?: Record<string, string | number | boolean>;
+  };
 }
 
 interface DesktopBridgeApi {
@@ -157,7 +162,7 @@ export function resolveDesktopBootstrap(): Promise<DesktopBootstrap | null> {
     timeout = window.setTimeout(() => {
       cleanup();
       bootstrapPromise = null;
-      reject(new Error('TunnelBoard could not finish starting. Close and reopen the application.'));
+      reject(new Error(t('page_open_failed')));
     }, BRIDGE_READY_TIMEOUT_MS);
     void connect();
   });

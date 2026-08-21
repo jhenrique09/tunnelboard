@@ -38,7 +38,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from tunnelboard_tunnel_agent.bridge import BridgeError, LoopbackBridge
-from tunnelboard_tunnel_agent.callback import SUCCESS_CALLBACK_RESPONSE
+from tunnelboard_tunnel_agent.callback import SUCCESS_CALLBACK_RESPONSE, callback_response
 from tunnelboard_tunnel_agent.interfaces import NET_CLASS, find_interface
 from tunnelboard_tunnel_agent.plugin import (
     PluginContext,
@@ -128,10 +128,10 @@ _FAILURE_MARKERS: tuple[tuple[str, ErrorCode, str], ...] = (
 
 
 def _fortinet_callback_response(response: bytes) -> bytes:
-    """Replace only the success page returned after the vendor accepted the id."""
+    """Replace vendor prose with one reviewed fixed callback outcome."""
     if FORTINET_CALLBACK_SUCCESS in response:
         return SUCCESS_CALLBACK_RESPONSE
-    return response
+    return callback_response("failed")
 
 
 _SAML_LISTENING = "listening for saml login"
@@ -321,8 +321,7 @@ class FortinetPlugin(TunnelPlugin):
             warnings.append(
                 ValidationWarning(
                     "no_pinned_certificate",
-                    "no gateway certificate digest is pinned; TunnelBoard will save the "
-                    "first fingerprint reported by the client",
+                    "driver.warning.certificate_first_use",
                 )
             )
 
@@ -369,7 +368,7 @@ class FortinetPlugin(TunnelPlugin):
         self._challenge = Challenge(
             id=new_challenge_id(),
             method=AuthMethod.PASSWORD,
-            prompt=f"Sign in to {self.context.config.require_option('gateway')}",
+            prompt_code="driver.auth.credentials_required",
         )
 
     async def _start_saml(self) -> None:
@@ -389,6 +388,7 @@ class FortinetPlugin(TunnelPlugin):
         self._challenge = Challenge(
             id=new_challenge_id(),
             method=AuthMethod.SAML,
+            prompt_code="driver.auth.browser_required",
             expires_in=SAML_CALLBACK_TIMEOUT,
             callback_port=sso_port,
         )
@@ -513,13 +513,13 @@ class FortinetPlugin(TunnelPlugin):
     async def observe(self) -> VendorState:
         if self._failure is not None:
             code, message = self._failure
-            return VendorState(TunnelState.FAILED, error_code=code, message=message)
+            return VendorState(TunnelState.FAILED, error_code=code, message_code=f"driver.error.{code.value}")
 
         if self._challenge is not None and self._process is None:
             return VendorState(
                 TunnelState.AUTH_REQUIRED,
                 challenge=self._challenge,
-                message="Waiting for credentials",
+                message_code="driver.auth.credentials_required",
             )
         if self._process is None:
             return VendorState(TunnelState.STARTING)
@@ -529,7 +529,8 @@ class FortinetPlugin(TunnelPlugin):
             return VendorState(
                 TunnelState.FAILED,
                 error_code=ErrorCode.VENDOR_PROCESS_FAILED,
-                message=f"{BINARY} exited with status {code}",
+                message_code="driver.error.vendor_process_failed",
+                message_arguments={"exit_code": code},
             )
 
         interface = find_ppp_interface()
@@ -540,7 +541,7 @@ class FortinetPlugin(TunnelPlugin):
             return VendorState(
                 TunnelState.CONNECTED,
                 interface,
-                message="Tunnel is up",
+                message_code="driver.state.connected",
                 gateway_certificate_sha256=self._gateway_certificate_sha256,
             )
 
@@ -549,12 +550,12 @@ class FortinetPlugin(TunnelPlugin):
                 self._challenge = Challenge(
                     id=new_challenge_id(),
                     method=AuthMethod.OTP,
-                    prompt="The gateway is asking for a two-factor token",
+                    prompt_code="driver.auth.otp_required",
                 )
             return VendorState(
                 TunnelState.AUTH_REQUIRED,
                 challenge=self._challenge,
-                message=self._challenge.prompt,
+                message_code=self._challenge.prompt_code,
             )
         if self._secrets.awaiting_certificate:
             digest = self._secrets.certificate_digest
@@ -572,20 +573,20 @@ class FortinetPlugin(TunnelPlugin):
             return VendorState(
                 TunnelState.AUTH_REQUIRED,
                 challenge=self._challenge,
-                message="Waiting for gateway certificate confirmation",
+                message_code="driver.auth.certificate_required",
                 gateway_certificate_sha256=digest,
             )
         if self._challenge is not None:
             return VendorState(
                 TunnelState.AUTH_REQUIRED,
                 challenge=self._challenge,
-                message=(
-                    "Waiting for the browser sign-in"
+                message_code=(
+                    "driver.auth.browser_required"
                     if self._challenge.method is AuthMethod.SAML
-                    else self._challenge.prompt
+                    else self._challenge.prompt_code
                 ),
             )
-        return VendorState(TunnelState.CONNECTING, message="Negotiating the tunnel")
+        return VendorState(TunnelState.CONNECTING, message_code="driver.state.negotiating")
 
     # ----------------------------------------------------------------- answer
 

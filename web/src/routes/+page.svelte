@@ -38,6 +38,7 @@
   import { openExternalUrl } from '$lib/api/pywebviewTransport';
   import { userFacingError } from '$lib/userError';
   import { hostRoutingGuidance } from '$lib/vpnTypes';
+  import { applyLocale, formatMessage, formatPlural, t, type MessageId } from '$lib/i18n';
 
   const INFORMATION_BANNER_TIMEOUT_MS = 5_000;
   const client = new TunnelBoardClient();
@@ -71,9 +72,9 @@
   let connectionActionPending = $state(false);
   let interruptedVpnOperations = $state<Record<string, boolean>>({});
   let failure = $state('');
-  let failureTitle = $state('Something went wrong');
+  let failureTitle = $state(t('error_generic'));
   let notice = $state('');
-  let noticeTitle = $state('Routes activated');
+  let noticeTitle = $state(t('page_routes_activated'));
   let refreshingVpns = $state(false);
   let uptimeNow = $state(Date.now());
   let activeTab = $state<'connections' | 'troubleshooting'>('connections');
@@ -129,6 +130,16 @@
   const pendingRouteGuidance = $derived(
     hostRoutingGuidance(singBoxBinaryReady, routingHelperUpdateRequired)
   );
+
+  function hostProviderLabel(provider: HostTunProvider): string {
+    const labels: Record<string, MessageId> = {
+      'macos-privileged-helper': 'host_provider_macos',
+      'linux-systemd': 'host_provider_linux',
+      'windows-service': 'host_provider_windows',
+      unsupported: 'host_provider_unsupported'
+    };
+    return t(labels[provider.kind] ?? 'host_provider_generic');
+  }
   const hasPendingRoutes = $derived(
     routeApplyStatus?.pending ?? vpns.some((vpn) => vpn.routes_pending_apply)
   );
@@ -184,11 +195,11 @@
     return count;
   });
 
-  const actionFailureTitles = {
-    start: 'VPN start failed',
-    stop: 'VPN stop failed',
-    restart: 'VPN restart failed',
-    'remove-container': 'Container removal failed'
+  const actionFailureTitles: Record<'start' | 'stop' | 'restart' | 'remove-container', MessageId> = {
+    start: 'page_start_failed',
+    stop: 'page_stop_failed',
+    restart: 'page_restart_failed',
+    'remove-container': 'page_container_removal_failed'
   } as const;
 
   function presentChallenge(pending: AuthChallenge | null) {
@@ -218,10 +229,11 @@
     preferencesRequest = (async () => {
       try {
         preferences = await client.applicationPreferences();
+        applyLocale(preferences.locale, systemInfo?.effective_locale);
       } catch (reason) {
         if (reportFailure) {
-          failureTitle = 'Settings unavailable';
-          failure = userFacingError(reason, 'Could not load application settings.');
+          failureTitle = t('page_settings_unavailable');
+          failure = userFacingError(reason, t('page_settings_load_failed'));
         }
       } finally {
         loadingPreferences = false;
@@ -237,8 +249,8 @@
     if (preferences) {
       settingsOpen = true;
     } else {
-      failureTitle = 'Settings unavailable';
-      failure = 'Could not load application settings.';
+      failureTitle = t('page_settings_unavailable');
+      failure = t('page_settings_load_failed');
     }
   }
 
@@ -262,10 +274,11 @@
       hostTun = nextHostTun;
       routeApplyStatus = nextRouteStatus;
     } catch (reason) {
-      failureTitle = 'Local API unavailable';
-      failure = userFacingError(reason, 'Could not open TunnelBoard. Close and reopen the application.');
+      failureTitle = t('page_api_unavailable');
+      failure = userFacingError(reason, t('page_open_failed'));
     } finally {
       await preferencesRequest;
+      if (preferences) applyLocale(preferences.locale, systemInfo?.effective_locale);
       loading = false;
     }
   }
@@ -275,12 +288,13 @@
     failure = '';
     try {
       preferences = await client.updateApplicationPreferences(nextPreferences);
+      applyLocale(preferences.locale, systemInfo?.effective_locale);
       settingsOpen = false;
-      noticeTitle = 'Settings saved';
-      notice = 'Application settings were saved.';
+      noticeTitle = t('page_settings_saved');
+      notice = t('page_settings_saved_description');
     } catch (reason) {
-      failureTitle = 'Settings update failed';
-      failure = userFacingError(reason, 'Could not save application settings.');
+      failureTitle = t('page_settings_update_failed');
+      failure = userFacingError(reason, t('page_settings_save_failed'));
     } finally {
       savingPreferences = false;
     }
@@ -305,8 +319,8 @@
         prerequisites = await client.prerequisites();
       }
     } catch (reason) {
-      failureTitle = 'VPN status refresh failed';
-      failure = userFacingError(reason, 'Could not refresh connection status.');
+      failureTitle = t('page_status_refresh_failed');
+      failure = userFacingError(reason, t('page_connection_refresh_failed'));
     } finally {
       refreshingVpns = false;
     }
@@ -344,12 +358,12 @@
       // the card turns green — but a connection that stopped waiting looks exactly
       // the same from here unless it is said out loud.
       if (connection && (connection.status === 'stopped' || connection.status === 'failed')) {
-        failureTitle = 'Sign-in not completed';
+        failureTitle = t('page_sign_in_incomplete');
         // The driver's own reason when it has one — it knows whether the window
         // expired, the credential was refused, or the client stopped.
         failure =
-          connection.error ??
-          `"${connection.name}" stopped waiting for sign-in. Start the connection again to sign in.`;
+          (connection.error_code ? formatMessage(`driver.error.${connection.error_code}`) : null) ??
+          t('page_sign_in_stopped', { name: connection.name });
       }
     } else if (current.id !== visibleChallenge.id) {
       hiddenChallenge = null;
@@ -366,8 +380,8 @@
       vpns = vpnSnapshot.items;
       containerRuntime = vpnSnapshot.runtime;
     } catch (reason) {
-      failureTitle = 'System check failed';
-      failure = userFacingError(reason, 'Could not refresh system health.');
+      failureTitle = t('page_system_check_failed');
+      failure = userFacingError(reason, t('page_health_refresh_failed'));
     } finally {
       checking = false;
     }
@@ -385,10 +399,10 @@
 
   function installSingBox(version: string) {
     confirmAction({
-      eyebrow: 'Local runtime',
-      title: `Install sing-box ${version}?`,
-      message: `Download sing-box ${version} from the official GitHub release and install it in local TunnelBoard storage? No system service will be changed.`,
-      confirmLabel: 'Download and install',
+      eyebrow: t('page_local_runtime'),
+      title: t('page_install_sing_box_title', { version }),
+      message: t('page_install_sing_box_description', { version }),
+      confirmLabel: t('page_download_install'),
       action: () => void performSingBoxInstall(version)
     });
   }
@@ -399,13 +413,13 @@
     try {
       await waitForOperation(
         await client.installSingBox(version),
-        'sing-box installation failed'
+        t('page_sing_box_install_failed')
       );
       prerequisites = await client.prerequisites();
     } catch (reason) {
       activeOperation = null;
-      failureTitle = 'sing-box installation failed';
-      failure = userFacingError(reason, 'Could not install sing-box.');
+      failureTitle = t('page_sing_box_install_failed');
+      failure = userFacingError(reason, t('page_sing_box_install_failed'));
     } finally {
       checking = false;
     }
@@ -413,12 +427,12 @@
 
   function applyRoutes(force = false) {
     confirmAction({
-      eyebrow: 'Host routing',
-      title: force ? 'Reapply all routes?' : 'Apply pending routes?',
+      eyebrow: t('page_host_routing'),
+      title: force ? t('page_reapply_title') : t('page_apply_title'),
       message: force
-        ? 'Regenerate, validate, and activate every route from the saved configuration now? All active VPN containers will be stopped together and recreated after the routing reload.'
-        : 'Activate pending routes now? All active VPN containers will be stopped together and recreated after the routing reload.',
-      confirmLabel: force ? 'Reapply all routes' : 'Apply pending routes',
+        ? t('page_reapply_description')
+        : t('page_apply_description'),
+      confirmLabel: force ? t('page_reapply_action') : t('page_apply_action'),
       action: () => void performRouteApply(force)
     });
   }
@@ -426,25 +440,30 @@
   async function performRouteApply(force: boolean) {
     failure = '';
     notice = '';
-    noticeTitle = 'Routes activated';
+    noticeTitle = t('page_routes_activated');
     try {
       const completed = await waitForOperation(
         await client.applyRoutes(force),
-        'Route activation failed'
+        t('page_route_activation_failed')
       );
       if (completed) {
         const restarted = Number(completed.result?.restarted_connections ?? 0);
         const activation = force
-          ? 'All saved routes were regenerated, validated, and activated.'
-          : 'Pending routes were validated and activated.';
+          ? t('page_routes_reapplied')
+          : t('page_routes_applied');
         notice = restarted > 0
-          ? `${activation} ${restarted} previously active connection(s) were restarted. Any required sign-in is available on its connection card.`
+          ? formatPlural(
+              restarted,
+              'page_one_connection_restarted_notice',
+              'page_connections_restarted_notice',
+              { summary: activation }
+            )
           : activation;
       }
     } catch (reason) {
       activeOperation = null;
-      failureTitle = 'Route activation failed';
-      failure = userFacingError(reason, 'Could not apply routes.');
+      failureTitle = t('page_route_activation_failed');
+      failure = userFacingError(reason, t('page_routes_apply_failed'));
     } finally {
       try {
         prerequisites = await client.prerequisites();
@@ -457,12 +476,12 @@
   function setupSingBoxService() {
     const updatingHelper = routingHelperUpdateRequired;
     confirmAction({
-      eyebrow: 'Host routing',
-      title: updatingHelper ? 'Update the routing helper?' : 'Set up the host routing service?',
+      eyebrow: t('page_host_routing'),
+      title: updatingHelper ? t('page_helper_update_title') : t('page_routing_setup_title'),
       message: updatingHelper
-        ? 'Update the restricted routing helper and reapply the saved routes? macOS will request administrator approval.'
-        : 'Install the restricted routing helper and activate saved routes? macOS will request administrator approval.',
-      confirmLabel: updatingHelper ? 'Update helper' : 'Set up service',
+        ? t('page_helper_update_description')
+        : t('page_routing_setup_description'),
+      confirmLabel: updatingHelper ? t('page_helper_update_action') : t('page_routing_setup_action'),
       action: () => void performRoutingServiceSetup()
     });
   }
@@ -476,31 +495,36 @@
     try {
       completed = await waitForOperation(
         await client.setupRoutingService(),
-        'sing-box service setup failed'
+        t('page_routing_setup_failed')
       );
       if (completed) {
         const restarted = Number(completed.result?.restarted_connections ?? 0);
-        noticeTitle = updatingHelper ? 'Routing helper updated' : 'Routing service ready';
+        noticeTitle = updatingHelper ? t('page_helper_updated') : t('page_routing_ready');
         notice = updatingHelper
-          ? 'The helper was updated and saved routes were reapplied.'
-          : 'The routing service is ready and saved routes were applied.';
+          ? t('page_helper_updated_description')
+          : t('page_routing_ready_description');
         if (restarted > 0) {
-          notice += ` ${restarted} active connection(s) were restarted.`;
+          notice = formatPlural(
+            restarted,
+            'page_one_connection_restarted_notice',
+            'page_connections_restarted_notice',
+            { summary: notice }
+          );
         }
       }
     } catch (reason) {
       activeOperation = null;
-      failureTitle = 'sing-box service setup failed';
-      failure = userFacingError(reason, 'Could not set up the routing service.');
+      failureTitle = t('page_routing_setup_failed');
+      failure = userFacingError(reason, t('page_routing_setup_failed'));
     } finally {
       try {
         await refreshRoutingState();
       } catch (reason) {
         if (!failure) {
-          failureTitle = 'Status refresh failed';
+          failureTitle = t('page_status_refresh_failed');
           failure = userFacingError(
             reason,
-            'The routing operation finished, but the updated status could not be loaded.'
+            t('page_routing_refresh_failed')
           );
         }
       }
@@ -510,10 +534,10 @@
 
   function stopSingBoxService() {
     confirmAction({
-      eyebrow: 'Host routing',
-      title: 'Stop the host routing service?',
-      message: 'Traffic will stop going through the tunnel and the /etc/resolver entries for local aliases will be removed. The helper stays installed, so routes can be activated again without another administrator prompt.',
-      confirmLabel: 'Stop service',
+      eyebrow: t('page_host_routing'),
+      title: t('page_routing_stop_title'),
+      message: t('page_routing_stop_description'),
+      confirmLabel: t('page_routing_stop_action'),
       danger: true,
       action: () => void performRoutingServiceStop()
     });
@@ -525,12 +549,12 @@
     try {
       await waitForOperation(
         await client.stopRoutingService(),
-        'sing-box service stop failed'
+        t('page_routing_stop_failed')
       );
     } catch (reason) {
       activeOperation = null;
-      failureTitle = 'sing-box service stop failed';
-      failure = userFacingError(reason, 'Could not stop the routing service.');
+      failureTitle = t('page_routing_stop_failed');
+      failure = userFacingError(reason, t('page_routing_stop_failed'));
     } finally {
       try {
         prerequisites = await client.prerequisites();
@@ -543,10 +567,10 @@
 
   function uninstallSingBoxService() {
     confirmAction({
-      eyebrow: 'Permanent local removal',
-      title: 'Remove the routing helper?',
-      message: 'This stops routing and deletes the helper, its private sing-box copy, its logs, and the /etc/resolver entries it created. macOS will request administrator approval. Setting the service up again reinstalls it.',
-      confirmLabel: 'Remove helper',
+      eyebrow: t('removal_eyebrow'),
+      title: t('page_helper_remove_title'),
+      message: t('page_helper_remove_description'),
+      confirmLabel: t('page_helper_remove_action'),
       danger: true,
       action: () => void performRoutingServiceUninstall()
     });
@@ -558,12 +582,12 @@
     try {
       await waitForOperation(
         await client.uninstallRoutingService(),
-        'routing helper removal failed'
+        t('page_helper_remove_failed')
       );
     } catch (reason) {
       activeOperation = null;
-      failureTitle = 'routing helper removal failed';
-      failure = userFacingError(reason, 'Could not remove the routing helper.');
+      failureTitle = t('page_helper_remove_failed');
+      failure = userFacingError(reason, t('page_helper_remove_failed'));
     } finally {
       try {
         prerequisites = await client.prerequisites();
@@ -610,7 +634,7 @@
 
   async function waitForOperation(
     operation: OperationRecord,
-    operationFailureTitle = 'Operation failed',
+    operationFailureTitle = t('operation_failed'),
     onfailure?: (message: string) => void | Promise<void>
   ) {
     activeOperation = operation;
@@ -634,7 +658,10 @@
       }
       if (activeOperation.status === 'failed') {
         presentChallenge(null);
-        const operationError = activeOperation.error ?? 'Container operation failed.';
+        const operationError = formatMessage(
+          activeOperation.error_code,
+          activeOperation.error_arguments
+        );
         failureTitle = operationFailureTitle;
         failure = operationError;
         activeOperation = null;
@@ -670,7 +697,7 @@
         if (current.status === 'failed') {
           if (visibleChallenge?.client === vpnName) presentChallenge(null);
           if (!interruptedVpnOperations[vpnName]) {
-            const operationError = current.error ?? 'Container operation failed.';
+            const operationError = formatMessage(current.error_code, current.error_arguments);
             failureTitle = operationFailureTitle;
             failure = operationError;
             await onfailure?.(operationError);
@@ -694,10 +721,10 @@
     if (connectionActionsBusy) return;
     if (action === 'remove-container') {
       confirmAction({
-        eyebrow: 'Disposable container',
-        title: `Delete the "${vpn.name}" container?`,
-        message: 'The local profile, credentials and routes will be preserved. The next Start recreates the container from the current driver image and configuration.',
-        confirmLabel: 'Delete container',
+        eyebrow: t('page_disposable_container'),
+        title: t('page_container_delete_title', { name: vpn.name }),
+        message: t('page_container_delete_description'),
+        confirmLabel: t('card_delete_container'),
         danger: true,
         action: () => void performVpnAction(vpn, action)
       });
@@ -717,11 +744,11 @@
       await waitForVpnOperation(
         vpn.id,
         await client.lifecycle(vpn.id, action),
-        actionFailureTitles[action]
+        t(actionFailureTitles[action])
       );
     } catch (reason) {
-      failureTitle = actionFailureTitles[action];
-      failure = userFacingError(reason, 'Could not complete the container action.');
+      failureTitle = t(actionFailureTitles[action]);
+      failure = userFacingError(reason, t('page_container_action_failed'));
     } finally {
       connectionActionPending = false;
     }
@@ -734,18 +761,18 @@
     try {
       const operation = await client.removeVpn(vpn.id, confirmation);
       vpnToRemove = null;
-      await waitForVpnOperation(vpn.id, operation, 'VPN removal failed');
+      await waitForVpnOperation(vpn.id, operation, t('page_vpn_removal_failed'));
     } catch (reason) {
-      failureTitle = 'VPN removal failed';
-      failure = userFacingError(reason, 'Could not remove this connection.');
+      failureTitle = t('page_vpn_removal_failed');
+      failure = userFacingError(reason, t('page_connection_remove_failed'));
     } finally {
       connectionActionPending = false;
       try {
         prerequisites = await client.prerequisites();
       } catch (reason) {
         if (!failure) {
-          failureTitle = 'Troubleshooting refresh failed';
-          failure = userFacingError(reason, 'Could not refresh troubleshooting checks.');
+          failureTitle = t('page_troubleshooting_refresh_failed');
+          failure = userFacingError(reason, t('page_troubleshooting_refresh_description'));
         }
       }
     }
@@ -797,18 +824,18 @@
 </script>
 
 <svelte:head>
-  <title>TunnelBoard · Connections</title>
-  <meta name="description" content="Private VPN connections and local routing" />
+  <title>{t('page_document_title')}</title>
+  <meta name="description" content={t('page_document_description')} />
 </svelte:head>
 
 <div class="shell">
   <main id="dashboard">
     <div class="workspace-bar">
-      <div class="tabs" aria-label="Workspace" role="tablist">
-        <button role="tab" aria-selected={activeTab === 'connections'} class:active={activeTab === 'connections'} onclick={() => (activeTab = 'connections')}>Connections</button>
+      <div class="tabs" aria-label={t('page_workspace')} role="tablist">
+        <button role="tab" aria-selected={activeTab === 'connections'} class:active={activeTab === 'connections'} onclick={() => (activeTab = 'connections')}>{t('page_connections')}</button>
         <button role="tab" aria-selected={activeTab === 'troubleshooting'} class:active={activeTab === 'troubleshooting'} onclick={() => (activeTab = 'troubleshooting')}>
-          Troubleshooting
-          {#if attentionCount > 0}<span class="attention" aria-label={`${attentionCount} items require attention`}>{attentionCount}</span>{/if}
+          {t('page_troubleshooting')}
+          {#if attentionCount > 0}<span class="attention" aria-label={t('page_attention_count', { count: attentionCount })}>{attentionCount}</span>{/if}
         </button>
       </div>
       <div class="workspace-actions">
@@ -816,26 +843,26 @@
           <button
             class="button add-connection"
             disabled={!containerRuntimeReady || connectionActionsBusy}
-            title={!containerRuntimeReady ? (containerRuntime?.message ?? 'Container runtime is unavailable.') : undefined}
+            title={!containerRuntimeReady ? t('error_runtime_unavailable') : undefined}
             onclick={() => (showWizard = true)}
-          ><Plus size={15} /> Add connection</button>
+          ><Plus size={15} /> {t('wizard_title')}</button>
         {/if}
         <details
           class="application-menu"
           open={applicationMenuOpen}
           ontoggle={(event) => (applicationMenuOpen = event.currentTarget.open)}
         >
-          <summary aria-label="Open application menu" title="Application menu">
+          <summary aria-label={t('page_menu_open')} title={t('page_menu_title')}>
             <Settings size={17} />
           </summary>
           <div class="application-menu-popover">
-            <button onclick={() => { applicationMenuOpen = false; aboutOpen = true; }}><span class="menu-label"><Info size={15} /> About TunnelBoard</span></button>
-            <button disabled title="Update checks will be available in a future release."><span class="menu-label"><RefreshCw size={15} /> Check for updates</span><span class="menu-meta">Coming soon</span></button>
+            <button onclick={() => { applicationMenuOpen = false; aboutOpen = true; }}><span class="menu-label"><Info size={15} /> {t('about_title')}</span></button>
+            <button disabled title={t('page_updates_future')}><span class="menu-label"><RefreshCw size={15} /> {t('page_check_updates')}</span><span class="menu-meta">{t('page_coming_soon')}</span></button>
             <div class="menu-separator"></div>
             <button
               aria-busy={loadingPreferences}
               onclick={openApplicationSettings}
-            ><span class="menu-label"><Settings size={15} /> Settings</span></button>
+            ><span class="menu-label"><Settings size={15} /> {t('settings_title')}</span></button>
           </div>
         </details>
       </div>
@@ -845,13 +872,13 @@
       {#if failure}
         <div class="banner" role="alert">
           <div><strong>{failureTitle}</strong><p>{failure}</p></div>
-          <button class="button secondary" onclick={load}>Try again</button>
+          <button class="button secondary" onclick={load}>{t('common_retry')}</button>
         </div>
       {/if}
       {#if notice}
         <div class="banner success" role="status">
           <div><strong>{noticeTitle}</strong><p>{notice}</p></div>
-          <button class="button secondary" onclick={() => (notice = '')}>Dismiss</button>
+          <button class="button secondary" onclick={() => (notice = '')}>{t('common_dismiss')}</button>
         </div>
       {/if}
       {#if containerRuntime && !containerRuntimeReady}
@@ -859,33 +886,31 @@
           <div>
             <strong>
               {containerRuntime.state === 'stopped'
-                ? 'Container runtime is not running'
-                : 'Container runtime is unavailable'}
+                ? t('page_runtime_not_running')
+                : t('error_runtime_unavailable')}
             </strong>
-            <p>{containerRuntime.message} {containerRuntime.remediation ?? ''}</p>
+            <p>{t('page_runtime_unavailable_description')}</p>
           </div>
           <button class="button secondary" disabled={refreshingVpns} onclick={() => refreshVpns(true)}>
-            Check again
+            {t('prerequisite_check_again')}
           </button>
         </div>
       {/if}
       {#if hostTun && !hostTun.intercepts_host_applications}
         <div class="banner provider" role="alert">
           <div>
-            <strong>Host traffic is not being intercepted</strong>
+            <strong>{t('page_host_not_intercepted')}</strong>
             <p>
-              {hostTun.message} Connections can still be started, but applications on this
-              machine will not use them.
+              {t('page_host_not_intercepted_description', { provider: hostProviderLabel(hostTun) })}
             </p>
           </div>
         </div>
       {:else if hostTun && !hostTun.capabilities.manages_system_resolver}
         <div class="banner provider" role="status">
           <div>
-            <strong>Names that only resolve inside a tunnel will not resolve here</strong>
+            <strong>{t('page_resolver_missing')}</strong>
             <p>
-              {hostTun.label} does not manage this system's resolver, so routing works but
-              tunnel-only host names must be reached by address or through a local alias.
+              {t('page_resolver_missing_description', { provider: hostProviderLabel(hostTun) })}
             </p>
           </div>
         </div>
@@ -893,22 +918,22 @@
       {#if displayedOperation}
         <div class="operation-banner" aria-live="polite">
           <span></span>
-          <div><strong>{displayedOperation.message}</strong><p>{displayedOperation.step.replaceAll('_', ' ')}</p></div>
+          <div><strong>{formatMessage(displayedOperation.message_code, displayedOperation.message_arguments)}</strong><p>{displayedOperation.step.replaceAll('_', ' ')}</p></div>
         </div>
       {/if}
 
       {#if loading}
         <section class="loading-state">
-          <span></span><p>Reading local configuration…</p>
+          <span></span><p>{t('page_loading')}</p>
         </section>
       {:else}
         {#if activeTab === 'connections'}
           {#if vpns.length}
-            <section class="summary" aria-label="Connection summary">
-              <div><span>Configured connections</span><strong>{vpns.length}</strong></div>
-              <div><span>Connected</span><strong>{vpns.filter((vpn) => vpn.status === 'connected').length}</strong></div>
-              <div><span>Active routes</span><strong>{vpns.reduce((count, vpn) => count + vpn.routes.length, 0)}</strong></div>
-              <div><span>System health</span><strong class:ok={attentionCount === 0}>{attentionCount === 0 ? 'Ready' : `${attentionCount} to review`}</strong></div>
+            <section class="summary" aria-label={t('page_connection_summary')}>
+              <div><span>{t('page_configured_connections')}</span><strong>{vpns.length}</strong></div>
+              <div><span>{t('status_connected')}</span><strong>{vpns.filter((vpn) => vpn.status === 'connected').length}</strong></div>
+              <div><span>{t('page_active_routes')}</span><strong>{vpns.reduce((count, vpn) => count + vpn.routes.length, 0)}</strong></div>
+              <div><span>{t('page_system_health')}</span><strong class:ok={attentionCount === 0}>{attentionCount === 0 ? t('status_ready') : t('page_to_review', { count: attentionCount })}</strong></div>
             </section>
           {/if}
 
@@ -916,18 +941,18 @@
           {#if showRouteControls}
             <div class="section-heading">
               <div>
-                <p class="eyebrow">Isolated connections</p>
-                <h2 id="vpn-title">Your connections</h2>
+                <p class="eyebrow">{t('page_isolated_connections')}</p>
+                <h2 id="vpn-title">{t('page_your_connections')}</h2>
               </div>
               <div class="route-actions">
-                <p>Each destination belongs to one connection.</p>
+                <p>{t('page_destination_ownership')}</p>
                 {#if hasPendingRoutes}
                   <button
                     class="button apply"
                     disabled={connectionActionsBusy || !singBoxServiceReady}
-                    title={!singBoxServiceReady ? 'The host routing service must be running before routes can be applied.' : undefined}
+                    title={!singBoxServiceReady ? t('routing_must_run_apply') : undefined}
                     onclick={() => applyRoutes(false)}
-                  >Apply pending routes</button>
+                  >{t('page_apply_action')}</button>
                   {#if !singBoxServiceReady}
                     <small class="route-recommendation">
                       {pendingRouteGuidance.message}
@@ -940,9 +965,9 @@
                   <button
                     class="button secondary"
                     disabled={connectionActionsBusy || !singBoxServiceReady}
-                    title={!singBoxServiceReady ? 'The host routing service must be running before routes can be reapplied.' : undefined}
+                    title={!singBoxServiceReady ? t('page_routing_must_run_reapply') : undefined}
                     onclick={() => applyRoutes(true)}
-                  >Reapply all routes</button>
+                  >{t('page_reapply_action')}</button>
                 {/if}
               </div>
             </div>
@@ -979,10 +1004,10 @@
           {:else}
             <div class="empty-state">
               <div class="empty-mark"><Network size={25} /></div>
-              <h3>No connections yet</h3>
-              <p>Imported profiles stay on this machine; passwords use its credential vault.</p>
-              <button class="button" disabled={connectionActionsBusy} onclick={() => (showWizard = true)}>Add your first connection</button>
-              <small>Profiles use TunnelBoard application data. Passwords do not.</small>
+              <h3>{t('page_empty_title')}</h3>
+              <p>{t('page_empty_description')}</p>
+              <button class="button" disabled={connectionActionsBusy} onclick={() => (showWizard = true)}>{t('page_add_first')}</button>
+              <small>{t('page_empty_storage')}</small>
             </div>
           {/if}
           </section>

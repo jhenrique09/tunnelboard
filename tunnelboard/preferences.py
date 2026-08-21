@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Protocol
 
 from .errors import TunnelBoardError
+from .localization import SUPPORTED_PREFERENCES
 
 
 class AutostartController(Protocol):
@@ -26,8 +27,9 @@ class AutostartController(Protocol):
 class ApplicationPreferences:
     show_in_tray: bool = True
     start_at_login: bool = False
+    locale: str = "system"
 
-    def to_dict(self) -> dict[str, bool]:
+    def to_dict(self) -> dict[str, bool | str]:
         return asdict(self)
 
 
@@ -48,12 +50,18 @@ class PreferenceService:
         if preferences.start_at_login:
             changed = self.autostart.reconcile()
         if migration_required:
-            self._write(preferences.show_in_tray, preferences.start_at_login)
+            self._write(
+                preferences.show_in_tray,
+                preferences.start_at_login,
+                preferences.locale,
+            )
         return changed
 
     def update(
-        self, *, show_in_tray: bool, start_at_login: bool
+        self, *, show_in_tray: bool, start_at_login: bool, locale: str = "system"
     ) -> ApplicationPreferences:
+        if locale not in SUPPORTED_PREFERENCES:
+            raise TunnelBoardError("application locale is invalid")
         previous_autostart = self.autostart.enabled()
         if start_at_login:
             if previous_autostart:
@@ -63,7 +71,7 @@ class PreferenceService:
         elif previous_autostart:
             self.autostart.disable()
         try:
-            self._write(show_in_tray, start_at_login)
+            self._write(show_in_tray, start_at_login, locale)
         except Exception:
             if start_at_login != previous_autostart:
                 try:
@@ -96,13 +104,19 @@ class PreferenceService:
                 ),
                 True,
             )
-        if keys != {"show_in_tray", "start_at_login"} or not isinstance(
+        if keys == {"show_in_tray", "start_at_login"} and isinstance(
             document["start_at_login"], bool
+        ):
+            return ApplicationPreferences(**document), True
+        if (
+            keys != {"show_in_tray", "start_at_login", "locale"}
+            or not isinstance(document["start_at_login"], bool)
+            or document["locale"] not in SUPPORTED_PREFERENCES
         ):
             raise TunnelBoardError("application preferences are invalid")
         return ApplicationPreferences(**document), False
 
-    def _write(self, show_in_tray: bool, start_at_login: bool) -> None:
+    def _write(self, show_in_tray: bool, start_at_login: bool, locale: str) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         if os.name != "nt":
             self.path.parent.chmod(0o700)
@@ -118,6 +132,7 @@ class PreferenceService:
                     {
                         "show_in_tray": show_in_tray,
                         "start_at_login": start_at_login,
+                        "locale": locale,
                     },
                     stream,
                     indent=2,

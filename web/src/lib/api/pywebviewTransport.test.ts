@@ -50,14 +50,14 @@ describe('PyWebViewTransport', () => {
       invoke: async () => ({
         ok: false,
         correlation_id: 'request_12345678',
-        error: { status: 400, code: 'invalid_request', message: 'Invalid input' }
+        error: { status: 400, code: 'error.invalid_request', arguments: {} }
       })
     } as unknown as DesktopBootstrap['api'];
     const transport = new PyWebViewTransport({ token: 'session-token', api });
 
     await expect(transport.request('system')).rejects.toMatchObject({
       status: 400,
-      body: { code: 'invalid_request' }
+      body: { code: 'error.invalid_request' }
     });
   });
 

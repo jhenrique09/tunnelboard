@@ -108,7 +108,8 @@ class DriverAgent:
         self._logs: list[str] = []
         self._state = TunnelState.STOPPED
         self._error_code = ErrorCode.NONE
-        self._message = ""
+        self._message_code = "driver.state.stopped"
+        self._message_arguments: dict[str, str | int | float | bool] = {}
         self._tunnel_interface: str | None = None
         self._connected_since: str | None = None
         self._last_health_at: str | None = None
@@ -147,7 +148,8 @@ class DriverAgent:
             restart_count=0,
             last_health_at=self._last_health_at,
             error_code=self._error_code,
-            message=self._message,
+            message_code=self._message_code,
+            message_arguments=self._message_arguments,
             challenge=self._pending_challenge(),
             gateway_certificate_sha256=self._gateway_certificate_sha256,
             contract_version=CONTRACT_VERSION,
@@ -175,7 +177,8 @@ class DriverAgent:
         state: TunnelState,
         *,
         error_code: ErrorCode = ErrorCode.NONE,
-        message: str = "",
+        message_code: str = "driver.state.unknown",
+        message_arguments: dict[str, str | int | float | bool] | None = None,
     ) -> None:
         if state is not self._state:
             # With the reason, always. A driver that logs `auth_required -> failed` and
@@ -183,16 +186,16 @@ class DriverAgent:
             # reason dies with the process, and the container is restarted underneath
             # whoever was looking. The message is already redacted by every path that
             # produces one.
-            reason = redact_line(message)
             detail = ""
             if error_code is not ErrorCode.NONE:
-                detail = f" ({error_code.value}{': ' + reason if reason else ''})"
-            elif reason:
-                detail = f" ({reason})"
+                detail = f" ({error_code.value}; {message_code})"
+            elif message_code:
+                detail = f" ({message_code})"
             self._log(f"state {self._state.value} -> {state.value}{detail}")
         self._state = state
         self._error_code = error_code
-        self._message = redact_line(message)
+        self._message_code = message_code
+        self._message_arguments = dict(message_arguments or {})
 
     # ----------------------------------------------------------------- run loop
 
@@ -239,7 +242,7 @@ class DriverAgent:
         )
 
     async def _startup(self) -> None:
-        self._enter(TunnelState.STARTING, message="Validating driver configuration")
+        self._enter(TunnelState.STARTING, message_code="driver.state.validating")
         self.plugin.validate(self.config)
         await self.plugin.prepare()
 
@@ -260,7 +263,7 @@ class DriverAgent:
         )
         self._log("default-deny policy installed; only approved endpoints are reachable")
 
-        self._enter(TunnelState.CONNECTING, message="Starting the tunnel client")
+        self._enter(TunnelState.CONNECTING, message_code="driver.state.starting")
         await self.plugin.start()
 
     def _pre_tunnel_dns(self) -> tuple[str, ...]:
@@ -342,8 +345,7 @@ class DriverAgent:
                 self._enter(
                     TunnelState.DEGRADED,
                     error_code=ErrorCode.TUNNEL_SETUP_FAILED,
-                    message="the tunnel is up but the configured internal target "
-                    "is unreachable",
+                    message_code="driver.error.internal_probe_unreachable",
                 )
                 return
             try:
@@ -355,7 +357,7 @@ class DriverAgent:
         self._tunnel_interface = vendor.tunnel_interface
         self._reconnect_started_at = None
         self._last_health_at = _now()
-        self._enter(TunnelState.CONNECTED, message="Tunnel established")
+        self._enter(TunnelState.CONNECTED, message_code="driver.state.connected")
 
     async def _on_tunnel_not_up(self, vendor: VendorState) -> None:
         if self.proxy.listening:
@@ -366,13 +368,13 @@ class DriverAgent:
         self._tunnel_interface = vendor.tunnel_interface
 
         if vendor.state is TunnelState.FAILED:
-            self._fail(vendor.error_code, vendor.message)
+            self._fail(vendor.error_code)
             return
         if vendor.state is TunnelState.CONNECTED:
             # Connected without an interface is not connected.
             self._enter(
                 TunnelState.CONNECTING,
-                message="Waiting for the tunnel interface to appear",
+                message_code="driver.state.waiting_interface",
             )
             return
         if self._connected_since is not None and vendor.state in {
@@ -389,10 +391,15 @@ class DriverAgent:
             self._enter(
                 TunnelState.DEGRADED,
                 error_code=ErrorCode.TUNNEL_LOST,
-                message="Reconnecting the tunnel",
+                message_code="driver.state.reconnecting",
             )
             return
-        self._enter(vendor.state, error_code=vendor.error_code, message=vendor.message)
+        self._enter(
+            vendor.state,
+            error_code=vendor.error_code,
+            message_code=vendor.message_code,
+            message_arguments=vendor.message_arguments,
+        )
 
     async def _sync_transport_endpoints(
         self, dynamic: tuple[Endpoint, ...]
@@ -430,9 +437,15 @@ class DriverAgent:
         del reader
         return True
 
-    def _fail(self, error_code: ErrorCode, message: str) -> None:
+    def _fail(self, error_code: ErrorCode, message: str = "") -> None:
         self._fatal = redact_line(message)
-        self._enter(TunnelState.FAILED, error_code=error_code, message=message)
+        if self._fatal:
+            self._log(self._fatal)
+        self._enter(
+            TunnelState.FAILED,
+            error_code=error_code,
+            message_code=f"driver.error.{error_code.value}",
+        )
         self._stopping.set()
 
     # ------------------------------------------------------------- challenges
@@ -459,43 +472,45 @@ class DriverAgent:
         self._interactive_auth_started = True
         self._enter(
             TunnelState.AUTH_REQUIRED,
-            message=vendor.challenge.prompt or "Waiting for the operator to sign in",
+            message_code=vendor.challenge.prompt_code,
+            message_arguments=dict(vendor.challenge.prompt_arguments),
         )
 
     async def _submit_auth(self, payload: dict[str, Any]) -> dict[str, Any]:
         if self._auth_rejected:
             # No automatic retry after a rejection: the next attempt is an explicit
             # operator action, so an account is never walked into a lockout.
-            return {"ok": False, "error": "authentication was rejected; restart to retry"}
+            return {"ok": False, "code": "control.auth.retry_required", "arguments": {}}
         active = self._challenge
         if active is None:
-            return {"ok": False, "error": "no authentication challenge is pending"}
+            return {"ok": False, "code": "control.auth.not_pending", "arguments": {}}
         try:
             response = ChallengeResponse.from_dict(payload.get("response"))
         except ContractError as error:
-            return {"ok": False, "error": str(error)}
+            self._log(str(error))
+            return {"ok": False, "code": "control.request.invalid", "arguments": {}}
         if response.challenge_id != active.challenge.id:
-            return {"ok": False, "error": "the response does not match the active challenge"}
+            return {"ok": False, "code": "control.auth.challenge_mismatch", "arguments": {}}
         if active.answered:
-            return {"ok": False, "error": "this challenge was already answered"}
+            return {"ok": False, "code": "control.auth.already_answered", "arguments": {}}
         if self._clock().time() > active.deadline:
             self._challenge = None
-            return {"ok": False, "error": "the challenge expired"}
+            return {"ok": False, "code": "control.auth.expired", "arguments": {}}
         active.answered = True
         try:
             await self.plugin.submit_auth(response)
         except ValueError as error:
             self._auth_rejected = True
             self._fail(ErrorCode.CREDENTIALS_REJECTED, str(error))
-            return {"ok": False, "error": redact_line(str(error))}
-        self._enter(TunnelState.CONNECTING, message="Completing the sign-in")
+            return {"ok": False, "code": "control.auth.rejected", "arguments": {}}
+        self._enter(TunnelState.CONNECTING, message_code="driver.state.completing_sign_in")
         return {"ok": True}
 
     async def _cancel_auth(self, payload: dict[str, Any]) -> dict[str, Any]:
         active = self._challenge
         challenge_id = str(payload.get("challenge_id", ""))
         if active is None or active.challenge.id != challenge_id:
-            return {"ok": False, "error": "no matching authentication challenge is pending"}
+            return {"ok": False, "code": "control.auth.not_pending", "arguments": {}}
         self._challenge = None
         # Cancellation is an explicit stop, not a process failure. Leaving the
         # agent in FAILED makes `restart: on-failure` create a fresh challenge and
@@ -507,7 +522,7 @@ class DriverAgent:
         self._enter(
             TunnelState.STOPPING,
             error_code=ErrorCode.AUTH_CANCELLED,
-            message="the operator cancelled the sign-in",
+            message_code="driver.auth.cancelled",
         )
         self._stopping.set()
         return {"ok": True}
@@ -530,17 +545,17 @@ class DriverAgent:
         if command == "auth-cancel":
             return await self._cancel_auth(request)
         if command == "stop":
-            self._enter(TunnelState.STOPPING, message="Stopping on operator request")
+            self._enter(TunnelState.STOPPING, message_code="driver.state.stopping")
             self._stopping.set()
             return {"ok": True}
-        return {"ok": False, "error": f"unknown control command: {command!r}"}
+        return {"ok": False, "code": "control.command.unknown", "arguments": {}}
 
     # --------------------------------------------------------------- shutdown
 
     async def _shutdown(self) -> None:
         """Close the proxy, stop the tunnel, then exit. In that order, always."""
         if self._state not in {TunnelState.FAILED}:
-            self._enter(TunnelState.STOPPING, message="Shutting down")
+            self._enter(TunnelState.STOPPING, message_code="driver.state.shutting_down")
         with contextlib.suppress(Exception):
             await self.proxy.stop()
         try:
@@ -557,9 +572,9 @@ class DriverAgent:
         with contextlib.suppress(Exception):
             await self.control.stop()
         if self._state is not TunnelState.FAILED:
-            self._enter(TunnelState.STOPPED, message="Stopped")
+            self._enter(TunnelState.STOPPED, message_code="driver.state.stopped")
 
     def request_stop(self) -> None:
         """Signal handler entry point; the loop performs the ordered shutdown."""
-        self._enter(TunnelState.STOPPING, message="Received a termination signal")
+        self._enter(TunnelState.STOPPING, message_code="driver.state.terminated")
         self._stopping.set()

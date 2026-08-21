@@ -1,8 +1,16 @@
 """Shared TunnelBoard exceptions."""
 
+from __future__ import annotations
+
+from .localization import Message
+
 
 class TunnelBoardError(RuntimeError):
     """An expected configuration or runtime error."""
+
+    def __init__(self, detail: str = "", *, operator_message: Message | None = None) -> None:
+        super().__init__(detail)
+        self.operator_message = operator_message
 
 
 class ServiceSetupError(TunnelBoardError):

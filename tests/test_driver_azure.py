@@ -491,7 +491,7 @@ class DriverTest(unittest.IsolatedAsyncioTestCase):
         with patch.object(driver, "_open_redirect", new=AsyncMock()):
             await driver.start()
 
-        self.assertEqual(driver._challenge.prompt, "")
+        self.assertEqual(driver._challenge.prompt_code, "driver.auth.browser_required")
 
     def test_only_the_browser_method_is_claimed(self):
         self.assertEqual(AzurePlugin.auth_methods, (AuthMethod.OIDC,))
@@ -514,7 +514,13 @@ class DriverTest(unittest.IsolatedAsyncioTestCase):
         driver = plugin()
         driver._challenge = __import__(
             "tunnelboard_tunnel_contract", fromlist=["Challenge"]
-        ).Challenge("a" * 22, AuthMethod.OIDC, "Sign in", 600, 2023)
+        ).Challenge(
+            "a" * 22,
+            AuthMethod.OIDC,
+            prompt_code="driver.auth.browser_required",
+            expires_in=600,
+            callback_port=2023,
+        )
         with self.assertRaises(ValueError) as raised:
             await driver.submit_auth(ChallengeResponse("a" * 22, {"code": "x"}))
         self.assertIn("browser", str(raised.exception))
@@ -528,7 +534,7 @@ class DriverTest(unittest.IsolatedAsyncioTestCase):
         await driver._on_redirect(
             request_reader("GET /?code=abc&state=not-the-one HTTP/1.1"), writer
         )
-        self.assertIn(b"earlier attempt", writer.written)
+        self.assertIn(b"new link", writer.written)
         self.assertIsNone(driver._code)
         self.assertIsNone(driver._failure)
 

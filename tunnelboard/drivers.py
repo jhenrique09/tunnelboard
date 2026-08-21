@@ -39,7 +39,7 @@ class DriverDescriptor:
 
     kind: str
     label: str
-    description: str
+    description_code: str
     auth_methods: tuple[AuthMethod, ...]
     default_auth: AuthMethod
     profile_suffix: str | None = None
@@ -105,7 +105,7 @@ class DriverDescriptor:
         return {
             "kind": self.kind,
             "label": self.label,
-            "description": self.description,
+            "description_code": self.description_code,
             "profile_suffix": self.profile_suffix,
             "profile_format": self.profile_format,
             "needs_profile": self.needs_profile,
@@ -126,15 +126,7 @@ DRIVERS: tuple[DriverDescriptor, ...] = (
     DriverDescriptor(
         kind="openvpn",
         label="OpenVPN",
-        description=(
-            "OpenVPN 2, driven over the client's own management interface. It is one "
-            "binary that opens /dev/net/tun, so it runs with NET_ADMIN plus NET_RAW "
-            "for the bundled network diagnostics. OpenVPN 3 Linux is a desktop "
-            "client whose D-Bus services "
-            "need most of what the container template withholds. The image carries "
-            "its own kill switch and SOCKS5 endpoint, so a connection is one "
-            "container and no proxy sidecar."
-        ),
+        description_code="driver.openvpn.description",
         auth_methods=(AuthMethod.PASSWORD, AuthMethod.CERTIFICATE, AuthMethod.OTP),
         default_auth=AuthMethod.PASSWORD,
         profile_suffix=".ovpn",
@@ -145,12 +137,7 @@ DRIVERS: tuple[DriverDescriptor, ...] = (
     DriverDescriptor(
         kind="fortinet",
         label="Fortinet SSL VPN",
-        description=(
-            "Fortinet SSL VPN through openfortivpn, which is the client that runs "
-            "headless. It is configured by gateway fields rather than an imported "
-            "profile, and it is the only Fortinet path that can complete a SAML "
-            "sign-in from inside a container."
-        ),
+        description_code="driver.fortinet.description",
         auth_methods=(AuthMethod.PASSWORD, AuthMethod.OTP, AuthMethod.SAML),
         default_auth=AuthMethod.PASSWORD,
         profile_suffix=None,
@@ -166,12 +153,7 @@ DRIVERS: tuple[DriverDescriptor, ...] = (
     DriverDescriptor(
         kind="pangolin",
         label="Pangolin",
-        description=(
-            "Pangolin private resources through the official, version-pinned CLI. "
-            "Device authorization is completed in the browser and the WireGuard "
-            "interface remains confined to the driver container behind the same "
-            "kill switch and SOCKS5 contract as every other tunnel."
-        ),
+        description_code="driver.pangolin.description",
         auth_methods=(AuthMethod.DEVICE,),
         default_auth=AuthMethod.DEVICE,
         profile_suffix=None,
@@ -185,13 +167,7 @@ DRIVERS: tuple[DriverDescriptor, ...] = (
     DriverDescriptor(
         kind="azure",
         label="Azure VPN (Microsoft Entra ID)",
-        description=(
-            "Azure point-to-site with Entra ID sign-in, on released OpenVPN source "
-            "with the control-channel buffer raised so the access token fits. No "
-            "Microsoft code is involved: their Linux client is retired on 31 August "
-            "2026 and this has no such date. If Entra ID is not required, switching "
-            "the gateway to certificate authentication needs no driver at all."
-        ),
+        description_code="driver.azure.description",
         auth_methods=(AuthMethod.OIDC,),
         default_auth=AuthMethod.OIDC,
         # The Azure client configuration package's azurevpnconfig.xml, imported as
@@ -389,7 +365,11 @@ class DriverAvailability:
     def to_dict(self) -> dict[str, Any]:
         return {
             "available": self.available,
-            "unavailable_reason": self.reason,
+            "unavailable_reason_code": (
+                "driver.unavailable" if self.reason is not None else None
+            ),
+            "unavailable_reason_arguments": {},
+            "unavailable_fallback": self.reason,
             "image": self.image,
         }
 

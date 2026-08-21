@@ -78,7 +78,7 @@ class LoginTest(unittest.TestCase):
         challenge = driver._challenge
         self.assertIsNotNone(challenge)
         self.assertIs(challenge.method, AuthMethod.DEVICE)
-        self.assertEqual(challenge.prompt, "")
+        self.assertEqual(challenge.prompt_code, "driver.auth.device_required")
         self.assertEqual(challenge.expires_in, LOGIN_TIMEOUT)
         self.assertEqual(
             challenge.sign_in_url,
@@ -409,7 +409,7 @@ class StatusTest(unittest.IsolatedAsyncioTestCase):
             state = await driver.observe()
 
         self.assertIs(state.state, TunnelState.CONNECTING)
-        self.assertEqual(state.message, "Waiting for Pangolin peer connectivity")
+        self.assertEqual(state.message_code, "driver.pangolin.peer_waiting")
         self.assertTrue(driver._dns_configured)
 
     async def test_registration_waits_for_the_olm_dns_proxy(self):
@@ -426,7 +426,7 @@ class StatusTest(unittest.IsolatedAsyncioTestCase):
             state = await driver.observe()
 
         self.assertIs(state.state, TunnelState.CONNECTING)
-        self.assertEqual(state.message, "Waiting for the Pangolin DNS proxy")
+        self.assertEqual(state.message_code, "driver.pangolin.dns_waiting")
 
     async def test_a_dns_install_failure_fails_closed(self):
         driver = plugin()
@@ -502,9 +502,8 @@ class StatusTest(unittest.IsolatedAsyncioTestCase):
             state.transport_endpoints,
             (Endpoint("198.51.100.20", 21820, "udp"),),
         )
-        self.assertIn("relay_unavailable", state.message)
-        self.assertIn("token=[redacted]", state.message)
-        self.assertNotIn("secret-value", state.message)
+        self.assertEqual(state.message_code, "driver.error.tunnel_setup_failed")
+        self.assertNotIn("secret-value", repr(state.message_arguments))
 
     async def test_a_process_exit_includes_its_last_sanitized_error(self):
         driver = plugin()
@@ -514,5 +513,5 @@ class StatusTest(unittest.IsolatedAsyncioTestCase):
         state = await driver.observe()
 
         self.assertIs(state.state, TunnelState.FAILED)
-        self.assertIn("failed to create interface", state.message)
-        self.assertNotIn("secret-value", state.message)
+        self.assertEqual(state.message_code, "driver.error.vendor_process_failed")
+        self.assertNotIn("secret-value", repr(state.message_arguments))

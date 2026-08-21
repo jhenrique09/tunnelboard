@@ -21,6 +21,7 @@ from .containers import ContainerService
 from .core import DEFAULT_CONFIG, ROOT, load_settings
 from .errors import TunnelBoardError
 from .host_tun import host_tun_provider
+from .localization import effective_locale, localize, message
 
 
 AUTOSTART_MARKER = "TunnelBoardManaged"
@@ -677,6 +678,7 @@ class MacOSActionNotificationCenter:
         icon_path: Path | None = None,
         appkit: Any | None = None,
         scheduler: Callable[..., Any] | None = None,
+        locale_preference: str = "system",
     ):
         if appkit is None:
             try:
@@ -715,6 +717,7 @@ class MacOSActionNotificationCenter:
         self.delegate = NotificationDelegate.alloc().init()
         self.center.setDelegate_(self.delegate)
         self.scheduler = scheduler
+        self.locale_preference = locale_preference
         self.content_image = None
         if icon_path is not None:
             if icon_path.is_symlink() or not icon_path.is_file():
@@ -727,23 +730,33 @@ class MacOSActionNotificationCenter:
             if self.content_image is None:
                 raise TunnelBoardError(f"application icon is invalid: {icon_path}")
 
-    def notify(self, title: str, message: str, action_url: str | None = None) -> None:
-        self.scheduler(self._deliver, title, message, action_url)
+    def set_locale(self, preference: str) -> None:
+        self.locale_preference = preference
 
-    def _deliver(self, title: str, message: str, action_url: str | None) -> None:
+    def notify(self, title: str, body: str, action_url: str | None = None) -> None:
+        self.scheduler(self._deliver, title, body, action_url)
+
+    def _deliver(self, title: str, body: str, action_url: str | None) -> None:
         notification = self.appkit.NSUserNotification.alloc().init()
         notification.setTitle_(title)
-        notification.setInformativeText_(message)
+        notification.setInformativeText_(body)
         if self.content_image is not None:
             notification.setContentImage_(self.content_image)
         if action_url is not None:
             notification.setHasActionButton_(True)
-            notification.setActionButtonTitle_("Open sign-in")
+            notification.setActionButtonTitle_(
+                localize(
+                    message("notification.open_sign_in"),
+                    effective_locale(self.locale_preference),
+                )
+            )
             notification.setUserInfo_({"action_url": action_url})
         self.center.deliverNotification_(notification)
 
 
-def show_cleanup_failure_dialog(message: str) -> str:
+def show_cleanup_failure_dialog(
+    technical_detail: str, *, locale_preference: str = "system"
+) -> str:
     """Ask whether a failed network cleanup should be retried or bypassed."""
 
     try:
@@ -755,8 +768,10 @@ def show_cleanup_failure_dialog(message: str) -> str:
         ) from error
 
     try:
+        locale = effective_locale(locale_preference)
+        text = lambda code: localize(message(code), locale)
         root = tk.Tk()
-        root.title("TunnelBoard cleanup failed")
+        root.title(text("dialog.cleanup.title"))
         root.resizable(False, False)
         root.attributes("-topmost", True)
         result = {"action": "cancel"}
@@ -765,21 +780,18 @@ def show_cleanup_failure_dialog(message: str) -> str:
         frame.grid()
         ttk.Label(
             frame,
-            text="TunnelBoard could not stop every connection.",
+            text=text("dialog.cleanup.heading"),
             font=("TkDefaultFont", 13, "bold"),
         ).grid(row=0, column=0, columnspan=2, sticky="w")
         ttk.Label(
             frame,
-            text=message,
+            text=technical_detail,
             wraplength=460,
             justify="left",
         ).grid(row=1, column=0, columnspan=2, sticky="w", pady=(10, 8))
         ttk.Label(
             frame,
-            text=(
-                "Routes or VPN containers may still be active. Try cleanup again, "
-                "or force exit and leave their current state unchanged."
-            ),
+            text=text("dialog.cleanup.description"),
             wraplength=460,
             justify="left",
         ).grid(row=2, column=0, columnspan=2, sticky="w", pady=(0, 18))
@@ -789,10 +801,12 @@ def show_cleanup_failure_dialog(message: str) -> str:
             root.destroy()
 
         ttk.Button(
-            frame, text="Try Again", command=lambda: choose("retry")
+            frame, text=text("dialog.cleanup.retry"), command=lambda: choose("retry")
         ).grid(row=3, column=0, sticky="e", padx=(0, 8))
         ttk.Button(
-            frame, text="Force Exit", command=lambda: choose("force_exit")
+            frame,
+            text=text("dialog.cleanup.force_exit"),
+            command=lambda: choose("force_exit"),
         ).grid(row=3, column=1, sticky="w")
         root.protocol("WM_DELETE_WINDOW", root.destroy)
         root.update_idletasks()
@@ -906,6 +920,7 @@ class TrayPresentationController:
         browser_opener: Callable[[str], Any] = webbrowser.open,
         action_notification_factory=MacOSActionNotificationCenter,
         exit_delay: float = EXIT_ANIMATION_MINIMUM_SECONDS,
+        locale_preference: str = "system",
     ) -> None:
         self.lifecycle_adapter = lifecycle_adapter
         self.autostart = autostart
@@ -913,12 +928,51 @@ class TrayPresentationController:
         self.browser_opener = browser_opener
         self.action_notification_factory = action_notification_factory
         self.exit_delay = exit_delay
+        self.locale_preference = locale_preference
         self.action_notifications: MacOSActionNotificationCenter | None = None
         self.icon: Any | None = None
         self.menu: Any | None = None
         self.exit_animation: TrayExitAnimation | None = None
         self._busy = False
         self._busy_lock = threading.Lock()
+
+    def text(self, code: str) -> str:
+        return localize(message(code), effective_locale(self.locale_preference))
+
+    def set_locale(self, preference: str) -> None:
+        self.locale_preference = preference
+        if self.action_notifications is not None:
+            set_locale = getattr(self.action_notifications, "set_locale", None)
+            if set_locale is not None:
+                set_locale(preference)
+        if self.icon is not None:
+            self.create_menu()
+            self.icon.menu = self.menu
+            update_menu = getattr(self.icon, "update_menu", None)
+            if update_menu is not None:
+                update_menu()
+
+    def create_menu(self) -> None:
+        pystray = load_tray_backend()
+        self.menu = pystray.Menu(
+            pystray.MenuItem(
+                self.text("tray.open"),
+                lambda *_args: self.lifecycle_adapter.open(),
+                default=True,
+            ),
+            pystray.MenuItem(
+                self.text("tray.start_at_login"),
+                self.toggle_autostart,
+                checked=lambda _item: self.autostart.enabled(),
+            ),
+            pystray.Menu.SEPARATOR,
+            pystray.MenuItem(
+                self.text("tray.stop_all_quit"),
+                self.stop_all_connections_and_quit,
+                enabled=self.is_idle,
+            ),
+            pystray.MenuItem(self.text("tray.quit"), self.quit, enabled=self.is_idle),
+        )
 
     def create(self, *, macos_application: Any | None = None) -> None:
         if self.icon is not None:
@@ -928,29 +982,12 @@ class TrayPresentationController:
                 self.action_notifications = self.action_notification_factory(
                     self.browser_opener,
                     icon_path=notification_content_icon_path(self.paths),
+                    locale_preference=self.locale_preference,
                 )
             except (OSError, TunnelBoardError):
                 self.action_notifications = None
+        self.create_menu()
         pystray = load_tray_backend()
-        self.menu = pystray.Menu(
-            pystray.MenuItem(
-                "Open TunnelBoard",
-                lambda *_args: self.lifecycle_adapter.open(),
-                default=True,
-            ),
-            pystray.MenuItem(
-                "Start automatically at login",
-                self.toggle_autostart,
-                checked=lambda _item: self.autostart.enabled(),
-            ),
-            pystray.Menu.SEPARATOR,
-            pystray.MenuItem(
-                "Stop all connections and quit",
-                self.stop_all_connections_and_quit,
-                enabled=self.is_idle,
-            ),
-            pystray.MenuItem("Quit", self.quit, enabled=self.is_idle),
-        )
         options = (
             {"darwin_nsapplication": macos_application}
             if macos_application is not None
@@ -1005,13 +1042,13 @@ class TrayPresentationController:
         try:
             if self.autostart.enabled():
                 self.autostart.disable()
-                message = "Automatic start at graphical login was disabled."
+                body = self.text("notification.autostart_disabled")
             else:
                 self.autostart.enable()
-                message = "Automatic start at graphical login was enabled."
-            self.notify("TunnelBoard", message)
+                body = self.text("notification.autostart_enabled")
+            self.notify(self.text("app.name"), body)
         except (OSError, TunnelBoardError) as error:
-            self.notify("TunnelBoard — autostart failed", str(error))
+            self.notify(self.text("notification.autostart_failed.title"), str(error))
         if self.icon is not None:
             self.icon.update_menu()
 
@@ -1025,7 +1062,7 @@ class TrayPresentationController:
 
     def _begin_exit(self, *, icon: Any | None = None, cleanup: bool = False) -> None:
         if not self.is_idle():
-            self.notify("TunnelBoard", "Another tray action is still running.")
+            self.notify(self.text("app.name"), self.text("notification.tray_busy"))
             return
         with self._busy_lock:
             self._busy = True
@@ -1057,7 +1094,7 @@ class TrayPresentationController:
                     decision = self.lifecycle_adapter.resolve_cleanup_failure(str(error))
                 except (OSError, TunnelBoardError) as dialog_error:
                     self.notify(
-                        "TunnelBoard — cleanup failed",
+                        self.text("notification.cleanup_failed.title"),
                         f"{error}; {dialog_error}",
                     )
                     self.lifecycle_adapter.schedule(
@@ -1104,6 +1141,7 @@ class DesktopTrayController:
         browser_opener: Callable[[str], Any] = webbrowser.open,
         exit_delay: float = EXIT_ANIMATION_MINIMUM_SECONDS,
         quit_scheduler: Callable[[Callable[[], None]], None] | None = None,
+        locale_preference: str = "system",
     ) -> None:
         scheduler = quit_scheduler or (lambda callback: callback())
         self.lifecycle_adapter = DesktopTrayLifecycleAdapter(
@@ -1113,7 +1151,7 @@ class DesktopTrayController:
             lifecycle=lifecycle,
             scheduler=scheduler,
             cleanup_failure_sink=lambda message: self.notify(
-                "TunnelBoard — cleanup failed", message
+                self.presentation.text("notification.cleanup_failed.title"), message
             ),
         )
         self.presentation = TrayPresentationController(
@@ -1122,6 +1160,7 @@ class DesktopTrayController:
             paths=paths,
             browser_opener=browser_opener,
             exit_delay=exit_delay,
+            locale_preference=locale_preference,
         )
 
     @property
@@ -1158,6 +1197,9 @@ class DesktopTrayController:
 
     def notify(self, title: str, message: str, action_url: str | None = None) -> None:
         self.presentation.notify(title, message, action_url)
+
+    def set_locale(self, preference: str) -> None:
+        self.presentation.set_locale(preference)
 
     def _idle(self, item: Any = None) -> bool:
         return self.presentation.is_idle(item)
@@ -1316,14 +1358,16 @@ class TrayApplication:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Run the TunnelBoard tray and loopback-only compiled web UI."
+        description=localize(
+            message("tray.description"), effective_locale("system")
+        )
     )
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
     parser.add_argument("--port", type=int, default=8844)
     parser.add_argument(
         "--open-browser",
         action="store_true",
-        help="open the web UI after the tray server starts",
+        help=localize(message("tray.open_browser_help"), effective_locale("system")),
     )
     return parser
 
@@ -1337,7 +1381,12 @@ def main(arguments: list[str] | None = None) -> int:
             open_browser=options.open_browser,
         ).run()
     except (OSError, TunnelBoardError) as error:
-        print(f"Error: {error}", file=sys.stderr)
+        print(
+            localize(
+                message("cli.error", detail=str(error)), effective_locale("system")
+            ),
+            file=sys.stderr,
+        )
         return 1
 
 

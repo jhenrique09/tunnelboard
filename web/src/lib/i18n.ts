@@ -1,0 +1,152 @@
+import { m } from '$lib/paraglide/messages.js';
+import {
+  getLocale,
+  setLocale,
+  type Locale
+} from '$lib/paraglide/runtime.js';
+
+export type MessageId = keyof typeof m;
+export type MessageArguments = Record<string, string | number | boolean | null>;
+export type LocalePreference = 'system' | Locale;
+
+export function t(id: MessageId, arguments_: MessageArguments = {}): string {
+  const formatter = m[id] as (inputs?: MessageArguments) => string;
+  return formatter(arguments_);
+}
+
+const structuredMessages: Record<string, MessageId> = {
+  'operation.queued': 'operation_queued',
+  'operation.started': 'operation_started',
+  'operation.completed': 'operation_completed',
+  'operation.failed': 'operation_failed',
+  'operation.interrupted': 'operation_interrupted',
+  'operation.connection.validating': 'setup_preparing',
+  'operation.image.importing': 'setup_preparing',
+  'operation.image.building': 'setup_preparing',
+  'operation.container.starting': 'setup_starting',
+  'operation.connection.testing': 'setup_checking',
+  'operation.connection.checking': 'setup_checking',
+  'operation.auth.stored_credentials': 'setup_saving_sign_in',
+  'image.trust.unbuilt': 'image_trust_unbuilt',
+  'image.trust.absent': 'image_trust_absent',
+  'image.trust.replaced': 'image_trust_replaced',
+  'image.trust.unknown': 'image_trust_unknown',
+  'error.generic': 'error_generic',
+  'error.invalid_request': 'error_invalid_request',
+  'error.validation': 'error_validation',
+  'error.internal': 'error_internal',
+  'error.invalid_host': 'error_invalid_host',
+  'error.request_too_large': 'error_request_too_large',
+  'error.invalid_content_length': 'error_invalid_content_length',
+  'error.invalid_origin': 'error_invalid_origin',
+  'error.invalid_csrf': 'error_invalid_csrf',
+  'error.route_conflict': 'error_route_conflict',
+  'error.container_inspection_failed': 'error_container_inspection_failed',
+  'prerequisite.runtime.unavailable': 'error_runtime_unavailable',
+  'driver.unavailable': 'driver_unavailable',
+  'driver.state.unknown': 'driver_state_unknown',
+  'driver.state.validating': 'driver_state_validating',
+  'driver.state.starting': 'driver_state_starting',
+  'driver.state.connected': 'driver_state_connected',
+  'driver.state.waiting_interface': 'driver_state_waiting_interface',
+  'driver.state.reconnecting': 'driver_state_reconnecting',
+  'driver.state.negotiating': 'driver_state_negotiating',
+  'driver.state.completing_sign_in': 'driver_state_completing_sign_in',
+  'driver.state.stopping': 'driver_state_stopping',
+  'driver.state.shutting_down': 'driver_state_shutting_down',
+  'driver.state.stopped': 'driver_state_stopped',
+  'driver.state.terminated': 'driver_state_terminated',
+  'driver.auth.waiting': 'driver_auth_waiting',
+  'driver.auth.credentials_required': 'driver_auth_credentials_required',
+  'driver.auth.otp_required': 'driver_auth_otp_required',
+  'driver.auth.certificate_required': 'driver_auth_certificate_required',
+  'driver.auth.browser_required': 'driver_auth_browser_required',
+  'driver.auth.device_required': 'driver_auth_device_required',
+  'driver.auth.device_requesting': 'driver_auth_device_requesting',
+  'driver.auth.stale_callback': 'driver_auth_stale_callback',
+  'driver.auth.cancelled': 'driver_auth_cancelled',
+  'driver.error.config_invalid': 'driver_error_config_invalid',
+  'driver.error.endpoint_unreachable': 'driver_error_endpoint_unreachable',
+  'driver.error.certificate_rejected': 'driver_error_certificate_rejected',
+  'driver.error.credentials_rejected': 'driver_error_credentials_rejected',
+  'driver.error.auth_timeout': 'driver_error_auth_timeout',
+  'driver.error.auth_cancelled': 'driver_error_auth_cancelled',
+  'driver.error.tunnel_setup_failed': 'driver_error_tunnel_setup_failed',
+  'driver.error.tunnel_lost': 'driver_error_tunnel_lost',
+  'driver.error.killswitch_failed': 'driver_error_killswitch_failed',
+  'driver.error.proxy_failed': 'driver_error_proxy_failed',
+  'driver.error.vendor_process_failed': 'driver_error_vendor_process_failed',
+  'driver.error.unsupported_profile': 'driver_error_unsupported_profile',
+  'driver.error.internal': 'driver_error_internal',
+  'driver.error.internal_probe_unreachable': 'driver_error_internal_probe_unreachable',
+  'driver.pangolin.bootstrap_approving': 'driver_pangolin_bootstrap_approving',
+  'driver.pangolin.status_waiting': 'driver_pangolin_status_waiting',
+  'driver.pangolin.dns_waiting': 'driver_pangolin_dns_waiting',
+  'driver.pangolin.dns_failed': 'driver_pangolin_dns_failed',
+  'driver.pangolin.peer_waiting': 'driver_pangolin_peer_waiting',
+  'driver.pangolin.peer_connecting': 'driver_pangolin_peer_connecting'
+};
+
+export function formatMessage(
+  code: string | null | undefined,
+  arguments_: MessageArguments | null | undefined = {}
+): string {
+  const id = code ? structuredMessages[code] : undefined;
+  return id ? t(id, arguments_ ?? {}) : t('error_generic');
+}
+
+export function formatNumber(value: number): string {
+  return new Intl.NumberFormat(getLocale()).format(value);
+}
+
+export function formatPlural(
+  count: number,
+  one: MessageId,
+  other: MessageId,
+  arguments_: MessageArguments = {}
+): string {
+  const category = new Intl.PluralRules(getLocale()).select(count);
+  return t(category === 'one' ? one : other, { ...arguments_, count });
+}
+
+export function formatDate(value: string | Date): string {
+  const date = value instanceof Date ? value : new Date(value);
+  return Number.isNaN(date.valueOf())
+    ? ''
+    : new Intl.DateTimeFormat(getLocale(), { dateStyle: 'medium', timeStyle: 'short' }).format(date);
+}
+
+export function formatList(values: string[]): string {
+  return new Intl.ListFormat(getLocale(), { style: 'long', type: 'conjunction' }).format(values);
+}
+
+export function formatRelativeDuration(seconds: number): string {
+  const formatter = new Intl.RelativeTimeFormat(getLocale(), { numeric: 'always', style: 'short' });
+  const absolute = Math.max(0, Math.floor(seconds));
+  if (absolute >= 86400) return formatter.format(-Math.floor(absolute / 86400), 'day');
+  if (absolute >= 3600) return formatter.format(-Math.floor(absolute / 3600), 'hour');
+  if (absolute >= 60) return formatter.format(-Math.floor(absolute / 60), 'minute');
+  return formatter.format(-absolute, 'second');
+}
+
+export function applyLocale(
+  preference: LocalePreference,
+  effective?: Locale
+): Locale {
+  const locale = preference === 'system'
+    ? effective ?? (navigator.languages.some((item) => item.toLowerCase() === 'pt-br') ? 'pt-BR' : 'en')
+    : preference;
+  setLocale(locale, { reload: false });
+  document.documentElement.lang = locale;
+  document.documentElement.dir = 'ltr';
+  localStorage.setItem('TUNNELBOARD_LOCALE_PREFERENCE', preference);
+  return locale;
+}
+
+export function initializeLocale(): Locale {
+  const saved = localStorage.getItem('TUNNELBOARD_LOCALE_PREFERENCE');
+  const preference: LocalePreference = saved === 'en' || saved === 'pt-BR' || saved === 'system'
+    ? saved
+    : 'system';
+  return applyLocale(preference);
+}

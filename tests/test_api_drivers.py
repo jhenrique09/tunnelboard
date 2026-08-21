@@ -242,7 +242,8 @@ class DriverApiTestCase(unittest.IsolatedAsyncioTestCase):
         fortinet = next(item for item in drivers if item["kind"] == "fortinet")
         self.assertTrue(fortinet["available"])
         self.assertTrue(fortinet["needs_build"])
-        self.assertIn("not been built", fortinet["reason"])
+        self.assertEqual(fortinet["reason_code"], "image.trust.unbuilt")
+        self.assertIn("not been built", fortinet["fallback"])
 
     async def test_capabilities_are_available_per_driver(self):
         response = await self.client.get("/api/v1/drivers/openvpn/capabilities")
@@ -576,7 +577,7 @@ class DriverApiTestCase(unittest.IsolatedAsyncioTestCase):
         )
 
         self.assertEqual(response.status_code, 400)
-        self.assertIn("stop the connection", response.json()["message"])
+        self.assertEqual(response.json(), {"code": "error.invalid_request", "arguments": {}})
 
     async def test_an_invalid_edit_does_not_remove_the_stopped_container(self):
         response = await self.client.post(
@@ -626,7 +627,7 @@ class DriverApiTestCase(unittest.IsolatedAsyncioTestCase):
             headers=self.headers,
         )
         self.assertEqual(response.status_code, 400)
-        self.assertIn("profile", response.json()["message"])
+        self.assertEqual(response.json(), {"code": "error.invalid_request", "arguments": {}})
 
     async def test_an_authentication_method_outside_the_driver_is_refused(self):
         response = await self.client.post(
@@ -641,7 +642,7 @@ class DriverApiTestCase(unittest.IsolatedAsyncioTestCase):
         )
         record = await self.wait_for(response.json()["operation"]["id"])
         self.assertEqual(record["status"], "failed")
-        self.assertIn("saml", record["error"])
+        self.assertEqual(record["error_code"], "error.invalid_request")
 
     async def test_driver_options_must_be_a_bounded_object_of_scalars(self):
         for payload in ("not json", "[]", json.dumps({"a": {"nested": 1}})):
@@ -680,7 +681,13 @@ class DriverApiTestCase(unittest.IsolatedAsyncioTestCase):
             kind="fortinet",
             client="customer-a",
             killswitch_active=True,
-            challenge=Challenge("s" * 22, AuthMethod.SAML, "Sign in", 300, 8020),
+            challenge=Challenge(
+                "s" * 22,
+                AuthMethod.SAML,
+                "driver.auth.browser_required",
+                expires_in=300,
+                callback_port=8020,
+            ),
         )
 
     def connected(self) -> Observation:
@@ -727,7 +734,13 @@ class DriverApiTestCase(unittest.IsolatedAsyncioTestCase):
             None,
             0,
             driver="fortinet",
-            challenge=Challenge("s" * 22, AuthMethod.SAML, "Sign in", 300, 8020).to_dict(),
+            challenge=Challenge(
+                "s" * 22,
+                AuthMethod.SAML,
+                "driver.auth.browser_required",
+                expires_in=300,
+                callback_port=8020,
+            ).to_dict(),
         )
 
         items = (await self.client.get("/api/v1/vpns")).json()["items"]
@@ -784,7 +797,7 @@ class DriverApiTestCase(unittest.IsolatedAsyncioTestCase):
             headers=self.headers,
         )
         self.assertEqual(response.status_code, 400)
-        self.assertIn("expired", response.json()["message"])
+        self.assertEqual(response.json(), {"code": "error.invalid_request", "arguments": {}})
 
     async def test_an_empty_answer_is_refused_by_the_schema(self):
         await self.create_saml_client()
@@ -872,14 +885,14 @@ class StoredCredentialTest(unittest.TestCase):
         coordinator = AuthCoordinator(FakeTunnelAdapter(), self.store)
         with self.assertRaises(CredentialStoreError):
             coordinator._answer_from_store(
-                self.client, Challenge("p" * 22, AuthMethod.PASSWORD, "Sign in")
+                self.client, Challenge("p" * 22, AuthMethod.PASSWORD, "driver.auth.credentials_required")
             )
 
     def test_a_password_challenge_is_answered_without_the_operator(self):
         self.store.replace(self.reference, VpnCredential("ana", "s3cret"))
         coordinator = AuthCoordinator(FakeTunnelAdapter(), self.store)
         answer = coordinator._answer_from_store(
-            self.client, Challenge("p" * 22, AuthMethod.PASSWORD, "Sign in")
+            self.client, Challenge("p" * 22, AuthMethod.PASSWORD, "driver.auth.credentials_required")
         )
         self.assertEqual(answer["password"], "s3cret")
 
@@ -892,7 +905,7 @@ class StoredCredentialTest(unittest.TestCase):
             with self.subTest(method=method):
                 self.assertEqual(
                     coordinator._answer_from_store(
-                        self.client, Challenge("p" * 22, method, "Sign in")
+                        self.client, Challenge("p" * 22, method, "driver.auth.waiting")
                     ),
                     {},
                 )
@@ -930,8 +943,8 @@ class CoordinatorTest(unittest.TestCase):
     def _clock(self) -> float:
         return float(next(self._ticks))
 
-    def update(self, step, message, challenge=None):
-        self.updates.append((step, message, challenge))
+    def update(self, step, message_code, message_arguments=None, challenge=None):
+        self.updates.append((step, message_code, message_arguments or {}, challenge))
 
     def observation(self, state: TunnelState, challenge: Challenge | None = None):
         return Observation(
@@ -954,7 +967,7 @@ class CoordinatorTest(unittest.TestCase):
         # the driver holding a closed endpoint and waiting for a credential that the
         # readiness wait then timed out on.
         self.store.replace(self.reference, VpnCredential("ana", "s3cret"))
-        challenge = Challenge("p" * 22, AuthMethod.PASSWORD, "Sign in")
+        challenge = Challenge("p" * 22, AuthMethod.PASSWORD, "driver.auth.credentials_required")
         self.tunnels.status_queue = [
             self.observation(TunnelState.STARTING),
             self.observation(TunnelState.CONNECTING),
@@ -963,12 +976,12 @@ class CoordinatorTest(unittest.TestCase):
             self.observation(TunnelState.CONNECTED),
         ]
         self.coordinator.await_authentication(None, self.client, self.update)
-        self.assertEqual([step for step, _m, _c in self.updates], ["authenticating"])
+        self.assertEqual([step for step, _code, _args, _view in self.updates], ["authenticating"])
         self.assertEqual(self.tunnels.submitted[0][0], challenge.id)
         self.assertEqual(self.tunnels.submitted[0][1]["password"], "s3cret")
 
     def test_a_missing_vault_item_keeps_the_password_challenge_interactive(self):
-        challenge = Challenge("p" * 22, AuthMethod.PASSWORD, "Sign in")
+        challenge = Challenge("p" * 22, AuthMethod.PASSWORD, "driver.auth.credentials_required")
         self.tunnels.status_queue = [
             self.observation(TunnelState.AUTH_REQUIRED, challenge),
             self.observation(TunnelState.AUTH_REQUIRED, challenge),
@@ -978,12 +991,12 @@ class CoordinatorTest(unittest.TestCase):
         self.coordinator.await_authentication(None, self.client, self.update)
 
         self.assertEqual(self.tunnels.submitted, [])
-        self.assertEqual([step for step, _message, _view in self.updates], [
+        self.assertEqual([step for step, _code, _args, _view in self.updates], [
             "awaiting_authentication",
             "awaiting_authentication",
         ])
         self.assertTrue(
-            all("one-time answer" in message for _step, message, _view in self.updates)
+            all(code == "operation.auth.credential_lookup_failed" for _step, code, _args, _view in self.updates)
         )
 
     def test_every_safe_vault_failure_keeps_the_live_challenge_interactive(self):
@@ -1003,7 +1016,7 @@ class CoordinatorTest(unittest.TestCase):
         )
         for outcome in outcomes:
             with self.subTest(outcome=outcome):
-                challenge = Challenge("p" * 22, AuthMethod.PASSWORD, "Sign in")
+                challenge = Challenge("p" * 22, AuthMethod.PASSWORD, "driver.auth.credentials_required")
                 self.tunnels.status_queue = [
                     self.observation(TunnelState.AUTH_REQUIRED, challenge),
                     self.observation(TunnelState.CONNECTED),
@@ -1016,12 +1029,12 @@ class CoordinatorTest(unittest.TestCase):
 
                 self.assertEqual(self.tunnels.submitted, [])
                 self.assertEqual(self.updates[0][0], "awaiting_authentication")
-                self.assertIn("one-time answer", self.updates[0][1])
+                self.assertEqual(self.updates[0][1], "operation.auth.credential_lookup_failed")
 
     def test_stored_password_is_not_reused_for_a_follow_up_otp(self):
         self.store.replace(self.reference, VpnCredential("ana", "s3cret"))
-        password = Challenge("p" * 22, AuthMethod.PASSWORD, "Password")
-        otp = Challenge("o" * 22, AuthMethod.OTP, "One-time code")
+        password = Challenge("p" * 22, AuthMethod.PASSWORD, "driver.auth.credentials_required")
+        otp = Challenge("o" * 22, AuthMethod.OTP, "driver.auth.otp_required")
         self.tunnels.status_queue = [
             self.observation(TunnelState.AUTH_REQUIRED, password),
             self.observation(TunnelState.AUTH_REQUIRED, otp),
@@ -1032,7 +1045,7 @@ class CoordinatorTest(unittest.TestCase):
 
         self.assertEqual(len(self.tunnels.submitted), 1)
         self.assertEqual(self.tunnels.submitted[0][0], password.id)
-        self.assertEqual([step for step, _message, _view in self.updates], [
+        self.assertEqual([step for step, _code, _args, _view in self.updates], [
             "authenticating",
             "awaiting_authentication",
         ])
@@ -1045,18 +1058,30 @@ class CoordinatorTest(unittest.TestCase):
         self.assertEqual(self.updates, [])
 
     def test_a_pending_sign_in_is_published_then_cleared(self):
-        challenge = Challenge("s" * 22, AuthMethod.SAML, "Sign in", 300, 8020)
+        challenge = Challenge(
+            "s" * 22,
+            AuthMethod.SAML,
+            "driver.auth.browser_required",
+            expires_in=300,
+            callback_port=8020,
+        )
         self.tunnels.status_queue = [
             self.observation(TunnelState.AUTH_REQUIRED, challenge),
             self.observation(TunnelState.CONNECTED),
         ]
         self.coordinator.await_authentication(None, self.client, self.update)
-        step, _message, published = self.updates[0]
+        step, _code, _arguments, published = self.updates[0]
         self.assertEqual(step, "awaiting_authentication")
         self.assertEqual(published["id"], challenge.id)
 
     def test_a_cancelled_sign_in_does_not_keep_the_start_operation_waiting(self):
-        challenge = Challenge("s" * 22, AuthMethod.SAML, "Sign in", 300, 8020)
+        challenge = Challenge(
+            "s" * 22,
+            AuthMethod.SAML,
+            "driver.auth.browser_required",
+            expires_in=300,
+            callback_port=8020,
+        )
         self.tunnels.settled = None
         self.tunnels.status_queue = [
             self.observation(TunnelState.AUTH_REQUIRED, challenge),
@@ -1066,7 +1091,13 @@ class CoordinatorTest(unittest.TestCase):
         self.assertEqual(len(self.updates), 1)
 
     def test_waiting_forever_is_not_an_option(self):
-        challenge = Challenge("s" * 22, AuthMethod.SAML, "Sign in", 300, 8020)
+        challenge = Challenge(
+            "s" * 22,
+            AuthMethod.SAML,
+            "driver.auth.browser_required",
+            expires_in=300,
+            callback_port=8020,
+        )
         self.tunnels.status_queue = [
             self.observation(TunnelState.AUTH_REQUIRED, challenge)
         ] * 5000

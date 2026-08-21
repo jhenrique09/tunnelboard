@@ -1,0 +1,8 @@
+{
+  "callback.completed.title": "Sign-in complete",
+  "callback.completed.body": "You can close this tab. TunnelBoard will continue establishing the connection.",
+  "callback.failed.title": "Sign-in could not be completed",
+  "callback.failed.body": "Return to TunnelBoard and try again.",
+  "callback.stale.title": "This sign-in link has expired",
+  "callback.stale.body": "Return to TunnelBoard, open the sign-in page again, and use the new link."
+}

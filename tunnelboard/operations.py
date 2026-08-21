@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Callable
 
 from .errors import TunnelBoardError
+from .localization import Message, message
 
 
 @dataclass(frozen=True)
@@ -22,9 +23,11 @@ class OperationRecord:
     kind: str
     status: str
     step: str
-    message: str
+    message_code: str
+    message_arguments: dict[str, object]
     result: dict[str, object] | None
-    error: str | None
+    error_code: str | None
+    error_arguments: dict[str, object] | None
     created_at: str
     updated_at: str
     # An interactive login is a long operation with a pause in the middle, which
@@ -34,11 +37,6 @@ class OperationRecord:
 
     def to_dict(self) -> dict[str, object]:
         return asdict(self)
-
-
-def sanitize_message(value: object, limit: int = 500) -> str:
-    text = " ".join(str(value).replace("\x00", "").splitlines()).strip()
-    return text[:limit]
 
 
 class OperationStore:
@@ -64,9 +62,14 @@ class OperationStore:
                         kind TEXT NOT NULL,
                         status TEXT NOT NULL,
                         step TEXT NOT NULL,
-                        message TEXT NOT NULL,
+                        message TEXT NOT NULL DEFAULT '',
                         result_json TEXT,
                         error TEXT,
+                        message_code TEXT,
+                        message_arguments_json TEXT,
+                        error_code TEXT,
+                        error_arguments_json TEXT,
+                        challenge_json TEXT,
                         created_at TEXT NOT NULL,
                         updated_at TEXT NOT NULL
                     )
@@ -76,10 +79,17 @@ class OperationStore:
                     row["name"]
                     for row in connection.execute("PRAGMA table_info(operations)")
                 }
-                if "challenge_json" not in columns:
-                    connection.execute(
-                        "ALTER TABLE operations ADD COLUMN challenge_json TEXT"
-                    )
+                for name, declaration in (
+                    ("challenge_json", "TEXT"),
+                    ("message_code", "TEXT"),
+                    ("message_arguments_json", "TEXT"),
+                    ("error_code", "TEXT"),
+                    ("error_arguments_json", "TEXT"),
+                ):
+                    if name not in columns:
+                        connection.execute(
+                            f"ALTER TABLE operations ADD COLUMN {name} {declaration}"
+                        )
 
     def abandon_running(self) -> int:
         """Fail the operations a departed process left behind, and say why.
@@ -95,46 +105,49 @@ class OperationStore:
                 cursor = connection.execute(
                     """
                     UPDATE operations
-                    SET status = 'failed', step = 'failed', message = ?, error = ?,
+                    SET status = 'failed', step = 'failed', message = '', error = NULL,
+                        message_code = 'operation.failed',
+                        message_arguments_json = '{}',
+                        error_code = 'operation.interrupted',
+                        error_arguments_json = '{}',
                         challenge_json = NULL, updated_at = ?
                     WHERE status IN ('queued', 'running')
                     """,
-                    (
-                        "Operation failed",
-                        "the operation was interrupted before it completed; "
-                        "the application restarted while it was running",
-                        datetime.now(UTC).isoformat(),
-                    ),
+                    (datetime.now(UTC).isoformat(),),
                 )
         return cursor.rowcount
 
     def create(self, kind: str) -> OperationRecord:
         now = datetime.now(UTC).isoformat()
         operation = OperationRecord(
-            str(uuid.uuid4()),
-            kind,
-            "queued",
-            "queued",
-            "Waiting to start",
-            None,
-            None,
-            now,
-            now,
+            id=str(uuid.uuid4()),
+            kind=kind,
+            status="queued",
+            step="queued",
+            message_code="operation.queued",
+            message_arguments={},
+            result=None,
+            error_code=None,
+            error_arguments=None,
+            created_at=now,
+            updated_at=now,
         )
         with closing(self._connect()) as connection:
             with connection:
                 connection.execute(
                     """
                     INSERT INTO operations
-                        (id, kind, status, step, message, result_json, error, created_at, updated_at)
-                    VALUES (?, ?, ?, ?, ?, NULL, NULL, ?, ?)
+                        (id, kind, status, step, message, result_json, error,
+                         message_code, message_arguments_json, error_code,
+                         error_arguments_json, challenge_json, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, '', NULL, NULL, ?, '{}', NULL, NULL, NULL, ?, ?)
                     """,
                     (
                         operation.id,
                         operation.kind,
                         operation.status,
                         operation.step,
-                        operation.message,
+                        operation.message_code,
                         operation.created_at,
                         operation.updated_at,
                     ),
@@ -147,9 +160,9 @@ class OperationStore:
         *,
         status: str,
         step: str,
-        message: str,
+        operator_message: Message,
         result: dict[str, object] | None = None,
-        error: str | None = None,
+        operator_error: Message | None = None,
         challenge: dict[str, object] | None = None,
     ) -> OperationRecord:
         updated_at = datetime.now(UTC).isoformat()
@@ -158,16 +171,22 @@ class OperationStore:
                 cursor = connection.execute(
                     """
                     UPDATE operations
-                    SET status = ?, step = ?, message = ?, result_json = ?, error = ?,
-                        challenge_json = ?, updated_at = ?
+                    SET status = ?, step = ?, message = '', result_json = ?, error = NULL,
+                        message_code = ?, message_arguments_json = ?,
+                        error_code = ?, error_arguments_json = ?, challenge_json = ?,
+                        updated_at = ?
                     WHERE id = ?
                     """,
                     (
                         status,
                         step,
-                        sanitize_message(message),
                         json.dumps(result) if result is not None else None,
-                        sanitize_message(error) if error else None,
+                        operator_message.code,
+                        json.dumps(dict(operator_message.arguments)),
+                        operator_error.code if operator_error else None,
+                        json.dumps(dict(operator_error.arguments))
+                        if operator_error
+                        else None,
                         json.dumps(challenge) if challenge is not None else None,
                         updated_at,
                         operation_id,
@@ -189,9 +208,19 @@ class OperationStore:
             kind=row["kind"],
             status=row["status"],
             step=row["step"],
-            message=row["message"],
+            message_code=row["message_code"] or "operation.failed",
+            message_arguments=(
+                json.loads(row["message_arguments_json"])
+                if row["message_arguments_json"]
+                else {}
+            ),
             result=json.loads(row["result_json"]) if row["result_json"] else None,
-            error=row["error"],
+            error_code=row["error_code"],
+            error_arguments=(
+                json.loads(row["error_arguments_json"])
+                if row["error_arguments_json"]
+                else None
+            ),
             created_at=row["created_at"],
             updated_at=row["updated_at"],
             challenge=(
@@ -223,18 +252,21 @@ class OperationExecutor:
 
     def _run(self, operation_id: str, work: OperationWork) -> None:
         def update(
-            step: str, message: str, challenge: dict[str, object] | None = None
+            step: str,
+            message_code: str,
+            message_arguments: dict[str, object] | None = None,
+            challenge: dict[str, object] | None = None,
         ) -> None:
             self.store.update(
                 operation_id,
                 status="running",
                 step=step,
-                message=message,
+                operator_message=Message(message_code, message_arguments or {}),
                 challenge=challenge,
             )
 
         try:
-            update("starting", "Operation started")
+            update("starting", "operation.started")
             result = work(update)
             # A settled operation keeps no challenge. It is single-use and already
             # spent, and its sign-in address has no reason to sit in the local
@@ -243,17 +275,23 @@ class OperationExecutor:
                 operation_id,
                 status="succeeded",
                 step="complete",
-                message="Operation completed",
+                operator_message=message("operation.completed"),
                 result=result,
                 challenge=None,
             )
         except Exception as error:
+            operator_error = (
+                error.operator_message
+                if isinstance(error, TunnelBoardError)
+                and error.operator_message is not None
+                else message("error.invalid_request")
+            )
             self.store.update(
                 operation_id,
                 status="failed",
                 step="failed",
-                message="Operation failed",
-                error=str(error),
+                operator_message=message("operation.failed"),
+                operator_error=operator_error,
                 challenge=None,
             )
 

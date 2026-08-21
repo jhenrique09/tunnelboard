@@ -43,6 +43,7 @@ from .errors import TunnelBoardError
 from .host_tun import host_tun_provider
 from .images import record_store
 from .installation import install_configured_sing_box
+from .localization import effective_locale, localize, message
 from .monitoring import VpnStateStore
 from .operations import OperationExecutor, OperationStore
 from .prerequisites import PrerequisiteReport, check_prerequisites
@@ -66,7 +67,7 @@ API_VERSION = "v1"
 FALLBACK_APPLICATION_VERSION = "1.0"
 MAX_DRIVER_OPTIONS = 24
 NotificationSink = Callable[[str, str, str | None], None]
-PreferenceSink = Callable[[dict[str, bool]], None]
+PreferenceSink = Callable[[dict[str, bool | str]], None]
 PrerequisiteChecker = Callable[..., PrerequisiteReport]
 
 
@@ -222,12 +223,13 @@ class TunnelBoardApplication:
 
     def observe_statuses(self, settings, observations):
         transition_messages = {
-            "connected": "Connected",
-            "disconnected": "Connection lost",
-            "reconnected": "Reconnected successfully",
-            "stopped": "Stopped",
-            "authentication_required": "Authentication required",
+            "connected": "notification.connection.connected",
+            "disconnected": "notification.connection.disconnected",
+            "reconnected": "notification.connection.reconnected",
+            "stopped": "notification.connection.stopped",
+            "authentication_required": "notification.connection.authentication_required",
         }
+        locale = effective_locale(self.preferences.read().locale)
         current = {}
         for client in settings.clients:
             state, transition = self.states.observe_with_transition(
@@ -251,19 +253,29 @@ class TunnelBoardApplication:
                         except ContractError:
                             pass
                 self.notification_sink(
-                    f"{client.name} · {client.descriptor.label}",
-                    transition_messages[transition.kind],
+                    localize(
+                        message(
+                            "notification.connection.title",
+                            name=client.name,
+                            driver=client.descriptor.label,
+                        ),
+                        locale,
+                    ),
+                    localize(message(transition_messages[transition.kind]), locale),
                     action_url,
                 )
             except Exception:
                 pass
         return current
 
-    def system_info(self, *, transport: str) -> dict[str, object]:
+    def system_info(
+        self, *, transport: str, accept_language: str | None = None
+    ) -> dict[str, object]:
         try:
             application_version = importlib.metadata.version("tunnelboard")
         except importlib.metadata.PackageNotFoundError:
             application_version = FALLBACK_APPLICATION_VERSION
+        preference = self.preferences.read().locale
         return {
             "api_version": API_VERSION,
             "application_version": application_version,
@@ -271,20 +283,25 @@ class TunnelBoardApplication:
             "bind_address": None if transport == "pywebview" else "127.0.0.1",
             "csrf_token": "" if transport == "pywebview" else None,
             "transport": transport,
+            "locale_preference": preference,
+            "effective_locale": effective_locale(
+                preference, accept_language=accept_language
+            ),
         }
 
-    def application_preferences(self) -> dict[str, bool]:
+    def application_preferences(self) -> dict[str, bool | str]:
         return self.preferences.read().to_dict()
 
     def reconcile_autostart_at_startup(self) -> bool:
         return self.preferences.reconcile_autostart()
 
     def update_application_preferences(
-        self, *, show_in_tray: bool, start_at_login: bool
-    ) -> dict[str, bool]:
+        self, *, show_in_tray: bool, start_at_login: bool, locale: str
+    ) -> dict[str, bool | str]:
         updated = self.preferences.update(
             show_in_tray=show_in_tray,
             start_at_login=start_at_login,
+            locale=locale,
         ).to_dict()
         if self.preference_sink is not None:
             self.preference_sink(updated)
@@ -311,7 +328,9 @@ class TunnelBoardApplication:
                     **entry,
                     **trust.to_dict(),
                     "available": True,
-                    "unavailable_reason": None,
+                    "unavailable_reason_code": None,
+                    "unavailable_reason_arguments": {},
+                    "unavailable_fallback": None,
                 }
             )
         return items
@@ -373,7 +392,11 @@ class TunnelBoardApplication:
             raise TunnelBoardError("confirm_version must exactly match the configured version")
 
         def work(update):
-            update("downloading", f"Downloading sing-box {settings.sing_box_version}")
+            update(
+                "downloading",
+                "operation.sing_box.downloading",
+                {"version": settings.sing_box_version},
+            )
             result = self.sing_box_installer(self.config_path)
             return {
                 "version": result.version,
@@ -537,19 +560,23 @@ class TunnelBoardApplication:
 
     def _creation(self, imported: ClientImport):
         def work(update):
-            update("validating", f"Validating the {imported.descriptor.label} connection")
+            update(
+                "validating",
+                "operation.connection.validating",
+                {"driver": imported.descriptor.label},
+            )
             if imported.username:
                 update(
                     "waiting_for_credential_store",
-                    "Waiting for the operating-system credential vault",
+                    "operation.credential_vault.waiting",
                 )
             client, warnings = self.clients.create(imported)
             settings = load_settings(self.config_path)
             self.image_builder(settings, client, update)
-            update("starting_container", f'Starting "{client.name}" container')
+            update("starting_container", "operation.container.starting")
             self.containers.start(settings, client)
             self.auth.await_authentication(settings, client, update)
-            update("testing_connection", "Waiting for container health and local SOCKS")
+            update("testing_connection", "operation.connection.testing")
             self._wait_ready_or_stop(settings, client, update)
             return {
                 "client": client.name,
@@ -575,7 +602,7 @@ class TunnelBoardApplication:
             if digest is not None:
                 update(
                     "trusting_gateway_certificate",
-                    "Saving the gateway certificate accepted on first use",
+                    "operation.certificate.saving",
                 )
                 options = dict(client.driver_options)
                 options["trusted_cert"] = digest
@@ -595,18 +622,18 @@ class TunnelBoardApplication:
     ) -> None:
         self.image_builder(settings, client, update)
         if force_recreate:
-            update("recreating_container", f'Recreating "{client.name}" container')
+            update("recreating_container", "operation.container.recreating")
             self.containers.restart(settings, client)
         else:
-            update("starting_container", f'Starting "{client.name}" container')
+            update("starting_container", "operation.container.starting")
             self.containers.start(settings, client)
         self.auth.await_authentication(settings, client, update)
-        update("testing_connection", "Waiting for container health and local SOCKS")
+        update("testing_connection", "operation.connection.testing")
         self._wait_ready_or_stop(settings, client, update)
 
     def _recreate_existing_connection(self, settings, client, update) -> None:
         self.image_builder(settings, client, update)
-        update("recreating_container", f'Recreating "{client.name}" container')
+        update("recreating_container", "operation.container.recreating")
         self.containers.restart(settings, client)
 
         def resume_authentication() -> None:
@@ -633,29 +660,29 @@ class TunnelBoardApplication:
             if action == "start":
                 self._start_existing_connection(settings, selected, update)
             elif action == "stop":
-                update("stopping_container", f'Stopping "{client_name}" container')
+                update("stopping_container", "operation.container.stopping")
                 self.containers.stop(settings, selected)
             elif action == "restart":
                 self.image_builder(settings, selected, update)
-                update("restarting_container", f'Restarting "{client_name}" container')
+                update("restarting_container", "operation.container.restarting")
                 self.containers.restart(settings, selected)
                 self.auth.await_authentication(settings, selected, update)
-                update("testing_connection", "Waiting for health and local SOCKS")
+                update("testing_connection", "operation.connection.testing")
                 self._wait_ready_or_stop(settings, selected, update)
             elif action == "test":
                 started_for_test = not self.containers.is_running(settings, selected)
                 if started_for_test:
                     self.image_builder(settings, selected, update)
-                    update("starting_container", f'Starting "{client_name}" container before testing')
+                    update("starting_container", "operation.container.starting")
                     self.containers.start(settings, selected)
                     self.auth.await_authentication(settings, selected, update)
-                update("testing_connection", "Checking container health and local SOCKS")
+                update("testing_connection", "operation.connection.checking")
                 if started_for_test:
                     self._wait_ready_or_stop(settings, selected, update, timeout=90)
                 else:
                     self.containers.wait_ready(settings, selected, timeout=15)
             else:
-                update("removing_container", f'Removing "{client_name}" container')
+                update("removing_container", "operation.container.removing")
                 self.containers.remove(settings, selected)
             return {"client": client_name, "action": action}
 
@@ -717,16 +744,16 @@ class TunnelBoardApplication:
             raise TunnelBoardError("confirm_name must exactly match the client name")
 
         def work(update):
-            update("removing_container", f'Removing "{client}" container')
+            update("removing_container", "operation.container.removing")
             self.containers.remove(settings, selected, purge_state=True)
             update(
                 "removing_registration",
-                "Removing local profile, credentials and routes",
+                "operation.registration.removing",
             )
             if selected.credential_ref is not None:
                 update(
                     "waiting_for_credential_store",
-                    "Waiting for the operating-system credential vault",
+                    "operation.credential_vault.waiting",
                 )
             removed, warnings = self.clients.remove(client)
             self.states.delete(client)
@@ -827,7 +854,7 @@ class TunnelBoardApplication:
 
     def setup_routing_service(self):
         def work(update):
-            update("preparing_service", "Preparing the native routing service")
+            update("preparing_service", "operation.service.preparing")
             return self.route_activation.apply(self.config_path, update)
 
         return {
@@ -836,7 +863,7 @@ class TunnelBoardApplication:
 
     def stop_routing_service(self):
         def work(update):
-            update("stopping_service", "Stopping the native routing service")
+            update("stopping_service", "operation.service.stopping")
             settings = load_settings(self.config_path)
             command_deactivate(settings)
             return {"state": sing_box_service_state(settings)}
@@ -849,7 +876,7 @@ class TunnelBoardApplication:
         def work(update):
             update(
                 "removing_service",
-                "Removing the privileged routing helper; approve the macOS prompt",
+                "operation.service.removing",
             )
             settings = load_settings(self.config_path)
             command_uninstall_service(settings)

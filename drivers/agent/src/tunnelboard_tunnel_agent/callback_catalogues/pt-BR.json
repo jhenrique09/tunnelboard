@@ -1,0 +1,8 @@
+{
+  "callback.completed.title": "Acesso concluído",
+  "callback.completed.body": "Você pode fechar esta aba. O TunnelBoard continuará estabelecendo a conexão.",
+  "callback.failed.title": "Não foi possível concluir o acesso",
+  "callback.failed.body": "Volte ao TunnelBoard e tente novamente.",
+  "callback.stale.title": "Este link de acesso expirou",
+  "callback.stale.body": "Volte ao TunnelBoard, abra a página de acesso novamente e use o novo link."
+}

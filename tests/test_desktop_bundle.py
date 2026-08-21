@@ -132,6 +132,15 @@ Load command 9
         self.assertIn('"tunnelboard_tunnel_contract.models"', source)
         self.assertIn('"tunnelboard_tunnel_contract.protocol"', source)
 
+    def test_spec_collects_the_offline_localization_catalogues(self):
+        root = Path(__file__).resolve().parent.parent
+        source = (root / "packaging/tunnelboard-desktop.spec").read_text(encoding="utf-8")
+
+        self.assertIn(
+            'collect_data_files("tunnelboard", includes=["localization/catalogues/*.json"])',
+            source,
+        )
+
     def test_spec_excludes_unused_gui_backends_for_each_target(self):
         root = Path(__file__).resolve().parent.parent
         source = (root / "packaging/tunnelboard-desktop.spec").read_text(encoding="utf-8")

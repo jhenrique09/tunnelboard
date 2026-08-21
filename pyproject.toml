@@ -79,7 +79,7 @@ tunnelboard-tray = "tunnelboard.tray:main"
 tunnelboard-desktop = "tunnelboard.desktop:main"
 
 [tool.setuptools]
-packages = ["tunnelboard", "tunnelboard_tunnel_contract"]
+packages = ["tunnelboard", "tunnelboard.localization", "tunnelboard_tunnel_contract"]
 
 # The host wheel carries the contract and never the agent or a vendor plugin.
 # Those are installed only inside the driver images they belong to.
@@ -87,4 +87,5 @@ packages = ["tunnelboard", "tunnelboard_tunnel_contract"]
 tunnelboard_tunnel_contract = "drivers/contract/src/tunnelboard_tunnel_contract"
 
 [tool.setuptools.package-data]
+tunnelboard = ["localization/catalogues/*.json"]
 tunnelboard_tunnel_contract = ["schema/*.json"]

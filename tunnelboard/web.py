@@ -10,6 +10,11 @@ import uvicorn
 from .api import DEFAULT_STATIC_DIRECTORY, create_app
 from .core import DEFAULT_CONFIG
 from .errors import TunnelBoardError
+from .localization import localize, message, system_locale
+
+
+def _text(code: str, **arguments: str | int | float | bool | None) -> str:
+    return localize(message(code, **arguments), system_locale())
 
 
 def compiled_web_directory(
@@ -50,7 +55,7 @@ def create_server(
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Run the local TunnelBoard API and compiled web UI."
+        description=_text("web.description")
     )
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
     parser.add_argument("--port", type=int, default=8844)
@@ -62,7 +67,7 @@ def main() -> None:
     try:
         server = create_server(options.config, port=options.port)
     except TunnelBoardError as error:
-        raise SystemExit(f"Error: {error}") from error
+        raise SystemExit(_text("cli.error", detail=str(error))) from error
     try:
         server.run()
     except KeyboardInterrupt:

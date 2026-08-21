@@ -49,7 +49,8 @@ class VendorState:
     state: TunnelState
     tunnel_interface: str | None = None
     error_code: ErrorCode = ErrorCode.NONE
-    message: str = ""
+    message_code: str = "driver.state.unknown"
+    message_arguments: dict[str, str | int | float | bool] = field(default_factory=dict)
     challenge: Challenge | None = None
     # A public, non-secret identity discovered while establishing the tunnel. The
     # host may persist it as a pin; session cookies and tokens never belong here.

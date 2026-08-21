@@ -33,11 +33,14 @@ export interface SystemInfo {
   bind_address: string | null;
   csrf_token: string | null;
   transport: 'http' | 'pywebview';
+  locale_preference: 'system' | 'en' | 'pt-BR';
+  effective_locale: 'en' | 'pt-BR';
 }
 
 export interface ApplicationPreferences {
   show_in_tray: boolean;
   start_at_login: boolean;
+  locale: 'system' | 'en' | 'pt-BR';
 }
 
 /**
@@ -48,7 +51,7 @@ export interface ApplicationPreferences {
 export interface DriverInfo {
   kind: string;
   label: string;
-  description: string;
+  description_code: string;
   profile_suffix: string | null;
   /** "openvpn" or "azure" for an imported profile; null when described by fields. */
   profile_format: string | null;
@@ -59,7 +62,9 @@ export interface DriverInfo {
   publishable: boolean;
   contract_version: string;
   available: boolean;
-  unavailable_reason: string | null;
+  unavailable_reason_code: string | null;
+  unavailable_reason_arguments: Record<string, string | number | boolean>;
+  unavailable_fallback: string | null;
   image: string | null;
   /**
    * Image trust. `trusted` means the image present is the one this machine built,
@@ -69,7 +74,9 @@ export interface DriverInfo {
   state: 'trusted' | 'unbuilt' | 'absent' | 'replaced';
   trusted: boolean;
   needs_build: boolean;
-  reason: string | null;
+  reason_code: string | null;
+  reason_arguments: Record<string, string | number | boolean>;
+  fallback: string | null;
   image_id: string | null;
   built_at: string | null;
 }
@@ -81,10 +88,13 @@ export interface DriverInfo {
  */
 export interface HostTunProvider {
   kind: string;
-  label: string;
+  label_code: string;
   state: 'ready' | 'missing' | 'stopped' | 'failed' | 'outdated' | 'unsupported';
-  message: string;
-  remediation: string | null;
+  message_code: string;
+  message_arguments: Record<string, string | number | boolean>;
+  fallback: string | null;
+  remediation_code: string | null;
+  remediation_fallback: string | null;
   ready: boolean;
   intercepts_host_applications: boolean;
   capabilities: {
@@ -98,7 +108,8 @@ export interface HostTunProvider {
 export interface AuthChallenge {
   id: string;
   method: AuthMethod;
-  prompt: string;
+  prompt_code: string;
+  prompt_arguments: Record<string, string | number | boolean>;
   expires_in: number;
   client: string;
   interactive: boolean;
@@ -112,8 +123,11 @@ export interface CheckResult {
   id: string;
   status: CheckStatus;
   required: boolean;
-  message: string;
-  remediation: string | null;
+  message_code: string;
+  message_arguments: Record<string, string | number | boolean>;
+  fallback: string | null;
+  remediation_code: string | null;
+  remediation_fallback: string | null;
   detected_version: string | null;
   expected_version: string | null;
   details: Record<string, unknown>;
@@ -131,8 +145,11 @@ export interface ContainerRuntimeStatus {
   state: 'ready' | 'stopped' | 'missing' | 'incompatible';
   kind: 'docker' | 'podman' | null;
   provider: string | null;
-  message: string;
-  remediation: string | null;
+  message_code: string;
+  message_arguments: Record<string, string | number | boolean>;
+  fallback: string | null;
+  remediation_code: string | null;
+  remediation_fallback: string | null;
   ready: boolean;
 }
 
@@ -150,7 +167,7 @@ export interface RouteApplyStatus {
 }
 
 export interface RouteConflict {
-  code: 'route_conflict';
+  code: 'error.route_conflict';
   requested: string;
   owner: string;
   existing: string;
@@ -172,6 +189,8 @@ export interface VpnSummary {
   /** Managed primary profile filename, or null for field-configured drivers. */
   profile_name: string | null;
   driver_state: string | null;
+  driver_message_code: string | null;
+  driver_message_arguments: Record<string, string | number | boolean> | null;
   error_code: string | null;
   tunnel_interface: string | null;
   killswitch_active: boolean | null;
@@ -196,7 +215,8 @@ export interface VpnSummary {
   last_disconnected_at: string | null;
   consecutive_failures: number;
   restart_count: number;
-  error: string | null;
+  operator_error_code: string | null;
+  operator_error_arguments: Record<string, string | number | boolean> | null;
   updated_at: string;
   routes: RouteValue[];
   routes_pending_apply: boolean;
@@ -246,7 +266,7 @@ export type CredentialUpdate = 'keep' | 'replace' | 'remove';
 
 export interface ApiErrorBody {
   code: string;
-  message?: string;
+  arguments?: Record<string, string | number | boolean>;
   owner?: string;
   existing?: string;
   requested?: string;
@@ -257,9 +277,11 @@ export interface OperationRecord {
   kind: string;
   status: 'queued' | 'running' | 'succeeded' | 'failed';
   step: string;
-  message: string;
+  message_code: string;
+  message_arguments: Record<string, string | number | boolean>;
   result: Record<string, unknown> | null;
-  error: string | null;
+  error_code: string | null;
+  error_arguments: Record<string, string | number | boolean> | null;
   created_at: string;
   updated_at: string;
   /**

@@ -1,11 +1,12 @@
 <script lang="ts">
   import { X } from '@lucide/svelte';
+  import { t } from '$lib/i18n';
 
   let {
-    eyebrow = 'Confirm action',
+    eyebrow = t('confirmation_eyebrow'),
     title,
     message,
-    confirmLabel = 'Confirm',
+    confirmLabel = t('confirmation_confirm'),
     danger = false,
     onclose,
     onconfirm
@@ -35,13 +36,13 @@
         <p class="eyebrow">{eyebrow}</p>
         <h2 id="confirmation-title">{title}</h2>
       </div>
-      <button class="icon-button" aria-label="Close confirmation" onclick={onclose}><X size={16} /></button>
+      <button class="icon-button" aria-label={t('confirmation_close')} onclick={onclose}><X size={16} /></button>
     </header>
     <div class="body">
       <p id="confirmation-message">{message}</p>
     </div>
     <footer>
-      <button class="button secondary" onclick={onclose}>Cancel</button>
+      <button class="button secondary" onclick={onclose}>{t('common_cancel')}</button>
       <button class:danger class="button" onclick={onconfirm}>{confirmLabel}</button>
     </footer>
   </div>

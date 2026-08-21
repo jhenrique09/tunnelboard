@@ -344,12 +344,12 @@ class HostTunProviderTest(unittest.TestCase):
                 manages_system_resolver=True, requires_administrator_once=True
             ),
         )
-        self.assertNotIn("resolver_warning", provider.inspect().details)
+        self.assertNotIn("resolver_warning_code", provider.inspect().details)
 
     def test_a_provider_without_resolver_management_warns_instead_of_failing_quietly(self):
         # Tunnel-only names would otherwise just not resolve, with nothing said.
         details = self.provider(LinuxSystemdProvider).inspect().details
-        self.assertIn("resolver_warning", details)
+        self.assertEqual(details["resolver_warning_code"], "host_tun.resolver.unmanaged")
 
     def test_every_real_provider_intercepts_host_applications(self):
         for cls in (MacOSHelperProvider, LinuxSystemdProvider):
@@ -395,8 +395,13 @@ class HostTunProviderTest(unittest.TestCase):
             "ready",
             "intercepts_host_applications",
             "capabilities",
+            "label_code",
+            "message_code",
+            "message_arguments",
         ):
             self.assertIn(key, payload)
+        self.assertNotIn("label", payload)
+        self.assertNotIn("message", payload)
         self.assertIn("manages_system_resolver", payload["capabilities"])
 
 

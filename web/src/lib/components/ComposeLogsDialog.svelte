@@ -4,6 +4,7 @@
   import type { TunnelBoardClient } from '$lib/api/client';
   import type { ComposeLogs } from '$lib/api/types';
   import { userFacingError } from '$lib/userError';
+  import { formatNumber, t } from '$lib/i18n';
 
   let {
     vpnName,
@@ -27,7 +28,7 @@
     try {
       logs = await client.logs(vpnName);
     } catch (reason) {
-      error = userFacingError(reason, 'Could not read connection logs.');
+      error = userFacingError(reason, t('logs_connection_read_failed'));
     } finally {
       loading = false;
     }
@@ -44,23 +45,23 @@
   <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="compose-logs-title">
     <header>
       <div>
-        <p class="eyebrow">Complete Compose project</p>
-        <h2 id="compose-logs-title">Logs for “{vpnName}”</h2>
+        <p class="eyebrow">{t('logs_compose_eyebrow')}</p>
+        <h2 id="compose-logs-title">{t('logs_connection_title', { name: vpnName })}</h2>
       </div>
-      <button class="icon-button" aria-label="Close Compose logs" onclick={onclose}><X size={16} /></button>
+      <button class="icon-button" aria-label={t('logs_connection_close')} onclick={onclose}><X size={16} /></button>
     </header>
 
     {#if reason}
       <div class="failure-context" role="alert">
-        <strong>Connection test failed</strong>
+        <strong>{t('logs_connection_test_failed')}</strong>
         <p>{reason}</p>
       </div>
     {/if}
 
     <div class="toolbar">
-      <span>Last {logs?.tail ?? 500} lines per service · tunnel + socks</span>
+      <span>{t('logs_connection_tail', { count: formatNumber(logs?.tail ?? 500) })}</span>
       <button class="button secondary" disabled={loading} onclick={refresh}>
-        {loading ? 'Reading…' : 'Refresh'}
+        {loading ? t('logs_reading') : t('logs_refresh')}
       </button>
     </div>
 
@@ -68,15 +69,15 @@
       {#if error}
         <p class="error" role="alert">{error}</p>
       {:else if loading && !logs}
-        <p class="placeholder">Reading local Compose logs…</p>
+        <p class="placeholder">{t('logs_connection_reading')}</p>
       {:else}
-        <pre>{logs?.output || 'No Compose logs are available for this VPN yet.'}</pre>
+        <pre>{logs?.output || t('logs_connection_empty')}</pre>
       {/if}
     </div>
 
     <footer>
-      <small>Logs stay on this machine and are read only while this panel is open.</small>
-      <button class="button" onclick={onclose}>Close</button>
+      <small>{t('logs_local_notice')}</small>
+      <button class="button" onclick={onclose}>{t('common_close')}</button>
     </footer>
   </div>
 </div>

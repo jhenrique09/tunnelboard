@@ -77,7 +77,11 @@ def auth_required_observation(method="password"):
         client="acme",
         killswitch_active=True,
         proxy_listening=False,
-        challenge=Challenge("c" * 22, AuthMethod(method), "The gateway is asking"),
+        challenge=Challenge(
+            "c" * 22,
+            AuthMethod(method),
+            "driver.auth.credentials_required",
+        ),
     )
 
 

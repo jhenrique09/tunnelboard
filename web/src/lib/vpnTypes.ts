@@ -3,21 +3,22 @@
 // Everything renderable arrives as data, so a backend that gains a driver is usable
 // before the frontend is taught anything about it.
 import type { AuthChallenge, AuthMethod, DriverInfo, OperationRecord, VpnStatus, VpnSummary } from '$lib/api/types';
+import { formatMessage, t, type MessageId } from '$lib/i18n';
 
-const AUTH_LABELS: Record<AuthMethod, string> = {
-  password: 'Username and password',
-  certificate: 'Certificate only',
-  otp: 'Password and one-time code',
-  saml: 'Single sign-on in your browser',
-  oidc: 'Microsoft account in your browser',
-  device: 'Device authorization in your browser'
+const AUTH_LABELS: Record<AuthMethod, MessageId> = {
+  password: 'auth_password',
+  certificate: 'auth_certificate',
+  otp: 'auth_otp',
+  saml: 'auth_saml',
+  oidc: 'auth_oidc',
+  device: 'auth_device'
 };
 
-const FIELD_LABELS: Record<string, string> = {
-  username: 'Username',
-  password: 'Password',
-  passphrase: 'Certificate passphrase',
-  otp: 'One-time code'
+const FIELD_LABELS: Record<string, MessageId> = {
+  username: 'auth_field_username',
+  password: 'auth_field_password',
+  passphrase: 'auth_field_passphrase',
+  otp: 'auth_field_otp'
 };
 
 /**
@@ -40,8 +41,10 @@ export function isBrowserSignIn(method: AuthMethod): boolean {
 
 /** User-facing challenge copy belongs to the UI, not to a container driver. */
 export function authPrompt(challenge: AuthChallenge): string {
-  if (isBrowserSignIn(challenge.method)) return 'Complete the sign-in in your browser';
-  return challenge.prompt || 'The gateway is asking you to sign in.';
+  if (isBrowserSignIn(challenge.method) && challenge.prompt_code === 'driver.auth.waiting') {
+    return t('auth_browser_prompt');
+  }
+  return formatMessage(challenge.prompt_code, challenge.prompt_arguments);
 }
 
 /**
@@ -110,16 +113,16 @@ export function pendingOperatorSignIn(vpn: VpnSummary): AuthChallenge | null {
 export function credentialLookupWarning(vpn: VpnSummary): string | null {
   switch (vpn.automatic_credential_lookup_error) {
     case 'not_found':
-      return 'The stored credential item is missing. Enter a one-time answer, replace the stored credentials, or remove the stale reference.';
+      return t('credential_not_found');
     case 'corrupt':
-      return 'The stored credential item is invalid. Enter a one-time answer, then replace or remove it.';
+      return t('credential_corrupt');
     case 'locked_or_denied':
-      return 'The credential vault is locked or access was cancelled. Unlock or authorize it, retry, or enter a one-time answer.';
+      return t('credential_locked');
     case 'dependency_missing':
     case 'service_unavailable':
-      return 'Secure credential storage is unavailable. Restore the operating-system vault service or enter a one-time answer.';
+      return t('credential_unavailable');
     case 'operation_failed':
-      return 'The credential vault could not load this item. Retry or enter a one-time answer.';
+      return t('credential_failed');
     default:
       return null;
   }
@@ -136,11 +139,11 @@ export function credentialLookupWarning(vpn: VpnSummary): string | null {
 export function identityWarning(vpn: VpnSummary): string | null {
   switch (vpn.container_identity) {
     case 'foreign_image':
-      return 'This container is running an older driver image. Restart it to replace it with the one TunnelBoard built.';
+      return t('identity_foreign_image');
     case 'foreign_project':
-      return 'A container is using this connection\'s name but TunnelBoard did not create it. It is never inspected or sent credentials; remove it outside TunnelBoard.';
+      return t('identity_foreign_project');
     case 'unknown':
-      return 'This container could not be identified, so it is never inspected or sent credentials.';
+      return t('identity_unknown');
     default:
       return null;
   }
@@ -154,11 +157,11 @@ export function formatCountdown(seconds: number): string {
 }
 
 export function authLabel(method: AuthMethod): string {
-  return AUTH_LABELS[method] ?? method;
+  return AUTH_LABELS[method] ? t(AUTH_LABELS[method]) : method;
 }
 
 export function fieldLabel(name: string): string {
-  return FIELD_LABELS[name] ?? name;
+  return FIELD_LABELS[name] ? t(FIELD_LABELS[name]) : name;
 }
 
 export function isSecretField(name: string): boolean {
@@ -184,23 +187,19 @@ export function profileSelectionError(
   const extension = separator > 0 ? filename.slice(separator).toLowerCase() : '';
   return extension === expected
     ? null
-    : `Choose a ${expected} profile for ${driver?.label ?? 'this connection'}.`;
+    : t('profile_wrong_type', {
+        extension: expected,
+        driver: driver?.label ?? t('profile_this_connection')
+      });
 }
 
 /** Keep connection creation progress concise and free of runtime implementation details. */
 export function connectionSetupStatus(operation: OperationRecord | null): string {
-  if (operation?.status === 'succeeded') return 'Connection ready';
-  if (operation?.status === 'failed') return 'Setup stopped';
-  switch (operation?.step) {
-    case 'starting_container':
-      return 'Starting connection';
-    case 'testing_connection':
-      return 'Checking connection';
-    case 'waiting_for_credential_store':
-      return 'Saving sign-in';
-    default:
-      return 'Preparing connection';
-  }
+  if (operation?.status === 'succeeded') return t('setup_ready');
+  if (operation?.status === 'failed') return t('setup_stopped');
+  return operation
+    ? formatMessage(operation.message_code, operation.message_arguments)
+    : t('setup_preparing');
 }
 
 export function helperUpdateCopy(
@@ -208,8 +207,11 @@ export function helperUpdateCopy(
   expectedVersion: unknown
 ): string {
   return installedVersion && expectedVersion
-    ? `Update from version ${String(installedVersion)} to ${String(expectedVersion)}`
-    : 'A helper update is required';
+    ? t('helper_update_versions', {
+        installed: String(installedVersion),
+        expected: String(expectedVersion)
+      })
+    : t('helper_update_required');
 }
 
 export function hostRoutingGuidance(
@@ -218,19 +220,19 @@ export function hostRoutingGuidance(
 ): { message: string; action: string } {
   if (!binaryReady) {
     return {
-      message: 'Install sing-box, then set up the routing service before applying routes.',
-      action: 'Open service setup'
+      message: t('routing_install_guidance'),
+      action: t('routing_open_setup')
     };
   }
   if (helperUpdateRequired) {
     return {
-      message: 'Update the routing helper before applying routes.',
-      action: 'Open helper update'
+      message: t('routing_update_guidance'),
+      action: t('routing_open_update')
     };
   }
   return {
-    message: 'Set up or start the host routing service before applying routes.',
-    action: 'Open service setup'
+    message: t('routing_setup_guidance'),
+    action: t('routing_open_setup')
   };
 }
 
@@ -252,12 +254,17 @@ export interface GatewayField {
   authentication?: readonly AuthMethod[];
 }
 
-const GATEWAY_FIELDS: Record<string, GatewayField[]> = {
+type GatewayFieldDefinition = Omit<GatewayField, 'label' | 'hint'> & {
+  label: MessageId;
+  hint: MessageId;
+};
+
+const GATEWAY_FIELDS: Record<string, GatewayFieldDefinition[]> = {
   'pangolin': [
     {
       name: 'endpoint',
-      label: 'Pangolin server URL',
-      hint: 'The HTTPS URL used by your organization, without a login path.',
+      label: 'gateway_pangolin_url',
+      hint: 'gateway_pangolin_url_hint',
       required: true,
       kind: 'text',
       placeholder: 'https://pangolin.company.example'
@@ -266,32 +273,31 @@ const GATEWAY_FIELDS: Record<string, GatewayField[]> = {
   'fortinet': [
     {
       name: 'gateway',
-      label: 'Gateway host name',
-      hint: 'The SSL VPN gateway, without a scheme or a path.',
+      label: 'gateway_hostname',
+      hint: 'gateway_hostname_hint',
       required: true,
       kind: 'text',
       placeholder: 'vpn.company.example'
     },
     {
       name: 'port',
-      label: 'Gateway port',
-      hint: 'Usually 443.',
+      label: 'gateway_port',
+      hint: 'gateway_port_hint',
       required: false,
       kind: 'number',
       placeholder: '443'
     },
     {
       name: 'realm',
-      label: 'Realm',
-      hint: 'Only if your gateway uses one.',
+      label: 'gateway_realm',
+      hint: 'gateway_realm_hint',
       required: false,
       kind: 'text'
     },
     {
       name: 'sso_port',
-      label: 'Single sign-on callback port',
-      hint:
-        'Defaults to 8020. Change it only when the gateway advertises another callback port.',
+      label: 'gateway_sso_port',
+      hint: 'gateway_sso_port_hint',
       required: true,
       kind: 'number',
       placeholder: '8020',
@@ -300,9 +306,8 @@ const GATEWAY_FIELDS: Record<string, GatewayField[]> = {
     },
     {
       name: 'persistent_interval',
-      label: 'Reconnect interval',
-      hint:
-        'Seconds between reconnect attempts. Use 0 to disable; the allowed range is 0 to 60 seconds.',
+      label: 'gateway_reconnect_interval',
+      hint: 'gateway_reconnect_interval_hint',
       required: true,
       kind: 'number',
       placeholder: '5',
@@ -318,9 +323,11 @@ export function gatewayFields(
   authentication?: AuthMethod
 ): GatewayField[] {
   if (!driver || driver.needs_profile) return [];
-  return (GATEWAY_FIELDS[driver.kind] ?? []).filter(
-    (field) =>
-      !field.authentication ||
-      (authentication !== undefined && field.authentication.includes(authentication))
-  );
+  return (GATEWAY_FIELDS[driver.kind] ?? [])
+    .filter(
+      (field) =>
+        !field.authentication ||
+        (authentication !== undefined && field.authentication.includes(authentication))
+    )
+    .map((field) => ({ ...field, label: t(field.label), hint: t(field.hint) }));
 }
