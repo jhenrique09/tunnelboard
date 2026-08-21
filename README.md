@@ -249,6 +249,10 @@ native host, an unsigned build through `scripts/build-desktop.py`. Automated
 validation must never start a VPN container, install system files, alter routes, or
 create a TUN interface.
 
+The default command is `python scripts/build-desktop.py --unsigned`. It reads the
+release version from `web/package.json` and writes artifacts to `out/` at the
+repository root. Use `--version` or `--output-dir` only to override those defaults.
+
 ## Desktop artifacts
 
 Native packages use the TunnelBoard identity throughout:

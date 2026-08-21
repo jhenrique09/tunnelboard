@@ -143,8 +143,9 @@ evidence; it belongs to the future desktop shell, under its own review.
 7. When frontend files change, run the Svelte type, unit, and production build
    checks defined in `web/package.json`.
 8. When desktop packaging changes, run the focused bundle tests and, on a supported
-   native host, `python scripts/build-desktop.py --version <version> --output-dir
-   <directory> --unsigned`; never use a target override to simulate cross-build.
+   native host, `python scripts/build-desktop.py --unsigned`; by default the script
+   reads the version from `web/package.json` and writes to the repository `out/`
+   directory. Never use a target override to simulate cross-build.
    Never launch the macOS pywebview/AppKit entry point directly from an automated
    terminal or agent process. Use focused non-GUI tests for automation; when native
    launch validation is explicitly required, start it through its LaunchAgent or a

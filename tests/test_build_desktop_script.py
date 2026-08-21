@@ -1,0 +1,75 @@
+import importlib.util
+import io
+import json
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+from unittest.mock import patch
+
+
+ROOT = Path(__file__).resolve().parent.parent
+SCRIPT = ROOT / "scripts/build-desktop.py"
+SPEC = importlib.util.spec_from_file_location("build_desktop_script", SCRIPT)
+assert SPEC is not None and SPEC.loader is not None
+BUILD_DESKTOP = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(BUILD_DESKTOP)
+
+
+class BuildDesktopScriptTestCase(unittest.TestCase):
+    def test_defaults_to_frontend_version_and_root_out_directory(self):
+        frontend_version = json.loads(
+            (ROOT / "web/package.json").read_text(encoding="utf-8")
+        )["version"]
+
+        with patch.object(
+            BUILD_DESKTOP,
+            "build_desktop_release",
+            return_value=ROOT / "out/manifest.json",
+        ) as build, redirect_stdout(io.StringIO()):
+            result = BUILD_DESKTOP.main(["--unsigned"])
+
+        self.assertEqual(result, 0)
+        build.assert_called_once_with(
+            root=ROOT,
+            output_directory=ROOT / "out",
+            version=frontend_version,
+            driver_images_directory=None,
+            unsigned=True,
+        )
+
+    def test_explicit_version_and_output_directory_override_defaults(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "release"
+            with patch.object(
+                BUILD_DESKTOP,
+                "build_desktop_release",
+                return_value=output / "manifest.json",
+            ) as build, redirect_stdout(io.StringIO()):
+                result = BUILD_DESKTOP.main(
+                    [
+                        "--version",
+                        "2.3.4",
+                        "--output-dir",
+                        str(output),
+                    ]
+                )
+
+        self.assertEqual(result, 0)
+        self.assertEqual(build.call_args.kwargs["version"], "2.3.4")
+        self.assertEqual(build.call_args.kwargs["output_directory"], output)
+
+    def test_frontend_version_rejects_a_missing_version(self):
+        with tempfile.TemporaryDirectory() as directory:
+            package = Path(directory) / "package.json"
+            package.write_text("{}", encoding="utf-8")
+
+            with self.assertRaisesRegex(
+                BUILD_DESKTOP.TunnelBoardError,
+                "version is missing or invalid",
+            ):
+                BUILD_DESKTOP.frontend_version(package)
+
+
+if __name__ == "__main__":
+    unittest.main()

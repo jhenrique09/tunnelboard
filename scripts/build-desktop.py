@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from pathlib import Path
 
@@ -15,10 +16,34 @@ from tunnelboard.desktop_packaging import build_desktop_release
 from tunnelboard.errors import TunnelBoardError
 
 
+def frontend_version(package_path: Path = ROOT / "web/package.json") -> str:
+    """Return the release version declared by the frontend package."""
+    try:
+        document = json.loads(package_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        raise TunnelBoardError(
+            f"could not read the frontend version from {package_path}: {error}"
+        ) from error
+    version = document.get("version") if isinstance(document, dict) else None
+    if not isinstance(version, str) or not version.strip():
+        raise TunnelBoardError(
+            f"frontend package version is missing or invalid in {package_path}"
+        )
+    return version.strip()
+
+
 def parser() -> argparse.ArgumentParser:
     result = argparse.ArgumentParser(description=__doc__)
-    result.add_argument("--version", required=True)
-    result.add_argument("--output-dir", type=Path, required=True)
+    result.add_argument(
+        "--version",
+        help="release version (defaults to web/package.json)",
+    )
+    result.add_argument(
+        "--output-dir",
+        type=Path,
+        default=ROOT / "out",
+        help="artifact directory (default: %(default)s)",
+    )
     result.add_argument("--driver-images-dir", type=Path)
     result.add_argument("--unsigned", action="store_true")
     return result
@@ -27,10 +52,11 @@ def parser() -> argparse.ArgumentParser:
 def main(arguments: list[str] | None = None) -> int:
     options = parser().parse_args(arguments)
     try:
+        version = options.version or frontend_version()
         manifest = build_desktop_release(
             root=ROOT,
             output_directory=options.output_dir,
-            version=options.version,
+            version=version,
             driver_images_directory=options.driver_images_dir,
             unsigned=options.unsigned,
         )
