@@ -11,7 +11,7 @@
     Trash2
   } from '@lucide/svelte';
   import type { VpnSummary } from '$lib/api/types';
-  import { authPrompt, canRemoveContainer, canRestart, canStart, canStop, credentialLookupWarning, identityWarning, isContainerRunning, pendingOperatorSignIn } from '$lib/vpnTypes';
+  import { authPrompt, canRemoveContainer, canRestart, canStart, canStop, credentialLookupWarning, healthLabel, identityWarning, isContainerRunning, pendingOperatorSignIn } from '$lib/vpnTypes';
   import StatusBadge from './StatusBadge.svelte';
   import { formatMessage, formatNumber, formatRelativeDuration, t } from '$lib/i18n';
 
@@ -76,8 +76,14 @@
   </div>
 
   <div class="details">
-    <span>{t('card_health')} <b>{vpn.health ?? '—'}</b></span>
-    <span>{t('card_restarts')} <b>{formatNumber(vpn.restart_count)}</b></span>
+    <div>
+      <span>{t('card_health')}</span>
+      <strong class:healthy={vpn.health === 'healthy'} class:unhealthy={vpn.health === 'unhealthy'}>{healthLabel(vpn.health)}</strong>
+    </div>
+    <div>
+      <span>{t('card_restarts')}</span>
+      <strong>{formatNumber(vpn.restart_count)}</strong>
+    </div>
   </div>
   {#if runtimeAvailable && identityWarning(vpn)}
     <p class="last-error">{identityWarning(vpn)}</p>
@@ -137,8 +143,13 @@
   .metrics div:last-child { border-right: 0; }
   .metrics span { display: block; color: var(--muted); font-size: .66rem; }
   .metrics strong { display: block; margin-top: .28rem; font-size: .95rem; }
-  .details { display: flex; flex-wrap: wrap; gap: 1rem; padding: .68rem 1.05rem; border-top: 1px solid var(--line); color: var(--muted); font-size: .68rem; }
-  .details b { color: var(--text); font-weight: 650; }
+  .details { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); border-top: 1px solid var(--line); }
+  .details > div { min-width: 0; padding: .72rem 1.05rem .82rem; border-right: 1px solid var(--line); }
+  .details > div:last-child { border-right: 0; }
+  .details span { display: block; color: var(--muted); font-size: .62rem; font-weight: 650; letter-spacing: .04em; text-transform: uppercase; }
+  .details strong { display: block; margin-top: .34rem; overflow: hidden; color: var(--text); font-size: .82rem; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
+  .details strong.healthy { color: var(--mint); }
+  .details strong.unhealthy { color: var(--coral); }
   .last-error { margin: 0; padding: .65rem 1.05rem; border-top: 1px solid rgba(255, 111, 114, .2); color: var(--coral); background: rgba(255, 111, 114, .04); font-size: .7rem; line-height: 1.4; }
   .sign-in { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem; padding: .85rem 1.05rem; border-top: 1px solid rgba(255, 183, 77, .35); background: rgba(255, 183, 77, .06); }
   .sign-in p { margin: 0; color: var(--amber); font-size: .74rem; font-weight: 650; }

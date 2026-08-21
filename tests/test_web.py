@@ -211,6 +211,19 @@ class IntegratedWebServerTestCase(unittest.TestCase):
         self.assertIn("userFacingError", page)
         self.assertNotIn("pywebview bridge did not become ready", desktop_transport.lower())
         self.assertIn("t('page_open_failed')", desktop_transport)
+        self.assertNotIn("displayedOperation.step", page)
+
+    def test_removed_page_copy_is_not_kept_in_source_or_catalogues(self):
+        root = Path(__file__).resolve().parent.parent
+        page = (root / "web/src/routes/+page.svelte").read_text(encoding="utf-8")
+        catalogues = "\n".join(
+            (root / f"web/messages/{locale}.json").read_text(encoding="utf-8")
+            for locale in ("en", "pt-BR")
+        )
+
+        for message_id in ("page_destination_ownership", "page_empty_storage"):
+            self.assertNotIn(message_id, page)
+            self.assertNotIn(message_id, catalogues)
 
     def test_frontend_icons_use_the_pinned_licensed_lucide_package(self):
         root = Path(__file__).resolve().parent.parent

@@ -4,6 +4,7 @@ import {
   applyLocale,
   formatDate,
   formatList,
+  formatMessage,
   formatNumber,
   formatPlural,
   formatRelativeDuration,
@@ -66,5 +67,18 @@ describe('localized presentation helpers', () => {
         { summary: 'Routes activated.' }
       )
     ).toContain('One active VPN connection was restarted');
+  });
+
+  it('localizes installation and route activation operation codes', () => {
+    browserGlobals();
+    applyLocale('pt-BR');
+
+    expect(
+      formatMessage('operation.sing_box.downloading', { version: '1.13.14' })
+    ).toBe('Baixando o sing-box 1.13.14');
+    expect(formatMessage('operation.routes.activating')).toContain(
+      'Ativando o serviço nativo do sing-box'
+    );
+    expect(formatMessage('operation.completed')).toBe('Operação concluída');
   });
 });

@@ -22,6 +22,7 @@ import {
   isBrowserSignIn,
   isContainerRunning,
   gatewayFields,
+  healthLabel,
   helperUpdateCopy,
   hostRoutingGuidance,
   pendingOperatorSignIn,
@@ -63,6 +64,15 @@ describe('connection setup status', () => {
     expect(connectionSetupStatus(operation('operation.image.importing'))).toBe('Preparing connection');
     expect(connectionSetupStatus(operation('operation.container.starting'))).toBe('Starting connection');
     expect(connectionSetupStatus(operation('operation.connection.testing'))).toBe('Checking connection');
+  });
+});
+
+describe('container health presentation', () => {
+  it('never exposes raw runtime health identifiers', () => {
+    expect(healthLabel('healthy')).toBe('Healthy');
+    expect(healthLabel('unhealthy')).toBe('Unhealthy');
+    expect(healthLabel('unexpected-runtime-value')).toBe('Unknown');
+    expect(healthLabel(null)).toBe('—');
   });
 });
 

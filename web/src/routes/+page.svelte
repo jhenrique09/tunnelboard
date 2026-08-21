@@ -918,7 +918,7 @@
       {#if displayedOperation}
         <div class="operation-banner" aria-live="polite">
           <span></span>
-          <div><strong>{formatMessage(displayedOperation.message_code, displayedOperation.message_arguments)}</strong><p>{displayedOperation.step.replaceAll('_', ' ')}</p></div>
+          <strong>{formatMessage(displayedOperation.message_code, displayedOperation.message_arguments)}</strong>
         </div>
       {/if}
 
@@ -945,7 +945,6 @@
                 <h2 id="vpn-title">{t('page_your_connections')}</h2>
               </div>
               <div class="route-actions">
-                <p>{t('page_destination_ownership')}</p>
                 {#if hasPendingRoutes}
                   <button
                     class="button apply"
@@ -1007,7 +1006,6 @@
               <h3>{t('page_empty_title')}</h3>
               <p>{t('page_empty_description')}</p>
               <button class="button" disabled={connectionActionsBusy} onclick={() => (showWizard = true)}>{t('page_add_first')}</button>
-              <small>{t('page_empty_storage')}</small>
             </div>
           {/if}
           </section>
@@ -1106,8 +1104,7 @@
 <style>
   .operation-banner { position: fixed; right: 1.2rem; bottom: 1.2rem; z-index: 15; display: flex; align-items: center; gap: 0.8rem; width: min(24rem, calc(100vw - 2.4rem)); padding: 0.9rem; border: 1px solid rgba(73, 229, 180, 0.35); background: rgba(8, 18, 25, 0.97); box-shadow: 0 1rem 4rem rgba(0, 0, 0, 0.4); }
   .operation-banner > span { width: 1.15rem; height: 1.15rem; flex: 0 0 auto; border: 2px solid var(--line); border-top-color: var(--mint); border-radius: 50%; animation: spin 0.8s linear infinite; }
-  .operation-banner strong { font-size: 0.76rem; }
-  .operation-banner p { margin: 0.2rem 0 0; color: var(--muted); font-size: 0.68rem; text-transform: capitalize; }
+  .operation-banner strong { font-size: 0.76rem; line-height: 1.4; }
   @media (prefers-reduced-motion: reduce) {
     .operation-banner > span { animation: none; }
   }
@@ -1118,7 +1115,6 @@
   .banner.success { border-color: rgba(73, 229, 180, 0.35); background: rgba(73, 229, 180, 0.06); }
   .banner.success strong { color: var(--mint); }
   .route-actions { display: flex; align-items: end; flex-direction: column; gap: 0.65rem; }
-  .route-actions p { max-width: 24rem; margin: 0; color: var(--muted); font-size: 0.76rem; text-align: right; }
   .route-recommendation { max-width: 27rem; color: var(--amber); font-size: 0.7rem; line-height: 1.4; text-align: right; }
   .inline-link { display: block; margin: 0.2rem 0 0 auto; padding: 0; border: 0; color: var(--blue); background: transparent; font-size: inherit; font-weight: 700; }
   .inline-link:hover { text-decoration: underline; text-underline-offset: 0.18rem; }
@@ -1136,7 +1132,7 @@
   .menu-label { display: inline-flex; align-items: center; gap: 0.55rem; }
   .menu-meta { font-size: 0.62rem; }
   .menu-separator { height: 1px; margin: 0.3rem 0; background: var(--line); }
-  @media (max-width: 760px) { .route-actions { align-items: start; } .route-actions p, .route-recommendation { text-align: left; } .inline-link { margin-left: 0; } }
+  @media (max-width: 760px) { .route-actions { align-items: start; } .route-recommendation { text-align: left; } .inline-link { margin-left: 0; } }
 </style>
 
 {#if showWizard}

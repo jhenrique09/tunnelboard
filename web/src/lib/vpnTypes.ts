@@ -164,6 +164,15 @@ export function fieldLabel(name: string): string {
   return FIELD_LABELS[name] ? t(FIELD_LABELS[name]) : name;
 }
 
+export function healthLabel(value: string | null): string {
+  const labels: Record<string, MessageId> = {
+    healthy: 'health_healthy',
+    unhealthy: 'health_unhealthy',
+    starting: 'health_starting'
+  };
+  return value ? t(labels[value] ?? 'health_unknown') : '—';
+}
+
 export function isSecretField(name: string): boolean {
   return name === 'password' || name === 'passphrase';
 }

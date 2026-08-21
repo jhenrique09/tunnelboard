@@ -36,7 +36,7 @@ class FakeRouteApply:
 
     def apply(self, _config_path, update):
         self.events.append(("apply", None))
-        update("reloading_sing_box", "Reloading sing-box")
+        update("reloading_sing_box", "operation.routes.activating")
         if self.error is not None:
             raise self.error
         return RouteApplyStatus(False, True, "same", "same")
