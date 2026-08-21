@@ -426,9 +426,23 @@ class DesktopApplication:
 
     def _preferences_changed(self, preferences: dict[str, object]) -> None:
         show_in_tray = preferences["show_in_tray"] is True
-        if self.tray is not None and isinstance(preferences.get("locale"), str):
-            self.tray.set_locale(str(preferences["locale"]))
-        self.desktop_scheduler(lambda: self._apply_tray_visibility(show_in_tray))
+        locale = (
+            str(preferences["locale"])
+            if isinstance(preferences.get("locale"), str)
+            else None
+        )
+        self.desktop_scheduler(
+            lambda: self._apply_desktop_preferences(show_in_tray, locale)
+        )
+
+    def _apply_desktop_preferences(
+        self,
+        show_in_tray: bool,
+        locale: str | None,
+    ) -> None:
+        self._apply_tray_visibility(show_in_tray)
+        if self.tray is not None and locale is not None:
+            self.tray.set_locale(locale)
 
     def _apply_tray_visibility(self, show_in_tray: bool) -> None:
         if show_in_tray:

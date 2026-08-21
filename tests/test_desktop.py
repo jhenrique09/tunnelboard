@@ -130,6 +130,7 @@ class FakeTray:
         self.options = options
         self.started = 0
         self.stopped = 0
+        self.locales = []
 
     def start(self, **_options):
         self.started += 1
@@ -139,6 +140,9 @@ class FakeTray:
 
     def notify(self, *_args):
         return None
+
+    def set_locale(self, locale):
+        self.locales.append(locale)
 
 
 class FakeInstance:
@@ -394,6 +398,23 @@ class DesktopApplicationTestCase(unittest.TestCase):
         self.assertIsNone(application.tray)
         self.assertEqual(tray.stopped, 1)
         self.assertTrue(application._on_closing())
+
+    def test_preference_callback_schedules_every_appkit_tray_change(self):
+        callbacks = []
+        application, _webview = self.application()
+        tray = FakeTray()
+        application.tray = tray
+        application.desktop_scheduler = callbacks.append
+
+        application._preferences_changed(
+            {"show_in_tray": True, "start_at_login": True, "locale": "pt-BR"}
+        )
+
+        self.assertEqual(tray.locales, [])
+        self.assertEqual(len(callbacks), 1)
+        callbacks[0]()
+        self.assertEqual(tray.locales, ["pt-BR"])
+        self.assertIs(application.tray, tray)
 
     def test_only_the_approved_asset_or_dev_origin_can_use_the_bridge(self):
         application, _webview = self.application()
