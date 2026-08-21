@@ -136,6 +136,20 @@ class DesktopBridgeTestCase(unittest.TestCase):
             {"show_in_tray": False, "start_at_login": True, "locale": "pt-BR"},
         )
 
+    def test_default_system_locale_does_not_block_login_start_update(self):
+        updated = self.bridge.invoke(
+            self.session.token,
+            self.correlation,
+            "update_application_preferences",
+            {"show_in_tray": True, "start_at_login": True, "locale": "system"},
+        )
+
+        self.assertTrue(updated["ok"])
+        self.assertEqual(
+            self.application.preference_update,
+            {"show_in_tray": True, "start_at_login": True, "locale": "system"},
+        )
+
     def test_missing_or_wrong_session_token_is_rejected(self):
         missing = self.bridge.invoke(None, self.correlation, "system", {})
         wrong = self.bridge.invoke("x" * 43, self.correlation, "system", {})

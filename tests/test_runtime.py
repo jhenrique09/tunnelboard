@@ -1,7 +1,9 @@
 import json
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from tunnelboard.errors import TunnelBoardError
 from tunnelboard.runtime import (
@@ -12,6 +14,7 @@ from tunnelboard.runtime import (
     inspect_docker,
     inspect_podman,
     inspect_runtime_availability,
+    runtime_executable,
 )
 
 
@@ -34,6 +37,23 @@ def response(arguments, stdout="", returncode=0, stderr=""):
 
 
 class RuntimeAdapterTestCase(unittest.TestCase):
+    def test_macos_graphical_app_finds_the_orbstack_cli_outside_path(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            home = Path(temporary)
+            docker = home / ".orbstack/bin/docker"
+            docker.parent.mkdir(parents=True)
+            docker.write_text("#!/bin/sh\n", encoding="utf-8")
+            docker.chmod(0o700)
+
+            with patch("tunnelboard.runtime.shutil.which", return_value=None):
+                discovered = runtime_executable(
+                    "docker",
+                    system="Darwin",
+                    home=home,
+                )
+
+        self.assertEqual(discovered, str(docker.resolve()))
+
     def test_a_stopped_orbstack_daemon_is_a_calm_runtime_state(self):
         failure = RuntimeUnavailableError(
             (

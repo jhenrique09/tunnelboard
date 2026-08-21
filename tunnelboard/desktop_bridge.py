@@ -372,7 +372,7 @@ class DesktopBridge:
     def _update_application_preferences(self, payload):
         if set(payload) != {"show_in_tray", "start_at_login", "locale"}:
             raise TunnelBoardError("application preferences payload is invalid")
-        locale = self._string(payload["locale"], "locale", 5)
+        locale = self._string(payload["locale"], "locale", 6)
         if locale not in {"system", "en", "pt-BR"}:
             raise TunnelBoardError("application locale is invalid")
         return self.application.update_application_preferences(

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+import platform
 import shutil
 import subprocess
 from dataclasses import dataclass
@@ -16,6 +18,44 @@ RunResult = subprocess.CompletedProcess[str]
 Runner = Callable[[Sequence[str]], RunResult]
 SUPPORTED_RUNTIMES = {"auto", "docker", "podman"}
 RuntimeState = Literal["ready", "stopped", "missing", "incompatible"]
+
+
+def runtime_executable(
+    kind: str,
+    *,
+    system: str | None = None,
+    home: Path | None = None,
+) -> str | None:
+    """Find a runtime CLI even when a graphical app has a minimal PATH."""
+    discovered = shutil.which(kind)
+    if discovered:
+        return discovered
+    if (system or platform.system()) != "Darwin":
+        return None
+
+    user_home = (home or Path.home()).resolve()
+    candidates = {
+        "docker": (
+            user_home / ".orbstack/bin/docker",
+            Path("/usr/local/bin/docker"),
+            Path("/opt/homebrew/bin/docker"),
+            Path("/Applications/OrbStack.app/Contents/MacOS/xbin/docker"),
+            Path("/Applications/Docker.app/Contents/Resources/bin/docker"),
+        ),
+        "podman": (
+            Path("/opt/homebrew/bin/podman"),
+            Path("/usr/local/bin/podman"),
+            Path("/opt/podman/bin/podman"),
+        ),
+    }.get(kind, ())
+    return next(
+        (
+            str(candidate)
+            for candidate in candidates
+            if candidate.is_file() and os.access(candidate, os.X_OK)
+        ),
+        None,
+    )
 
 
 @dataclass(frozen=True)
@@ -331,8 +371,8 @@ def inspect_podman(executable: str, runner: Runner = default_runner) -> RuntimeA
     )
 
 
-def _provider_hint(kind: str, message: str) -> str:
-    if kind == "docker" and "orbstack" in message.lower():
+def _provider_hint(kind: str, message: str, executable: str = "") -> str:
+    if kind == "docker" and "orbstack" in f"{executable} {message}".lower():
         return "orbstack"
     return kind
 
@@ -346,7 +386,7 @@ def resolve_runtime(preference: str = "auto", runner: Runner = default_runner) -
     candidates = [preference] if preference != "auto" else ["docker", "podman"]
     failures: list[RuntimeFailure] = []
     for kind in candidates:
-        executable = shutil.which(kind)
+        executable = runtime_executable(kind)
         if not executable:
             failures.append(RuntimeFailure(kind, "missing", "command not found", kind))
             continue
@@ -357,12 +397,22 @@ def resolve_runtime(preference: str = "auto", runner: Runner = default_runner) -
         except RuntimeProbeError as error:
             message = str(error)
             failures.append(
-                RuntimeFailure(kind, error.state, message, _provider_hint(kind, message))
+                RuntimeFailure(
+                    kind,
+                    error.state,
+                    message,
+                    _provider_hint(kind, message, executable),
+                )
             )
         except TunnelBoardError as error:
             message = str(error)
             failures.append(
-                RuntimeFailure(kind, "incompatible", message, _provider_hint(kind, message))
+                RuntimeFailure(
+                    kind,
+                    "incompatible",
+                    message,
+                    _provider_hint(kind, message, executable),
+                )
             )
     raise RuntimeUnavailableError(failures)
 
