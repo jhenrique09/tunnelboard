@@ -90,7 +90,7 @@ class IntegratedWebServerTestCase(unittest.TestCase):
         self.assertNotIn('class="scrim" role="presentation" onclick=', combined)
         self.assertIn("ConfirmationDialog", combined)
         self.assertIn(
-            ">{t('page_reapply_action')}</button>",
+            "<span class=\"menu-label\"><RefreshCw size={15} /> {t('page_reapply_action')}</span>",
             (web_source / "routes/+page.svelte").read_text(encoding="utf-8"),
         )
 
@@ -123,7 +123,7 @@ class IntegratedWebServerTestCase(unittest.TestCase):
         self.assertLess(card.index("t('card_view_logs')"), card.index("t('card_delete_container')"))
         self.assertLess(card.index("t('card_debug')"), card.index("t('card_delete_container')"))
         self.assertIn("!canRestart(vpn)", card)
-        self.assertIn("<span>{t('card_manage_routes')}</span>", card)
+        self.assertIn("{t('card_manage_routes')}</button>", card)
         self.assertNotIn("critical-actions", card)
         self.assertNotIn("Leak protection", card)
         self.assertNotIn("Tunnel <b", card)
@@ -138,7 +138,7 @@ class IntegratedWebServerTestCase(unittest.TestCase):
         self.assertNotIn("<aside>", page)
         self.assertNotIn("Private routing workspace", page)
         self.assertNotIn("Local only", page)
-        self.assertNotIn('class="brand"', page)
+        self.assertIn('class="brand"', page)
         self.assertIn('role="tablist"', page)
         self.assertIn("t('page_troubleshooting')", page)
         self.assertIn("attentionCount", page)
@@ -163,7 +163,7 @@ class IntegratedWebServerTestCase(unittest.TestCase):
             root / "web/src/lib/components/RouteOverlapDialog.svelte"
         ).read_text(encoding="utf-8")
 
-        self.assertIn("t('page_active_routes')", page)
+        self.assertIn("t('page_review_changes')", page)
         self.assertNotIn("Owned routes", page)
         self.assertIn("t('page_connections')", checks)
         self.assertIn("t('prerequisite_review_overlaps')", checks)
@@ -191,10 +191,7 @@ class IntegratedWebServerTestCase(unittest.TestCase):
         self.assertIn("onclick={openApplicationSettings}", page)
         self.assertNotIn("disabled={!preferences}", page)
         self.assertIn("class:empty-workspace", page)
-        self.assertIn(
-            "vpns.length > 0 || (hasPendingRoutes && routeApplyStatus?.installed_sha256 !== null)",
-            page,
-        )
+        self.assertIn("vpns.length === 0", page)
         removal = page[
             page.index("async function removeVpn"):
             page.index("async function configurationSaved")

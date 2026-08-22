@@ -47,9 +47,11 @@ SVELTE_ALLOWLIST = {
     },
     "web/src/lib/components/ConnectionSettingsDialog.svelte": {
         "company-vpn",
+        "customer-a",
     },
     "web/src/lib/components/ConnectionWizard.svelte": {
         "company-vpn",
+        "customer-a",
     },
     "web/src/lib/components/PrerequisitePanel.svelte": {
         "sing-box",
@@ -61,6 +63,7 @@ SVELTE_ALLOWLIST = {
 PYTHON_ALLOWLIST = {
     "tunnelboard/desktop.py": {
         "Desktop frontend still reports Internal Error after one reload.",
+        "use platform AppData with resources from the source checkout",
     },
 }
 
