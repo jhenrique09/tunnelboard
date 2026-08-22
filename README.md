@@ -175,7 +175,7 @@ using the platform `clients.json`, profiles, generated artifacts, logs, preferen
 and database:
 
 ```bash
-.venv/bin/python scripts/run-browser-dev-data.py
+.venv/bin/python scripts/run-browser-dev-app-data.py
 .venv/bin/python scripts/run-desktop-dev-app-data.py
 ```
 

@@ -74,7 +74,7 @@ class DevelopmentAppDataTestCase(unittest.TestCase):
 
     def test_dedicated_launchers_delegate_to_app_data_modes(self):
         cases = (
-            ("run-browser-dev-data.py", "run-browser-dev.py"),
+            ("run-browser-dev-app-data.py", "run-browser-dev.py"),
             ("run-desktop-dev-app-data.py", "run-desktop-dev.py"),
         )
         for launcher_name, target_name in cases:
