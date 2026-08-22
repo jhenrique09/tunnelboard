@@ -26,6 +26,14 @@ export type VpnStatus =
   | 'stopped'
   | 'unknown';
 
+export type DesktopWindowAction = 'minimize' | 'toggle_maximize' | 'close';
+export type DesktopWindowPlatform = 'macos' | 'windows' | 'linux';
+
+export interface DesktopWindowActionResult {
+  action: DesktopWindowAction;
+  maximized: boolean;
+}
+
 export interface SystemInfo {
   api_version: string;
   application_version: string;
@@ -33,6 +41,10 @@ export interface SystemInfo {
   bind_address: string | null;
   csrf_token: string | null;
   transport: 'http' | 'pywebview';
+  window_controls: {
+    enabled: boolean;
+    platform: DesktopWindowPlatform | null;
+  };
   locale_preference: 'system' | 'en' | 'pt-BR';
   effective_locale: 'en' | 'pt-BR';
 }

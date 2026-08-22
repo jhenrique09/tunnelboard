@@ -37,6 +37,7 @@ export function httpRequest(
   const challenge = encodeURIComponent(String(payload.challenge ?? ''));
   switch (operation) {
     case 'system': return { path: '/api/v1/system' };
+    case 'window_action': throw new Error('window_action_unavailable');
     case 'application_preferences': return { path: '/api/v1/preferences' };
     case 'update_application_preferences': return { path: '/api/v1/preferences', init: json('PUT', payload) };
     case 'drivers': return { path: '/api/v1/drivers' };

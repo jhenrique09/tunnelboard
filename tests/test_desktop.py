@@ -10,7 +10,11 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from tunnelboard.app_paths import ApplicationPaths, RuntimeEnvironment
-from tunnelboard.desktop import DesktopApplication, frozen_diagnostics
+from tunnelboard.desktop import (
+    DesktopApplication,
+    desktop_window_platform,
+    frozen_diagnostics,
+)
 from tunnelboard.desktop_logging import desktop_output
 from tunnelboard.errors import TunnelBoardError
 
@@ -48,6 +52,14 @@ class FakeWindow:
         self.hidden = 0
         self.restored = 0
         self.destroyed = 0
+        self.minimized_calls = 0
+        self.maximized_calls = 0
+        self.resized = []
+        self.moved = []
+        self.x = 120
+        self.y = 80
+        self.width = 1280
+        self.height = 820
         self.page_title = "TunnelBoard · Connections"
         self.loaded_urls = []
 
@@ -65,6 +77,18 @@ class FakeWindow:
 
     def destroy(self):
         self.destroyed += 1
+
+    def minimize(self):
+        self.minimized_calls += 1
+
+    def maximize(self):
+        self.maximized_calls += 1
+
+    def resize(self, width, height):
+        self.resized.append((width, height))
+
+    def move(self, x, y):
+        self.moved.append((x, y))
 
     def evaluate_js(self, _script):
         return self.page_title
@@ -233,6 +257,33 @@ class DesktopApplicationTestCase(unittest.TestCase):
             str(self.icon_path),
         )
         self.assertGreater(webview.window.shown, 0)
+        self.assertFalse(webview.created[2]["resizable"])
+        self.assertTrue(webview.created[2]["frameless"])
+        self.assertFalse(webview.created[2]["easy_drag"])
+
+    def test_desktop_window_platform_has_stable_frontend_names(self):
+        self.assertEqual(desktop_window_platform("Darwin"), "macos")
+        self.assertEqual(desktop_window_platform("Windows"), "windows")
+        self.assertEqual(desktop_window_platform("Linux"), "linux")
+
+    def test_window_controls_minimize_toggle_geometry_and_close(self):
+        application, _webview = self.application()
+        application.window = FakeWindow(application.url)
+
+        minimized = application._control_window("minimize")
+        maximized = application._control_window("toggle_maximize")
+        restored = application._control_window("toggle_maximize")
+        closed = application._control_window("close")
+
+        self.assertEqual(application.window.minimized_calls, 1)
+        self.assertEqual(application.window.maximized_calls, 1)
+        self.assertEqual(application.window.resized, [(1280, 820)])
+        self.assertEqual(application.window.moved, [(120, 80)])
+        self.assertEqual(application.window.destroyed, 1)
+        self.assertFalse(minimized["maximized"])
+        self.assertTrue(maximized["maximized"])
+        self.assertFalse(restored["maximized"])
+        self.assertEqual(closed["action"], "close")
 
     def test_tray_only_starts_with_the_window_hidden(self):
         application, webview = self.application(tray_only=True)

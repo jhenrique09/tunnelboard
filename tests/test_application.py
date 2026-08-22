@@ -90,6 +90,10 @@ class TunnelBoardApplicationTestCase(unittest.TestCase):
             application.system_info(transport="pywebview")["application_version"],
             "1.0",
         )
+        self.assertEqual(
+            application.system_info(transport="http")["window_controls"],
+            {"enabled": False, "platform": None},
+        )
         self.assertTrue(application.prerequisites()["ready"])
         self.assertEqual(calls, [(self.config, {})])
 

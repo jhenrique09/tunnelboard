@@ -50,10 +50,18 @@ class DesktopBridgeTestCase(unittest.TestCase):
         self.root = Path(self.temporary.name)
         self.application = StubApplication(self.root)
         self.session = DesktopSession("s" * 43)
+        self.window_actions = []
+
+        def window_action(action):
+            self.window_actions.append(action)
+            return {"action": action, "maximized": action == "toggle_maximize"}
+
         self.bridge = DesktopBridge(
             self.application,
             owner="window-a",
             session=self.session,
+            window_action=window_action,
+            window_platform="macos",
         )
         self.correlation = "request_12345678"
 
@@ -74,11 +82,41 @@ class DesktopBridgeTestCase(unittest.TestCase):
 
         self.assertTrue(success["ok"])
         self.assertEqual(success["result"]["transport"], "pywebview")
+        self.assertEqual(
+            success["result"]["window_controls"],
+            {"enabled": True, "platform": "macos"},
+        )
         self.assertFalse(failure["ok"])
         self.assertEqual(failure["error"]["code"], "error.invalid_request")
         self.assertEqual(failure["error"]["arguments"], {})
         self.assertFalse(refused["ok"])
         self.assertNotIn("filesystem", str(refused))
+
+    def test_window_actions_are_allowlisted_and_payloads_are_exact(self):
+        accepted = self.bridge.invoke(
+            self.session.token,
+            self.correlation,
+            "window_action",
+            {"action": "toggle_maximize"},
+        )
+        unknown = self.bridge.invoke(
+            self.session.token,
+            self.correlation,
+            "window_action",
+            {"action": "move"},
+        )
+        extra = self.bridge.invoke(
+            self.session.token,
+            self.correlation,
+            "window_action",
+            {"action": "close", "target": "other"},
+        )
+
+        self.assertTrue(accepted["ok"])
+        self.assertTrue(accepted["result"]["maximized"])
+        self.assertFalse(unknown["ok"])
+        self.assertFalse(extra["ok"])
+        self.assertEqual(self.window_actions, ["toggle_maximize"])
 
     def test_unexpected_desktop_failure_is_generic_to_the_ui_and_keeps_a_stack_trace(self):
         self.bridge._operations["system"] = lambda _payload: (_ for _ in ()).throw(

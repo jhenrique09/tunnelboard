@@ -40,6 +40,8 @@ class DesktopBridge:
         shells: DesktopShellManager | None = None,
         origin_checker: Callable[[], bool] | None = None,
         external_opener: Callable[[str], Any] = webbrowser.open,
+        window_action: Callable[[str], Mapping[str, object]] | None = None,
+        window_platform: str | None = None,
     ) -> None:
         if not owner:
             raise ValueError("desktop bridge owner must not be empty")
@@ -50,8 +52,11 @@ class DesktopBridge:
         self.shells = shells or DesktopShellManager(application.open_shell)
         self.origin_checker = origin_checker or (lambda: True)
         self.external_opener = external_opener
+        self.window_action = window_action
+        self.window_platform = window_platform
         self._operations: dict[str, Callable[[dict[str, Any]], Any]] = {
-            "system": lambda _payload: application.system_info(transport="pywebview"),
+            "system": self._system_info,
+            "window_action": self._window_action,
             "application_preferences": lambda _payload: application.application_preferences(),
             "update_application_preferences": self._update_application_preferences,
             "drivers": lambda _payload: application.drivers(),
@@ -82,6 +87,22 @@ class DesktopBridge:
             "stop_routing_service": lambda _payload: application.stop_routing_service(),
             "uninstall_routing_service": lambda _payload: application.uninstall_routing_service(),
         }
+
+    def _system_info(self, _payload: dict[str, Any]) -> dict[str, object]:
+        information = dict(self.application.system_info(transport="pywebview"))
+        information["window_controls"] = {
+            "enabled": self.window_action is not None,
+            "platform": self.window_platform if self.window_action is not None else None,
+        }
+        return information
+
+    def _window_action(self, payload: dict[str, Any]) -> Mapping[str, object]:
+        if set(payload) != {"action"} or self.window_action is None:
+            raise TunnelBoardError("desktop window action is unavailable")
+        action = payload.get("action")
+        if action not in {"minimize", "toggle_maximize", "close"}:
+            raise TunnelBoardError("desktop window action is invalid")
+        return self.window_action(action)
 
     @property
     def session_token(self) -> str:

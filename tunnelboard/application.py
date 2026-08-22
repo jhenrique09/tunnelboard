@@ -283,6 +283,7 @@ class TunnelBoardApplication:
             "bind_address": None if transport == "pywebview" else "127.0.0.1",
             "csrf_token": "" if transport == "pywebview" else None,
             "transport": transport,
+            "window_controls": {"enabled": False, "platform": None},
             "locale_preference": preference,
             "effective_locale": effective_locale(
                 preference, accept_language=accept_language

@@ -53,6 +53,15 @@ def desktop_backend(system: str | None = None) -> str:
         raise TunnelBoardError(f"desktop mode is not supported on {selected}") from error
 
 
+def desktop_window_platform(system: str | None = None) -> str:
+    """Return the stable frontend name for the active native window backend."""
+    selected = system or platform.system()
+    try:
+        return {"Darwin": "macos", "Windows": "windows", "Linux": "linux"}[selected]
+    except KeyError as error:
+        raise TunnelBoardError(f"desktop mode is not supported on {selected}") from error
+
+
 def schedule_desktop_callback(callback: Callable[[], None]) -> None:
     """Run Cocoa work on its main thread and other backends immediately."""
     if platform.system() != "Darwin":
@@ -166,6 +175,8 @@ class DesktopApplication:
         self._dock_hidden = False
         self._frontend_load_confirmed = False
         self._frontend_load_recovery_attempted = False
+        self._window_maximized = False
+        self._window_geometry: tuple[int, int, int, int] | None = None
         self._approved_origin: tuple[str, str, int | None] | None = None
         self._macos_termination_delegate: Any | None = None
 
@@ -206,6 +217,8 @@ class DesktopApplication:
                 self.application,
                 owner=secrets.token_urlsafe(24),
                 origin_checker=self._origin_allowed,
+                window_action=self._control_window,
+                window_platform=desktop_window_platform(),
             )
             self.window = webview.create_window(
                 "TunnelBoard",
@@ -214,6 +227,9 @@ class DesktopApplication:
                 width=1280,
                 height=820,
                 min_size=(900, 620),
+                resizable=False,
+                frameless=True,
+                easy_drag=False,
                 hidden=self.tray_only,
                 confirm_close=False,
                 background_color="#071017",
@@ -255,8 +271,41 @@ class DesktopApplication:
         try:
             self.window.show()
             self.window.restore()
+            self._window_maximized = False
+            self._window_geometry = None
         except Exception:
             pass
+
+    def _control_window(self, action: str) -> dict[str, object]:
+        """Perform one allowlisted native window action for the trusted SPA."""
+        window = self.window
+        if window is None:
+            raise TunnelBoardError("desktop window is unavailable")
+        if action == "minimize":
+            window.minimize()
+        elif action == "toggle_maximize":
+            if self._window_maximized:
+                window.restore()
+                if self._window_geometry is not None:
+                    x, y, width, height = self._window_geometry
+                    window.resize(width, height)
+                    window.move(x, y)
+                self._window_maximized = False
+                self._window_geometry = None
+            else:
+                self._window_geometry = (
+                    window.x,
+                    window.y,
+                    window.width,
+                    window.height,
+                )
+                window.maximize()
+                self._window_maximized = True
+        elif action == "close":
+            window.destroy()
+        else:
+            raise TunnelBoardError("desktop window action is invalid")
+        return {"action": action, "maximized": self._window_maximized}
 
     def quit(self) -> None:
         """End the desktop presentation without changing the network state."""

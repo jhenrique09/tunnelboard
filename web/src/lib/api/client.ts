@@ -6,6 +6,8 @@ import type {
   DriverInfo,
   DiagnosticResult,
   DiagnosticTool,
+  DesktopWindowAction,
+  DesktopWindowActionResult,
   HostTunProvider,
   NativeServiceLogs,
   PrerequisiteReport,
@@ -75,6 +77,10 @@ export class TunnelBoardClient {
 
   system(): Promise<SystemInfo> {
     return this.request('system');
+  }
+
+  windowAction(action: DesktopWindowAction): Promise<DesktopWindowActionResult> {
+    return this.request('window_action', { action });
   }
 
   applicationPreferences(): Promise<ApplicationPreferences> {

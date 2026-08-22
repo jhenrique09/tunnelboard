@@ -6,6 +6,8 @@
     AuthChallenge,
     ApplicationPreferences,
     ContainerRuntimeStatus,
+    DesktopWindowAction,
+    DesktopWindowActionResult,
     DriverInfo,
     HostTunProvider,
     OperationRecord,
@@ -31,6 +33,7 @@
   import ServiceLogsDialog from '$lib/components/ServiceLogsDialog.svelte';
   import VpnCard from '$lib/components/VpnCard.svelte';
   import VpnDetailsPanel from '$lib/components/VpnDetailsPanel.svelte';
+  import WindowControls from '$lib/components/WindowControls.svelte';
   import {
     VPN_STATUS_POLL_INTERVAL_MS,
     shouldPollVpnStatus,
@@ -136,6 +139,11 @@
     hostRoutingGuidance(singBoxBinaryReady, routingHelperUpdateRequired)
   );
   const focusedVpn = $derived(vpns.find((vpn) => vpn.id === focusedVpnId) ?? null);
+  const windowControls = $derived(
+    systemInfo?.window_controls.enabled && systemInfo.window_controls.platform
+      ? systemInfo.window_controls
+      : null
+  );
   const attentionVpns = $derived(vpns.filter((vpn) =>
     pendingOperatorSignIn(vpn) !== null ||
     vpn.status === 'failed' || vpn.status === 'untrusted' || vpn.status === 'degraded' ||
@@ -168,6 +176,18 @@
       unsupported: 'host_provider_unsupported'
     };
     return t(labels[provider.kind] ?? 'host_provider_generic');
+  }
+
+  async function controlDesktopWindow(
+    action: DesktopWindowAction
+  ): Promise<DesktopWindowActionResult | null> {
+    try {
+      return await client.windowAction(action);
+    } catch (reason) {
+      failureTitle = t('window_action_failed_title');
+      failure = userFacingError(reason, t('window_action_failed'));
+      return null;
+    }
   }
   const hasPendingRoutes = $derived(
     routeApplyStatus?.pending ?? vpns.some((vpn) => vpn.routes_pending_apply)
@@ -868,8 +888,15 @@
 
 <div class="shell">
   <main id="dashboard">
-    <div class="workspace-bar">
-      <div class="brand"><img src="./favicon-32.png" alt="" /><span>{t('app_name')}</span></div>
+    <div
+      class="workspace-bar"
+      class:desktop-window={Boolean(windowControls)}
+      class:right-window-controls={Boolean(windowControls && windowControls.platform !== 'macos')}
+    >
+      {#if windowControls?.platform === 'macos'}
+        <WindowControls platform={windowControls.platform} onaction={controlDesktopWindow} />
+      {/if}
+      <div class="brand" class:pywebview-drag-region={Boolean(windowControls)}><img src="./favicon-32.png" alt="" /><span>{t('app_name')}</span></div>
       <div class="tabs" aria-label={t('page_workspace')} role="tablist">
         <button role="tab" aria-selected={activeTab === 'connections'} class:active={activeTab === 'connections'} onclick={() => (activeTab = 'connections')}>{t('page_connections')}</button>
         <button role="tab" aria-selected={activeTab === 'troubleshooting'} class:active={activeTab === 'troubleshooting'} onclick={() => (activeTab = 'troubleshooting')}>
@@ -877,6 +904,7 @@
           {#if attentionCount > 0}<span class="attention" aria-label={t('page_attention_count', { count: attentionCount })}>{attentionCount}</span>{/if}
         </button>
       </div>
+      <div class="window-drag-region" class:pywebview-drag-region={Boolean(windowControls)} aria-hidden="true"></div>
       <div class="workspace-actions">
         {#if activeTab === 'connections'}
           <button
@@ -911,6 +939,9 @@
           </div>
         </details>
       </div>
+      {#if windowControls?.platform === 'windows' || windowControls?.platform === 'linux'}
+        <WindowControls platform={windowControls.platform} onaction={controlDesktopWindow} />
+      {/if}
     </div>
 
     <div

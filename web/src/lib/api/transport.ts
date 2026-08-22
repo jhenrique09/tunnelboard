@@ -3,6 +3,7 @@ import { formatMessage } from '$lib/i18n';
 
 export type OperationName =
   | 'system'
+  | 'window_action'
   | 'application_preferences'
   | 'update_application_preferences'
   | 'drivers'

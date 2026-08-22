@@ -61,6 +61,24 @@ describe('PyWebViewTransport', () => {
     });
   });
 
+  it('sends desktop window actions only through the authenticated bridge', async () => {
+    const invoke = vi.fn(async () =>
+      envelope({ action: 'minimize', maximized: false })
+    );
+    const api = { invoke } as unknown as DesktopBootstrap['api'];
+    const transport = new PyWebViewTransport({ token: 'session-token', api });
+
+    await expect(
+      transport.request('window_action', { action: 'minimize' })
+    ).resolves.toEqual({ action: 'minimize', maximized: false });
+    expect(invoke).toHaveBeenCalledWith(
+      'session-token',
+      expect.any(String),
+      'window_action',
+      { action: 'minimize' }
+    );
+  });
+
   it('waits until pywebview has injected the handshake method', async () => {
     const originalWindow = globalThis.window;
     const bridgeWindow = new EventTarget() as Window;
