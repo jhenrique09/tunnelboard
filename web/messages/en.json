@@ -567,7 +567,7 @@
   "diagnostics_response_truncated": "Response body · first 1000 characters",
   "diagnostics_binary_response": "The response is not text. Download it to inspect the original bytes.",
   "diagnostics_download": "Download {name}",
-  "diagnostics_empty": "Run a command to see its bounded output here.",
+  "diagnostics_empty": "Command output will appear in this section.",
   "prerequisite_running": "Running",
   "prerequisite_update_required": "Update required",
   "prerequisite_not_configured": "Not configured",

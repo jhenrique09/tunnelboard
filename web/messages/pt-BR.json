@@ -567,7 +567,7 @@
   "diagnostics_response_truncated": "Corpo da resposta · primeiros 1000 caracteres",
   "diagnostics_binary_response": "A resposta não é texto. Baixe-a para inspecionar os bytes originais.",
   "diagnostics_download": "Baixar {name}",
-  "diagnostics_empty": "Execute um comando para ver aqui sua saída limitada.",
+  "diagnostics_empty": "O resultado do comando será exibido nesta seção.",
   "prerequisite_running": "Em execução",
   "prerequisite_update_required": "Atualização necessária",
   "prerequisite_not_configured": "Não configurado",
