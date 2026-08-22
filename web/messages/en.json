@@ -543,6 +543,7 @@
   "page_review_changes": "See what changes",
   "page_updated_at": "Updated at {time}",
   "page_connection_details": "Connection details",
+  "page_connection_details_close": "Close connection details",
   "diagnostics_shell": "Shell",
   "diagnostics_ping": "Ping",
   "diagnostics_traceroute": "Trace route",

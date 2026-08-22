@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { X } from '@lucide/svelte';
   import type { VpnSummary } from '$lib/api/types';
   import { authPrompt, healthLabel, pendingOperatorSignIn } from '$lib/vpnTypes';
   import { formatMessage, formatNumber, formatRelativeDuration, t, type MessageId } from '$lib/i18n';
@@ -12,7 +13,8 @@
     onlogs,
     ondebug,
     onconfigure,
-    onremove
+    onremove,
+    onclose
   }: {
     vpn: VpnSummary;
     now: number;
@@ -23,6 +25,7 @@
     ondebug: (vpn: VpnSummary) => void;
     onconfigure: (vpn: VpnSummary) => void;
     onremove: (vpn: VpnSummary) => void;
+    onclose: () => void;
   } = $props();
 
   const statusMessages: Record<string, MessageId> = {
@@ -55,8 +58,11 @@
 
 <aside aria-label={t('page_connection_details')}>
   <div class="identity">
-    <h2>{vpn.name}</h2>
-    <p class:connected={vpn.status === 'connected'} class:warning={vpn.status === 'auth_required' || vpn.status === 'degraded'} class:error={vpn.status === 'failed' || vpn.status === 'untrusted'}>{statusCopy()}</p>
+    <div>
+      <h2>{vpn.name}</h2>
+      <p class:connected={vpn.status === 'connected'} class:warning={vpn.status === 'auth_required' || vpn.status === 'degraded'} class:error={vpn.status === 'failed' || vpn.status === 'untrusted'}>{statusCopy()}</p>
+    </div>
+    <button class="icon-button close-details" aria-label={t('page_connection_details_close')} onclick={onclose}><X size={17} /></button>
   </div>
 
   <dl class="facts">
@@ -102,8 +108,10 @@
 
 <style>
   aside { display: flex; width: 24.5rem; flex: 0 0 auto; flex-direction: column; padding: 1.625rem 1.5rem 1.5rem; border-left: 1px solid var(--line); background: var(--card); }
-  .identity h2 { font-size: 1.375rem; line-height: 1.875rem; font-weight: 500; }
+  .identity { display: grid; min-width: 0; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 1rem; }
+  .identity h2 { font-size: 1.375rem; line-height: 1.875rem; font-weight: 500; overflow-wrap: anywhere; }
   .identity p { margin: 0.375rem 0 0; color: var(--ink2); font-size: 0.84rem; line-height: 1.35; }
+  .identity .close-details { margin: -0.2rem -0.35rem 0 0; }
   .identity p.connected, dd.connected { color: var(--ok); }
   .identity p.warning { color: var(--warn); }
   .identity p.error { color: var(--danger); }

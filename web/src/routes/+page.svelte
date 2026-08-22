@@ -1053,6 +1053,7 @@
                   ondebug={openDiagnostics}
                   onconfigure={(item) => (vpnToConfigure = item)}
                   onremove={(item) => (vpnToRemove = item)}
+                  onclose={() => (focusedVpnId = '')}
                 />
               {/if}
             </div>
