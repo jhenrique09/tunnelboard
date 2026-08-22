@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { Info, Moon, Network, Plus, RefreshCw, Settings, Sun } from '@lucide/svelte';
+  import { Info, Network, Plus, RefreshCw, Settings } from '@lucide/svelte';
   import { TunnelBoardClient } from '$lib/api/client';
   import type {
     AuthChallenge,
@@ -40,7 +40,7 @@
   import { userFacingError } from '$lib/userError';
   import { hostRoutingGuidance, identityWarning, pendingOperatorSignIn } from '$lib/vpnTypes';
   import { applyLocale, formatMessage, formatPlural, formatTime, t, type MessageId } from '$lib/i18n';
-  import { applyThemePreference, initializeTheme, themePreference, toggleTheme, type ThemePreference } from '$lib/theme';
+  import { applyThemePreference, initializeTheme, themePreference, type ThemePreference } from '$lib/theme';
 
   const INFORMATION_BANNER_TIMEOUT_MS = 5_000;
   const client = new TunnelBoardClient();
@@ -89,7 +89,7 @@
   let applicationMenuOpen = $state(false);
   let loadingPreferences = $state(false);
   let preferencesRequest: Promise<void> | null = null;
-  let activeTheme = $state(initializeTheme());
+  initializeTheme();
   let currentThemePreference = $state<ThemePreference>(themePreference());
   let confirmation = $state<{
     eyebrow?: string;
@@ -259,11 +259,6 @@
     if (pendingVpn) openRoutes(pendingVpn);
   }
 
-  function switchTheme() {
-    activeTheme = toggleTheme(activeTheme);
-    currentThemePreference = activeTheme;
-  }
-
   function refreshApplicationPreferences(reportFailure = true): Promise<void> {
     if (preferencesRequest) return preferencesRequest;
     loadingPreferences = true;
@@ -331,7 +326,7 @@
       preferences = await client.updateApplicationPreferences(nextPreferences);
       applyLocale(preferences.locale, systemInfo?.effective_locale);
       currentThemePreference = nextTheme;
-      activeTheme = applyThemePreference(nextTheme);
+      applyThemePreference(nextTheme);
       settingsOpen = false;
       noticeTitle = t('page_settings_saved');
       notice = t('page_settings_saved_description');
@@ -883,10 +878,6 @@
         </button>
       </div>
       <div class="workspace-actions">
-        <button class="theme-button" onclick={switchTheme} aria-label={activeTheme === 'light' ? t('theme_switch_to_dark') : t('theme_switch_to_light')}>
-          {#if activeTheme === 'light'}<Moon class="theme-icon" size={15} />{:else}<Sun class="theme-icon" size={15} />{/if}
-          <span class="theme-label">{activeTheme === 'light' ? t('theme_switch_to_dark') : t('theme_switch_to_light')}</span>
-        </button>
         {#if activeTab === 'connections'}
           <button
             class="button add-connection"

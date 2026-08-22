@@ -126,7 +126,7 @@
   article:hover { background: var(--sunk); }
   article.selected { background: var(--card); box-shadow: 0 0 0 1px var(--line); }
   article.runtime-unavailable { opacity: 0.58; }
-  .selection { display: grid; min-width: 0; grid-template-columns: minmax(0, 1fr) 13rem; align-items: center; gap: 1rem; padding: 0; border: 0; color: var(--ink); background: transparent; text-align: left; }
+  .selection { display: grid; min-width: 0; grid-template-columns: minmax(0, 1fr) minmax(16rem, 24rem); align-items: center; gap: 1rem; padding: 0; border: 0; color: var(--ink); background: transparent; text-align: left; }
   .identity { display: flex; min-width: 0; align-items: center; gap: 0.58rem; }
   .state-dot { width: 7px; height: 7px; flex: 0 0 auto; border-radius: 50%; background: transparent; }
   .state-dot.connected { background: var(--ok); }
@@ -134,7 +134,7 @@
   .identity-copy, .state-copy { display: flex; min-width: 0; flex-direction: column; gap: 0.2rem; }
   .identity-copy strong { overflow: hidden; font-size: 0.94rem; font-weight: 500; letter-spacing: -0.005em; text-overflow: ellipsis; white-space: nowrap; }
   .identity-copy small, .state-copy small { overflow: hidden; color: var(--ink3); font-size: 0.78rem; font-weight: 400; text-overflow: ellipsis; white-space: nowrap; }
-  .state-copy strong { overflow: hidden; color: var(--ink2); font-size: 0.82rem; font-weight: 400; text-overflow: ellipsis; white-space: nowrap; }
+  .state-copy strong { color: var(--ink2); font-size: 0.82rem; font-weight: 400; line-height: 1.4; overflow-wrap: anywhere; }
   .state-copy strong.connected { color: var(--ok); }
   .state-copy strong.warning { color: var(--warn); }
   .state-copy strong.error { color: var(--danger); }

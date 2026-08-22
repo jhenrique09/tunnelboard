@@ -151,9 +151,6 @@ main {
 .tabs button.active::after { background: var(--ink); }
 .attention { width: 5px; height: 5px; min-width: 5px; padding: 0; border-radius: 50%; color: transparent; background: var(--warn); font-size: 0; }
 .workspace-actions { display: flex; flex: 1; align-items: center; justify-content: flex-end; gap: 0.55rem; }
-.theme-button { display: inline-flex; height: 2rem; align-items: center; gap: 0.4rem; padding: 0 0.75rem; border: 1px solid var(--line2); border-radius: 8px; color: var(--ink2); background: transparent; font-size: 0.8125rem; }
-.theme-button .theme-icon { display: none; }
-.theme-button:hover { color: var(--ink); border-color: var(--ink3); }
 .add-connection { min-height: 2rem; padding: 0.4rem 0.95rem; font-size: 0.84rem; }
 .content { display: grid; gap: 1.25rem; min-height: 40rem; padding: 0; }
 .content.troubleshooting-content { padding: 1.875rem 2rem 2rem; }
@@ -196,9 +193,6 @@ body .dialog.dialog small { color: var(--ink3); }
   .workspace-actions { order: 2; }
   .tabs { order: 3; width: 100%; height: 2.6rem; }
   .tabs button { flex: 1; justify-content: center; }
-  .theme-button { width: 2rem; justify-content: center; overflow: hidden; padding: 0; }
-  .theme-button .theme-icon { display: block; }
-  .theme-label { display: none; }
   .add-connection span { display: none; }
   body .scrim.scrim { padding: 0.75rem; }
   body .dialog.dialog header, body .dialog.dialog footer, body .dialog.dialog .body { padding-inline: 1.25rem; }
