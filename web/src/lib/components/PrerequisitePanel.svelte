@@ -6,10 +6,11 @@
   import { formatList, formatNumber, t, type MessageId } from '$lib/i18n';
 
   let {
-    report, busy, oncheck, oninstall, onsetup, onstop, onuninstall, onlogs, onoverlaps
+    report, busy, checking, oncheck, oninstall, onsetup, onstop, onuninstall, onlogs, onoverlaps
   }: {
     report: PrerequisiteReport;
     busy: boolean;
+    checking: boolean;
     oncheck: () => void;
     oninstall: (version: string) => void;
     onsetup: () => void;
@@ -137,7 +138,10 @@
       <h2 id="system-health-title">{t('page_system_health')}</h2>
       <p>{t('prerequisite_description')}</p>
     </div>
-    <button class="button secondary" disabled={busy} onclick={oncheck}>{t('prerequisite_check_again')}</button>
+    <button class="button secondary check-again" disabled={busy} aria-busy={checking} onclick={oncheck}>
+      {#if checking}<span class="button-spinner" aria-hidden="true"></span>{/if}
+      {t('prerequisite_check_again')}
+    </button>
   </div>
 
   <article class="routing-service">
@@ -230,6 +234,8 @@
   .section-heading { display: flex; align-items: end; justify-content: space-between; gap: 1rem; }
   .section-heading h2 { font-size: 1.2rem; font-weight: 400; }
   .section-heading p:not(.eyebrow) { max-width: 40rem; margin: 0.4rem 0 0; color: var(--ink2); font-size: 0.82rem; line-height: 1.5; }
+  .check-again { min-width: 10.5rem; }
+  .button-spinner { width: .8rem; height: .8rem; flex: 0 0 auto; border: 2px solid var(--line2); border-top-color: var(--acc); border-radius: 50%; animation: spin .8s linear infinite; }
   .routing-service { display: grid; grid-template-columns: minmax(15rem, .9fr) minmax(16rem, 1.15fr) minmax(14rem, .8fr); gap: 1.5rem; align-items: center; padding: 1.25rem; border: 1px solid var(--line); border-radius: 10px; background: var(--card); }
   .service-overview { display: flex; align-items: flex-start; gap: 1rem; }
   .service-icon { display: grid; flex: 0 0 auto; place-items: center; width: 2.8rem; height: 2.8rem; border-radius: 10px; color: var(--acc); background: var(--acc-soft); }
@@ -258,6 +264,8 @@
   .check-grid small { display: block; margin-top: .65rem; color: var(--ink3); font-size: .72rem; line-height: 1.45; }
   .overlap-summary { margin-top: .75rem; padding-top: .7rem; border-top: 1px solid var(--line); }
   .overlap-summary small { margin: 0 0 .25rem; color: var(--warn); font-size: .68rem; font-weight: 500; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .button-spinner { animation-duration: 2.4s; } }
   .overlap-summary p { color: var(--ink); font-size: .75rem; overflow-wrap: anywhere; }
   .review-action { display: inline-flex; align-items: center; gap: .25rem; margin-top: .75rem; padding: 0; border: 0; color: var(--acc); background: transparent; font-size: .72rem; font-weight: 500; }
   .review-action:hover:not(:disabled) { color: var(--ink); }

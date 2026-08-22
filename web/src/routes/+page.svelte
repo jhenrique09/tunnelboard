@@ -996,19 +996,18 @@
             <Settings size={17} />
           </summary>
           <div class="application-menu-popover">
-            <button onclick={() => { applicationMenuOpen = false; aboutOpen = true; }}><span class="menu-label"><Info size={15} /> {t('about_title')}</span></button>
-            <button disabled title={t('page_updates_future')}><span class="menu-label"><RefreshCw size={15} /> {t('page_check_updates')}</span><span class="menu-meta">{t('page_coming_soon')}</span></button>
-            <div class="menu-separator"></div>
-            <button
-              aria-busy={loadingPreferences}
-              onclick={openApplicationSettings}
-            ><span class="menu-label"><Settings size={15} /> {t('settings_title')}</span></button>
-            <div class="menu-separator"></div>
             <button
               disabled={connectionActionsBusy || !singBoxServiceReady}
               title={!singBoxServiceReady ? t('page_routing_must_run_reapply') : undefined}
               onclick={() => { applicationMenuOpen = false; void applyRoutes(true); }}
             ><span class="menu-label"><RefreshCw size={15} /> {t('page_reapply_action')}</span></button>
+            <button
+              aria-busy={loadingPreferences}
+              onclick={openApplicationSettings}
+            ><span class="menu-label"><Settings size={15} /> {t('settings_title')}</span></button>
+            <div class="menu-separator"></div>
+            <button disabled title={t('page_updates_future')}><span class="menu-label"><RefreshCw size={15} /> {t('page_check_updates')}</span><span class="menu-meta">{t('page_coming_soon')}</span></button>
+            <button onclick={() => { applicationMenuOpen = false; aboutOpen = true; }}><span class="menu-label"><Info size={15} /> {t('about_title')}</span></button>
           </div>
         </details>
       </div>
@@ -1096,6 +1095,7 @@
                     {/if}
                   </p>
                   <div class="overview-actions">
+                    {#if latestVpnUpdate}<small>{t('page_updated_at', { time: formatTime(latestVpnUpdate) })}</small>{/if}
                     {#if hasPendingRoutes}
                       <button
                         class="apply-routes"
@@ -1105,8 +1105,6 @@
                       >{t(pendingRouteCount === 1 ? 'page_apply_route_count_one' : 'page_apply_route_count_other', { count: pendingRouteCount })}</button>
                       <button class="review-routes" onclick={reviewRouteChanges}>{t('page_review_changes')}</button>
                     {/if}
-                    <span></span>
-                    {#if latestVpnUpdate}<small>{t('page_updated_at', { time: formatTime(latestVpnUpdate) })}</small>{/if}
                   </div>
                   {#if hasPendingRoutes && !singBoxServiceReady}
                     <div class="route-guidance">
@@ -1189,6 +1187,7 @@
             <PrerequisitePanel
               report={prerequisites}
               busy={checking || connectionActionsBusy}
+              {checking}
               oncheck={check}
               oninstall={installSingBox}
               onsetup={setupSingBoxService}
@@ -1291,7 +1290,6 @@
   .overview > p { max-width: 42rem; margin: 0; color: var(--ink); font-size: 1.18rem; line-height: 1.75rem; letter-spacing: -0.01em; text-wrap: pretty; }
   .overview > p span.warning { color: var(--warn); }
   .overview-actions { display: flex; align-items: center; gap: 0.85rem; margin-top: 0.75rem; }
-  .overview-actions > span { flex: 1; }
   .overview-actions small { color: var(--ink3); font-size: 0.76rem; }
   .apply-routes { height: 1.875rem; padding: 0 0.8rem; border: 0; border-radius: 8px; color: var(--acc); background: var(--acc-soft); font-size: 0.8rem; font-weight: 500; }
   .apply-routes:hover:not(:disabled) { filter: brightness(0.97); }
@@ -1320,7 +1318,7 @@
   .menu-separator { height: 1px; margin: 0.3rem 0; background: var(--line); }
   @media (prefers-reduced-motion: reduce) { .operation-banner > span { animation: none; } }
   @media (max-width: 980px) { .connections-workspace { flex-direction: column; } }
-  @media (max-width: 640px) { .connection-list { padding: 1.25rem 0.85rem; } .overview-actions { flex-wrap: wrap; } .overview-actions > span { display: none; } .overview-actions small { width: 100%; } }
+  @media (max-width: 640px) { .connection-list { padding: 1.25rem 0.85rem; } .overview-actions { flex-wrap: wrap; } .overview-actions small { width: 100%; } }
 </style>
 
 {#if showWizard}
