@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
   applyLocale,
+  formatClockDuration,
   formatDate,
   formatList,
   formatMessage,
@@ -9,6 +10,7 @@ import {
   formatPlural,
   formatRelativeDuration,
   formatTime,
+  initializeLocale,
   t
 } from './i18n';
 
@@ -42,6 +44,22 @@ describe('localized presentation helpers', () => {
     expect(document.documentElement.lang).toBe('en');
   });
 
+  it('preserves the resolved system locale across a webview reload', () => {
+    const values = new Map<string, string>();
+    vi.stubGlobal('navigator', { languages: ['pt-BR'] });
+    vi.stubGlobal('document', { documentElement: { lang: '', dir: '' } });
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => values.set(key, value)
+    });
+
+    applyLocale('system', 'en');
+    document.documentElement.lang = '';
+
+    expect(initializeLocale()).toBe('en');
+    expect(document.documentElement.lang).toBe('en');
+  });
+
   it('uses Intl for number, date, duration, and list presentation', () => {
     browserGlobals();
     applyLocale('pt-BR');
@@ -69,6 +87,12 @@ describe('localized presentation helpers', () => {
         { summary: 'Routes activated.' }
       )
     ).toContain('One active VPN connection was restarted');
+  });
+
+  it('formats connection uptime as a stable clock', () => {
+    expect(formatClockDuration(0)).toBe('00:00:00');
+    expect(formatClockDuration(3723.9)).toBe('01:02:03');
+    expect(formatClockDuration(-10)).toBe('00:00:00');
   });
 
   it('localizes installation and route activation operation codes', () => {

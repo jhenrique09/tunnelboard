@@ -889,7 +889,7 @@ class StoredCredentialTest(unittest.TestCase):
             )
 
     def test_a_password_challenge_is_answered_without_the_operator(self):
-        self.store.replace(self.reference, VpnCredential("ana", "s3cret"))
+        self.store.replace(self.reference, VpnCredential("operator", "s3cret"))
         coordinator = AuthCoordinator(FakeTunnelAdapter(), self.store)
         answer = coordinator._answer_from_store(
             self.client, Challenge("p" * 22, AuthMethod.PASSWORD, "driver.auth.credentials_required")
@@ -1045,6 +1045,34 @@ class CoordinatorTest(unittest.TestCase):
 
         self.assertEqual(len(self.tunnels.submitted), 1)
         self.assertEqual(self.tunnels.submitted[0][0], password.id)
+        self.assertEqual([step for step, _code, _args, _view in self.updates], [
+            "authenticating",
+            "awaiting_authentication",
+        ])
+
+    def test_a_rejected_stored_password_is_not_submitted_again(self):
+        self.store.replace(self.reference, VpnCredential("ana", "s3cret"))
+        first = Challenge("p" * 22, AuthMethod.PASSWORD, "driver.auth.credentials_required")
+        rejected = Challenge("q" * 22, AuthMethod.PASSWORD, "driver.auth.credentials_required")
+        self.tunnels.status_queue = [
+            self.observation(TunnelState.AUTH_REQUIRED, first),
+            self.observation(TunnelState.AUTH_REQUIRED, rejected),
+            self.observation(TunnelState.CONNECTED),
+        ]
+        failures = []
+
+        def update(step, message_code, message_arguments=None, challenge=None):
+            self.update(step, message_code, message_arguments, challenge)
+            if challenge and challenge["id"] == rejected.id:
+                failures.append(
+                    self.coordinator.lookup_failure(self.client.name, rejected.id)
+                )
+
+        self.coordinator.await_authentication(None, self.client, update)
+
+        self.assertEqual(len(self.tunnels.submitted), 1)
+        self.assertEqual(self.tunnels.submitted[0][0], first.id)
+        self.assertEqual(failures, ["rejected"])
         self.assertEqual([step for step, _code, _args, _view in self.updates], [
             "authenticating",
             "awaiting_authentication",

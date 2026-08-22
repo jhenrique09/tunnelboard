@@ -99,14 +99,17 @@ export function canRemoveContainer(vpn: VpnSummary): boolean {
 /**
  * A pending sign-in that actually needs the operator, or null.
  *
- * Suppress only the exact password challenge whose bounded vault lookup is active.
- * A configured reference alone is insufficient: its item may be missing, corrupt,
- * locked, or denied, in which case the operator must still see the live challenge.
+ * A configured password is answered by the host, so the transient challenge remains
+ * hidden until the lookup fails or the driver explicitly rejects the stored answer.
  */
 export function pendingOperatorSignIn(vpn: VpnSummary): AuthChallenge | null {
   const challenge = vpn.challenge;
   if (!challenge) return null;
-  if (challenge.method === 'password' && vpn.automatic_credential_lookup_pending) return null;
+  if (
+    challenge.method === 'password' &&
+    vpn.credentials_configured &&
+    vpn.automatic_credential_lookup_error === null
+  ) return null;
   return challenge;
 }
 
@@ -123,6 +126,8 @@ export function credentialLookupWarning(vpn: VpnSummary): string | null {
       return t('credential_unavailable');
     case 'operation_failed':
       return t('credential_failed');
+    case 'rejected':
+      return t('credential_rejected');
     default:
       return null;
   }

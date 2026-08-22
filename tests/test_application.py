@@ -142,6 +142,22 @@ class TunnelBoardApplicationTestCase(unittest.TestCase):
             [{"show_in_tray": False, "start_at_login": True, "locale": "pt-BR"}],
         )
 
+    def test_status_revisions_wake_transport_waiters_without_busy_polling(self):
+        application = TunnelBoardApplication(
+            self.config,
+            operation_executor=self.executor,
+        )
+
+        self.assertEqual(
+            application.wait_for_status_change(0, timeout=0.001),
+            {"revision": 0},
+        )
+        application._publish_status_change()
+        self.assertEqual(
+            application.wait_for_status_change(0, timeout=0.001),
+            {"revision": 1},
+        )
+
     def test_startup_clears_routes_only_when_no_container_is_running(self):
         class Containers:
             running = False

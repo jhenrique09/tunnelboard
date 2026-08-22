@@ -2,7 +2,6 @@
   import { Bug, FileText, MoreVertical, Pencil, RotateCw, Route as RouteIcon, Trash2 } from '@lucide/svelte';
   import type { VpnSummary } from '$lib/api/types';
   import {
-    authLabel,
     authPrompt,
     canRemoveContainer,
     canRestart,
@@ -84,7 +83,7 @@
       <span class:connected={vpn.status === 'connected'} class:connecting={vpn.status === 'connecting'} class="state-dot"></span>
       <span class="identity-copy">
         <strong>{vpn.name}</strong>
-        <small>{vpn.driver_label} · {authLabel(vpn.authentication)}</small>
+        <small>{vpn.driver_label}</small>
       </span>
     </span>
     <span class="state-copy">

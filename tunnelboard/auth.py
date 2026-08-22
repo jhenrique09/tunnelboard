@@ -192,7 +192,8 @@ class AuthCoordinator:
         settle_deadline = started + min(SETTLE_GRACE, timeout)
         answered: set[str] = set()
         lookup_attempted: set[str] = set()
-        lookup_failures: dict[str, CredentialStoreError] = {}
+        lookup_failures: dict[str, str] = {}
+        stored_credentials_submitted = False
         challenge_seen = False
         holding_lock = False
         lock = interactive_sign_in_lock()
@@ -235,18 +236,29 @@ class AuthCoordinator:
 
                 stored: dict[str, str] = {}
                 lookup_error = lookup_failures.get(challenge.id)
-                if challenge.id not in lookup_attempted:
+                if (
+                    challenge.method is AuthMethod.PASSWORD
+                    and stored_credentials_submitted
+                    and challenge.id not in answered
+                ):
+                    lookup_error = "rejected"
+                    lookup_failures[challenge.id] = lookup_error
+                    lookup_attempted.add(challenge.id)
+                    with self._lookup_lock:
+                        self._lookup_failures[(client.name, challenge.id)] = lookup_error
+                elif challenge.id not in lookup_attempted:
                     lookup_attempted.add(challenge.id)
                     try:
                         stored = self._answer_from_store(client, challenge)
                     except CredentialStoreError as error:
-                        lookup_error = error
-                        lookup_failures[challenge.id] = error
+                        lookup_error = error.outcome.value
+                        lookup_failures[challenge.id] = lookup_error
                         with self._lookup_lock:
                             self._lookup_failures[(client.name, challenge.id)] = (
                                 error.outcome.value
                             )
                 if stored:
+                    stored_credentials_submitted = True
                     answered.add(challenge.id)
                     update(
                         "authenticating",
@@ -272,7 +284,7 @@ class AuthCoordinator:
                         "operation.auth.certificate_required"
                         if challenge.gateway_certificate_sha256 is not None
                         else "operation.auth.credential_lookup_failed"
-                        if lookup_error is not None
+                        if lookup_error is not None and lookup_error != "rejected"
                         else "operation.auth.waiting"
                     ),
                     {},

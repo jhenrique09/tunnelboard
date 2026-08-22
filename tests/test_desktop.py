@@ -218,10 +218,10 @@ class DesktopApplicationTestCase(unittest.TestCase):
         webview = FakeWebView(load_count=load_count)
         macos_application = object()
 
-        def install_termination_handler(callback):
+        def install_termination_handler(callback, reopen_callback):
             if termination_handlers is None:
                 return None
-            termination_handlers.append(callback)
+            termination_handlers.append((callback, reopen_callback))
             return object()
 
         app = DesktopApplication(
@@ -389,6 +389,11 @@ class DesktopApplicationTestCase(unittest.TestCase):
 
         self.assertEqual(policies, [False])
         self.assertEqual(len(termination_handlers), 1)
+        previous_shows = application.window.shown
+        application.window.hide()
+        termination_handlers[0][1]()
+        self.assertEqual(application.window.shown, previous_shows + 1)
+        self.assertGreaterEqual(application.window.restored, 1)
 
     def test_transient_frontend_internal_error_is_reloaded_once(self):
         application, webview = self.application(tray_only=True)

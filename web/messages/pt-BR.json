@@ -50,6 +50,7 @@
   "credential_locked": "O cofre de credenciais está bloqueado ou o acesso foi cancelado. Desbloqueie ou autorize o acesso, tente novamente ou informe uma resposta de uso único.",
   "credential_unavailable": "O armazenamento seguro de credenciais não está disponível. Restaure o serviço de cofre do sistema operacional ou informe uma resposta de uso único.",
   "credential_failed": "O cofre de credenciais não conseguiu carregar este item. Tente novamente ou informe uma resposta de uso único.",
+  "credential_rejected": "O usuário ou a senha armazenados foram recusados. Informe as credenciais atuais e depois substitua os valores salvos.",
   "identity_foreign_image": "Este contêiner está executando uma imagem antiga do driver. Reinicie-o para substituí-la pela imagem compilada pelo TunnelBoard.",
   "identity_foreign_project": "Um contêiner está usando o nome desta conexão, mas não foi criado pelo TunnelBoard. Ele nunca é inspecionado nem recebe credenciais; remova-o fora do TunnelBoard.",
   "identity_unknown": "Não foi possível identificar este contêiner; por isso, ele nunca é inspecionado nem recebe credenciais.",

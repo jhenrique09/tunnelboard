@@ -117,6 +117,7 @@ class DriverAgent:
         self._interactive_auth_started = False
         self._auth_rejected = False
         self._reconnect_started_at: float | None = None
+        self._restart_count = 0
         self._stopping = asyncio.Event()
         self._fatal: str | None = None
         self._transport_endpoints: tuple[Endpoint, ...] = tuple(config.endpoints)
@@ -145,7 +146,7 @@ class DriverAgent:
             proxy_listening=self.proxy.listening,
             tunnel_interface=self._tunnel_interface,
             connected_since=self._connected_since,
-            restart_count=0,
+            restart_count=self._restart_count,
             last_health_at=self._last_health_at,
             error_code=self._error_code,
             message_code=self._message_code,
@@ -385,6 +386,7 @@ class DriverAgent:
             now = self._clock().time()
             if self._reconnect_started_at is None:
                 self._reconnect_started_at = now
+                self._restart_count += 1
             if now - self._reconnect_started_at >= RECONNECT_TIMEOUT:
                 self._fail(ErrorCode.TUNNEL_LOST, "the established tunnel was lost")
                 return

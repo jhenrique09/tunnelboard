@@ -13,6 +13,7 @@ export type OperationName =
   | 'check_prerequisites'
   | 'install_sing_box'
   | 'vpn_snapshot'
+  | 'wait_vpn_status'
   | 'compose_logs'
   | 'diagnostic'
   | 'service_logs'

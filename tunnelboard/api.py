@@ -340,6 +340,10 @@ def create_app(
     def list_vpns():
         return domain.vpn_snapshot()
 
+    @app.get(f"/api/{API_VERSION}/vpns/events")
+    def wait_for_vpn_status(after: int = Query(default=0, ge=0, le=2_147_483_647)):
+        return domain.wait_for_status_change(after)
+
     @app.get(f"/api/{API_VERSION}/vpns/{{client}}/logs")
     def compose_logs(client: str, tail: int = Query(default=DEFAULT_LOG_TAIL, ge=1, le=MAX_LOG_TAIL)):
         return domain.compose_logs(client, tail)

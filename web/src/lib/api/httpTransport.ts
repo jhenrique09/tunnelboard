@@ -47,6 +47,7 @@ export function httpRequest(
     case 'check_prerequisites': return { path: '/api/v1/prerequisites/check', init: json('POST', payload) };
     case 'install_sing_box': return { path: '/api/v1/prerequisites/install-sing-box', init: json('POST', payload) };
     case 'vpn_snapshot': return { path: '/api/v1/vpns' };
+    case 'wait_vpn_status': return { path: `/api/v1/vpns/events?after=${encodeURIComponent(String(payload.after ?? 0))}` };
     case 'compose_logs': return { path: `/api/v1/vpns/${client}/logs?tail=${encodeURIComponent(String(payload.tail ?? 500))}` };
     case 'diagnostic': return { path: `/api/v1/vpns/${client}/diagnostics`, init: json('POST', { tool: payload.tool, target: payload.target }) };
     case 'service_logs': return { path: `/api/v1/routing-service/logs?tail=${encodeURIComponent(String(payload.tail ?? 500))}` };

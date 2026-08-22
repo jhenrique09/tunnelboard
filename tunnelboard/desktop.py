@@ -462,7 +462,8 @@ class DesktopApplication:
         if self._quitting:
             return
         self._macos_termination_delegate = self.macos_termination_handler(
-            self._on_native_quit
+            self._on_native_quit,
+            self.open_window,
         )
 
     def _schedule_tray_start(self) -> None:

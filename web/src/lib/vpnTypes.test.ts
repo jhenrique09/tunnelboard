@@ -257,8 +257,15 @@ describe('identityWarning', () => {
 describe('pendingOperatorSignIn', () => {
   const challenge = (method: AuthMethod) =>
     ({ id: 'c'.repeat(22), method, prompt_code: 'driver.auth.waiting', prompt_arguments: {}, expires_in: 300, client: 'a', interactive: true, fields: [], sign_in_url: null, callback_port: null, gateway_certificate_sha256: null }) as AuthChallenge;
-  const vpn = (method: AuthMethod, automatic_credential_lookup_pending: boolean) =>
-    ({ challenge: challenge(method), automatic_credential_lookup_pending }) as VpnSummary;
+  const vpn = (
+    method: AuthMethod,
+    credentials_configured: boolean,
+    automatic_credential_lookup_error: VpnSummary['automatic_credential_lookup_error'] = null
+  ) => ({
+    challenge: challenge(method),
+    credentials_configured,
+    automatic_credential_lookup_error
+  }) as VpnSummary;
 
   it('does not ask for a password the host answers from the store', () => {
     // The coordinator answers this one without anyone being asked; offering it invites
@@ -266,8 +273,12 @@ describe('pendingOperatorSignIn', () => {
     expect(pendingOperatorSignIn(vpn('password', true))).toBeNull();
   });
 
-  it('asks for a password after the vault lookup is no longer pending', () => {
+  it('asks for a password when no credential is stored', () => {
     expect(pendingOperatorSignIn(vpn('password', false))).not.toBeNull();
+  });
+
+  it('asks again only after the stored password was rejected', () => {
+    expect(pendingOperatorSignIn(vpn('password', true, 'rejected'))).not.toBeNull();
   });
 
   it('always asks for what only the operator can produce', () => {

@@ -17,6 +17,7 @@ import type {
   RouteValue,
   SystemInfo,
   VpnSnapshot,
+  VpnStatusEvent,
   VpnSummary
 } from './types';
 import { HttpTransport, LegacyTransportAdapter } from './httpTransport';
@@ -172,6 +173,10 @@ export class TunnelBoardClient {
 
   vpnSnapshot(): Promise<VpnSnapshot> {
     return this.request('vpn_snapshot');
+  }
+
+  waitForVpnStatus(after: number): Promise<VpnStatusEvent> {
+    return this.request('wait_vpn_status', { after });
   }
 
   async vpns(): Promise<VpnSummary[]> {

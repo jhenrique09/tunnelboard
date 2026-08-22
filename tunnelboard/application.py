@@ -197,12 +197,17 @@ class TunnelBoardApplication:
             reconnect_confirmation=self.states.confirm_expected_reconnections,
             reconnect_cancellation=self.states.cancel_expected_reconnection,
         )
+        self._status_condition = threading.Condition()
+        self._status_revision = 0
+        self._status_signatures: dict[str, dict[str, object]] = {}
         self._shutdown = False
 
     def shutdown(self) -> None:
         if self._shutdown:
             return
         self._shutdown = True
+        with self._status_condition:
+            self._status_condition.notify_all()
         if self.owns_executor:
             self.executor.shutdown()
 
@@ -231,17 +236,37 @@ class TunnelBoardApplication:
         }
         locale = effective_locale(self.preferences.read().locale)
         current = {}
+        notifications = []
+        signatures = {}
         for client in settings.clients:
             state, transition = self.states.observe_with_transition(
                 client.name, observations[client.name]
             )
             current[client.name] = state
-            if transition is None or self.notification_sink is None:
-                continue
+            state_document = state.to_dict()
+            for internal_field in (
+                "updated_at",
+                "last_healthy_at",
+                "last_disconnected_at",
+                "consecutive_failures",
+            ):
+                state_document.pop(internal_field, None)
+            signatures[client.name] = {
+                **state_document,
+                **observations[client.name].driver_details(),
+            }
+            if transition is not None and self.notification_sink is not None:
+                notifications.append((client, transition, observations[client.name]))
+        with self._status_condition:
+            if signatures != self._status_signatures:
+                self._status_signatures = signatures
+                self._status_revision += 1
+                self._status_condition.notify_all()
+        for client, transition, observation in notifications:
             try:
                 action_url = None
                 if transition.kind == "authentication_required":
-                    payload = observations[client.name].challenge
+                    payload = observation.challenge
                     if payload:
                         try:
                             pending = Challenge.from_dict(payload)
@@ -265,8 +290,26 @@ class TunnelBoardApplication:
                     action_url,
                 )
             except Exception:
-                pass
+                continue
         return current
+
+    def _publish_status_change(self) -> None:
+        with self._status_condition:
+            self._status_revision += 1
+            self._status_condition.notify_all()
+
+    def wait_for_status_change(
+        self, after: int, *, timeout: float = 25.0
+    ) -> dict[str, int]:
+        """Long-poll the transport-neutral status revision without busy waiting."""
+        if after < 0 or timeout <= 0 or timeout > 30:
+            raise TunnelBoardError("status event request is invalid")
+        with self._status_condition:
+            self._status_condition.wait_for(
+                lambda: self._status_revision > after or self._shutdown,
+                timeout=timeout,
+            )
+            return {"revision": self._status_revision}
 
     def system_info(
         self, *, transport: str, accept_language: str | None = None

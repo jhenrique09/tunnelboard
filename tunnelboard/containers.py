@@ -545,13 +545,15 @@ class ContainerService:
             status = "failed"
         else:
             status = "stopped"
-        restart_result = self.runner(
-            runtime.restart_count_command(f"tunnelboard-{client.name}")
-        )
-        try:
-            restart_count = int(restart_result.stdout.strip()) if restart_result.returncode == 0 else 0
-        except ValueError:
-            restart_count = 0
+        restart_count = 0
+        if running:
+            restart_result = self.runner(
+                runtime.restart_count_command(f"tunnelboard-{client.name}")
+            )
+            try:
+                restart_count = int(restart_result.stdout.strip()) if restart_result.returncode == 0 else 0
+            except ValueError:
+                restart_count = 0
         started_at = state.get("StartedAt")
         observation = ContainerObservation(
             status,
@@ -590,7 +592,7 @@ class ContainerService:
             identity=observation.identity,
             socks_reachable=observation.socks_reachable,
             container_started_at=observation.container_started_at,
-            restart_count=observation.restart_count,
+            restart_count=observation.restart_count + driver.restart_count,
             error=operator_message(driver) or observation.error,
             driver=client.driver,
             driver_state=driver.state.value,

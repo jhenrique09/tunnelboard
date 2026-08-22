@@ -639,6 +639,7 @@ def configure_macos_accessory_application(
 
 def install_macos_termination_handler(
     on_quit: Callable[[], None],
+    on_reopen: Callable[[], None] | None = None,
     *,
     system: str | None = None,
     appkit: Any | None = None,
@@ -659,6 +660,13 @@ def install_macos_termination_handler(
     class ApplicationDelegate(appkit.NSObject):
         def applicationShouldTerminate_(self, _application):
             on_quit()
+            return foundation.YES
+
+        def applicationShouldHandleReopen_hasVisibleWindows_(
+            self, _application, has_visible_windows
+        ):
+            if not has_visible_windows and on_reopen is not None:
+                on_reopen()
             return foundation.YES
 
         def applicationSupportsSecureRestorableState_(self, _application):

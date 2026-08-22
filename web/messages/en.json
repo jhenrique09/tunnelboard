@@ -50,6 +50,7 @@
   "credential_locked": "The credential vault is locked or access was cancelled. Unlock or authorize it, retry, or enter a one-time answer.",
   "credential_unavailable": "Secure credential storage is unavailable. Restore the operating system vault service or enter a one-time answer.",
   "credential_failed": "The credential vault could not load this item. Retry or enter a one-time answer.",
+  "credential_rejected": "The stored username or password was rejected. Enter the current credentials, then replace the saved values.",
   "identity_foreign_image": "This container is running an older driver image. Restart it to replace it with the one TunnelBoard built.",
   "identity_foreign_project": "A container is using this connection's name, but TunnelBoard did not create it. It is never inspected or sent credentials; remove it outside TunnelBoard.",
   "identity_unknown": "This container could not be identified, so it is never inspected or sent credentials.",

@@ -484,6 +484,8 @@ class CallbackPageTest(unittest.TestCase):
     def test_callback_outcomes_are_allowlisted(self):
         self.assertIn(b"Return to TunnelBoard", callback_body("failed"))
         self.assertIn(b"document.title=", callback_body("completed"))
+        self.assertIn(b"prefers-color-scheme:dark", callback_body("completed"))
+        self.assertIn(b"data-outcome=completed", callback_body("completed"))
         self.assertIn("Acesso concluído".encode(), callback_body("completed"))
         with self.assertRaises(ValueError):
             callback_body("vendor-output")
@@ -781,11 +783,17 @@ class DriverAgentTest(unittest.IsolatedAsyncioTestCase):
         observation = agent.observation()
         self.assertIs(observation.state, TunnelState.DEGRADED)
         self.assertIs(observation.error_code, ErrorCode.TUNNEL_LOST)
+        self.assertEqual(observation.restart_count, 1)
         self.assertFalse(agent._stopping.is_set())
 
         self.plugin.next_state = VendorState(TunnelState.CONNECTED, "tun0")
         await agent._cycle()
         self.assertIs(agent.observation().state, TunnelState.CONNECTED)
+        self.assertEqual(agent.observation().restart_count, 1)
+
+        self.plugin.next_state = VendorState(TunnelState.CONNECTING)
+        await agent._cycle()
+        self.assertEqual(agent.observation().restart_count, 2)
 
     async def test_a_reconnect_that_exceeds_the_timeout_is_fatal(self):
         agent = self.build()

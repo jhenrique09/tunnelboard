@@ -2,7 +2,7 @@
   import { X } from '@lucide/svelte';
   import type { VpnSummary } from '$lib/api/types';
   import { authPrompt, healthLabel, pendingOperatorSignIn } from '$lib/vpnTypes';
-  import { formatMessage, formatNumber, formatRelativeDuration, t, type MessageId } from '$lib/i18n';
+  import { formatClockDuration, formatMessage, formatNumber, t, type MessageId } from '$lib/i18n';
 
   let {
     vpn,
@@ -36,15 +36,14 @@
 
   const challenge = $derived(pendingOperatorSignIn(vpn));
 
-  function elapsed(timestamp: string | null): string {
+  function uptime(timestamp: string | null): string {
     if (!timestamp) return '—';
-    return formatRelativeDuration(Math.max(0, Math.floor((now - new Date(timestamp).getTime()) / 1000)));
+    return formatClockDuration(Math.max(0, Math.floor((now - new Date(timestamp).getTime()) / 1000)));
   }
 
   function statusCopy(): string {
     if (!runtimeAvailable) return t('card_runtime_stopped');
     if (challenge) return authPrompt(challenge);
-    if (vpn.status === 'connected') return t('card_connected_for', { duration: elapsed(vpn.connected_since) });
     if (vpn.operator_error_code) return formatMessage(vpn.operator_error_code, vpn.operator_error_arguments);
     return t(statusMessages[vpn.status] ?? 'status_unknown');
   }
@@ -68,6 +67,7 @@
   <dl class="facts">
     <div><dt>{t('card_local_endpoint')}</dt><dd>127.0.0.1:{vpn.socks_port}</dd></div>
     <div><dt>{t('card_health')}</dt><dd class:connected={vpn.health === 'healthy'}>{healthLabel(vpn.health)}</dd></div>
+    <div><dt>{t('card_uptime')}</dt><dd>{uptime(vpn.connected_since)}</dd></div>
     <div><dt>{t('card_disconnects')}</dt><dd>{formatNumber(vpn.restart_count)}</dd></div>
   </dl>
 

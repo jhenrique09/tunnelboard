@@ -22,6 +22,9 @@ class RecordingTransport implements Transport {
         items: []
       } as T;
     }
+    if (path.startsWith('/api/v1/vpns/events?')) {
+      return { revision: 4 } as T;
+    }
     if (path.endsWith('/restart')) {
       return { operation: { id: 'restart-1' } } as T;
     }
@@ -59,6 +62,14 @@ describe('TunnelBoardClient', () => {
 
     expect(snapshot.runtime).toMatchObject({ state: 'stopped', ready: false });
     expect(snapshot.items).toEqual([]);
+  });
+
+  it('waits for status revisions through the selected application transport', async () => {
+    const transport = new RecordingTransport();
+    const client = new TunnelBoardClient(transport);
+
+    await expect(client.waitForVpnStatus(3)).resolves.toEqual({ revision: 4 });
+    expect(transport.calls[0].path).toBe('/api/v1/vpns/events?after=3');
   });
 
   it('keeps route mutations behind the transport abstraction', async () => {

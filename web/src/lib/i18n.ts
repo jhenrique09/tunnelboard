@@ -9,6 +9,9 @@ export type MessageId = keyof typeof m;
 export type MessageArguments = Record<string, string | number | boolean | null>;
 export type LocalePreference = 'system' | Locale;
 
+const LOCALE_PREFERENCE_KEY = 'TUNNELBOARD_LOCALE_PREFERENCE';
+const EFFECTIVE_LOCALE_KEY = 'TUNNELBOARD_EFFECTIVE_LOCALE';
+
 export function t(id: MessageId, arguments_: MessageArguments = {}): string {
   const formatter = m[id] as (inputs?: MessageArguments) => string;
   return formatter(arguments_);
@@ -158,22 +161,36 @@ export function formatRelativeDuration(seconds: number): string {
   return formatter.format(-absolute, 'second');
 }
 
+export function formatClockDuration(seconds: number): string {
+  const absolute = Math.max(0, Math.floor(seconds));
+  const hours = Math.floor(absolute / 3600);
+  const minutes = Math.floor((absolute % 3600) / 60);
+  const remainingSeconds = absolute % 60;
+  return [hours, minutes, remainingSeconds]
+    .map((value) => String(value).padStart(2, '0'))
+    .join(':');
+}
+
 export function applyLocale(
   preference: LocalePreference,
   effective?: Locale
 ): Locale {
+  const savedEffective = localStorage.getItem(EFFECTIVE_LOCALE_KEY);
   const locale = preference === 'system'
-    ? effective ?? (navigator.languages.some((item) => item.toLowerCase() === 'pt-br') ? 'pt-BR' : 'en')
+    ? effective ?? (savedEffective === 'en' || savedEffective === 'pt-BR'
+      ? savedEffective
+      : navigator.languages.some((item) => item.toLowerCase() === 'pt-br') ? 'pt-BR' : 'en')
     : preference;
   setLocale(locale, { reload: false });
   document.documentElement.lang = locale;
   document.documentElement.dir = 'ltr';
-  localStorage.setItem('TUNNELBOARD_LOCALE_PREFERENCE', preference);
+  localStorage.setItem(LOCALE_PREFERENCE_KEY, preference);
+  localStorage.setItem(EFFECTIVE_LOCALE_KEY, locale);
   return locale;
 }
 
 export function initializeLocale(): Locale {
-  const saved = localStorage.getItem('TUNNELBOARD_LOCALE_PREFERENCE');
+  const saved = localStorage.getItem(LOCALE_PREFERENCE_KEY);
   const preference: LocalePreference = saved === 'en' || saved === 'pt-BR' || saved === 'system'
     ? saved
     : 'system';

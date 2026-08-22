@@ -66,6 +66,7 @@ class DesktopBridge:
             "check_prerequisites": self._check_prerequisites,
             "install_sing_box": self._install_sing_box,
             "vpn_snapshot": lambda _payload: application.vpn_snapshot(),
+            "wait_vpn_status": self._wait_vpn_status,
             "compose_logs": self._compose_logs,
             "diagnostic": self._diagnostic,
             "service_logs": self._service_logs,
@@ -103,6 +104,12 @@ class DesktopBridge:
         if action not in {"minimize", "toggle_maximize", "close"}:
             raise TunnelBoardError("desktop window action is invalid")
         return self.window_action(action)
+
+    def _wait_vpn_status(self, payload: dict[str, Any]) -> dict[str, int]:
+        if set(payload) != {"after"}:
+            raise TunnelBoardError("status event payload is invalid")
+        after = self._integer(payload.get("after"), "after", 0, 0, 2_147_483_647)
+        return self.application.wait_for_status_change(after)
 
     @property
     def session_token(self) -> str:

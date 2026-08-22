@@ -18,6 +18,7 @@ class StubApplication:
         self.paths = SimpleNamespace(staging=root / "data/staging")
         self.created = None
         self.preference_update = None
+        self.status_after = None
 
     def system_info(self, *, transport):
         return {"transport": transport, "api_version": "v1"}
@@ -31,6 +32,10 @@ class StubApplication:
     def update_application_preferences(self, **preferences):
         self.preference_update = preferences
         return preferences
+
+    def wait_for_status_change(self, after):
+        self.status_after = after
+        return {"revision": after + 1}
 
     def create_vpn(self, input_value):
         self.created = input_value
@@ -117,6 +122,24 @@ class DesktopBridgeTestCase(unittest.TestCase):
         self.assertFalse(unknown["ok"])
         self.assertFalse(extra["ok"])
         self.assertEqual(self.window_actions, ["toggle_maximize"])
+
+    def test_status_events_use_a_bounded_typed_bridge_operation(self):
+        accepted = self.bridge.invoke(
+            self.session.token,
+            self.correlation,
+            "wait_vpn_status",
+            {"after": 7},
+        )
+        refused = self.bridge.invoke(
+            self.session.token,
+            self.correlation,
+            "wait_vpn_status",
+            {"after": 7, "timeout": 90},
+        )
+
+        self.assertEqual(accepted["result"], {"revision": 8})
+        self.assertEqual(self.application.status_after, 7)
+        self.assertFalse(refused["ok"])
 
     def test_unexpected_desktop_failure_is_generic_to_the_ui_and_keeps_a_stack_trace(self):
         self.bridge._operations["system"] = lambda _payload: (_ for _ in ()).throw(

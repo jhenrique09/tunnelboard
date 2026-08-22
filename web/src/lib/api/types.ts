@@ -217,7 +217,7 @@ export interface VpnSummary {
   credentials_configured: boolean;
   credential_store: 'available' | 'dependency_missing' | 'service_unavailable' | 'locked_or_denied' | 'operation_failed';
   automatic_credential_lookup_pending: boolean;
-  automatic_credential_lookup_error: 'dependency_missing' | 'service_unavailable' | 'locked_or_denied' | 'not_found' | 'corrupt' | 'operation_failed' | null;
+  automatic_credential_lookup_error: 'dependency_missing' | 'service_unavailable' | 'locked_or_denied' | 'not_found' | 'corrupt' | 'operation_failed' | 'rejected' | null;
   status: VpnStatus;
   health: string | null;
   socks_reachable: boolean;
@@ -237,6 +237,10 @@ export interface VpnSummary {
 export interface VpnSnapshot {
   runtime: ContainerRuntimeStatus;
   items: VpnSummary[];
+}
+
+export interface VpnStatusEvent {
+  revision: number;
 }
 
 export interface ComposeLogs {

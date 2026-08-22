@@ -504,6 +504,68 @@ class ContainerServiceTestCase(unittest.TestCase):
             self.assertTrue(observation.container_running)
             self.assertTrue(any("{{json .State}}" in item for item in runner.calls[0]))
 
+    def test_inspect_combines_process_restarts_and_tunnel_reconnections(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            settings, client = self.make_settings(temporary)
+            record_store(Path(temporary)).record(client.driver, TRUSTED_IMAGE)
+            state = inspection({
+                "Status": "running",
+                "Running": True,
+                "StartedAt": "2026-08-13T12:00:00Z",
+                "Health": {"Status": "healthy"},
+            })
+            runner = RecordingRunner([
+                subprocess.CompletedProcess([], 0, state, ""),
+                subprocess.CompletedProcess([], 0, "3\n", ""),
+            ])
+
+            class Tunnels:
+                @staticmethod
+                def status(_settings, _client):
+                    return DriverStatus(Observation(
+                        state=TunnelState.CONNECTED,
+                        kind="openvpn",
+                        client="alpha",
+                        killswitch_active=True,
+                        proxy_listening=True,
+                        tunnel_interface="tun0",
+                        restart_count=2,
+                    ))
+
+            service = ContainerService(
+                runner,
+                lambda _preference: RuntimeAdapter("docker", "docker", "docker-engine"),
+                tunnel_adapter=Tunnels(),
+            )
+            with patch("tunnelboard.containers.socks5_reachable", return_value=True):
+                observation = service.inspect(settings, client)
+
+            self.assertEqual(observation.restart_count, 5)
+
+    def test_stopped_container_resets_the_displayed_restart_count(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            settings, client = self.make_settings(temporary)
+            record_store(Path(temporary)).record(client.driver, TRUSTED_IMAGE)
+            state = inspection({
+                "Status": "exited",
+                "Running": False,
+                "ExitCode": 0,
+                "StartedAt": "2026-08-13T12:00:00Z",
+            })
+            runner = RecordingRunner([
+                subprocess.CompletedProcess([], 0, state, ""),
+            ])
+            service = ContainerService(
+                runner,
+                lambda _preference: RuntimeAdapter("docker", "docker", "docker-engine"),
+            )
+
+            observation = service.inspect(settings, client)
+
+            self.assertEqual(observation.status, "stopped")
+            self.assertEqual(observation.restart_count, 0)
+            self.assertEqual(len(runner.calls), 1)
+
     def test_a_container_running_another_image_is_not_read_as_ours(self):
         # A container name is not proof of anything: whatever can reach the daemon
         # can create one called tunnelboard-<client>. The image it runs is what settles it.

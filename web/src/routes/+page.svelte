@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { Info, Network, Plus, RefreshCw, Settings } from '@lucide/svelte';
+  import { ChevronDown, ChevronRight, Info, Network, Plus, RefreshCw, Settings } from '@lucide/svelte';
   import { TunnelBoardClient } from '$lib/api/client';
   import type {
     AuthChallenge,
@@ -44,8 +44,16 @@
   import { hostRoutingGuidance, identityWarning, pendingOperatorSignIn } from '$lib/vpnTypes';
   import { applyLocale, formatMessage, formatPlural, formatTime, t, type MessageId } from '$lib/i18n';
   import { applyThemePreference, initializeTheme, themePreference, type ThemePreference } from '$lib/theme';
+  import {
+    DEFAULT_VPN_GROUP_VISIBILITY,
+    parseVpnGroupVisibility,
+    serializeVpnGroupVisibility,
+    type CollapsibleVpnGroup,
+    type VpnGroupVisibility
+  } from '$lib/groupVisibility';
 
   const INFORMATION_BANNER_TIMEOUT_MS = 5_000;
+  const VPN_GROUP_VISIBILITY_KEY = 'TUNNELBOARD_VPN_GROUP_VISIBILITY';
   const client = new TunnelBoardClient();
   let prerequisites = $state<PrerequisiteReport | null>(null);
   let vpns = $state<VpnSummary[]>([]);
@@ -82,6 +90,7 @@
   let notice = $state('');
   let noticeTitle = $state(t('page_routes_activated'));
   let refreshingVpns = $state(false);
+  let refreshVpnsRequested = false;
   let uptimeNow = $state(Date.now());
   let activeTab = $state<'connections' | 'troubleshooting'>('connections');
   let systemInfo = $state<SystemInfo | null>(null);
@@ -92,6 +101,7 @@
   let applicationMenuOpen = $state(false);
   let loadingPreferences = $state(false);
   let preferencesRequest: Promise<void> | null = null;
+  let vpnGroupVisibility = $state<VpnGroupVisibility>({ ...DEFAULT_VPN_GROUP_VISIBILITY });
   initializeTheme();
   let currentThemePreference = $state<ThemePreference>(themePreference());
   let confirmation = $state<{
@@ -156,9 +166,9 @@
     !attentionVpns.includes(vpn) && !runningVpns.includes(vpn)
   ));
   const vpnGroups = $derived([
-    { label: 'page_attention_section' as const, items: attentionVpns },
-    { label: 'page_running_section' as const, items: runningVpns },
-    { label: 'page_idle_section' as const, items: idleVpns }
+    { key: null, label: 'page_attention_section' as const, items: attentionVpns },
+    { key: 'running' as const, label: 'page_running_section' as const, items: runningVpns },
+    { key: 'idle' as const, label: 'page_idle_section' as const, items: idleVpns }
   ]);
   const pendingRouteCount = $derived(vpns
     .filter((vpn) => vpn.routes_pending_apply)
@@ -285,7 +295,9 @@
     preferencesRequest = (async () => {
       try {
         preferences = await client.applicationPreferences();
-        applyLocale(preferences.locale, systemInfo?.effective_locale);
+        const previousLocale = document.documentElement.lang;
+        const nextLocale = applyLocale(preferences.locale, systemInfo?.effective_locale);
+        if (previousLocale && previousLocale !== nextLocale) window.location.reload();
       } catch (reason) {
         if (reportFailure) {
           failureTitle = t('page_settings_unavailable');
@@ -334,7 +346,11 @@
       failure = userFacingError(reason, t('page_open_failed'));
     } finally {
       await preferencesRequest;
-      if (preferences) applyLocale(preferences.locale, systemInfo?.effective_locale);
+      if (preferences) {
+        const previousLocale = document.documentElement.lang;
+        const nextLocale = applyLocale(preferences.locale, systemInfo?.effective_locale);
+        if (previousLocale && previousLocale !== nextLocale) window.location.reload();
+      }
       loading = false;
     }
   }
@@ -343,11 +359,16 @@
     savingPreferences = true;
     failure = '';
     try {
+      const localeChanged = preferences?.locale !== nextPreferences.locale;
       preferences = await client.updateApplicationPreferences(nextPreferences);
       applyLocale(preferences.locale, systemInfo?.effective_locale);
       currentThemePreference = nextTheme;
       applyThemePreference(nextTheme);
       settingsOpen = false;
+      if (localeChanged) {
+        window.location.reload();
+        return;
+      }
       noticeTitle = t('page_settings_saved');
       notice = t('page_settings_saved_description');
     } catch (reason) {
@@ -358,24 +379,42 @@
     }
   }
 
+  function toggleVpnGroup(group: CollapsibleVpnGroup) {
+    vpnGroupVisibility = {
+      ...vpnGroupVisibility,
+      [group]: !vpnGroupVisibility[group]
+    };
+    localStorage.setItem(
+      VPN_GROUP_VISIBILITY_KEY,
+      serializeVpnGroupVisibility(vpnGroupVisibility)
+    );
+  }
+
   async function refreshVpns(refreshTroubleshooting = false) {
-    if (refreshingVpns) return;
+    if (refreshingVpns) {
+      refreshVpnsRequested = true;
+      return;
+    }
     refreshingVpns = true;
     try {
-      const previousRuntimeState = containerRuntime?.state ?? null;
-      const [vpnSnapshot, nextRouteStatus] = await Promise.all([
-        client.vpnSnapshot(),
-        client.routeApplyStatus()
-      ]);
-      vpns = vpnSnapshot.items;
-      containerRuntime = vpnSnapshot.runtime;
-      routeApplyStatus = nextRouteStatus;
-      if (
-        refreshTroubleshooting ||
-        shouldRefreshTroubleshooting(previousRuntimeState, vpnSnapshot.runtime.state)
-      ) {
-        prerequisites = await client.prerequisites();
-      }
+      do {
+        refreshVpnsRequested = false;
+        const previousRuntimeState = containerRuntime?.state ?? null;
+        const [vpnSnapshot, nextRouteStatus] = await Promise.all([
+          client.vpnSnapshot(),
+          client.routeApplyStatus()
+        ]);
+        vpns = vpnSnapshot.items;
+        containerRuntime = vpnSnapshot.runtime;
+        routeApplyStatus = nextRouteStatus;
+        if (
+          refreshTroubleshooting ||
+          shouldRefreshTroubleshooting(previousRuntimeState, vpnSnapshot.runtime.state)
+        ) {
+          prerequisites = await client.prerequisites();
+        }
+        refreshTroubleshooting = false;
+      } while (refreshVpnsRequested);
     } catch (reason) {
       failureTitle = t('page_status_refresh_failed');
       failure = userFacingError(reason, t('page_connection_refresh_failed'));
@@ -842,8 +881,12 @@
   }
 
   onMount(() => {
+    vpnGroupVisibility = parseVpnGroupVisibility(
+      localStorage.getItem(VPN_GROUP_VISIBILITY_KEY)
+    );
     void load();
     document.addEventListener('click', openDesktopLink);
+    let disposed = false;
     let uptimeTimer: number | null = null;
     const syncUptimeClock = () => {
       if (uptimeTimer !== null) {
@@ -868,10 +911,27 @@
     const polling = window.setInterval(() => {
       refreshWhenVisible();
     }, VPN_STATUS_POLL_INTERVAL_MS);
+    const watchVpnStatus = async () => {
+      let revision = 0;
+      while (!disposed) {
+        try {
+          const event = await client.waitForVpnStatus(revision);
+          if (disposed) return;
+          if (event.revision > revision) {
+            revision = event.revision;
+            await refreshVpns();
+          }
+        } catch {
+          await new Promise((resolve) => window.setTimeout(resolve, 1_000));
+        }
+      }
+    };
+    void watchVpnStatus();
     syncUptimeClock();
     document.addEventListener('visibilitychange', syncUptimeClock);
     document.addEventListener('visibilitychange', refreshWhenVisible);
     return () => {
+      disposed = true;
       window.clearInterval(polling);
       if (uptimeTimer !== null) window.clearInterval(uptimeTimer);
       document.removeEventListener('visibilitychange', syncUptimeClock);
@@ -1047,26 +1107,41 @@
                   {#each vpnGroups as group (group.label)}
                     {#if group.items.length}
                       <section class="connection-group" aria-labelledby={`group-${group.label}`}>
-                        <h2 id={`group-${group.label}`}>{t(group.label)}</h2>
-                        <div class="rows">
-                          {#each group.items as vpn (vpn.id)}
-                            <VpnCard
-                              {vpn}
-                              now={uptimeNow}
-                              selected={focusedVpn?.id === vpn.id}
-                              runtimeAvailable={containerRuntimeReady}
-                              busy={connectionActionsBusy}
-                              onselect={(item) => (focusedVpnId = item.id)}
-                              onroutes={openRoutes}
-                              onlogs={(item) => { logVpnName = item.id; logReason = ''; }}
-                              ondebug={openDiagnostics}
-                              onaction={runAction}
-                              onconfigure={(item) => (vpnToConfigure = item)}
-                              onremove={(item) => (vpnToRemove = item)}
-                              onsignin={(item) => { hiddenChallenge = null; presentChallenge(item.challenge); }}
-                            />
-                          {/each}
-                        </div>
+                        <h2 id={`group-${group.label}`}>
+                          {#if group.key}
+                            <button
+                              aria-expanded={vpnGroupVisibility[group.key]}
+                              aria-controls={`rows-${group.label}`}
+                              onclick={() => toggleVpnGroup(group.key as CollapsibleVpnGroup)}
+                            >
+                              {#if vpnGroupVisibility[group.key]}<ChevronDown size={14} />{:else}<ChevronRight size={14} />{/if}
+                              {t(group.label)}
+                            </button>
+                          {:else}
+                            {t(group.label)}
+                          {/if}
+                        </h2>
+                        {#if group.key === null || vpnGroupVisibility[group.key]}
+                          <div class="rows" id={`rows-${group.label}`}>
+                            {#each group.items as vpn (vpn.id)}
+                              <VpnCard
+                                {vpn}
+                                now={uptimeNow}
+                                selected={focusedVpn?.id === vpn.id}
+                                runtimeAvailable={containerRuntimeReady}
+                                busy={connectionActionsBusy}
+                                onselect={(item) => (focusedVpnId = item.id)}
+                                onroutes={openRoutes}
+                                onlogs={(item) => { logVpnName = item.id; logReason = ''; }}
+                                ondebug={openDiagnostics}
+                                onaction={runAction}
+                                onconfigure={(item) => (vpnToConfigure = item)}
+                                onremove={(item) => (vpnToRemove = item)}
+                                onsignin={(item) => { hiddenChallenge = null; presentChallenge(item.challenge); }}
+                              />
+                            {/each}
+                          </div>
+                        {/if}
                       </section>
                     {/if}
                   {/each}
@@ -1214,6 +1289,9 @@
   .groups { margin-top: 1.55rem; }
   .connection-group + .connection-group { margin-top: 1.45rem; }
   .connection-group > h2 { margin: 0 0 0.5rem; color: var(--ink3); font-size: 0.78rem; font-weight: 500; letter-spacing: 0; }
+  .connection-group > h2 button { display: inline-flex; align-items: center; gap: 0.2rem; margin-left: -0.2rem; padding: 0.1rem 0.2rem; border: 0; border-radius: 5px; color: inherit; background: transparent; font: inherit; }
+  .connection-group > h2 button:hover { color: var(--ink); background: var(--sunk); }
+  .connection-group > h2 button:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
   .rows { display: flex; flex-direction: column; gap: 2px; }
   .application-menu { position: relative; }
   .application-menu summary { display: grid; width: 2rem; height: 2rem; place-items: center; border: 0; border-radius: 8px; color: var(--ink3); background: transparent; cursor: pointer; list-style: none; }

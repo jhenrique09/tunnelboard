@@ -484,6 +484,7 @@ class DesktopTrayControllerTestCase(unittest.TestCase):
 class TrayApplicationTestCase(unittest.TestCase):
     def test_explicit_macos_quit_is_allowed_and_reported_to_the_application(self):
         quit_requests = []
+        reopen_requests = []
         application = SimpleNamespace(delegate=None)
         application.setDelegate_ = lambda delegate: setattr(application, "delegate", delegate)
 
@@ -502,13 +503,20 @@ class TrayApplicationTestCase(unittest.TestCase):
 
         delegate = install_macos_termination_handler(
             lambda: quit_requests.append(True),
+            lambda: reopen_requests.append(True),
             system="Darwin",
             appkit=appkit,
             foundation=SimpleNamespace(YES=True),
         )
 
         self.assertTrue(delegate.applicationShouldTerminate_(application))
+        self.assertTrue(
+            delegate.applicationShouldHandleReopen_hasVisibleWindows_(
+                application, False
+            )
+        )
         self.assertEqual(quit_requests, [True])
+        self.assertEqual(reopen_requests, [True])
         self.assertIs(application.delegate, delegate)
 
     def test_application_icon_uses_each_platform_native_format(self):

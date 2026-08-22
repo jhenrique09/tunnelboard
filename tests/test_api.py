@@ -221,6 +221,24 @@ class ApiTestCase(unittest.IsolatedAsyncioTestCase):
             self.notifications,
         )
 
+    async def test_vpn_status_events_follow_the_persisted_snapshot_revision(self):
+        snapshot = await self.client.get("/api/v1/vpns")
+        event = await self.client.get("/api/v1/vpns/events?after=0")
+
+        self.assertEqual(snapshot.status_code, 200)
+        self.assertEqual(event.status_code, 200)
+        revision = event.json()["revision"]
+        self.assertGreaterEqual(revision, 1)
+
+        await self.client.get("/api/v1/vpns")
+
+        self.assertEqual(
+            self.app.state.application.wait_for_status_change(
+                revision, timeout=0.001
+            ),
+            {"revision": revision},
+        )
+
     async def test_authentication_notification_carries_the_direct_sign_in_action(self):
         self.preferences.value = ApplicationPreferences(locale="en")
         await self.client.get("/api/v1/vpns")
