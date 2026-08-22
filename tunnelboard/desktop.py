@@ -74,6 +74,31 @@ def schedule_desktop_callback(callback: Callable[[], None]) -> None:
     callAfter(callback)
 
 
+def maximize_desktop_window(
+    window: Any,
+    *,
+    system: str | None = None,
+    scheduler: Callable[[Callable[[], None]], None] = schedule_desktop_callback,
+) -> None:
+    """Maximize without covering the macOS menu bar or Dock."""
+    if (system or platform.system()) != "Darwin":
+        window.maximize()
+        return
+    native_window = getattr(window, "native", None)
+    if native_window is None:
+        window.maximize()
+        return
+
+    def maximize_visible_frame() -> None:
+        screen = native_window.screen()
+        if screen is None:
+            window.maximize()
+            return
+        native_window.setFrame_display_(screen.visibleFrame(), True)
+
+    scheduler(maximize_visible_frame)
+
+
 def run_desktop_startup_task(callback: Callable[[], None]) -> None:
     """Run startup reconciliation without blocking the desktop event loop."""
     threading.Thread(
@@ -299,13 +324,30 @@ class DesktopApplication:
                     window.width,
                     window.height,
                 )
-                window.maximize()
+                maximize_desktop_window(window, scheduler=self.desktop_scheduler)
                 self._window_maximized = True
         elif action == "close":
-            window.destroy()
+            self.desktop_scheduler(self._close_window)
         else:
             raise TunnelBoardError("desktop window action is invalid")
         return {"action": action, "maximized": self._window_maximized}
+
+    def _close_window(self) -> None:
+        if self.window is None:
+            return
+        if self._quitting or self.tray is None:
+            self.window.destroy()
+            return
+        self._hide_window_to_tray()
+
+    def _hide_window_to_tray(self) -> None:
+        if self.window is not None:
+            self.window.hide()
+        self._dock_hidden = True
+        try:
+            self.macos_application_factory(accessory=True)
+        except (OSError, TunnelBoardError):
+            pass
 
     def quit(self) -> None:
         """End the desktop presentation without changing the network state."""
@@ -519,13 +561,7 @@ class DesktopApplication:
             return True
         if self.tray is None:
             return True
-        if self.window is not None:
-            self.window.hide()
-        self._dock_hidden = True
-        try:
-            self.macos_application_factory(accessory=True)
-        except (OSError, TunnelBoardError):
-            pass
+        self._hide_window_to_tray()
         return False
 
     def _on_closed(self) -> None:

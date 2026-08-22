@@ -8,12 +8,14 @@ from contextlib import redirect_stderr, redirect_stdout
 from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 from tunnelboard.app_paths import ApplicationPaths, RuntimeEnvironment
 from tunnelboard.desktop import (
     DesktopApplication,
     desktop_window_platform,
     frozen_diagnostics,
+    maximize_desktop_window,
 )
 from tunnelboard.desktop_logging import desktop_output
 from tunnelboard.errors import TunnelBoardError
@@ -266,6 +268,31 @@ class DesktopApplicationTestCase(unittest.TestCase):
         self.assertEqual(desktop_window_platform("Windows"), "windows")
         self.assertEqual(desktop_window_platform("Linux"), "linux")
 
+    def test_macos_maximize_uses_the_screen_visible_frame(self):
+        visible_frame = object()
+        native_window = SimpleNamespace(
+            screen=lambda: SimpleNamespace(visibleFrame=lambda: visible_frame),
+            setFrame_display_=Mock(),
+        )
+        window = FakeWindow("file:///index.html")
+        window.native = native_window
+
+        maximize_desktop_window(
+            window,
+            system="Darwin",
+            scheduler=lambda callback: callback(),
+        )
+
+        native_window.setFrame_display_.assert_called_once_with(visible_frame, True)
+        self.assertEqual(window.maximized_calls, 0)
+
+    def test_non_macos_maximize_uses_the_webview_backend(self):
+        window = FakeWindow("file:///index.html")
+
+        maximize_desktop_window(window, system="Windows")
+
+        self.assertEqual(window.maximized_calls, 1)
+
     def test_window_controls_minimize_toggle_geometry_and_close(self):
         application, _webview = self.application()
         application.window = FakeWindow(application.url)
@@ -284,6 +311,26 @@ class DesktopApplicationTestCase(unittest.TestCase):
         self.assertTrue(maximized["maximized"])
         self.assertFalse(restored["maximized"])
         self.assertEqual(closed["action"], "close")
+
+    def test_custom_close_returns_before_hiding_the_window_to_the_tray(self):
+        application, _webview = self.application()
+        application.window = FakeWindow(application.url)
+        application.tray = object()
+        callbacks = []
+        application.desktop_scheduler = callbacks.append
+
+        closed = application._control_window("close")
+
+        self.assertEqual(closed["action"], "close")
+        self.assertEqual(application.window.hidden, 0)
+        self.assertEqual(application.window.destroyed, 0)
+        self.assertEqual(len(callbacks), 1)
+
+        callbacks[0]()
+
+        self.assertEqual(application.window.hidden, 1)
+        self.assertEqual(application.window.destroyed, 0)
+        self.assertTrue(application._dock_hidden)
 
     def test_tray_only_starts_with_the_window_hidden(self):
         application, webview = self.application(tray_only=True)

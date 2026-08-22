@@ -20,6 +20,10 @@
 
   async function perform(action: DesktopWindowAction) {
     if (busy) return;
+    if (action === 'close') {
+      void onaction(action);
+      return;
+    }
     busy = true;
     try {
       const result = await onaction(action);
