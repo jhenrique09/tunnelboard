@@ -36,17 +36,15 @@
 </div>
 
 <style>
-  .scrim { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: 1rem; background: rgba(2, 7, 12, 0.94); backdrop-filter: blur(9px); }
-  .dialog { width: min(34rem, 100%); border: 1px solid var(--line-strong); background: var(--panel); box-shadow: 0 1.5rem 6rem rgba(0, 0, 0, 0.55); }
-  header, footer { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 1.2rem 1.3rem; }
-  header { border-bottom: 1px solid var(--line); }
-  footer { justify-content: flex-end; border-top: 1px solid var(--line); }
-  h2 { font-size: 1.15rem; }
-  .body { display: grid; gap: 1.2rem; padding: 1.3rem; }
-  .body > p { margin: 0; color: var(--muted); font-size: 0.8rem; line-height: 1.6; }
-  dl { display: grid; margin: 0; border: 1px solid var(--line); }
+  .scrim { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; }
+  .dialog { width: min(34rem, 100%); }
+  header, footer { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+  footer { justify-content: flex-end; }
+  .body { display: grid; gap: 1rem; }
+  .body > p { margin: 0; color: var(--ink2); font-size: 0.84rem; line-height: 1.55; }
+  dl { display: grid; margin: 0; border-radius: 10px; background: var(--sunk); }
   dl div { display: flex; justify-content: space-between; gap: 1rem; padding: 0.8rem; border-bottom: 1px solid var(--line); }
   dl div:last-child { border-bottom: 0; }
-  dt { color: var(--muted); font-size: 0.72rem; }
-  dd { margin: 0; font: 0.72rem ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+  dt { color: var(--ink3); font-size: 0.78rem; }
+  dd { margin: 0; color: var(--ink); font: 0.78rem ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
 </style>

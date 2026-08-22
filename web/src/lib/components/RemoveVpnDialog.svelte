@@ -53,15 +53,13 @@
 </div>
 
 <style>
-  .scrim { position: fixed; inset: 0; z-index: 25; display: grid; place-items: center; padding: 1rem; background: rgba(2, 7, 12, 0.86); backdrop-filter: blur(9px); }
-  .dialog { width: min(34rem, 100%); border: 1px solid rgba(255, 111, 114, 0.5); background: var(--panel); box-shadow: 0 1.5rem 6rem rgba(0, 0, 0, 0.55); }
-  header, footer { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 1.2rem 1.3rem; }
-  header { border-bottom: 1px solid var(--line); }
-  footer { justify-content: flex-end; border-top: 1px solid var(--line); }
-  h2 { font-size: 1.15rem; }
-  .body { display: grid; gap: 1rem; padding: 1.3rem; }
-  .warning { padding: 0.9rem; border: 1px solid rgba(255, 111, 114, 0.3); background: rgba(255, 111, 114, 0.06); }
-  .warning strong { color: var(--coral); }
-  .warning p { margin: 0.4rem 0 0; color: var(--muted); font-size: 0.8rem; line-height: 1.5; }
-  label { display: grid; gap: 0.5rem; color: var(--muted); font-size: 0.75rem; font-weight: 700; }
+  .scrim { position: fixed; inset: 0; z-index: 25; display: grid; place-items: center; }
+  .dialog { width: min(34rem, 100%); }
+  header, footer { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+  footer { justify-content: flex-end; }
+  .body { display: grid; gap: 1rem; }
+  .warning { padding: 1rem; border-radius: 10px; background: var(--sunk); }
+  .warning strong { color: var(--danger); font-weight: 500; }
+  .warning p { margin: 0.4rem 0 0; color: var(--ink2); font-size: 0.82rem; line-height: 1.5; }
+  label { display: grid; gap: 0.5rem; color: var(--ink2); font-size: 0.81rem; font-weight: 400; }
 </style>

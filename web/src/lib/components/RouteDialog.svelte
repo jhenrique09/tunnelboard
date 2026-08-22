@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { X } from '@lucide/svelte';
   import { ApiError, TunnelBoardClient } from '$lib/api/client';
   import type { RouteConflict, RouteKind, RouteValue, VpnSummary } from '$lib/api/types';
   import { validateRouteOwnership } from '$lib/routeValidation';
@@ -140,18 +139,21 @@
     const route = routeToRemove;
     if (route) void removeRoute(route);
   }
+
+  function routeKindLabel(routeKind: RouteKind): string {
+    return t(routeKind === 'domain' ? 'route_domain' : routeKind === 'ip' ? 'route_ip' : 'route_network');
+  }
 </script>
 
 <div class="scrim" role="presentation">
   <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="route-title">
     <header>
       <div>
-        <p class="eyebrow">{t('route_eyebrow')}</p>
         <h2 id="route-title">
           {formVisible ? (original ? t('route_edit_title') : t('route_add_title')) : t('route_manage_title', { name: vpn.name })}
         </h2>
+        <p>{t(formVisible ? 'route_form_description' : 'route_manage_description')}</p>
       </div>
-      <button class="icon-button" aria-label={t('route_close')} onclick={onclose}><X size={16} /></button>
     </header>
 
     {#if formVisible}
@@ -237,25 +239,17 @@
     {:else}
       <div class="route-list">
         {#if vpn.routes.length}
-          <div class="table-wrap">
-            <table>
-              <thead>
-                <tr><th>{t('route_table_type')}</th><th>{t('route_table_destination')}</th><th>{t('route_local_dns')}</th><th><span class="sr-only">{t('route_table_actions')}</span></th></tr>
-              </thead>
-              <tbody>
-                {#each vpn.routes as route}
-                  <tr>
-                    <td><span class="kind">{route.kind}</span></td>
-                    <td><code>{route.value}</code></td>
-                    <td>{route.alias ?? '—'}</td>
-                    <td class="row-actions">
-                      <button disabled={busy} onclick={() => editRoute(route)}>{t('common_edit')}</button>
-                      <button class="danger-text" disabled={busy} onclick={() => (routeToRemove = route)}>{t('common_remove')}</button>
-                    </td>
-                  </tr>
-                {/each}
-              </tbody>
-            </table>
+          <div class="route-rows">
+            {#each vpn.routes as route}
+              <div class="route-row">
+                <code>{route.value}</code>
+                <span>{route.alias ?? routeKindLabel(route.kind)}</span>
+                <div class="row-actions">
+                  <button disabled={busy} onclick={() => editRoute(route)}>{t('common_edit')}</button>
+                  <button class="danger-text" disabled={busy} onclick={() => (routeToRemove = route)}>{t('common_remove')}</button>
+                </div>
+              </div>
+            {/each}
           </div>
         {:else}
           <div class="empty-routes">
@@ -265,9 +259,10 @@
         {/if}
         {#if error}<p class="error" role="alert">{error}</p>{/if}
       </div>
-      <footer>
-        <button class="button secondary" onclick={onclose}>{t('common_close')}</button>
-        <button class="button" disabled={busy} onclick={addRoute}>{t('route_add')}</button>
+      <footer class="list-footer">
+        <button class="button secondary add-route" disabled={busy} onclick={addRoute}>{t('route_add')}</button>
+        <span></span>
+        <button class="button" onclick={onclose}>{t('common_close')}</button>
       </footer>
     {/if}
   </div>
@@ -286,37 +281,35 @@
 {/if}
 
 <style>
-  .scrim { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; padding: 1rem; background: rgba(2, 7, 12, 0.82); backdrop-filter: blur(9px); }
-  .dialog { width: min(48rem, 100%); max-height: calc(100vh - 2rem); overflow: auto; border: 1px solid var(--line-strong); background: var(--panel); box-shadow: 0 1.5rem 6rem rgba(0, 0, 0, 0.5); }
-  header, footer { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 1.2rem 1.3rem; }
-  header { border-bottom: 1px solid var(--line); }
-  footer { justify-content: flex-end; border-top: 1px solid var(--line); }
-  h2 { font-size: 1.15rem; }
-  .body { display: grid; gap: 1rem; padding: 1.3rem; }
-  label { display: grid; gap: 0.45rem; color: var(--muted); font-size: 0.75rem; font-weight: 700; letter-spacing: 0.04em; }
+  .scrim { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; padding: 1.75rem; background: rgba(24, 26, 29, 0.36); backdrop-filter: blur(4px); }
+  .dialog { display: flex; width: min(41.25rem, 100%); max-height: calc(100vh - 3.5rem); flex-direction: column; overflow: hidden; border: 0; border-radius: 14px; background: var(--card); box-shadow: var(--dialog-shadow); }
+  header { padding: 1.625rem 1.75rem 0; }
+  header p { margin: 0.5rem 0 0; color: var(--ink2); font-size: 0.84rem; line-height: 1.5; text-wrap: pretty; }
+  footer { display: flex; align-items: center; justify-content: flex-end; gap: 0.625rem; padding: 1rem 1.75rem; border-top: 1px solid var(--line); }
+  footer .button.secondary { border-color: transparent; background: transparent; }
+  h2 { font-size: 1.5rem; line-height: 2rem; font-weight: 500; }
+  .body { display: grid; gap: 1rem; padding: 1.25rem 1.75rem 1.5rem; overflow-y: auto; }
+  label { display: grid; gap: 0.5rem; color: var(--ink2); font-size: 0.81rem; font-weight: 400; letter-spacing: 0; }
   label span { font-weight: 400; }
-  label small { color: var(--muted); font-size: 0.68rem; font-weight: 400; letter-spacing: 0; line-height: 1.4; }
-  .conflict { padding: 0.8rem; border: 1px solid var(--line); color: var(--muted); font-size: 0.76rem; }
-  .conflict { display: block; border-color: rgba(255, 183, 77, 0.35); background: rgba(255, 183, 77, 0.06); }
-  .conflict strong { color: var(--amber); }
+  label small { color: var(--ink3); font-size: 0.76rem; font-weight: 400; letter-spacing: 0; line-height: 1.4; }
+  .conflict, .local-overlap { display: block; padding: 1rem; border: 0; border-radius: 10px; color: var(--ink2); background: var(--sunk); font-size: 0.78rem; }
+  .conflict strong, .local-overlap strong { color: var(--warn); font-size: 0.86rem; font-weight: 500; }
   .conflict p { margin: 0.45rem 0 0; }
-  .local-overlap { padding: 0.8rem; border: 1px solid rgba(255, 183, 77, 0.35); background: rgba(255, 183, 77, 0.06); color: var(--muted); font-size: 0.76rem; }
-  .local-overlap strong { color: var(--amber); }
   .local-overlap p { margin: 0.45rem 0 0; line-height: 1.5; }
-  .error { margin: 0; color: var(--coral); font-size: 0.8rem; }
-  .route-list { display: grid; gap: 1rem; padding: 1.3rem; }
-  .table-wrap { overflow-x: auto; border: 1px solid var(--line); }
-  table { width: 100%; border-collapse: collapse; text-align: left; }
-  th, td { padding: 0.8rem 0.85rem; border-bottom: 1px solid var(--line); font-size: 0.75rem; }
-  th { color: var(--muted); font-size: 0.65rem; letter-spacing: 0.08em; text-transform: uppercase; background: rgba(89, 169, 255, 0.04); }
-  tbody tr:last-child td { border-bottom: 0; }
-  td code { color: var(--blue); }
-  .kind { color: var(--muted); text-transform: capitalize; }
-  .row-actions { display: flex; justify-content: flex-end; gap: 0.4rem; white-space: nowrap; }
-  .row-actions button { padding: 0.3rem 0.45rem; border: 1px solid var(--line-strong); color: var(--muted); background: transparent; font-size: 0.66rem; font-weight: 700; }
-  .row-actions button:hover:not(:disabled) { border-color: var(--mint); color: var(--mint); }
-  .row-actions button.danger-text { color: var(--coral); }
-  .empty-routes { padding: 2rem; border: 1px dashed var(--line-strong); text-align: center; }
-  .empty-routes p { margin: 0.5rem 0 0; color: var(--muted); font-size: 0.78rem; }
-  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); }
+  .error { margin: 0; color: var(--danger); font-size: 0.8rem; }
+  .route-list { display: grid; gap: 1rem; padding: 1.25rem 1.75rem 1.5rem; overflow-y: auto; }
+  .route-rows { display: flex; flex-direction: column; gap: 2px; }
+  .route-row { display: grid; grid-template-columns: minmax(0, 1fr) 12rem auto; align-items: center; gap: 1rem; padding: 0.75rem; border-radius: 10px; }
+  .route-row:hover { background: var(--sunk); }
+  .route-row code { overflow: hidden; color: var(--ink); font-size: 0.86rem; text-overflow: ellipsis; white-space: nowrap; }
+  .route-row > span { color: var(--ink3); font-size: 0.8rem; }
+  .row-actions { display: flex; justify-content: flex-end; gap: 0.75rem; white-space: nowrap; }
+  .row-actions button { padding: 0; border: 0; color: var(--acc); background: transparent; font-size: 0.8rem; font-weight: 400; }
+  .row-actions button:hover:not(:disabled) { color: var(--ink); }
+  .row-actions button.danger-text { color: var(--danger); }
+  .empty-routes { padding: 2rem; border-radius: 10px; background: var(--sunk); text-align: center; }
+  .empty-routes p { margin: 0.5rem 0 0; color: var(--ink2); font-size: 0.78rem; }
+  .list-footer span { flex: 1; }
+  .list-footer .add-route { border: 1px solid var(--line2); color: var(--ink); }
+  @media (max-width: 640px) { .scrim { padding: 0.75rem; } .dialog { max-height: calc(100vh - 1.5rem); } header, footer, .body, .route-list { padding-inline: 1.25rem; } .route-row { grid-template-columns: 1fr auto; } .route-row > span { grid-column: 1; } .row-actions { grid-column: 2; grid-row: 1 / 3; flex-direction: column; } }
 </style>

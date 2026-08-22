@@ -31,8 +31,8 @@
   <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="settings-title">
     <header>
       <div>
-        <p class="eyebrow">{t('settings_eyebrow')}</p>
         <h2 id="settings-title">{t('settings_title')}</h2>
+        <p>{t('settings_description')}</p>
       </div>
       <button class="icon-button" disabled={busy} aria-label={t('settings_close')} onclick={onclose}><X size={16} /></button>
     </header>
@@ -88,16 +88,15 @@
 </div>
 
 <style>
-  .scrim { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: 1rem; background: rgba(24, 26, 29, 0.36); backdrop-filter: blur(4px); }
-  .dialog { width: min(37.5rem, 100%); max-height: calc(100vh - 2rem); overflow: auto; border: 0; border-radius: 14px; background: var(--card); box-shadow: var(--dialog-shadow); }
-  header, footer { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 1.2rem 1.75rem; }
-  header { border-bottom: 1px solid var(--line); }
-  footer { justify-content: flex-end; border-top: 1px solid var(--line); }
-  h2 { font-size: 1.5rem; font-weight: 500; }
-  .body { display: grid; }
-  .setting { display: flex; align-items: center; justify-content: space-between; gap: 2rem; padding: 1.125rem 1.75rem; border-bottom: 1px solid var(--line); cursor: pointer; }
-  .setting:last-child { border-bottom: 0; }
-  .setting:hover { background: var(--sunk); }
+  .scrim { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: 1.75rem; background: rgba(24, 26, 29, 0.36); backdrop-filter: blur(4px); }
+  .dialog { width: min(37.5rem, 100%); max-height: calc(100vh - 3.5rem); overflow: auto; border: 0; border-radius: 14px; background: var(--card); box-shadow: var(--dialog-shadow); }
+  header { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; padding: 1.625rem 1.75rem 1.25rem; }
+  header p { max-width: 31rem; margin: 0.375rem 0 0; color: var(--ink2); font-size: 0.84rem; line-height: 1.45; }
+  footer { display: flex; align-items: center; justify-content: flex-end; gap: 0.625rem; margin-top: 0.5rem; padding: 1rem 1.75rem; border-top: 1px solid var(--line); }
+  h2 { font-size: 1.5rem; line-height: 2rem; font-weight: 500; }
+  .body { display: grid; padding: 0 1.75rem; }
+  .setting { display: flex; align-items: flex-start; justify-content: space-between; gap: 1.5rem; padding: 1.125rem 0; border-top: 1px solid var(--line); cursor: pointer; }
+  .setting:hover { background: transparent; }
   .setting span { display: grid; gap: 0.32rem; }
   .setting strong { font-size: 0.9rem; font-weight: 500; }
   .setting small { max-width: 27rem; color: var(--ink2); font-size: 0.8rem; line-height: 1.5; }
@@ -107,5 +106,5 @@
   .setting input:checked::after { transform: translateX(1.13rem); }
   .setting input:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
   .setting select { width: auto; min-width: 12.25rem; }
-  @media (max-width: 560px) { .setting { align-items: flex-start; flex-direction: column; gap: 0.85rem; } .setting select { width: 100%; } }
+  @media (max-width: 560px) { .scrim { padding: 0.75rem; } .dialog { max-height: calc(100vh - 1.5rem); } .setting { flex-direction: column; gap: 0.85rem; } .setting select { width: 100%; } }
 </style>

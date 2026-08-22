@@ -201,24 +201,22 @@
 </div>
 
 <style>
-  .scrim { position: fixed; inset: 0; z-index: 40; display: grid; place-items: center; padding: 1rem; background: rgba(2, 7, 12, 0.94); }
-  .dialog { width: min(30rem, 100%); border: 1px solid var(--line-strong); background: var(--panel); box-shadow: 0 1.5rem 6rem rgba(0, 0, 0, 0.55); }
-  header, footer { padding: 1.1rem 1.35rem; }
-  header { display: flex; align-items: flex-start; justify-content: space-between; gap: 0.9rem; border-bottom: 1px solid var(--line); }
-  footer { display: flex; align-items: center; justify-content: flex-end; gap: 0.6rem; border-top: 1px solid var(--line); }
-  .countdown { margin-right: auto; color: var(--muted); font-size: 0.7rem; font-variant-numeric: tabular-nums; }
-  h2 { margin: 0.15rem 0 0; font-size: 1.05rem; }
-  section { display: grid; gap: 1rem; padding: 1.4rem 1.35rem; }
-  .prompt { margin: 0; font-size: 0.85rem; }
-  .sso { display: grid; gap: 0.7rem; }
-  .sso p { margin: 0; color: var(--muted); font-size: 0.76rem; line-height: 1.5; }
+  .scrim { position: fixed; inset: 0; z-index: 40; display: grid; place-items: center; }
+  .dialog { width: min(37.5rem, 100%); overflow: hidden; }
+  header { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; }
+  footer { display: flex; align-items: center; justify-content: flex-end; gap: 0.625rem; }
+  .countdown { margin-right: auto; color: var(--ink3); font-size: 0.76rem; font-variant-numeric: tabular-nums; }
+  section { display: grid; gap: 1rem; padding: 0.25rem 1.75rem 1.5rem; }
+  .prompt { margin: 0; color: var(--ink2); font-size: 0.875rem; line-height: 1.5; }
+  .sso { display: grid; gap: 0.75rem; padding: 1rem; border-radius: 10px; background: var(--sunk); }
+  .sso p { margin: 0; color: var(--ink2); font-size: 0.82rem; line-height: 1.5; }
   .sso a.button { justify-self: start; text-decoration: none; }
-  .waiting { display: flex; align-items: center; gap: 0.5rem; color: var(--mint) !important; }
-  .spinner { width: 0.8rem; height: 0.8rem; border: 2px solid rgba(73, 229, 180, 0.25); border-top-color: var(--mint); border-radius: 50%; animation: spin 0.8s linear infinite; }
+  .waiting { display: flex; align-items: center; gap: 0.5rem; color: var(--ok) !important; }
+  .spinner { width: 0.8rem; height: 0.8rem; border: 2px solid var(--line2); border-top-color: var(--acc); border-radius: 50%; animation: spin 0.8s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
   @media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 2.4s; } }
   form { display: grid; gap: 0.8rem; }
-  label { display: grid; gap: 0.4rem; color: var(--muted); font-size: 0.74rem; font-weight: 750; }
-  small { color: #60727e; font-size: 0.7rem; font-weight: 400; line-height: 1.45; }
-  .error { margin: 0; color: var(--coral); font-size: 0.76rem; }
+  label { display: grid; gap: 0.4rem; }
+  small { color: var(--ink3); font-size: 0.76rem; font-weight: 400; line-height: 1.45; }
+  .error { margin: 0; color: var(--danger); font-size: 0.8rem; }
 </style>

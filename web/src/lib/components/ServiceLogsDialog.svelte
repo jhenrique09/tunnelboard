@@ -81,25 +81,22 @@
 </div>
 
 <style>
-  .scrim { position: fixed; inset: 0; z-index: 45; display: grid; place-items: center; padding: 1rem; background: rgba(2, 7, 12, 0.9); backdrop-filter: blur(9px); }
-  .dialog { display: grid; grid-template-rows: auto auto auto minmax(12rem, 1fr) auto; width: min(72rem, 100%); max-height: calc(100vh - 2rem); border: 1px solid var(--line-strong); background: var(--panel); box-shadow: 0 1.5rem 6rem rgba(0, 0, 0, 0.58); }
-  header, footer, .toolbar { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 1rem 1.2rem; }
-  header, .toolbar { border-bottom: 1px solid var(--line); }
-  footer { border-top: 1px solid var(--line); }
-  h2 { font-size: 1.15rem; }
-  .failure-context { padding: 0.85rem 1.2rem; border-bottom: 1px solid rgba(255, 111, 114, 0.3); background: rgba(255, 111, 114, 0.06); }
-  .failure-context strong { color: var(--coral); font-size: 0.78rem; }
-  .failure-context p { margin: 0.3rem 0 0; color: var(--text); font: 0.72rem/1.45 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
-  .toolbar span, footer small { color: var(--muted); font-size: 0.7rem; }
+  .scrim { position: fixed; inset: 0; z-index: 45; display: grid; place-items: center; }
+  .dialog { display: grid; grid-template-rows: auto auto auto minmax(12rem, 1fr) auto; width: min(72rem, 100%); max-height: calc(100vh - 3.5rem); overflow: hidden; }
+  header, footer, .toolbar { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+  .toolbar { padding: 0.75rem 1.75rem; border-block: 1px solid var(--line); background: var(--sunk); }
+  .failure-context { margin: 0 1.75rem 1rem; padding: 0.85rem 1rem; border-radius: 10px; background: color-mix(in srgb, var(--danger) 7%, transparent); }
+  .failure-context strong { color: var(--danger); font-size: 0.8rem; }
+  .failure-context p { margin: 0.3rem 0 0; color: var(--ink2); font: 0.75rem/1.45 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+  .toolbar span, footer small { color: var(--ink3); font-size: 0.76rem; }
   .toolbar .button { min-height: 2rem; padding: 0.35rem 0.65rem; }
-  .output { min-height: 12rem; overflow: auto; background: #050a0f; }
-  pre { min-width: max-content; margin: 0; padding: 1rem 1.2rem; color: #b8c8d1; font: 0.72rem/1.55 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; white-space: pre; tab-size: 2; }
+  .output { min-height: 12rem; overflow: auto; background: var(--terminal); }
+  pre { min-width: max-content; margin: 0; padding: 1rem 1.2rem; color: #c7d0d8; font: 0.76rem/1.55 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; white-space: pre; tab-size: 2; }
   .placeholder, .error { margin: 0; padding: 1.2rem; font-size: 0.78rem; }
   .placeholder { color: var(--muted); }
   .error { color: var(--coral); }
   @media (max-width: 640px) {
-    .scrim { align-items: stretch; padding: 0; }
-    .dialog { max-height: 100vh; }
+    .dialog { max-height: calc(100vh - 1.5rem); }
     footer { align-items: flex-start; flex-direction: column; }
   }
 </style>

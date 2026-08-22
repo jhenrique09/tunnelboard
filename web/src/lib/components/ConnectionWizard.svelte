@@ -1,6 +1,5 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
-  import { X } from '@lucide/svelte';
   import { TunnelBoardClient } from '$lib/api/client';
   import type { AuthChallenge, AuthMethod, DriverInfo, OperationRecord } from '$lib/api/types';
   import { userFacingError } from '$lib/userError';
@@ -123,11 +122,19 @@
   );
   const setupStatus = $derived(connectionSetupStatus(operation));
 
-  function chooseDriver(event: Event) {
-    chosenKind = (event.currentTarget as HTMLSelectElement).value;
+  function chooseDriver(kind: string) {
+    chosenKind = kind;
     profile = null;
     profileError = '';
     supportFiles = [];
+  }
+
+  function stepTitle(): string {
+    return t(step === 1 ? 'wizard_type_title' : step === 2 ? 'wizard_access_title' : step === 3 ? 'wizard_review_title' : 'wizard_preparing_title');
+  }
+
+  function stepDescription(): string {
+    return t(step === 1 ? 'wizard_type_description' : step === 2 ? 'wizard_access_description' : step === 3 ? 'wizard_review_description' : 'wizard_preparing_description');
   }
 
   function chooseProfile(event: Event) {
@@ -251,44 +258,31 @@
 
 <div class="scrim" role="presentation">
   <div class="wizard" role="dialog" aria-modal="true" aria-labelledby="wizard-title">
+    <div class="progress" aria-hidden="true"><span style:width={`${step * 25}%`}></span></div>
     <header>
-      <div>
-        <p class="eyebrow">{t('wizard_eyebrow')}</p>
-        <h2 id="wizard-title">{t('wizard_title')}</h2>
-      </div>
-      <button class="icon-button" aria-label={t('wizard_close')} disabled={submitting} onclick={close}><X size={16} /></button>
+      <p class="step-label">{t('wizard_step_of', { step, total: 4 })}</p>
+      <h2 id="wizard-title">{stepTitle()}</h2>
+      <p class="step-description">{stepDescription()}</p>
     </header>
-
-    <ol aria-label={t('wizard_progress')}>
-      <li class:active={step >= 1}><span>1</span> {t('wizard_identify')}</li>
-      <li class:active={step >= 2}><span>2</span> {t('wizard_configure')}</li>
-      <li class:active={step >= 3}><span>3</span> {t('wizard_review')}</li>
-      <li class:active={step >= 4}><span>4</span> {t('wizard_connect')}</li>
-    </ol>
 
     <section>
       {#if step === 1}
-        <label>
-          {t('wizard_driver')}
-          <select
-            value={driver?.kind ?? ''}
-            onchange={chooseDriver}
-          >
-            <!-- An unavailable driver is shown disabled with its reason rather than
-                 hidden, so the operator learns why a type cannot be used. -->
-            {#each drivers as item (item.kind)}
-              <option value={item.kind} disabled={!item.available}>
-                {item.label}{item.available ? '' : ` — ${t('wizard_unavailable')}`}
-              </option>
-            {/each}
-          </select>
-          {#if driver}
-            <small>{driverDescription(driver.kind)}</small>
-            {#if !driver.available}
-              <p class="error">{formatMessage(driver.unavailable_reason_code, driver.unavailable_reason_arguments)}</p>
-            {/if}
-          {/if}
-        </label>
+        <div class="driver-grid" aria-label={t('wizard_driver')}>
+          {#each drivers as item (item.kind)}
+            <button
+              type="button"
+              class="driver-card"
+              class:selected={driver?.kind === item.kind}
+              disabled={!item.available}
+              aria-pressed={driver?.kind === item.kind}
+              title={!item.available ? formatMessage(item.unavailable_reason_code, item.unavailable_reason_arguments) : undefined}
+              onclick={() => chooseDriver(item.kind)}
+            >
+              <strong>{item.label}</strong>
+              <span>{item.available ? driverDescription(item.kind) : t('wizard_unavailable')}</span>
+            </button>
+          {/each}
+        </div>
         <label>
           {t('wizard_identifier')}
           <input bind:value={name} autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" placeholder="customer-a" />
@@ -296,24 +290,6 @@
         </label>
         {#if name && !validName}<p class="error">{t('wizard_identifier_error')}</p>{/if}
       {:else if step === 2}
-        <label>
-          {t('wizard_sign_in_method')}
-          <select
-            value={method}
-            disabled={methods.length < 2}
-            onchange={(event) => (authentication = event.currentTarget.value as AuthMethod)}
-          >
-            {#each methods as value (value)}
-              <option {value}>{authLabel(value)}</option>
-            {/each}
-          </select>
-          <small>
-            {isBrowserSignIn(method)
-              ? t('wizard_browser_method_help')
-              : t('wizard_method_help')}
-          </small>
-        </label>
-
         {#if driver?.needs_profile}
           <label class="file-field">
             {t('wizard_driver_profile', { driver: driver.label })}
@@ -329,24 +305,26 @@
             <small>{t('wizard_support_help')}</small>
           </label>
         {:else}
-          {#each fields as field (field.name)}
-            <label>
-              {field.label} {#if !field.required}<span>({t('common_optional')})</span>{/if}
-              <input
-                type={field.kind === 'number' ? 'number' : 'text'}
-                placeholder={field.placeholder ?? ''}
-                bind:value={options[field.name]}
-                autocomplete="off"
-                autocorrect="off"
-                autocapitalize="none"
-                spellcheck="false"
-                min={field.kind === 'number' ? (field.minimum ?? 1) : undefined}
-                max={field.kind === 'number' ? (field.maximum ?? 65535) : undefined}
-                step={field.kind === 'number' ? 1 : undefined}
-              />
-              <small>{field.hint}</small>
-            </label>
-          {/each}
+          <div class="field-grid">
+            {#each fields as field (field.name)}
+              <label>
+                {field.label} {#if !field.required}<span>({t('common_optional')})</span>{/if}
+                <input
+                  type={field.kind === 'number' ? 'number' : 'text'}
+                  placeholder={field.placeholder ?? ''}
+                  bind:value={options[field.name]}
+                  autocomplete="off"
+                  autocorrect="off"
+                  autocapitalize="none"
+                  spellcheck="false"
+                  min={field.kind === 'number' ? (field.minimum ?? 1) : undefined}
+                  max={field.kind === 'number' ? (field.maximum ?? 65535) : undefined}
+                  step={field.kind === 'number' ? 1 : undefined}
+                />
+                <small>{field.hint}</small>
+              </label>
+            {/each}
+          </div>
           {#if missingRequired.length}
             <p class="error">{t('wizard_fill_fields', { fields: formatList(missingRequired) })}</p>
           {/if}
@@ -355,20 +333,35 @@
           {/if}
         {/if}
 
+        <label>
+          {t('wizard_sign_in_method')}
+          <select
+            value={method}
+            disabled={methods.length < 2}
+            onchange={(event) => (authentication = event.currentTarget.value as AuthMethod)}
+          >
+            {#each methods as value (value)}
+              <option {value}>{authLabel(value)}</option>
+            {/each}
+          </select>
+          <small>{isBrowserSignIn(method) ? t('wizard_browser_method_help') : t('wizard_method_help')}</small>
+        </label>
+
         {#if wantsStoredCredentials}
-          <div class="credential-grid">
-            <label>
-              {t('wizard_username')} <span>({t('common_optional')})</span>
-              <input bind:value={username} autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" />
-            </label>
-            <label>
-              {t('wizard_password')} <span>({t('common_optional')})</span>
-              <input bind:value={password} type="password" autocomplete="off" />
-            </label>
+          <div class="credentials">
+            <span>{t('wizard_credentials')}</span>
+            <div class="credential-grid">
+              <label>
+                {t('wizard_username')} <span>({t('common_optional')})</span>
+                <input bind:value={username} autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" />
+              </label>
+              <label>
+                {t('wizard_password')} <span>({t('common_optional')})</span>
+                <input bind:value={password} type="password" autocomplete="off" />
+              </label>
+            </div>
+            <small class="hint">{t('wizard_credentials_help')}</small>
           </div>
-          <small class="hint">
-            {t('wizard_credentials_help')}
-          </small>
           {#if !validCredentials}<p class="error">{t('wizard_credentials_error')}</p>{/if}
         {/if}
       {:else if step === 3}
@@ -388,9 +381,7 @@
             <strong>{username ? t('wizard_os_vault') : isBrowserSignIn(method) ? t('wizard_browser_sign_in') : t('wizard_prompted')}</strong>
           </div>
         </div>
-        <div class="notice">
-          {t('wizard_storage_notice')}
-        </div>
+        <p class="review-notice">{t('wizard_storage_notice')}</p>
       {:else}
         <div class="operation" class:failed={operation?.status === 'failed'}>
           <div class="spinner" class:complete={operation?.status === 'succeeded'}></div>
@@ -426,6 +417,8 @@
           <button class="button secondary" disabled={submitting} onclick={close}>{t('common_cancel')}</button>
           <button class="button" disabled={submitting} onclick={returnToConfiguration}>{t('common_back')}</button>
         {/if}
+      {:else}
+        <button class="button secondary" disabled={submitting && !persisted} onclick={close}>{t('common_close')}</button>
       {/if}
     </footer>
   </div>
@@ -452,50 +445,55 @@
 {/if}
 
 <style>
-  .scrim { position: fixed; inset: 0; z-index: 30; display: grid; place-items: center; padding: 1rem; background: rgba(2, 7, 12, 0.94); }
-  .wizard { width: min(42rem, 100%); border: 1px solid var(--line-strong); background: var(--panel); box-shadow: 0 1.5rem 6rem rgba(0, 0, 0, 0.55); }
-  header, footer { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 1.2rem 1.35rem; }
-  header { border-bottom: 1px solid var(--line); }
-  footer { justify-content: flex-end; border-top: 1px solid var(--line); }
-  h2 { font-size: 1.2rem; }
-  ol { display: grid; grid-template-columns: repeat(4, 1fr); margin: 0; padding: 0; border-bottom: 1px solid var(--line); list-style: none; }
-  li { display: flex; align-items: center; justify-content: center; gap: 0.45rem; padding: 0.8rem 0.3rem; border-right: 1px solid var(--line); color: #4e606b; font-size: 0.68rem; font-weight: 750; }
-  li:last-child { border-right: 0; }
-  li span { display: grid; place-items: center; width: 1.25rem; height: 1.25rem; border: 1px solid currentColor; }
-  li.active { color: var(--mint); background: rgba(73, 229, 180, 0.04); }
-  section { display: grid; min-height: 22rem; align-content: start; gap: 1.2rem; padding: 2rem 2.2rem; overflow-y: auto; max-height: 62vh; }
-  label { display: grid; gap: 0.5rem; color: var(--muted); font-size: 0.76rem; font-weight: 750; }
+  .scrim { position: fixed; inset: 0; z-index: 30; display: grid; place-items: center; padding: 1.75rem; background: rgba(24, 26, 29, 0.36); backdrop-filter: blur(4px); }
+  .wizard { width: min(37.5rem, 100%); max-height: calc(100vh - 3.5rem); overflow: hidden; border: 0; border-radius: 14px; background: var(--card); box-shadow: var(--dialog-shadow); }
+  .progress { height: 2px; background: var(--line); }
+  .progress span { display: block; height: 100%; background: var(--acc); transition: width 160ms ease; }
+  header { padding: 1.625rem 1.75rem 0; }
+  .step-label { margin: 0; color: var(--ink3); font-size: 0.78rem; }
+  h2 { margin: 0.5rem 0 0; font-size: 1.5rem; line-height: 2rem; font-weight: 500; }
+  .step-description { margin: 0.5rem 0 0; color: var(--ink2); font-size: 0.84rem; line-height: 1.5; text-wrap: pretty; }
+  section { display: grid; min-height: 14.75rem; max-height: calc(100vh - 15rem); align-content: start; gap: 1rem; padding: 1.375rem 1.75rem 1.625rem; overflow-y: auto; }
+  label { display: grid; gap: 0.5rem; color: var(--ink2); font-size: 0.81rem; font-weight: 400; }
   label > span { font-weight: 400; }
-  label small, .hint { color: #60727e; font-weight: 400; line-height: 1.45; font-size: 0.72rem; }
+  label small, .hint { color: var(--ink3); font-weight: 400; line-height: 1.45; font-size: 0.76rem; }
+  .driver-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem; }
+  .driver-card { display: flex; min-height: 4.2rem; flex-direction: column; gap: 0.2rem; padding: 0.8rem 0.875rem; border: 0; border-radius: 10px; color: var(--ink); background: transparent; box-shadow: 0 0 0 1px var(--line); text-align: left; }
+  .driver-card:hover:not(:disabled) { box-shadow: 0 0 0 1px var(--line2); }
+  .driver-card.selected { background: var(--acc-soft); box-shadow: 0 0 0 1.5px var(--acc); }
+  .driver-card strong { font-size: 0.875rem; font-weight: 500; }
+  .driver-card span { color: var(--ink2); font-size: 0.78rem; line-height: 1.4; }
+  .field-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.75rem; }
+  .field-grid label:only-child { grid-column: 1 / -1; }
   .file-field input { position: absolute; width: 1px; height: 1px; opacity: 0; }
-  .file-field em { color: #60727e; font-style: normal; font-weight: 400; }
-  .file-field > .picker { display: grid; min-height: 6rem; place-items: center; border: 1px dashed var(--line-strong); color: var(--blue); background: rgba(89, 169, 255, 0.04); cursor: pointer; }
-  .support-files > .picker { min-height: 3.6rem; }
-  .credential-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0.8rem; }
-  .review { display: grid; grid-template-columns: 1fr 1fr; border: 1px solid var(--line); }
-  .review div { padding: 1rem; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); }
-  .review div:nth-child(2n) { border-right: 0; }
-  .review span, .review strong { display: block; }
-  .review span { color: var(--muted); font-size: 0.68rem; }
-  .review strong { margin-top: 0.35rem; font-size: 0.86rem; overflow-wrap: anywhere; }
-  .notice { padding: 0.9rem; border-left: 2px solid var(--mint); color: var(--muted); background: rgba(73, 229, 180, 0.05); font-size: 0.76rem; }
-  .operation { display: grid; place-items: center; text-align: center; }
+  .file-field em { color: var(--ink3); font-style: normal; }
+  .file-field > .picker { display: grid; min-height: 4.5rem; place-items: center; border: 1px dashed var(--line2); border-radius: 10px; color: var(--acc); background: var(--sunk); cursor: pointer; }
+  .support-files > .picker { min-height: 3.4rem; }
+  .credentials { display: grid; gap: 0.5rem; padding-top: 0.875rem; border-top: 1px solid var(--line); }
+  .credentials > span { color: var(--ink2); font-size: 0.81rem; }
+  .credential-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem; }
+  .review { display: flex; flex-direction: column; gap: 0.8rem; }
+  .review div { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; }
+  .review span { color: var(--ink3); font-size: 0.81rem; }
+  .review strong { max-width: 66%; font-size: 0.875rem; font-weight: 400; overflow-wrap: anywhere; text-align: right; }
+  .review-notice { margin: 0.5rem 0 0; color: var(--ink2); font-size: 0.81rem; line-height: 1.5; }
+  .operation { display: grid; min-height: 10rem; place-items: center; align-content: center; text-align: center; }
   .operation h3 { margin-top: 0.4rem; }
-  .spinner { width: 3.2rem; height: 3.2rem; margin-bottom: 1.2rem; border: 2px solid var(--line); border-top-color: var(--mint); border-radius: 50%; animation: spin 0.85s linear infinite; }
-  .spinner.complete { border-color: var(--mint); animation: none; }
-  .failed .spinner { border-color: var(--coral); animation: none; }
-  .error { margin: -0.5rem 0 0; color: var(--coral); font-size: 0.76rem; }
-  .error-box { margin: 0; padding: 0.8rem; border: 1px solid rgba(255, 111, 114, 0.3); background: rgba(255, 111, 114, 0.06); }
-  @media (prefers-reduced-motion: reduce) {
-    .spinner { animation: none; }
-  }
+  .spinner { width: 1rem; height: 1rem; margin-bottom: 1rem; border: 2px solid var(--line2); border-top-color: var(--acc); border-radius: 50%; animation: spin 0.85s linear infinite; }
+  .spinner.complete { border-color: var(--ok); background: var(--ok); animation: none; }
+  .failed .spinner { border-color: var(--danger); animation: none; }
+  .error { margin: -0.25rem 0 0; color: var(--danger); font-size: 0.78rem; }
+  .error-box { margin: 0; padding: 0.875rem; border-radius: 10px; background: var(--sunk); }
+  footer { display: flex; align-items: center; justify-content: flex-end; gap: 0.625rem; padding: 1rem 1.75rem; border-top: 1px solid var(--line); }
+  footer .button.secondary { border-color: transparent; background: transparent; }
+  @media (prefers-reduced-motion: reduce) { .spinner { animation: none; } .progress span { transition: none; } }
   @media (max-width: 600px) {
-    .scrim { align-items: end; padding: 0; }
-    .wizard { max-height: 96vh; overflow: auto; }
-    section { min-height: 20rem; padding: 1.35rem; }
-    li { font-size: 0; }
-    li span { font-size: 0.68rem; }
-    .credential-grid, .review { grid-template-columns: 1fr; }
-    .review div { border-right: 0; }
+    .scrim { align-items: end; padding: 0.75rem; }
+    .wizard { max-height: calc(100vh - 1.5rem); }
+    header { padding: 1.35rem 1.25rem 0; }
+    section { max-height: calc(100vh - 13rem); padding: 1.2rem 1.25rem 1.35rem; }
+    footer { padding: 0.85rem 1.25rem; }
+    .driver-grid, .field-grid, .credential-grid { grid-template-columns: 1fr; }
+    .field-grid label:only-child { grid-column: auto; }
   }
 </style>

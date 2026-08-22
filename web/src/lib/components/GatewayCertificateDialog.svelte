@@ -119,18 +119,16 @@
 </div>
 
 <style>
-  .scrim { position: fixed; inset: 0; z-index: 62; display: grid; place-items: center; padding: 1rem; background: rgba(2, 7, 12, 0.94); backdrop-filter: blur(9px); }
-  .dialog { width: min(38rem, 100%); border: 1px solid rgba(255, 183, 77, 0.45); background: var(--panel); box-shadow: 0 1.5rem 6rem rgba(0, 0, 0, 0.55); }
-  header, footer { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 1.2rem 1.3rem; }
-  header { border-bottom: 1px solid var(--line); }
-  footer { justify-content: flex-end; border-top: 1px solid var(--line); }
-  section { display: grid; gap: 1rem; padding: 1.3rem; }
+  .scrim { position: fixed; inset: 0; z-index: 62; display: grid; place-items: center; }
+  .dialog { width: min(38rem, 100%); }
+  header, footer { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+  footer { justify-content: flex-end; }
+  section { display: grid; gap: 1rem; padding: 1.25rem 1.75rem 1.5rem; }
   h2, section p { margin: 0; }
-  h2 { margin-top: 0.15rem; font-size: 1.1rem; }
-  section > p { color: var(--muted); font-size: 0.78rem; line-height: 1.6; }
-  code { padding: 0.85rem; overflow-wrap: anywhere; border: 1px solid var(--line); color: var(--amber); background: rgba(255, 183, 77, 0.06); font-size: 0.75rem; line-height: 1.55; }
-  .verification { display: grid; grid-template-columns: 1rem minmax(0, 1fr); align-items: center; width: 100%; gap: 0.55rem; color: var(--text); font-size: 0.78rem; font-weight: 700; line-height: 1.2; }
+  section > p { color: var(--ink2); font-size: 0.84rem; line-height: 1.55; }
+  code { padding: 1rem; overflow-wrap: anywhere; border-radius: 10px; color: var(--warn); background: var(--sunk); font-size: 0.78rem; line-height: 1.55; }
+  .verification { display: grid; grid-template-columns: 1rem minmax(0, 1fr); align-items: center; width: 100%; gap: 0.55rem; color: var(--ink); font-size: 0.81rem; font-weight: 400; line-height: 1.3; }
   .verification input { width: 1rem; height: 1rem; min-height: 1rem; margin: 0; padding: 0; }
-  small { color: #60727e; font-size: 0.7rem; line-height: 1.5; }
-  .error { color: var(--coral); }
+  small { color: var(--ink3); font-size: 0.76rem; line-height: 1.5; }
+  .error { color: var(--danger); }
 </style>

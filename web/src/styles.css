@@ -169,11 +169,17 @@ main {
 .empty-mark { display: grid; width: 3.5rem; height: 3.5rem; margin-bottom: 1rem; place-items: center; border-radius: 14px; color: var(--acc); background: var(--acc-soft); }
 .empty-state p { max-width: 27rem; margin: 0.7rem 0 1.2rem; color: var(--ink2); font-size: 0.84rem; }
 
-/* Shared dialog finish matching the prototype while retaining each dialog's layout. */
+/* Shared modal system from the prototype. Component styles keep only layout-specific details. */
 body .scrim.scrim { padding: 1.75rem; background: rgba(24, 26, 29, 0.36); backdrop-filter: blur(4px); }
-body .dialog.dialog, body .wizard.wizard { overflow: auto; border: 0; border-radius: 14px; color: var(--ink); background: var(--card); box-shadow: var(--dialog-shadow); }
-body .dialog.dialog header, body .wizard.wizard header { border-bottom-color: var(--line); }
-body .dialog.dialog footer, body .wizard.wizard footer { border-top-color: var(--line); }
+body .dialog.dialog, body .wizard.wizard { border: 0; border-radius: 14px; color: var(--ink); background: var(--card); box-shadow: var(--dialog-shadow); }
+body .dialog.dialog header { padding: 1.625rem 1.75rem 1.125rem; border-bottom: 0; }
+body .dialog.dialog header .eyebrow { display: none; }
+body .dialog.dialog header h2 { margin: 0; color: var(--ink); font-size: 1.5rem; line-height: 2rem; font-weight: 500; letter-spacing: -0.015em; }
+body .dialog.dialog .body { padding: 1.25rem 1.75rem 1.5rem; }
+body .dialog.dialog footer { padding: 1rem 1.75rem; border-top: 1px solid var(--line); }
+body .dialog.dialog footer .button.secondary { border-color: transparent; background: transparent; }
+body .dialog.dialog label { color: var(--ink2); font-size: 0.81rem; font-weight: 400; letter-spacing: 0; }
+body .dialog.dialog small { color: var(--ink3); }
 
 @media (prefers-reduced-motion: reduce) {
   * { scroll-behavior: auto !important; animation: none !important; transition: none !important; }
@@ -195,4 +201,5 @@ body .dialog.dialog footer, body .wizard.wizard footer { border-top-color: var(-
   .theme-label { display: none; }
   .add-connection span { display: none; }
   body .scrim.scrim { padding: 0.75rem; }
+  body .dialog.dialog header, body .dialog.dialog footer, body .dialog.dialog .body { padding-inline: 1.25rem; }
 }

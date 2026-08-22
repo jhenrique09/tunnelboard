@@ -171,34 +171,31 @@
   <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="settings-title">
     <header>
       <div>
-        <p class="eyebrow">{driver.label}</p>
-        <h2 id="settings-title">{t('connection_settings_title')}</h2>
+        <h2 id="settings-title">{t('connection_settings_title', { name: vpn.name })}</h2>
+        <p>{t('connection_settings_description')}</p>
       </div>
       <button class="icon-button" aria-label={t('connection_settings_close')} disabled={saving} onclick={onclose}><X size={16} /></button>
     </header>
 
     <form onsubmit={save}>
-      <label>
-        {t('wizard_identifier')}
-        <input
-          bind:value={name}
-          autocomplete="off"
-          disabled={saving}
-          maxlength="63"
-          placeholder="customer-a"
-        />
-        <small>
-          {t('connection_settings_identifier_help')}
-        </small>
-      </label>
-      {#if name && !validName}
-        <p class="error">{t('wizard_identifier_error')}</p>
-      {/if}
-
-      <div class="read-only-field">
-        <span>{t('wizard_driver')}</span>
-        <strong>{driver.label}</strong>
-        <small>{t('connection_settings_driver_help')}</small>
+      <div class="identity-grid">
+        <label>
+          {t('wizard_identifier')}
+          <input
+            bind:value={name}
+            autocomplete="off"
+            disabled={saving}
+            maxlength="63"
+            placeholder="customer-a"
+          />
+          <small>{t('connection_settings_identifier_help')}</small>
+        </label>
+        <div class="read-only-field">
+          <span>{t('wizard_driver')}</span>
+          <strong>{driver.label}</strong>
+          <small>{t('connection_settings_driver_help')}</small>
+        </div>
+        {#if name && !validName}<p class="error wide">{t('wizard_identifier_error')}</p>{/if}
       </div>
 
       {#if driver.needs_profile}
@@ -322,26 +319,29 @@
 </div>
 
 <style>
-  .scrim { position: fixed; inset: 0; z-index: 38; display: grid; place-items: center; padding: 1rem; background: rgba(2, 7, 12, 0.94); }
-  .dialog { width: min(35rem, 100%); max-height: calc(100vh - 2rem); overflow: auto; border: 1px solid var(--line-strong); background: var(--panel); box-shadow: 0 1.5rem 6rem rgba(0, 0, 0, 0.55); }
-  header, footer { padding: 1.1rem 1.35rem; }
-  header { display: flex; align-items: flex-start; justify-content: space-between; gap: 0.9rem; border-bottom: 1px solid var(--line); }
-  h2 { margin: 0.15rem 0 0; font-size: 1.05rem; }
-  form { display: grid; gap: 1rem; padding: 1.35rem; }
-  label { display: grid; gap: 0.4rem; color: var(--muted); font-size: 0.74rem; font-weight: 750; }
+  .scrim { position: fixed; inset: 0; z-index: 38; display: grid; place-items: center; padding: 1.75rem; background: rgba(24, 26, 29, 0.36); backdrop-filter: blur(4px); }
+  .dialog { display: flex; width: min(38.75rem, 100%); max-height: calc(100vh - 3.5rem); flex-direction: column; overflow: hidden; border: 0; border-radius: 14px; background: var(--card); box-shadow: var(--dialog-shadow); }
+  header { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; padding: 1.625rem 1.75rem 1.125rem; }
+  header p { margin: 0.5rem 0 0; color: var(--ink2); font-size: 0.84rem; line-height: 1.5; }
+  h2 { font-size: 1.5rem; line-height: 2rem; font-weight: 500; }
+  form { display: grid; gap: 1.125rem; padding: 0 1.75rem 1.5rem; overflow-y: auto; }
+  .identity-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0.875rem; }
+  .wide { grid-column: 1 / -1; }
+  label { display: grid; align-content: start; gap: 0.5rem; color: var(--ink2); font-size: 0.81rem; font-weight: 400; }
   label span { font-weight: 400; }
-  .read-only-field { display: grid; gap: 0.4rem; padding: 0.8rem; border: 1px solid var(--line); }
-  .read-only-field > span, legend { color: var(--muted); font-size: 0.74rem; font-weight: 750; }
-  .read-only-field strong { font-size: 0.82rem; }
-  .read-only-field code { color: var(--text); font-size: 0.75rem; }
-  fieldset { display: grid; gap: 0.85rem; margin: 0; padding: 1rem; border: 1px solid var(--line); }
-  legend { padding: 0 0.35rem; }
-  small { color: #60727e; font-size: 0.7rem; font-weight: 400; line-height: 1.45; }
+  .read-only-field { display: grid; align-content: start; gap: 0.5rem; }
+  .read-only-field > span, legend { color: var(--ink2); font-size: 0.81rem; font-weight: 400; }
+  .read-only-field strong, .read-only-field code { min-height: 2.625rem; padding: 0.72rem 0.8rem; border: 1px solid var(--line); border-radius: 10px; color: var(--ink3); background: var(--sunk); font-size: 0.82rem; font-weight: 400; }
+  fieldset { display: grid; gap: 0.875rem; margin: 0; padding: 1.125rem 0 0; border: 0; border-top: 1px solid var(--line); }
+  legend { padding: 0 0 0.75rem; color: var(--ink); font-size: 0.9rem; font-weight: 500; }
+  small { color: var(--ink3); font-size: 0.76rem; font-weight: 400; line-height: 1.45; }
   .file-field input { position: absolute; width: 1px; height: 1px; opacity: 0; }
-  .file-field > .picker { display: grid; min-height: 4.5rem; place-items: center; padding: 0.8rem; border: 1px dashed var(--line-strong); color: var(--blue); background: rgba(89, 169, 255, 0.04); text-align: center; cursor: pointer; }
+  .file-field > .picker { display: grid; min-height: 4.5rem; place-items: center; padding: 0.8rem; border: 1px dashed var(--line2); border-radius: 10px; color: var(--acc); background: var(--sunk); text-align: center; cursor: pointer; }
   .file-field input:disabled + .picker { cursor: not-allowed; opacity: 0.45; }
   .support-files > .picker { min-height: 3.5rem; }
-  .notice { margin: 0; padding: 0.8rem; border: 1px solid var(--line); color: var(--muted); font-size: 0.72rem; line-height: 1.5; }
-  .error { margin: 0; color: var(--coral); font-size: 0.76rem; }
-  footer { display: flex; justify-content: flex-end; gap: 0.6rem; border-top: 1px solid var(--line); }
+  .notice { margin: 0; color: var(--ink3); font-size: 0.76rem; line-height: 1.5; }
+  .error { margin: 0; color: var(--danger); font-size: 0.78rem; }
+  footer { display: flex; justify-content: flex-end; gap: 0.625rem; padding: 1rem 1.75rem; border-top: 1px solid var(--line); }
+  footer .button.secondary { border-color: transparent; background: transparent; }
+  @media (max-width: 600px) { .scrim { padding: 0.75rem; } .dialog { max-height: calc(100vh - 1.5rem); } .identity-grid { grid-template-columns: 1fr; } .wide { grid-column: auto; } header, footer { padding-inline: 1.25rem; } form { padding-inline: 1.25rem; } }
 </style>
