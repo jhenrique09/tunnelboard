@@ -264,7 +264,7 @@
   "card_settings": "Connection settings",
   "card_stop_before_edit": "Stop the connection before editing it.",
   "card_edit": "Edit connection",
-  "card_view_logs": "View logs",
+  "card_view_logs": "Logs",
   "card_debug_running_only": "Debug tools are available only while the container is running.",
   "card_debug": "Debug tools",
   "card_delete_container": "Delete container",
@@ -611,9 +611,9 @@
   "prerequisite_service_remediation": "Complete the native service setup for this platform, then check again.",
   "driver_generic_description": "An isolated tunnel driver with a local SOCKS5 endpoint and kill switch.",
   "driver_unavailable": "This driver is not available in the current environment.",
-  "driver_openvpn_description": "You already have a profile file",
-  "driver_fortinet_description": "VPN portal with username, password and code",
-  "driver_pangolin_description": "Dashboard address and an access key",
-  "driver_azure_description": "Azure portal with browser sign-in",
+  "driver_openvpn_description": "Import an .ovpn connection profile",
+  "driver_fortinet_description": "Connect to a Fortinet SSL VPN gateway",
+  "driver_pangolin_description": "Connect to private resources through Pangolin",
+  "driver_azure_description": "Sign in to Azure VPN with Microsoft Entra ID",
   "wizard_driver_profile": "{driver} profile"
 }

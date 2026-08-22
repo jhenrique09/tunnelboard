@@ -264,7 +264,7 @@
   "card_settings": "Configurações da conexão",
   "card_stop_before_edit": "Pare a conexão antes de editá-la.",
   "card_edit": "Editar conexão",
-  "card_view_logs": "Ver logs",
+  "card_view_logs": "Logs",
   "card_debug_running_only": "As ferramentas de depuração ficam disponíveis apenas enquanto o contêiner está em execução.",
   "card_debug": "Ferramentas de depuração",
   "card_delete_container": "Excluir contêiner",
@@ -611,9 +611,9 @@
   "prerequisite_service_remediation": "Conclua a configuração do serviço nativo nesta plataforma e verifique novamente.",
   "driver_generic_description": "Um driver de túnel isolado com endpoint SOCKS5 local e kill switch.",
   "driver_unavailable": "Este driver não está disponível no ambiente atual.",
-  "driver_openvpn_description": "Você já tem um arquivo de perfil",
-  "driver_fortinet_description": "Portal VPN com usuário, senha e código",
-  "driver_pangolin_description": "Endereço do painel e uma chave de acesso",
-  "driver_azure_description": "Portal Azure com entrada pelo navegador",
+  "driver_openvpn_description": "Importe um perfil de conexão .ovpn",
+  "driver_fortinet_description": "Conecte-se a um gateway Fortinet SSL VPN",
+  "driver_pangolin_description": "Conecte-se a recursos privados pelo Pangolin",
+  "driver_azure_description": "Entre no Azure VPN com o Microsoft Entra ID",
   "wizard_driver_profile": "Perfil do {driver}"
 }
