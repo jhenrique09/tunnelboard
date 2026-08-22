@@ -135,7 +135,7 @@
   const pendingRouteGuidance = $derived(
     hostRoutingGuidance(singBoxBinaryReady, routingHelperUpdateRequired)
   );
-  const focusedVpn = $derived(vpns.find((vpn) => vpn.id === focusedVpnId) ?? vpns[0] ?? null);
+  const focusedVpn = $derived(vpns.find((vpn) => vpn.id === focusedVpnId) ?? null);
   const attentionVpns = $derived(vpns.filter((vpn) =>
     pendingOperatorSignIn(vpn) !== null ||
     vpn.status === 'failed' || vpn.status === 'untrusted' || vpn.status === 'degraded' ||
@@ -902,6 +902,12 @@
               aria-busy={loadingPreferences}
               onclick={openApplicationSettings}
             ><span class="menu-label"><Settings size={15} /> {t('settings_title')}</span></button>
+            <div class="menu-separator"></div>
+            <button
+              disabled={connectionActionsBusy || !singBoxServiceReady}
+              title={!singBoxServiceReady ? t('page_routing_must_run_reapply') : undefined}
+              onclick={() => { applicationMenuOpen = false; void applyRoutes(true); }}
+            ><span class="menu-label"><RefreshCw size={15} /> {t('page_reapply_action')}</span></button>
           </div>
         </details>
       </div>
@@ -981,9 +987,9 @@
                         ? t('page_no_attention')
                         : t(attentionVpns.length === 1 ? 'page_attention_one' : 'page_attention_other', { count: attentionVpns.length })}
                     </span>
-                    {pendingRouteCount > 0
-                      ? t(pendingRouteCount === 1 ? 'page_pending_routes_one' : 'page_pending_routes_other', { count: pendingRouteCount })
-                      : t('page_routes_current')}
+                    {#if pendingRouteCount > 0}
+                      {t(pendingRouteCount === 1 ? 'page_pending_routes_one' : 'page_pending_routes_other', { count: pendingRouteCount })}
+                    {/if}
                   </p>
                   <div class="overview-actions">
                     {#if hasPendingRoutes}
@@ -994,13 +1000,6 @@
                         onclick={() => applyRoutes(false)}
                       >{t(pendingRouteCount === 1 ? 'page_apply_route_count_one' : 'page_apply_route_count_other', { count: pendingRouteCount })}</button>
                       <button class="review-routes" onclick={reviewRouteChanges}>{t('page_review_changes')}</button>
-                    {:else}
-                      <button
-                        class="review-routes"
-                        disabled={connectionActionsBusy || !singBoxServiceReady}
-                        title={!singBoxServiceReady ? t('page_routing_must_run_reapply') : undefined}
-                        onclick={() => applyRoutes(true)}
-                      >{t('page_reapply_action')}</button>
                     {/if}
                     <span></span>
                     {#if latestVpnUpdate}<small>{t('page_updated_at', { time: formatTime(latestVpnUpdate) })}</small>{/if}
