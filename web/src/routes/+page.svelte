@@ -51,6 +51,7 @@
     type CollapsibleVpnGroup,
     type VpnGroupVisibility
   } from '$lib/groupVisibility';
+  import { closeDropdownMenusOutside } from '$lib/dropdownMenus';
 
   const INFORMATION_BANNER_TIMEOUT_MS = 5_000;
   const VPN_GROUP_VISIBILITY_KEY = 'TUNNELBOARD_VPN_GROUP_VISIBILITY';
@@ -134,6 +135,16 @@
     }
     event.preventDefault();
     void openExternalUrl(anchor.href);
+  }
+
+  function closeDropdownMenus(event: MouseEvent) {
+    if (!(event.target instanceof Node)) return;
+    closeDropdownMenusOutside(
+      event.target,
+      document.querySelectorAll<HTMLDetailsElement>(
+        'details.application-menu[open], details.settings-menu[open]'
+      )
+    );
   }
   const singBoxServiceReady = $derived(
     prerequisites?.checks.find((check) => check.id === 'sing_box_service')?.status === 'ready'
@@ -886,6 +897,7 @@
     );
     void load();
     document.addEventListener('click', openDesktopLink);
+    document.addEventListener('click', closeDropdownMenus);
     let disposed = false;
     let uptimeTimer: number | null = null;
     const syncUptimeClock = () => {
@@ -937,6 +949,7 @@
       document.removeEventListener('visibilitychange', syncUptimeClock);
       document.removeEventListener('visibilitychange', refreshWhenVisible);
       document.removeEventListener('click', openDesktopLink);
+      document.removeEventListener('click', closeDropdownMenus);
     };
   });
 </script>
