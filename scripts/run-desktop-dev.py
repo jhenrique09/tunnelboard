@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import argparse
 import os
 import queue
 import shutil
@@ -14,6 +15,11 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from tunnelboard.app_paths import ApplicationPaths
+
 IGNORED_PARTS = {
     ".git",
     ".venv",
@@ -37,7 +43,24 @@ def terminate(process: subprocess.Popen[bytes] | None) -> None:
         process.wait(timeout=2)
 
 
-def main() -> int:
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--app-data",
+        action="store_true",
+        help="use existing platform AppData instead of checkout-local data",
+    )
+    return parser
+
+
+def main(arguments: list[str] | None = None) -> int:
+    options = build_parser().parse_args(arguments)
+    if options.app_data:
+        paths = ApplicationPaths.checkout_with_platform_data(checkout_root=ROOT)
+        if not paths.config.is_file():
+            raise SystemExit(
+                f"Error: platform AppData configuration not found: {paths.config}"
+            )
     try:
         from watchfiles import watch
     except ImportError as error:
@@ -81,14 +104,17 @@ def main() -> int:
     watcher.start()
 
     def start_desktop() -> subprocess.Popen[bytes]:
+        command = [
+            sys.executable,
+            "-m",
+            "tunnelboard.desktop",
+            "--dev-url",
+            "http://127.0.0.1:5173/",
+        ]
+        if options.app_data:
+            command.append("--app-data")
         return subprocess.Popen(
-            [
-                sys.executable,
-                "-m",
-                "tunnelboard.desktop",
-                "--dev-url",
-                "http://127.0.0.1:5173/",
-            ],
+            command,
             cwd=ROOT,
             env=environment,
         )

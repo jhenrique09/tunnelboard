@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import argparse
 import os
 import shutil
 import signal
@@ -12,6 +13,10 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from tunnelboard.app_paths import ApplicationPaths
 
 
 def terminate(processes: list[subprocess.Popen[bytes]]) -> None:
@@ -28,7 +33,26 @@ def terminate(processes: list[subprocess.Popen[bytes]]) -> None:
             process.kill()
 
 
-def main() -> int:
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--app-data",
+        action="store_true",
+        help="use existing platform AppData instead of checkout-local data",
+    )
+    return parser
+
+
+def main(arguments: list[str] | None = None) -> int:
+    options = build_parser().parse_args(arguments)
+    api_factory = "tunnelboard.api:create_app"
+    if options.app_data:
+        paths = ApplicationPaths.checkout_with_platform_data(checkout_root=ROOT)
+        if not paths.config.is_file():
+            raise SystemExit(
+                f"Error: platform AppData configuration not found: {paths.config}"
+            )
+        api_factory = "tunnelboard.api:create_app_data_development_app"
     npm = shutil.which("npm.cmd" if os.name == "nt" else "npm")
     if npm is None:
         raise SystemExit("Error: npm is unavailable")
@@ -39,7 +63,7 @@ def main() -> int:
             sys.executable,
             "-m",
             "uvicorn",
-            "tunnelboard.api:create_app",
+            api_factory,
             "--factory",
             "--host",
             "127.0.0.1",

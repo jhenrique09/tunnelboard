@@ -67,6 +67,23 @@ class ApplicationPaths:
             ),
         )
 
+    @classmethod
+    def checkout_with_platform_data(
+        cls,
+        *,
+        checkout_root: Path | None = None,
+        system: str | None = None,
+        home: Path | None = None,
+        environ: Mapping[str, str] | None = None,
+    ) -> "ApplicationPaths":
+        """Use checkout resources with the platform application data directory."""
+        root = (checkout_root or Path(__file__).resolve().parent.parent).resolve()
+        return cls(
+            RuntimeEnvironment.CHECKOUT,
+            root,
+            cls.platform_data_root(system=system, home=home, environ=environ),
+        )
+
     @staticmethod
     def platform_data_root(
         *,

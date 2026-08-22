@@ -561,7 +561,13 @@ class DesktopApplication:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=_desktop_text("desktop.description"))
-    parser.add_argument("--config", type=Path)
+    configuration = parser.add_mutually_exclusive_group()
+    configuration.add_argument("--config", type=Path)
+    configuration.add_argument(
+        "--app-data",
+        action="store_true",
+        help="use platform AppData with resources from the source checkout",
+    )
     parser.add_argument("--tray-only", action="store_true")
     parser.add_argument("--dev-url")
     parser.add_argument("--diagnose", action="store_true", help=argparse.SUPPRESS)
@@ -623,7 +629,29 @@ def frozen_diagnostics(paths: ApplicationPaths) -> dict[str, object]:
 
 def main(arguments: list[str] | None = None) -> int:
     options = build_parser().parse_args(arguments)
-    paths = ApplicationPaths.detect()
+    if options.app_data and getattr(sys, "frozen", False):
+        print(
+            _desktop_text(
+                "cli.error",
+                detail="platform AppData development mode requires a source checkout",
+            ),
+            file=sys.stderr,
+        )
+        return 1
+    paths = (
+        ApplicationPaths.checkout_with_platform_data()
+        if options.app_data
+        else ApplicationPaths.detect()
+    )
+    if options.app_data and not paths.config.is_file():
+        print(
+            _desktop_text(
+                "cli.error",
+                detail=f"platform AppData configuration not found: {paths.config}",
+            ),
+            file=sys.stderr,
+        )
+        return 1
     if options.diagnose:
         try:
             result = frozen_diagnostics(paths)

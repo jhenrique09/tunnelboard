@@ -163,6 +163,26 @@ Run the desktop shell, which reuses the same SPA without starting FastAPI or Uvi
 .venv/bin/python scripts/run-desktop.py
 ```
 
+For HMR with checkout-local data, use the standard development launchers:
+
+```bash
+.venv/bin/python scripts/run-browser-dev.py
+.venv/bin/python scripts/run-desktop-dev.py
+```
+
+The dedicated AppData launchers keep code and frontend assets in the checkout while
+using the platform `clients.json`, profiles, generated artifacts, logs, preferences,
+and database:
+
+```bash
+.venv/bin/python scripts/run-browser-dev-data.py
+.venv/bin/python scripts/run-desktop-dev-app-data.py
+```
+
+These opt-in launchers never create or copy the platform configuration and fail if
+its `clients.json` is absent. Close the installed TunnelBoard application before
+using them so two application processes do not share mutable AppData concurrently.
+
 The tray launcher is available after the web build:
 
 ```bash

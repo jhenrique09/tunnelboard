@@ -19,6 +19,29 @@ class ApplicationPathsTestCase(unittest.TestCase):
             self.assertEqual(paths.web, root.resolve() / "web/build")
             self.assertEqual(paths.database, root.resolve() / "data/tunnelboard.sqlite3")
 
+    def test_checkout_can_use_platform_data_without_moving_resources(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            checkout = root / "checkout"
+            home = root / "home"
+            paths = ApplicationPaths.checkout_with_platform_data(
+                checkout_root=checkout,
+                system="Darwin",
+                home=home,
+            )
+
+            self.assertEqual(paths.environment, RuntimeEnvironment.CHECKOUT)
+            self.assertEqual(paths.resources_root, checkout.resolve())
+            self.assertEqual(
+                paths.data_root,
+                (home / "Library/Application Support/TunnelBoard").resolve(),
+            )
+            self.assertEqual(paths.web, checkout.resolve() / "web/build")
+            self.assertEqual(
+                paths.database,
+                paths.data_root / "data/tunnelboard.sqlite3",
+            )
+
     def test_bundled_data_locations_are_platform_specific(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

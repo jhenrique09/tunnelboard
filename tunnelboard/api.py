@@ -16,7 +16,7 @@ from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.staticfiles import StaticFiles
 
-from .app_paths import DEFAULT_PATHS
+from .app_paths import ApplicationPaths, DEFAULT_PATHS
 from .application import API_VERSION, TunnelBoardApplication, validated_driver_options
 from .application_models import CreateVpnInput, RouteEditInput, RouteInput, UpdateVpnInput, UploadedFile
 from .clients import MAX_BUNDLE_BYTES, MAX_PROFILE_BYTES, MAX_SUPPORT_FILES
@@ -485,3 +485,13 @@ def create_app(
     if static_directory is not None and static_directory.is_dir():
         app.mount("/", StaticFiles(directory=static_directory, html=True), name="web")
     return app
+
+
+def create_app_data_development_app() -> FastAPI:
+    """Create the browser development API against existing platform AppData."""
+    paths = ApplicationPaths.checkout_with_platform_data()
+    if not paths.config.is_file():
+        raise TunnelBoardError(
+            f"platform AppData configuration not found: {paths.config}"
+        )
+    return create_app(paths.config)

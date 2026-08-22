@@ -1,0 +1,104 @@
+import importlib.util
+import subprocess
+import tempfile
+import unittest
+from contextlib import redirect_stderr
+from io import StringIO
+from pathlib import Path
+from unittest.mock import patch
+
+from tunnelboard.api import create_app_data_development_app
+from tunnelboard.app_paths import ApplicationPaths, RuntimeEnvironment
+from tunnelboard.desktop import main as desktop_main
+from tunnelboard.errors import TunnelBoardError
+
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def load_script(name: str):
+    path = ROOT / "scripts" / name
+    spec = importlib.util.spec_from_file_location(name.removesuffix(".py"), path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"could not load {path}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class DevelopmentAppDataTestCase(unittest.TestCase):
+    def paths(self, root: Path) -> ApplicationPaths:
+        return ApplicationPaths(RuntimeEnvironment.CHECKOUT, ROOT, root)
+
+    def test_browser_factory_requires_existing_platform_configuration(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            paths = self.paths(Path(temporary))
+            with patch(
+                "tunnelboard.api.ApplicationPaths.checkout_with_platform_data",
+                return_value=paths,
+            ):
+                with self.assertRaisesRegex(
+                    TunnelBoardError,
+                    "platform AppData configuration not found",
+                ):
+                    create_app_data_development_app()
+
+    def test_browser_factory_passes_platform_configuration_to_shared_app(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            paths = self.paths(Path(temporary))
+            paths.config.write_text("{}\n", encoding="utf-8")
+            expected = object()
+            with patch(
+                "tunnelboard.api.ApplicationPaths.checkout_with_platform_data",
+                return_value=paths,
+            ), patch("tunnelboard.api.create_app", return_value=expected) as create:
+                actual = create_app_data_development_app()
+
+            self.assertIs(actual, expected)
+            create.assert_called_once_with(paths.config)
+
+    def test_desktop_mode_refuses_to_initialize_missing_platform_configuration(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            paths = self.paths(Path(temporary))
+            errors = StringIO()
+            with patch(
+                "tunnelboard.desktop.ApplicationPaths.checkout_with_platform_data",
+                return_value=paths,
+            ), patch("tunnelboard.desktop.DesktopApplication") as application:
+                with redirect_stderr(errors):
+                    result = desktop_main(["--app-data"])
+
+            self.assertEqual(result, 1)
+            self.assertIn("platform AppData configuration not found", errors.getvalue())
+            application.assert_not_called()
+
+    def test_dedicated_launchers_delegate_to_app_data_modes(self):
+        cases = (
+            ("run-browser-dev-data.py", "run-browser-dev.py"),
+            ("run-desktop-dev-app-data.py", "run-desktop-dev.py"),
+        )
+        for launcher_name, target_name in cases:
+            with self.subTest(launcher=launcher_name):
+                launcher = load_script(launcher_name)
+                completed = subprocess.CompletedProcess([], 0)
+                with patch.object(
+                    launcher.subprocess,
+                    "run",
+                    return_value=completed,
+                ) as run:
+                    result = launcher.main([])
+
+                self.assertEqual(result, 0)
+                run.assert_called_once_with(
+                    [
+                        launcher.sys.executable,
+                        str(ROOT / "scripts" / target_name),
+                        "--app-data",
+                    ],
+                    cwd=ROOT,
+                    check=False,
+                )
+
+
+if __name__ == "__main__":
+    unittest.main()
