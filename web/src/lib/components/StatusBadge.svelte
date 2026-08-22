@@ -41,7 +41,7 @@
     box-shadow: 0 0 0.6rem currentColor;
   }
 
-  .positive { color: var(--mint); }
-  .negative { color: var(--coral); }
-  .warning { color: var(--amber); }
+  .positive { color: var(--ok); }
+  .negative { color: var(--danger); }
+  .warning { color: var(--warn); }
 </style>

@@ -185,7 +185,7 @@
           autocomplete="off"
           disabled={saving}
           maxlength="63"
-          placeholder="company-vpn"
+          placeholder="customer-a"
         />
         <small>
           {t('connection_settings_identifier_help')}

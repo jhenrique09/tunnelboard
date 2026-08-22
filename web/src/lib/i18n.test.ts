@@ -8,6 +8,7 @@ import {
   formatNumber,
   formatPlural,
   formatRelativeDuration,
+  formatTime,
   t
 } from './i18n';
 
@@ -47,6 +48,7 @@ describe('localized presentation helpers', () => {
 
     expect(formatNumber(1234.5)).toMatch(/1\.234,5/);
     expect(formatDate('2026-08-20T12:30:00Z')).toContain('2026');
+    expect(formatTime('2026-08-20T12:30:00Z')).toMatch(/\d{2}:\d{2}/);
     expect(formatRelativeDuration(120)).toMatch(/2 min/);
     expect(formatList(['OpenVPN', 'Pangolin'])).toContain(' e ');
     expect(

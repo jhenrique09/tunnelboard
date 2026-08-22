@@ -138,6 +138,13 @@ export function formatDate(value: string | Date): string {
     : new Intl.DateTimeFormat(getLocale(), { dateStyle: 'medium', timeStyle: 'short' }).format(date);
 }
 
+export function formatTime(value: string | Date): string {
+  const date = value instanceof Date ? value : new Date(value);
+  return Number.isNaN(date.valueOf())
+    ? ''
+    : new Intl.DateTimeFormat(getLocale(), { hour: '2-digit', minute: '2-digit' }).format(date);
+}
+
 export function formatList(values: string[]): string {
   return new Intl.ListFormat(getLocale(), { style: 'long', type: 'conjunction' }).format(values);
 }

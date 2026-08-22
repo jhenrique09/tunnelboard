@@ -276,7 +276,7 @@ const GATEWAY_FIELDS: Record<string, GatewayFieldDefinition[]> = {
       hint: 'gateway_pangolin_url_hint',
       required: true,
       kind: 'text',
-      placeholder: 'https://pangolin.company.example'
+      placeholder: 'https://pangolin.example.com'
     }
   ],
   'fortinet': [
@@ -286,7 +286,7 @@ const GATEWAY_FIELDS: Record<string, GatewayFieldDefinition[]> = {
       hint: 'gateway_hostname_hint',
       required: true,
       kind: 'text',
-      placeholder: 'vpn.company.example'
+      placeholder: 'vpn.example.com'
     },
     {
       name: 'port',

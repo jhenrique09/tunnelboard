@@ -3,22 +3,26 @@
   import { X } from '@lucide/svelte';
   import type { ApplicationPreferences } from '$lib/api/types';
   import { t } from '$lib/i18n';
+  import type { ThemePreference } from '$lib/theme';
 
   let {
     preferences,
+    themePreference,
     busy = false,
     onclose,
     onsave
   }: {
     preferences: ApplicationPreferences;
+    themePreference: ThemePreference;
     busy?: boolean;
     onclose: () => void;
-    onsave: (preferences: ApplicationPreferences) => void;
+    onsave: (preferences: ApplicationPreferences, theme: ThemePreference) => void;
   } = $props();
 
   let showInTray = $state(untrack(() => preferences.show_in_tray));
   let startAtLogin = $state(untrack(() => preferences.start_at_login));
   let locale = $state(untrack(() => preferences.locale));
+  let theme = $state<ThemePreference>(untrack(() => themePreference));
 </script>
 
 <svelte:window onkeydown={(event) => event.key === 'Escape' && !busy && onclose()} />
@@ -59,6 +63,17 @@
           <option value="pt-BR">{t('locale_pt_br')}</option>
         </select>
       </label>
+      <label class="setting">
+        <span>
+          <strong>{t('settings_theme_label')}</strong>
+          <small>{t('settings_theme_help')}</small>
+        </span>
+        <select bind:value={theme}>
+          <option value="system">{t('theme_system')}</option>
+          <option value="light">{t('theme_light')}</option>
+          <option value="dark">{t('theme_dark')}</option>
+        </select>
+      </label>
     </div>
 
     <footer>
@@ -66,30 +81,31 @@
       <button
         class="button"
         disabled={busy}
-        onclick={() => onsave({ show_in_tray: showInTray, start_at_login: startAtLogin, locale })}
+        onclick={() => onsave({ show_in_tray: showInTray, start_at_login: startAtLogin, locale }, theme)}
       >{busy ? t('common_saving') : t('common_save_settings')}</button>
     </footer>
   </div>
 </div>
 
 <style>
-  .scrim { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: 1rem; background: rgba(2, 7, 12, 0.94); backdrop-filter: blur(9px); }
-  .dialog { width: min(36rem, 100%); border: 1px solid var(--line-strong); background: var(--panel); box-shadow: 0 1.5rem 6rem rgba(0, 0, 0, 0.55); }
-  header, footer { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 1.2rem 1.3rem; }
+  .scrim { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: 1rem; background: rgba(24, 26, 29, 0.36); backdrop-filter: blur(4px); }
+  .dialog { width: min(37.5rem, 100%); max-height: calc(100vh - 2rem); overflow: auto; border: 0; border-radius: 14px; background: var(--card); box-shadow: var(--dialog-shadow); }
+  header, footer { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 1.2rem 1.75rem; }
   header { border-bottom: 1px solid var(--line); }
   footer { justify-content: flex-end; border-top: 1px solid var(--line); }
-  h2 { font-size: 1.15rem; }
+  h2 { font-size: 1.5rem; font-weight: 500; }
   .body { display: grid; }
-  .setting { display: flex; align-items: center; justify-content: space-between; gap: 2rem; padding: 1.2rem 1.3rem; border-bottom: 1px solid var(--line); cursor: pointer; }
+  .setting { display: flex; align-items: center; justify-content: space-between; gap: 2rem; padding: 1.125rem 1.75rem; border-bottom: 1px solid var(--line); cursor: pointer; }
   .setting:last-child { border-bottom: 0; }
-  .setting:hover { background: rgba(255, 255, 255, 0.018); }
+  .setting:hover { background: var(--sunk); }
   .setting span { display: grid; gap: 0.32rem; }
-  .setting strong { font-size: 0.82rem; }
-  .setting small { max-width: 27rem; color: var(--muted); font-size: 0.72rem; line-height: 1.45; }
-  .setting input { appearance: none; position: relative; flex: 0 0 auto; width: 2.5rem; height: 1.4rem; min-height: 1.4rem; margin: 0; padding: 0; border: 1px solid var(--line-strong); border-radius: 1rem; background: #071019; transition: background 120ms ease, border-color 120ms ease; }
-  .setting input::after { position: absolute; top: 0.18rem; left: 0.2rem; width: 0.92rem; height: 0.92rem; border-radius: 50%; background: var(--muted); content: ''; transition: transform 120ms ease, background 120ms ease; }
-  .setting input:checked { border-color: var(--mint); background: rgba(73, 229, 180, 0.18); }
-  .setting input:checked::after { background: var(--mint); transform: translateX(1.05rem); }
+  .setting strong { font-size: 0.9rem; font-weight: 500; }
+  .setting small { max-width: 27rem; color: var(--ink2); font-size: 0.8rem; line-height: 1.5; }
+  .setting input { appearance: none; position: relative; flex: 0 0 auto; width: 2.75rem; height: 1.625rem; min-height: 1.625rem; margin: 0; padding: 0; border: 0; border-radius: 1rem; background: var(--line2); transition: background 120ms ease; }
+  .setting input::after { position: absolute; top: 0.19rem; left: 0.2rem; width: 1.22rem; height: 1.22rem; border-radius: 50%; background: var(--card); box-shadow: 0 1px 3px rgba(0, 0, 0, .25); content: ''; transition: transform 120ms ease; }
+  .setting input:checked { background: var(--acc); }
+  .setting input:checked::after { transform: translateX(1.13rem); }
   .setting input:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
-  .setting select { width: auto; min-width: 12rem; }
+  .setting select { width: auto; min-width: 12.25rem; }
+  @media (max-width: 560px) { .setting { align-items: flex-start; flex-direction: column; gap: 0.85rem; } .setting select { width: 100%; } }
 </style>

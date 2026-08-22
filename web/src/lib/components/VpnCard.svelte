@@ -1,28 +1,41 @@
 <script lang="ts">
-  import {
-    Bug,
-    FileText,
-    Pencil,
-    Play,
-    RotateCw,
-    Route as RouteIcon,
-    Settings,
-    Square,
-    Trash2
-  } from '@lucide/svelte';
+  import { Bug, FileText, MoreVertical, Pencil, RotateCw, Route as RouteIcon, Trash2 } from '@lucide/svelte';
   import type { VpnSummary } from '$lib/api/types';
-  import { authPrompt, canRemoveContainer, canRestart, canStart, canStop, credentialLookupWarning, healthLabel, identityWarning, isContainerRunning, pendingOperatorSignIn } from '$lib/vpnTypes';
-  import StatusBadge from './StatusBadge.svelte';
-  import { formatMessage, formatNumber, formatRelativeDuration, t } from '$lib/i18n';
+  import {
+    authLabel,
+    authPrompt,
+    canRemoveContainer,
+    canRestart,
+    canStart,
+    canStop,
+    credentialLookupWarning,
+    identityWarning,
+    isContainerRunning,
+    pendingOperatorSignIn
+  } from '$lib/vpnTypes';
+  import { formatMessage, formatRelativeDuration, t, type MessageId } from '$lib/i18n';
 
   let {
-    vpn, now, runtimeAvailable = true, busy = false, onroutes, onlogs, ondebug, onaction,
-    onconfigure, onremove, onsignin
+    vpn,
+    now,
+    selected = false,
+    runtimeAvailable = true,
+    busy = false,
+    onselect,
+    onroutes,
+    onlogs,
+    ondebug,
+    onaction,
+    onconfigure,
+    onremove,
+    onsignin
   }: {
     vpn: VpnSummary;
     now: number;
+    selected?: boolean;
     runtimeAvailable?: boolean;
     busy?: boolean;
+    onselect: (vpn: VpnSummary) => void;
     onroutes: (vpn: VpnSummary) => void;
     onlogs: (vpn: VpnSummary) => void;
     ondebug: (vpn: VpnSummary) => void;
@@ -32,12 +45,32 @@
     onsignin: (vpn: VpnSummary) => void;
   } = $props();
 
+  const statusMessages: Record<string, MessageId> = {
+    connected: 'status_connected', connecting: 'status_connecting', auth_required: 'status_auth_required',
+    untrusted: 'status_untrusted', degraded: 'status_degraded', failed: 'status_failed',
+    stopped: 'status_stopped', unknown: 'status_unknown'
+  };
   const operatorChallenge = $derived(pendingOperatorSignIn(vpn));
 
   function elapsed(timestamp: string | null): string {
     if (!timestamp) return '—';
-    const seconds = Math.max(0, Math.floor((now - new Date(timestamp).getTime()) / 1000));
-    return formatRelativeDuration(seconds);
+    return formatRelativeDuration(Math.max(0, Math.floor((now - new Date(timestamp).getTime()) / 1000)));
+  }
+
+  function statusCopy(): string {
+    if (!runtimeAvailable) return t('card_runtime_stopped');
+    if (operatorChallenge) return authPrompt(operatorChallenge);
+    if (vpn.status === 'connected') return t('card_connected_for', { duration: elapsed(vpn.connected_since) });
+    if (identityWarning(vpn)) return identityWarning(vpn) ?? '';
+    if (vpn.operator_error_code) return formatMessage(vpn.operator_error_code, vpn.operator_error_arguments);
+    return t(statusMessages[vpn.status] ?? 'status_unknown');
+  }
+
+  function routeCopy(): string {
+    if (!vpn.routes.length) return t('card_no_routes');
+    return vpn.routes_pending_apply
+      ? t(vpn.routes.length === 1 ? 'card_routes_pending_one' : 'card_routes_pending_other', { count: vpn.routes.length })
+      : t(vpn.routes.length === 1 ? 'card_routes_active_one' : 'card_routes_active_other', { count: vpn.routes.length });
   }
 
   function closeMenu(event: MouseEvent) {
@@ -45,126 +78,80 @@
   }
 </script>
 
-<article class:runtime-unavailable={!runtimeAvailable}>
-  <div class="card-head">
-    <div class="mark">{vpn.name.slice(0, 2).toUpperCase()}</div>
-    <div class="identity">
-      <h3>{vpn.name}</h3>
-      <p>{vpn.driver_label}</p>
-    </div>
-    <div class="card-status">
-      {#if vpn.routes_pending_apply}<span class="pending">{t('card_routes_pending')}</span>{/if}
-      {#if runtimeAvailable}<StatusBadge status={vpn.status} />{:else}<StatusBadge status="stopped" label={t('card_runtime_stopped')} />{/if}
-    </div>
+<article class:selected class:runtime-unavailable={!runtimeAvailable}>
+  <button class="selection" aria-pressed={selected} onclick={() => onselect(vpn)}>
+    <span class="identity">
+      <span class:connected={vpn.status === 'connected'} class:connecting={vpn.status === 'connecting'} class="state-dot"></span>
+      <span class="identity-copy">
+        <strong>{vpn.name}</strong>
+        <small>{vpn.driver_label} · {authLabel(vpn.authentication)}</small>
+      </span>
+    </span>
+    <span class="state-copy">
+      <strong class:connected={vpn.status === 'connected'} class:warning={vpn.status === 'auth_required' || vpn.status === 'degraded'} class:error={vpn.status === 'failed' || vpn.status === 'untrusted'}>{statusCopy()}</strong>
+      <small>{routeCopy()}</small>
+    </span>
+  </button>
+
+  <div class="row-actions">
+    {#if operatorChallenge}
+      <button class="primary-action" disabled={busy} onclick={() => onsignin(vpn)}>{operatorChallenge.gateway_certificate_sha256 ? t('card_review_certificate') : t('sign_in_action')}</button>
+    {:else if canStop(vpn)}
+      <button class="primary-action" disabled={!runtimeAvailable || busy} onclick={() => onaction(vpn, 'stop')}>{vpn.status === 'connecting' ? t('common_cancel') : t('card_stop')}</button>
+    {:else if canStart(vpn)}
+      <button class="primary-action" disabled={!runtimeAvailable || busy} onclick={() => onaction(vpn, 'start')}>{t('card_start')}</button>
+    {:else}
+      <button class="primary-action" disabled>{t(statusMessages[vpn.status] ?? 'status_unknown')}</button>
+    {/if}
+
     <details class="settings-menu">
-      <summary aria-label={t('card_settings_for', { name: vpn.name })} title={t('card_settings')}>
-        <Settings size={16} />
-      </summary>
+      <summary aria-label={t('card_settings_for', { name: vpn.name })} title={t('card_settings')}><MoreVertical size={16} /></summary>
       <div class="menu" role="menu">
-        <button role="menuitem" disabled={!runtimeAvailable || busy || vpn.status !== 'stopped'} title={vpn.status !== 'stopped' ? t('card_stop_before_edit') : undefined} onclick={(event) => { closeMenu(event); onconfigure(vpn); }}><Pencil size={14} /> {t('card_edit')}</button>
-        <button role="menuitem" disabled={!runtimeAvailable || busy} onclick={(event) => { closeMenu(event); onlogs(vpn); }}><FileText size={14} /> {t('card_view_logs')}</button>
-        <button role="menuitem" disabled={!runtimeAvailable || busy || !isContainerRunning(vpn)} title={!isContainerRunning(vpn) ? t('card_debug_running_only') : undefined} onclick={(event) => { closeMenu(event); ondebug(vpn); }}><Bug size={14} /> {t('card_debug')}</button>
-        <button class="danger-item" role="menuitem" disabled={!runtimeAvailable || busy || !canRemoveContainer(vpn)} onclick={(event) => { closeMenu(event); onaction(vpn, 'remove-container'); }}><Trash2 size={14} /> {t('card_delete_container')}</button>
-        <button class="danger-item" role="menuitem" disabled={!runtimeAvailable || busy} onclick={(event) => { closeMenu(event); onremove(vpn); }}><Trash2 size={14} /> {t('card_remove_connection')}</button>
+        <button role="menuitem" disabled={!runtimeAvailable || busy || vpn.status !== 'stopped'} title={vpn.status !== 'stopped' ? t('card_stop_before_edit') : undefined} onclick={(event) => { closeMenu(event); onconfigure(vpn); }}><Pencil size={15} /> {t('card_edit')}</button>
+        <button role="menuitem" disabled={!runtimeAvailable || busy} onclick={(event) => { closeMenu(event); onroutes(vpn); }}><RouteIcon size={15} /> {t('card_manage_routes')}</button>
+        <button role="menuitem" disabled={!runtimeAvailable || busy} onclick={(event) => { closeMenu(event); onlogs(vpn); }}><FileText size={15} /> {t('card_view_logs')}</button>
+        <button role="menuitem" disabled={!runtimeAvailable || busy || !isContainerRunning(vpn)} title={!isContainerRunning(vpn) ? t('card_debug_running_only') : undefined} onclick={(event) => { closeMenu(event); ondebug(vpn); }}><Bug size={15} /> {t('card_debug')}</button>
+        <button role="menuitem" disabled={!runtimeAvailable || busy || !canRestart(vpn)} title={!canRestart(vpn) ? t('card_restart_running_only') : undefined} onclick={(event) => { closeMenu(event); onaction(vpn, 'restart'); }}><RotateCw size={15} /> {t('card_restart')}</button>
+        <button class="danger-item" role="menuitem" disabled={!runtimeAvailable || busy || !canRemoveContainer(vpn)} onclick={(event) => { closeMenu(event); onaction(vpn, 'remove-container'); }}><Trash2 size={15} /> {t('card_delete_container')}</button>
+        <button class="danger-item" role="menuitem" disabled={!runtimeAvailable || busy} onclick={(event) => { closeMenu(event); onremove(vpn); }}><Trash2 size={15} /> {t('card_remove_connection')}</button>
       </div>
     </details>
   </div>
 
-  <div class="metrics">
-    <div><span>{t('card_uptime')}</span><strong>{elapsed(vpn.connected_since)}</strong></div>
-    <div><span>{t('card_routes')}</span><strong>{formatNumber(vpn.routes.length)}</strong></div>
-  </div>
-
-  <div class="details">
-    <div>
-      <span>{t('card_health')}</span>
-      <strong class:healthy={vpn.health === 'healthy'} class:unhealthy={vpn.health === 'unhealthy'}>{healthLabel(vpn.health)}</strong>
-    </div>
-    <div>
-      <span>{t('card_restarts')}</span>
-      <strong>{formatNumber(vpn.restart_count)}</strong>
-    </div>
-  </div>
-  {#if runtimeAvailable && identityWarning(vpn)}
-    <p class="last-error">{identityWarning(vpn)}</p>
-  {:else if runtimeAvailable && vpn.operator_error_code}
-    <p class="last-error">{formatMessage(vpn.operator_error_code, vpn.operator_error_arguments)}</p>
-  {/if}
-
-  {#if runtimeAvailable && operatorChallenge}
-    <div class="sign-in">
-      {#if credentialLookupWarning(vpn)}<p class="last-error">{credentialLookupWarning(vpn)}</p>{/if}
-      <p>{operatorChallenge.gateway_certificate_sha256 ? t('card_confirm_certificate') : authPrompt(operatorChallenge)}</p>
-      <button class="button" disabled={busy} onclick={() => onsignin(vpn)}>
-        {operatorChallenge.gateway_certificate_sha256 ? t('card_review_certificate') : operatorChallenge.fields.length === 0 ? t('sign_in_open') : t('sign_in_action')}
-      </button>
-    </div>
-  {/if}
-
-  <div class="controls">
-    <button class="action start" disabled={!runtimeAvailable || busy || !canStart(vpn)} onclick={() => onaction(vpn, 'start')}>
-      <Play size={14} /><span>{t('card_start')}</span>
-    </button>
-    <button class="action stop" disabled={!runtimeAvailable || busy || !canStop(vpn)} onclick={() => onaction(vpn, 'stop')}>
-      <Square size={13} /><span>{t('card_stop')}</span>
-    </button>
-    <button class="action" disabled={!runtimeAvailable || busy || !canRestart(vpn)} title={!canRestart(vpn) ? t('card_restart_running_only') : undefined} onclick={() => onaction(vpn, 'restart')}>
-      <RotateCw size={14} /><span>{t('card_restart')}</span>
-    </button>
-    <span class="control-spacer"></span>
-    <button class="action routes" disabled={!runtimeAvailable || busy} onclick={() => onroutes(vpn)}>
-      <RouteIcon size={14} /><span>{t('card_manage_routes')}</span>
-    </button>
-  </div>
-
+  {#if credentialLookupWarning(vpn)}<p class="credential-warning">{credentialLookupWarning(vpn)}</p>{/if}
 </article>
 
 <style>
-  article { position: relative; border: 1px solid var(--line); background: linear-gradient(145deg, rgba(15, 26, 37, .95), rgba(8, 15, 22, .95)); }
-  article.runtime-unavailable { opacity: .55; filter: saturate(.45); }
-  .card-head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: .9rem; padding: 1.15rem; border-bottom: 1px solid var(--line); }
-  .mark { display: grid; place-items: center; width: 2.55rem; height: 2.55rem; border: 1px solid rgba(73, 229, 180, .4); color: var(--mint); font-size: .8rem; font-weight: 800; background: rgba(73, 229, 180, .06); }
-  .identity { min-width: 0; }
-  h3 { margin: 0; overflow: hidden; font-size: 1.05rem; text-overflow: ellipsis; white-space: nowrap; }
-  .identity p { margin: .22rem 0 0; overflow: hidden; color: var(--muted); font-size: .74rem; text-overflow: ellipsis; white-space: nowrap; }
-  .card-status { display: flex; align-items: center; gap: .65rem; }
-  .pending { flex: 0 0 auto; padding: .28rem .42rem; border: 1px solid rgba(255, 183, 77, .35); color: var(--amber); font-size: .6rem; font-weight: 800; text-transform: uppercase; }
+  article { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) 7.25rem; align-items: center; gap: 1rem; min-height: 4.25rem; padding: 0.72rem 0.85rem; border-radius: 10px; background: transparent; }
+  article:hover { background: var(--sunk); }
+  article.selected { background: var(--card); box-shadow: 0 0 0 1px var(--line); }
+  article.runtime-unavailable { opacity: 0.58; }
+  .selection { display: grid; min-width: 0; grid-template-columns: minmax(0, 1fr) 13rem; align-items: center; gap: 1rem; padding: 0; border: 0; color: var(--ink); background: transparent; text-align: left; }
+  .identity { display: flex; min-width: 0; align-items: center; gap: 0.58rem; }
+  .state-dot { width: 7px; height: 7px; flex: 0 0 auto; border-radius: 50%; background: transparent; }
+  .state-dot.connected { background: var(--ok); }
+  .state-dot.connecting { background: var(--acc); animation: pulse 1.6s ease-in-out infinite; }
+  .identity-copy, .state-copy { display: flex; min-width: 0; flex-direction: column; gap: 0.2rem; }
+  .identity-copy strong { overflow: hidden; font-size: 0.94rem; font-weight: 500; letter-spacing: -0.005em; text-overflow: ellipsis; white-space: nowrap; }
+  .identity-copy small, .state-copy small { overflow: hidden; color: var(--ink3); font-size: 0.78rem; font-weight: 400; text-overflow: ellipsis; white-space: nowrap; }
+  .state-copy strong { overflow: hidden; color: var(--ink2); font-size: 0.82rem; font-weight: 400; text-overflow: ellipsis; white-space: nowrap; }
+  .state-copy strong.connected { color: var(--ok); }
+  .state-copy strong.warning { color: var(--warn); }
+  .state-copy strong.error { color: var(--danger); }
+  .row-actions { display: flex; align-items: center; justify-content: flex-end; gap: 0.25rem; }
+  .primary-action { height: 1.9rem; padding: 0 0.78rem; border: 1px solid var(--line2); border-radius: 8px; color: var(--ink); background: var(--card); font-size: 0.8rem; font-weight: 500; white-space: nowrap; }
+  .primary-action:hover:not(:disabled) { border-color: var(--ink3); }
   .settings-menu { position: relative; }
-  .settings-menu summary { display: grid; place-items: center; width: 2.25rem; height: 2.25rem; border: 1px solid var(--line-strong); color: var(--muted); cursor: pointer; list-style: none; }
+  .settings-menu summary { display: grid; width: 1.9rem; height: 1.9rem; place-items: center; border: 0; border-radius: 8px; color: var(--ink3); background: transparent; cursor: pointer; list-style: none; }
   .settings-menu summary::-webkit-details-marker { display: none; }
-  .settings-menu summary:hover, .settings-menu[open] summary { border-color: var(--mint); color: var(--mint); background: rgba(73, 229, 180, .06); }
-  .menu { position: absolute; z-index: 5; top: calc(100% + .45rem); right: 0; display: grid; width: 11.5rem; padding: .35rem; border: 1px solid var(--line-strong); background: #0b141d; box-shadow: 0 1rem 2rem rgba(0, 0, 0, .35); }
-  .menu button { display: flex; align-items: center; gap: .55rem; padding: .65rem .7rem; border: 0; color: var(--text); background: transparent; font-size: .72rem; text-align: left; }
-  .menu button:hover:not(:disabled) { background: rgba(73, 229, 180, .08); }
-  .menu .danger-item { color: var(--coral); }
-  .menu button:not(.danger-item) + .danger-item { margin-top: .3rem; border-top: 1px solid var(--line); }
-  .metrics { display: grid; grid-template-columns: repeat(2, 1fr); }
-  .metrics div { padding: .9rem 1.05rem; border-right: 1px solid var(--line); }
-  .metrics div:last-child { border-right: 0; }
-  .metrics span { display: block; color: var(--muted); font-size: .66rem; }
-  .metrics strong { display: block; margin-top: .28rem; font-size: .95rem; }
-  .details { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); border-top: 1px solid var(--line); }
-  .details > div { min-width: 0; padding: .72rem 1.05rem .82rem; border-right: 1px solid var(--line); }
-  .details > div:last-child { border-right: 0; }
-  .details span { display: block; color: var(--muted); font-size: .62rem; font-weight: 650; letter-spacing: .04em; text-transform: uppercase; }
-  .details strong { display: block; margin-top: .34rem; overflow: hidden; color: var(--text); font-size: .82rem; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
-  .details strong.healthy { color: var(--mint); }
-  .details strong.unhealthy { color: var(--coral); }
-  .last-error { margin: 0; padding: .65rem 1.05rem; border-top: 1px solid rgba(255, 111, 114, .2); color: var(--coral); background: rgba(255, 111, 114, .04); font-size: .7rem; line-height: 1.4; }
-  .sign-in { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem; padding: .85rem 1.05rem; border-top: 1px solid rgba(255, 183, 77, .35); background: rgba(255, 183, 77, .06); }
-  .sign-in p { margin: 0; color: var(--amber); font-size: .74rem; font-weight: 650; }
-  .controls { display: flex; align-items: center; flex-wrap: wrap; gap: .45rem; padding: .8rem 1.05rem; border-top: 1px solid var(--line); }
-  .action { display: inline-flex; align-items: center; gap: .38rem; min-height: 2.2rem; padding: .45rem .66rem; border: 1px solid var(--line-strong); color: var(--text); background: rgba(255, 255, 255, .015); font-size: .68rem; font-weight: 750; }
-  .action.start { border-color: var(--mint); color: #04100c; background: var(--mint); }
-  .action.stop { border-color: rgba(255, 111, 114, .42); color: var(--coral); }
-  .action.routes { border-color: rgba(91, 176, 255, .42); color: var(--blue); }
-  .action:hover:not(:disabled) { border-color: var(--mint); color: var(--mint); background: rgba(73, 229, 180, .06); }
-  .action.start:hover:not(:disabled) { color: #04100c; background: #6ceac2; }
-  .control-spacer { flex: 1; }
-  @media (max-width: 600px) {
-    .card-head { grid-template-columns: auto minmax(0, 1fr) auto; }
-    .card-status { grid-column: 2; align-items: flex-start; flex-direction: column; }
-    .settings-menu { grid-column: 3; grid-row: 1 / 3; }
-    .control-spacer { display: none; }
-  }
+  .settings-menu summary:hover, .settings-menu[open] summary { color: var(--ink); background: var(--sunk); }
+  .menu { position: absolute; z-index: 15; top: calc(100% + 0.4rem); right: 0; display: grid; width: 16.75rem; padding: 0.375rem; border-radius: 12px; background: var(--card); box-shadow: 0 0 0 1px var(--line), 0 16px 44px rgba(20, 22, 25, 0.2); }
+  .menu button { display: flex; min-height: 2.2rem; align-items: center; gap: 0.7rem; padding: 0.55rem 0.7rem; border: 0; border-radius: 8px; color: var(--ink); background: transparent; font-size: 0.82rem; text-align: left; }
+  .menu button:hover:not(:disabled) { background: var(--sunk); }
+  .menu button:disabled { color: var(--ink3); }
+  .menu .danger-item { color: var(--danger); }
+  .menu button:not(.danger-item) + .danger-item { margin-top: 0.3rem; border-top: 1px solid var(--line); border-radius: 0 0 8px 8px; }
+  .credential-warning { grid-column: 1 / -1; margin: 0; padding: 0.55rem 0.7rem; border-radius: 8px; color: var(--warn); background: var(--sunk); font-size: 0.76rem; line-height: 1.4; }
+  @media (max-width: 760px) { .selection { grid-template-columns: 1fr; gap: 0.35rem; } .state-copy { padding-left: 1rem; } }
+  @media (max-width: 520px) { article { grid-template-columns: minmax(0, 1fr) auto; padding-inline: 0.65rem; } .primary-action { display: none; } .row-actions { align-self: start; } }
 </style>

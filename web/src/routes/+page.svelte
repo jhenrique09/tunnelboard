@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { Info, Network, Plus, RefreshCw, Settings } from '@lucide/svelte';
+  import { Info, Moon, Network, Plus, RefreshCw, Settings, Sun } from '@lucide/svelte';
   import { TunnelBoardClient } from '$lib/api/client';
   import type {
     AuthChallenge,
@@ -30,6 +30,7 @@
   import RemoveVpnDialog from '$lib/components/RemoveVpnDialog.svelte';
   import ServiceLogsDialog from '$lib/components/ServiceLogsDialog.svelte';
   import VpnCard from '$lib/components/VpnCard.svelte';
+  import VpnDetailsPanel from '$lib/components/VpnDetailsPanel.svelte';
   import {
     VPN_STATUS_POLL_INTERVAL_MS,
     shouldPollVpnStatus,
@@ -37,8 +38,9 @@
   } from '$lib/statusPolling';
   import { openExternalUrl } from '$lib/api/pywebviewTransport';
   import { userFacingError } from '$lib/userError';
-  import { hostRoutingGuidance } from '$lib/vpnTypes';
-  import { applyLocale, formatMessage, formatPlural, t, type MessageId } from '$lib/i18n';
+  import { hostRoutingGuidance, identityWarning, pendingOperatorSignIn } from '$lib/vpnTypes';
+  import { applyLocale, formatMessage, formatPlural, formatTime, t, type MessageId } from '$lib/i18n';
+  import { applyThemePreference, initializeTheme, themePreference, toggleTheme, type ThemePreference } from '$lib/theme';
 
   const INFORMATION_BANNER_TIMEOUT_MS = 5_000;
   const client = new TunnelBoardClient();
@@ -47,6 +49,7 @@
   let containerRuntime = $state<ContainerRuntimeStatus | null>(null);
   let routeApplyStatus = $state<RouteApplyStatus | null>(null);
   let selectedVpn = $state<VpnSummary | null>(null);
+  let focusedVpnId = $state('');
   let routeOverlapDialogOpen = $state(false);
   let returnToRouteOverlaps = $state(false);
   let vpnToRemove = $state<VpnSummary | null>(null);
@@ -86,6 +89,8 @@
   let applicationMenuOpen = $state(false);
   let loadingPreferences = $state(false);
   let preferencesRequest: Promise<void> | null = null;
+  let activeTheme = $state(initializeTheme());
+  let currentThemePreference = $state<ThemePreference>(themePreference());
   let confirmation = $state<{
     eyebrow?: string;
     title: string;
@@ -130,6 +135,30 @@
   const pendingRouteGuidance = $derived(
     hostRoutingGuidance(singBoxBinaryReady, routingHelperUpdateRequired)
   );
+  const focusedVpn = $derived(vpns.find((vpn) => vpn.id === focusedVpnId) ?? vpns[0] ?? null);
+  const attentionVpns = $derived(vpns.filter((vpn) =>
+    pendingOperatorSignIn(vpn) !== null ||
+    vpn.status === 'failed' || vpn.status === 'untrusted' || vpn.status === 'degraded' ||
+    Boolean(vpn.operator_error_code) || Boolean(identityWarning(vpn))
+  ));
+  const runningVpns = $derived(vpns.filter((vpn) =>
+    !attentionVpns.includes(vpn) && vpn.status !== 'stopped' && vpn.status !== 'unknown'
+  ));
+  const idleVpns = $derived(vpns.filter((vpn) =>
+    !attentionVpns.includes(vpn) && !runningVpns.includes(vpn)
+  ));
+  const vpnGroups = $derived([
+    { label: 'page_attention_section' as const, items: attentionVpns },
+    { label: 'page_running_section' as const, items: runningVpns },
+    { label: 'page_idle_section' as const, items: idleVpns }
+  ]);
+  const pendingRouteCount = $derived(vpns
+    .filter((vpn) => vpn.routes_pending_apply)
+    .reduce((count, vpn) => count + vpn.routes.length, 0));
+  const latestVpnUpdate = $derived.by(() => {
+    const timestamps = vpns.map((vpn) => new Date(vpn.updated_at).getTime()).filter(Number.isFinite);
+    return timestamps.length ? new Date(Math.max(...timestamps)) : null;
+  });
 
   function hostProviderLabel(provider: HostTunProvider): string {
     const labels: Record<string, MessageId> = {
@@ -142,9 +171,6 @@
   }
   const hasPendingRoutes = $derived(
     routeApplyStatus?.pending ?? vpns.some((vpn) => vpn.routes_pending_apply)
-  );
-  const showRouteControls = $derived(
-    vpns.length > 0 || (hasPendingRoutes && routeApplyStatus?.installed_sha256 !== null)
   );
   const localNetworks = $derived.by(() => {
     const reported = prerequisites?.checks.find(
@@ -223,6 +249,21 @@
     diagnosticsOpen = true;
   }
 
+  function openRoutes(vpn: VpnSummary) {
+    returnToRouteOverlaps = false;
+    selectedVpn = vpn;
+  }
+
+  function reviewRouteChanges() {
+    const pendingVpn = vpns.find((vpn) => vpn.routes_pending_apply) ?? focusedVpn;
+    if (pendingVpn) openRoutes(pendingVpn);
+  }
+
+  function switchTheme() {
+    activeTheme = toggleTheme(activeTheme);
+    currentThemePreference = activeTheme;
+  }
+
   function refreshApplicationPreferences(reportFailure = true): Promise<void> {
     if (preferencesRequest) return preferencesRequest;
     loadingPreferences = true;
@@ -283,12 +324,14 @@
     }
   }
 
-  async function saveApplicationPreferences(nextPreferences: ApplicationPreferences) {
+  async function saveApplicationPreferences(nextPreferences: ApplicationPreferences, nextTheme: ThemePreference) {
     savingPreferences = true;
     failure = '';
     try {
       preferences = await client.updateApplicationPreferences(nextPreferences);
       applyLocale(preferences.locale, systemInfo?.effective_locale);
+      currentThemePreference = nextTheme;
+      activeTheme = applyThemePreference(nextTheme);
       settingsOpen = false;
       noticeTitle = t('page_settings_saved');
       notice = t('page_settings_saved_description');
@@ -831,6 +874,7 @@
 <div class="shell">
   <main id="dashboard">
     <div class="workspace-bar">
+      <div class="brand"><img src="./favicon-32.png" alt="" /><span>{t('app_name')}</span></div>
       <div class="tabs" aria-label={t('page_workspace')} role="tablist">
         <button role="tab" aria-selected={activeTab === 'connections'} class:active={activeTab === 'connections'} onclick={() => (activeTab = 'connections')}>{t('page_connections')}</button>
         <button role="tab" aria-selected={activeTab === 'troubleshooting'} class:active={activeTab === 'troubleshooting'} onclick={() => (activeTab = 'troubleshooting')}>
@@ -839,13 +883,17 @@
         </button>
       </div>
       <div class="workspace-actions">
+        <button class="theme-button" onclick={switchTheme} aria-label={activeTheme === 'light' ? t('theme_switch_to_dark') : t('theme_switch_to_light')}>
+          {#if activeTheme === 'light'}<Moon class="theme-icon" size={15} />{:else}<Sun class="theme-icon" size={15} />{/if}
+          <span class="theme-label">{activeTheme === 'light' ? t('theme_switch_to_dark') : t('theme_switch_to_light')}</span>
+        </button>
         {#if activeTab === 'connections'}
           <button
             class="button add-connection"
             disabled={!containerRuntimeReady || connectionActionsBusy}
             title={!containerRuntimeReady ? t('error_runtime_unavailable') : undefined}
             onclick={() => (showWizard = true)}
-          ><Plus size={15} /> {t('wizard_title')}</button>
+          ><Plus size={15} /> <span>{t('wizard_title')}</span></button>
         {/if}
         <details
           class="application-menu"
@@ -868,7 +916,11 @@
       </div>
     </div>
 
-    <div class="content" class:empty-workspace={!loading && activeTab === 'connections' && vpns.length === 0}>
+    <div
+      class="content"
+      class:empty-workspace={!loading && activeTab === 'connections' && vpns.length === 0}
+      class:troubleshooting-content={activeTab === 'troubleshooting'}
+    >
       {#if failure}
         <div class="banner" role="alert">
           <div><strong>{failureTitle}</strong><p>{failure}</p></div>
@@ -929,76 +981,90 @@
       {:else}
         {#if activeTab === 'connections'}
           {#if vpns.length}
-            <section class="summary" aria-label={t('page_connection_summary')}>
-              <div><span>{t('page_configured_connections')}</span><strong>{vpns.length}</strong></div>
-              <div><span>{t('status_connected')}</span><strong>{vpns.filter((vpn) => vpn.status === 'connected').length}</strong></div>
-              <div><span>{t('page_active_routes')}</span><strong>{vpns.reduce((count, vpn) => count + vpn.routes.length, 0)}</strong></div>
-              <div><span>{t('page_system_health')}</span><strong class:ok={attentionCount === 0}>{attentionCount === 0 ? t('status_ready') : t('page_to_review', { count: attentionCount })}</strong></div>
-            </section>
-          {/if}
-
-          <section id="routes" class="vpn-section" aria-labelledby="vpn-title">
-          {#if showRouteControls}
-            <div class="section-heading">
-              <div>
-                <p class="eyebrow">{t('page_isolated_connections')}</p>
-                <h2 id="vpn-title">{t('page_your_connections')}</h2>
-              </div>
-              <div class="route-actions">
-                {#if hasPendingRoutes}
-                  <button
-                    class="button apply"
-                    disabled={connectionActionsBusy || !singBoxServiceReady}
-                    title={!singBoxServiceReady ? t('routing_must_run_apply') : undefined}
-                    onclick={() => applyRoutes(false)}
-                  >{t('page_apply_action')}</button>
-                  {#if !singBoxServiceReady}
-                    <small class="route-recommendation">
+            <div class="connections-workspace">
+              <section class="connection-list" aria-label={t('page_connection_summary')}>
+                <div class="overview">
+                  <p>
+                    <span class:warning={attentionVpns.length > 0}>
+                      {attentionVpns.length === 0
+                        ? t('page_no_attention')
+                        : t(attentionVpns.length === 1 ? 'page_attention_one' : 'page_attention_other', { count: attentionVpns.length })}
+                    </span>
+                    {pendingRouteCount > 0
+                      ? t(pendingRouteCount === 1 ? 'page_pending_routes_one' : 'page_pending_routes_other', { count: pendingRouteCount })
+                      : t('page_routes_current')}
+                  </p>
+                  <div class="overview-actions">
+                    {#if hasPendingRoutes}
+                      <button
+                        class="apply-routes"
+                        disabled={connectionActionsBusy || !singBoxServiceReady}
+                        title={!singBoxServiceReady ? t('routing_must_run_apply') : undefined}
+                        onclick={() => applyRoutes(false)}
+                      >{t(pendingRouteCount === 1 ? 'page_apply_route_count_one' : 'page_apply_route_count_other', { count: pendingRouteCount })}</button>
+                      <button class="review-routes" onclick={reviewRouteChanges}>{t('page_review_changes')}</button>
+                    {:else}
+                      <button
+                        class="review-routes"
+                        disabled={connectionActionsBusy || !singBoxServiceReady}
+                        title={!singBoxServiceReady ? t('page_routing_must_run_reapply') : undefined}
+                        onclick={() => applyRoutes(true)}
+                      >{t('page_reapply_action')}</button>
+                    {/if}
+                    <span></span>
+                    {#if latestVpnUpdate}<small>{t('page_updated_at', { time: formatTime(latestVpnUpdate) })}</small>{/if}
+                  </div>
+                  {#if hasPendingRoutes && !singBoxServiceReady}
+                    <div class="route-guidance">
                       {pendingRouteGuidance.message}
-                      <button class="inline-link" onclick={() => (activeTab = 'troubleshooting')}>
-                        {pendingRouteGuidance.action}
-                      </button>
-                    </small>
+                      <button onclick={() => (activeTab = 'troubleshooting')}>{pendingRouteGuidance.action}</button>
+                    </div>
                   {/if}
-                {:else}
-                  <button
-                    class="button secondary"
-                    disabled={connectionActionsBusy || !singBoxServiceReady}
-                    title={!singBoxServiceReady ? t('page_routing_must_run_reapply') : undefined}
-                    onclick={() => applyRoutes(true)}
-                  >{t('page_reapply_action')}</button>
-                {/if}
-              </div>
-            </div>
-          {/if}
+                </div>
 
-          {#if vpns.length}
-            <div class="vpn-grid">
-              {#each vpns as vpn (vpn.id)}
-                <VpnCard
-                  {vpn}
+                <div class="groups">
+                  {#each vpnGroups as group (group.label)}
+                    {#if group.items.length}
+                      <section class="connection-group" aria-labelledby={`group-${group.label}`}>
+                        <h2 id={`group-${group.label}`}>{t(group.label)}</h2>
+                        <div class="rows">
+                          {#each group.items as vpn (vpn.id)}
+                            <VpnCard
+                              {vpn}
+                              now={uptimeNow}
+                              selected={focusedVpn?.id === vpn.id}
+                              runtimeAvailable={containerRuntimeReady}
+                              busy={connectionActionsBusy}
+                              onselect={(item) => (focusedVpnId = item.id)}
+                              onroutes={openRoutes}
+                              onlogs={(item) => { logVpnName = item.id; logReason = ''; }}
+                              ondebug={openDiagnostics}
+                              onaction={runAction}
+                              onconfigure={(item) => (vpnToConfigure = item)}
+                              onremove={(item) => (vpnToRemove = item)}
+                              onsignin={(item) => { hiddenChallenge = null; presentChallenge(item.challenge); }}
+                            />
+                          {/each}
+                        </div>
+                      </section>
+                    {/if}
+                  {/each}
+                </div>
+              </section>
+
+              {#if focusedVpn}
+                <VpnDetailsPanel
+                  vpn={focusedVpn}
                   now={uptimeNow}
                   runtimeAvailable={containerRuntimeReady}
                   busy={connectionActionsBusy}
-                  onroutes={(item) => {
-                    returnToRouteOverlaps = false;
-                    selectedVpn = item;
-                  }}
-                  onlogs={(item) => {
-                    logVpnName = item.id;
-                    logReason = '';
-                  }}
+                  onroutes={openRoutes}
+                  onlogs={(item) => { logVpnName = item.id; logReason = ''; }}
                   ondebug={openDiagnostics}
-                  onaction={runAction}
                   onconfigure={(item) => (vpnToConfigure = item)}
                   onremove={(item) => (vpnToRemove = item)}
-                  onsignin={(item) => {
-                    // Asked for explicitly, so an earlier dismissal no longer applies.
-                    hiddenChallenge = null;
-                    presentChallenge(item.challenge);
-                  }}
                 />
-              {/each}
+              {/if}
             </div>
           {:else}
             <div class="empty-state">
@@ -1008,7 +1074,6 @@
               <button class="button" disabled={connectionActionsBusy} onclick={() => (showWizard = true)}>{t('page_add_first')}</button>
             </div>
           {/if}
-          </section>
         {:else if prerequisites}
           <div id="troubleshooting" role="tabpanel">
             <PrerequisitePanel
@@ -1102,37 +1167,47 @@
 {/if}
 
 <style>
-  .operation-banner { position: fixed; right: 1.2rem; bottom: 1.2rem; z-index: 15; display: flex; align-items: center; gap: 0.8rem; width: min(24rem, calc(100vw - 2.4rem)); padding: 0.9rem; border: 1px solid rgba(73, 229, 180, 0.35); background: rgba(8, 18, 25, 0.97); box-shadow: 0 1rem 4rem rgba(0, 0, 0, 0.4); }
-  .operation-banner > span { width: 1.15rem; height: 1.15rem; flex: 0 0 auto; border: 2px solid var(--line); border-top-color: var(--mint); border-radius: 50%; animation: spin 0.8s linear infinite; }
-  .operation-banner strong { font-size: 0.76rem; line-height: 1.4; }
-  @media (prefers-reduced-motion: reduce) {
-    .operation-banner > span { animation: none; }
-  }
-  .banner.provider { border-color: rgba(255, 183, 77, 0.35); background: rgba(255, 183, 77, 0.06); }
-  .banner.provider strong { color: var(--amber); }
-  .banner.runtime { border-color: var(--line-strong); background: rgba(89, 169, 255, 0.05); }
-  .banner.runtime strong { color: var(--blue); }
-  .banner.success { border-color: rgba(73, 229, 180, 0.35); background: rgba(73, 229, 180, 0.06); }
-  .banner.success strong { color: var(--mint); }
-  .route-actions { display: flex; align-items: end; flex-direction: column; gap: 0.65rem; }
-  .route-recommendation { max-width: 27rem; color: var(--amber); font-size: 0.7rem; line-height: 1.4; text-align: right; }
-  .inline-link { display: block; margin: 0.2rem 0 0 auto; padding: 0; border: 0; color: var(--blue); background: transparent; font-size: inherit; font-weight: 700; }
-  .inline-link:hover { text-decoration: underline; text-underline-offset: 0.18rem; }
-  .route-actions .apply { min-height: 2.2rem; padding: 0.45rem 0.7rem; border-color: var(--amber); color: #180f02; background: var(--amber); }
-  .workspace-actions { display: flex; align-items: center; gap: 0.55rem; }
+  .operation-banner { position: fixed; right: 1.2rem; bottom: 1.2rem; z-index: 70; display: flex; align-items: center; gap: 0.8rem; width: min(24rem, calc(100vw - 2.4rem)); padding: 0.9rem; border-radius: 10px; color: var(--ink); background: var(--card); box-shadow: var(--dialog-shadow); }
+  .operation-banner > span { width: 1.05rem; height: 1.05rem; flex: 0 0 auto; border: 2px solid var(--line2); border-top-color: var(--acc); border-radius: 50%; animation: spin 0.8s linear infinite; }
+  .operation-banner strong { font-size: 0.78rem; font-weight: 500; line-height: 1.4; }
+  .banner.provider { border-color: color-mix(in srgb, var(--warn) 35%, transparent); background: color-mix(in srgb, var(--warn) 6%, transparent); }
+  .banner.provider strong { color: var(--warn); }
+  .banner.runtime { border-color: var(--line2); background: var(--sunk); }
+  .banner.runtime strong { color: var(--acc); }
+  .banner.success { border-color: color-mix(in srgb, var(--ok) 35%, transparent); background: color-mix(in srgb, var(--ok) 6%, transparent); }
+  .banner.success strong { color: var(--ok); }
+  .connections-workspace { display: flex; min-height: calc(100vh - 3.75rem); align-items: stretch; }
+  .connection-list { min-width: 0; flex: 1; padding: 1.625rem 1.625rem 1.875rem; }
+  .overview > p { max-width: 42rem; margin: 0; color: var(--ink); font-size: 1.18rem; line-height: 1.75rem; letter-spacing: -0.01em; text-wrap: pretty; }
+  .overview > p span.warning { color: var(--warn); }
+  .overview-actions { display: flex; align-items: center; gap: 0.85rem; margin-top: 0.75rem; }
+  .overview-actions > span { flex: 1; }
+  .overview-actions small { color: var(--ink3); font-size: 0.76rem; }
+  .apply-routes { height: 1.875rem; padding: 0 0.8rem; border: 0; border-radius: 8px; color: var(--acc); background: var(--acc-soft); font-size: 0.8rem; font-weight: 500; }
+  .apply-routes:hover:not(:disabled) { filter: brightness(0.97); }
+  .review-routes, .route-guidance button { padding: 0; border: 0; color: var(--ink2); background: transparent; font-size: 0.8rem; }
+  .review-routes:hover, .route-guidance button:hover { color: var(--ink); }
+  .route-guidance { display: flex; align-items: center; gap: 0.5rem; margin-top: 0.65rem; color: var(--warn); font-size: 0.76rem; }
+  .route-guidance button { color: var(--acc); }
+  .groups { margin-top: 1.55rem; }
+  .connection-group + .connection-group { margin-top: 1.45rem; }
+  .connection-group > h2 { margin: 0 0 0.5rem; color: var(--ink3); font-size: 0.78rem; font-weight: 500; letter-spacing: 0; }
+  .rows { display: flex; flex-direction: column; gap: 2px; }
   .application-menu { position: relative; }
-  .application-menu summary { display: grid; width: 2.35rem; height: 2.35rem; place-items: center; border: 1px solid var(--line-strong); color: var(--text); background: rgba(255, 255, 255, 0.025); cursor: pointer; list-style: none; }
+  .application-menu summary { display: grid; width: 2rem; height: 2rem; place-items: center; border: 0; border-radius: 8px; color: var(--ink3); background: transparent; cursor: pointer; list-style: none; }
   .application-menu summary::-webkit-details-marker { display: none; }
-  .application-menu summary:hover, .application-menu[open] summary { border-color: var(--mint); color: var(--text); background: rgba(73, 229, 180, 0.06); }
-  .application-menu summary:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
-  .application-menu-popover { position: absolute; top: calc(100% + 0.55rem); right: 0; z-index: 20; display: grid; width: 15.5rem; padding: 0.35rem; border: 1px solid var(--line-strong); background: #0a131c; box-shadow: 0 1rem 3rem rgba(0, 0, 0, 0.48); }
-  .application-menu-popover button { display: flex; min-height: 2.35rem; align-items: center; justify-content: space-between; gap: 0.8rem; padding: 0.5rem 0.65rem; border: 0; color: var(--text); background: transparent; font-size: 0.74rem; text-align: left; }
-  .application-menu-popover button:not(:disabled):hover { background: rgba(255, 255, 255, 0.045); }
-  .application-menu-popover button:disabled { color: #51616c; opacity: 1; }
+  .application-menu summary:hover, .application-menu[open] summary { color: var(--ink); background: var(--sunk); }
+  .application-menu summary:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
+  .application-menu-popover { position: absolute; top: calc(100% + 0.55rem); right: 0; z-index: 20; display: grid; width: 15.75rem; padding: 0.375rem; border-radius: 12px; background: var(--card); box-shadow: 0 0 0 1px var(--line), 0 16px 44px rgba(20, 22, 25, 0.2); }
+  .application-menu-popover button { display: flex; min-height: 2.2rem; align-items: center; justify-content: space-between; gap: 0.8rem; padding: 0.55rem 0.7rem; border: 0; border-radius: 8px; color: var(--ink); background: transparent; font-size: 0.82rem; text-align: left; }
+  .application-menu-popover button:not(:disabled):hover { background: var(--sunk); }
+  .application-menu-popover button:disabled { color: var(--ink3); opacity: 0.6; }
   .menu-label { display: inline-flex; align-items: center; gap: 0.55rem; }
-  .menu-meta { font-size: 0.62rem; }
+  .menu-meta { font-size: 0.72rem; }
   .menu-separator { height: 1px; margin: 0.3rem 0; background: var(--line); }
-  @media (max-width: 760px) { .route-actions { align-items: start; } .route-recommendation { text-align: left; } .inline-link { margin-left: 0; } }
+  @media (prefers-reduced-motion: reduce) { .operation-banner > span { animation: none; } }
+  @media (max-width: 980px) { .connections-workspace { flex-direction: column; } }
+  @media (max-width: 640px) { .connection-list { padding: 1.25rem 0.85rem; } .overview-actions { flex-wrap: wrap; } .overview-actions > span { display: none; } .overview-actions small { width: 100%; } }
 </style>
 
 {#if showWizard}
@@ -1202,8 +1277,9 @@
 {#if settingsOpen && preferences}
   <ApplicationSettingsDialog
     {preferences}
+    themePreference={currentThemePreference}
     busy={savingPreferences}
     onclose={() => (settingsOpen = false)}
-    onsave={(nextPreferences) => void saveApplicationPreferences(nextPreferences)}
+    onsave={(nextPreferences, nextTheme) => void saveApplicationPreferences(nextPreferences, nextTheme)}
   />
 {/if}
