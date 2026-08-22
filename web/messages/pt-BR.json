@@ -373,9 +373,10 @@
   "wizard_review": "Revisar",
   "wizard_connect": "Conectar",
   "wizard_driver": "Tipo de conexão",
+  "wizard_choose_driver": "Selecione um tipo de conexão",
   "wizard_unavailable": "indisponível",
   "wizard_identifier": "Como você vai chamá-la",
-  "wizard_identifier_help": "Letras minúsculas, números e hífen. Aparece no registro e não muda depois.",
+  "wizard_identifier_help": "Letras minúsculas, números e hífen. Usado para identificar a conexão nos registros.",
   "wizard_identifier_error": "Use um identificador seguro, como customer-a.",
   "wizard_sign_in_method": "Como você entra",
   "wizard_browser_method_help": "Você conclui este login no próprio navegador sempre que a conexão é iniciada.",
@@ -609,11 +610,6 @@
   "prerequisite_service_outdated": "O auxiliar de roteamento do host precisa ser atualizado.",
   "prerequisite_service_missing": "O serviço de roteamento do host não está configurado.",
   "prerequisite_service_remediation": "Conclua a configuração do serviço nativo nesta plataforma e verifique novamente.",
-  "driver_generic_description": "Um driver de túnel isolado com endpoint SOCKS5 local e kill switch.",
   "driver_unavailable": "Este driver não está disponível no ambiente atual.",
-  "driver_openvpn_description": "Importe um perfil de conexão .ovpn",
-  "driver_fortinet_description": "Conecte-se a um gateway Fortinet SSL VPN",
-  "driver_pangolin_description": "Conecte-se a recursos privados pelo Pangolin",
-  "driver_azure_description": "Entre no Azure VPN com o Microsoft Entra ID",
   "wizard_driver_profile": "Perfil do {driver}"
 }

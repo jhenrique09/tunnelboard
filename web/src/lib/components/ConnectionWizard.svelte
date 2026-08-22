@@ -76,16 +76,6 @@
   // driver has no interactive flow of its own to ask through.
   const wantsStoredCredentials = $derived(method === 'password' || method === 'otp');
 
-  function driverDescription(kind: string): string {
-    const descriptions = {
-      openvpn: 'driver_openvpn_description',
-      fortinet: 'driver_fortinet_description',
-      pangolin: 'driver_pangolin_description',
-      azure: 'driver_azure_description'
-    } as const;
-    return t(descriptions[kind as keyof typeof descriptions] ?? 'driver_generic_description');
-  }
-
   onDestroy(() => {
     active = false;
   });
@@ -267,22 +257,23 @@
 
     <section>
       {#if step === 1}
-        <div class="driver-grid" aria-label={t('wizard_driver')}>
-          {#each drivers as item (item.kind)}
-            <button
-              type="button"
-              class="driver-card"
-              class:selected={driver?.kind === item.kind}
-              disabled={!item.available}
-              aria-pressed={driver?.kind === item.kind}
-              title={!item.available ? formatMessage(item.unavailable_reason_code, item.unavailable_reason_arguments) : undefined}
-              onclick={() => chooseDriver(item.kind)}
-            >
-              <strong>{item.label}</strong>
-              <span>{item.available ? driverDescription(item.kind) : t('wizard_unavailable')}</span>
-            </button>
-          {/each}
-        </div>
+        <label>
+          {t('wizard_driver')}
+          <select
+            class="driver-select"
+            value={driver?.kind ?? ''}
+            onchange={(event) => chooseDriver(event.currentTarget.value)}
+          >
+            {#if !driver}
+              <option value="" disabled>{t('wizard_choose_driver')}</option>
+            {/if}
+            {#each drivers as item (item.kind)}
+              <option value={item.kind} disabled={!item.available}>
+                {item.label}{item.available ? '' : ` — ${t('wizard_unavailable')}`}
+              </option>
+            {/each}
+          </select>
+        </label>
         <label>
           {t('wizard_identifier')}
           <input bind:value={name} autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" placeholder="customer-a" />
@@ -457,12 +448,7 @@
   label { display: grid; gap: 0.5rem; color: var(--ink2); font-size: 0.81rem; font-weight: 400; }
   label > span { font-weight: 400; }
   label small, .hint { color: var(--ink3); font-weight: 400; line-height: 1.45; font-size: 0.76rem; }
-  .driver-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem; }
-  .driver-card { display: flex; min-height: 4.2rem; flex-direction: column; gap: 0.2rem; padding: 0.8rem 0.875rem; border: 0; border-radius: 10px; color: var(--ink); background: transparent; box-shadow: 0 0 0 1px var(--line); text-align: left; }
-  .driver-card:hover:not(:disabled) { box-shadow: 0 0 0 1px var(--line2); }
-  .driver-card.selected { background: var(--acc-soft); box-shadow: 0 0 0 1.5px var(--acc); }
-  .driver-card strong { font-size: 0.875rem; font-weight: 500; }
-  .driver-card span { color: var(--ink2); font-size: 0.78rem; line-height: 1.4; }
+  .driver-select { min-height: 3rem; background-color: var(--sunk); font-size: 0.875rem; font-weight: 500; }
   .field-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.75rem; }
   .field-grid label:only-child { grid-column: 1 / -1; }
   .file-field input { position: absolute; width: 1px; height: 1px; opacity: 0; }
@@ -493,7 +479,7 @@
     header { padding: 1.35rem 1.25rem 0; }
     section { max-height: calc(100vh - 13rem); padding: 1.2rem 1.25rem 1.35rem; }
     footer { padding: 0.85rem 1.25rem; }
-    .driver-grid, .field-grid, .credential-grid { grid-template-columns: 1fr; }
+    .field-grid, .credential-grid { grid-template-columns: 1fr; }
     .field-grid label:only-child { grid-column: auto; }
   }
 </style>

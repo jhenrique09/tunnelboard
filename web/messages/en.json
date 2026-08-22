@@ -373,9 +373,10 @@
   "wizard_review": "Review",
   "wizard_connect": "Connect",
   "wizard_driver": "Connection type",
+  "wizard_choose_driver": "Select a connection type",
   "wizard_unavailable": "unavailable",
   "wizard_identifier": "What you want to call it",
-  "wizard_identifier_help": "Lowercase letters, numbers and hyphens. It appears in logs and cannot be changed later.",
+  "wizard_identifier_help": "Lowercase letters, numbers and hyphens. Used to identify the connection in logs.",
   "wizard_identifier_error": "Use a safe identifier such as customer-a.",
   "wizard_sign_in_method": "How you sign in",
   "wizard_browser_method_help": "You complete this sign-in in your own browser each time the connection starts.",
@@ -609,11 +610,6 @@
   "prerequisite_service_outdated": "The host routing helper must be updated.",
   "prerequisite_service_missing": "The host routing service is not configured.",
   "prerequisite_service_remediation": "Complete the native service setup for this platform, then check again.",
-  "driver_generic_description": "An isolated tunnel driver with a local SOCKS5 endpoint and kill switch.",
   "driver_unavailable": "This driver is not available in the current environment.",
-  "driver_openvpn_description": "Import an .ovpn connection profile",
-  "driver_fortinet_description": "Connect to a Fortinet SSL VPN gateway",
-  "driver_pangolin_description": "Connect to private resources through Pangolin",
-  "driver_azure_description": "Sign in to Azure VPN with Microsoft Entra ID",
   "wizard_driver_profile": "{driver} profile"
 }
