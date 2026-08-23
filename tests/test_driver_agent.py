@@ -478,6 +478,8 @@ class CallbackPageTest(unittest.TestCase):
     def test_the_shared_success_page_does_not_promise_browser_control(self):
         self.assertIn(b"You can close this tab", SUCCESS_CALLBACK_BODY)
         self.assertIn("Você pode fechar esta aba".encode(), SUCCESS_CALLBACK_BODY)
+        self.assertNotIn(b"class=brand", SUCCESS_CALLBACK_BODY)
+        self.assertNotIn(b">TB<", SUCCESS_CALLBACK_BODY)
         self.assertNotIn(b"window.close", SUCCESS_CALLBACK_BODY)
         self.assertTrue(SUCCESS_CALLBACK_RESPONSE.endswith(SUCCESS_CALLBACK_BODY))
 
