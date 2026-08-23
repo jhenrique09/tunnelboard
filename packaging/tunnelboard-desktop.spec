@@ -14,6 +14,7 @@ images = Path(os.environ["TUNNELBOARD_BUILD_DRIVER_IMAGES"]).resolve()
 catalogue_modules = Path(os.environ["TUNNELBOARD_BUILD_CATALOGUE_MODULES"]).resolve()
 icons = Path(os.environ["TUNNELBOARD_BUILD_ICONS"]).resolve()
 metadata = Path(os.environ["TUNNELBOARD_BUILD_METADATA"]).resolve()
+native_resources = Path(os.environ["TUNNELBOARD_BUILD_NATIVE_RESOURCES"]).resolve()
 minimum_system_version = os.environ.get("TUNNELBOARD_BUILD_MINIMUM_SYSTEM_VERSION")
 
 hidden_by_target = {
@@ -91,6 +92,15 @@ if target == "macos-arm64" and not minimum_system_version:
     raise SystemExit("the macOS minimum system version is required")
 if target != "macos-arm64" and minimum_system_version:
     raise SystemExit("a minimum system version is valid only for the macOS target")
+native_names = (
+    ("tunnelboard-routing-service.exe", "sing-box.exe")
+    if target == "windows-x86_64"
+    else ("tunnelboard-routing-service", "sing-box")
+)
+native_names += ("routing-service.manifest.json",)
+for name in native_names:
+    if not (native_resources / name).is_file():
+        raise SystemExit(f"missing native routing resource: {name}")
 
 datas = [
     (str(root / "web/build"), "web/build"),
@@ -103,11 +113,11 @@ datas = [
     (str(root / "packaging/licenses"), "licenses"),
     (str(metadata / "build-info.json"), "."),
     (str(metadata / "sbom.json"), "."),
+    *[
+        (str(native_resources / name), "native/routing-service")
+        for name in native_names
+    ],
 ]
-if target == "macos-arm64":
-    datas.append(
-        (str(root / "tunnelboard/macos_privileged_helper.py"), "tunnelboard")
-    )
 datas += collect_data_files("tunnelboard_tunnel_contract")
 datas += collect_data_files("tunnelboard", includes=["localization/catalogues/*.json"])
 
@@ -134,7 +144,7 @@ excluded = [
 target_arch = "arm64" if target == "macos-arm64" else None
 
 analysis = Analysis(
-    [str(root / "scripts/run-desktop.py")],
+    [str(root / "packaging/desktop_entry.py")],
     pathex=[
         str(catalogue_modules),
         str(root),

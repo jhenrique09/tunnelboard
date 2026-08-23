@@ -38,6 +38,10 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
           cache-dependency-path: web/package-lock.json
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: routing-service/go.mod
+          cache-dependency-path: routing-service/go.sum
       - run: python -m pip install -e ".[browser,desktop,dev,packaging]"
       - run: npm --prefix web ci
       - run: python -m unittest discover -s tests -v
@@ -46,6 +50,8 @@ jobs:
       - run: npm --prefix web run check
       - run: npm --prefix web test
       - run: npm --prefix web run build
+      - run: go test -race ./...
+        working-directory: routing-service
 
   driver-images:
     needs: validate
@@ -83,9 +89,13 @@ jobs:
             image_artifact: release-driver-images-amd64
           - runner: windows-2025
             image_artifact: release-driver-images-amd64
-          - runner: macos-14
+          - runner: macos-26
             image_artifact: release-driver-images-arm64
     runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v6
@@ -96,6 +106,10 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
           cache-dependency-path: web/package-lock.json
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: routing-service/go.mod
+          cache-dependency-path: routing-service/go.sum
       - name: Install Linux GUI build dependencies
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install --yes libgtk-3-dev libwebkit2gtk-4.1-dev gir1.2-ayatanaappindicator3-0.1
@@ -157,6 +171,11 @@ jobs:
 
           for name in ("tunnelboard-notary-key.p8", "tunnelboard-signing.pfx"):
               (Path(os.environ["RUNNER_TEMP"]) / name).unlink(missing_ok=True)
+      - name: Attest Linux release provenance
+        if: runner.os == 'Linux' && env.RELEASE_UNSIGNED != 'true'
+        uses: actions/attest-build-provenance@v3
+        with:
+          subject-path: desktop-artifacts/tunnelboard-*.tar.gz
       - uses: actions/upload-artifact@v6
         with:
           name: release-desktop-${{ runner.os }}
@@ -181,6 +200,10 @@ jobs:
           jq -e '.target == "windows-x86_64" and .signed == true and .notarized == false' release-artifacts/*windows-x86_64.build-manifest.json
           jq -e '.target == "linux-x86_64" and .signed == false and .notarized == false' release-artifacts/*linux-x86_64.build-manifest.json
           jq -e '.target == "macos-arm64" and .signed == true and .notarized == true' release-artifacts/*macos-arm64.build-manifest.json
+      - name: Verify authenticated Linux provenance
+        run: gh attestation verify release-artifacts/tunnelboard-*-linux-x86_64.tar.gz --repo "$GITHUB_REPOSITORY"
+        env:
+          GH_TOKEN: ${{ github.token }}
       - run: gh release upload "${GITHUB_REF_NAME}" release-artifacts/*
         env:
           GH_TOKEN: ${{ github.token }}

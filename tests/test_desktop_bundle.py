@@ -2,6 +2,7 @@ import hashlib
 import importlib.util
 import json
 import plistlib
+import stat
 import subprocess
 import tempfile
 import unittest
@@ -15,6 +16,7 @@ from tunnelboard.desktop_packaging import (
     MACOS_MINIMUM_VERSION,
     generate_icons,
     notarize_bundle,
+    prepare_native_routing_resources,
     read_driver_manifest,
     sbom_document,
     validate_native_system_version,
@@ -24,10 +26,43 @@ from tunnelboard.desktop_packaging import (
 )
 from tunnelboard.drivers import SUPPORTED_DRIVERS
 from tunnelboard.errors import TunnelBoardError
+from tunnelboard.singbox import ReleaseAsset
 from tunnelboard_tunnel_contract import CONTRACT_VERSION
 
 
 class DesktopTargetTestCase(unittest.TestCase):
+    def test_native_resource_assembly_uses_service_version_one_and_offline_catalogue(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "routing-service").mkdir()
+            output = root / "native"
+            commands = []
+
+            def build(arguments, *, cwd, environment=None):
+                commands.append((arguments, cwd, environment))
+                Path(arguments[arguments.index("-o") + 1]).write_bytes(b"service-v1")
+
+            asset = ReleaseAsset("sing-box.tar.gz", "https://example.invalid/sing-box", "a" * 64, 7)
+            with (
+                patch("tunnelboard.desktop_packaging.release_asset", return_value=asset),
+                patch("tunnelboard.desktop_packaging.extract_binary", return_value=b"sing-box"),
+                patch("tunnelboard.desktop_packaging.run_checked", side_effect=build),
+            ):
+                catalogue = prepare_native_routing_resources(
+                    root=root,
+                    output_directory=output,
+                    target=DesktopTarget.detect(system="Darwin", machine="arm64"),
+                    commit="a" * 40,
+                    sing_box_version="1.13.14",
+                    fetcher=lambda _url: b"archive",
+                )
+
+        self.assertEqual(catalogue["routing_service"]["version"], "1")
+        self.assertEqual(catalogue["service_protocol_version"], 1)
+        self.assertEqual(catalogue["target"], "darwin/arm64")
+        self.assertIn("-trimpath", commands[0][0])
+        self.assertEqual(commands[0][2]["CGO_ENABLED"], "0")
+
     def test_supported_native_targets_are_normalized_strictly(self):
         self.assertEqual(
             DesktopTarget.detect(system="Darwin", machine="aarch64").name,
@@ -37,7 +72,7 @@ class DesktopTargetTestCase(unittest.TestCase):
             DesktopTarget.detect(
                 system="Darwin", machine="aarch64"
             ).minimum_system_version,
-            "14.0",
+            "26.0",
         )
         self.assertEqual(
             DesktopTarget.detect(system="Linux", machine="AMD64").name,
@@ -62,11 +97,11 @@ class DesktopTargetTestCase(unittest.TestCase):
         target = DesktopTarget.detect(system="Darwin", machine="arm64")
 
         self.assertEqual(
-            validate_native_system_version(target, system_version="14.0"),
-            "14.0",
+            validate_native_system_version(target, system_version="26.0"),
+            "26.0",
         )
-        with self.assertRaisesRegex(TunnelBoardError, "macOS 14.0 or newer"):
-            validate_native_system_version(target, system_version="13.6.9")
+        with self.assertRaisesRegex(TunnelBoardError, "macOS 26.0 or newer"):
+            validate_native_system_version(target, system_version="25.6.9")
 
     def test_macos_binary_verification_rejects_a_newer_deployment_target(self):
         target = DesktopTarget.detect(system="Darwin", machine="arm64")
@@ -80,8 +115,8 @@ Load command 9
       cmd LC_BUILD_VERSION
   cmdsize 32
  platform 1
-    minos 15.0
-      sdk 15.2
+    minos 27.0
+      sdk 27.0
 """
             with (
                 patch("tunnelboard.desktop_packaging.shutil.which", return_value="otool"),
@@ -91,7 +126,7 @@ Load command 9
                         ["otool"], 0, stdout=output, stderr=""
                     ),
                 ),
-                self.assertRaisesRegex(TunnelBoardError, "requires macOS 15.0"),
+                self.assertRaisesRegex(TunnelBoardError, "requires macOS 27.0"),
             ):
                 verify_macos_binary_compatibility(bundle, target)
 
@@ -121,7 +156,7 @@ Load command 9
             ):
                 result = verify_macos_binary_compatibility(bundle, target)
 
-        self.assertEqual(result["declared_minimum"], "14.0")
+        self.assertEqual(result["declared_minimum"], "26.0")
         self.assertEqual(result["mach_o_files"][0]["minimum_versions"], ["11.0"])
 
     def test_spec_declares_the_contract_source_and_modules(self):
@@ -131,6 +166,18 @@ Load command 9
         self.assertIn('drivers/contract/src', source)
         self.assertIn('"tunnelboard_tunnel_contract.models"', source)
         self.assertIn('"tunnelboard_tunnel_contract.protocol"', source)
+
+    def test_frozen_entrypoint_is_separate_from_checkout_build_tooling(self):
+        root = Path(__file__).resolve().parent.parent
+        source = (root / "packaging/desktop_entry.py").read_text(encoding="utf-8")
+        spec = (root / "packaging/tunnelboard-desktop.spec").read_text(encoding="utf-8")
+
+        self.assertIn("from tunnelboard.desktop import main", source)
+        self.assertNotIn("native_resources", source)
+        self.assertIn('root / "packaging/desktop_entry.py"', spec)
+        self.assertNotIn('root / "scripts/run-desktop.py"', spec)
+        self.assertIn('(str(native_resources / name), "native/routing-service")', spec)
+        self.assertIn('"routing-service.manifest.json"', spec)
 
     def test_spec_collects_the_offline_localization_catalogues(self):
         root = Path(__file__).resolve().parent.parent
@@ -272,6 +319,31 @@ class DesktopBundleTestCase(unittest.TestCase):
 
     def artifact(self, *, extra=(), minimum_system_version=MACOS_MINIMUM_VERSION):
         artifact = self.root / "tunnelboard-1.0-macos-arm64.zip"
+        service = b"native routing service"
+        sing_box = b"official sing-box"
+        native_manifest = json.dumps(
+            {
+                "schema_version": 1,
+                "service_protocol_version": 1,
+                "target": "darwin/arm64",
+                "routing_service": {
+                    "name": "TunnelBoard Routing Service",
+                    "filename": "tunnelboard-routing-service",
+                    "version": "1",
+                    "target": "darwin/arm64",
+                    "size": len(service),
+                    "sha256": hashlib.sha256(service).hexdigest(),
+                },
+                "sing_box": {
+                    "name": "sing-box",
+                    "filename": "sing-box",
+                    "version": "1.13.14",
+                    "target": "darwin/arm64",
+                    "size": len(sing_box),
+                    "sha256": hashlib.sha256(sing_box).hexdigest(),
+                },
+            }
+        ).encode()
         names = [
             "TunnelBoard.app/Contents/MacOS/TunnelBoard",
             "TunnelBoard.app/Contents/Info.plist",
@@ -283,6 +355,9 @@ class DesktopBundleTestCase(unittest.TestCase):
             "TunnelBoard.app/Contents/Frameworks/driver-images.manifest.json",
             "TunnelBoard.app/Contents/Frameworks/licenses/THIRD_PARTY_NOTICES.txt",
             "TunnelBoard.app/Contents/Frameworks/licenses/CREDENTIAL_DEPENDENCIES.txt",
+            "TunnelBoard.app/Contents/Frameworks/native/routing-service/tunnelboard-routing-service",
+            "TunnelBoard.app/Contents/Frameworks/native/routing-service/sing-box",
+            "TunnelBoard.app/Contents/Frameworks/native/routing-service/routing-service.manifest.json",
             *[
                 f"TunnelBoard.app/Contents/Frameworks/driver-images/{kind}-linux-arm64.tar.gz"
                 for kind in SUPPORTED_DRIVERS
@@ -296,6 +371,12 @@ class DesktopBundleTestCase(unittest.TestCase):
                         {"LSMinimumSystemVersion": minimum_system_version}
                     )
                     if name.endswith("Info.plist")
+                    else service
+                    if name.endswith("native/routing-service/tunnelboard-routing-service")
+                    else sing_box
+                    if name.endswith("native/routing-service/sing-box")
+                    else native_manifest
+                    if name.endswith("routing-service.manifest.json")
                     else b"content"
                 )
                 archive.writestr(name, content)
@@ -307,11 +388,11 @@ class DesktopBundleTestCase(unittest.TestCase):
         result = verify_artifact(artifact, self.target)
 
         self.assertEqual(result["target"], "macos-arm64")
-        self.assertEqual(result["minimum_system_version"], "14.0")
+        self.assertEqual(result["minimum_system_version"], "26.0")
         self.assertEqual(result["sha256"], hashlib.sha256(artifact.read_bytes()).hexdigest())
 
     def test_artifact_refuses_another_macos_minimum_version(self):
-        artifact = self.artifact(minimum_system_version="15.0")
+        artifact = self.artifact(minimum_system_version="27.0")
 
         with self.assertRaisesRegex(TunnelBoardError, "minimum version"):
             verify_artifact(artifact, self.target)
@@ -344,6 +425,47 @@ class DesktopBundleTestCase(unittest.TestCase):
 
         with self.assertRaisesRegex(TunnelBoardError, "unapproved backend"):
             verify_artifact(artifact, self.target)
+
+    def test_artifact_refuses_extra_native_routing_resources(self):
+        artifact = self.artifact(
+            extra=(
+                "TunnelBoard.app/Contents/Frameworks/native/routing-service/obsolete-helper",
+            )
+        )
+        with self.assertRaisesRegex(
+            TunnelBoardError,
+            "exactly one target routing service, sing-box, and catalogue",
+        ):
+            verify_artifact(artifact, self.target)
+
+    def test_artifact_ignores_bundle_symlink_aliases_for_native_inventory(self):
+        artifact = self.artifact()
+        alias = (
+            "TunnelBoard.app/Contents/Resources/native/routing-service/"
+            "tunnelboard-routing-service"
+        )
+        with zipfile.ZipFile(artifact, "a") as archive:
+            entry = zipfile.ZipInfo(alias)
+            entry.create_system = 3
+            entry.external_attr = (stat.S_IFLNK | 0o777) << 16
+            archive.writestr(entry, b"../../../Frameworks/native/routing-service/tunnelboard-routing-service")
+
+        result = verify_artifact(artifact, self.target)
+
+        self.assertEqual(result["target"], "macos-arm64")
+
+    def test_artifact_ignores_appledouble_native_metadata(self):
+        artifact = self.artifact()
+        with zipfile.ZipFile(artifact, "a") as archive:
+            archive.writestr(
+                "__MACOSX/TunnelBoard.app/Contents/Frameworks/native/"
+                "routing-service/._sing-box",
+                b"AppleDouble metadata",
+            )
+
+        result = verify_artifact(artifact, self.target)
+
+        self.assertEqual(result["target"], "macos-arm64")
 
     def test_signed_macos_bundle_is_notarized_and_stapled(self):
         bundle = self.root / "TunnelBoard.app"

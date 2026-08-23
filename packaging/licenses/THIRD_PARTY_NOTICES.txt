@@ -10,6 +10,15 @@ pywebview, PyInstaller, pystray, Pillow,
 PyObjC on macOS, GTK/WebKit bindings on Linux, WebView2 integration on Windows,
 SvelteKit, Vite, xterm.js, and their transitive dependencies.
 
+sing-box
+--------
+
+TunnelBoard desktop artifacts include the unmodified official sing-box executable
+for the artifact platform. sing-box is distributed under the GNU General Public
+License, version 3 or later. Exact version and SHA-256 metadata are recorded in the
+artifact build manifest and SBOM. Corresponding source is available from the
+official SagerNet/sing-box release for that recorded version.
+
 Lucide Icons
 ------------
 

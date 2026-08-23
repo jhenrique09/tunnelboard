@@ -7,6 +7,8 @@ import io
 import json
 import platform
 import tarfile
+import time
+import urllib.error
 import urllib.request
 import zipfile
 from dataclasses import dataclass
@@ -33,22 +35,33 @@ Fetcher = Callable[[str], bytes]
 
 
 def url_fetcher(url: str) -> bytes:
-    request = urllib.request.Request(
-        url,
-        headers={
-            "Accept": "application/vnd.github+json",
-            "User-Agent": "tunnelboard-bootstrap",
-            "X-GitHub-Api-Version": "2022-11-28",
-        },
-    )
-    try:
-        with urllib.request.urlopen(request, timeout=60) as response:
-            length = response.headers.get("Content-Length")
-            if length and int(length) > MAX_ARCHIVE_SIZE:
-                raise TunnelBoardError("sing-box download exceeds the allowed size")
-            data = response.read(MAX_ARCHIVE_SIZE + 1)
-    except OSError as error:
-        raise TunnelBoardError(f"could not download {url}: {error}") from error
+    attempts = 5
+    for attempt in range(attempts):
+        selected_url = url
+        if attempt:
+            separator = "&" if "?" in url else "?"
+            selected_url = f"{url}{separator}tunnelboard_retry={attempt}"
+        request = urllib.request.Request(
+            selected_url,
+            headers={
+                "Accept": "application/vnd.github+json",
+                "User-Agent": "tunnelboard-build",
+                "X-GitHub-Api-Version": "2022-11-28",
+            },
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=60) as response:
+                length = response.headers.get("Content-Length")
+                if length and int(length) > MAX_ARCHIVE_SIZE:
+                    raise TunnelBoardError("sing-box download exceeds the allowed size")
+                data = response.read(MAX_ARCHIVE_SIZE + 1)
+            break
+        except urllib.error.HTTPError as error:
+            if error.code < 500 or attempt == attempts - 1:
+                raise TunnelBoardError(f"could not download {url}: {error}") from error
+            time.sleep(2**attempt)
+        except OSError as error:
+            raise TunnelBoardError(f"could not download {url}: {error}") from error
     if len(data) > MAX_ARCHIVE_SIZE:
         raise TunnelBoardError("sing-box download exceeds the allowed size")
     return data

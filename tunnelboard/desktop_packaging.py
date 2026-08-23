@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import importlib.metadata
 import json
 import os
@@ -10,6 +11,7 @@ import plistlib
 import pprint
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tarfile
@@ -24,10 +26,12 @@ from .driver_bundles import build_driver_bundles, file_sha256, source_commit
 from .drivers import SUPPORTED_DRIVERS
 from .embedded_images import parse_catalogue, verify_archive_file
 from .errors import TunnelBoardError
+from .routing_service import SERVICE_PROTOCOL_VERSION, SERVICE_VERSION
+from .singbox import Fetcher, extract_binary, release_asset, url_fetcher
 
 
 VERSION_RE = re.compile(r"^[0-9A-Za-z][0-9A-Za-z._+-]{0,63}$")
-MACOS_MINIMUM_VERSION = "14.0"
+MACOS_MINIMUM_VERSION = "26.0"
 NOTARY_PROFILE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._ -]{0,127}$")
 NOTARY_KEY_ID_RE = re.compile(r"^[A-Za-z0-9]{4,64}$")
 NOTARY_ISSUER_RE = re.compile(r"^[0-9A-Fa-f][0-9A-Fa-f-]{7,63}$")
@@ -42,7 +46,14 @@ SENSITIVE_SUFFIXES = {
     ".sqlite3",
     ".db",
 }
-FORBIDDEN_MODULE_PARTS = {"fastapi", "uvicorn", "starlette"}
+FORBIDDEN_MODULE_PARTS = {
+    "desktop_packaging.pyc",
+    "fastapi",
+    "native_resources.pyc",
+    "singbox.pyc",
+    "starlette",
+    "uvicorn",
+}
 FORBIDDEN_BACKEND_PARTS = {
     "macos-arm64": {
         "_tcl_data",
@@ -134,6 +145,11 @@ MACHO_MAGICS = {
     b"\xcf\xfa\xed\xfe",
     b"\xfe\xed\xfa\xce",
     b"\xfe\xed\xfa\xcf",
+}
+NATIVE_RESOURCE_TARGETS = {
+    "macos-arm64": ("darwin", "arm64", "Darwin", "arm64"),
+    "linux-x86_64": ("linux", "amd64", "Linux", "x86_64"),
+    "windows-x86_64": ("windows", "amd64", "Windows", "x86_64"),
 }
 
 
@@ -377,6 +393,104 @@ def run_checked(
         raise TunnelBoardError(f"command failed with exit code {result.returncode}: {arguments[0]}")
 
 
+def prepare_native_routing_resources(
+    *,
+    root: Path,
+    output_directory: Path,
+    target: DesktopTarget,
+    commit: str,
+    sing_box_version: str,
+    fetcher: Fetcher = url_fetcher,
+) -> dict[str, object]:
+    """Build the target service and stage one verified official sing-box binary."""
+    try:
+        goos, goarch, release_system, release_machine = NATIVE_RESOURCE_TARGETS[target.name]
+    except KeyError as error:
+        raise TunnelBoardError(f"unsupported native routing target: {target.name}") from error
+    if output_directory.exists():
+        raise TunnelBoardError("native routing resource output already exists")
+    output_directory.mkdir(parents=True, mode=0o700)
+    service_name = (
+        "tunnelboard-routing-service.exe"
+        if target.name == "windows-x86_64"
+        else "tunnelboard-routing-service"
+    )
+    sing_box_name = "sing-box.exe" if target.name == "windows-x86_64" else "sing-box"
+    service_path = output_directory / service_name
+    sing_box_path = output_directory / sing_box_name
+
+    asset = release_asset(
+        sing_box_version,
+        fetcher=fetcher,
+        system=release_system,
+        machine=release_machine,
+    )
+    sing_box_binary = extract_binary(asset, fetcher(asset.url))
+    sing_box_path.write_bytes(sing_box_binary)
+    if target.name != "windows-x86_64":
+        sing_box_path.chmod(0o755)
+    sing_box_sha256 = file_sha256(sing_box_path)
+
+    environment = dict(os.environ)
+    environment.update({"GOOS": goos, "GOARCH": goarch, "CGO_ENABLED": "0"})
+    ldflags = " ".join(
+        (
+            "-s",
+            "-w",
+            f"-X github.com/tunnelboard/tunnelboard/routing-service/internal/buildinfo.Commit={commit}",
+            f"-X github.com/tunnelboard/tunnelboard/routing-service/internal/buildinfo.SingBoxVersion={sing_box_version}",
+            f"-X github.com/tunnelboard/tunnelboard/routing-service/internal/buildinfo.SingBoxSHA256={sing_box_sha256}",
+        )
+    )
+    run_checked(
+        [
+            "go",
+            "build",
+            "-trimpath",
+            "-buildvcs=false",
+            "-ldflags",
+            ldflags,
+            "-o",
+            str(service_path),
+            "./cmd/tunnelboard-routing-service",
+        ],
+        cwd=root / "routing-service",
+        environment=environment,
+    )
+    if not service_path.is_file() or service_path.is_symlink():
+        raise TunnelBoardError("the native routing-service build produced no executable")
+    if target.name != "windows-x86_64":
+        service_path.chmod(0o755)
+
+    service_target = f"{goos}/{goarch}"
+    catalogue: dict[str, object] = {
+        "schema_version": 1,
+        "service_protocol_version": SERVICE_PROTOCOL_VERSION,
+        "target": service_target,
+        "source_commit": commit,
+        "routing_service": {
+            "name": "TunnelBoard Routing Service",
+            "filename": service_name,
+            "version": SERVICE_VERSION,
+            "target": service_target,
+            "size": service_path.stat().st_size,
+            "sha256": file_sha256(service_path),
+        },
+        "sing_box": {
+            "name": "sing-box",
+            "filename": sing_box_name,
+            "version": sing_box_version,
+            "target": service_target,
+            "size": sing_box_path.stat().st_size,
+            "sha256": sing_box_sha256,
+            "release_asset": asset.name,
+            "release_asset_sha256": asset.sha256,
+        },
+    }
+    write_json(output_directory / "routing-service.manifest.json", catalogue)
+    return catalogue
+
+
 def inventory(directory: Path) -> list[dict[str, object]]:
     result = []
     for item in sorted(directory.rglob("*")):
@@ -435,6 +549,40 @@ def archive_names(artifact: Path) -> list[str]:
         return archive.namelist()
 
 
+def archive_file_names(artifact: Path) -> list[str]:
+    if artifact.name.endswith(".tar.gz"):
+        with tarfile.open(artifact, "r:gz") as archive:
+            return [member.name for member in archive.getmembers() if member.isfile()]
+    with zipfile.ZipFile(artifact) as archive:
+        return [
+            entry.filename
+            for entry in archive.infolist()
+            if not entry.is_dir()
+            and not stat.S_ISLNK(entry.external_attr >> 16)
+            and not Path(entry.filename).name.startswith("._")
+        ]
+
+
+def archive_entry(artifact: Path, name: str) -> bytes:
+    if artifact.name.endswith(".tar.gz"):
+        with tarfile.open(artifact, "r:gz") as archive:
+            try:
+                member = archive.getmember(name)
+            except KeyError as error:
+                raise TunnelBoardError(f"desktop artifact is missing {Path(name).name}") from error
+            if not member.isfile():
+                raise TunnelBoardError(f"desktop artifact resource is not a regular file: {Path(name).name}")
+            stream = archive.extractfile(member)
+            if stream is None:
+                raise TunnelBoardError(f"desktop artifact resource is unreadable: {Path(name).name}")
+            return stream.read()
+    with zipfile.ZipFile(artifact) as archive:
+        try:
+            return archive.read(name)
+        except KeyError as error:
+            raise TunnelBoardError(f"desktop artifact is missing {Path(name).name}") from error
+
+
 def verify_artifact(
     artifact: Path,
     target: DesktopTarget,
@@ -453,6 +601,10 @@ def verify_artifact(
     ):
         raise TunnelBoardError("desktop artifact contains an unsafe path")
     normalized = [name.strip("/") for name in raw_names]
+    normalized_to_raw = {
+        normalized_name: raw_name
+        for normalized_name, raw_name in zip(normalized, raw_names)
+    }
     lowered_parts = {part.lower() for name in normalized for part in Path(name).parts}
     if lowered_parts.intersection(FORBIDDEN_MODULE_PARTS):
         raise TunnelBoardError("desktop artifact contains an HTTP application framework")
@@ -487,6 +639,66 @@ def verify_artifact(
             for name in normalized
         ):
             raise TunnelBoardError(f"desktop artifact is missing the {kind} image")
+    expected_service_name = (
+        "tunnelboard-routing-service.exe"
+        if target.name == "windows-x86_64"
+        else "tunnelboard-routing-service"
+    )
+    expected_sing_box_name = "sing-box.exe" if target.name == "windows-x86_64" else "sing-box"
+    expected_native_names = {
+        expected_service_name,
+        expected_sing_box_name,
+        "routing-service.manifest.json",
+    }
+    native_entries = [
+        name.replace("\\", "/").strip("/")
+        for name in archive_file_names(artifact)
+        if "/native/routing-service/"
+        in f"/{name.replace('\\', '/').strip('/')}/"
+    ]
+    if len(native_entries) != 3 or {Path(name).name for name in native_entries} != expected_native_names:
+        raise TunnelBoardError(
+            "desktop artifact must contain exactly one target routing service, sing-box, and catalogue "
+            f"(found {len(native_entries)}: {', '.join(sorted(Path(name).name for name in native_entries))})"
+        )
+    manifest_name = next(
+        name for name in native_entries if Path(name).name == "routing-service.manifest.json"
+    )
+    try:
+        native_catalogue = json.loads(
+            archive_entry(artifact, normalized_to_raw[manifest_name])
+        )
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise TunnelBoardError("desktop artifact routing-service catalogue is invalid") from error
+    expected_native_target = {
+        "macos-arm64": "darwin/arm64",
+        "linux-x86_64": "linux/amd64",
+        "windows-x86_64": "windows/amd64",
+    }[target.name]
+    if (
+        not isinstance(native_catalogue, dict)
+        or native_catalogue.get("schema_version") != 1
+        or native_catalogue.get("service_protocol_version") != SERVICE_PROTOCOL_VERSION
+        or native_catalogue.get("target") != expected_native_target
+    ):
+        raise TunnelBoardError("desktop artifact routing-service catalogue does not match the target")
+    for key, filename in (
+        ("routing_service", expected_service_name),
+        ("sing_box", expected_sing_box_name),
+    ):
+        entry = native_catalogue.get(key)
+        resource_name = next(name for name in native_entries if Path(name).name == filename)
+        contents = archive_entry(artifact, normalized_to_raw[resource_name])
+        if (
+            not isinstance(entry, dict)
+            or entry.get("filename") != filename
+            or entry.get("target") != expected_native_target
+            or entry.get("size") != len(contents)
+            or entry.get("sha256") != hashlib.sha256(contents).hexdigest()
+        ):
+            raise TunnelBoardError(f"desktop artifact {key} resource does not match its catalogue")
+    if native_catalogue["routing_service"].get("version") != SERVICE_VERSION:
+        raise TunnelBoardError("desktop artifact routing-service version is incompatible")
     minimum_system_version = None
     if target.name == "macos-arm64":
         plist_names = [
@@ -536,6 +748,90 @@ def write_json(path: Path, document: object) -> None:
     )
 
 
+def unique_bundle_files(bundle: Path, filename: str) -> list[Path]:
+    root = bundle.resolve()
+    matches: dict[Path, Path] = {}
+    for candidate in bundle.rglob(filename):
+        if not candidate.is_file():
+            continue
+        try:
+            resolved = candidate.resolve(strict=True)
+        except OSError as error:
+            raise TunnelBoardError(f"could not resolve bundled resource: {filename}") from error
+        if not resolved.is_relative_to(root):
+            raise TunnelBoardError(f"bundled resource resolves outside the application: {filename}")
+        matches[resolved] = resolved
+    return sorted(matches)
+
+
+def embedded_native_catalogue(bundle: Path) -> tuple[Path, dict[str, object]]:
+    catalogues = unique_bundle_files(bundle, "routing-service.manifest.json")
+    if len(catalogues) != 1:
+        raise TunnelBoardError(
+            "the desktop bundle must contain one routing-service catalogue "
+            f"(found {len(catalogues)})"
+        )
+    try:
+        document = json.loads(catalogues[0].read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        raise TunnelBoardError("the embedded routing-service catalogue is invalid") from error
+    if not isinstance(document, dict):
+        raise TunnelBoardError("the embedded routing-service catalogue is invalid")
+    return catalogues[0], document
+
+
+def refresh_embedded_native_hashes(bundle: Path, target: DesktopTarget) -> dict[str, object]:
+    """Refresh catalogue metadata after native signing changes executable bytes."""
+    catalogue_path, catalogue = embedded_native_catalogue(bundle)
+    service_name = "tunnelboard-routing-service.exe" if target.name == "windows-x86_64" else "tunnelboard-routing-service"
+    sing_box_name = "sing-box.exe" if target.name == "windows-x86_64" else "sing-box"
+    for key, filename in (("routing_service", service_name), ("sing_box", sing_box_name)):
+        matches = unique_bundle_files(bundle, filename)
+        if len(matches) != 1:
+            raise TunnelBoardError(f"the desktop bundle must contain one {filename}")
+        entry = catalogue.get(key)
+        if not isinstance(entry, dict):
+            raise TunnelBoardError("the embedded routing-service catalogue is invalid")
+        entry["size"] = matches[0].stat().st_size
+        entry["sha256"] = file_sha256(matches[0])
+        if key == "routing_service" and target.name == "windows-x86_64":
+            entry["authenticode"] = "verified"
+    write_json(catalogue_path, catalogue)
+
+    for build_info_path in bundle.rglob("build-info.json"):
+        try:
+            build_info = json.loads(build_info_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        if isinstance(build_info, dict):
+            build_info["routing_service_sha256"] = catalogue["routing_service"]["sha256"]
+            build_info["sing_box_sha256"] = catalogue["sing_box"]["sha256"]
+            write_json(build_info_path, build_info)
+    for sbom_path in bundle.rglob("sbom.json"):
+        try:
+            sbom = json.loads(sbom_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        if not isinstance(sbom, dict) or not isinstance(sbom.get("components"), list):
+            continue
+        for component in sbom["components"]:
+            if not isinstance(component, dict):
+                continue
+            key = (
+                "routing_service"
+                if component.get("name") == "TunnelBoard Routing Service"
+                else "sing_box"
+                if component.get("name") == "sing-box"
+                else None
+            )
+            if key:
+                component["hashes"] = [
+                    {"alg": "SHA-256", "content": catalogue[key]["sha256"]}
+                ]
+        write_json(sbom_path, sbom)
+    return catalogue
+
+
 def sign_bundle(
     bundle: Path,
     target: DesktopTarget,
@@ -565,6 +861,22 @@ def sign_bundle(
             ],
             cwd=root,
         )
+        refresh_embedded_native_hashes(bundle, target)
+        run_checked(
+            [
+                "codesign",
+                "--force",
+                "--options",
+                "runtime",
+                "--timestamp",
+                "--entitlements",
+                str(root / "packaging/macos/tunnelboard.entitlements"),
+                "--sign",
+                identity,
+                str(bundle),
+            ],
+            cwd=root,
+        )
         run_checked(["codesign", "--verify", "--deep", "--strict", str(bundle)], cwd=root)
         return True
     signtool = windows_signtool()
@@ -575,7 +887,11 @@ def sign_bundle(
     )
     if not candidates or bundle / "TunnelBoard.exe" not in candidates:
         raise TunnelBoardError("the Windows bundle contains no signable executable")
-    for candidate in candidates:
+    service_candidates = [candidate for candidate in candidates if candidate.name == "tunnelboard-routing-service.exe"]
+    if len(service_candidates) != 1:
+        raise TunnelBoardError("the Windows bundle must contain one native routing service")
+    ordered_candidates = [service_candidates[0], *[candidate for candidate in candidates if candidate != service_candidates[0] and candidate.name != "sing-box.exe"]]
+    for index, candidate in enumerate(ordered_candidates):
         run_checked(
             [
                 signtool,
@@ -592,6 +908,8 @@ def sign_bundle(
             cwd=root,
         )
         run_checked([signtool, "verify", "/pa", str(candidate)], cwd=root)
+        if index == 0:
+            refresh_embedded_native_hashes(bundle, target)
     return True
 
 
@@ -754,6 +1072,25 @@ def build_desktop_release(
         write_catalogue_module(catalogue_modules, catalogue)
         icon_directory = staging / "icons"
         generate_icons(icon_directory)
+        try:
+            example_configuration = json.loads(
+                (checkout / "clients.example.json").read_text(encoding="utf-8")
+            )
+            sing_box_version = example_configuration["sing_box"]["version"]
+        except (OSError, KeyError, TypeError, json.JSONDecodeError) as error:
+            raise TunnelBoardError(
+                "clients.example.json does not declare the bundled sing-box version"
+            ) from error
+        if not isinstance(sing_box_version, str) or VERSION_RE.fullmatch(sing_box_version) is None:
+            raise TunnelBoardError("the bundled sing-box version is invalid")
+        native_resources = staging / "native-routing-resources"
+        native_catalogue = prepare_native_routing_resources(
+            root=checkout,
+            output_directory=native_resources,
+            target=selected_target,
+            commit=commit,
+            sing_box_version=sing_box_version,
+        )
         metadata_directory = staging / "metadata"
         metadata_directory.mkdir()
         build_info = {
@@ -771,9 +1108,31 @@ def build_desktop_release(
             "driver_manifest_sha256": file_sha256(
                 images / "driver-images.manifest.json"
             ),
+            "routing_service_version": SERVICE_VERSION,
+            "routing_service_protocol_version": SERVICE_PROTOCOL_VERSION,
+            "routing_service_target": native_catalogue["target"],
+            "routing_service_sha256": native_catalogue["routing_service"]["sha256"],
+            "sing_box_version": sing_box_version,
+            "sing_box_sha256": native_catalogue["sing_box"]["sha256"],
         }
         write_json(metadata_directory / "build-info.json", build_info)
         sbom = sbom_document(version)
+        sbom["components"].extend(
+            [
+                {
+                    "type": "application",
+                    "name": "TunnelBoard Routing Service",
+                    "version": SERVICE_VERSION,
+                    "hashes": [{"alg": "SHA-256", "content": native_catalogue["routing_service"]["sha256"]}],
+                },
+                {
+                    "type": "application",
+                    "name": "sing-box",
+                    "version": sing_box_version,
+                    "hashes": [{"alg": "SHA-256", "content": native_catalogue["sing_box"]["sha256"]}],
+                },
+            ]
+        )
         write_json(metadata_directory / "sbom.json", sbom)
 
         environment = dict(os.environ)
@@ -786,6 +1145,7 @@ def build_desktop_release(
                 "TUNNELBOARD_BUILD_CATALOGUE_MODULES": str(catalogue_modules),
                 "TUNNELBOARD_BUILD_ICONS": str(icon_directory),
                 "TUNNELBOARD_BUILD_METADATA": str(metadata_directory),
+                "TUNNELBOARD_BUILD_NATIVE_RESOURCES": str(native_resources),
             }
         )
         if selected_target.minimum_system_version is not None:
@@ -830,6 +1190,29 @@ def build_desktop_release(
             unsigned=unsigned,
             root=checkout,
         )
+        if not signed:
+            refresh_embedded_native_hashes(bundle, selected_target)
+            if selected_target.name == "macos-arm64":
+                # PyInstaller ad-hoc signs Mach-O files even for an unsigned build.
+                # Refreshing the catalogue changes the bundle resource envelope, so
+                # restore only the outer ad-hoc signature without touching the now
+                # catalogued nested executables again.
+                run_checked(
+                    ["codesign", "--force", "--sign", "-", str(bundle)],
+                    cwd=checkout,
+                )
+                run_checked(
+                    ["codesign", "--verify", "--deep", "--strict", str(bundle)],
+                    cwd=checkout,
+                )
+        _embedded_catalogue_path, native_catalogue = embedded_native_catalogue(bundle)
+        build_info["routing_service_sha256"] = native_catalogue["routing_service"]["sha256"]
+        build_info["sing_box_sha256"] = native_catalogue["sing_box"]["sha256"]
+        for component in sbom["components"]:
+            if component.get("name") == "TunnelBoard Routing Service":
+                component["hashes"] = [{"alg": "SHA-256", "content": build_info["routing_service_sha256"]}]
+            elif component.get("name") == "sing-box":
+                component["hashes"] = [{"alg": "SHA-256", "content": build_info["sing_box_sha256"]}]
         notarized = notarize_bundle(
             bundle,
             selected_target,
