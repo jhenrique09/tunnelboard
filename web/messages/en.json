@@ -537,7 +537,7 @@
   "page_empty_title": "No connections yet",
   "page_empty_description": "Imported profiles stay on this machine; passwords use its credential vault.",
   "page_add_first": "Add your first connection",
-  "page_attention_section": "Needs you",
+  "page_attention_section": "Requires attention",
   "page_running_section": "Running",
   "page_idle_section": "Idle",
   "page_attention_one": "One connection needs your attention",

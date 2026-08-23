@@ -177,7 +177,7 @@
     !attentionVpns.includes(vpn) && !runningVpns.includes(vpn)
   ));
   const vpnGroups = $derived([
-    { key: null, label: 'page_attention_section' as const, items: attentionVpns },
+    { key: 'attention' as const, label: 'page_attention_section' as const, items: attentionVpns },
     { key: 'running' as const, label: 'page_running_section' as const, items: runningVpns },
     { key: 'idle' as const, label: 'page_idle_section' as const, items: idleVpns }
   ]);
@@ -1119,20 +1119,16 @@
                     {#if group.items.length}
                       <section class="connection-group" aria-labelledby={`group-${group.label}`}>
                         <h2 id={`group-${group.label}`}>
-                          {#if group.key}
-                            <button
-                              aria-expanded={vpnGroupVisibility[group.key]}
-                              aria-controls={`rows-${group.label}`}
-                              onclick={() => toggleVpnGroup(group.key as CollapsibleVpnGroup)}
-                            >
-                              {#if vpnGroupVisibility[group.key]}<ChevronDown size={14} />{:else}<ChevronRight size={14} />{/if}
-                              {t(group.label)}
-                            </button>
-                          {:else}
-                            {t(group.label)}
-                          {/if}
+                          <button
+                            aria-expanded={vpnGroupVisibility[group.key]}
+                            aria-controls={`rows-${group.label}`}
+                            onclick={() => toggleVpnGroup(group.key)}
+                          >
+                            {#if vpnGroupVisibility[group.key]}<ChevronDown size={14} />{:else}<ChevronRight size={14} />{/if}
+                            {t(group.label)} ({group.items.length})
+                          </button>
                         </h2>
-                        {#if group.key === null || vpnGroupVisibility[group.key]}
+                        {#if vpnGroupVisibility[group.key]}
                           <div class="rows" id={`rows-${group.label}`}>
                             {#each group.items as vpn (vpn.id)}
                               <VpnCard
