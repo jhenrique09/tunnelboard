@@ -77,10 +77,14 @@ WantedBy=multi-user.target
 `, executable, owner))
 }
 
-func WindowsCreateCommands(executable, owner string) [][]string {
+func WindowsRegistrationCommands(executable, owner string, installed bool) [][]string {
 	binaryPath := fmt.Sprintf(`"%s" service --owner %s`, filepath.Clean(executable), owner)
+	operation := "create"
+	if installed {
+		operation = "config"
+	}
 	return [][]string{
-		{`C:\Windows\System32\sc.exe`, "create", WindowsService, "type=", "own", "start=", "auto", "obj=", "LocalSystem", "binPath=", binaryPath, "DisplayName=", "TunnelBoard Routing Service"},
+		{`C:\Windows\System32\sc.exe`, operation, WindowsService, "type=", "own", "start=", "auto", "obj=", "LocalSystem", "binPath=", binaryPath, "DisplayName=", "TunnelBoard Routing Service"},
 		{`C:\Windows\System32\sc.exe`, "description", WindowsService, "TunnelBoard privileged supervisor for the bundled sing-box process"},
 		{`C:\Windows\System32\sc.exe`, "failure", WindowsService, "reset=", "86400", "actions=", "restart/5000/restart/15000/\"\"/0"},
 		{`C:\Windows\System32\sc.exe`, "sidtype", WindowsService, "restricted"},

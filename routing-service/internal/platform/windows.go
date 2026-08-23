@@ -17,7 +17,6 @@ import (
 	"time"
 	"unsafe"
 
-	"github.com/tunnelboard/tunnelboard/routing-service/internal/buildinfo"
 	serviceconfig "github.com/tunnelboard/tunnelboard/routing-service/internal/config"
 	"github.com/tunnelboard/tunnelboard/routing-service/internal/install"
 	"github.com/tunnelboard/tunnelboard/routing-service/internal/protocol"
@@ -85,7 +84,7 @@ func requireRoot() error {
 	return nil
 }
 
-func InstallService(options InstallOptions) error {
+func InstallService(options InstallOptions) (resultErr error) {
 	if err := requireRoot(); err != nil {
 		return err
 	}
@@ -103,6 +102,7 @@ func InstallService(options InstallOptions) error {
 		}
 	}
 	layout := DefaultLayout()
+	installed := false
 	if _, markerErr := os.Lstat(layout.Marker); markerErr == nil {
 		marker, readErr := ReadMarker(layout.Marker)
 		if readErr != nil {
@@ -111,9 +111,42 @@ func InstallService(options InstallOptions) error {
 		if marker.Owner != options.Owner {
 			return errors.New("the routing service is owned by another desktop user")
 		}
-		_ = windowsCommand(`C:\Windows\System32\sc.exe`, "stop", install.WindowsService)
+		installed = true
 	} else if !errors.Is(markerErr, os.ErrNotExist) {
 		return markerErr
+	} else if err := refuseUnownedTargets(layout.ServiceExecutable, layout.SingBoxExecutable); err != nil {
+		return err
+	}
+	transaction, err := install.BeginFileTransaction(
+		filepath.Join(filepath.Dir(layout.Marker), ".transactions"),
+		layout.ServiceExecutable,
+		layout.SingBoxExecutable,
+		layout.Marker,
+	)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if resultErr == nil {
+			resultErr = transaction.Commit()
+			return
+		}
+		_ = windowsCommand(`C:\Windows\System32\sc.exe`, "stop", install.WindowsService)
+		rollbackErr := transaction.Abort()
+		if installed {
+			rollbackErr = errors.Join(rollbackErr, windowsChecked(`C:\Windows\System32\sc.exe`, "start", install.WindowsService))
+			if previous, markerErr := ReadMarker(layout.Marker); markerErr == nil {
+				rollbackErr = errors.Join(rollbackErr, waitForService(layout, previous, 20*time.Second))
+			} else {
+				rollbackErr = errors.Join(rollbackErr, markerErr)
+			}
+		} else {
+			_ = windowsCommand(`C:\Windows\System32\sc.exe`, "delete", install.WindowsService)
+		}
+		resultErr = errors.Join(resultErr, rollbackErr)
+	}()
+	if installed {
+		_ = windowsCommand(`C:\Windows\System32\sc.exe`, "stop", install.WindowsService)
 	}
 	if err := install.CopyProtected(options.SourceService, layout.ServiceExecutable); err != nil {
 		return err
@@ -126,24 +159,17 @@ func InstallService(options InstallOptions) error {
 			return err
 		}
 	}
-	marker := Marker{SchemaVersion: 1, Owner: options.Owner, OwnerSessionID: options.OwnerSessionID, ServiceProtocolVersion: buildinfo.ProtocolVersion, ServiceVersion: catalogue.RoutingService.Version, SingBoxVersion: catalogue.SingBox.Version, Target: install.Target()}
+	marker := currentMarker(options.Owner, options.OwnerSessionID, catalogue)
 	rawMarker, _ := json.Marshal(marker)
 	if err := state.AtomicWrite(layout.Marker, append(rawMarker, '\n'), 0o600); err != nil {
 		return err
 	}
-	for _, command := range install.WindowsCreateCommands(layout.ServiceExecutable, options.Owner) {
+	for _, command := range install.WindowsRegistrationCommands(layout.ServiceExecutable, options.Owner, installed) {
 		if err := windowsChecked(command[0], command[1:]...); err != nil {
 			return err
 		}
 	}
-	deadline := time.Now().Add(20 * time.Second)
-	for time.Now().Before(deadline) {
-		if pingEndpoint(layout.Endpoint) == nil {
-			return nil
-		}
-		time.Sleep(150 * time.Millisecond)
-	}
-	return errors.New("the routing service was registered but did not become ready")
+	return waitForService(layout, marker, 20*time.Second)
 }
 
 func verifyAuthenticode(path string) error {

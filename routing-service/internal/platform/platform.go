@@ -6,12 +6,16 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"runtime"
 	"strconv"
+	"strings"
+	"time"
 
 	"github.com/tunnelboard/tunnelboard/routing-service/internal/buildinfo"
 	"github.com/tunnelboard/tunnelboard/routing-service/internal/install"
 	"github.com/tunnelboard/tunnelboard/routing-service/internal/protocol"
 	"github.com/tunnelboard/tunnelboard/routing-service/internal/service"
+	"github.com/tunnelboard/tunnelboard/routing-service/internal/state"
 )
 
 type Layout struct {
@@ -92,7 +96,7 @@ func ownerUID(owner string) (int, error) {
 	return uid, nil
 }
 
-func pingEndpoint(endpoint string) error {
+func pingEndpoint(endpoint string, expected Marker) error {
 	response, err := requestEndpoint(endpoint, protocol.Request{Action: "ping"})
 	if err != nil {
 		return err
@@ -107,14 +111,85 @@ func pingEndpoint(endpoint string) error {
 	var result struct {
 		ServiceProtocolVersion int    `json:"service_protocol_version"`
 		ServiceVersion         string `json:"service_version"`
+		Platform               string `json:"platform"`
+		Architecture           string `json:"architecture"`
+		OwnerIdentityHint      string `json:"owner_identity_hint"`
 	}
 	if err := json.Unmarshal(raw, &result); err != nil {
 		return err
 	}
-	if result.ServiceProtocolVersion != buildinfo.ProtocolVersion || result.ServiceVersion != buildinfo.ServiceVersion {
+	targetParts := strings.Split(expected.Target, "/")
+	if len(targetParts) != 2 ||
+		result.ServiceProtocolVersion != expected.ServiceProtocolVersion ||
+		result.ServiceVersion != expected.ServiceVersion ||
+		result.Platform != targetParts[0] || result.Architecture != targetParts[1] ||
+		result.OwnerIdentityHint != ownerIdentityHint(expected.Owner) {
 		return fmt.Errorf("routing service readiness response does not match the staged build")
 	}
 	return nil
+}
+
+func ownerIdentityHint(owner string) string {
+	if len(owner) <= 8 {
+		return owner
+	}
+	return owner[:4] + "..." + owner[len(owner)-4:]
+}
+
+func waitForService(layout Layout, expected Marker, timeout time.Duration) error {
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		if pingEndpoint(layout.Endpoint, expected) == nil {
+			current, err := state.Read(layout.State)
+			if err != nil || !current.Enabled {
+				return err
+			}
+			response, err := requestEndpoint(layout.Endpoint, protocol.Request{Action: "status"})
+			if err == nil && response.OK {
+				raw, marshalErr := json.Marshal(response.Result)
+				var status struct {
+					RoutingState  string `json:"routing_state"`
+					SingBoxState  string `json:"sing_box_state"`
+					ResolverState string `json:"resolver_state"`
+				}
+				if marshalErr == nil && json.Unmarshal(raw, &status) == nil &&
+					status.RoutingState == "active" && status.SingBoxState == "running" && status.ResolverState == "ready" {
+					return nil
+				}
+			}
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	return errors.New("the routing service did not become ready")
+}
+
+func refuseUnownedTargets(paths ...string) error {
+	for _, path := range paths {
+		if _, err := os.Lstat(path); err == nil {
+			return fmt.Errorf("routing service target is occupied: %s", filepathBase(path))
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	return nil
+}
+
+func filepathBase(path string) string {
+	parts := strings.FieldsFunc(path, func(character rune) bool { return character == '/' || character == '\\' })
+	if len(parts) == 0 {
+		return "target"
+	}
+	return parts[len(parts)-1]
+}
+
+func currentMarker(owner string, ownerSessionID uint32, catalogue install.Catalogue) Marker {
+	return Marker{
+		SchemaVersion: 1, Owner: owner, OwnerSessionID: ownerSessionID,
+		ServiceProtocolVersion: buildinfo.ProtocolVersion,
+		ServiceVersion:         catalogue.RoutingService.Version,
+		SingBoxVersion:         catalogue.SingBox.Version,
+		Target:                 runtime.GOOS + "/" + runtime.GOARCH,
+	}
 }
 
 func ServeUntilCancelled(ctx context.Context, owner string, engine *service.Engine) error {

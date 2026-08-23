@@ -14,7 +14,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/tunnelboard/tunnelboard/routing-service/internal/buildinfo"
 	serviceconfig "github.com/tunnelboard/tunnelboard/routing-service/internal/config"
 	"github.com/tunnelboard/tunnelboard/routing-service/internal/install"
 	"github.com/tunnelboard/tunnelboard/routing-service/internal/protocol"
@@ -129,7 +128,7 @@ func flushDarwinDNS() {
 	}
 }
 
-func InstallService(options InstallOptions) error {
+func InstallService(options InstallOptions) (resultErr error) {
 	if err := requireRoot(); err != nil {
 		return err
 	}
@@ -141,6 +140,7 @@ func InstallService(options InstallOptions) error {
 		return err
 	}
 	layout := DefaultLayout()
+	installed := false
 	if _, markerErr := os.Lstat(layout.Marker); markerErr == nil {
 		marker, readErr := ReadMarker(layout.Marker)
 		if readErr != nil {
@@ -149,9 +149,46 @@ func InstallService(options InstallOptions) error {
 		if marker.Owner != options.Owner {
 			return errors.New("the routing service is owned by another desktop user")
 		}
-		_ = runCommand("/bin/launchctl", "bootout", "system/"+install.MacOSLabel)
+		installed = true
 	} else if !errors.Is(markerErr, os.ErrNotExist) {
 		return markerErr
+	} else if err := refuseUnownedTargets(layout.ServiceExecutable, layout.SingBoxExecutable, darwinPlist); err != nil {
+		return err
+	}
+	transaction, err := install.BeginFileTransaction(
+		filepath.Join(darwinRoot, ".transactions"),
+		layout.ServiceExecutable,
+		layout.SingBoxExecutable,
+		layout.Marker,
+		darwinPlist,
+	)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if resultErr == nil {
+			resultErr = transaction.Commit()
+			return
+		}
+		_ = runCommand("/bin/launchctl", "bootout", "system/"+install.MacOSLabel)
+		rollbackErr := transaction.Abort()
+		if installed {
+			rollbackErr = errors.Join(
+				rollbackErr,
+				runChecked("/bin/launchctl", "bootstrap", "system", darwinPlist),
+				runChecked("/bin/launchctl", "enable", "system/"+install.MacOSLabel),
+				runChecked("/bin/launchctl", "kickstart", "-k", "system/"+install.MacOSLabel),
+			)
+			if previous, markerErr := ReadMarker(layout.Marker); markerErr == nil {
+				rollbackErr = errors.Join(rollbackErr, waitForService(layout, previous, 15*time.Second))
+			} else {
+				rollbackErr = errors.Join(rollbackErr, markerErr)
+			}
+		}
+		resultErr = errors.Join(resultErr, rollbackErr)
+	}()
+	if installed {
+		_ = runCommand("/bin/launchctl", "bootout", "system/"+install.MacOSLabel)
 	}
 	if err := install.CopyProtected(options.SourceService, layout.ServiceExecutable); err != nil {
 		return err
@@ -164,7 +201,7 @@ func InstallService(options InstallOptions) error {
 			return err
 		}
 	}
-	marker := Marker{SchemaVersion: 1, Owner: options.Owner, ServiceProtocolVersion: buildinfo.ProtocolVersion, ServiceVersion: catalogue.RoutingService.Version, SingBoxVersion: catalogue.SingBox.Version, Target: install.Target()}
+	marker := currentMarker(options.Owner, 0, catalogue)
 	rawMarker, _ := json.Marshal(marker)
 	if err := state.AtomicWrite(layout.Marker, append(rawMarker, '\n'), 0o600); err != nil {
 		return err
@@ -181,14 +218,7 @@ func InstallService(options InstallOptions) error {
 	if err := runChecked("/bin/launchctl", "kickstart", "-k", "system/"+install.MacOSLabel); err != nil {
 		return err
 	}
-	deadline := time.Now().Add(15 * time.Second)
-	for time.Now().Before(deadline) {
-		if pingEndpoint(layout.Endpoint) == nil {
-			return nil
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-	return errors.New("the routing service was registered but did not become ready")
+	return waitForService(layout, marker, 15*time.Second)
 }
 
 func UninstallService(owner string) error {
