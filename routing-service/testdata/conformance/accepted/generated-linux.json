@@ -1,0 +1,36 @@
+{
+  "dns": {
+    "final": "dns-fakeip",
+    "rules": [
+      {"domain_suffix": ["internal.example"], "action": "route", "server": "dns-internal"},
+      {"action": "route", "server": "dns-fakeip"}
+    ],
+    "servers": [
+      {"type": "tcp", "tag": "dns-internal", "server": "10.20.0.53", "server_port": 53, "detour": "customer-a"},
+      {"type": "fakeip", "tag": "dns-fakeip", "inet4_range": "198.18.0.0/15", "inet6_range": "fc00::/18"}
+    ],
+    "strategy": "prefer_ipv4"
+  },
+  "experimental": {
+    "cache_file": {"enabled": true, "path": "cache.db", "store_fakeip": true},
+    "clash_api": {"external_controller": "127.0.0.1:9090"}
+  },
+  "inbounds": [{"type": "tun", "tag": "tun-in", "interface_name": "tunnelboard0", "address": ["172.19.0.1/30"], "mtu": 1500, "auto_route": true, "strict_route": true, "stack": "mixed"}],
+  "log": {"level": "info", "timestamp": true},
+  "outbounds": [
+    {"type": "socks", "tag": "customer-a", "server": "127.0.0.1", "server_port": 1081, "version": "5", "network": "tcp"},
+    {"type": "direct", "tag": "direct"}
+  ],
+  "route": {
+    "auto_detect_interface": true,
+    "default_domain_resolver": "dns-fakeip",
+    "final": "direct",
+    "rules": [
+      {"action": "sniff"},
+      {"action": "hijack-dns", "protocol": "dns"},
+      {"ip_cidr": ["10.20.0.0/24"], "action": "route", "outbound": "customer-a"},
+      {"domain": ["database.internal.example"], "action": "route", "outbound": "customer-a", "override_address": "10.20.0.8"},
+      {"action": "route", "ip_is_private": true, "outbound": "direct"}
+    ]
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "dns": {
+    "final": "dns-public",
+    "rules": [{"action": "route", "server": "dns-public"}],
+    "servers": [{"path": "/dns-query", "server": "1.1.1.1", "server_port": 443, "tag": "dns-public", "type": "https"}],
+    "strategy": "prefer_ipv4"
+  },
+  "experimental": {
+    "cache_file": {"enabled": true, "path": "cache.db", "store_fakeip": true},
+    "clash_api": {"external_controller": "127.0.0.1:9090"}
+  },
+  "inbounds": [{"address": ["172.19.0.1/30"], "auto_route": true, "mtu": 1500, "stack": "mixed", "strict_route": true, "tag": "tun-in", "type": "tun"}],
+  "log": {"level": "info", "timestamp": true},
+  "outbounds": [{"tag": "direct", "type": "direct"}],
+  "route": {
+    "auto_detect_interface": true,
+    "default_domain_resolver": "dns-public",
+    "final": "direct",
+    "rules": [
+      {"action": "sniff"},
+      {"action": "hijack-dns", "protocol": "dns"},
+      {"action": "reject", "method": "drop", "network": "udp", "port": 443},
+      {"action": "route", "ip_is_private": true, "outbound": "direct"}
+    ]
+  }
+}
