@@ -62,7 +62,7 @@ func ValidateInstallOptions(options InstallOptions) (install.Catalogue, error) {
 	if err := install.Verify(options.SourceSingBox, catalogue.SingBox); err != nil {
 		return install.Catalogue{}, err
 	}
-	if catalogue.RoutingService.Version != buildinfo.Version || catalogue.SingBox.Version != buildinfo.SingBoxVersion {
+	if catalogue.RoutingService.Version != buildinfo.ServiceVersion || catalogue.SingBox.Version != buildinfo.SingBoxVersion {
 		return install.Catalogue{}, errors.New("staged resource versions do not match this routing service")
 	}
 	return catalogue, nil
@@ -111,7 +111,7 @@ func pingEndpoint(endpoint string) error {
 	if err := json.Unmarshal(raw, &result); err != nil {
 		return err
 	}
-	if result.ServiceProtocolVersion != buildinfo.ProtocolVersion || result.ServiceVersion != buildinfo.Version {
+	if result.ServiceProtocolVersion != buildinfo.ProtocolVersion || result.ServiceVersion != buildinfo.ServiceVersion {
 		return fmt.Errorf("routing service readiness response does not match the staged build")
 	}
 	return nil

@@ -104,8 +104,11 @@ type Manager struct {
 	log     string
 	timeout time.Duration
 
-	mutex sync.Mutex
-	child Child
+	mutex           sync.Mutex
+	child           Child
+	interfaceName   string
+	resolverAddress string
+	controller      string
 }
 
 func New(runner Runner, configPath, runtimeDirectory, logPath string, timeout time.Duration) *Manager {
@@ -127,6 +130,9 @@ func (manager *Manager) Start(interfaceName, resolverAddress, controller string)
 		return fmt.Errorf("start sing-box: %w", err)
 	}
 	manager.child = child
+	manager.interfaceName = interfaceName
+	manager.resolverAddress = resolverAddress
+	manager.controller = controller
 	deadline := time.Now().Add(manager.timeout)
 	for time.Now().Before(deadline) {
 		if !child.Running() {
@@ -151,6 +157,9 @@ func (manager *Manager) Stop() error {
 	}
 	err := manager.child.Stop(5 * time.Second)
 	manager.child = nil
+	manager.interfaceName = ""
+	manager.resolverAddress = ""
+	manager.controller = ""
 	return err
 }
 
@@ -167,6 +176,18 @@ func (manager *Manager) PID() int {
 		return 0
 	}
 	return manager.child.PID()
+}
+
+func (manager *Manager) Readiness() (bool, bool) {
+	manager.mutex.Lock()
+	defer manager.mutex.Unlock()
+	if manager.child == nil || !manager.child.Running() {
+		return false, false
+	}
+	return manager.runner.TUNReady(
+		manager.interfaceName,
+		manager.resolverAddress,
+	), manager.runner.ControllerReady(manager.controller)
 }
 
 func safeLastLine(output []byte) string {

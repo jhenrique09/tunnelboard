@@ -97,6 +97,11 @@ func InstallService(options InstallOptions) error {
 	if err != nil {
 		return err
 	}
+	if catalogue.RoutingService.Authenticode == "verified" {
+		if err := verifyAuthenticode(options.SourceService); err != nil {
+			return errors.New("the staged routing service Authenticode signature is invalid")
+		}
+	}
 	layout := DefaultLayout()
 	if _, markerErr := os.Lstat(layout.Marker); markerErr == nil {
 		marker, readErr := ReadMarker(layout.Marker)
@@ -139,6 +144,38 @@ func InstallService(options InstallOptions) error {
 		time.Sleep(150 * time.Millisecond)
 	}
 	return errors.New("the routing service was registered but did not become ready")
+}
+
+func verifyAuthenticode(path string) error {
+	path16, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return err
+	}
+	file := &windows.WinTrustFileInfo{
+		Size:     uint32(unsafe.Sizeof(windows.WinTrustFileInfo{})),
+		FilePath: path16,
+	}
+	data := &windows.WinTrustData{
+		Size:                            uint32(unsafe.Sizeof(windows.WinTrustData{})),
+		UIChoice:                        windows.WTD_UI_NONE,
+		RevocationChecks:                windows.WTD_REVOKE_NONE,
+		UnionChoice:                     windows.WTD_CHOICE_FILE,
+		StateAction:                     windows.WTD_STATEACTION_VERIFY,
+		ProvFlags:                       windows.WTD_CACHE_ONLY_URL_RETRIEVAL,
+		FileOrCatalogOrBlobOrSgnrOrCert: unsafe.Pointer(file),
+	}
+	verifyErr := windows.WinVerifyTrustEx(
+		windows.InvalidHWND,
+		&windows.WINTRUST_ACTION_GENERIC_VERIFY_V2,
+		data,
+	)
+	data.StateAction = windows.WTD_STATEACTION_CLOSE
+	_ = windows.WinVerifyTrustEx(
+		windows.InvalidHWND,
+		&windows.WINTRUST_ACTION_GENERIC_VERIFY_V2,
+		data,
+	)
+	return verifyErr
 }
 
 func UninstallService(owner string) error {

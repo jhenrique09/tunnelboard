@@ -255,10 +255,7 @@ func (engine *Engine) statusLocked() Status {
 	if engine.current.Enabled {
 		metadata := serviceconfig.Metadata{SHA256: engine.current.ConfigSHA256, ResolverDomains: engine.current.ResolverDomains, ResolverAddress: engine.current.ResolverAddress, Controller: engine.current.Controller, InterfaceName: engine.current.InterfaceName}
 		resolverReady = engine.resolver.Ready(metadata)
-		// The supervisor admitted this process only after both checks succeeded. If
-		// it later exits, every dependent readiness bit becomes false.
-		tunReady = running
-		controllerReady = running
+		tunReady, controllerReady = engine.supervisor.Readiness()
 	}
 	active := engine.current.Enabled && running && resolverReady && tunReady && controllerReady
 	status := Status{

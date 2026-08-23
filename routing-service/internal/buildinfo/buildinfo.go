@@ -1,11 +1,16 @@
 package buildinfo
 
-import "runtime"
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"os"
+	"runtime"
+)
 
 const ProtocolVersion = 1
+const ServiceVersion = "1"
 
 var (
-	Version        = "dev"
 	Commit         = "unknown"
 	ServiceSHA256  = "unknown"
 	SingBoxVersion = "unknown"
@@ -24,13 +29,22 @@ type Info struct {
 }
 
 func Current() Info {
+	serviceSHA256 := ServiceSHA256
+	if serviceSHA256 == "unknown" {
+		if executable, err := os.Executable(); err == nil {
+			if contents, err := os.ReadFile(executable); err == nil {
+				digest := sha256.Sum256(contents)
+				serviceSHA256 = hex.EncodeToString(digest[:])
+			}
+		}
+	}
 	return Info{
 		ServiceProtocolVersion: ProtocolVersion,
-		ServiceVersion:         Version,
+		ServiceVersion:         ServiceVersion,
 		Platform:               runtime.GOOS,
 		Architecture:           runtime.GOARCH,
 		Commit:                 Commit,
-		ServiceSHA256:          ServiceSHA256,
+		ServiceSHA256:          serviceSHA256,
 		SingBoxVersion:         SingBoxVersion,
 		SingBoxSHA256:          SingBoxSHA256,
 	}

@@ -71,6 +71,13 @@ func TestManagerStartsAndStopsOwnedChild(t *testing.T) {
 	if !manager.Running() || manager.PID() != 42 {
 		t.Fatal("child was not tracked")
 	}
+	if tun, controller := manager.Readiness(); !tun || !controller {
+		t.Fatal("live readiness was not reported")
+	}
+	runner.tun = false
+	if tun, controller := manager.Readiness(); tun || !controller {
+		t.Fatal("readiness did not reflect the lost TUN interface")
+	}
 	if err := manager.Stop(); err != nil {
 		t.Fatal(err)
 	}

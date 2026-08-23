@@ -15,17 +15,24 @@ import (
 const MaxExecutableBytes = 256 * 1024 * 1024
 
 type Resource struct {
-	Name    string `json:"name"`
-	Version string `json:"version"`
-	Target  string `json:"target"`
-	Size    int64  `json:"size"`
-	SHA256  string `json:"sha256"`
+	Name               string `json:"name"`
+	Filename           string `json:"filename"`
+	Version            string `json:"version"`
+	Target             string `json:"target"`
+	Size               int64  `json:"size"`
+	SHA256             string `json:"sha256"`
+	ReleaseAsset       string `json:"release_asset,omitempty"`
+	ReleaseAssetSHA256 string `json:"release_asset_sha256,omitempty"`
+	Authenticode       string `json:"authenticode,omitempty"`
 }
 
 type Catalogue struct {
-	SchemaVersion  int      `json:"schema_version"`
-	RoutingService Resource `json:"routing_service"`
-	SingBox        Resource `json:"sing_box"`
+	SchemaVersion          int      `json:"schema_version"`
+	ServiceProtocolVersion int      `json:"service_protocol_version"`
+	Target                 string   `json:"target"`
+	SourceCommit           string   `json:"source_commit"`
+	RoutingService         Resource `json:"routing_service"`
+	SingBox                Resource `json:"sing_box"`
 }
 
 func Target() string { return runtime.GOOS + "/" + runtime.GOARCH }
@@ -40,8 +47,17 @@ func ReadCatalogue(path string) (Catalogue, error) {
 		return Catalogue{}, errors.New("installation catalogue could not be read")
 	}
 	var catalogue Catalogue
-	if err := json.Unmarshal(raw, &catalogue); err != nil || catalogue.SchemaVersion != 1 {
+	if err := json.Unmarshal(raw, &catalogue); err != nil || catalogue.SchemaVersion != 1 || catalogue.ServiceProtocolVersion != 1 || catalogue.Target != Target() {
 		return Catalogue{}, errors.New("installation catalogue is invalid")
+	}
+	expectedService := "tunnelboard-routing-service"
+	expectedSingBox := "sing-box"
+	if runtime.GOOS == "windows" {
+		expectedService += ".exe"
+		expectedSingBox += ".exe"
+	}
+	if catalogue.RoutingService.Filename != expectedService || catalogue.SingBox.Filename != expectedSingBox {
+		return Catalogue{}, errors.New("installation catalogue executable names are invalid")
 	}
 	return catalogue, nil
 }
@@ -50,8 +66,11 @@ func Verify(path string, expected Resource) error {
 	if expected.Target != Target() {
 		return fmt.Errorf("%s target does not match this service", expected.Name)
 	}
-	if expected.Size <= 0 || expected.Size > MaxExecutableBytes || len(expected.SHA256) != 64 {
+	if expected.Name == "" || expected.Version == "" || expected.Size <= 0 || expected.Size > MaxExecutableBytes || len(expected.SHA256) != 64 {
 		return fmt.Errorf("%s catalogue entry is invalid", expected.Name)
+	}
+	if _, err := hex.DecodeString(expected.SHA256); err != nil {
+		return fmt.Errorf("%s catalogue digest is invalid", expected.Name)
 	}
 	info, err := os.Lstat(path)
 	if err != nil || !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 || info.Size() != expected.Size || info.Mode().Perm()&0o022 != 0 {
