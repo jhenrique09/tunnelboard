@@ -6,7 +6,7 @@ installed Python and npm distributions and their upstream projects. TunnelBoard 
 not remove or replace any notice carried inside those components.
 
 Core desktop components include Python, keyring and its platform dependencies,
-pywebview, PyInstaller, pystray, Pillow,
+pywebview, PyInstaller, dmgbuild and its DMG metadata dependencies, pystray, Pillow,
 PyObjC on macOS, GTK/WebKit bindings on Linux, WebView2 integration on Windows,
 SvelteKit, Vite, xterm.js, and their transitive dependencies.
 

@@ -334,7 +334,9 @@ accepts only these host/target combinations:
 | --- | --- | --- |
 | Windows x86_64 | `windows-x86_64` | ZIP |
 | Ubuntu 22.04 x86_64 | `linux-x86_64` | TAR.GZ |
-| macOS 26 arm64 | `macos-arm64` | ZIP containing `TunnelBoard.app` |
+| Ubuntu 24.04 arm64 | `linux-arm64` | TAR.GZ |
+| macOS 26 arm64 | `macos-arm64` | branded drag-to-Applications DMG |
+| macOS 26 x86_64 | `macos-x86_64` | branded drag-to-Applications DMG |
 
 Install the packaging group, keep Docker, OrbStack, or validated Podman running, and
 perform an unsigned local build:
@@ -362,14 +364,16 @@ Verify it again on the same native platform with:
 
 ```bash
 .venv/bin/python scripts/verify-desktop-artifact.py \
-  --artifact dist/desktop/tunnelboard-1.0-macos-arm64.zip \
+  --artifact dist/desktop/tunnelboard-1.0-macos-arm64.dmg \
   --build-manifest dist/desktop/tunnelboard-1.0-macos-arm64.build-manifest.json
 ```
 
-Use the artifact name for the current target on Windows or Linux. Public releases
-omit `--unsigned`, run only in the protected signing environment, and require macOS
-notarization and stapling before publication. Driver images are transferred only as
-workflow artifacts; no build step pushes or pulls them through a registry.
+Use the artifact name for the current target on Windows or Linux. On macOS, open the
+DMG and drag `TunnelBoard.app` onto the `Applications` shortcut. Public releases omit
+`--unsigned`, run only in the protected signing environment, and require the final
+macOS DMG to be signed, notarized, stapled, mounted, and inventory-verified before
+publication. Driver images are transferred only as workflow artifacts; no build step
+pushes or pulls them through a registry.
 
 ## Local data
 

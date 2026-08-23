@@ -17,9 +17,10 @@ import sys
 import tarfile
 import tempfile
 import zipfile
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Mapping, Sequence
+from typing import Iterator, Mapping, Sequence
 
 from .app_paths import ApplicationPaths, RuntimeEnvironment
 from .driver_bundles import build_driver_bundles, file_sha256, source_commit
@@ -148,9 +149,14 @@ MACHO_MAGICS = {
 }
 NATIVE_RESOURCE_TARGETS = {
     "macos-arm64": ("darwin", "arm64", "Darwin", "arm64"),
+    "macos-x86_64": ("darwin", "amd64", "Darwin", "x86_64"),
     "linux-x86_64": ("linux", "amd64", "Linux", "x86_64"),
+    "linux-arm64": ("linux", "arm64", "Linux", "arm64"),
     "windows-x86_64": ("windows", "amd64", "Windows", "x86_64"),
 }
+
+FORBIDDEN_BACKEND_PARTS["macos-x86_64"] = FORBIDDEN_BACKEND_PARTS["macos-arm64"]
+FORBIDDEN_BACKEND_PARTS["linux-arm64"] = FORBIDDEN_BACKEND_PARTS["linux-x86_64"]
 
 
 @dataclass(frozen=True)
@@ -181,11 +187,22 @@ class DesktopTarget:
                 "Darwin",
                 "arm64",
                 "linux/arm64",
-                ".zip",
+                ".dmg",
+                MACOS_MINIMUM_VERSION,
+            ),
+            ("Darwin", "x86_64"): cls(
+                "macos-x86_64",
+                "Darwin",
+                "x86_64",
+                "linux/amd64",
+                ".dmg",
                 MACOS_MINIMUM_VERSION,
             ),
             ("Linux", "x86_64"): cls(
                 "linux-x86_64", "Linux", "x86_64", "linux/amd64", ".tar.gz"
+            ),
+            ("Linux", "arm64"): cls(
+                "linux-arm64", "Linux", "arm64", "linux/arm64", ".tar.gz"
             ),
             ("Windows", "x86_64"): cls(
                 "windows-x86_64", "Windows", "x86_64", "linux/amd64", ".zip"
@@ -247,7 +264,7 @@ def verify_macos_binary_compatibility(
     target: DesktopTarget,
 ) -> dict[str, object] | None:
     """Ensure no Mach-O entry silently raises the declared macOS floor."""
-    if target.name != "macos-arm64":
+    if target.system != "Darwin":
         return None
     minimum = target.minimum_system_version
     if minimum is None:
@@ -393,6 +410,24 @@ def run_checked(
         raise TunnelBoardError(f"command failed with exit code {result.returncode}: {arguments[0]}")
 
 
+def run_captured(arguments: Sequence[str], *, cwd: Path) -> bytes:
+    try:
+        result = subprocess.run(
+            list(arguments),
+            cwd=cwd,
+            check=False,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+    except OSError as error:
+        raise TunnelBoardError(f"could not execute {arguments[0]}") from error
+    if result.returncode != 0:
+        raise TunnelBoardError(
+            f"command failed with exit code {result.returncode}: {arguments[0]}"
+        )
+    return result.stdout
+
+
 def prepare_native_routing_resources(
     *,
     root: Path,
@@ -524,14 +559,50 @@ def sbom_document(version: str) -> dict[str, object]:
     }
 
 
-def package_directory(source: Path, artifact: Path, target: DesktopTarget) -> None:
-    if target.name == "linux-x86_64":
-        with tarfile.open(artifact, "w:gz", format=tarfile.PAX_FORMAT) as archive:
-            archive.add(source, arcname=source.name, recursive=True)
-        return
-    if target.name == "macos-arm64" and shutil.which("ditto"):
+def generate_dmg_background(path: Path, *, mark_path: Path) -> None:
+    """Render the restrained Finder background from the reviewed brand mark."""
+    from PIL import Image, ImageDraw
+
+    if mark_path.is_symlink() or not mark_path.is_file():
+        raise TunnelBoardError("reviewed DMG brand mark is missing or unsafe")
+    background = Image.new("RGB", (660, 420), "#070D18")
+    draw = ImageDraw.Draw(background)
+    draw.rounded_rectangle(
+        (24, 24, 636, 396),
+        radius=20,
+        fill="#0B1220",
+        outline="#1E293B",
+        width=2,
+    )
+    for x in range(48, 636, 32):
+        draw.line((x, 48, x, 372), fill="#101B2D", width=1)
+    for y in range(52, 380, 32):
+        draw.line((40, y, 620, y), fill="#101B2D", width=1)
+
+    with Image.open(mark_path) as source_mark:
+        mark = source_mark.convert("RGBA")
+    mark.thumbnail((76, 76), Image.Resampling.LANCZOS)
+    watermark = Image.new("RGBA", mark.size)
+    watermark.alpha_composite(mark)
+    watermark.putalpha(mark.getchannel("A").point(lambda value: value * 44 // 255))
+    background.paste(watermark, ((660 - mark.width) // 2, 54), watermark)
+
+    route_y = 222
+    draw.line((244, route_y, 416, route_y), fill="#38BDF8", width=5)
+    draw.line((330, route_y, 416, route_y), fill="#2DD4BF", width=5)
+    draw.polygon(
+        ((416, route_y), (396, route_y - 13), (396, route_y + 13)),
+        fill="#22C55E",
+    )
+    draw.ellipse((318, route_y - 8, 334, route_y + 8), fill="#2DD4BF")
+    background.save(path, format="PNG", optimize=True)
+
+
+def _package_zip_directory(source: Path, artifact: Path) -> None:
+    ditto = shutil.which("ditto")
+    if ditto:
         run_checked(
-            ["ditto", "-c", "-k", "--sequesterRsrc", "--keepParent", str(source), str(artifact)],
+            [ditto, "-c", "-k", "--sequesterRsrc", "--keepParent", str(source), str(artifact)],
             cwd=source.parent,
         )
         return
@@ -539,6 +610,76 @@ def package_directory(source: Path, artifact: Path, target: DesktopTarget) -> No
         for item in sorted(source.rglob("*")):
             if item.is_file():
                 archive.write(item, (Path(source.name) / item.relative_to(source)).as_posix())
+
+
+def _package_macos_dmg(source: Path, artifact: Path, *, root: Path) -> None:
+    try:
+        from dmgbuild import build_dmg
+    except ImportError as error:
+        raise TunnelBoardError(
+            "the macOS packaging dependency dmgbuild is unavailable"
+        ) from error
+    with tempfile.TemporaryDirectory(prefix="tunnelboard-dmg-") as temporary:
+        staging = Path(temporary)
+        background = staging / "TunnelBoard.png"
+        generate_dmg_background(
+            background,
+            mark_path=root / "packaging/icons/source/master-mark-transparent-512.png",
+        )
+        try:
+            build_dmg(
+                str(artifact),
+                "TunnelBoard",
+                settings={
+                    "format": "UDZO",
+                    "filesystem": "APFS",
+                    "compression_level": 9,
+                    "files": [str(source)],
+                    "symlinks": {"Applications": "/Applications"},
+                    "icon": str(root / "packaging/icons/tunnelboard.icns"),
+                    "background": str(background),
+                    "icon_locations": {
+                        "TunnelBoard.app": (170, 222),
+                        "Applications": (490, 222),
+                    },
+                    "window_rect": ((100, 100), (660, 420)),
+                    "default_view": "icon-view",
+                    "arrange_by": None,
+                    "show_icon_preview": False,
+                    "show_status_bar": False,
+                    "show_tab_view": False,
+                    "show_toolbar": False,
+                    "show_pathbar": False,
+                    "show_sidebar": False,
+                    "text_size": 13,
+                    "icon_size": 112,
+                },
+            )
+        except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+            raise TunnelBoardError(
+                "dmgbuild could not create the macOS disk image"
+            ) from error
+        if artifact.is_symlink() or not artifact.is_file():
+            raise TunnelBoardError("dmgbuild did not produce the expected disk image")
+
+
+def package_directory(
+    source: Path,
+    artifact: Path,
+    target: DesktopTarget,
+    *,
+    root: Path | None = None,
+) -> None:
+    if target.system == "Linux":
+        with tarfile.open(artifact, "w:gz", format=tarfile.PAX_FORMAT) as archive:
+            archive.add(source, arcname=source.name, recursive=True)
+        return
+    if target.system == "Darwin":
+        if root is None:
+            raise TunnelBoardError("the project root is required to build the macOS DMG")
+        _package_macos_dmg(source, artifact, root=root)
+        return
+    _package_zip_directory(source, artifact)
 
 
 def archive_names(artifact: Path) -> list[str]:
@@ -583,7 +724,7 @@ def archive_entry(artifact: Path, name: str) -> bytes:
             raise TunnelBoardError(f"desktop artifact is missing {Path(name).name}") from error
 
 
-def verify_artifact(
+def _verify_archive_artifact(
     artifact: Path,
     target: DesktopTarget,
     *,
@@ -670,11 +811,8 @@ def verify_artifact(
         )
     except (UnicodeDecodeError, json.JSONDecodeError) as error:
         raise TunnelBoardError("desktop artifact routing-service catalogue is invalid") from error
-    expected_native_target = {
-        "macos-arm64": "darwin/arm64",
-        "linux-x86_64": "linux/amd64",
-        "windows-x86_64": "windows/amd64",
-    }[target.name]
+    goos, goarch, _release_system, _release_machine = NATIVE_RESOURCE_TARGETS[target.name]
+    expected_native_target = f"{goos}/{goarch}"
     if (
         not isinstance(native_catalogue, dict)
         or native_catalogue.get("schema_version") != 1
@@ -700,7 +838,7 @@ def verify_artifact(
     if native_catalogue["routing_service"].get("version") != SERVICE_VERSION:
         raise TunnelBoardError("desktop artifact routing-service version is incompatible")
     minimum_system_version = None
-    if target.name == "macos-arm64":
+    if target.system == "Darwin":
         plist_names = [
             name for name in normalized if name.endswith("TunnelBoard.app/Contents/Info.plist")
         ]
@@ -718,7 +856,7 @@ def verify_artifact(
             )
     executable_suffix = (
         "TunnelBoard.app/Contents/MacOS/TunnelBoard"
-        if target.name == "macos-arm64"
+        if target.system == "Darwin"
         else "TunnelBoard/TunnelBoard.exe"
         if target.name == "windows-x86_64"
         else "TunnelBoard/TunnelBoard"
@@ -738,6 +876,143 @@ def verify_artifact(
     if minimum_system_version is not None:
         result["minimum_system_version"] = minimum_system_version
     return result
+
+
+@contextmanager
+def mounted_dmg(artifact: Path) -> Iterator[Path]:
+    hdiutil = shutil.which("hdiutil")
+    if hdiutil is None:
+        raise TunnelBoardError("hdiutil is required to verify a macOS DMG")
+    output = run_captured(
+        [
+            hdiutil,
+            "attach",
+            "-plist",
+            "-readonly",
+            "-nobrowse",
+            "-noverify",
+            str(artifact),
+        ],
+        cwd=artifact.parent,
+    )
+    try:
+        document = plistlib.loads(output)
+        mount_points = [
+            entity.get("mount-point")
+            for entity in document.get("system-entities", [])
+            if isinstance(entity, dict) and entity.get("mount-point")
+        ]
+    except (AttributeError, plistlib.InvalidFileException, ValueError) as error:
+        raise TunnelBoardError("hdiutil returned an invalid DMG mount description") from error
+    if len(mount_points) != 1:
+        raise TunnelBoardError("the DMG did not mount at exactly one location")
+    mount_point = Path(mount_points[0])
+    try:
+        yield mount_point
+    finally:
+        run_checked([hdiutil, "detach", str(mount_point)], cwd=artifact.parent)
+
+
+def _verify_dmg_artifact(
+    artifact: Path,
+    target: DesktopTarget,
+    *,
+    expected_sha256: str | None,
+) -> dict[str, object]:
+    with mounted_dmg(artifact) as mount_point:
+        expected_layout = {
+            ".DS_Store",
+            ".VolumeIcon.icns",
+            ".background.png",
+            "Applications",
+            "TunnelBoard.app",
+        }
+        actual_layout = {item.name for item in mount_point.iterdir()}
+        if actual_layout != expected_layout:
+            raise TunnelBoardError("macOS DMG layout does not match the reviewed inventory")
+        applications = mount_point / "Applications"
+        if not applications.is_symlink() or os.readlink(applications) != "/Applications":
+            raise TunnelBoardError("macOS DMG Applications item is not the expected shortcut")
+        app = mount_point / "TunnelBoard.app"
+        if app.is_symlink() or not app.is_dir():
+            raise TunnelBoardError("macOS DMG application is missing or unsafe")
+        background = mount_point / ".background.png"
+        if background.is_symlink() or not background.is_file():
+            raise TunnelBoardError("macOS DMG branded background is missing or unsafe")
+        try:
+            from PIL import Image
+
+            with Image.open(background) as image:
+                if image.format != "PNG" or image.size != (660, 420):
+                    raise TunnelBoardError("macOS DMG branded background is invalid")
+        except OSError as error:
+            raise TunnelBoardError("macOS DMG branded background is invalid") from error
+        try:
+            from ds_store import DSStore
+
+            with DSStore.open(str(mount_point / ".DS_Store"), "r") as store:
+                finder_entries = {
+                    (entry.filename, entry.code): entry.value for entry in store
+                }
+        except (ImportError, OSError, ValueError) as error:
+            raise TunnelBoardError("macOS DMG Finder metadata is invalid") from error
+        browser = finder_entries.get((".", b"bwsp"))
+        icon_view = finder_entries.get((".", b"icvp"))
+        if (
+            not isinstance(browser, dict)
+            or browser.get("WindowBounds") != "{{100, 100}, {660, 420}}"
+            or browser.get("ShowToolbar") is not False
+            or browser.get("ShowStatusBar") is not False
+            or not isinstance(icon_view, dict)
+            or icon_view.get("backgroundType") != 2
+            or icon_view.get("iconSize") != 112.0
+            or icon_view.get("textSize") != 13.0
+            or finder_entries.get(("TunnelBoard.app", b"Iloc")) != (170, 222)
+            or finder_entries.get(("Applications", b"Iloc")) != (490, 222)
+        ):
+            raise TunnelBoardError(
+                "macOS DMG Finder layout does not match the reviewed design"
+            )
+        with tempfile.TemporaryDirectory(prefix="tunnelboard-dmg-verification-") as temporary:
+            verification_archive = Path(temporary) / "TunnelBoard.zip"
+            _package_zip_directory(app, verification_archive)
+            result = _verify_archive_artifact(verification_archive, target)
+
+    digest = file_sha256(artifact)
+    if expected_sha256 is not None and digest != expected_sha256:
+        raise TunnelBoardError("desktop artifact SHA-256 does not match the build manifest")
+    result.update(
+        {
+            "artifact": artifact.name,
+            "size": artifact.stat().st_size,
+            "sha256": digest,
+            "dmg_layout": sorted(expected_layout),
+        }
+    )
+    return result
+
+
+def verify_artifact(
+    artifact: Path,
+    target: DesktopTarget,
+    *,
+    expected_sha256: str | None = None,
+) -> dict[str, object]:
+    if artifact.is_symlink() or not artifact.is_file():
+        raise TunnelBoardError("desktop artifact is missing or unsafe")
+    if target.system == "Darwin":
+        if artifact.suffix.lower() != ".dmg":
+            raise TunnelBoardError("macOS desktop artifacts must use the DMG format")
+        return _verify_dmg_artifact(
+            artifact,
+            target,
+            expected_sha256=expected_sha256,
+        )
+    return _verify_archive_artifact(
+        artifact,
+        target,
+        expected_sha256=expected_sha256,
+    )
 
 
 def write_json(path: Path, document: object) -> None:
@@ -839,9 +1114,9 @@ def sign_bundle(
     unsigned: bool,
     root: Path,
 ) -> bool:
-    if unsigned or target.name == "linux-x86_64":
+    if unsigned or target.system == "Linux":
         return False
-    if target.name == "macos-arm64":
+    if target.system == "Darwin":
         identity = os.environ.get("TUNNELBOARD_CODESIGN_IDENTITY")
         if not identity:
             raise TunnelBoardError("TUNNELBOARD_CODESIGN_IDENTITY is required for a signed macOS build")
@@ -926,14 +1201,32 @@ def windows_signtool() -> str:
     raise TunnelBoardError("Windows signtool is unavailable")
 
 
-def notarize_bundle(
-    bundle: Path,
+def sign_macos_disk_image(
+    artifact: Path,
     target: DesktopTarget,
     *,
     signed: bool,
-    staging: Path,
+    root: Path,
+) -> None:
+    if target.system != "Darwin" or not signed:
+        return
+    identity = os.environ.get("TUNNELBOARD_CODESIGN_IDENTITY")
+    if not identity:
+        raise TunnelBoardError("TUNNELBOARD_CODESIGN_IDENTITY is required for a signed macOS build")
+    run_checked(
+        ["codesign", "--force", "--timestamp", "--sign", identity, str(artifact)],
+        cwd=root,
+    )
+    run_checked(["codesign", "--verify", "--verbose=2", str(artifact)], cwd=root)
+
+
+def notarize_artifact(
+    artifact: Path,
+    target: DesktopTarget,
+    *,
+    signed: bool,
 ) -> bool:
-    if target.name != "macos-arm64" or not signed:
+    if target.system != "Darwin" or not signed:
         return False
     profile = os.environ.get("TUNNELBOARD_NOTARY_KEYCHAIN_PROFILE")
     key_path_value = os.environ.get("TUNNELBOARD_NOTARY_KEY_PATH")
@@ -970,26 +1263,32 @@ def notarize_bundle(
         raise TunnelBoardError(
             "macOS notarization requires a keychain profile or protected API key"
         )
-    submission = staging / "tunnelboard-notarization.zip"
-    package_directory(bundle, submission, target)
     run_checked(
         [
             "xcrun",
             "notarytool",
             "submit",
-            str(submission),
+            str(artifact),
             *authentication,
             "--wait",
             "--no-progress",
         ],
-        cwd=staging,
+        cwd=artifact.parent,
     )
-    submission.unlink(missing_ok=True)
-    run_checked(["xcrun", "stapler", "staple", str(bundle)], cwd=staging)
-    run_checked(["xcrun", "stapler", "validate", str(bundle)], cwd=staging)
+    run_checked(["xcrun", "stapler", "staple", str(artifact)], cwd=artifact.parent)
+    run_checked(["xcrun", "stapler", "validate", str(artifact)], cwd=artifact.parent)
     run_checked(
-        ["spctl", "--assess", "--type", "execute", "--verbose=2", str(bundle)],
-        cwd=staging,
+        [
+            "spctl",
+            "--assess",
+            "--type",
+            "open",
+            "--context",
+            "context:primary-signature",
+            "--verbose=2",
+            str(artifact),
+        ],
+        cwd=artifact.parent,
     )
     return True
 
@@ -1175,7 +1474,7 @@ def build_desktop_release(
         )
         bundle = (
             dist / "TunnelBoard.app"
-            if selected_target.name == "macos-arm64"
+            if selected_target.system == "Darwin"
             else dist / "TunnelBoard"
         )
         if not bundle.is_dir():
@@ -1192,7 +1491,7 @@ def build_desktop_release(
         )
         if not signed:
             refresh_embedded_native_hashes(bundle, selected_target)
-            if selected_target.name == "macos-arm64":
+            if selected_target.system == "Darwin":
                 # PyInstaller ad-hoc signs Mach-O files even for an unsigned build.
                 # Refreshing the catalogue changes the bundle resource envelope, so
                 # restore only the outer ad-hoc signature without touching the now
@@ -1213,16 +1512,10 @@ def build_desktop_release(
                 component["hashes"] = [{"alg": "SHA-256", "content": build_info["routing_service_sha256"]}]
             elif component.get("name") == "sing-box":
                 component["hashes"] = [{"alg": "SHA-256", "content": build_info["sing_box_sha256"]}]
-        notarized = notarize_bundle(
-            bundle,
-            selected_target,
-            signed=signed,
-            staging=staging,
-        )
         diagnostic = staging / "frozen-diagnostic.json"
         executable = (
             bundle / "Contents/MacOS/TunnelBoard"
-            if selected_target.name == "macos-arm64"
+            if selected_target.system == "Darwin"
             else bundle / "TunnelBoard.exe"
             if selected_target.name == "windows-x86_64"
             else bundle / "TunnelBoard"
@@ -1239,7 +1532,18 @@ def build_desktop_release(
             raise TunnelBoardError("frozen desktop diagnostic failed")
 
         staged_artifact = staging / artifact_name
-        package_directory(bundle, staged_artifact, selected_target)
+        package_directory(bundle, staged_artifact, selected_target, root=checkout)
+        sign_macos_disk_image(
+            staged_artifact,
+            selected_target,
+            signed=signed,
+            root=checkout,
+        )
+        notarized = notarize_artifact(
+            staged_artifact,
+            selected_target,
+            signed=signed,
+        )
         verification = verify_artifact(staged_artifact, selected_target)
         bundle_inventory = inventory(bundle)
         build_manifest = {

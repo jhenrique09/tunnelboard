@@ -70,7 +70,10 @@ jobs:
         with:
           python-version: ${{ env.PYTHON_VERSION }}
       - run: python -m pip install -e .
-      - run: python -c "import platform; print(platform.system(), platform.machine())"
+      - name: Verify native target
+        env:
+          EXPECTED_TARGET: ${{ matrix.host_target }}
+        run: python -c "import os; from tunnelboard.desktop_packaging import DesktopTarget; actual = DesktopTarget.detect().name; print(actual); assert actual == os.environ['EXPECTED_TARGET']"
       - run: python scripts/build-driver-bundles.py --version "${{ env.CI_VERSION }}" --host-target "${{ matrix.host_target }}" --output-dir driver-images
       - uses: actions/upload-artifact@v6
         with:
@@ -86,10 +89,19 @@ jobs:
         include:
           - runner: ubuntu-22.04
             image_artifact: driver-images-amd64
+            host_target: linux-x86_64
+          - runner: ubuntu-24.04-arm
+            image_artifact: driver-images-arm64
+            host_target: linux-arm64
           - runner: windows-2025
             image_artifact: driver-images-amd64
+            host_target: windows-x86_64
           - runner: macos-26
             image_artifact: driver-images-arm64
+            host_target: macos-arm64
+          - runner: macos-26-intel
+            image_artifact: driver-images-amd64
+            host_target: macos-x86_64
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v6
@@ -115,9 +127,11 @@ jobs:
           name: ${{ matrix.image_artifact }}
           path: driver-images
       - run: python -c "import platform; print(platform.system(), platform.machine())"
+      - run: go test ./...
+        working-directory: routing-service
       - run: python scripts/build-desktop.py --version "${{ env.CI_VERSION }}" --output-dir desktop-artifacts --driver-images-dir driver-images --unsigned
       - uses: actions/upload-artifact@v6
         with:
-          name: desktop-${{ runner.os }}
+          name: desktop-${{ matrix.host_target }}
           path: desktop-artifacts
           retention-days: 7

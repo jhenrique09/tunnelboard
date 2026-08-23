@@ -86,6 +86,8 @@ or the local database.
 - Docker Compose v2, Docker-compatible OrbStack, or a validated Podman setup;
 - Node.js and npm for frontend development;
 - the pinned sing-box `1.13.14` release embedded in packaged desktop artifacts;
+- macOS 26 or newer for either supported macOS architecture, matching the minimum
+  declared by the tested official sing-box release;
 - a native credential backend: Keychain on macOS, Credential Manager on Windows, or
   Secret Service in the Linux graphical session;
 - Go 1.24 only when building native desktop artifacts from source.
@@ -288,6 +290,11 @@ Native packages use the TunnelBoard identity throughout:
 - executable and onedir bundle: `TunnelBoard`;
 - release artifacts: `tunnelboard-<version>-<target>`;
 - application and tray assets: `packaging/icons/`.
+
+The native release matrix is macOS 26 arm64 and x86_64, Ubuntu x86_64 and arm64,
+and Windows x86_64. macOS releases are branded DMGs with `TunnelBoard.app` and an
+`Applications` shortcut; drag the application onto that shortcut to install it.
+Linux releases use TAR.GZ and Windows releases use ZIP.
 
 The release workflow verifies embedded driver archives by size, SHA-256, platform,
 reference, and loaded image ID. Public release signing and notarization require the

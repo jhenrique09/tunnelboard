@@ -35,7 +35,9 @@ class NativeDevelopmentResourcesTestCase(unittest.TestCase):
                 (output_directory / sing_box_name).write_bytes(sing_box)
                 target_name = {
                     "macos-arm64": "darwin/arm64",
+                    "macos-x86_64": "darwin/amd64",
                     "linux-x86_64": "linux/amd64",
+                    "linux-arm64": "linux/arm64",
                     "windows-x86_64": "windows/amd64",
                 }[target.name]
                 document = {

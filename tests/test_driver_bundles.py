@@ -54,7 +54,7 @@ class DriverBundlesTestCase(unittest.TestCase):
                 root=self.root,
                 output_directory=self.output,
                 release_version="1.0",
-                host_target="macos-x86_64",
+                host_target="windows-arm64",
                 runtime=self.runtime,
                 commit="b" * 40,
             )

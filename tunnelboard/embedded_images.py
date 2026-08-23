@@ -26,7 +26,9 @@ SUPPORTED_IMAGE_PLATFORMS = {"linux/amd64", "linux/arm64"}
 TARGET_IMAGE_PLATFORMS = {
     "windows-x86_64": "linux/amd64",
     "linux-x86_64": "linux/amd64",
+    "linux-arm64": "linux/arm64",
     "macos-arm64": "linux/arm64",
+    "macos-x86_64": "linux/amd64",
 }
 MAX_ARCHIVE_BYTES = 8 * 1024 * 1024 * 1024
 
