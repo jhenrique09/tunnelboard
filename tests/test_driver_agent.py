@@ -27,7 +27,10 @@ AGENT_SOURCE = Path(__file__).resolve().parent.parent / "drivers/agent/src"
 if str(AGENT_SOURCE) not in sys.path:
     sys.path.insert(0, str(AGENT_SOURCE))
 
-from tunnelboard_tunnel_agent.agent import DriverAgent  # noqa: E402
+from tunnelboard_tunnel_agent.agent import (  # noqa: E402
+    RECOVERY_ATTEMPT_DELAY,
+    DriverAgent,
+)
 from tunnelboard_tunnel_agent.bridge import LoopbackBridge  # noqa: E402
 from tunnelboard_tunnel_agent.callback import (  # noqa: E402
     SUCCESS_CALLBACK_BODY,
@@ -624,6 +627,8 @@ class FakePlugin(TunnelPlugin):
         self.stopped = False
         self.answers: list[ChallengeResponse] = []
         self.reject = False
+        self.recovery_attempts = 0
+        self.recovery_supported = True
 
     async def start(self) -> None:
         self.started = True
@@ -635,6 +640,10 @@ class FakePlugin(TunnelPlugin):
         if self.reject:
             raise ValueError("the gateway rejected these credentials")
         self.answers.append(response)
+
+    async def recover(self) -> bool:
+        self.recovery_attempts += 1
+        return self.recovery_supported
 
     async def stop(self) -> None:
         self.stopped = True
@@ -796,6 +805,36 @@ class DriverAgentTest(unittest.IsolatedAsyncioTestCase):
         self.plugin.next_state = VendorState(TunnelState.CONNECTING)
         await agent._cycle()
         self.assertEqual(agent.observation().restart_count, 2)
+
+    async def test_a_lost_tunnel_requests_one_in_process_recovery_after_the_grace(self):
+        agent = self.build()
+        await agent._startup()
+        self.plugin.next_state = VendorState(TunnelState.CONNECTED, "tun0")
+        await agent._cycle()
+
+        self.plugin.next_state = VendorState(TunnelState.CONNECTING)
+        await agent._cycle()
+        self.assertEqual(self.plugin.recovery_attempts, 0)
+
+        agent._reconnect_started_at = (
+            agent._clock().time() - RECOVERY_ATTEMPT_DELAY
+        )
+        await agent._cycle()
+        await agent._cycle()
+
+        self.assertEqual(self.plugin.recovery_attempts, 1)
+        self.assertIs(agent.observation().state, TunnelState.DEGRADED)
+        self.assertFalse(agent._stopping.is_set())
+
+        self.plugin.next_state = VendorState(TunnelState.CONNECTED, "tun0")
+        await agent._cycle()
+        self.plugin.next_state = VendorState(TunnelState.CONNECTING)
+        await agent._cycle()
+        agent._reconnect_started_at = (
+            agent._clock().time() - RECOVERY_ATTEMPT_DELAY
+        )
+        await agent._cycle()
+        self.assertEqual(self.plugin.recovery_attempts, 2)
 
     async def test_a_reconnect_that_exceeds_the_timeout_is_fatal(self):
         agent = self.build()

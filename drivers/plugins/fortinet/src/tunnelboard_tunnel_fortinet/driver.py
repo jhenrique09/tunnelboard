@@ -296,6 +296,8 @@ class FortinetPlugin(TunnelPlugin):
         self._saml_announced = False
         self._gateway_certificate_sha256: str | None = None
         self._secrets = _SecretBroker()
+        self._username: str | None = None
+        self._password: str | None = None
 
     # ------------------------------------------------------------- validation
 
@@ -626,11 +628,35 @@ class FortinetPlugin(TunnelPlugin):
         password = response.fields.get("password")
         password = _credential(password, "password", 256)
         await self._launch(self._arguments(), username=username, password=password)
+        self._username = username
+        self._password = password
         self._challenge = None
 
     async def cancel_auth(self, challenge_id: str) -> None:
         self._challenge = None
         await self.stop()
+
+    async def recover(self) -> bool:
+        """Restart a password-authenticated vendor process with in-memory credentials."""
+        if (
+            self.context.config.authentication is not AuthMethod.PASSWORD
+            or self._username is None
+            or self._password is None
+            or self._process is None
+        ):
+            return False
+        process, self._process = self._process, None
+        await process.stop()
+        await self._secrets.stop()
+        self._failure = None
+        self._interface = None
+        await self._launch(
+            self._arguments(),
+            username=self._username,
+            password=self._password,
+        )
+        self.context.log("restarted openfortivpn after the tunnel was lost")
+        return True
 
     # ------------------------------------------------------------------- stop
 
@@ -640,6 +666,8 @@ class FortinetPlugin(TunnelPlugin):
         process, self._process = self._process, None
         if process is not None:
             await process.stop()
+        self._username = None
+        self._password = None
 
     async def _close_bridge(self) -> None:
         bridge, self._bridge = self._bridge, None

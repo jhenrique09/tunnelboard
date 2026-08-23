@@ -43,6 +43,10 @@ POLL_INTERVAL = 1.0
 # operator. Keep failing closed while it does: the SOCKS endpoint stays shut and the
 # kill switch stays loaded. Kill-switch loss itself is never tolerated.
 RECONNECT_TIMEOUT = 90.0
+# Give the vendor's own reconnect loop a short head start, then request one explicit
+# recovery while the agent still owns the credentials and session state. Waiting only
+# for the outer timeout leaves a recoverable connection degraded until it is killed.
+RECOVERY_ATTEMPT_DELAY = 15.0
 INTERNAL_PROBE_TIMEOUT = 5.0
 STARTUP_TIMEOUT = 180.0
 # A plugin shutdown must never keep PID 1 alive indefinitely. Vendor supervisors
@@ -117,6 +121,7 @@ class DriverAgent:
         self._interactive_auth_started = False
         self._auth_rejected = False
         self._reconnect_started_at: float | None = None
+        self._recovery_attempted = False
         self._restart_count = 0
         self._stopping = asyncio.Event()
         self._fatal: str | None = None
@@ -357,6 +362,7 @@ class DriverAgent:
             self._connected_since = self._connected_since or _now()
         self._tunnel_interface = vendor.tunnel_interface
         self._reconnect_started_at = None
+        self._recovery_attempted = False
         self._last_health_at = _now()
         self._enter(TunnelState.CONNECTED, message_code="driver.state.connected")
 
@@ -390,6 +396,18 @@ class DriverAgent:
             if now - self._reconnect_started_at >= RECONNECT_TIMEOUT:
                 self._fail(ErrorCode.TUNNEL_LOST, "the established tunnel was lost")
                 return
+            if (
+                not self._recovery_attempted
+                and now - self._reconnect_started_at >= RECOVERY_ATTEMPT_DELAY
+            ):
+                self._recovery_attempted = True
+                try:
+                    recovery_started = await self.plugin.recover()
+                except Exception as error:  # noqa: BLE001 - remain fail-closed until the bound
+                    self._log(f"vendor recovery attempt failed: {error}")
+                else:
+                    if recovery_started:
+                        self._log("requested an in-process tunnel recovery")
             self._enter(
                 TunnelState.DEGRADED,
                 error_code=ErrorCode.TUNNEL_LOST,

@@ -145,5 +145,13 @@ class TunnelPlugin:
         """Abandon the pending login. The default is to stop the vendor client."""
         await self.stop()
 
+    async def recover(self) -> bool:
+        """Request one in-process recovery after an established tunnel is lost.
+
+        Return true only when the plugin actually initiated recovery. The default
+        leaves recovery to a vendor client that cannot safely replay its session.
+        """
+        return False
+
     async def stop(self) -> None:
         raise NotImplementedError

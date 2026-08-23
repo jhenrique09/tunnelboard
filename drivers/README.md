@@ -66,6 +66,13 @@ in the process or tmpfs, so replaying the container would discard it and open a 
 sign-in while the host is still waiting on the original attempt. A new Start action
 is the explicit retry.
 
+After an established tunnel disappears, the agent keeps the endpoint closed, gives
+the vendor's native reconnect loop a short grace period, and then requests one
+in-process recovery. OpenVPN receives a `SIGUSR1` connection restart through its
+management socket, preserving credentials held for renegotiation. A password-based
+Fortinet connection restarts only `openfortivpn` with its in-memory credentials;
+interactive sign-ins are never replayed automatically.
+
 ## What every driver owes the host
 
 Stated at the level of the seam, because it is what makes carrying several vendors cheap:

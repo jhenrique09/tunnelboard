@@ -330,6 +330,15 @@ class OpenvpnPlugin(TunnelPlugin):
         self._challenge = None
         await self.stop()
 
+    async def recover(self) -> bool:
+        """Ask OpenVPN to restart its connection without losing held credentials."""
+        management = self._management
+        if management is None or self._process is None or not self._process.running:
+            return False
+        await management.send("signal SIGUSR1")
+        self.context.log("requested an OpenVPN SIGUSR1 connection restart")
+        return True
+
     # ------------------------------------------------------------------- stop
 
     async def stop(self) -> None:

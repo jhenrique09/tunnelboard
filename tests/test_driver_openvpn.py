@@ -204,6 +204,18 @@ class CredentialTest(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(driver._challenge)
         self.assertEqual(len(self.sent), 2)
 
+    async def test_recovery_requests_a_sigusr1_restart_without_dropping_credentials(self):
+        driver = self.driver()
+        driver._process = type("RunningProcess", (), {"running": True})()
+        driver._username = "operator"
+        driver._password = "secret"
+
+        self.assertTrue(await driver.recover())
+
+        self.assertEqual(self.sent, ["signal SIGUSR1"])
+        self.assertEqual(driver._username, "operator")
+        self.assertEqual(driver._password, "secret")
+
     async def test_a_static_challenge_combines_the_password_and_the_code(self):
         driver = self.driver()
         await driver._on_password("Need 'Auth' username/password SC:1,Enter your token")

@@ -427,6 +427,58 @@ class SignInFlowTest(unittest.IsolatedAsyncioTestCase):
             self.assertRegex(rendered, r"--config=/proc/self/fd/\d+")
             await driver._secrets.stop()
 
+    async def test_password_recovery_restarts_the_process_with_memory_credentials(self):
+        class RecordingProcess:
+            def __init__(self, arguments, *, pass_fds=(), **_kwargs):
+                self.arguments = list(arguments)
+                self.pass_fds = tuple(pass_fds)
+                self.config = b""
+                self.running = False
+
+            async def start(self):
+                self.config = os.read(self.pass_fds[0], 4096)
+                self.running = True
+
+            async def stop(self):
+                self.running = False
+
+        driver = plugin()
+        with tempfile.TemporaryDirectory() as temporary:
+            driver._secrets = _SecretBroker(Path(temporary) / "secrets.sock")
+            await driver.start()
+            challenge = (await driver.observe()).challenge
+            with patch(
+                "tunnelboard_tunnel_fortinet.driver.SupervisedProcess",
+                RecordingProcess,
+            ):
+                await driver.submit_auth(
+                    ChallengeResponse(
+                        challenge.id,
+                        {"username": "operator", "password": "secret value"},
+                    )
+                )
+                first_process = driver._process
+                self.assertTrue(await driver.recover())
+
+            second_process = driver._process
+            self.assertIsNot(first_process, second_process)
+            self.assertFalse(first_process.running)
+            self.assertTrue(second_process.running)
+            self.assertEqual(second_process.config, b"username = operator\n")
+            rendered = " ".join(second_process.arguments)
+            self.assertNotIn("operator", rendered)
+            self.assertNotIn("secret value", rendered)
+            await driver.stop()
+
+        self.assertIsNone(driver._username)
+        self.assertIsNone(driver._password)
+
+    async def test_interactive_sign_in_is_not_replayed_during_recovery(self):
+        driver = plugin(authentication=AuthMethod.SAML)
+        driver._process = Mock(running=True)
+
+        self.assertFalse(await driver.recover())
+
     async def test_a_saml_sign_in_cannot_be_answered_by_submitting_a_value(self):
         driver = plugin(authentication=AuthMethod.SAML, options={"sso_port": 8020})
         driver._challenge = __import__(
