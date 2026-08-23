@@ -155,10 +155,12 @@ main {
 .window-drag-region { min-width: 1rem; align-self: stretch; flex: 1; }
 .workspace-actions { display: flex; flex: 0 0 auto; align-items: center; justify-content: flex-end; gap: 0.55rem; }
 .add-connection { min-height: 2rem; padding: 0.4rem 0.95rem; font-size: 0.84rem; }
-.content { display: grid; gap: 1.25rem; min-height: 40rem; padding: 0; }
+.content { display: grid; align-content: start; gap: 1.25rem; min-height: 40rem; padding: 0; }
 .content.troubleshooting-content { padding: 1.875rem 2rem 2rem; }
 .content.empty-workspace { padding: 1.5rem; }
 .banner { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin: 1rem 1.5rem 0; padding: 0.9rem 1rem; border: 1px solid color-mix(in srgb, var(--danger) 35%, transparent); border-radius: 10px; background: color-mix(in srgb, var(--danger) 6%, transparent); }
+.content.troubleshooting-content > .banner,
+.content.empty-workspace > .banner { margin: 0; }
 .banner p { margin: 0.25rem 0 0; color: var(--ink2); font-size: 0.8rem; }
 .loading-state { display: grid; min-height: 30rem; place-items: center; align-content: center; color: var(--ink3); }
 .loading-state span { width: 1.5rem; height: 1.5rem; border: 2px solid var(--line2); border-top-color: var(--acc); border-radius: 50%; animation: spin 0.8s linear infinite; }
