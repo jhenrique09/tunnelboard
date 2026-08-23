@@ -1,5 +1,26 @@
 type DropdownMenu = Pick<HTMLDetailsElement, 'contains' | 'open'>;
 
+export interface DropdownPlacement {
+  triggerTop: number;
+  triggerBottom: number;
+  menuHeight: number;
+  viewportHeight: number;
+  gap?: number;
+}
+
+/** Open above when the menu does not fit below and the upper side has more room. */
+export function shouldOpenDropdownAbove({
+  triggerTop,
+  triggerBottom,
+  menuHeight,
+  viewportHeight,
+  gap = 8
+}: DropdownPlacement): boolean {
+  const spaceBelow = viewportHeight - triggerBottom;
+  const spaceAbove = triggerTop;
+  return spaceBelow < menuHeight + gap && spaceAbove > spaceBelow;
+}
+
 /** Close every open dropdown that does not contain the clicked node. */
 export function closeDropdownMenusOutside(
   target: Node,

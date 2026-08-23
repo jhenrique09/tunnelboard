@@ -12,13 +12,14 @@
     isContainerRunning,
     pendingOperatorSignIn
   } from '$lib/vpnTypes';
+  import { shouldOpenDropdownAbove } from '$lib/dropdownMenus';
   import { formatMessage, formatRelativeDuration, t, type MessageId } from '$lib/i18n';
+  import { tick } from 'svelte';
 
   let {
     vpn,
     now,
     selected = false,
-    menuAbove = false,
     runtimeAvailable = true,
     busy = false,
     onselect,
@@ -33,7 +34,6 @@
     vpn: VpnSummary;
     now: number;
     selected?: boolean;
-    menuAbove?: boolean;
     runtimeAvailable?: boolean;
     busy?: boolean;
     onselect: (vpn: VpnSummary) => void;
@@ -45,6 +45,8 @@
     onremove: (vpn: VpnSummary) => void;
     onsignin: (vpn: VpnSummary) => void;
   } = $props();
+
+  let menuAbove = $state(false);
 
   const statusMessages: Record<string, MessageId> = {
     connected: 'status_connected', connecting: 'status_connecting', auth_required: 'status_auth_required',
@@ -76,6 +78,27 @@
 
   function closeMenu(event: MouseEvent) {
     (event.currentTarget as HTMLElement).closest('details')?.removeAttribute('open');
+  }
+
+  async function placeMenu(event: Event) {
+    const details = event.currentTarget as HTMLDetailsElement;
+    if (!details.open) {
+      menuAbove = false;
+      return;
+    }
+
+    await tick();
+    const trigger = details.querySelector('summary');
+    const menu = details.querySelector<HTMLElement>('.menu');
+    if (!details.open || !trigger || !menu) return;
+
+    const triggerBounds = trigger.getBoundingClientRect();
+    menuAbove = shouldOpenDropdownAbove({
+      triggerTop: triggerBounds.top,
+      triggerBottom: triggerBounds.bottom,
+      menuHeight: menu.getBoundingClientRect().height,
+      viewportHeight: document.documentElement.clientHeight
+    });
   }
 </script>
 
@@ -113,7 +136,7 @@
       onclick={() => onroutes(vpn)}
     ><RouteIcon size={15} /> <span>{t('card_routes')}</span></button>
 
-    <details class="settings-menu" class:menu-above={menuAbove}>
+    <details class="settings-menu" class:menu-above={menuAbove} ontoggle={placeMenu}>
       <summary aria-label={t('card_settings_for', { name: vpn.name })} title={t('card_settings')}><MoreVertical size={16} /></summary>
       <div class="menu" role="menu">
         <button role="menuitem" disabled={!runtimeAvailable || busy || vpn.status !== 'stopped'} title={vpn.status !== 'stopped' ? t('card_stop_before_edit') : undefined} onclick={(event) => { closeMenu(event); onconfigure(vpn); }}><Pencil size={15} /> {t('card_edit')}</button>

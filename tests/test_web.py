@@ -200,7 +200,7 @@ class IntegratedWebServerTestCase(unittest.TestCase):
         self.assertIn("t('page_apply_route_changes')", page)
         self.assertIn('class="button top-route-action"', page)
         self.assertNotIn('class="review-routes"', page)
-        self.assertIn("menuAbove={vpn.id === lastVisibleVpnId}", page)
+        self.assertNotIn("lastVisibleVpnId", page)
         self.assertNotIn("Owned routes", page)
         self.assertIn("t('page_connections')", checks)
         self.assertIn("t('prerequisite_review_overlaps')", checks)

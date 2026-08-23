@@ -181,15 +181,6 @@
     { key: 'running' as const, label: 'page_running_section' as const, items: runningVpns },
     { key: 'idle' as const, label: 'page_idle_section' as const, items: idleVpns }
   ]);
-  const lastVisibleVpnId = $derived.by(() => {
-    for (let index = vpnGroups.length - 1; index >= 0; index -= 1) {
-      const group = vpnGroups[index];
-      if (vpnGroupVisibility[group.key] && group.items.length > 0) {
-        return group.items[group.items.length - 1].id;
-      }
-    }
-    return '';
-  });
   const pendingRouteCount = $derived(vpns
     .filter((vpn) => vpn.routes_pending_apply)
     .reduce((count, vpn) => count + vpn.routes.length, 0));
@@ -1156,7 +1147,6 @@
                                 {vpn}
                                 now={uptimeNow}
                                 selected={focusedVpn?.id === vpn.id}
-                                menuAbove={vpn.id === lastVisibleVpnId}
                                 runtimeAvailable={containerRuntimeReady}
                                 busy={connectionActionsBusy}
                                 onselect={(item) => (focusedVpnId = item.id)}

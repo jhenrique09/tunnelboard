@@ -304,9 +304,6 @@
         <p class="error">{t('connection_settings_replacement_required')}</p>
       {/if}
       {#if error}<p class="error" role="alert">{error}</p>{/if}
-      <p class="notice">
-        {t('connection_settings_save_notice')}
-      </p>
     </form>
 
     <footer>
@@ -339,7 +336,6 @@
   .file-field > .picker { display: grid; min-height: 4.5rem; place-items: center; padding: 0.8rem; border: 1px dashed var(--line2); border-radius: 10px; color: var(--acc); background: var(--sunk); text-align: center; cursor: pointer; }
   .file-field input:disabled + .picker { cursor: not-allowed; opacity: 0.45; }
   .support-files > .picker { min-height: 3.5rem; }
-  .notice { margin: 0; color: var(--ink3); font-size: 0.76rem; line-height: 1.5; }
   .error { margin: 0; color: var(--danger); font-size: 0.78rem; }
   footer { display: flex; justify-content: flex-end; gap: 0.625rem; padding: 1rem 1.75rem; border-top: 1px solid var(--line); }
   footer .button.secondary { border-color: transparent; background: transparent; }

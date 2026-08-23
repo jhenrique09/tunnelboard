@@ -44,6 +44,20 @@ describe('localized presentation helpers', () => {
     expect(document.documentElement.lang).toBe('en');
   });
 
+  it('presents the implementation as a connection type in both locales', () => {
+    browserGlobals();
+
+    applyLocale('pt-BR');
+    expect(t('connection_settings_driver_help')).toBe(
+      'O tipo de conexão não pode ser alterado porque determina o formato do perfil e a imagem do contêiner.'
+    );
+
+    applyLocale('en');
+    expect(t('connection_settings_driver_help')).toBe(
+      'The connection type cannot be changed because it determines the profile format and container image.'
+    );
+  });
+
   it('preserves the resolved system locale across a webview reload', () => {
     const values = new Map<string, string>();
     vi.stubGlobal('navigator', { languages: ['pt-BR'] });

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { closeDropdownMenusOutside } from './dropdownMenus';
+import { closeDropdownMenusOutside, shouldOpenDropdownAbove } from './dropdownMenus';
 
 function menu(containedTarget: Node | null = null) {
   return {
@@ -10,6 +10,33 @@ function menu(containedTarget: Node | null = null) {
 }
 
 describe('dropdown menus', () => {
+  it('opens above any trigger whose menu would overflow the viewport below', () => {
+    expect(shouldOpenDropdownAbove({
+      triggerTop: 560,
+      triggerBottom: 592,
+      menuHeight: 240,
+      viewportHeight: 700
+    })).toBe(true);
+  });
+
+  it('keeps opening below when the menu fits there', () => {
+    expect(shouldOpenDropdownAbove({
+      triggerTop: 120,
+      triggerBottom: 152,
+      menuHeight: 240,
+      viewportHeight: 700
+    })).toBe(false);
+  });
+
+  it('uses the side with more room when neither side fits', () => {
+    expect(shouldOpenDropdownAbove({
+      triggerTop: 260,
+      triggerBottom: 292,
+      menuHeight: 400,
+      viewportHeight: 500
+    })).toBe(true);
+  });
+
   it('closes open menus when the click is outside', () => {
     const target = {} as Node;
     const first = menu();
