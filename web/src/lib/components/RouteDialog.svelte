@@ -150,7 +150,7 @@
     <header>
       <div>
         <h2 id="route-title">
-          {formVisible ? (original ? t('route_edit_title') : t('route_add_title')) : t('route_manage_title', { name: vpn.name })}
+          {formVisible ? (original ? t('route_edit_title') : t('route_add_title')) : t('route_manage_title')}
         </h2>
         <p>{t(formVisible ? 'route_form_description' : 'route_manage_description')}</p>
       </div>

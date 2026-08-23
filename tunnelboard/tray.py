@@ -13,7 +13,7 @@ import threading
 import time
 import webbrowser
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Literal, Mapping
 from urllib.parse import urlparse
 
 from .app_paths import ApplicationPaths, DEFAULT_PATHS
@@ -29,6 +29,29 @@ AUTOSTART_LABEL = "com.tunnelboard.tray"
 MACOS_LOGIN_PATH = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 EXIT_ANIMATION_INTERVAL_SECONDS = 0.24
 EXIT_ANIMATION_MINIMUM_SECONDS = 2.0
+TrayStatus = Literal["standby", "connected", "attention"]
+TRAY_STATUS_COLORS: dict[TrayStatus, tuple[int, int, int]] = {
+    "standby": (134, 140, 148),
+    "connected": (47, 173, 107),
+    "attention": (214, 154, 45),
+}
+
+
+def tray_status(states: Mapping[str, Any]) -> TrayStatus:
+    """Summarize connection health without treating intentional standby as a fault."""
+    statuses = [getattr(state, "status", None) for state in states.values()]
+    if not statuses or all(status == "stopped" for status in statuses):
+        return "standby"
+    if all(status == "connected" for status in statuses):
+        return "connected"
+    return "attention"
+
+
+def tray_is_connecting(states: Mapping[str, Any]) -> bool:
+    """Report whether any expected connection is still being established."""
+    return any(
+        getattr(state, "status", None) == "connecting" for state in states.values()
+    )
 
 
 def safe_browser_action_url(value: str | None) -> str | None:
@@ -421,10 +444,11 @@ def tray_icon(
     system: str | None = None,
     appkit: Any | None = None,
     environment: dict[str, str] | None = None,
+    status: TrayStatus = "standby",
 ) -> Any:
-    """Load the reviewed monochrome tray variant for the current interface."""
+    """Overlay a status indicator without altering the reviewed tray mark."""
     try:
-        from PIL import Image
+        from PIL import Image, ImageDraw
     except ImportError as error:  # pragma: no cover - exercised by an installation
         raise TunnelBoardError(
             "tray image support is missing; install the project dependencies"
@@ -445,7 +469,25 @@ def tray_icon(
         raise TunnelBoardError(f"tray icon is missing or unsafe: {path}")
     try:
         with Image.open(path) as image:
-            return image.convert("RGBA").copy()
+            source = image.convert("RGBA")
+            rendered = source.copy()
+            width, height = rendered.size
+            radius = max(8, min(width, height) // 5)
+            margin = max(1, min(width, height) // 32)
+            center = (width - radius - margin, height - radius - margin)
+            outline = (27, 30, 34) if dark else (248, 249, 250)
+            ImageDraw.Draw(rendered).ellipse(
+                (
+                    center[0] - radius,
+                    center[1] - radius,
+                    center[0] + radius,
+                    center[1] + radius,
+                ),
+                fill=(*TRAY_STATUS_COLORS[status], 255),
+                outline=(*outline, 255),
+                width=max(3, min(width, height) // 24),
+            )
+            return rendered
     except (OSError, ValueError) as error:
         raise TunnelBoardError(f"tray icon is invalid: {path}") from error
 
@@ -474,7 +516,7 @@ def tray_exit_frames(image: Any) -> tuple[Any, Any, Any]:
     )
 
     width, height = original.size
-    radius = max(2, min(width, height) // 24)
+    radius = max(4, min(width, height) // 12)
     spacing = radius * 2 + 2
     center_x = width // 2
     center_y = height // 2 + height // 4
@@ -504,7 +546,7 @@ def tray_exit_frames(image: Any) -> tuple[Any, Any, Any]:
 
 
 class TrayExitAnimation:
-    """Cycle exit frames through pystray until presentation shutdown completes."""
+    """Cycle loading frames through pystray while an operation is in progress."""
 
     def __init__(
         self,
@@ -530,7 +572,7 @@ class TrayExitAnimation:
             self._thread = threading.Thread(
                 target=self._run,
                 args=(icon, 1),
-                name="tunnelboard-tray-exit-animation",
+                name="tunnelboard-tray-loading-animation",
                 daemon=True,
             )
             thread = self._thread
@@ -941,8 +983,11 @@ class TrayPresentationController:
         self.icon: Any | None = None
         self.menu: Any | None = None
         self.exit_animation: TrayExitAnimation | None = None
+        self.status_animation: TrayExitAnimation | None = None
         self._busy = False
         self._busy_lock = threading.Lock()
+        self._connection_status: TrayStatus = "standby"
+        self._loading = False
 
     def text(self, code: str) -> str:
         return localize(message(code), effective_locale(self.locale_preference))
@@ -959,6 +1004,26 @@ class TrayPresentationController:
             update_menu = getattr(self.icon, "update_menu", None)
             if update_menu is not None:
                 update_menu()
+
+    def set_status(self, status: TrayStatus, *, loading: bool = False) -> None:
+        if status == self._connection_status and loading == self._loading:
+            return
+        self._connection_status = status
+        self._loading = loading
+        self.lifecycle_adapter.schedule(self._refresh_icon)
+
+    def _refresh_icon(self) -> None:
+        if self.icon is None or not self.is_idle():
+            return
+        if self.status_animation is not None:
+            self.status_animation.stop()
+            self.status_animation = None
+        image = tray_icon(self.paths, status=self._connection_status)
+        self.icon.icon = image
+        self.exit_animation = TrayExitAnimation(image)
+        if self._loading:
+            self.status_animation = TrayExitAnimation(image)
+            self.status_animation.start(self.icon)
 
     def create_menu(self) -> None:
         pystray = load_tray_backend()
@@ -1001,9 +1066,12 @@ class TrayPresentationController:
             if macos_application is not None
             else {}
         )
-        image = tray_icon(self.paths)
+        image = tray_icon(self.paths, status=self._connection_status)
         self.exit_animation = TrayExitAnimation(image)
         self.icon = pystray.Icon("tunnelboard", image, "TunnelBoard", self.menu, **options)
+        if self._loading:
+            self.status_animation = TrayExitAnimation(image)
+            self.status_animation.start(self.icon)
 
     def start(self, *, macos_application: Any | None = None) -> None:
         self.create(macos_application=macos_application)
@@ -1015,6 +1083,9 @@ class TrayPresentationController:
         self.icon.run()
 
     def stop(self) -> None:
+        if self.status_animation is not None:
+            self.status_animation.stop()
+            self.status_animation = None
         if self.exit_animation is not None:
             self.exit_animation.stop()
         stop_icon = getattr(self.icon, "stop", None)
@@ -1076,6 +1147,9 @@ class TrayPresentationController:
             self._busy = True
         selected = icon or self.icon
         started = time.monotonic()
+        if self.status_animation is not None:
+            self.status_animation.stop(restore=True)
+            self.status_animation = None
         if selected is not None:
             selected.menu = None
             if self.exit_animation is not None:
@@ -1122,6 +1196,7 @@ class TrayPresentationController:
         if selected is not None:
             selected.menu = self.menu
         self._set_busy(False)
+        self._refresh_icon()
 
     def _finish_quit(self, selected: Any | None) -> None:
         try:
@@ -1209,6 +1284,9 @@ class DesktopTrayController:
     def set_locale(self, preference: str) -> None:
         self.presentation.set_locale(preference)
 
+    def set_status(self, status: TrayStatus, *, loading: bool = False) -> None:
+        self.presentation.set_status(status, loading=loading)
+
     def _idle(self, item: Any = None) -> bool:
         return self.presentation.is_idle(item)
 
@@ -1254,6 +1332,8 @@ class TrayApplication:
             notification_sink=lambda title, message, action_url=None: self._notify(
                 message, title=title, action_url=action_url
             ),
+            status_sink=self._update_tray_status,
+            activity_sink=self._update_tray_activity,
         )
         self.browser_opener = browser_opener
         self.cleanup_failure_dialog = cleanup_failure_dialog
@@ -1276,6 +1356,9 @@ class TrayApplication:
             exit_delay=self.exit_delay,
         )
         self.server_thread: threading.Thread | None = None
+        self._tray_status: TrayStatus = "standby"
+        self._connection_loading = False
+        self._operation_loading = False
 
     @property
     def action_notifications(self) -> MacOSActionNotificationCenter | None:
@@ -1319,6 +1402,21 @@ class TrayApplication:
         action_url: str | None = None,
     ) -> None:
         self.presentation.notify(title, message, action_url)
+
+    def _update_tray_status(self, states: Mapping[str, Any]) -> None:
+        self._tray_status = tray_status(states)
+        self._connection_loading = tray_is_connecting(states)
+        self._apply_tray_status()
+
+    def _update_tray_activity(self, active: bool) -> None:
+        self._operation_loading = active
+        self._apply_tray_status()
+
+    def _apply_tray_status(self) -> None:
+        self.presentation.set_status(
+            self._tray_status,
+            loading=self._connection_loading or self._operation_loading,
+        )
 
     def open_web_ui(self, *_args: Any) -> None:
         self.lifecycle_adapter.open()

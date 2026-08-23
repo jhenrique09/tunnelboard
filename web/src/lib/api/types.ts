@@ -176,6 +176,7 @@ export interface RouteApplyStatus {
   source_current: boolean;
   generated_sha256: string | null;
   installed_sha256: string | null;
+  route_changes_pending: boolean;
 }
 
 export interface RouteConflict {

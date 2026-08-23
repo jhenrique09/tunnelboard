@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { X } from '@lucide/svelte';
+  import { RefreshCw, X } from '@lucide/svelte';
   import type { TunnelBoardClient } from '$lib/api/client';
   import type { NativeServiceLogs } from '$lib/api/types';
   import { userFacingError } from '$lib/userError';
@@ -17,8 +17,10 @@
   let logs = $state<NativeServiceLogs | null>(null);
   let loading = $state(false);
   let error = $state('');
+  const MINIMUM_REFRESH_DURATION_MS = 1_000;
 
   async function refresh() {
+    const startedAt = Date.now();
     loading = true;
     error = '';
     try {
@@ -26,6 +28,10 @@
     } catch (reason) {
       error = userFacingError(reason, t('logs_service_read_failed'));
     } finally {
+      const remaining = MINIMUM_REFRESH_DURATION_MS - (Date.now() - startedAt);
+      if (remaining > 0) {
+        await new Promise((resolve) => window.setTimeout(resolve, remaining));
+      }
       loading = false;
     }
   }
@@ -56,7 +62,8 @@
 
     <div class="toolbar">
       <span>{t('logs_service_tail', { count: formatNumber(logs?.tail ?? 500) })}</span>
-      <button class="button secondary" disabled={loading} onclick={refresh}>
+      <button class="button secondary" disabled={loading} aria-busy={loading} onclick={refresh}>
+        <span class="refresh-icon" class:spinning={loading}><RefreshCw size={14} /></span>
         {loading ? t('logs_reading') : t('logs_refresh')}
       </button>
     </div>
@@ -90,11 +97,14 @@
   .failure-context p { margin: 0.3rem 0 0; color: var(--ink2); font: 0.75rem/1.45 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
   .toolbar span, footer small { color: var(--ink3); font-size: 0.76rem; }
   .toolbar .button { min-height: 2rem; padding: 0.35rem 0.65rem; }
+  .refresh-icon { display: inline-flex; }
+  .refresh-icon.spinning { animation: spin 0.8s linear infinite; }
   .output { min-height: 12rem; overflow: auto; background: var(--terminal); }
   pre { min-width: max-content; margin: 0; padding: 1rem 1.2rem; color: #c7d0d8; font: 0.76rem/1.55 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; white-space: pre; tab-size: 2; }
   .placeholder, .error { margin: 0; padding: 1.2rem; font-size: 0.78rem; }
   .placeholder { color: var(--muted); }
   .error { color: var(--coral); }
+  @media (prefers-reduced-motion: reduce) { .refresh-icon.spinning { animation: none; } }
   @media (max-width: 640px) {
     .dialog { max-height: calc(100vh - 1.5rem); }
     footer { align-items: flex-start; flex-direction: column; }

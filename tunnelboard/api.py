@@ -197,6 +197,8 @@ def create_app(
     image_builder=None,
     diagnostic_service: ContainerDiagnosticService | None = None,
     notification_sink=None,
+    status_sink=None,
+    activity_sink=None,
     preference_service: PreferenceService | None = None,
 ) -> FastAPI:
     token = csrf_token or secrets.token_urlsafe(32)
@@ -210,6 +212,8 @@ def create_app(
         "route_apply_service": route_apply_service,
         "diagnostic_service": diagnostic_service,
         "notification_sink": notification_sink,
+        "status_sink": status_sink,
+        "activity_sink": activity_sink,
         "runtime_resolver": lambda preference: resolve_runtime(preference),
         "preference_service": preference_service,
     }
@@ -223,7 +227,7 @@ def create_app(
     async def lifespan(_app: FastAPI):
         if domain.abandoned_operations:
             print(f"{domain.abandoned_operations} operation(s) left running by a previous process were marked as interrupted")
-        monitor = asyncio.create_task(domain.monitor_connections()) if notification_sink is not None else None
+        monitor = asyncio.create_task(domain.monitor_connections()) if notification_sink is not None or status_sink is not None else None
         try:
             yield
         finally:

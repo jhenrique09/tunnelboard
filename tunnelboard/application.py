@@ -44,7 +44,7 @@ from .host_tun import host_tun_provider
 from .images import record_store
 from .installation import install_configured_sing_box
 from .localization import effective_locale, localize, message
-from .monitoring import VpnStateStore
+from .monitoring import VpnState, VpnStateStore
 from .operations import OperationExecutor, OperationStore
 from .prerequisites import PrerequisiteReport, check_prerequisites
 from .preferences import PreferenceService
@@ -67,6 +67,8 @@ API_VERSION = "v1"
 FALLBACK_APPLICATION_VERSION = "1.0"
 MAX_DRIVER_OPTIONS = 24
 NotificationSink = Callable[[str, str, str | None], None]
+StatusSink = Callable[[Mapping[str, VpnState]], None]
+ActivitySink = Callable[[bool], None]
 PreferenceSink = Callable[[dict[str, bool | str]], None]
 PrerequisiteChecker = Callable[..., PrerequisiteReport]
 
@@ -117,6 +119,8 @@ class TunnelBoardApplication:
         image_builder=ensure_image,
         diagnostic_service: ContainerDiagnosticService | None = None,
         notification_sink: NotificationSink | None = None,
+        status_sink: StatusSink | None = None,
+        activity_sink: ActivitySink | None = None,
         runtime_resolver=resolve_runtime,
         preference_service: PreferenceService | None = None,
         preference_sink: PreferenceSink | None = None,
@@ -176,6 +180,10 @@ class TunnelBoardApplication:
             else image_builder
         )
         self.notification_sink = notification_sink
+        self.status_sink = status_sink
+        self.activity_sink = activity_sink
+        self._activity_count = 0
+        self._activity_lock = threading.Lock()
         self.preference_sink = preference_sink
         self.runtime_resolver = runtime_resolver
         self.host_tun_provider_factory = host_tun_provider_factory
@@ -200,6 +208,9 @@ class TunnelBoardApplication:
         self._status_condition = threading.Condition()
         self._status_revision = 0
         self._status_signatures: dict[str, dict[str, object]] = {}
+        self._desired_connections: set[str] = set()
+        self._desired_connections_initialized = False
+        self._desired_connections_lock = threading.Lock()
         self._shutdown = False
 
     def shutdown(self) -> None:
@@ -210,6 +221,52 @@ class TunnelBoardApplication:
             self._status_condition.notify_all()
         if self.owns_executor:
             self.executor.shutdown()
+
+    def _change_activity(self, active: bool) -> None:
+        if self.activity_sink is None:
+            return
+        with self._activity_lock:
+            self._activity_count = max(
+                0,
+                self._activity_count + (1 if active else -1),
+            )
+            visible = self._activity_count > 0
+        try:
+            self.activity_sink(visible)
+        except Exception:
+            pass
+
+    def _submit_operation(self, kind, work, *, tray_activity: bool = False):
+        operation_active = False
+
+        def set_operation_active(active: bool) -> None:
+            nonlocal operation_active
+            if not tray_activity or operation_active == active:
+                return
+            operation_active = active
+            self._change_activity(active)
+
+        def tracked_work(update):
+            def tracked_update(
+                step,
+                message_code,
+                message_arguments=None,
+                challenge=None,
+            ):
+                set_operation_active(challenge is None)
+                update(step, message_code, message_arguments, challenge)
+
+            try:
+                return work(tracked_update)
+            finally:
+                set_operation_active(False)
+
+        set_operation_active(True)
+        try:
+            return self.executor.submit(kind, tracked_work)
+        except Exception:
+            set_operation_active(False)
+            raise
 
     async def monitor_connections(self) -> None:
         while True:
@@ -238,6 +295,19 @@ class TunnelBoardApplication:
         current = {}
         notifications = []
         signatures = {}
+        configured_names = {client.name for client in settings.clients}
+        with self._desired_connections_lock:
+            if not self._desired_connections_initialized:
+                self._desired_connections.update(
+                    client.name
+                    for client in settings.clients
+                    if (
+                        (previous := self.states.get(client.name)) is not None
+                        and previous.status != "stopped"
+                    )
+                )
+                self._desired_connections_initialized = True
+            self._desired_connections.intersection_update(configured_names)
         for client in settings.clients:
             state, transition = self.states.observe_with_transition(
                 client.name, observations[client.name]
@@ -257,11 +327,25 @@ class TunnelBoardApplication:
             }
             if transition is not None and self.notification_sink is not None:
                 notifications.append((client, transition, observations[client.name]))
+        with self._desired_connections_lock:
+            self._desired_connections.update(
+                name for name, state in current.items() if state.status != "stopped"
+            )
+            tray_states = {
+                name: state
+                for name, state in current.items()
+                if name in self._desired_connections
+            }
         with self._status_condition:
             if signatures != self._status_signatures:
                 self._status_signatures = signatures
                 self._status_revision += 1
                 self._status_condition.notify_all()
+        if self.status_sink is not None:
+            try:
+                self.status_sink(tray_states)
+            except Exception:
+                pass
         for client, transition, observation in notifications:
             try:
                 action_url = None
@@ -292,6 +376,13 @@ class TunnelBoardApplication:
             except Exception:
                 continue
         return current
+
+    def _set_connection_expected(self, client: str, expected: bool) -> None:
+        with self._desired_connections_lock:
+            if expected:
+                self._desired_connections.add(client)
+            else:
+                self._desired_connections.discard(client)
 
     def _publish_status_change(self) -> None:
         with self._status_condition:
@@ -448,7 +539,7 @@ class TunnelBoardApplication:
                 "sha256": result.sha256,
             }
 
-        return {"operation": self.executor.submit("install_sing_box", work).to_dict()}
+        return {"operation": self._submit_operation("install_sing_box", work).to_dict()}
 
     def _pending_sign_in(self, observation, client):
         payload = observation.challenge
@@ -580,8 +671,8 @@ class TunnelBoardApplication:
                 driver_options=options,
             )
         return {
-            "operation": self.executor.submit(
-                "create_vpn", self._creation(imported)
+            "operation": self._submit_operation(
+                "create_vpn", self._creation(imported), tray_activity=True
             ).to_dict()
         }
 
@@ -615,6 +706,7 @@ class TunnelBoardApplication:
                     "operation.credential_vault.waiting",
                 )
             client, warnings = self.clients.create(imported)
+            self._set_connection_expected(client.name, True)
             settings = load_settings(self.config_path)
             self.image_builder(settings, client, update)
             update("starting_container", "operation.container.starting")
@@ -702,11 +794,14 @@ class TunnelBoardApplication:
 
         def work(update):
             if action == "start":
+                self._set_connection_expected(selected.name, True)
                 self._start_existing_connection(settings, selected, update)
             elif action == "stop":
                 update("stopping_container", "operation.container.stopping")
                 self.containers.stop(settings, selected)
+                self._set_connection_expected(selected.name, False)
             elif action == "restart":
+                self._set_connection_expected(selected.name, True)
                 self.image_builder(settings, selected, update)
                 update("restarting_container", "operation.container.restarting")
                 self.containers.restart(settings, selected)
@@ -716,6 +811,7 @@ class TunnelBoardApplication:
             elif action == "test":
                 started_for_test = not self.containers.is_running(settings, selected)
                 if started_for_test:
+                    self._set_connection_expected(selected.name, True)
                     self.image_builder(settings, selected, update)
                     update("starting_container", "operation.container.starting")
                     self.containers.start(settings, selected)
@@ -728,9 +824,16 @@ class TunnelBoardApplication:
             else:
                 update("removing_container", "operation.container.removing")
                 self.containers.remove(settings, selected)
+                self._set_connection_expected(selected.name, False)
             return {"client": client_name, "action": action}
 
-        return {"operation": self.executor.submit(action, work).to_dict()}
+        return {
+            "operation": self._submit_operation(
+                action,
+                work,
+                tray_activity=action in {"start", "stop", "restart"},
+            ).to_dict()
+        }
 
     def submit_auth(self, client: str, challenge: str, fields: Mapping[str, str]):
         settings, selected = self.selected_client(client)
@@ -800,10 +903,11 @@ class TunnelBoardApplication:
                     "operation.credential_vault.waiting",
                 )
             removed, warnings = self.clients.remove(client)
+            self._set_connection_expected(client, False)
             self.states.delete(client)
             return {"client": removed.name, "warnings": warnings}
 
-        return {"operation": self.executor.submit("remove_vpn", work).to_dict()}
+        return {"operation": self._submit_operation("remove_vpn", work).to_dict()}
 
     def update_vpn_configuration(self, client: str, input_value: UpdateVpnInput):
         settings, selected = self.selected_client(client)
@@ -902,7 +1006,7 @@ class TunnelBoardApplication:
             return self.route_activation.apply(self.config_path, update)
 
         return {
-            "operation": self.executor.submit("setup_routing_service", work).to_dict()
+            "operation": self._submit_operation("setup_routing_service", work).to_dict()
         }
 
     def stop_routing_service(self):
@@ -913,7 +1017,7 @@ class TunnelBoardApplication:
             return {"state": sing_box_service_state(settings)}
 
         return {
-            "operation": self.executor.submit("stop_routing_service", work).to_dict()
+            "operation": self._submit_operation("stop_routing_service", work).to_dict()
         }
 
     def uninstall_routing_service(self):
@@ -927,7 +1031,7 @@ class TunnelBoardApplication:
             return {"state": sing_box_service_state(settings)}
 
         return {
-            "operation": self.executor.submit(
+            "operation": self._submit_operation(
                 "uninstall_routing_service", work
             ).to_dict()
         }
@@ -941,7 +1045,13 @@ class TunnelBoardApplication:
             return self.route_activation.apply(self.config_path, update)
 
         kind = "reapply_all_routes" if force else "apply_routes"
-        return {"operation": self.executor.submit(kind, work).to_dict()}
+        return {
+            "operation": self._submit_operation(
+                kind,
+                work,
+                tray_activity=True,
+            ).to_dict()
+        }
 
     def operation(self, operation_id: str):
         return self.executor.store.get(operation_id).to_dict()

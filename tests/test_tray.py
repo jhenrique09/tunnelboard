@@ -28,8 +28,11 @@ from tunnelboard.tray import (
     install_macos_termination_handler,
     safe_browser_action_url,
     set_macos_application_icon,
+    TRAY_STATUS_COLORS,
     tray_exit_frames,
     tray_icon,
+    tray_is_connecting,
+    tray_status,
 )
 
 
@@ -838,6 +841,120 @@ class TrayApplicationTestCase(unittest.TestCase):
 
         self.assertEqual(tray_icon(paths, dark_interface=False).size, (64, 64))
         self.assertNotEqual(dark_pixels, white_pixels)
+
+    def test_tray_status_distinguishes_standby_healthy_and_attention(self):
+        self.assertEqual(tray_status({}), "standby")
+        self.assertEqual(
+            tray_status({"alpha": SimpleNamespace(status="stopped")}),
+            "standby",
+        )
+        self.assertEqual(
+            tray_status(
+                {
+                    "alpha": SimpleNamespace(status="connected"),
+                    "beta": SimpleNamespace(status="connected"),
+                }
+            ),
+            "connected",
+        )
+        for states in (
+            {
+                "alpha": SimpleNamespace(status="connected"),
+                "beta": SimpleNamespace(status="stopped"),
+            },
+            {"alpha": SimpleNamespace(status="connecting")},
+            {"alpha": SimpleNamespace(status="degraded")},
+            {"alpha": SimpleNamespace(status="auth_required")},
+            {"alpha": SimpleNamespace(status="failed")},
+        ):
+            with self.subTest(states=states):
+                self.assertEqual(tray_status(states), "attention")
+
+    def test_tray_connecting_animation_only_tracks_connecting_connections(self):
+        self.assertFalse(tray_is_connecting({}))
+        self.assertFalse(
+            tray_is_connecting({"alpha": SimpleNamespace(status="connected")})
+        )
+        self.assertTrue(
+            tray_is_connecting(
+                {
+                    "alpha": SimpleNamespace(status="connected"),
+                    "beta": SimpleNamespace(status="connecting"),
+                }
+            )
+        )
+
+    def test_tray_status_is_a_large_overlay_on_the_reviewed_mark(self):
+        root = Path(__file__).resolve().parent.parent
+        paths = ApplicationPaths(RuntimeEnvironment.CHECKOUT, root, root)
+        icons = {
+            status: tray_icon(paths, dark_interface=False, status=status)
+            for status in TRAY_STATUS_COLORS
+        }
+
+        self.assertEqual(
+            {status: image.getpixel((50, 50))[:3] for status, image in icons.items()},
+            TRAY_STATUS_COLORS,
+        )
+        self.assertEqual(len({image.tobytes() for image in icons.values()}), 3)
+
+    def test_live_status_change_replaces_only_the_tray_image(self):
+        tray = DesktopTrayController(
+            on_open=lambda: None,
+            on_quit=lambda: None,
+            lifecycle=SimpleNamespace(),
+            autostart=SimpleNamespace(enabled=lambda: False),
+            quit_scheduler=lambda callback: callback(),
+        )
+        icon = SimpleNamespace(icon="standby")
+        tray.icon = icon
+        connected = Image.new("RGBA", (64, 64), (0, 255, 0, 255))
+
+        with patch("tunnelboard.tray.tray_icon", return_value=connected) as render:
+            tray.set_status("connected")
+
+        self.assertIs(icon.icon, connected)
+        self.assertIsNotNone(tray.exit_animation)
+        render.assert_called_once_with(tray.presentation.paths, status="connected")
+
+    def test_connecting_status_animates_until_the_connection_settles(self):
+        tray = DesktopTrayController(
+            on_open=lambda: None,
+            on_quit=lambda: None,
+            lifecycle=SimpleNamespace(),
+            autostart=SimpleNamespace(enabled=lambda: False),
+            quit_scheduler=lambda callback: callback(),
+        )
+        icon = SimpleNamespace(icon="standby")
+        tray.icon = icon
+        rendered = Image.new("RGBA", (64, 64), (255, 191, 0, 255))
+        animations = []
+
+        class FakeAnimation:
+            def __init__(self, image):
+                self.image = image
+                self.started = []
+                self.stopped = []
+                animations.append(self)
+
+            def start(self, selected):
+                self.started.append(selected)
+
+            def stop(self, *, restore=False):
+                self.stopped.append(restore)
+
+        with (
+            patch("tunnelboard.tray.tray_icon", return_value=rendered),
+            patch("tunnelboard.tray.TrayExitAnimation", FakeAnimation),
+        ):
+            tray.set_status("attention", loading=True)
+            status_animation = tray.presentation.status_animation
+            tray.set_status("attention", loading=False)
+
+        self.assertIsNotNone(status_animation)
+        self.assertEqual(status_animation.started, [icon])
+        self.assertEqual(status_animation.stopped, [False])
+        self.assertIsNone(tray.presentation.status_animation)
 
     def test_exit_animation_keeps_the_reviewed_icon_behind_three_distinct_frames(self):
         root = Path(__file__).resolve().parent.parent

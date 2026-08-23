@@ -55,11 +55,11 @@
   }
 </script>
 
-<aside aria-label={t('page_connection_details')}>
+<aside data-vpn-details aria-label={t('page_connection_details')}>
   <div class="identity">
     <div>
       <h2>{vpn.name}</h2>
-      <p class:connected={vpn.status === 'connected'} class:warning={vpn.status === 'auth_required' || vpn.status === 'degraded'} class:error={vpn.status === 'failed' || vpn.status === 'untrusted'}>{statusCopy()}</p>
+      <p class:connected={vpn.status === 'connected'} class:warning={vpn.status === 'connecting' || vpn.status === 'auth_required' || vpn.status === 'degraded'} class:error={vpn.status === 'failed' || vpn.status === 'untrusted'}>{statusCopy()}</p>
     </div>
     <button class="icon-button close-details" aria-label={t('page_connection_details_close')} onclick={onclose}><X size={17} /></button>
   </div>

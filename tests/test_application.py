@@ -2,6 +2,8 @@ import json
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -10,6 +12,7 @@ from unittest.mock import patch
 from tunnelboard.api import create_app
 from tunnelboard.application import TunnelBoardApplication
 from tunnelboard.application_models import CreateVpnInput, UpdateVpnInput, UploadedFile
+from tunnelboard.containers import ContainerObservation
 from tunnelboard.operations import OperationExecutor, OperationStore
 from tunnelboard.prerequisites import CheckResult, PrerequisiteReport
 from tunnelboard.preferences import ApplicationPreferences
@@ -64,6 +67,78 @@ class TunnelBoardApplicationTestCase(unittest.TestCase):
         self.assertNotIn("private-user", rendered)
         self.assertNotIn("private-password", rendered)
         self.assertNotIn("private profile", rendered)
+
+    def test_connection_snapshots_reach_the_status_sink(self):
+        updates = []
+        application = TunnelBoardApplication(
+            self.config,
+            operation_executor=self.executor,
+            status_sink=updates.append,
+        )
+        settings = SimpleNamespace(
+            clients=(
+                SimpleNamespace(name="customer-a"),
+                SimpleNamespace(name="customer-b"),
+            ),
+        )
+        connected = ContainerObservation(
+            "connected",
+            "healthy",
+            True,
+            "2026-01-01T00:00:00+00:00",
+            0,
+        )
+        stopped = ContainerObservation("stopped", None, False, None, 0)
+
+        current = application.observe_statuses(
+            settings,
+            {"customer-a": connected, "customer-b": stopped},
+        )
+
+        self.assertEqual(set(current), {"customer-a", "customer-b"})
+        self.assertEqual(set(updates[0]), {"customer-a"})
+        self.assertEqual(updates[0]["customer-a"].status, "connected")
+
+        application._set_connection_expected("customer-a", False)
+        application.observe_statuses(
+            settings,
+            {"customer-a": stopped, "customer-b": stopped},
+        )
+        self.assertEqual(updates[-1], {})
+
+    def test_tray_activity_tracks_operations_and_pauses_for_sign_in(self):
+        activity = []
+        challenged = threading.Event()
+        release = threading.Event()
+        application = TunnelBoardApplication(
+            self.config,
+            operation_executor=self.executor,
+            activity_sink=activity.append,
+        )
+
+        def work(update):
+            update(
+                "waiting_for_sign_in",
+                "operation.connection.authenticating",
+                challenge={"id": "challenge-a"},
+            )
+            challenged.set()
+            release.wait(timeout=1)
+            return {}
+
+        application._submit_operation(
+            "restart",
+            work,
+            tray_activity=True,
+        )
+
+        self.assertTrue(challenged.wait(timeout=1))
+        self.assertEqual(activity, [True, False])
+        release.set()
+        deadline = time.monotonic() + 1
+        while time.monotonic() < deadline and self.executor._futures:
+            time.sleep(0.01)
+        self.assertEqual(activity, [True, False])
 
     def test_facade_owns_transport_neutral_system_and_prerequisite_operations(self):
         calls = []

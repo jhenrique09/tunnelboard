@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { ChevronDown, ChevronRight, Info, Network, Plus, RefreshCw, Settings } from '@lucide/svelte';
+  import { ChevronDown, ChevronRight, Info, Network, Plus, RefreshCw, Route as RouteIcon, Settings, Wrench } from '@lucide/svelte';
   import { TunnelBoardClient } from '$lib/api/client';
   import type {
     AuthChallenge,
@@ -181,6 +181,15 @@
     { key: 'running' as const, label: 'page_running_section' as const, items: runningVpns },
     { key: 'idle' as const, label: 'page_idle_section' as const, items: idleVpns }
   ]);
+  const lastVisibleVpnId = $derived.by(() => {
+    for (let index = vpnGroups.length - 1; index >= 0; index -= 1) {
+      const group = vpnGroups[index];
+      if (vpnGroupVisibility[group.key] && group.items.length > 0) {
+        return group.items[group.items.length - 1].id;
+      }
+    }
+    return '';
+  });
   const pendingRouteCount = $derived(vpns
     .filter((vpn) => vpn.routes_pending_apply)
     .reduce((count, vpn) => count + vpn.routes.length, 0));
@@ -211,7 +220,8 @@
     }
   }
   const hasPendingRoutes = $derived(
-    routeApplyStatus?.pending ?? vpns.some((vpn) => vpn.routes_pending_apply)
+    routeApplyStatus?.route_changes_pending ??
+      vpns.some((vpn) => vpn.routes_pending_apply)
   );
   const localNetworks = $derived.by(() => {
     const reported = prerequisites?.checks.find(
@@ -295,9 +305,14 @@
     selectedVpn = vpn;
   }
 
-  function reviewRouteChanges() {
-    const pendingVpn = vpns.find((vpn) => vpn.routes_pending_apply) ?? focusedVpn;
-    if (pendingVpn) openRoutes(pendingVpn);
+  function clearFocusedVpnOutside(event: MouseEvent) {
+    const target = event.target;
+    if (
+      !(target instanceof Element) ||
+      !target.closest('#dashboard') ||
+      target.closest('[data-vpn-card], [data-vpn-details]')
+    ) return;
+    focusedVpnId = '';
   }
 
   function refreshApplicationPreferences(reportFailure = true): Promise<void> {
@@ -954,6 +969,8 @@
   });
 </script>
 
+<svelte:window onclick={clearFocusedVpnOutside} />
+
 <svelte:head>
   <title>{t('page_document_title')}</title>
   <meta name="description" content={t('page_document_description')} />
@@ -980,6 +997,16 @@
       <div class="window-drag-region" class:pywebview-drag-region={Boolean(windowControls)} aria-hidden="true"></div>
       <div class="workspace-actions">
         {#if activeTab === 'connections'}
+          {#if hasPendingRoutes}
+            <button
+              class="button top-route-action"
+              disabled={connectionActionsBusy || !singBoxServiceReady}
+              title={!singBoxServiceReady ? t('routing_must_run_apply') : undefined}
+              onclick={() => applyRoutes(false)}
+            ><RouteIcon size={15} /> <span>{pendingRouteCount > 0
+                ? t(pendingRouteCount === 1 ? 'page_apply_route_count_one' : 'page_apply_route_count_other', { count: pendingRouteCount })
+                : t('page_apply_route_changes')}</span></button>
+          {/if}
           <button
             class="button add-connection"
             disabled={!containerRuntimeReady || connectionActionsBusy}
@@ -1002,11 +1029,14 @@
               onclick={() => { applicationMenuOpen = false; void applyRoutes(true); }}
             ><span class="menu-label"><RefreshCw size={15} /> {t('page_reapply_action')}</span></button>
             <button
+              onclick={() => { applicationMenuOpen = false; activeTab = 'troubleshooting'; }}
+            ><span class="menu-label"><Wrench size={15} /> {t('page_routing_setup_action')}</span></button>
+            <button
               aria-busy={loadingPreferences}
               onclick={openApplicationSettings}
             ><span class="menu-label"><Settings size={15} /> {t('settings_title')}</span></button>
             <div class="menu-separator"></div>
-            <button disabled title={t('page_updates_future')}><span class="menu-label"><RefreshCw size={15} /> {t('page_check_updates')}</span><span class="menu-meta">{t('page_coming_soon')}</span></button>
+            <button disabled title={t('page_updates_future')}><span class="menu-label"><RefreshCw size={15} /> {t('page_check_updates')}</span></button>
             <button onclick={() => { applicationMenuOpen = false; aboutOpen = true; }}><span class="menu-label"><Info size={15} /> {t('about_title')}</span></button>
           </div>
         </details>
@@ -1087,7 +1117,7 @@
                   <p>
                     <span class:warning={attentionVpns.length > 0}>
                       {attentionVpns.length === 0
-                        ? t('page_no_attention')
+                        ? t(runningVpns.length === 0 ? 'page_no_active_connections' : 'page_no_attention')
                         : t(attentionVpns.length === 1 ? 'page_attention_one' : 'page_attention_other', { count: attentionVpns.length })}
                     </span>
                     {#if pendingRouteCount > 0}
@@ -1096,15 +1126,6 @@
                   </p>
                   <div class="overview-actions">
                     {#if latestVpnUpdate}<small>{t('page_updated_at', { time: formatTime(latestVpnUpdate) })}</small>{/if}
-                    {#if hasPendingRoutes}
-                      <button
-                        class="apply-routes"
-                        disabled={connectionActionsBusy || !singBoxServiceReady}
-                        title={!singBoxServiceReady ? t('routing_must_run_apply') : undefined}
-                        onclick={() => applyRoutes(false)}
-                      >{t(pendingRouteCount === 1 ? 'page_apply_route_count_one' : 'page_apply_route_count_other', { count: pendingRouteCount })}</button>
-                      <button class="review-routes" onclick={reviewRouteChanges}>{t('page_review_changes')}</button>
-                    {/if}
                   </div>
                   {#if hasPendingRoutes && !singBoxServiceReady}
                     <div class="route-guidance">
@@ -1135,6 +1156,7 @@
                                 {vpn}
                                 now={uptimeNow}
                                 selected={focusedVpn?.id === vpn.id}
+                                menuAbove={vpn.id === lastVisibleVpnId}
                                 runtimeAvailable={containerRuntimeReady}
                                 busy={connectionActionsBusy}
                                 onselect={(item) => (focusedVpnId = item.id)}
@@ -1287,10 +1309,9 @@
   .overview > p span.warning { color: var(--warn); }
   .overview-actions { display: flex; align-items: center; gap: 0.85rem; margin-top: 0.75rem; }
   .overview-actions small { color: var(--ink3); font-size: 0.76rem; }
-  .apply-routes { height: 1.875rem; padding: 0 0.8rem; border: 0; border-radius: 8px; color: var(--acc); background: var(--acc-soft); font-size: 0.8rem; font-weight: 500; }
-  .apply-routes:hover:not(:disabled) { filter: brightness(0.97); }
-  .review-routes, .route-guidance button { padding: 0; border: 0; color: var(--ink2); background: transparent; font-size: 0.8rem; }
-  .review-routes:hover, .route-guidance button:hover { color: var(--ink); }
+  .top-route-action { min-height: 2rem; padding: 0.4rem 0.95rem; color: var(--paper); background: var(--ok); font-size: 0.84rem; }
+  .route-guidance button { padding: 0; border: 0; color: var(--ink2); background: transparent; font-size: 0.8rem; }
+  .route-guidance button:hover { color: var(--ink); }
   .route-guidance { display: flex; align-items: center; gap: 0.5rem; margin-top: 0.65rem; color: var(--warn); font-size: 0.76rem; }
   .route-guidance button { color: var(--acc); }
   .groups { margin-top: 1.55rem; }
@@ -1310,7 +1331,6 @@
   .application-menu-popover button:not(:disabled):hover { background: var(--sunk); }
   .application-menu-popover button:disabled { color: var(--ink3); opacity: 0.6; }
   .menu-label { display: inline-flex; align-items: center; gap: 0.55rem; }
-  .menu-meta { font-size: 0.72rem; }
   .menu-separator { height: 1px; margin: 0.3rem 0; background: var(--line); }
   @media (prefers-reduced-motion: reduce) { .operation-banner > span { animation: none; } }
   @media (max-width: 980px) { .connections-workspace { flex-direction: column; } }

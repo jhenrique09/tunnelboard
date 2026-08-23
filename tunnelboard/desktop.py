@@ -10,7 +10,7 @@ import sys
 import threading
 import traceback
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Mapping
 from urllib.parse import parse_qs, unquote, urlparse
 
 from .app_paths import ApplicationPaths, DEFAULT_PATHS
@@ -24,10 +24,13 @@ from .tray import (
     AutostartManager,
     DesktopTrayController,
     LifecycleController,
+    TrayStatus,
     application_icon_path,
     configure_macos_application,
     install_macos_termination_handler,
     set_macos_application_icon,
+    tray_is_connecting,
+    tray_status,
 )
 
 
@@ -200,6 +203,9 @@ class DesktopApplication:
         self._dock_hidden = False
         self._frontend_load_confirmed = False
         self._frontend_load_recovery_attempted = False
+        self._tray_status: TrayStatus = "standby"
+        self._tray_connection_loading = False
+        self._tray_operation_loading = False
         self._window_maximized = False
         self._window_geometry: tuple[int, int, int, int] | None = None
         self._approved_origin: tuple[str, str, int | None] | None = None
@@ -236,6 +242,8 @@ class DesktopApplication:
                 self.config_path,
                 paths=self.paths,
                 notification_sink=self._notify,
+                status_sink=self._update_tray_status,
+                activity_sink=self._update_tray_activity,
                 preference_sink=self._preferences_changed,
             )
             self.bridge = DesktopBridge(
@@ -515,6 +523,10 @@ class DesktopApplication:
                 else "system"
             ),
         )
+        self.tray.set_status(
+            self._tray_status,
+            loading=self._tray_connection_loading or self._tray_operation_loading,
+        )
 
     def _preferences_changed(self, preferences: dict[str, object]) -> None:
         show_in_tray = preferences["show_in_tray"] is True
@@ -526,6 +538,39 @@ class DesktopApplication:
         self.desktop_scheduler(
             lambda: self._apply_desktop_preferences(show_in_tray, locale)
         )
+
+    def _update_tray_status(self, states: Mapping[str, object]) -> None:
+        status = tray_status(states)
+        loading = tray_is_connecting(states)
+        self.desktop_scheduler(
+            lambda: self._apply_tray_status(status, connection_loading=loading)
+        )
+
+    def _update_tray_activity(self, active: bool) -> None:
+        self.desktop_scheduler(lambda: self._apply_tray_activity(active))
+
+    def _apply_tray_activity(self, active: bool) -> None:
+        self._tray_operation_loading = active
+        self._refresh_tray_presentation()
+
+    def _apply_tray_status(
+        self,
+        status: TrayStatus,
+        *,
+        connection_loading: bool = False,
+    ) -> None:
+        self._tray_status = status
+        self._tray_connection_loading = connection_loading
+        self._refresh_tray_presentation()
+
+    def _refresh_tray_presentation(self) -> None:
+        if self.tray is not None:
+            self.tray.set_status(
+                self._tray_status,
+                loading=(
+                    self._tray_connection_loading or self._tray_operation_loading
+                ),
+            )
 
     def _apply_desktop_preferences(
         self,

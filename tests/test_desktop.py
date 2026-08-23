@@ -124,9 +124,20 @@ class FakeDomain:
     routing_reconciliations = 0
     autostart_reconciliations = 0
 
-    def __init__(self, _config, *, paths, notification_sink, preference_sink):
+    def __init__(
+        self,
+        _config,
+        *,
+        paths,
+        notification_sink,
+        status_sink,
+        activity_sink,
+        preference_sink,
+    ):
         self.paths = paths
         self.notification_sink = notification_sink
+        self.status_sink = status_sink
+        self.activity_sink = activity_sink
         self.preference_sink = preference_sink
         self.shutdown_calls = 0
 
@@ -157,6 +168,7 @@ class FakeTray:
         self.started = 0
         self.stopped = 0
         self.locales = []
+        self.statuses = []
 
     def start(self, **_options):
         self.started += 1
@@ -169,6 +181,9 @@ class FakeTray:
 
     def set_locale(self, locale):
         self.locales.append(locale)
+
+    def set_status(self, status, *, loading=False):
+        self.statuses.append((status, loading))
 
 
 class FakeInstance:
@@ -518,6 +533,30 @@ class DesktopApplicationTestCase(unittest.TestCase):
         callbacks[0]()
         self.assertEqual(tray.locales, ["pt-BR"])
         self.assertIs(application.tray, tray)
+
+    def test_connection_status_updates_the_tray_badge_and_animation(self):
+        application, _webview = self.application()
+        tray = FakeTray()
+        application.tray = tray
+
+        application._update_tray_status(
+            {"alpha": SimpleNamespace(status="connecting")}
+        )
+        application._update_tray_status(
+            {"alpha": SimpleNamespace(status="connected")}
+        )
+        application._update_tray_activity(True)
+        application._update_tray_activity(False)
+
+        self.assertEqual(
+            tray.statuses,
+            [
+                ("attention", True),
+                ("connected", False),
+                ("connected", True),
+                ("connected", False),
+            ],
+        )
 
     def test_only_the_approved_asset_or_dev_origin_can_use_the_bridge(self):
         application, _webview = self.application()

@@ -93,6 +93,9 @@ class IntegratedWebServerTestCase(unittest.TestCase):
             "<span class=\"menu-label\"><RefreshCw size={15} /> {t('page_reapply_action')}</span>",
             (web_source / "routes/+page.svelte").read_text(encoding="utf-8"),
         )
+        page = (web_source / "routes/+page.svelte").read_text(encoding="utf-8")
+        self.assertIn("t('page_routing_setup_action')", page)
+        self.assertIn("activeTab = 'troubleshooting'", page)
 
     def test_saved_profile_connections_expose_transactional_bundle_replacement(self):
         root = Path(__file__).resolve().parent.parent
@@ -106,6 +109,16 @@ class IntegratedWebServerTestCase(unittest.TestCase):
         self.assertIn("t('connection_settings_replacement_profile')", settings)
         self.assertIn("t('connection_settings_replacement_support')", settings)
         self.assertIn("value.set('profile', payload.profile)", http_transport)
+
+    def test_service_log_refresh_keeps_visible_loading_feedback(self):
+        root = Path(__file__).resolve().parent.parent
+        dialog = (
+            root / "web/src/lib/components/ServiceLogsDialog.svelte"
+        ).read_text(encoding="utf-8")
+
+        self.assertIn("MINIMUM_REFRESH_DURATION_MS = 1_000", dialog)
+        self.assertIn("aria-busy={loading}", dialog)
+        self.assertIn("class:spinning={loading}", dialog)
 
     def test_browser_profiles_hide_credentials_and_cards_keep_routes_with_actions(self):
         root = Path(__file__).resolve().parent.parent
@@ -123,10 +136,30 @@ class IntegratedWebServerTestCase(unittest.TestCase):
         self.assertLess(card.index("t('card_view_logs')"), card.index("t('card_delete_container')"))
         self.assertLess(card.index("t('card_debug')"), card.index("t('card_delete_container')"))
         self.assertIn("!canRestart(vpn)", card)
-        self.assertIn("{t('card_manage_routes')}</button>", card)
+        self.assertIn('class="route-action"', card)
+        self.assertIn("aria-label={t('card_manage_routes')}", card)
+        self.assertIn("<Play size={14} />", card)
+        self.assertIn("<Square size={13} />", card)
+        menu = card[card.index('<div class="menu" role="menu">'):]
+        self.assertNotIn("t('card_manage_routes')", menu)
         self.assertNotIn("critical-actions", card)
         self.assertNotIn("Leak protection", card)
         self.assertNotIn("Tunnel <b", card)
+
+    def test_clicking_outside_a_connection_card_clears_its_details(self):
+        root = Path(__file__).resolve().parent.parent
+        page = (root / "web/src/routes/+page.svelte").read_text(encoding="utf-8")
+        card = (root / "web/src/lib/components/VpnCard.svelte").read_text(
+            encoding="utf-8"
+        )
+        details = (
+            root / "web/src/lib/components/VpnDetailsPanel.svelte"
+        ).read_text(encoding="utf-8")
+
+        self.assertIn("onclick={clearFocusedVpnOutside}", page)
+        self.assertIn("focusedVpnId = '';", page)
+        self.assertIn("data-vpn-card", card)
+        self.assertIn("data-vpn-details", details)
 
     def test_workspace_uses_tabs_without_a_sidebar_and_keeps_system_checks_focused(self):
         root = Path(__file__).resolve().parent.parent
@@ -163,7 +196,11 @@ class IntegratedWebServerTestCase(unittest.TestCase):
             root / "web/src/lib/components/RouteOverlapDialog.svelte"
         ).read_text(encoding="utf-8")
 
-        self.assertIn("t('page_review_changes')", page)
+        self.assertNotIn("page_review_changes", page)
+        self.assertIn("t('page_apply_route_changes')", page)
+        self.assertIn('class="button top-route-action"', page)
+        self.assertNotIn('class="review-routes"', page)
+        self.assertIn("menuAbove={vpn.id === lastVisibleVpnId}", page)
         self.assertNotIn("Owned routes", page)
         self.assertIn("t('page_connections')", checks)
         self.assertIn("t('prerequisite_review_overlaps')", checks)
@@ -184,7 +221,7 @@ class IntegratedWebServerTestCase(unittest.TestCase):
         self.assertIn('class="application-menu"', page)
         self.assertIn("t('about_title')", page)
         self.assertIn("t('page_check_updates')", page)
-        self.assertIn("t('page_coming_soon')", page)
+        self.assertNotIn("t('page_coming_soon')", page)
         self.assertIn("t('settings_tray_label')", settings)
         self.assertIn("t('settings_login_label')", settings)
         self.assertIn("client.updateApplicationPreferences", page)

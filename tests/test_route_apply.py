@@ -393,6 +393,9 @@ class PendingClientsTestCase(unittest.TestCase):
             )
 
             self.assertEqual(RouteApplyService().pending_clients(source), ())
+            self.assertFalse(
+                RouteApplyService().has_pending_route_changes(source)
+            )
 
     def test_removing_the_last_route_marks_the_connection_pending(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -405,6 +408,24 @@ class PendingClientsTestCase(unittest.TestCase):
             source.write_text(json.dumps(document), encoding="utf-8")
 
             self.assertEqual(RouteApplyService().pending_clients(source), ("alpha",))
+            self.assertTrue(
+                RouteApplyService().has_pending_route_changes(source)
+            )
+
+    def test_removing_a_connection_keeps_its_installed_routes_pending(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            source, target = self.build(
+                temporary, [vpn_client("alpha", 1, subnets=["10.1.0.0/24"])]
+            )
+            self.install_current(source, target)
+            document = json.loads(source.read_text(encoding="utf-8"))
+            document["clients"] = []
+            source.write_text(json.dumps(document), encoding="utf-8")
+
+            self.assertEqual(RouteApplyService().pending_clients(source), ())
+            self.assertTrue(
+                RouteApplyService().has_pending_route_changes(source)
+            )
 
     def test_every_client_is_pending_without_an_installed_configuration(self):
         with tempfile.TemporaryDirectory() as temporary:

@@ -35,6 +35,7 @@ class RouteApplyStatus:
     source_current: bool
     generated_sha256: str | None
     installed_sha256: str | None
+    route_changes_pending: bool = False
 
     def to_dict(self) -> dict[str, object]:
         return asdict(self)
@@ -134,7 +135,37 @@ class RouteApplyService:
             and generated_hash is not None
             and generated_hash == installed_hash
         )
-        return RouteApplyStatus(pending, source_current, generated_hash, installed_hash)
+        return RouteApplyStatus(
+            pending,
+            source_current,
+            generated_hash,
+            installed_hash,
+            self.has_pending_route_changes(config_path),
+        )
+
+    def has_pending_route_changes(self, config_path: Path) -> bool:
+        """Distinguish deployable route edits from unrelated source drift."""
+        if self.pending_clients(config_path):
+            return True
+        settings = load_settings(config_path)
+        try:
+            installed = json.loads(settings.install_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return False
+        current_tags = {client.tag for client in settings.clients}
+        installed_tags = {
+            rule.get("outbound")
+            for rule in _objects(_section(installed, "route").get("rules"))
+            if isinstance(rule.get("outbound"), str)
+            and rule["outbound"].startswith("vpn-")
+        }
+        installed_tags.update(
+            server.get("detour")
+            for server in _objects(_section(installed, "dns").get("servers"))
+            if isinstance(server.get("detour"), str)
+            and server["detour"].startswith("vpn-")
+        )
+        return bool(installed_tags - current_tags)
 
     def pending_clients(self, config_path: Path) -> tuple[str, ...]:
         """Clients whose own routes are not in the installed configuration yet.
