@@ -23,6 +23,7 @@ from .core import (
 )
 from .errors import ServiceSetupError, TunnelBoardError
 from .routes import client_routes
+from .routing_service import routing_service_config_sha256
 from .services import native_service_logs, native_service_manager
 
 
@@ -242,11 +243,19 @@ class RouteApplyService:
 
     def _verify_activation(self, settings: Settings) -> None:
         generated = settings.source.parent / "generated" / "sing-box" / "config.json"
-        expected_hash = sha256_file(generated)
-        if expected_hash != sha256_file(settings.install_path):
+        if sha256_file(generated) != sha256_file(settings.install_path):
             raise TunnelBoardError(
                 "installed sing-box configuration does not match the generated routes"
             )
+        try:
+            installed = json.loads(settings.install_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as error:
+            raise TunnelBoardError(
+                "installed sing-box configuration is invalid"
+            ) from error
+        if not isinstance(installed, dict):
+            raise TunnelBoardError("installed sing-box configuration must be an object")
+        expected_hash = routing_service_config_sha256(installed)
         deadline = time.monotonic() + self.activation_timeout
         while time.monotonic() < deadline:
             inspection = native_service_manager(settings).inspect()

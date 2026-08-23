@@ -7,6 +7,7 @@ from unittest.mock import patch
 from tunnelboard.core import build_sing_box_config, load_settings, sha256_file
 from tunnelboard.errors import ServiceSetupError, TunnelBoardError
 from tunnelboard.route_apply import RouteApplyService
+from tunnelboard.routing_service import routing_service_config_sha256
 
 
 def config(install_path: Path):
@@ -230,6 +231,11 @@ class RouteApplyTestCase(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             target = root / "installed/config.json"
+            target.parent.mkdir(parents=True)
+            target.write_text("{}", encoding="utf-8")
+            generated = root / "generated/sing-box/config.json"
+            generated.parent.mkdir(parents=True)
+            generated.write_text("{}", encoding="utf-8")
             source = root / "clients.json"
             source.write_text(json.dumps(config(target)), encoding="utf-8")
             service = RouteApplyService(activation_timeout=0)
@@ -251,17 +257,25 @@ class RouteApplyTestCase(unittest.TestCase):
             target.write_text("{}", encoding="utf-8")
             generated = root / "generated/sing-box/config.json"
             generated.parent.mkdir(parents=True)
-            generated.write_text("{}", encoding="utf-8")
+            generated.write_text(
+                json.dumps({"label": "routing configuration"}, indent=2) + "\n",
+                encoding="utf-8",
+            )
+            target.write_bytes(generated.read_bytes())
             source = root / "clients.json"
             source.write_text(json.dumps(config(target)), encoding="utf-8")
             service = RouteApplyService(activation_timeout=0.1)
+            service_hash = routing_service_config_sha256(
+                json.loads(generated.read_text(encoding="utf-8"))
+            )
+            self.assertNotEqual(service_hash, sha256_file(generated))
             inspection = type(
                 "Inspection",
                 (),
                 {
                     "status": "ready",
                     "details": {
-                        "config_sha256": sha256_file(generated),
+                        "config_sha256": service_hash,
                         "tun_ready": True,
                         "controller_ready": True,
                         "endpoint_ready": True,

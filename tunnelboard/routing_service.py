@@ -135,6 +135,15 @@ def _read_exact(stream, length: int) -> bytes:
     return b"".join(chunks)
 
 
+def _encode_message(value: Mapping[str, Any]) -> bytes:
+    return json.dumps(value, separators=(",", ":")).encode("utf-8")
+
+
+def routing_service_config_sha256(config: Mapping[str, Any]) -> str:
+    """Hash a configuration exactly as it appears inside an apply request."""
+    return hashlib.sha256(_encode_message(config)).hexdigest()
+
+
 class RoutingServiceClient:
     def __init__(
         self,
@@ -163,9 +172,7 @@ class RoutingServiceClient:
         return connection
 
     def request(self, action: str, **payload: Any) -> dict[str, Any]:
-        request = json.dumps(
-            {"action": action, **payload}, separators=(",", ":")
-        ).encode("utf-8")
+        request = _encode_message({"action": action, **payload})
         if not 0 < len(request) <= MAX_MESSAGE_BYTES:
             raise TunnelBoardError("routing-service request is too large")
         try:
