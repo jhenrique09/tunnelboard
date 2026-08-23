@@ -5,6 +5,8 @@ import unittest
 from contextlib import redirect_stderr
 from io import StringIO
 from pathlib import Path
+from types import SimpleNamespace
+from urllib.error import URLError
 from unittest.mock import patch
 
 from tunnelboard.api import create_app_data_development_app
@@ -98,6 +100,44 @@ class DevelopmentAppDataTestCase(unittest.TestCase):
                     cwd=ROOT,
                     check=False,
                 )
+
+    def test_desktop_launcher_waits_until_vite_renders_a_page(self):
+        launcher = load_script("run-desktop-dev.py")
+
+        class Response:
+            status = 200
+
+            def read(self, _size):
+                return b"<"
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return None
+
+        attempts = iter((URLError("not ready"), Response()))
+
+        def open_page(*_args, **_kwargs):
+            result = next(attempts)
+            if isinstance(result, Exception):
+                raise result
+            return result
+
+        sleeps: list[float] = []
+        launcher.wait_for_vite(
+            SimpleNamespace(poll=lambda: None),
+            opener=open_page,
+            sleeper=sleeps.append,
+        )
+
+        self.assertEqual(sleeps, [launcher.VITE_RETRY_INTERVAL_SECONDS])
+
+    def test_desktop_launcher_does_not_open_a_webview_after_vite_exits(self):
+        launcher = load_script("run-desktop-dev.py")
+
+        with self.assertRaisesRegex(RuntimeError, "status 7"):
+            launcher.wait_for_vite(SimpleNamespace(poll=lambda: 7))
 
 
 if __name__ == "__main__":

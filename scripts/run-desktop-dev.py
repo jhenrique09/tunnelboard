@@ -13,6 +13,9 @@ import sys
 import threading
 import time
 from pathlib import Path
+from typing import Any, Callable
+from urllib.error import URLError
+from urllib.request import urlopen
 
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
@@ -30,6 +33,9 @@ IGNORED_PARTS = {
     "generated",
     "clients",
 }
+VITE_URL = "http://127.0.0.1:5173/"
+VITE_START_TIMEOUT_SECONDS = 30.0
+VITE_RETRY_INTERVAL_SECONDS = 0.1
 
 
 def terminate(process: subprocess.Popen[bytes] | None) -> None:
@@ -41,6 +47,36 @@ def terminate(process: subprocess.Popen[bytes] | None) -> None:
     except subprocess.TimeoutExpired:
         process.kill()
         process.wait(timeout=2)
+
+
+def wait_for_vite(
+    process: subprocess.Popen[bytes],
+    *,
+    url: str = VITE_URL,
+    timeout: float = VITE_START_TIMEOUT_SECONDS,
+    opener: Callable[..., Any] = urlopen,
+    clock: Callable[[], float] = time.monotonic,
+    sleeper: Callable[[float], None] = time.sleep,
+) -> None:
+    """Wait until Vite can render the SPA, not merely accept a TCP connection."""
+    deadline = clock() + timeout
+    while True:
+        returncode = process.poll()
+        if returncode is not None:
+            raise RuntimeError(f"Vite exited before becoming ready (status {returncode})")
+        remaining = deadline - clock()
+        if remaining <= 0:
+            raise RuntimeError(
+                f"Vite did not render {url} within {timeout:.0f} seconds"
+            )
+        try:
+            with opener(url, timeout=min(1.0, remaining)) as response:
+                status = int(getattr(response, "status", 200))
+                if 200 <= status < 300 and response.read(1):
+                    return
+        except (OSError, TimeoutError, URLError):
+            pass
+        sleeper(min(VITE_RETRY_INTERVAL_SECONDS, remaining))
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -109,7 +145,7 @@ def main(arguments: list[str] | None = None) -> int:
             "-m",
             "tunnelboard.desktop",
             "--dev-url",
-            "http://127.0.0.1:5173/",
+            VITE_URL,
         ]
         if options.app_data:
             command.append("--app-data")
@@ -127,7 +163,11 @@ def main(arguments: list[str] | None = None) -> int:
     for name in (signal.SIGINT, signal.SIGTERM):
         signal.signal(name, stop)
     try:
-        time.sleep(0.5)
+        try:
+            wait_for_vite(vite)
+        except RuntimeError as error:
+            print(f"Error: {error}", file=sys.stderr)
+            return 1
         desktop = start_desktop()
         while True:
             if vite.poll() is not None:
