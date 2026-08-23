@@ -135,14 +135,6 @@ export class TunnelBoardClient {
     });
   }
 
-  async installSingBox(version: string): Promise<OperationRecord> {
-    return (
-      await this.request<{ operation: OperationRecord }>('install_sing_box', {
-        confirm_version: version
-      })
-    ).operation;
-  }
-
   routeApplyStatus(): Promise<RouteApplyStatus> {
     return this.request('route_apply_status');
   }

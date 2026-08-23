@@ -1,0 +1,157 @@
+import hashlib
+import json
+import os
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from tunnelboard.app_paths import ApplicationPaths, RuntimeEnvironment
+from tunnelboard.errors import TunnelBoardError
+from tunnelboard.routing_service import (
+    RoutingServiceClient,
+    install_routing_service,
+    installation_marker_path,
+    service_endpoint,
+    verify_resources,
+)
+
+
+class RoutingServiceClientTestCase(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.root = Path(self.temporary.name)
+        self.settings = SimpleNamespace(
+            source=self.root / "clients.json",
+            sing_box_version="1.13.14",
+            install_path=self.root / "config.json",
+        )
+        self.settings.source.write_text("{}", encoding="utf-8")
+        self.paths = ApplicationPaths(
+            RuntimeEnvironment.CHECKOUT, self.root, self.root
+        )
+
+    def tearDown(self):
+        self.temporary.cleanup()
+
+    def write_resources(self):
+        directory = self.paths.routing_service.parent
+        directory.mkdir(parents=True)
+        self.paths.routing_service.write_bytes(b"routing-service")
+        self.paths.routing_service.chmod(0o500)
+        self.paths.bundled_sing_box.write_bytes(b"sing-box")
+        self.paths.bundled_sing_box.chmod(0o500)
+        catalogue = {
+            "schema_version": 1,
+            "service_protocol_version": 1,
+            "target": "darwin/arm64",
+            "routing_service": {
+                "name": "TunnelBoard Routing Service",
+                "filename": "tunnelboard-routing-service",
+                "version": "1",
+                "target": "darwin/arm64",
+                "size": self.paths.routing_service.stat().st_size,
+                "sha256": hashlib.sha256(
+                    self.paths.routing_service.read_bytes()
+                ).hexdigest(),
+            },
+            "sing_box": {
+                "name": "sing-box",
+                "filename": "sing-box",
+                "version": "1.13.14",
+                "target": "darwin/arm64",
+                "size": self.paths.bundled_sing_box.stat().st_size,
+                "sha256": hashlib.sha256(
+                    self.paths.bundled_sing_box.read_bytes()
+                ).hexdigest(),
+            },
+        }
+        self.paths.routing_service_catalogue.write_text(
+            json.dumps(catalogue), encoding="utf-8"
+        )
+        return catalogue
+
+    def test_endpoints_use_only_final_platform_identities(self):
+        self.assertEqual(
+            service_endpoint(system="Darwin"),
+            "/var/run/tunnelboard-routing-service.sock",
+        )
+        self.assertEqual(
+            service_endpoint(system="Linux"),
+            "/run/tunnelboard/routing-service.sock",
+        )
+        self.assertEqual(
+            service_endpoint(system="Windows"),
+            r"\\.\pipe\TunnelBoardRoutingService",
+        )
+
+    def test_resource_verification_checks_target_size_and_hash(self):
+        self.write_resources()
+        verified = verify_resources(self.paths, target="darwin/arm64")
+        self.assertEqual(verified["sing_box"]["version"], "1.13.14")
+
+        self.paths.bundled_sing_box.chmod(0o700)
+        self.paths.bundled_sing_box.write_bytes(b"modified")
+        with self.assertRaisesRegex(TunnelBoardError, "does not match"):
+            verify_resources(self.paths, target="darwin/arm64")
+
+    def test_resource_verification_rejects_a_symlink(self):
+        self.write_resources()
+        target = self.root / "replacement"
+        target.write_bytes(b"routing-service")
+        self.paths.routing_service.unlink()
+        self.paths.routing_service.symlink_to(target)
+
+        with self.assertRaisesRegex(TunnelBoardError, "does not match"):
+            verify_resources(self.paths, target="darwin/arm64")
+
+    def test_macos_install_stages_both_binaries_before_authorization(self):
+        self.write_resources()
+        calls = []
+        staged = {}
+
+        class Client:
+            checks = 0
+
+            def __init__(self, *_args, **_kwargs):
+                pass
+
+            def available(self):
+                self.checks += 1
+                return self.checks > 1
+
+        def runner(arguments):
+            calls.append(list(arguments))
+            staged["service"] = Path(arguments[3]).read_bytes()
+            staged["sing_box"] = Path(arguments[4]).read_bytes()
+            return subprocess.CompletedProcess(arguments, 0, "", "")
+
+        with (
+            patch(
+                "tunnelboard.routing_service.RoutingServiceClient", Client
+            ),
+            patch(
+                "tunnelboard.routing_service._owner_identity",
+                return_value=(str(os.getuid()), 0),
+            ),
+        ):
+            client = install_routing_service(
+                self.settings,
+                paths=self.paths,
+                runner=runner,
+                system="Darwin",
+                wait_timeout=0.2,
+            )
+
+        self.assertIsInstance(client, Client)
+        self.assertEqual(calls[0][:2], ["/usr/bin/osascript", "-e"])
+        self.assertEqual(staged["service"], b"routing-service")
+        self.assertEqual(staged["sing_box"], b"sing-box")
+        marker = json.loads(installation_marker_path(self.settings).read_text())
+        self.assertEqual(marker["service_protocol_version"], 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

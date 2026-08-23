@@ -4,7 +4,7 @@ from pathlib import Path
 
 from tunnelboard.app_paths import APPLICATION_DIRECTORY, APPLICATION_NAME, ApplicationPaths
 from tunnelboard.credentials import SERVICE_NAME
-from tunnelboard.macos_helper import HELPER_LABEL
+from tunnelboard.services import DARWIN_SERVICE_NAME
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -22,7 +22,7 @@ class RebrandContractTest(unittest.TestCase):
         self.assertNotEqual(current, old_root)
         self.assertEqual(current.name, "TunnelBoard")
         self.assertEqual(SERVICE_NAME, "com.tunnelboard.credentials")
-        self.assertEqual(HELPER_LABEL, "com.tunnelboard.helper")
+        self.assertEqual(DARWIN_SERVICE_NAME, "com.tunnelboard.routing-service")
 
     def test_linux_tun_name_is_explicit_and_portable(self):
         template = (ROOT / "templates/sing-box.json.tmpl").read_text(encoding="utf-8")

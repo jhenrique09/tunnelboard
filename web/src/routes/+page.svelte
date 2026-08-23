@@ -149,15 +149,18 @@
   const singBoxServiceReady = $derived(
     prerequisites?.checks.find((check) => check.id === 'sing_box_service')?.status === 'ready'
   );
-  const routingHelperUpdateRequired = $derived(
+  const routingServiceState = $derived(
+    String(prerequisites?.checks.find((check) => check.id === 'sing_box_service')?.details.service_state ?? 'not_configured')
+  );
+  const routingServiceUpdateRequired = $derived(
     prerequisites?.checks.find((check) => check.id === 'sing_box_service')?.details.service_state === 'outdated'
   );
   const containerRuntimeReady = $derived(containerRuntime?.ready === true);
-  const singBoxBinaryReady = $derived(
-    prerequisites?.checks.find((check) => check.id === 'sing_box_binary')?.status === 'ready'
+  const routingResourcesReady = $derived(
+    prerequisites?.checks.find((check) => check.id === 'routing_service_resources')?.status === 'ready'
   );
   const pendingRouteGuidance = $derived(
-    hostRoutingGuidance(singBoxBinaryReady, routingHelperUpdateRequired)
+    hostRoutingGuidance(routingResourcesReady, routingServiceUpdateRequired)
   );
   const focusedVpn = $derived(vpns.find((vpn) => vpn.id === focusedVpnId) ?? null);
   const windowControls = $derived(
@@ -191,9 +194,9 @@
 
   function hostProviderLabel(provider: HostTunProvider): string {
     const labels: Record<string, MessageId> = {
-      'macos-privileged-helper': 'host_provider_macos',
+      'macos-launchd': 'host_provider_macos',
       'linux-systemd': 'host_provider_linux',
-      'windows-service': 'host_provider_windows',
+      'windows-scm': 'host_provider_windows',
       unsupported: 'host_provider_unsupported'
     };
     return t(labels[provider.kind] ?? 'host_provider_generic');
@@ -245,15 +248,13 @@
     if (!prerequisites) return 0;
     const visibleCheckIds = new Set([
       'container_runtime',
-      'macos_helper_runtime',
-      'sing_box_binary',
+      'routing_service_resources',
       'sing_box_service',
       'tun_network',
       'vpn_route_networks'
     ]);
     let count = prerequisites.checks.filter((check) =>
       visibleCheckIds.has(check.id) &&
-      (check.id !== 'macos_helper_runtime' || prerequisites?.platform === 'Darwin') &&
       check.status !== 'ready'
     ).length;
     if (hostTun && (!hostTun.intercepts_host_applications || !hostTun.capabilities.manages_system_resolver)) {
@@ -505,34 +506,6 @@
     action?.();
   }
 
-  function installSingBox(version: string) {
-    confirmAction({
-      eyebrow: t('page_local_runtime'),
-      title: t('page_install_sing_box_title', { version }),
-      message: t('page_install_sing_box_description', { version }),
-      confirmLabel: t('page_download_install'),
-      action: () => void performSingBoxInstall(version)
-    });
-  }
-
-  async function performSingBoxInstall(version: string) {
-    checking = true;
-    failure = '';
-    try {
-      await waitForOperation(
-        await client.installSingBox(version),
-        t('page_sing_box_install_failed')
-      );
-      prerequisites = await client.prerequisites();
-    } catch (reason) {
-      activeOperation = null;
-      failureTitle = t('page_sing_box_install_failed');
-      failure = userFacingError(reason, t('page_sing_box_install_failed'));
-    } finally {
-      checking = false;
-    }
-  }
-
   function applyRoutes(force = false) {
     confirmAction({
       eyebrow: t('page_host_routing'),
@@ -582,20 +555,45 @@
   }
 
   function setupSingBoxService() {
-    const updatingHelper = routingHelperUpdateRequired;
+    const action = routingServiceState === 'outdated'
+      ? 'update'
+      : routingServiceState === 'failed'
+        ? 'repair'
+        : routingServiceState === 'stopped'
+          ? 'start'
+          : 'install';
+    const authorization = String(hostTun?.details.authorization ?? 'unsupported');
+    const authorizationMessages: Record<string, MessageId> = {
+      macos_administrator: 'page_service_authorization_macos',
+      polkit: 'page_service_authorization_linux',
+      uac: 'page_service_authorization_windows',
+      unsupported: 'page_service_authorization_generic'
+    };
+    const titles: Record<string, MessageId> = {
+      install: 'page_service_install_title',
+      update: 'page_service_update_title',
+      repair: 'page_service_repair_title',
+      start: 'page_routing_start_title'
+    };
+    const actions: Record<string, MessageId> = {
+      install: 'page_service_install_action',
+      update: 'page_service_update_action',
+      repair: 'page_service_repair_action',
+      start: 'page_routing_start_action'
+    };
     confirmAction({
       eyebrow: t('page_host_routing'),
-      title: updatingHelper ? t('page_helper_update_title') : t('page_routing_setup_title'),
-      message: updatingHelper
-        ? t('page_helper_update_description')
-        : t('page_routing_setup_description'),
-      confirmLabel: updatingHelper ? t('page_helper_update_action') : t('page_routing_setup_action'),
+      title: t(titles[action]),
+      message: action === 'start'
+        ? t('page_routing_start_description')
+        : `${t('page_service_install_description')} ${t(authorizationMessages[authorization] ?? authorizationMessages.unsupported)}`,
+      confirmLabel: t(actions[action]),
       action: () => void performRoutingServiceSetup()
     });
   }
 
   async function performRoutingServiceSetup() {
-    const updatingHelper = routingHelperUpdateRequired;
+    const updatedService = routingServiceUpdateRequired;
     let completed: OperationRecord | null = null;
     checking = true;
     failure = '';
@@ -607,9 +605,9 @@
       );
       if (completed) {
         const restarted = Number(completed.result?.restarted_connections ?? 0);
-        noticeTitle = updatingHelper ? t('page_helper_updated') : t('page_routing_ready');
-        notice = updatingHelper
-          ? t('page_helper_updated_description')
+        noticeTitle = updatedService ? t('page_service_updated') : t('page_routing_ready');
+        notice = updatedService
+          ? t('page_service_updated_description')
           : t('page_routing_ready_description');
         if (restarted > 0) {
           notice = formatPlural(
@@ -676,9 +674,9 @@
   function uninstallSingBoxService() {
     confirmAction({
       eyebrow: t('removal_eyebrow'),
-      title: t('page_helper_remove_title'),
-      message: t('page_helper_remove_description'),
-      confirmLabel: t('page_helper_remove_action'),
+      title: t('page_service_remove_title'),
+      message: t('page_service_remove_description'),
+      confirmLabel: t('page_service_remove_action'),
       danger: true,
       action: () => void performRoutingServiceUninstall()
     });
@@ -690,12 +688,12 @@
     try {
       await waitForOperation(
         await client.uninstallRoutingService(),
-        t('page_helper_remove_failed')
+        t('page_service_remove_failed')
       );
     } catch (reason) {
       activeOperation = null;
-      failureTitle = t('page_helper_remove_failed');
-      failure = userFacingError(reason, t('page_helper_remove_failed'));
+      failureTitle = t('page_service_remove_failed');
+      failure = userFacingError(reason, t('page_service_remove_failed'));
     } finally {
       try {
         prerequisites = await client.prerequisites();
@@ -1182,10 +1180,10 @@
           <div id="troubleshooting" role="tabpanel">
             <PrerequisitePanel
               report={prerequisites}
+              provider={hostTun}
               busy={checking || connectionActionsBusy}
               {checking}
               oncheck={check}
-              oninstall={installSingBox}
               onsetup={setupSingBoxService}
               onstop={stopSingBoxService}
               onuninstall={uninstallSingBoxService}

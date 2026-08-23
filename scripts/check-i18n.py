@@ -32,7 +32,6 @@ PRESENTATION_CALLS = {
     "title",
 }
 PYTHON_SURFACES = (
-    "bootstrap.py",
     "tunnelboard/core.py",
     "tunnelboard/desktop.py",
     "tunnelboard/prerequisites.py",

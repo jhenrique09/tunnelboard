@@ -6,6 +6,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from httpx import ASGITransport, AsyncClient
@@ -19,10 +20,10 @@ from tunnelboard.containers import ContainerObservation
 from tunnelboard.operations import OperationExecutor, OperationStore
 from tunnelboard.prerequisites import CheckResult, PrerequisiteReport
 from tunnelboard.preferences import ApplicationPreferences
-from tunnelboard.singbox import InstallationResult
 from tunnelboard.storage import ConfigRepository
 from tunnelboard.route_apply import RouteApplyStatus
 from tunnelboard.runtime import RuntimeAvailability
+from tunnelboard.services import NativeServiceLogs
 from tunnelboard_tunnel_contract import AuthMethod, Challenge
 
 
@@ -86,7 +87,6 @@ class ApiTestCase(unittest.IsolatedAsyncioTestCase):
             OperationStore(Path(self.temporary.name) / "data/tunnelboard.sqlite3"),
             max_workers=1,
         )
-        self.install_calls = []
         self.notifications = []
 
         class Preferences:
@@ -100,15 +100,6 @@ class ApiTestCase(unittest.IsolatedAsyncioTestCase):
                 return self.value
 
         self.preferences = Preferences()
-
-        def install_sing_box(config_path):
-            self.install_calls.append(config_path)
-            return InstallationResult(
-                "1.13.14",
-                Path(self.temporary.name) / "data/runtime/sing-box",
-                "sing-box-test.tar.gz",
-                "a" * 64,
-            )
 
         class RouteApply:
             calls = []
@@ -128,6 +119,18 @@ class ApiTestCase(unittest.IsolatedAsyncioTestCase):
         self.route_apply = RouteApply()
         self.containers = FakeContainerService()
 
+        class HostProvider:
+            installed = False
+
+            @staticmethod
+            def inspect():
+                return SimpleNamespace(state="missing")
+
+            def install(self):
+                self.installed = True
+
+        self.host_provider = HostProvider()
+
         self.app = create_app(
             self.config,
             static_directory=self.static_directory,
@@ -135,13 +138,13 @@ class ApiTestCase(unittest.IsolatedAsyncioTestCase):
             prerequisite_checker=prerequisite_report,
             operation_executor=self.executor,
             container_service=self.containers,
-            sing_box_installer=install_sing_box,
             route_apply_service=self.route_apply,
             image_builder=lambda *_args, **_kwargs: None,
             notification_sink=lambda title, message, action_url: self.notifications.append(
                 (title, message, action_url)
             ),
             preference_service=self.preferences,
+            host_tun_provider_factory=lambda _settings: self.host_provider,
         )
         self.client = AsyncClient(
             transport=ASGITransport(app=self.app),
@@ -462,31 +465,6 @@ class ApiTestCase(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(response.status_code, 422)
 
-    async def test_sing_box_install_requires_pinned_version_confirmation(self):
-        rejected = await self.client.post(
-            "/api/v1/prerequisites/install-sing-box",
-            json={"confirm_version": "1.0.0"},
-            headers=self.mutable_headers,
-        )
-        self.assertEqual(rejected.status_code, 400)
-        self.assertEqual(self.install_calls, [])
-
-        response = await self.client.post(
-            "/api/v1/prerequisites/install-sing-box",
-            json={"confirm_version": "1.13.14"},
-            headers=self.mutable_headers,
-        )
-        self.assertEqual(response.status_code, 202)
-        operation_id = response.json()["operation"]["id"]
-        for _ in range(100):
-            operation = await self.client.get(f"/api/v1/operations/{operation_id}")
-            if operation.json()["status"] in {"succeeded", "failed"}:
-                break
-            await asyncio.sleep(0.01)
-        self.assertEqual(operation.json()["status"], "succeeded")
-        self.assertEqual(operation.json()["result"]["version"], "1.13.14")
-        self.assertEqual(self.install_calls, [self.config])
-
     async def test_pending_routes_can_be_applied_asynchronously(self):
         listed = await self.client.get("/api/v1/vpns")
         self.assertTrue(listed.json()["items"][0]["routes_pending_apply"])
@@ -608,11 +586,15 @@ class ApiTestCase(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_native_service_logs_are_read_locally_with_a_bounded_tail(self):
-        self.enterContext(patch("tunnelboard.services.platform.system", return_value="Linux"))
-        log_directory = Path(self.temporary.name) / "data/logs"
-        log_directory.mkdir(parents=True, exist_ok=True)
-        (log_directory / "sing-box.log").write_text(
-            "started\nFATAL service failed\n", encoding="utf-8"
+        self.enterContext(
+            patch(
+                "tunnelboard.application.native_service_logs",
+                return_value=NativeServiceLogs(
+                    20,
+                    "started\nFATAL service failed",
+                    "FATAL service failed",
+                ),
+            )
         )
 
         response = await self.client.get("/api/v1/routing-service/logs?tail=20")

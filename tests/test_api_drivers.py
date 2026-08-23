@@ -264,7 +264,10 @@ class DriverApiTestCase(unittest.IsolatedAsyncioTestCase):
         payload = (await self.client.get("/api/v1/host-tun-provider")).json()
         self.assertIn("intercepts_host_applications", payload)
         self.assertIn("manages_system_resolver", payload["capabilities"])
-        self.assertIn("requires_administrator_once", payload["capabilities"])
+        self.assertIn("requires_elevation", payload["capabilities"])
+        self.assertIn("can_install", payload["capabilities"])
+        self.assertIn("can_update", payload["capabilities"])
+        self.assertIn("can_uninstall", payload["capabilities"])
 
     # --------------------------------------------------------------- create
 

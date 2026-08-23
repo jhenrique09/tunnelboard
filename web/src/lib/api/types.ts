@@ -111,7 +111,11 @@ export interface HostTunProvider {
   intercepts_host_applications: boolean;
   capabilities: {
     manages_system_resolver: boolean;
-    requires_administrator_once: boolean;
+    can_install: boolean;
+    can_update: boolean;
+    can_uninstall: boolean;
+    requires_elevation: boolean;
+    resolver_mode: string;
   };
   details: Record<string, unknown>;
 }

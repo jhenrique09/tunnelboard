@@ -22,17 +22,18 @@ All commands must be run from the repository root unless stated otherwise.
 - Linux container support with `NET_ADMIN` and `/dev/net/tun` for real VPN use;
 - a few GiB of free disk space if you intend to build driver images locally, which
   is the checkout workflow; packaged desktop releases carry verified image archives.
-- macOS only: Apple Command Line Tools, whose protected system Python runtime is
-  used to isolate the privileged helper from the project virtual environment.
+- Go 1.24 when building a desktop artifact or the native routing service;
 - Windows desktop: the Microsoft Edge WebView2 Evergreen Runtime;
-- Linux desktop: GTK 3, WebKitGTK 4.1, and an Ayatana AppIndicator implementation.
+- Linux desktop: GTK 3, WebKitGTK 4.1, an Ayatana AppIndicator implementation, a
+  graphical polkit agent, systemd, and systemd-resolved.
 
-The prerequisite checker can install the pinned sing-box binary into local project
-storage. It does not install a container runtime, start a native service, or expose
-the application outside loopback. On macOS, TUN creation requires elevated
-permission. The explicit routing-service setup installs a restricted root helper
-after a standard administrator prompt; the web API remains unprivileged and never
-receives or stores the administrator password. Homebrew is not required.
+Every desktop artifact contains exactly one TunnelBoard Routing Service v1 executable
+and one official precompiled sing-box 1.13.14 executable for its native target. The
+application verifies both against the embedded catalogue and never downloads,
+compiles, discovers on `PATH`, or adopts sing-box at runtime. Explicit service setup
+installs both protected executables after the operating system presents its native
+authorization UI. The application remains unprivileged and never receives, stores,
+or logs administrator credentials.
 
 ## 1. Prepare the environment
 
@@ -52,75 +53,30 @@ py -m venv .venv
 npm --prefix web ci
 ```
 
-Run the read-only checks:
+Start the application and open **System health** to run the read-only prerequisite
+checks. A source checkout intentionally has no generated native payload; the native
+payload is assembled and verified by `scripts/build-desktop.py` for the current host.
 
-```bash
-.venv/bin/python bootstrap.py check
-```
+In a packaged desktop build, choose **Install routing service**. The same UI flow is
+available on every supported target:
 
-Use this command on Windows instead:
+- macOS uses an administrator approval prompt and installs a launchd LaunchDaemon;
+- Ubuntu uses the graphical polkit agent and installs a hardened systemd unit;
+- Windows uses UAC and installs a real Windows SCM service.
 
-```powershell
-.venv\Scripts\python.exe bootstrap.py check
-```
+Installation and route activation are separate transactions. If service installation
+succeeds but saved routes cannot be activated, TunnelBoard reports **service ready,
+routing failed** and leaves the service available for repair. Normal apply, stop,
+status, and log requests use authenticated local IPC and do not elevate.
 
-If sing-box is missing, install only the configured, checksum-verified version into
-the ignored local `data/runtime/` directory:
+Use **Stop routing** to stop sing-box and remove only TunnelBoard-owned resolver
+state while keeping the routing daemon installed. Use **Remove routing service** to
+stop routing, unregister the operating-system service, and remove its protected
+service and sing-box copies. AppData, imported profiles, credentials, driver images,
+and the local database are retained.
 
-```bash
-.venv/bin/python bootstrap.py install-sing-box --yes
-```
-
-The managed sing-box configuration is stored at
-`data/runtime/sing-box/config.json` on every platform unless
-`sing_box.install_path` explicitly overrides it. On macOS, the helper copies the
-validated binary and active configuration into root-owned storage under
-`/Library/Application Support/TunnelBoard/`; service logs are kept in
-`/Library/Logs/TunnelBoard/` and remain readable through the TunnelBoard UI.
-
-Linux and Windows already use platform-specific service adapters, but only the
-macOS privileged helper is provisioned automatically. Linux expects an existing
-`tunnelboard-sing-box.service` systemd unit; Windows expects an existing
-`TunnelBoardSingBox` service backed by a suitable service wrapper.
-
-You can install the helper separately without activating routes:
-
-```bash
-.venv/bin/python bootstrap.py install-routing-helper
-```
-
-Alternatively, **Set up routing service** in the UI installs it and activates the
-current routes in one explicit operation. macOS presents the administrator prompt
-directly; no password is sent to FastAPI.
-
-The installer stages only the packaged helper source and pinned sing-box binary in
-a private `/private/tmp` directory before showing the prompt. This avoids macOS
-privacy restrictions on elevated access to projects under `Documents`; the staging
-directory is removed immediately after the installer command returns.
-
-Applying routes also writes an `/etc/resolver/<domain>` file per tunnel-only name —
-local aliases and client domains with an `internal_dns`. Without it macOS asks the
-LAN resolver, which never reaches the tunnel, and names like `alias.internal` fail
-to resolve. Stopping the service removes the files; every other domain keeps using
-the machine's normal resolver throughout.
-
-To turn routing off, use **Stop routing service** in the UI or
-`.venv/bin/python tunnelboard.py deactivate`. The helper stays installed, so activating the
-routes again needs no administrator prompt. To remove the helper entirely, use
-**Remove routing helper** or:
-
-```bash
-.venv/bin/python bootstrap.py uninstall-routing-helper
-```
-
-sing-box writes every level to stderr and leaves stdout empty, so both streams go to
-one `sing-box.log` and the UI shows a single chronological stream. Only genuine
-`ERROR` and `FATAL` lines are reported as the latest service error.
-
-When the installed helper answers with a different protocol version than this build
-expects, the **Host routing service** card reads **Update required**, shows both versions,
-and offers **Update routing helper**. A helper that does not answer at all is a
-different state and still reads as failed or not installed.
+The installed service version is independent from the desktop application version.
+This implementation uses routing service version `1` and local protocol version `1`.
 
 ## 2. Build the driver images
 
@@ -160,8 +116,8 @@ first because `--saml-login` landed in 1.22 and the distributions ship older, th
 second because it needs OpenVPN's control-channel buffer patched to carry an Entra
 access token.
 
-Building is an explicit operator action. It is never part of repository validation,
-and `bootstrap.py check` does not do it.
+Building is an explicit operator action. It is never part of repository validation
+or a read-only prerequisite check.
 
 ### What the build actually does
 
@@ -259,10 +215,11 @@ Its driver and allocated SOCKS port do not change. Saving removes the stopped
 container so the next **Start** recreates it with the edited configuration; routes
 and the imported bundle remain local and are preserved.
 
-On macOS, an installed privileged helper starts under `launchd`. After routes have
-been applied once, its enabled state persists and it relaunches sing-box after a
-restart. Choosing **Only sing-box** disables that persisted state until routes are
-applied again. Tray autostart is independent and starts only at graphical login.
+On macOS, the installed TunnelBoard Routing Service starts under `launchd`. After
+routes have been applied once, its enabled state persists and it relaunches sing-box
+after a restart. Choosing **Only sing-box** disables that persisted state until
+routes are applied again. Tray autostart is independent and starts only at graphical
+login.
 
 To run the integrated server without a tray:
 
@@ -402,9 +359,11 @@ npm --prefix web ci
 On Windows, replace `.venv/bin/python` with
 `.venv\Scripts\python.exe`. The command builds the Svelte SPA, produces or consumes
 all four driver image archives for the native architecture, generates the immutable
-Python catalogue, freezes the onedir application, runs its safe diagnostic, packages
-it, and verifies the final artifact. It does not start a VPN, create a TUN interface,
-alter routes, install the helper, or restart a service.
+Python catalogue, compiles TunnelBoard Routing Service v1, downloads only the official
+build-time sing-box release asset after verifying its published checksum, freezes the
+onedir application, runs its safe diagnostic, packages it, and verifies the final
+artifact. It does not start a VPN, create a TUN interface, alter routes, install the
+routing service, or restart a service.
 
 The output contains the package plus `SHA256SUMS`, SBOM, notices, and a build manifest.
 Verify it again on the same native platform with:

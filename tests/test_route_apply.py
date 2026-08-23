@@ -227,25 +227,23 @@ class RouteApplyTestCase(unittest.TestCase):
             self.assertEqual(reloads, 1)
 
     def test_activation_timeout_includes_the_latest_native_service_error(self):
-        self.enterContext(patch("tunnelboard.services.platform.system", return_value="Linux"))
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             target = root / "installed/config.json"
             source = root / "clients.json"
             source.write_text(json.dumps(config(target)), encoding="utf-8")
-            log_directory = root / "data/logs"
-            log_directory.mkdir(parents=True)
-            (log_directory / "sing-box.log").write_text(
-                "FATAL invalid runtime configuration\n", encoding="utf-8"
-            )
             service = RouteApplyService(activation_timeout=0)
 
-            with self.assertRaisesRegex(
-                TunnelBoardError, "FATAL invalid runtime configuration"
+            with (
+                patch("tunnelboard.route_apply.native_service_logs") as logs,
+                self.assertRaisesRegex(
+                    TunnelBoardError, "FATAL invalid runtime configuration"
+                ),
             ):
+                logs.return_value.last_error = "FATAL invalid runtime configuration"
                 service._verify_activation(load_settings(source))
 
-    def test_macos_activation_uses_the_local_api_as_readiness_signal(self):
+    def test_activation_requires_the_service_reported_readiness_conjunction(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             target = root / "installed/config.json"
@@ -257,15 +255,26 @@ class RouteApplyTestCase(unittest.TestCase):
             source = root / "clients.json"
             source.write_text(json.dumps(config(target)), encoding="utf-8")
             service = RouteApplyService(activation_timeout=0.1)
+            inspection = type(
+                "Inspection",
+                (),
+                {
+                    "status": "ready",
+                    "details": {
+                        "config_sha256": sha256_file(generated),
+                        "tun_ready": True,
+                        "controller_ready": True,
+                        "endpoint_ready": True,
+                    },
+                },
+            )()
+            manager = type("Manager", (), {"inspect": lambda self: inspection})()
 
-            with (
-                patch("tunnelboard.route_apply.platform.system", return_value="Darwin"),
-                patch("tunnelboard.route_apply.socket_reachable", return_value=True),
-                patch("tunnelboard.route_apply.tun_interface_state") as tun_state,
+            with patch(
+                "tunnelboard.route_apply.native_service_manager",
+                return_value=manager,
             ):
                 service._verify_activation(load_settings(source))
-
-            tun_state.assert_not_called()
 
 
 if __name__ == "__main__":

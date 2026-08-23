@@ -15,19 +15,17 @@ from pathlib import Path
 from typing import Callable, Sequence
 
 from .core import (
-    SUPPORTED_SING_BOX_VERSION,
     Settings,
     load_settings,
     local_interface_networks,
-    parse_sing_box_version,
 )
+from .app_paths import ApplicationPaths, DEFAULT_PATHS, RuntimeEnvironment
 from .credentials import CredentialStore, CredentialStoreReadiness, create_credential_store
 from .errors import TunnelBoardError
-from .macos_helper import trusted_system_python
 from .localization import effective_locale, localize, message
 from .runtime import RuntimeAdapter, inspect_runtime_availability, resolve_runtime
+from .routing_service import verify_resources
 from .services import native_service_logs, native_service_manager
-from .singbox import find_sing_box_binary
 
 
 @dataclass(frozen=True)
@@ -171,9 +169,15 @@ def check_prerequisites(
     runner: CommandRunner = command_runner,
     runtime_resolver: RuntimeResolver | None = None,
     credential_store: CredentialStore | None = None,
+    paths: ApplicationPaths | None = None,
 ) -> PrerequisiteReport:
     checks: list[CheckResult] = []
     project_root = config_path.resolve().parent
+    selected_paths = paths or ApplicationPaths(
+        RuntimeEnvironment.CHECKOUT,
+        DEFAULT_PATHS.resources_root,
+        project_root,
+    )
     system = platform.system()
     architecture = platform.machine()
 
@@ -226,30 +230,6 @@ def check_prerequisites(
             expected_version=">=3.10",
         )
     )
-
-    if system == "Darwin":
-        try:
-            helper_python = trusted_system_python()
-        except TunnelBoardError as error:
-            checks.append(
-                CheckResult(
-                    "macos_helper_runtime",
-                    "missing",
-                    True,
-                    str(error),
-                    "Install the Apple Command Line Tools to provide the protected "
-                    "system Python runtime.",
-                )
-            )
-        else:
-            checks.append(
-                CheckResult(
-                    "macos_helper_runtime",
-                    "ready",
-                    True,
-                    f"Protected helper runtime available at {helper_python}",
-                )
-            )
 
     writable = os.access(project_root, os.R_OK | os.W_OK) and os.access(
         project_root / "clients", os.R_OK | os.W_OK
@@ -318,36 +298,29 @@ def check_prerequisites(
             )
         )
 
-    expected_sing_box = settings.sing_box_version if settings else SUPPORTED_SING_BOX_VERSION
-    binary = find_sing_box_binary(project_root, expected_sing_box)
-    if not binary:
+    try:
+        resource_catalogue = verify_resources(selected_paths)
+    except TunnelBoardError as error:
         checks.append(
             CheckResult(
-                "sing_box_binary",
+                "routing_service_resources",
                 "missing",
                 True,
-                "sing-box is not installed",
-                "Run bootstrap.py install-sing-box.",
-                expected_version=expected_sing_box,
+                str(error),
+                "Use a complete TunnelBoard desktop build for this platform.",
             )
         )
     else:
-        version_result = runner([binary, "version"])
-        try:
-            detected = parse_sing_box_version(version_result.stdout) if version_result.returncode == 0 else None
-        except TunnelBoardError:
-            detected = None
-        exact = detected == expected_sing_box
         checks.append(
             CheckResult(
-                "sing_box_binary",
-                "ready" if exact else "incompatible",
+                "routing_service_resources",
+                "ready",
                 True,
-                f"sing-box {detected} detected at {binary}" if detected else "sing-box version could not be verified",
-                None if exact else "Install the pinned sing-box version with bootstrap.py install-sing-box.",
-                detected_version=detected,
-                expected_version=expected_sing_box,
-                details={"binary": binary},
+                "Bundled routing service and sing-box resources are verified",
+                details={
+                    "service_version": resource_catalogue["routing_service"]["version"],
+                    "sing_box_version": resource_catalogue["sing_box"]["version"],
+                },
             )
         )
 
@@ -358,9 +331,10 @@ def check_prerequisites(
                 settings,
                 system=system,
                 runner=runner,
+                paths=selected_paths,
             ).inspect()
             native_service_running = service.status == "ready"
-            last_error = native_service_logs(settings).last_error
+            last_error = native_service_logs(settings, paths=selected_paths).last_error
             checks.append(
                 CheckResult(
                     "sing_box_service",

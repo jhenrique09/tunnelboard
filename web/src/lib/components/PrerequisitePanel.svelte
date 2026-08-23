@@ -1,18 +1,18 @@
 <script lang="ts">
   import { ArrowLeftRight, ChevronRight } from '@lucide/svelte';
-  import type { CheckResult, PrerequisiteReport, VpnRouteOverlap } from '$lib/api/types';
-  import { helperUpdateCopy } from '$lib/vpnTypes';
+  import type { CheckResult, HostTunProvider, PrerequisiteReport, VpnRouteOverlap } from '$lib/api/types';
+  import { serviceUpdateCopy } from '$lib/vpnTypes';
   import StatusBadge from './StatusBadge.svelte';
   import { formatList, formatNumber, t, type MessageId } from '$lib/i18n';
 
   let {
-    report, busy, checking, oncheck, oninstall, onsetup, onstop, onuninstall, onlogs, onoverlaps
+    report, provider, busy, checking, oncheck, onsetup, onstop, onuninstall, onlogs, onoverlaps
   }: {
     report: PrerequisiteReport;
+    provider: HostTunProvider | null;
     busy: boolean;
     checking: boolean;
     oncheck: () => void;
-    oninstall: (version: string) => void;
     onsetup: () => void;
     onstop: () => void;
     onuninstall: () => void;
@@ -22,15 +22,12 @@
 
   const hiddenCheckIds = new Set([
     'platform', 'python', 'local_storage', 'disk_space',
-    'configuration', 'local_ports', 'sing_box_binary', 'sing_box_service'
+    'configuration', 'local_ports', 'routing_service_resources', 'sing_box_service'
   ]);
-  const singBoxBinary = $derived(report.checks.find((check) => check.id === 'sing_box_binary'));
+  const bundledResources = $derived(report.checks.find((check) => check.id === 'routing_service_resources'));
   const singBoxService = $derived(report.checks.find((check) => check.id === 'sing_box_service'));
-  const helperRuntime = $derived(report.checks.find((check) => check.id === 'macos_helper_runtime'));
   const visibleChecks = $derived(report.checks.filter((check) =>
     !hiddenCheckIds.has(check.id) &&
-    (check.id !== 'macos_helper_runtime' ||
-      (report.platform === 'Darwin' && check.status !== 'ready')) &&
     (check.id !== 'credential_vault' || check.status !== 'ready')
   ));
   const routeOverlaps = $derived.by(() => {
@@ -51,9 +48,9 @@
     if (singBoxService?.status === 'incompatible') return 'failed';
     return 'not_configured';
   });
-  const helperInstalled = $derived(report.platform === 'Darwin' && serviceState !== 'not_configured');
-  const installedHelperVersion = $derived(singBoxService?.details.helper_version);
-  const expectedHelperVersion = $derived(singBoxService?.details.expected_helper_version);
+  const serviceInstalled = $derived(serviceState !== 'not_configured');
+  const installedServiceVersion = $derived(singBoxService?.details.service_version);
+  const expectedServiceVersion = $derived(singBoxService?.details.expected_service_version);
   const serviceBadgeStatus = $derived(
     serviceState === 'running' ? 'ready' :
     serviceState === 'stopped' || serviceState === 'outdated' ? 'warning' :
@@ -68,7 +65,7 @@
   function checkTitle(check: CheckResult): string {
     const labels: Record<string, MessageId> = {
       container_runtime: 'prerequisite_container_runtime',
-      macos_helper_runtime: 'prerequisite_macos_runtime',
+      routing_service_resources: 'prerequisite_routing_resources',
       tun_network: 'prerequisite_tun_network',
       vpn_route_networks: 'prerequisite_route_compatibility'
     };
@@ -83,10 +80,10 @@
           })
         : t('prerequisite_runtime_unavailable');
     }
-    if (check.id === 'macos_helper_runtime') {
+    if (check.id === 'routing_service_resources') {
       return check.status === 'ready'
-        ? t('prerequisite_macos_runtime_ready')
-        : t('prerequisite_macos_runtime_missing');
+        ? t('prerequisite_routing_resources_ready')
+        : t('prerequisite_routing_resources_missing');
     }
     if (check.id === 'tun_network') {
       return check.status === 'ready'
@@ -103,18 +100,18 @@
 
   function checkRemediation(check: CheckResult): string {
     if (check.id === 'container_runtime') return t('prerequisite_runtime_remediation');
-    if (check.id === 'macos_helper_runtime') return t('prerequisite_macos_runtime_remediation');
+    if (check.id === 'routing_service_resources') return t('prerequisite_routing_resources_remediation');
     if (check.id === 'tun_network') return t('prerequisite_tun_remediation');
     if (check.id === 'vpn_route_networks') return t('prerequisite_routes_remediation');
     return t('prerequisite_generic_remediation');
   }
 
-  function singBoxBinaryMessage(): string {
-    if (!singBoxBinary) return t('status_not_checked');
-    if (singBoxBinary.status === 'ready' && singBoxBinary.detected_version) {
-      return t('prerequisite_version', { version: singBoxBinary.detected_version });
+  function bundledSingBoxMessage(): string {
+    if (!bundledResources) return t('status_not_checked');
+    if (bundledResources.status === 'ready' && bundledResources.details.sing_box_version) {
+      return t('prerequisite_version', { version: String(bundledResources.details.sing_box_version) });
     }
-    return singBoxBinary.status === 'missing'
+    return bundledResources.status === 'missing'
       ? t('prerequisite_sing_box_missing')
       : t('prerequisite_sing_box_incompatible');
   }
@@ -159,7 +156,7 @@
     <div class="service-facts">
       <div>
         <small>sing-box</small>
-        <strong>{singBoxBinaryMessage()}</strong>
+        <strong>{bundledSingBoxMessage()}</strong>
       </div>
       <div>
         <small>{t('prerequisite_routing_status')}</small>
@@ -167,8 +164,8 @@
       </div>
       {#if serviceState === 'outdated'}
         <div class="attention-fact">
-          <small>{t('prerequisite_helper_version')}</small>
-          <strong>{helperUpdateCopy(installedHelperVersion, expectedHelperVersion)}</strong>
+          <small>{t('prerequisite_service_version')}</small>
+          <strong>{serviceUpdateCopy(installedServiceVersion, expectedServiceVersion)}</strong>
         </div>
       {/if}
       {#if (serviceState === 'failed' || serviceState === 'stopped') && singBoxService?.details.last_error}
@@ -181,25 +178,25 @@
 
     <div class="service-actions">
       <div class="primary-actions">
-        {#if singBoxBinary && singBoxBinary.status !== 'ready' && singBoxBinary.expected_version}
-          <button class="button" disabled={busy} onclick={() => oninstall(singBoxBinary.expected_version ?? '')}>{t('prerequisite_install_sing_box', { version: singBoxBinary.expected_version })}</button>
-        {:else if singBoxBinary?.status === 'ready' && serviceState !== 'running' && report.platform === 'Darwin'}
-          <button class="button" disabled={busy || helperRuntime?.status !== 'ready'} title={helperRuntime && helperRuntime.status !== 'ready' ? checkRemediation(helperRuntime) : undefined} onclick={onsetup}>
-            {serviceState === 'outdated' ? t('prerequisite_update_helper') : serviceState === 'failed' ? t('prerequisite_repair_helper') : t('prerequisite_setup_service')}
+        {#if bundledResources?.status !== 'ready'}
+          <p class="remediation">{t('prerequisite_routing_resources_remediation')}</p>
+        {:else if serviceState !== 'running' && provider && (provider.capabilities.can_install || provider.capabilities.can_update)}
+          <button class="button" disabled={busy} onclick={onsetup}>
+            {serviceState === 'outdated' ? t('prerequisite_update_service') : serviceState === 'failed' ? t('prerequisite_repair_service') : serviceState === 'stopped' ? t('prerequisite_start_routing') : t('prerequisite_install_service')}
           </button>
-        {:else if singBoxBinary?.status === 'ready' && serviceState !== 'running'}
+        {:else if bundledResources?.status === 'ready' && serviceState !== 'running'}
           <p class="remediation">{t('prerequisite_service_remediation')}</p>
         {:else if serviceState === 'running'}
           <p class="active-copy">{t('prerequisite_routing_active')}</p>
         {/if}
-        {#if singBoxBinary?.status === 'ready'}
+        {#if serviceInstalled}
           <button class="button secondary compact" disabled={busy} onclick={onlogs}>{t('card_view_logs')}</button>
         {/if}
       </div>
-      {#if helperInstalled}
+      {#if serviceInstalled && provider?.capabilities.can_uninstall}
         <div class="service-management">
           {#if serviceState === 'running'}<button class="text-action" disabled={busy} onclick={onstop}>{t('page_routing_stop_action')}</button>{/if}
-          <button class="text-action danger" disabled={busy} onclick={onuninstall}>{t('page_helper_remove_action')}</button>
+          <button class="text-action danger" disabled={busy} onclick={onuninstall}>{t('page_service_remove_action')}</button>
         </div>
       {/if}
     </div>

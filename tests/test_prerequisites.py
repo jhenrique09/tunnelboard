@@ -40,6 +40,11 @@ class RecordingRunner:
         return subprocess.CompletedProcess(arguments, 0, "", "")
 
 
+class ReadyCredentialStore:
+    def readiness(self):
+        return CredentialStoreReadiness.AVAILABLE
+
+
 class PrerequisiteTestCase(unittest.TestCase):
     def setUp(self):
         class ReadyService:
@@ -57,8 +62,17 @@ class PrerequisiteTestCase(unittest.TestCase):
             return_value=ReadyService(),
         )
         self.service_patcher.start()
+        self.resources_patcher = patch(
+            "tunnelboard.prerequisites.verify_resources",
+            return_value={
+                "routing_service": {"version": "dev"},
+                "sing_box": {"version": "1.13.14"},
+            },
+        )
+        self.resources_patcher.start()
 
     def tearDown(self):
+        self.resources_patcher.stop()
         self.service_patcher.stop()
 
     def make_project(self, temporary):
@@ -123,10 +137,6 @@ class PrerequisiteTestCase(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             config = self.make_project(temporary)
             with (
-                patch(
-                    "tunnelboard.prerequisites.find_sing_box_binary",
-                    return_value="/local/sing-box",
-                ),
                 patch("tunnelboard.prerequisites.local_interface_networks", return_value=()),
                 patch("tunnelboard.prerequisites._port_available", return_value=True),
             ):
@@ -134,6 +144,7 @@ class PrerequisiteTestCase(unittest.TestCase):
                     config,
                     runner=runner,
                     runtime_resolver=lambda _preference: runtime,
+                    credential_store=ReadyCredentialStore(),
                 )
         checks = {check.id: check for check in report.checks}
         self.assertNotIn("container_capabilities", checks)
@@ -195,10 +206,6 @@ class PrerequisiteTestCase(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             config = self.make_project_with_client(temporary)
             with (
-                patch(
-                    "tunnelboard.prerequisites.find_sing_box_binary",
-                    return_value="/local/sing-box",
-                ),
                 patch("tunnelboard.prerequisites.local_interface_networks", return_value=()),
                 patch(
                     "tunnelboard.prerequisites._port_available",
@@ -224,10 +231,6 @@ class PrerequisiteTestCase(unittest.TestCase):
             config = self.make_project(temporary)
             with (
                 patch("tunnelboard.prerequisites.platform.system", return_value="Darwin"),
-                patch(
-                    "tunnelboard.prerequisites.find_sing_box_binary",
-                    return_value="/local/sing-box",
-                ),
                 patch(
                     "tunnelboard.prerequisites.local_interface_networks",
                     return_value=(ipaddress.ip_network("172.19.0.0/30"),),
@@ -263,10 +266,6 @@ class PrerequisiteTestCase(unittest.TestCase):
             ]
             config.write_text(json.dumps(document), encoding="utf-8")
             with (
-                patch(
-                    "tunnelboard.prerequisites.find_sing_box_binary",
-                    return_value="/local/sing-box",
-                ),
                 patch(
                     "tunnelboard.prerequisites.local_interface_networks",
                     return_value=(
@@ -311,7 +310,6 @@ class PrerequisiteTestCase(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             config = self.make_project_with_client(temporary)
             with (
-                patch("tunnelboard.prerequisites.find_sing_box_binary", return_value=None),
                 patch("tunnelboard.prerequisites.local_interface_networks", return_value=()),
                 patch(
                     "tunnelboard.prerequisites._port_available",

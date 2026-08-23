@@ -64,7 +64,6 @@ class DesktopBridge:
             "host_tun_provider": lambda _payload: application.host_tun_provider_info(),
             "prerequisites": lambda _payload: application.prerequisites(),
             "check_prerequisites": self._check_prerequisites,
-            "install_sing_box": self._install_sing_box,
             "vpn_snapshot": lambda _payload: application.vpn_snapshot(),
             "wait_vpn_status": self._wait_vpn_status,
             "compose_logs": self._compose_logs,
@@ -407,11 +406,6 @@ class DesktopBridge:
             show_in_tray=self._boolean(payload["show_in_tray"], "show_in_tray"),
             start_at_login=self._boolean(payload["start_at_login"], "start_at_login"),
             locale=locale,
-        )
-
-    def _install_sing_box(self, payload):
-        return self.application.install_sing_box(
-            self._string(payload.get("confirm_version"), "confirm_version", 32)
         )
 
     def _compose_logs(self, payload):

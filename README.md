@@ -42,8 +42,9 @@ companion `tunnelboard-docs` repository. The primary references are
   never pulled as a startup fallback or published by this project.
 - The local web application listens on loopback only. The pywebview desktop process
   imports no HTTP application framework and exposes no API listener.
-- On macOS, privileged TUN operations go through the restricted
-  `com.tunnelboard.helper`; the application never receives administrator credentials.
+- Privileged TUN operations go through TunnelBoard Routing Service v1: launchd on
+  macOS, systemd on Ubuntu, and the Windows Service Control Manager on Windows. The
+  application never receives administrator credentials.
 
 TunnelBoard recognizes only its current `tunnelboard*` runtime resources and
 `com.tunnelboard` platform identities. It does not import, adopt, mutate, or delete
@@ -84,14 +85,16 @@ or the local database.
 - Python 3.10 or newer;
 - Docker Compose v2, Docker-compatible OrbStack, or a validated Podman setup;
 - Node.js and npm for frontend development;
-- the pinned sing-box `1.13.14` release;
+- the pinned sing-box `1.13.14` release embedded in packaged desktop artifacts;
 - a native credential backend: Keychain on macOS, Credential Manager on Windows, or
   Secret Service in the Linux graphical session;
-- Apple Command Line Tools on macOS when installing the restricted helper.
+- Go 1.24 only when building native desktop artifacts from source.
 
-TunnelBoard never silently installs the container runtime, a native service, or the
-privileged helper. Installing the pinned sing-box binary and configuring host routing
-are separate, explicit operator actions.
+TunnelBoard never silently installs the container runtime or its native routing
+service. Each desktop artifact carries exactly one native service v1 executable and
+one matching official precompiled sing-box executable. Explicit setup verifies and
+installs both together; runtime download, compilation, `PATH` discovery, and adoption
+of a host sing-box installation are forbidden.
 
 ## Repository layout
 
@@ -103,6 +106,7 @@ drivers/
   plugins/               OpenVPN, Fortinet, Azure, and Pangolin plugins
   images/                local-only driver image definitions
 web/                     SvelteKit static SPA
+routing-service/         portable Go service and native platform adapters
 templates/               generated Compose and sing-box templates
 packaging/               desktop metadata, icons, notices, and PyInstaller spec
 scripts/                 browser, desktop, build, and verification entry points
@@ -236,7 +240,8 @@ python3 tunnelboard.py host-tun
 python3 tunnelboard.py install
 python3 tunnelboard.py reload
 python3 tunnelboard.py deactivate
-python3 tunnelboard.py uninstall-service
+python3 tunnelboard.py install-routing-service
+python3 tunnelboard.py uninstall-routing-service
 ```
 
 Interactive answers are JSON read from stdin. Do not place them in the argument list:

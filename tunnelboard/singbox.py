@@ -1,16 +1,12 @@
-"""Pinned sing-box binary discovery and local installation."""
+"""Build-time retrieval and verification of the pinned official sing-box release."""
 
 from __future__ import annotations
 
 import hashlib
 import io
 import json
-import os
 import platform
-import shutil
-import stat
 import tarfile
-import tempfile
 import urllib.request
 import zipfile
 from dataclasses import dataclass
@@ -33,16 +29,7 @@ class ReleaseAsset:
     size: int
 
 
-@dataclass(frozen=True)
-class InstallationResult:
-    version: str
-    binary: Path
-    asset: str
-    sha256: str
-
-
 Fetcher = Callable[[str], bytes]
-Verifier = Callable[[Path], None]
 
 
 def url_fetcher(url: str) -> bytes:
@@ -124,18 +111,6 @@ def release_asset(
     raise TunnelBoardError(f"sing-box release v{version} does not contain {expected_name}")
 
 
-def managed_binary_path(project_root: Path, version: str) -> Path:
-    filename = "sing-box.exe" if platform.system() == "Windows" else "sing-box"
-    return project_root / "data" / "runtime" / "sing-box" / version / filename
-
-
-def find_sing_box_binary(project_root: Path, version: str) -> str | None:
-    managed = managed_binary_path(project_root, version)
-    if managed.is_file():
-        return str(managed)
-    return shutil.which("sing-box")
-
-
 def _binary_from_tar(archive: bytes) -> bytes:
     try:
         with tarfile.open(fileobj=io.BytesIO(archive), mode="r:gz") as bundle:
@@ -189,40 +164,3 @@ def extract_binary(asset: ReleaseAsset, archive: bytes) -> bytes:
     if len(binary) > MAX_BINARY_SIZE:
         raise TunnelBoardError("sing-box binary exceeds the allowed size")
     return binary
-
-
-def install_sing_box(
-    project_root: Path,
-    version: str,
-    fetcher: Fetcher = url_fetcher,
-    system: str | None = None,
-    machine: str | None = None,
-    verifier: Verifier | None = None,
-) -> InstallationResult:
-    asset = release_asset(version, fetcher, system, machine)
-    archive = fetcher(asset.url)
-    binary = extract_binary(asset, archive)
-    destination = managed_binary_path(project_root, version)
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    descriptor, temporary_name = tempfile.mkstemp(
-        prefix=f".{destination.name}.", dir=destination.parent
-    )
-    temporary = Path(temporary_name)
-    try:
-        with os.fdopen(descriptor, "wb") as stream:
-            stream.write(binary)
-            stream.flush()
-            os.fsync(stream.fileno())
-        temporary.chmod(
-            stat.S_IRUSR | stat.S_IWUSR | stat.S_IXUSR | stat.S_IRGRP | stat.S_IXGRP
-        )
-        if verifier:
-            verifier(temporary)
-        if destination.exists():
-            backup = destination.with_name(f"{destination.name}.previous")
-            shutil.copy2(destination, backup)
-        os.replace(temporary, destination)
-    except Exception:
-        temporary.unlink(missing_ok=True)
-        raise
-    return InstallationResult(version, destination, asset.name, asset.sha256)

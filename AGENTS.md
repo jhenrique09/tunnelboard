@@ -80,8 +80,8 @@ evidence; it belongs to the future desktop shell, under its own review.
   elevation. If no configured VPN container is running, deactivate it first so VPN
   routes managed by TunnelBoard are removed before sing-box starts; never perform that cleanup while a
   configured container is active.
-- On macOS, keep the web API unprivileged. TUN activation must go through the
-  restricted root helper, installed only after explicit administrator approval;
+- Keep the web API unprivileged. TUN activation must go through TunnelBoard Routing
+  Service, installed only after explicit native administrator approval;
   never pass administrator credentials through the API or persist them.
 - Keep container commands behind the runtime adapter so Docker-compatible OrbStack
   and validated Podman installations can use the same domain services.
