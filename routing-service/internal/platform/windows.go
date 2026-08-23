@@ -1,0 +1,365 @@
+//go:build windows
+
+package platform
+
+import (
+	"context"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+	"unsafe"
+
+	"github.com/tunnelboard/tunnelboard/routing-service/internal/buildinfo"
+	serviceconfig "github.com/tunnelboard/tunnelboard/routing-service/internal/config"
+	"github.com/tunnelboard/tunnelboard/routing-service/internal/install"
+	"github.com/tunnelboard/tunnelboard/routing-service/internal/protocol"
+	"github.com/tunnelboard/tunnelboard/routing-service/internal/service"
+	"github.com/tunnelboard/tunnelboard/routing-service/internal/state"
+	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/svc"
+)
+
+const windowsPipe = `\\.\pipe\TunnelBoardRoutingService`
+
+func windowsDirectory(variable, fallback string) string {
+	if value := os.Getenv(variable); value != "" {
+		return value
+	}
+	return fallback
+}
+
+func DefaultLayout() Layout {
+	programFiles := windowsDirectory("ProgramFiles", `C:\Program Files`)
+	programData := windowsDirectory("ProgramData", `C:\ProgramData`)
+	bin := filepath.Join(programFiles, "TunnelBoard", "RoutingService")
+	root := filepath.Join(programData, "TunnelBoard", "RoutingService")
+	logs := filepath.Join(programData, "TunnelBoard", "Logs")
+	return Layout{
+		ServiceExecutable: filepath.Join(bin, "tunnelboard-routing-service.exe"), SingBoxExecutable: filepath.Join(bin, "sing-box.exe"),
+		Config: filepath.Join(root, "config.json"), State: filepath.Join(root, "state.json"), Runtime: filepath.Join(root, "runtime"),
+		SingBoxLog: filepath.Join(logs, "sing-box.log"), ServiceLog: filepath.Join(logs, "routing-service.log"),
+		Marker: filepath.Join(root, "installation.json"), Endpoint: windowsPipe,
+	}
+}
+
+type windowsResolver struct {
+	mutex  sync.Mutex
+	active bool
+}
+
+func NewResolver() *windowsResolver   { return &windowsResolver{} }
+func (*windowsResolver) Mode() string { return "sing-box-dns-hijack-pending-native-acceptance" }
+func (resolver *windowsResolver) Apply(metadata serviceconfig.Metadata) error {
+	resolver.mutex.Lock()
+	defer resolver.mutex.Unlock()
+	if len(metadata.ResolverDomains) > 0 {
+		return errors.New("routed domains require Windows DNS acceptance before activation")
+	}
+	resolver.active = true
+	return nil
+}
+func (resolver *windowsResolver) Clear() error {
+	resolver.mutex.Lock()
+	resolver.active = false
+	resolver.mutex.Unlock()
+	return nil
+}
+func (resolver *windowsResolver) Ready(metadata serviceconfig.Metadata) bool {
+	resolver.mutex.Lock()
+	defer resolver.mutex.Unlock()
+	return resolver.active && len(metadata.ResolverDomains) == 0
+}
+
+func requireRoot() error {
+	if !windows.GetCurrentProcessToken().IsElevated() {
+		return errors.New("routing service installation requires an elevated process")
+	}
+	return nil
+}
+
+func InstallService(options InstallOptions) error {
+	if err := requireRoot(); err != nil {
+		return err
+	}
+	ownerSID, err := windows.StringToSid(options.Owner)
+	if err != nil || ownerSID.String() != options.Owner {
+		return errors.New("routing service owner SID is invalid")
+	}
+	catalogue, err := ValidateInstallOptions(options)
+	if err != nil {
+		return err
+	}
+	layout := DefaultLayout()
+	if _, markerErr := os.Lstat(layout.Marker); markerErr == nil {
+		marker, readErr := ReadMarker(layout.Marker)
+		if readErr != nil {
+			return errors.New("the routing service target is occupied without a valid ownership marker")
+		}
+		if marker.Owner != options.Owner {
+			return errors.New("the routing service is owned by another desktop user")
+		}
+		_ = windowsCommand(`C:\Windows\System32\sc.exe`, "stop", install.WindowsService)
+	} else if !errors.Is(markerErr, os.ErrNotExist) {
+		return markerErr
+	}
+	if err := install.CopyProtected(options.SourceService, layout.ServiceExecutable); err != nil {
+		return err
+	}
+	if err := install.CopyProtected(options.SourceSingBox, layout.SingBoxExecutable); err != nil {
+		return err
+	}
+	for _, directory := range []string{filepath.Dir(layout.Config), layout.Runtime, filepath.Dir(layout.SingBoxLog)} {
+		if err := os.MkdirAll(directory, 0o700); err != nil {
+			return err
+		}
+	}
+	marker := Marker{SchemaVersion: 1, Owner: options.Owner, OwnerSessionID: options.OwnerSessionID, ServiceProtocolVersion: buildinfo.ProtocolVersion, ServiceVersion: catalogue.RoutingService.Version, SingBoxVersion: catalogue.SingBox.Version, Target: install.Target()}
+	rawMarker, _ := json.Marshal(marker)
+	if err := state.AtomicWrite(layout.Marker, append(rawMarker, '\n'), 0o600); err != nil {
+		return err
+	}
+	for _, command := range install.WindowsCreateCommands(layout.ServiceExecutable, options.Owner) {
+		if err := windowsChecked(command[0], command[1:]...); err != nil {
+			return err
+		}
+	}
+	deadline := time.Now().Add(20 * time.Second)
+	for time.Now().Before(deadline) {
+		if pingEndpoint(layout.Endpoint) == nil {
+			return nil
+		}
+		time.Sleep(150 * time.Millisecond)
+	}
+	return errors.New("the routing service was registered but did not become ready")
+}
+
+func UninstallService(owner string) error {
+	if err := requireRoot(); err != nil {
+		return err
+	}
+	layout := DefaultLayout()
+	marker, err := ReadMarker(layout.Marker)
+	if err != nil {
+		return err
+	}
+	if marker.Owner != owner {
+		return errors.New("the routing service is owned by another desktop user")
+	}
+	_, _ = requestEndpoint(layout.Endpoint, protocol.Request{Action: "stop"})
+	_ = windowsCommand(`C:\Windows\System32\sc.exe`, "stop", install.WindowsService)
+	if err := windowsChecked(`C:\Windows\System32\sc.exe`, "delete", install.WindowsService); err != nil {
+		return err
+	}
+	deadline := time.Now().Add(15 * time.Second)
+	for time.Now().Before(deadline) {
+		if err := windowsCommand(`C:\Windows\System32\sc.exe`, "query", install.WindowsService); err != nil {
+			break
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+	if err := os.RemoveAll(filepath.Dir(layout.Marker)); err != nil {
+		return err
+	}
+	for _, path := range []string{layout.ServiceExecutable, layout.SingBoxExecutable, layout.SingBoxLog, layout.ServiceLog} {
+		_ = os.Remove(path)
+	}
+	return nil
+}
+
+func windowsChecked(executable string, arguments ...string) error {
+	command := exec.Command(executable, arguments...)
+	command.Stdin = nil
+	output, err := command.CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("native service operation failed: %s", strings.TrimSpace(string(output)))
+	}
+	return nil
+}
+func windowsCommand(executable string, arguments ...string) error {
+	command := exec.Command(executable, arguments...)
+	command.Stdin = nil
+	command.Stdout = nil
+	command.Stderr = nil
+	return command.Run()
+}
+
+var impersonateNamedPipeClient = windows.NewLazySystemDLL("advapi32.dll").NewProc("ImpersonateNamedPipeClient")
+
+func verifyPipeClient(handle windows.Handle, owner string, sessionID uint32) error {
+	result, _, callError := impersonateNamedPipeClient.Call(uintptr(handle))
+	if result == 0 {
+		return callError
+	}
+	defer windows.RevertToSelf()
+	var token windows.Token
+	if err := windows.OpenThreadToken(windows.CurrentThread(), windows.TOKEN_QUERY, true, &token); err != nil {
+		return err
+	}
+	defer token.Close()
+	user, err := token.GetTokenUser()
+	if err != nil || user.User.Sid.String() != owner {
+		return errors.New("named-pipe client owner does not match the installation owner")
+	}
+	if sessionID != 0 {
+		var current uint32
+		var returned uint32
+		if err := windows.GetTokenInformation(token, windows.TokenSessionId, (*byte)(unsafe.Pointer(&current)), uint32(unsafe.Sizeof(current)), &returned); err != nil {
+			return err
+		}
+		if current != sessionID {
+			return errors.New("named-pipe client belongs to another desktop session")
+		}
+	}
+	return nil
+}
+
+func newPipe(owner string) (windows.Handle, error) {
+	if _, err := windows.StringToSid(owner); err != nil {
+		return windows.InvalidHandle, err
+	}
+	descriptor, err := windows.SecurityDescriptorFromString("D:P(D;;GA;;;NU)(A;;GA;;;SY)(A;;GA;;;" + owner + ")")
+	if err != nil {
+		return windows.InvalidHandle, err
+	}
+	attributes := &windows.SecurityAttributes{Length: uint32(unsafe.Sizeof(windows.SecurityAttributes{})), SecurityDescriptor: descriptor}
+	name, err := windows.UTF16PtrFromString(windowsPipe)
+	if err != nil {
+		return windows.InvalidHandle, err
+	}
+	return windows.CreateNamedPipe(name, windows.PIPE_ACCESS_DUPLEX, windows.PIPE_TYPE_BYTE|windows.PIPE_READMODE_BYTE|windows.PIPE_WAIT|windows.PIPE_REJECT_REMOTE_CLIENTS, windows.PIPE_UNLIMITED_INSTANCES, protocol.MaxMessageBytes, protocol.MaxMessageBytes, 5000, attributes)
+}
+
+func serveEndpoint(ctx context.Context, owner string, engine *service.Engine) error {
+	marker, err := ReadMarker(DefaultLayout().Marker)
+	if err != nil || marker.Owner != owner {
+		return errors.New("routing service owner does not match its protected marker")
+	}
+	semaphore := make(chan struct{}, 16)
+	go func() { <-ctx.Done(); _, _ = requestEndpoint(windowsPipe, protocol.Request{Action: "ping"}) }()
+	for ctx.Err() == nil {
+		handle, err := newPipe(owner)
+		if err != nil {
+			return err
+		}
+		err = windows.ConnectNamedPipe(handle, nil)
+		if err != nil && !errors.Is(err, windows.ERROR_PIPE_CONNECTED) {
+			windows.CloseHandle(handle)
+			if ctx.Err() != nil {
+				return nil
+			}
+			return err
+		}
+		semaphore <- struct{}{}
+		go func(pipe windows.Handle) {
+			defer func() { <-semaphore }()
+			defer windows.CloseHandle(pipe)
+			defer windows.DisconnectNamedPipe(pipe)
+			file := os.NewFile(uintptr(pipe), windowsPipe)
+			if credentialErr := verifyPipeClient(pipe, owner, marker.OwnerSessionID); credentialErr != nil {
+				_ = protocol.Write(file, protocol.Failure("unauthorized", "the routing service client is not authorized", "Run TunnelBoard as the user that installed the routing service."))
+				_ = windows.FlushFileBuffers(pipe)
+				return
+			}
+			request, readErr := protocol.Read(file)
+			if readErr != nil {
+				_ = protocol.Write(file, protocol.Failure("invalid_request", "the routing service request is invalid", "Retry with a compatible TunnelBoard build."))
+			} else {
+				_ = protocol.Write(file, engine.Handle(ctx, request))
+			}
+			_ = windows.FlushFileBuffers(pipe)
+		}(handle)
+	}
+	return nil
+}
+
+func requestEndpoint(endpoint string, request protocol.Request) (protocol.Response, error) {
+	name, err := windows.UTF16PtrFromString(endpoint)
+	if err != nil {
+		return protocol.Response{}, err
+	}
+	var handle windows.Handle
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		handle, err = windows.CreateFile(name, windows.GENERIC_READ|windows.GENERIC_WRITE, 0, nil, windows.OPEN_EXISTING, windows.SECURITY_SQOS_PRESENT|windows.SECURITY_IDENTIFICATION, 0)
+		if err == nil || time.Now().After(deadline) || !errors.Is(err, windows.ERROR_PIPE_BUSY) {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if err != nil {
+		return protocol.Response{}, err
+	}
+	defer windows.CloseHandle(handle)
+	file := os.NewFile(uintptr(handle), endpoint)
+	payload, err := json.Marshal(request)
+	if err != nil {
+		return protocol.Response{}, err
+	}
+	var prefix [4]byte
+	binary.BigEndian.PutUint32(prefix[:], uint32(len(payload)))
+	if _, err := file.Write(append(prefix[:], payload...)); err != nil {
+		return protocol.Response{}, err
+	}
+	var responsePrefix [4]byte
+	if _, err := io.ReadFull(file, responsePrefix[:]); err != nil {
+		return protocol.Response{}, err
+	}
+	size := binary.BigEndian.Uint32(responsePrefix[:])
+	if size == 0 || size > protocol.MaxMessageBytes {
+		return protocol.Response{}, errors.New("routing service returned an invalid response size")
+	}
+	raw := make([]byte, size)
+	if _, err := io.ReadFull(file, raw); err != nil {
+		return protocol.Response{}, err
+	}
+	var response protocol.Response
+	if err := json.Unmarshal(raw, &response); err != nil {
+		return protocol.Response{}, err
+	}
+	return response, nil
+}
+
+type scmService struct {
+	owner  string
+	engine *service.Engine
+}
+
+func (serviceRuntime *scmService) Execute(_ []string, requests <-chan svc.ChangeRequest, changes chan<- svc.Status) (bool, uint32) {
+	changes <- svc.Status{State: svc.StartPending}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- ServeUntilCancelled(ctx, serviceRuntime.owner, serviceRuntime.engine) }()
+	changes <- svc.Status{State: svc.Running, Accepts: svc.AcceptStop | svc.AcceptShutdown}
+	for {
+		select {
+		case request := <-requests:
+			switch request.Cmd {
+			case svc.Interrogate:
+				changes <- request.CurrentStatus
+			case svc.Stop, svc.Shutdown:
+				changes <- svc.Status{State: svc.StopPending}
+				cancel()
+				_, _ = serviceRuntime.engine.Stop()
+				<-done
+				return false, 0
+			}
+		case err := <-done:
+			if err != nil {
+				return false, 1
+			}
+			return false, 0
+		}
+	}
+}
+
+func RunService(_ context.Context, owner string, engine *service.Engine) error {
+	return svc.Run(install.WindowsService, &scmService{owner: owner, engine: engine})
+}
