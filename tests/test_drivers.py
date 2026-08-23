@@ -7,6 +7,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from tunnelboard import drivers
 from tunnelboard.drivers import (
@@ -28,8 +29,7 @@ from tunnelboard.errors import TunnelBoardError
 from tunnelboard.images import ImageRecordStore
 from tunnelboard.host_tun import (
     HostTunCapabilities,
-    LinuxSystemdProvider,
-    MacOSHelperProvider,
+    RoutingServiceProvider,
     UnsupportedProvider,
     host_tun_provider,
 )
@@ -316,8 +316,14 @@ class FakeManager:
     def restart(self) -> None:
         self.restarted = True
 
+    def install(self) -> None:
+        self.installed = True
+
     def stop(self) -> None:
         self.stopped = True
+
+    def uninstall(self) -> None:
+        self.uninstalled = True
 
     def state(self) -> str:
         return self.inspection.message
@@ -328,43 +334,49 @@ class HostTunProviderTest(unittest.TestCase):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.settings = FakeSettings(self.root)
 
-    def provider(self, cls, status: str = "ready"):
-        instance = cls.__new__(cls)
-        instance.settings = self.settings
-        instance._manager = FakeManager(
+    def provider(self, system: str = "Darwin", status: str = "ready"):
+        manager = FakeManager(
             NativeServiceInspection(status, "message", "remediation", {"kind": "x"})
         )
-        return instance
+        with patch("tunnelboard.host_tun.native_service_manager", return_value=manager):
+            return RoutingServiceProvider(self.settings, system=system)
 
-    def test_the_macos_provider_declares_the_resolver_it_already_manages(self):
-        provider = self.provider(MacOSHelperProvider)
+    def test_native_resolver_capabilities_are_explicit(self):
+        provider = self.provider("Darwin")
         self.assertEqual(
             provider.capabilities,
             HostTunCapabilities(
-                manages_system_resolver=True, requires_administrator_once=True
+                manages_system_resolver=True,
+                can_install=True,
+                can_update=True,
+                can_uninstall=True,
+                requires_elevation=True,
+                resolver_mode="darwin-resolver-files",
             ),
         )
         self.assertNotIn("resolver_warning_code", provider.inspect().details)
 
-    def test_a_provider_without_resolver_management_warns_instead_of_failing_quietly(self):
-        # Tunnel-only names would otherwise just not resolve, with nothing said.
-        details = self.provider(LinuxSystemdProvider).inspect().details
-        self.assertEqual(details["resolver_warning_code"], "host_tun.resolver.unmanaged")
+    def test_pending_windows_resolver_acceptance_is_visible(self):
+        details = self.provider("Windows").inspect().details
+        self.assertEqual(
+            details["resolver_warning_code"],
+            "host_tun.resolver.pending_acceptance",
+        )
 
     def test_every_real_provider_intercepts_host_applications(self):
-        for cls in (MacOSHelperProvider, LinuxSystemdProvider):
-            with self.subTest(provider=cls.__name__):
-                self.assertTrue(self.provider(cls).intercepts_host_applications)
+        for system in ("Darwin", "Linux", "Windows"):
+            with self.subTest(system=system):
+                self.assertTrue(self.provider(system).intercepts_host_applications)
 
     def test_readiness_is_derived_from_the_service_state(self):
-        self.assertTrue(self.provider(MacOSHelperProvider, "ready").inspect().ready)
-        self.assertFalse(self.provider(MacOSHelperProvider, "stopped").inspect().ready)
+        self.assertTrue(self.provider(status="ready").inspect().ready)
+        self.assertFalse(self.provider(status="stopped").inspect().ready)
 
     def test_a_failing_service_is_reported_rather_than_raised(self):
-        provider = self.provider(MacOSHelperProvider)
+        provider = self.provider()
 
         def explode():
-            raise TunnelBoardError("the helper is unavailable")
+            raise TunnelBoardError("the service is unavailable")
 
         provider._manager.inspect = explode
         info = provider.inspect()
@@ -372,11 +384,15 @@ class HostTunProviderTest(unittest.TestCase):
         self.assertIn("unavailable", info.message)
 
     def test_activation_and_deactivation_reach_the_service(self):
-        provider = self.provider(MacOSHelperProvider)
+        provider = self.provider()
+        provider.install()
         provider.activate()
         provider.deactivate()
+        provider.uninstall()
+        self.assertTrue(provider._manager.installed)
         self.assertTrue(provider._manager.restarted)
         self.assertTrue(provider._manager.stopped)
+        self.assertTrue(provider._manager.uninstalled)
 
     def test_an_unsupported_platform_says_so_rather_than_pretending(self):
         provider = host_tun_provider(self.settings, system="Plan9")
@@ -388,7 +404,7 @@ class HostTunProviderTest(unittest.TestCase):
             provider.activate()
 
     def test_the_rendered_payload_carries_what_the_ui_must_show(self):
-        payload = self.provider(MacOSHelperProvider).inspect().to_dict()
+        payload = self.provider().inspect().to_dict()
         for key in (
             "kind",
             "state",

@@ -1,0 +1,344 @@
+package service
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/tunnelboard/tunnelboard/routing-service/internal/buildinfo"
+	serviceconfig "github.com/tunnelboard/tunnelboard/routing-service/internal/config"
+	"github.com/tunnelboard/tunnelboard/routing-service/internal/protocol"
+	"github.com/tunnelboard/tunnelboard/routing-service/internal/state"
+	"github.com/tunnelboard/tunnelboard/routing-service/internal/supervisor"
+)
+
+const (
+	DefaultLogTail   = 500
+	MaxLogTail       = 2000
+	MaxLogCharacters = 512 * 1024
+)
+
+type Paths struct {
+	Config  string
+	State   string
+	Runtime string
+	Log     string
+}
+
+type Resolver interface {
+	Mode() string
+	Apply(serviceconfig.Metadata) error
+	Clear() error
+	Ready(serviceconfig.Metadata) bool
+}
+
+type Engine struct {
+	paths      Paths
+	supervisor *supervisor.Manager
+	resolver   Resolver
+	owner      string
+
+	mutex     sync.Mutex
+	current   state.RoutingState
+	lastError string
+}
+
+type Status struct {
+	InstallationState string `json:"installation_state"`
+	DaemonState       string `json:"daemon_state"`
+	RoutingState      string `json:"routing_state"`
+	SingBoxState      string `json:"sing_box_state"`
+	ResolverState     string `json:"resolver_state"`
+	ResolverMode      string `json:"resolver_mode"`
+	ConfigSHA256      string `json:"config_sha256,omitempty"`
+	TUNReady          bool   `json:"tun_ready"`
+	ControllerReady   bool   `json:"controller_ready"`
+	EndpointReady     bool   `json:"endpoint_ready"`
+	LastExitCategory  string `json:"last_exit_category,omitempty"`
+	LastError         string `json:"last_error,omitempty"`
+	PID               int    `json:"pid,omitempty"`
+}
+
+func New(paths Paths, manager *supervisor.Manager, resolver Resolver, owner string) *Engine {
+	return &Engine{paths: paths, supervisor: manager, resolver: resolver, owner: owner}
+}
+
+func (engine *Engine) Initialize(ctx context.Context) error {
+	engine.mutex.Lock()
+	defer engine.mutex.Unlock()
+	current, err := state.Read(engine.paths.State)
+	if err != nil {
+		return err
+	}
+	engine.current = current
+	if !current.Enabled {
+		return engine.resolver.Clear()
+	}
+	raw, err := os.ReadFile(engine.paths.Config)
+	if err != nil {
+		return engine.disableSafely("missing_config")
+	}
+	metadata, err := serviceconfig.Validate(raw)
+	if err != nil || metadata.SHA256 != current.ConfigSHA256 {
+		return engine.disableSafely("invalid_config")
+	}
+	if err := engine.supervisor.Validate(ctx, engine.paths.Config); err != nil {
+		return engine.disableSafely("sing_box_validation")
+	}
+	if err := engine.supervisor.Start(metadata.InterfaceName, metadata.ResolverAddress, metadata.Controller); err != nil {
+		return engine.disableSafely("sing_box_start")
+	}
+	if err := engine.resolver.Apply(metadata); err != nil {
+		_ = engine.supervisor.Stop()
+		return engine.disableSafely("resolver_apply")
+	}
+	return nil
+}
+
+func (engine *Engine) disableSafely(category string) error {
+	_ = engine.supervisor.Stop()
+	_ = engine.resolver.Clear()
+	engine.current.Enabled = false
+	engine.current.LastExitCategory = category
+	if err := state.Write(engine.paths.State, engine.current); err != nil {
+		return err
+	}
+	return nil
+}
+
+func (engine *Engine) Handle(ctx context.Context, request protocol.Request) protocol.Response {
+	switch request.Action {
+	case "ping":
+		result := buildinfo.Current()
+		return protocol.Success(struct {
+			buildinfo.Info
+			OwnerIdentityHint string `json:"owner_identity_hint"`
+		}{result, engine.owner})
+	case "status":
+		return protocol.Success(engine.Status())
+	case "apply":
+		if len(request.Config) == 0 {
+			return protocol.Failure("invalid_config", "apply requires one sing-box configuration document", "Regenerate the routing configuration and retry.")
+		}
+		status, err := engine.Apply(ctx, request.Config)
+		if err != nil {
+			return publicError(err)
+		}
+		return protocol.Success(status)
+	case "stop":
+		status, err := engine.Stop()
+		if err != nil {
+			return publicError(err)
+		}
+		return protocol.Success(status)
+	case "logs":
+		tail := DefaultLogTail
+		if request.Tail != nil {
+			tail = *request.Tail
+		}
+		logs, err := engine.Logs(tail)
+		if err != nil {
+			return publicError(err)
+		}
+		return protocol.Success(logs)
+	default:
+		return protocol.Failure("unsupported_action", "the routing service does not support this action", "Update TunnelBoard if the service and application versions do not match.")
+	}
+}
+
+func (engine *Engine) Apply(ctx context.Context, raw []byte) (Status, error) {
+	engine.mutex.Lock()
+	defer engine.mutex.Unlock()
+	metadata, err := serviceconfig.Validate(raw)
+	if err != nil {
+		return Status{}, err
+	}
+	candidate := engine.paths.Config + ".candidate"
+	if err := state.AtomicWrite(candidate, raw, 0o600); err != nil {
+		return Status{}, err
+	}
+	defer os.Remove(candidate)
+	validationContext, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	if err := engine.supervisor.Validate(validationContext, candidate); err != nil {
+		return Status{}, &codedError{"sing_box_validation", "sing-box rejected the protected routing configuration", "Review the generated routes and retry.", err}
+	}
+	previousConfig, previousConfigError := os.ReadFile(engine.paths.Config)
+	previousState := engine.current
+	_ = engine.supervisor.Stop()
+	if err := engine.resolver.Clear(); err != nil {
+		return Status{}, &codedError{"resolver_cleanup", "the routing service could not clear its resolver state", "Retry after the operating system resolver becomes available.", err}
+	}
+	if err := state.AtomicWrite(engine.paths.Config, raw, 0o600); err != nil {
+		return Status{}, err
+	}
+	rollback := func(category string, cause error) (Status, error) {
+		_ = engine.supervisor.Stop()
+		_ = engine.resolver.Clear()
+		if previousConfigError == nil {
+			_ = state.AtomicWrite(engine.paths.Config, previousConfig, 0o600)
+			if previousState.Enabled {
+				if previousMetadata, validationError := serviceconfig.Validate(previousConfig); validationError == nil {
+					if startError := engine.supervisor.Start(previousMetadata.InterfaceName, previousMetadata.ResolverAddress, previousMetadata.Controller); startError == nil {
+						_ = engine.resolver.Apply(previousMetadata)
+					}
+				}
+			}
+		} else {
+			_ = os.Remove(engine.paths.Config)
+		}
+		engine.current = previousState
+		if !engine.supervisor.Running() {
+			engine.current.Enabled = false
+		}
+		engine.current.LastExitCategory = category
+		_ = state.Write(engine.paths.State, engine.current)
+		return Status{}, &codedError{category, "routing activation failed and the previous safe state was restored", "Review routing-service logs and retry.", cause}
+	}
+	if err := engine.supervisor.Start(metadata.InterfaceName, metadata.ResolverAddress, metadata.Controller); err != nil {
+		return rollback("sing_box_start", err)
+	}
+	if err := engine.resolver.Apply(metadata); err != nil {
+		return rollback("resolver_apply", err)
+	}
+	if !engine.resolver.Ready(metadata) {
+		return rollback("resolver_readiness", errors.New("resolver readiness check failed"))
+	}
+	engine.current = state.RoutingState{
+		Enabled: true, ConfigSHA256: metadata.SHA256, ResolverDomains: metadata.ResolverDomains,
+		ResolverAddress: metadata.ResolverAddress, Controller: metadata.Controller, InterfaceName: metadata.InterfaceName,
+	}
+	if err := state.Write(engine.paths.State, engine.current); err != nil {
+		return rollback("state_commit", err)
+	}
+	engine.lastError = ""
+	return engine.statusLocked(), nil
+}
+
+func (engine *Engine) Stop() (Status, error) {
+	engine.mutex.Lock()
+	defer engine.mutex.Unlock()
+	stopError := engine.supervisor.Stop()
+	resolverError := engine.resolver.Clear()
+	engine.current.Enabled = false
+	engine.current.LastExitCategory = ""
+	if err := state.Write(engine.paths.State, engine.current); err != nil {
+		return Status{}, err
+	}
+	if stopError != nil {
+		return Status{}, &codedError{"sing_box_stop", "the routing process did not stop cleanly", "Retry removal after reviewing service logs.", stopError}
+	}
+	if resolverError != nil {
+		return Status{}, &codedError{"resolver_cleanup", "routing stopped but resolver cleanup failed", "Retry Stop routing after the operating system resolver becomes available.", resolverError}
+	}
+	return engine.statusLocked(), nil
+}
+
+func (engine *Engine) Status() Status {
+	engine.mutex.Lock()
+	defer engine.mutex.Unlock()
+	return engine.statusLocked()
+}
+
+func (engine *Engine) statusLocked() Status {
+	running := engine.supervisor.Running()
+	resolverReady := false
+	tunReady := false
+	controllerReady := false
+	if engine.current.Enabled {
+		metadata := serviceconfig.Metadata{SHA256: engine.current.ConfigSHA256, ResolverDomains: engine.current.ResolverDomains, ResolverAddress: engine.current.ResolverAddress, Controller: engine.current.Controller, InterfaceName: engine.current.InterfaceName}
+		resolverReady = engine.resolver.Ready(metadata)
+		tunReady, controllerReady = engine.supervisor.Readiness()
+	}
+	active := engine.current.Enabled && running && resolverReady && tunReady && controllerReady
+	status := Status{
+		InstallationState: "ready", DaemonState: "ready", ResolverMode: engine.resolver.Mode(),
+		RoutingState: choose(active, "active", "inactive"), SingBoxState: choose(running, "running", "stopped"),
+		ResolverState: choose(resolverReady, "ready", "inactive"), ConfigSHA256: engine.current.ConfigSHA256,
+		TUNReady: tunReady, ControllerReady: controllerReady, EndpointReady: active,
+		LastExitCategory: engine.current.LastExitCategory, LastError: engine.lastError, PID: engine.supervisor.PID(),
+	}
+	return status
+}
+
+func choose(condition bool, yes, no string) string {
+	if condition {
+		return yes
+	}
+	return no
+}
+
+type Logs struct {
+	Tail      int    `json:"tail"`
+	Output    string `json:"output"`
+	LastError string `json:"last_error,omitempty"`
+}
+
+var ansi = regexp.MustCompile(`\x1b\[[0-?]*[ -/]*[@-~]`)
+var sensitive = regexp.MustCompile(`(?i)(password|token|secret|authorization)(\s*[:=]\s*)\S+`)
+
+func (engine *Engine) Logs(tail int) (Logs, error) {
+	if tail < 1 || tail > MaxLogTail {
+		return Logs{}, &codedError{"invalid_log_tail", "log tail is outside the supported range", "Request between 1 and 2000 lines.", nil}
+	}
+	raw, err := os.ReadFile(engine.paths.Log)
+	if errors.Is(err, os.ErrNotExist) {
+		return Logs{Tail: tail}, nil
+	}
+	if err != nil {
+		return Logs{}, err
+	}
+	lines := strings.Split(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\n")
+	if len(lines) > tail {
+		lines = lines[len(lines)-tail:]
+	}
+	output := ansi.ReplaceAllString(strings.Join(lines, "\n"), "")
+	output = sensitive.ReplaceAllString(output, "$1$2[redacted]")
+	if len(output) > MaxLogCharacters {
+		output = "[Earlier routing-service log output omitted by TunnelBoard]\n" + output[len(output)-MaxLogCharacters:]
+	}
+	lastError := ""
+	for index := len(lines) - 1; index >= 0; index-- {
+		upper := strings.ToUpper(lines[index])
+		if strings.Contains(upper, "ERROR") || strings.Contains(upper, "FATAL") {
+			lastError = sensitive.ReplaceAllString(lines[index], "$1$2[redacted]")
+			break
+		}
+	}
+	return Logs{Tail: tail, Output: output, LastError: lastError}, nil
+}
+
+type codedError struct {
+	code, message, remediation string
+	cause                      error
+}
+
+func (errorValue *codedError) Error() string {
+	if errorValue.cause != nil {
+		return fmt.Sprintf("%s: %v", errorValue.message, errorValue.cause)
+	}
+	return errorValue.message
+}
+
+func publicError(err error) protocol.Response {
+	var validation *serviceconfig.ValidationError
+	if errors.As(err, &validation) {
+		return protocol.Failure(validation.Code, validation.Message, "Regenerate the routing configuration and retry.")
+	}
+	var coded *codedError
+	if errors.As(err, &coded) {
+		return protocol.Failure(coded.code, coded.message, coded.remediation)
+	}
+	return protocol.Failure("service_error", "the routing service could not complete the request", "Review routing-service logs and retry.")
+}
+
+func DecodeConfigString(value string) json.RawMessage {
+	return json.RawMessage(bytes.TrimSpace([]byte(value)))
+}

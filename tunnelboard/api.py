@@ -73,11 +73,6 @@ class RemoveVpnRequest(BaseModel):
     confirm_name: str = Field(min_length=1, max_length=63)
 
 
-class InstallSingBoxRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    confirm_version: str = Field(min_length=1, max_length=32)
-
-
 class AuthSubmitRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     fields: dict[str, str] = Field(min_length=1, max_length=8)
@@ -192,7 +187,6 @@ def create_app(
     container_service: ContainerService | None = None,
     operation_executor: OperationExecutor | None = None,
     state_store: VpnStateStore | None = None,
-    sing_box_installer=None,
     route_apply_service: RouteApplyService | None = None,
     image_builder=None,
     diagnostic_service: ContainerDiagnosticService | None = None,
@@ -200,6 +194,7 @@ def create_app(
     status_sink=None,
     activity_sink=None,
     preference_service: PreferenceService | None = None,
+    host_tun_provider_factory=None,
 ) -> FastAPI:
     token = csrf_token or secrets.token_urlsafe(32)
     owns_application = application is None
@@ -217,10 +212,10 @@ def create_app(
         "runtime_resolver": lambda preference: resolve_runtime(preference),
         "preference_service": preference_service,
     }
-    if sing_box_installer is not None:
-        options["sing_box_installer"] = sing_box_installer
     if image_builder is not None:
         options["image_builder"] = image_builder
+    if host_tun_provider_factory is not None:
+        options["host_tun_provider_factory"] = host_tun_provider_factory
     domain = application or TunnelBoardApplication(config_path, **options)
 
     @asynccontextmanager
@@ -335,10 +330,6 @@ def create_app(
     @app.post(f"/api/{API_VERSION}/prerequisites/check")
     def run_prerequisite_check(payload: PrerequisiteRequest):
         return domain.check_prerequisites(runtime=payload.runtime)
-
-    @app.post(f"/api/{API_VERSION}/prerequisites/install-sing-box", status_code=status.HTTP_202_ACCEPTED)
-    def install_local_sing_box(payload: InstallSingBoxRequest):
-        return domain.install_sing_box(payload.confirm_version)
 
     @app.get(f"/api/{API_VERSION}/vpns")
     def list_vpns():

@@ -178,8 +178,27 @@ class ApplicationPaths:
         return self.resources_root / "driver-images.manifest.json"
 
     @property
-    def helper(self) -> Path:
-        return self.resources_root / "helper"
+    def routing_service(self) -> Path:
+        filename = (
+            "tunnelboard-routing-service.exe"
+            if platform.system() == "Windows"
+            else "tunnelboard-routing-service"
+        )
+        return self.resources_root / "native" / "routing-service" / filename
+
+    @property
+    def bundled_sing_box(self) -> Path:
+        filename = "sing-box.exe" if platform.system() == "Windows" else "sing-box"
+        return self.resources_root / "native" / "routing-service" / filename
+
+    @property
+    def routing_service_catalogue(self) -> Path:
+        return (
+            self.resources_root
+            / "native"
+            / "routing-service"
+            / "routing-service.manifest.json"
+        )
 
     @property
     def icons(self) -> Path:

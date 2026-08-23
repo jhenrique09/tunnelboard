@@ -11,7 +11,6 @@ export type OperationName =
   | 'host_tun_provider'
   | 'prerequisites'
   | 'check_prerequisites'
-  | 'install_sing_box'
   | 'vpn_snapshot'
   | 'wait_vpn_status'
   | 'compose_logs'

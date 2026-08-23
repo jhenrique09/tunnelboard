@@ -30,8 +30,6 @@ from .containers import DEFAULT_LOG_TAIL, MAX_LOG_TAIL, ContainerService
 from .credentials import CredentialStore, create_credential_store
 from .core import (
     Client,
-    command_deactivate,
-    command_uninstall_service,
     ensure_local_config,
     load_settings,
     sing_box_service_state,
@@ -42,7 +40,6 @@ from .drivers import trust as driver_trust
 from .errors import TunnelBoardError
 from .host_tun import host_tun_provider
 from .images import record_store
-from .installation import install_configured_sing_box
 from .localization import effective_locale, localize, message
 from .monitoring import VpnState, VpnStateStore
 from .operations import OperationExecutor, OperationStore
@@ -114,7 +111,6 @@ class TunnelBoardApplication:
         container_service: ContainerService | None = None,
         operation_executor: OperationExecutor | None = None,
         state_store: VpnStateStore | None = None,
-        sing_box_installer=install_configured_sing_box,
         route_apply_service: RouteApplyService | None = None,
         image_builder=ensure_image,
         diagnostic_service: ContainerDiagnosticService | None = None,
@@ -153,7 +149,9 @@ class TunnelBoardApplication:
         )
         self.prerequisite_checker = (
             functools.partial(
-                check_prerequisites, credential_store=self.credential_store
+                check_prerequisites,
+                credential_store=self.credential_store,
+                paths=paths,
             )
             if prerequisite_checker is check_prerequisites
             else prerequisite_checker
@@ -173,7 +171,6 @@ class TunnelBoardApplication:
             self.abandoned_operations = 0
             self.executor = operation_executor
         self.states = state_store or VpnStateStore(paths.database)
-        self.sing_box_installer = sing_box_installer
         self.image_builder = (
             functools.partial(image_builder, paths=paths)
             if image_builder is ensure_image
@@ -186,7 +183,11 @@ class TunnelBoardApplication:
         self._activity_lock = threading.Lock()
         self.preference_sink = preference_sink
         self.runtime_resolver = runtime_resolver
-        self.host_tun_provider_factory = host_tun_provider_factory
+        self.host_tun_provider_factory = (
+            functools.partial(host_tun_provider_factory, paths=paths)
+            if host_tun_provider_factory is host_tun_provider
+            else host_tun_provider_factory
+        )
         executable = Path(sys.executable) if bool(getattr(sys, "frozen", False)) else None
         self.preferences = preference_service or PreferenceService(
             paths.preferences,
@@ -520,26 +521,6 @@ class TunnelBoardApplication:
             self.config_path,
             runtime_preference=runtime,
         ).to_dict()
-
-    def install_sing_box(self, confirm_version: str) -> dict[str, object]:
-        settings = load_settings(self.config_path)
-        if confirm_version != settings.sing_box_version:
-            raise TunnelBoardError("confirm_version must exactly match the configured version")
-
-        def work(update):
-            update(
-                "downloading",
-                "operation.sing_box.downloading",
-                {"version": settings.sing_box_version},
-            )
-            result = self.sing_box_installer(self.config_path)
-            return {
-                "version": result.version,
-                "asset": result.asset,
-                "sha256": result.sha256,
-            }
-
-        return {"operation": self._submit_operation("install_sing_box", work).to_dict()}
 
     def _pending_sign_in(self, observation, client):
         payload = observation.challenge
@@ -998,12 +979,23 @@ class TunnelBoardApplication:
     def routing_service_logs(self, tail: int = DEFAULT_SERVICE_LOG_TAIL):
         if not 1 <= tail <= MAX_SERVICE_LOG_TAIL:
             raise TunnelBoardError(f"tail must be between 1 and {MAX_SERVICE_LOG_TAIL}")
-        return native_service_logs(load_settings(self.config_path), tail).to_dict()
+        return native_service_logs(
+            load_settings(self.config_path), tail, paths=self.paths
+        ).to_dict()
 
     def setup_routing_service(self):
         def work(update):
             update("preparing_service", "operation.service.preparing")
-            return self.route_activation.apply(self.config_path, update)
+            settings = load_settings(self.config_path)
+            provider = self.host_tun_provider_factory(settings)
+            if provider.inspect().state in {"missing", "failed", "outdated"}:
+                provider.install()
+            try:
+                return self.route_activation.apply(self.config_path, update)
+            except Exception as error:
+                raise TunnelBoardError(
+                    f"the routing service is ready, but routing activation failed: {error}"
+                ) from error
 
         return {
             "operation": self._submit_operation("setup_routing_service", work).to_dict()
@@ -1013,7 +1005,7 @@ class TunnelBoardApplication:
         def work(update):
             update("stopping_service", "operation.service.stopping")
             settings = load_settings(self.config_path)
-            command_deactivate(settings)
+            self.host_tun_provider_factory(settings).deactivate()
             return {"state": sing_box_service_state(settings)}
 
         return {
@@ -1027,7 +1019,7 @@ class TunnelBoardApplication:
                 "operation.service.removing",
             )
             settings = load_settings(self.config_path)
-            command_uninstall_service(settings)
+            self.host_tun_provider_factory(settings).uninstall()
             return {"state": sing_box_service_state(settings)}
 
         return {

@@ -1,16 +1,4 @@
-"""The host side of the seam: who creates the TUN and installs the routes.
-
-`NativeServiceManager` already owns the sing-box process lifecycle, but the premise
-that a TUN exists *in the host network namespace* was spread across `services.py`,
-`route_apply.py` and the macOS helper rather than stated anywhere. Naming it turns
-three platform situations into implementations instead of exceptions, and gives the
-UI something to render that is not a platform check.
-
-This contract is deliberately not called a driver. A tunnel driver wants maximum
-isolation; a host TUN provider must have none. Naming them alike would hide the one
-asymmetry that matters: a defect in a driver costs one client, a defect here costs
-every application on the machine.
-"""
+"""Host TUN provider backed by the cross-platform native routing service."""
 
 from __future__ import annotations
 
@@ -18,36 +6,26 @@ import platform
 from dataclasses import asdict, dataclass
 from typing import Any, Protocol
 
+from .app_paths import ApplicationPaths
 from .errors import TunnelBoardError
-from .services import (
-    LINUX_SERVICE_NAME,
-    WINDOWS_SERVICE_NAME,
-    NativeServiceInspection,
-    ServiceSettings,
-    native_service_manager,
-)
+from .services import NativeServiceInspection, ServiceSettings, native_service_manager
 
 
 @dataclass(frozen=True)
 class HostTunCapabilities:
-    """The two flags that each change something observable today.
-
-    Nothing speculative is declared here. A flag earns its place when a provider
-    would answer it differently *and* something depends on the answer; until then
-    it is speculation encoded as schema and another branch to carry forever.
-    """
-
     manages_system_resolver: bool
-    requires_administrator_once: bool
+    can_install: bool
+    can_update: bool
+    can_uninstall: bool
+    requires_elevation: bool
+    resolver_mode: str
 
-    def to_dict(self) -> dict[str, bool]:
+    def to_dict(self) -> dict[str, bool | str]:
         return asdict(self)
 
 
 @dataclass(frozen=True)
 class HostTunProviderInfo:
-    """What the API renders without knowing the platform."""
-
     kind: str
     label: str
     state: str
@@ -62,16 +40,17 @@ class HostTunProviderInfo:
         return self.state == "ready"
 
     def to_dict(self) -> dict[str, Any]:
-        code_kind = self.kind.replace("-", "_")
         return {
             "kind": self.kind,
-            "label_code": f"host_tun.{code_kind}.label",
+            "label_code": "host_tun.routing_service.label",
             "state": self.state,
-            "message_code": f"host_tun.{code_kind}.{self.state}",
+            "message_code": f"host_tun.routing_service.{self.state}",
             "message_arguments": {},
             "fallback": self.message,
             "remediation_code": (
-                f"host_tun.{code_kind}.remediation" if self.remediation else None
+                "host_tun.routing_service.remediation"
+                if self.remediation
+                else None
             ),
             "remediation_fallback": self.remediation,
             "ready": self.ready,
@@ -82,16 +61,6 @@ class HostTunProviderInfo:
 
 
 class HostTunProvider(Protocol):
-    """Creates the TUN in the namespace of the applications to be intercepted.
-
-    A provider is valid only if it satisfies both halves of the loopback locality
-    clause at once: the TUN it creates is in the same network namespace as those
-    applications, *and* it can reach the published driver endpoints on 127.0.0.1
-    from that same namespace. Both, not either. That single clause is what rejects
-    running sing-box inside the Docker Desktop or OrbStack VM, which would satisfy
-    the second and intercept the VM rather than the host.
-    """
-
     kind: str
     label: str
     capabilities: HostTunCapabilities
@@ -99,43 +68,63 @@ class HostTunProvider(Protocol):
 
     def inspect(self) -> HostTunProviderInfo: ...
 
+    def install(self) -> None: ...
+
     def activate(self) -> None: ...
 
     def deactivate(self) -> None: ...
 
+    def uninstall(self) -> None: ...
 
-class _ServiceBackedProvider:
-    """Shared body for the three providers that wrap a native service manager."""
 
-    kind = "unknown"
-    label = "Host routing"
-    capabilities = HostTunCapabilities(False, False)
+def _capabilities(system: str) -> HostTunCapabilities:
+    resolver_modes = {
+        "Darwin": "darwin-resolver-files",
+        "Linux": "systemd-resolved",
+        "Windows": "sing-box-dns-hijack-pending-native-acceptance",
+    }
+    return HostTunCapabilities(
+        manages_system_resolver=system in {"Darwin", "Linux"},
+        can_install=True,
+        can_update=True,
+        can_uninstall=True,
+        requires_elevation=True,
+        resolver_mode=resolver_modes[system],
+    )
+
+
+class RoutingServiceProvider:
+    label = "TunnelBoard Routing Service"
     intercepts_host_applications = True
 
-    def __init__(self, settings: ServiceSettings, *, runner=None) -> None:
-        self.settings = settings
-        self._manager = (
-            native_service_manager(settings, runner=runner)
-            if runner is not None
-            else native_service_manager(settings)
-        )
+    def __init__(
+        self,
+        settings: ServiceSettings,
+        *,
+        system: str,
+        runner=None,
+        paths: ApplicationPaths | None = None,
+    ) -> None:
+        self.system = system
+        self.kind = {
+            "Darwin": "macos-launchd",
+            "Linux": "linux-systemd",
+            "Windows": "windows-scm",
+        }[system]
+        self.capabilities = _capabilities(system)
+        manager_arguments: dict[str, Any] = {"system": system, "paths": paths}
+        if runner is not None:
+            manager_arguments["runner"] = runner
+        self._manager = native_service_manager(settings, **manager_arguments)
 
     def inspect(self) -> HostTunProviderInfo:
         try:
             inspection = self._manager.inspect()
         except TunnelBoardError as error:
-            return self._info(
-                NativeServiceInspection("failed", str(error), None, {})
-            )
-        return self._info(inspection)
-
-    def _info(self, inspection: NativeServiceInspection) -> HostTunProviderInfo:
+            inspection = NativeServiceInspection("failed", str(error), None, {})
         details = dict(inspection.details)
         if not self.capabilities.manages_system_resolver:
-            # Stated rather than left to fail silently: the resolver is a separate
-            # control plane from the packet path, so a provider that cannot manage
-            # it means tunnel-only names will not resolve even when routing works.
-            details["resolver_warning_code"] = "host_tun.resolver.unmanaged"
+            details["resolver_warning_code"] = "host_tun.resolver.pending_acceptance"
         return HostTunProviderInfo(
             kind=self.kind,
             label=self.label,
@@ -147,52 +136,23 @@ class _ServiceBackedProvider:
             details=details,
         )
 
+    def install(self) -> None:
+        self._manager.install()
+
     def activate(self) -> None:
         self._manager.restart()
 
     def deactivate(self) -> None:
         self._manager.stop()
 
-
-class MacOSHelperProvider(_ServiceBackedProvider):
-    """The current restricted root helper, expressed as a provider unchanged.
-
-    The `/etc/resolver` handling it already does becomes a declared capability here
-    rather than a macOS special case in shared code.
-    """
-
-    kind = "macos-privileged-helper"
-    label = "macOS privileged routing helper"
-    capabilities = HostTunCapabilities(
-        manages_system_resolver=True, requires_administrator_once=True
-    )
-
-
-class LinuxSystemdProvider(_ServiceBackedProvider):
-    kind = "linux-systemd"
-    label = f"systemd unit {LINUX_SERVICE_NAME}"
-    capabilities = HostTunCapabilities(
-        manages_system_resolver=False,
-        # The unit is provisioned by the operator outside TunnelBoard, so there is no
-        # elevation flow for the setup screen to explain.
-        requires_administrator_once=False,
-    )
-
-
-class WindowsServiceProvider(_ServiceBackedProvider):
-    kind = "windows-service"
-    label = f"Windows service {WINDOWS_SERVICE_NAME}"
-    capabilities = HostTunCapabilities(
-        manages_system_resolver=False, requires_administrator_once=True
-    )
+    def uninstall(self) -> None:
+        self._manager.uninstall()
 
 
 class UnsupportedProvider:
-    """No provider exists here, and the UI should say so rather than guess."""
-
     kind = "unsupported"
     label = "Unsupported platform"
-    capabilities = HostTunCapabilities(False, False)
+    capabilities = HostTunCapabilities(False, False, False, False, False, "unsupported")
     intercepts_host_applications = False
 
     def __init__(self, system: str) -> None:
@@ -204,17 +164,18 @@ class UnsupportedProvider:
             label=self.label,
             state="unsupported",
             message=f"TunnelBoard has no host TUN provider for {self.system}",
-            remediation="Use macOS, Linux, or Windows.",
+            remediation="Use a supported desktop target.",
             intercepts_host_applications=False,
             capabilities=self.capabilities,
             details={"platform": self.system},
         )
 
-    def activate(self) -> None:
+    def install(self) -> None:
         raise TunnelBoardError(f"no host TUN provider exists for {self.system}")
 
-    def deactivate(self) -> None:
-        raise TunnelBoardError(f"no host TUN provider exists for {self.system}")
+    activate = install
+    deactivate = install
+    uninstall = install
 
 
 def host_tun_provider(
@@ -222,12 +183,14 @@ def host_tun_provider(
     *,
     system: str | None = None,
     runner=None,
+    paths: ApplicationPaths | None = None,
 ) -> HostTunProvider:
     selected = system or platform.system()
-    if selected == "Darwin":
-        return MacOSHelperProvider(settings, runner=runner)
-    if selected == "Linux":
-        return LinuxSystemdProvider(settings, runner=runner)
-    if selected == "Windows":
-        return WindowsServiceProvider(settings, runner=runner)
+    if selected in {"Darwin", "Linux", "Windows"}:
+        return RoutingServiceProvider(
+            settings,
+            system=selected,
+            runner=runner,
+            paths=paths,
+        )
     return UnsupportedProvider(selected)

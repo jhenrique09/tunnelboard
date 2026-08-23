@@ -1,0 +1,253 @@
+//go:build linux
+
+package platform
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	serviceconfig "github.com/tunnelboard/tunnelboard/routing-service/internal/config"
+	"github.com/tunnelboard/tunnelboard/routing-service/internal/install"
+	"github.com/tunnelboard/tunnelboard/routing-service/internal/protocol"
+	"github.com/tunnelboard/tunnelboard/routing-service/internal/state"
+)
+
+const (
+	linuxRoot      = "/var/lib/tunnelboard/routing-service"
+	linuxBin       = "/usr/local/libexec/tunnelboard"
+	linuxUnitPath  = "/etc/systemd/system/tunnelboard-routing.service"
+	systemctlPath  = "/usr/bin/systemctl"
+	resolvectlPath = "/usr/bin/resolvectl"
+)
+
+func DefaultLayout() Layout {
+	return Layout{
+		ServiceExecutable: linuxBin + "/tunnelboard-routing-service", SingBoxExecutable: linuxBin + "/sing-box",
+		Config: linuxRoot + "/config.json", State: linuxRoot + "/state.json", Runtime: linuxRoot + "/runtime",
+		SingBoxLog: "/var/log/tunnelboard/sing-box.log", ServiceLog: "/var/log/tunnelboard/routing-service.log",
+		Marker: linuxRoot + "/installation.json", Endpoint: "/run/tunnelboard/routing-service.sock",
+	}
+}
+
+type linuxResolver struct {
+	mutex  sync.Mutex
+	active bool
+}
+
+func NewResolver() *linuxResolver   { return &linuxResolver{} }
+func (*linuxResolver) Mode() string { return "systemd-resolved" }
+
+func (resolver *linuxResolver) Apply(metadata serviceconfig.Metadata) error {
+	resolver.mutex.Lock()
+	defer resolver.mutex.Unlock()
+	if len(metadata.ResolverDomains) == 0 {
+		resolver.active = true
+		return nil
+	}
+	if metadata.InterfaceName != "tunnelboard0" {
+		return errors.New("routed domains require the owned tunnelboard0 interface")
+	}
+	if _, err := os.Stat(resolvectlPath); err != nil {
+		return errors.New("systemd-resolved integration is unavailable")
+	}
+	if err := linuxChecked(resolvectlPath, "dns", metadata.InterfaceName, metadata.ResolverAddress); err != nil {
+		return err
+	}
+	arguments := []string{"domain", metadata.InterfaceName}
+	for _, domain := range metadata.ResolverDomains {
+		arguments = append(arguments, "~"+domain)
+	}
+	if err := linuxChecked(resolvectlPath, arguments...); err != nil {
+		_ = linuxCommand(resolvectlPath, "revert", metadata.InterfaceName)
+		return err
+	}
+	resolver.active = true
+	return nil
+}
+
+func (resolver *linuxResolver) Clear() error {
+	resolver.mutex.Lock()
+	defer resolver.mutex.Unlock()
+	err := linuxCommand(resolvectlPath, "revert", "tunnelboard0")
+	if exit, ok := err.(*exec.ExitError); ok && exit.ExitCode() != 0 {
+		err = nil
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		err = nil
+	}
+	resolver.active = false
+	return err
+}
+
+func (resolver *linuxResolver) Ready(metadata serviceconfig.Metadata) bool {
+	resolver.mutex.Lock()
+	defer resolver.mutex.Unlock()
+	if !resolver.active {
+		return false
+	}
+	if len(metadata.ResolverDomains) == 0 {
+		return true
+	}
+	command := exec.Command(resolvectlPath, "status", metadata.InterfaceName)
+	command.Stdin = nil
+	output, err := command.Output()
+	if err != nil || !strings.Contains(string(output), metadata.ResolverAddress) {
+		return false
+	}
+	for _, domain := range metadata.ResolverDomains {
+		if !strings.Contains(string(output), "~"+domain) {
+			return false
+		}
+	}
+	return true
+}
+
+func InstallService(options InstallOptions) (resultErr error) {
+	if err := requireRoot(); err != nil {
+		return err
+	}
+	if _, err := ownerUID(options.Owner); err != nil {
+		return err
+	}
+	catalogue, err := ValidateInstallOptions(options)
+	if err != nil {
+		return err
+	}
+	layout := DefaultLayout()
+	installed := false
+	if _, markerErr := os.Lstat(layout.Marker); markerErr == nil {
+		marker, readErr := ReadMarker(layout.Marker)
+		if readErr != nil {
+			return errors.New("the routing service target is occupied without a valid ownership marker")
+		}
+		if marker.Owner != options.Owner {
+			return errors.New("the routing service is owned by another desktop user")
+		}
+		installed = true
+	} else if !errors.Is(markerErr, os.ErrNotExist) {
+		return markerErr
+	} else if err := refuseUnownedTargets(layout.ServiceExecutable, layout.SingBoxExecutable, linuxUnitPath); err != nil {
+		return err
+	}
+	transaction, err := install.BeginFileTransaction(
+		filepath.Join(linuxRoot, ".transactions"),
+		layout.ServiceExecutable,
+		layout.SingBoxExecutable,
+		layout.Marker,
+		linuxUnitPath,
+	)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if resultErr == nil {
+			resultErr = transaction.Commit()
+			return
+		}
+		_ = linuxCommand(systemctlPath, "stop", install.LinuxUnit)
+		rollbackErr := transaction.Abort()
+		if installed {
+			rollbackErr = errors.Join(
+				rollbackErr,
+				linuxChecked(systemctlPath, "daemon-reload"),
+				linuxChecked(systemctlPath, "enable", install.LinuxUnit),
+				linuxChecked(systemctlPath, "start", install.LinuxUnit),
+			)
+			if previous, markerErr := ReadMarker(layout.Marker); markerErr == nil {
+				rollbackErr = errors.Join(rollbackErr, waitForService(layout, previous, 15*time.Second))
+			} else {
+				rollbackErr = errors.Join(rollbackErr, markerErr)
+			}
+		} else {
+			_ = linuxCommand(systemctlPath, "disable", install.LinuxUnit)
+			rollbackErr = errors.Join(rollbackErr, linuxChecked(systemctlPath, "daemon-reload"))
+		}
+		resultErr = errors.Join(resultErr, rollbackErr)
+	}()
+	if installed {
+		_ = linuxCommand(systemctlPath, "stop", install.LinuxUnit)
+	}
+	if err := install.CopyProtected(options.SourceService, layout.ServiceExecutable); err != nil {
+		return err
+	}
+	if err := install.CopyProtected(options.SourceSingBox, layout.SingBoxExecutable); err != nil {
+		return err
+	}
+	for _, directory := range []string{filepath.Dir(layout.Config), layout.Runtime, filepath.Dir(layout.SingBoxLog)} {
+		if err := os.MkdirAll(directory, 0o700); err != nil {
+			return err
+		}
+	}
+	marker := currentMarker(options.Owner, 0, catalogue)
+	rawMarker, _ := json.Marshal(marker)
+	if err := state.AtomicWrite(layout.Marker, append(rawMarker, '\n'), 0o600); err != nil {
+		return err
+	}
+	if err := state.AtomicWrite(linuxUnitPath, install.SystemdUnit(layout.ServiceExecutable, options.Owner), 0o644); err != nil {
+		return err
+	}
+	for _, arguments := range [][]string{{"daemon-reload"}, {"enable", install.LinuxUnit}, {"start", install.LinuxUnit}} {
+		if err := linuxChecked(systemctlPath, arguments...); err != nil {
+			return err
+		}
+	}
+	return waitForService(layout, marker, 15*time.Second)
+}
+
+func UninstallService(owner string) error {
+	if err := requireRoot(); err != nil {
+		return err
+	}
+	layout := DefaultLayout()
+	marker, err := ReadMarker(layout.Marker)
+	if err != nil {
+		return err
+	}
+	if marker.Owner != owner {
+		return errors.New("the routing service is owned by another desktop user")
+	}
+	_, _ = requestEndpoint(layout.Endpoint, protocol.Request{Action: "stop"})
+	_ = linuxCommand(systemctlPath, "stop", install.LinuxUnit)
+	_ = linuxCommand(systemctlPath, "disable", install.LinuxUnit)
+	if err := os.Remove(linuxUnitPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if err := linuxChecked(systemctlPath, "daemon-reload"); err != nil {
+		return err
+	}
+	if err := NewResolver().Clear(); err != nil {
+		return err
+	}
+	if err := os.RemoveAll(linuxRoot); err != nil {
+		return err
+	}
+	for _, path := range []string{layout.ServiceExecutable, layout.SingBoxExecutable, layout.SingBoxLog, layout.ServiceLog, layout.Endpoint} {
+		_ = os.Remove(path)
+	}
+	return nil
+}
+
+func linuxChecked(executable string, arguments ...string) error {
+	command := exec.Command(executable, arguments...)
+	command.Stdin = nil
+	output, err := command.CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("native service operation failed: %s", strings.TrimSpace(string(output)))
+	}
+	return nil
+}
+
+func linuxCommand(executable string, arguments ...string) error {
+	command := exec.Command(executable, arguments...)
+	command.Stdin = nil
+	command.Stdout = nil
+	command.Stderr = nil
+	return command.Run()
+}

@@ -216,29 +216,29 @@ export function connectionSetupStatus(operation: OperationRecord | null): string
     : t('setup_preparing');
 }
 
-export function helperUpdateCopy(
+export function serviceUpdateCopy(
   installedVersion: unknown,
   expectedVersion: unknown
 ): string {
   return installedVersion && expectedVersion
-    ? t('helper_update_versions', {
+    ? t('service_update_versions', {
         installed: String(installedVersion),
         expected: String(expectedVersion)
       })
-    : t('helper_update_required');
+    : t('service_update_required');
 }
 
 export function hostRoutingGuidance(
-  binaryReady: boolean,
-  helperUpdateRequired: boolean
+  resourcesReady: boolean,
+  serviceUpdateRequired: boolean
 ): { message: string; action: string } {
-  if (!binaryReady) {
+  if (!resourcesReady) {
     return {
       message: t('routing_install_guidance'),
       action: t('routing_open_setup')
     };
   }
-  if (helperUpdateRequired) {
+  if (serviceUpdateRequired) {
     return {
       message: t('routing_update_guidance'),
       action: t('routing_open_update')

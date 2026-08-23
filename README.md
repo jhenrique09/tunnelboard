@@ -42,8 +42,9 @@ companion `tunnelboard-docs` repository. The primary references are
   never pulled as a startup fallback or published by this project.
 - The local web application listens on loopback only. The pywebview desktop process
   imports no HTTP application framework and exposes no API listener.
-- On macOS, privileged TUN operations go through the restricted
-  `com.tunnelboard.helper`; the application never receives administrator credentials.
+- Privileged TUN operations go through TunnelBoard Routing Service v1: launchd on
+  macOS, systemd on Ubuntu, and the Windows Service Control Manager on Windows. The
+  application never receives administrator credentials.
 
 TunnelBoard recognizes only its current `tunnelboard*` runtime resources and
 `com.tunnelboard` platform identities. It does not import, adopt, mutate, or delete
@@ -84,14 +85,16 @@ or the local database.
 - Python 3.10 or newer;
 - Docker Compose v2, Docker-compatible OrbStack, or a validated Podman setup;
 - Node.js and npm for frontend development;
-- the pinned sing-box `1.13.14` release;
+- the pinned sing-box `1.13.14` release embedded in packaged desktop artifacts;
 - a native credential backend: Keychain on macOS, Credential Manager on Windows, or
   Secret Service in the Linux graphical session;
-- Apple Command Line Tools on macOS when installing the restricted helper.
+- Go 1.24 only when building native desktop artifacts from source.
 
-TunnelBoard never silently installs the container runtime, a native service, or the
-privileged helper. Installing the pinned sing-box binary and configuring host routing
-are separate, explicit operator actions.
+TunnelBoard never silently installs the container runtime or its native routing
+service. Each desktop artifact carries exactly one native service v1 executable and
+one matching official precompiled sing-box executable. Explicit setup verifies and
+installs both together; runtime download, compilation, `PATH` discovery, and adoption
+of a host sing-box installation are forbidden.
 
 ## Repository layout
 
@@ -103,6 +106,7 @@ drivers/
   plugins/               OpenVPN, Fortinet, Azure, and Pangolin plugins
   images/                local-only driver image definitions
 web/                     SvelteKit static SPA
+routing-service/         portable Go service and native platform adapters
 templates/               generated Compose and sing-box templates
 packaging/               desktop metadata, icons, notices, and PyInstaller spec
 scripts/                 browser, desktop, build, and verification entry points
@@ -153,7 +157,7 @@ python3 tunnelboard.py drivers build pangolin
 Build the SPA and run the loopback web application:
 
 ```bash
-./scripts/build-web.sh
+npm --prefix web run build
 .venv/bin/tunnelboard-web --port 8844
 ```
 
@@ -170,6 +174,13 @@ For HMR with checkout-local data, use the standard development launchers:
 .venv/bin/python scripts/run-desktop-dev.py
 ```
 
+Every source-checkout launcher first runs the shared native-resource preparation
+step. It compiles Routing Service v1 with Go and stages the checksum-verified pinned
+sing-box under the ignored `native/routing-service/` directory. The step is skipped
+when the service source digest, commit, sing-box version, catalogue, sizes, and hashes
+already match. Packaged applications never contain or invoke this development build
+step; they only verify their immutable bundled resources.
+
 The dedicated AppData launchers keep code and frontend assets in the checkout while
 using the platform `clients.json`, profiles, generated artifacts, logs, preferences,
 and database:
@@ -182,12 +193,6 @@ and database:
 These opt-in launchers never create or copy the platform configuration and fail if
 its `clients.json` is absent. Close the installed TunnelBoard application before
 using them so two application processes do not share mutable AppData concurrently.
-
-The tray launcher is available after the web build:
-
-```bash
-./scripts/start-tunnelboard.sh
-```
 
 ## Configuration
 
@@ -236,7 +241,8 @@ python3 tunnelboard.py host-tun
 python3 tunnelboard.py install
 python3 tunnelboard.py reload
 python3 tunnelboard.py deactivate
-python3 tunnelboard.py uninstall-service
+python3 tunnelboard.py install-routing-service
+python3 tunnelboard.py uninstall-routing-service
 ```
 
 Interactive answers are JSON read from stdin. Do not place them in the argument list:

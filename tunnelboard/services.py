@@ -1,34 +1,33 @@
-"""Native service management for the pinned sing-box runtime."""
+"""Cross-platform management for the TunnelBoard Routing Service."""
 
 from __future__ import annotations
 
+import json
 import platform
 import re
 import subprocess
-from collections import deque
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Callable, Literal, Protocol, Sequence
+from typing import Any, Callable, Literal, Protocol, Sequence
 
+from .app_paths import ApplicationPaths, DEFAULT_PATHS
 from .errors import TunnelBoardError
-from .macos_helper import (
-    HELPER_VERSION,
-    MacOSHelperClient,
-    helper_marker_path,
-    install_macos_privileged_helper,
-    uninstall_macos_privileged_helper,
+from .routing_service import (
+    SERVICE_PROTOCOL_VERSION,
+    RoutingServiceClient,
+    expected_service_version,
+    installation_marker_path,
+    install_routing_service,
+    uninstall_routing_service,
 )
 
 
-LINUX_SERVICE_NAME = "tunnelboard-sing-box.service"
-WINDOWS_SERVICE_NAME = "TunnelBoardSingBox"
+DARWIN_SERVICE_NAME = "com.tunnelboard.routing-service"
+LINUX_SERVICE_NAME = "tunnelboard-routing.service"
+WINDOWS_SERVICE_NAME = "TunnelBoardRoutingService"
 DEFAULT_SERVICE_LOG_TAIL = 500
 MAX_SERVICE_LOG_TAIL = 2000
-MAX_SERVICE_LOG_CHARACTERS = 512 * 1024
 ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
-# sing-box writes every level to stderr and leaves stdout empty, so one file holds
-# the whole stream in real chronological order on every platform.
-SERVICE_LOG_NAME = "sing-box.log"
 
 
 @dataclass(frozen=True)
@@ -36,7 +35,7 @@ class NativeServiceInspection:
     status: Literal["ready", "missing", "stopped", "failed", "outdated"]
     message: str
     remediation: str | None
-    details: dict[str, str]
+    details: dict[str, Any]
 
 
 @dataclass(frozen=True)
@@ -58,70 +57,6 @@ class ServiceSettings(Protocol):
 Runner = Callable[[Sequence[str]], subprocess.CompletedProcess[str]]
 
 
-def _read_log_tail(path: Path, tail: int) -> str:
-    try:
-        if path.is_symlink():
-            raise TunnelBoardError(f"refusing to read symlinked service log: {path}")
-        with path.open(encoding="utf-8", errors="replace") as stream:
-            lines = deque(stream, maxlen=tail)
-    except FileNotFoundError:
-        return ""
-    output = "\n".join(
-        ANSI_ESCAPE_RE.sub("", line.rstrip("\r\n")) for line in lines
-    )
-    if len(output) > MAX_SERVICE_LOG_CHARACTERS:
-        output = (
-            "[Earlier native service log output omitted by TunnelBoard]\n"
-            + output[-MAX_SERVICE_LOG_CHARACTERS:]
-        )
-    return output
-
-
-def native_service_logs(
-    settings: ServiceSettings,
-    tail: int = DEFAULT_SERVICE_LOG_TAIL,
-) -> NativeServiceLogs:
-    if not 1 <= tail <= MAX_SERVICE_LOG_TAIL:
-        raise TunnelBoardError(
-            f"service log tail must be between 1 and {MAX_SERVICE_LOG_TAIL}"
-        )
-    if platform.system() == "Darwin":
-        client = MacOSHelperClient(settings)
-        try:
-            if client.available():
-                logs = client.logs(tail)
-                return NativeServiceLogs(
-                    tail,
-                    str(logs.get("output") or ""),
-                    str(logs["last_error"]) if logs.get("last_error") else None,
-                )
-        except TunnelBoardError as error:
-            if helper_marker_path(settings).is_file():
-                return NativeServiceLogs(tail, "", str(error))
-        if helper_marker_path(settings).is_file():
-            return NativeServiceLogs(
-                tail,
-                "",
-                "the macOS privileged routing helper is not available",
-            )
-    # Elsewhere an operator-provisioned unit owns the redirection and is expected to
-    # send both streams to this one file.
-    output = _read_log_tail(
-        settings.source.parent / "data/logs" / SERVICE_LOG_NAME, tail
-    )
-    last_error = next(
-        (
-            line
-            for line in reversed(
-                [line.strip() for line in output.splitlines() if line.strip()]
-            )
-            if "FATAL" in line.upper() or "ERROR" in line.upper()
-        ),
-        None,
-    )
-    return NativeServiceLogs(tail, output, last_error)
-
-
 def _run(arguments: Sequence[str]) -> subprocess.CompletedProcess[str]:
     try:
         return subprocess.run(
@@ -132,40 +67,109 @@ def _run(arguments: Sequence[str]) -> subprocess.CompletedProcess[str]:
             stderr=subprocess.PIPE,
         )
     except OSError as error:
-        return subprocess.CompletedProcess(arguments, 127, stdout="", stderr=str(error))
+        return subprocess.CompletedProcess(arguments, 127, "", str(error))
 
 
-def _checked(runner: Runner, arguments: Sequence[str], action: str) -> None:
-    result = runner(arguments)
-    if result.returncode == 0:
-        return
-    detail = (result.stderr or result.stdout or "unknown service error").strip()
-    raise TunnelBoardError(f"{action} failed: {detail}")
+def native_service_logs(
+    settings: ServiceSettings,
+    tail: int = DEFAULT_SERVICE_LOG_TAIL,
+    *,
+    client: RoutingServiceClient | None = None,
+    paths: ApplicationPaths | None = None,
+) -> NativeServiceLogs:
+    if not 1 <= tail <= MAX_SERVICE_LOG_TAIL:
+        raise TunnelBoardError(
+            f"service log tail must be between 1 and {MAX_SERVICE_LOG_TAIL}"
+        )
+    selected = client or RoutingServiceClient(settings, paths=paths or DEFAULT_PATHS)
+    try:
+        logs = selected.logs(tail)
+    except TunnelBoardError as error:
+        if installation_marker_path(settings).is_file():
+            return NativeServiceLogs(tail, "", str(error))
+        return NativeServiceLogs(tail, "", None)
+    return NativeServiceLogs(
+        tail,
+        ANSI_ESCAPE_RE.sub("", str(logs.get("output") or "")),
+        str(logs["last_error"]) if logs.get("last_error") else None,
+    )
 
 
 class NativeServiceManager(Protocol):
+    def install(self) -> None: ...
+
     def restart(self) -> None: ...
 
     def stop(self) -> None: ...
+
+    def uninstall(self) -> None: ...
 
     def state(self) -> str: ...
 
     def inspect(self) -> NativeServiceInspection: ...
 
 
-class MacOSPrivilegedService:
+def _provider_kind(system: str) -> str:
+    return {
+        "Darwin": "macos-launchd",
+        "Linux": "linux-systemd",
+        "Windows": "windows-scm",
+    }.get(system, "unsupported")
+
+
+def _provider_name(system: str) -> str:
+    return {
+        "Darwin": DARWIN_SERVICE_NAME,
+        "Linux": LINUX_SERVICE_NAME,
+        "Windows": WINDOWS_SERVICE_NAME,
+    }.get(system, system)
+
+
+def _authorization(system: str) -> str:
+    return {
+        "Darwin": "macos_administrator",
+        "Linux": "polkit",
+        "Windows": "uac",
+    }.get(system, "unsupported")
+
+
+def _resolver_mode(system: str) -> str:
+    return {
+        "Darwin": "darwin-resolver-files",
+        "Linux": "systemd-resolved",
+        "Windows": "sing-box-dns-hijack-pending-native-acceptance",
+    }.get(system, "unsupported")
+
+
+class RoutingServiceManager:
     def __init__(
         self,
         settings: ServiceSettings,
         *,
+        system: str | None = None,
         runner: Runner = _run,
-        client: MacOSHelperClient | None = None,
-        installer=install_macos_privileged_helper,
+        client: RoutingServiceClient | None = None,
+        installer=install_routing_service,
+        uninstaller=uninstall_routing_service,
+        paths: ApplicationPaths | None = None,
     ) -> None:
         self.settings = settings
+        self.system = system or platform.system()
         self.runner = runner
-        self.client = client or MacOSHelperClient(settings)
+        self.paths = paths or DEFAULT_PATHS
+        self.client = client or RoutingServiceClient(
+            settings, system=self.system, paths=self.paths
+        )
         self.installer = installer
+        self.uninstaller = uninstaller
+
+    def install(self) -> None:
+        self.client = self.installer(
+            self.settings,
+            runner=self.runner,
+            system=self.system,
+            paths=self.paths,
+        )
 
     def restart(self) -> None:
         if not self.settings.install_path.is_file():
@@ -177,225 +181,119 @@ class MacOSPrivilegedService:
                 f"refusing to apply symlinked sing-box configuration: {self.settings.install_path}"
             )
         if not self.client.available():
-            self.client = self.installer(self.settings, runner=self.runner)
-        self.client.apply(self.settings.install_path.read_text(encoding="utf-8"))
+            raise TunnelBoardError(
+                "the routing service must be installed or updated explicitly before routes are applied"
+            )
+        try:
+            document = json.loads(
+                self.settings.install_path.read_text(encoding="utf-8")
+            )
+        except json.JSONDecodeError as error:
+            raise TunnelBoardError(
+                "installed sing-box configuration is invalid"
+            ) from error
+        if not isinstance(document, dict):
+            raise TunnelBoardError("installed sing-box configuration must be an object")
+        self.client.apply(document)
 
     def stop(self) -> None:
-        if self.client.available():
+        if self.client.installed_version() is not None:
             self.client.stop()
+
+    def uninstall(self) -> None:
+        self.uninstaller(
+            self.settings,
+            runner=self.runner,
+            system=self.system,
+            paths=self.paths,
+        )
 
     def state(self) -> str:
         return self.inspect().message
 
+    def _details(self) -> dict[str, Any]:
+        return {
+            "kind": _provider_kind(self.system),
+            "name": _provider_name(self.system),
+            "service_protocol_version": SERVICE_PROTOCOL_VERSION,
+            "expected_service_version": expected_service_version(self.paths),
+            "authorization": _authorization(self.system),
+            "requires_elevation": True,
+            "can_install": True,
+            "can_update": True,
+            "can_uninstall": True,
+            "resolver_mode": _resolver_mode(self.system),
+        }
+
     def inspect(self) -> NativeServiceInspection:
-        marker_exists = helper_marker_path(self.settings).is_file()
-        if not self.client.available():
-            installed = self.client.installed_version()
-            if installed is not None:
-                # It answers, just not with the version this build speaks. That is
-                # a reinstall, not a repair, and the operator should see why.
-                return NativeServiceInspection(
-                    "outdated",
-                    f"The privileged routing helper is version {installed}, but this "
-                    f"TunnelBoard build requires version {HELPER_VERSION}",
-                    "Set up the routing service again to update the privileged helper.",
-                    {
-                        "kind": "privileged_helper",
-                        "name": "com.tunnelboard.helper",
-                        "helper_required": "true",
-                        "authorization": "administrator_once",
-                        "helper_version": installed,
-                        "expected_helper_version": HELPER_VERSION,
-                    },
-                )
+        details = self._details()
+        marker_exists = installation_marker_path(self.settings).is_file()
+        try:
+            ping = self.client.ping()
+        except TunnelBoardError:
             return NativeServiceInspection(
                 "failed" if marker_exists else "missing",
                 (
-                    "The TunnelBoard privileged routing helper is unavailable"
+                    "The TunnelBoard Routing Service is unavailable"
                     if marker_exists
-                    else "The TunnelBoard privileged routing helper is not installed"
+                    else "The TunnelBoard Routing Service is not installed"
                 ),
                 (
-                    "Set up the routing service again to repair the privileged helper."
+                    "Repair the routing service with explicit native authorization."
                     if marker_exists
-                    else "Set up the routing service and approve the macOS administrator prompt."
+                    else "Install the routing service with explicit native authorization."
                 ),
-                {
-                    "kind": "privileged_helper",
-                    "name": "com.tunnelboard.helper",
-                    "helper_required": "true",
-                    "authorization": "administrator_once",
-                },
+                details,
+            )
+        installed = str(ping.get("service_version") or "unknown")
+        protocol_version = ping.get("service_protocol_version")
+        details.update(
+            {
+                "service_version": installed,
+                "installed_service_protocol_version": protocol_version,
+            }
+        )
+        if (
+            installed != expected_service_version(self.paths)
+            or protocol_version != SERVICE_PROTOCOL_VERSION
+        ):
+            return NativeServiceInspection(
+                "outdated",
+                "The installed routing service is incompatible with this TunnelBoard build",
+                "Update the routing service with explicit native authorization.",
+                details,
             )
         try:
             status = self.client.status()
-        except TunnelBoardError as error:
+        except TunnelBoardError:
             return NativeServiceInspection(
                 "failed",
-                f"The TunnelBoard privileged routing helper could not report status: {error}",
-                "Set up the routing service again to repair the privileged helper.",
-                {
-                    "kind": "privileged_helper",
-                    "name": "com.tunnelboard.helper",
-                    "helper_required": "true",
-                    "authorization": "administrator_once",
-                },
+                "The TunnelBoard Routing Service could not report status",
+                "Repair the routing service with explicit native authorization.",
+                details,
             )
-        details = {
-            "kind": "privileged_helper",
-            "name": "com.tunnelboard.helper",
-            "helper_required": "true",
-            "authorization": "administrator_once",
-            "helper_version": str(status.get("helper_version") or "unknown"),
-            "expected_helper_version": HELPER_VERSION,
-        }
-        if status.get("running") is True:
+        details.update(status)
+        routing_active = status.get("routing_state") == "active"
+        endpoint_ready = status.get("endpoint_ready") is True
+        if routing_active and endpoint_ready:
             return NativeServiceInspection(
                 "ready",
-                "The privileged routing helper is running",
+                "The routing service is ready and routing is active",
                 None,
                 details,
             )
-        last_exit = status.get("last_exit_code")
-        if status.get("enabled") is True and last_exit not in {None, 0}:
+        if status.get("last_exit_category"):
             return NativeServiceInspection(
                 "failed",
-                f"Privileged sing-box exited with code {last_exit}",
-                "Review the current service logs, then retry routing service setup.",
+                "The routing service is installed but routing failed",
+                "Review routing-service logs, then apply the saved routes again.",
                 details,
             )
         return NativeServiceInspection(
             "stopped",
-            "The privileged routing helper is installed but sing-box is stopped",
-            "Start the routing service by applying the current routes.",
+            "The routing service is ready and routing is inactive",
+            "Apply or start routing without reinstalling the service.",
             details,
-        )
-
-
-class LinuxSystemdService:
-    def __init__(self, settings: ServiceSettings, *, runner: Runner = _run) -> None:
-        self.settings = settings
-        self.runner = runner
-
-    def restart(self) -> None:
-        present = self.runner(["systemctl", "cat", LINUX_SERVICE_NAME])
-        if present.returncode != 0:
-            raise TunnelBoardError(
-                f"managed systemd unit {LINUX_SERVICE_NAME} is not installed; "
-                "Linux service provisioning is not automated yet"
-            )
-        _checked(
-            self.runner,
-            ["systemctl", "restart", LINUX_SERVICE_NAME],
-            "restarting the TunnelBoard sing-box systemd service",
-        )
-
-    def state(self) -> str:
-        return self.inspect().message
-
-    def inspect(self) -> NativeServiceInspection:
-        active = self.runner(["systemctl", "is-active", LINUX_SERVICE_NAME])
-        if active.returncode == 0:
-            return NativeServiceInspection(
-                "ready",
-                f"systemd unit {LINUX_SERVICE_NAME} is active",
-                None,
-                {"kind": "systemd", "name": LINUX_SERVICE_NAME},
-            )
-        present = self.runner(["systemctl", "cat", LINUX_SERVICE_NAME])
-        if present.returncode == 0:
-            failed = self.runner(["systemctl", "is-failed", LINUX_SERVICE_NAME])
-            if failed.returncode == 0:
-                return NativeServiceInspection(
-                    "failed",
-                    f"systemd unit {LINUX_SERVICE_NAME} is in a failed state",
-                    f"Review journalctl logs for {LINUX_SERVICE_NAME}, then restart it.",
-                    {"kind": "systemd", "name": LINUX_SERVICE_NAME},
-                )
-            return NativeServiceInspection(
-                "stopped",
-                f"systemd unit {LINUX_SERVICE_NAME} is installed but inactive",
-                f"Start {LINUX_SERVICE_NAME} with the required privileges.",
-                {"kind": "systemd", "name": LINUX_SERVICE_NAME},
-            )
-        return NativeServiceInspection(
-            "missing",
-            f"systemd unit {LINUX_SERVICE_NAME} is not provisioned",
-            "Provision the TunnelBoard systemd unit before activating routes.",
-            {"kind": "systemd", "name": LINUX_SERVICE_NAME},
-        )
-
-    def stop(self) -> None:
-        _checked(
-            self.runner,
-            ["systemctl", "stop", LINUX_SERVICE_NAME],
-            "stopping the TunnelBoard sing-box systemd service",
-        )
-
-
-class WindowsService:
-    def __init__(self, settings: ServiceSettings, *, runner: Runner = _run) -> None:
-        self.settings = settings
-        self.runner = runner
-
-    def restart(self) -> None:
-        present = self.runner(["sc.exe", "query", WINDOWS_SERVICE_NAME])
-        if present.returncode != 0:
-            raise TunnelBoardError(
-                f"managed Windows service {WINDOWS_SERVICE_NAME} is not installed; "
-                "Windows service provisioning requires a dedicated service wrapper"
-            )
-        self.runner(["sc.exe", "stop", WINDOWS_SERVICE_NAME])
-        _checked(
-            self.runner,
-            ["sc.exe", "start", WINDOWS_SERVICE_NAME],
-            "restarting the TunnelBoard sing-box Windows service",
-        )
-
-    def state(self) -> str:
-        return self.inspect().message
-
-    def inspect(self) -> NativeServiceInspection:
-        result = self.runner(["sc.exe", "query", WINDOWS_SERVICE_NAME])
-        details = {"kind": "windows_service", "name": WINDOWS_SERVICE_NAME}
-        if result.returncode != 0:
-            return NativeServiceInspection(
-                "missing",
-                f"Windows service {WINDOWS_SERVICE_NAME} is not provisioned",
-                "Provision the TunnelBoard Windows service with a service wrapper.",
-                details,
-            )
-        if "RUNNING" in result.stdout.upper():
-            return NativeServiceInspection(
-                "ready",
-                f"Windows service {WINDOWS_SERVICE_NAME} is running",
-                None,
-                details,
-            )
-        exit_codes = re.findall(
-            r"(?:WIN32|SERVICE)_EXIT_CODE\s*:\s*(\d+)", result.stdout.upper()
-        )
-        failed = any(code != "0" for code in exit_codes)
-        return NativeServiceInspection(
-            "failed" if failed else "stopped",
-            (
-                f"Windows service {WINDOWS_SERVICE_NAME} reported a failure"
-                if failed
-                else f"Windows service {WINDOWS_SERVICE_NAME} is installed but stopped"
-            ),
-            (
-                f"Review Windows service logs, then restart {WINDOWS_SERVICE_NAME}."
-                if failed
-                else f"Start the {WINDOWS_SERVICE_NAME} service."
-            ),
-            details,
-        )
-
-    def stop(self) -> None:
-        _checked(
-            self.runner,
-            ["sc.exe", "stop", WINDOWS_SERVICE_NAME],
-            "stopping the TunnelBoard sing-box Windows service",
         )
 
 
@@ -404,31 +302,23 @@ def native_service_manager(
     *,
     system: str | None = None,
     runner: Runner = _run,
-) -> NativeServiceManager:
+    paths: ApplicationPaths | None = None,
+) -> RoutingServiceManager:
     selected = system or platform.system()
-    if selected == "Darwin":
-        return MacOSPrivilegedService(settings, runner=runner)
-    if selected == "Linux":
-        return LinuxSystemdService(settings, runner=runner)
-    if selected == "Windows":
-        return WindowsService(settings, runner=runner)
-    raise TunnelBoardError(f"unsupported native service platform: {selected}")
+    if selected not in {"Darwin", "Linux", "Windows"}:
+        raise TunnelBoardError(f"unsupported native service platform: {selected}")
+    return RoutingServiceManager(
+        settings,
+        system=selected,
+        runner=runner,
+        paths=paths,
+    )
 
 
 def uninstall_native_service(
     settings: ServiceSettings,
     *,
     system: str | None = None,
-    uninstaller=uninstall_macos_privileged_helper,
+    paths: ApplicationPaths | None = None,
 ) -> None:
-    """Remove the privileged routing backend this platform installed.
-
-    Only macOS installs one. Linux and Windows restart units that the operator
-    provisioned outside TunnelBoard, so removing them is not ours to do.
-    """
-    selected = system or platform.system()
-    if selected != "Darwin":
-        raise TunnelBoardError(
-            "only macOS installs a privileged routing helper that TunnelBoard can remove"
-        )
-    uninstaller(settings)
+    native_service_manager(settings, system=system, paths=paths).uninstall()

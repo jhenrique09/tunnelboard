@@ -45,7 +45,8 @@ from .host_tun import host_tun_provider
 from .localization import localize, message, system_locale
 from .runtime import RuntimeAdapter, default_runner, resolve_runtime
 from .services import native_service_manager, uninstall_native_service
-from .singbox import find_sing_box_binary
+from .app_paths import DEFAULT_PATHS
+from .routing_service import verify_resources
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_CONFIG = ROOT / "clients.json"
@@ -1363,11 +1364,12 @@ def parse_sing_box_version(output: str) -> str:
 
 
 def validate_host(settings: Settings, generated_config: Path) -> None:
-    binary = find_sing_box_binary(settings.source.parent, settings.sing_box_version)
-    if not binary:
+    catalogue = verify_resources(DEFAULT_PATHS)
+    binary = str(DEFAULT_PATHS.bundled_sing_box)
+    bundled_version = catalogue["sing_box"]["version"]
+    if bundled_version != settings.sing_box_version:
         raise TunnelBoardError(
-            "sing-box is not available on PATH; install the pinned version or use "
-            "--skip-host-checks for offline generation only"
+            f"bundled sing-box {settings.sing_box_version} is required; found {bundled_version}"
         )
     version_result = run_process([binary, "version"], capture=True)
     actual = parse_sing_box_version(version_result.stdout)
@@ -1641,7 +1643,11 @@ def command_deactivate(settings: Settings) -> None:
     native_service_manager(settings).stop()
 
 
-def command_uninstall_service(settings: Settings) -> None:
+def command_install_routing_service(settings: Settings) -> None:
+    native_service_manager(settings).install()
+
+
+def command_uninstall_routing_service(settings: Settings) -> None:
     uninstall_native_service(settings)
 
 
@@ -1919,7 +1925,7 @@ def command_host_tun(settings: Settings) -> None:
         _cli_text(
             "cli.host_tun_approval",
             value=_cli_text("cli.yes")
-            if info.capabilities.requires_administrator_once
+            if info.capabilities.requires_elevation
             else _cli_text("cli.no"),
         )
     )
@@ -2333,7 +2339,10 @@ def build_parser() -> argparse.ArgumentParser:
     subparsers.add_parser("reload", help=_cli_text("cli.reload_help"))
     subparsers.add_parser("deactivate", help=_cli_text("cli.deactivate_help"))
     subparsers.add_parser(
-        "uninstall-service", help=_cli_text("cli.uninstall_service_help")
+        "install-routing-service", help=_cli_text("cli.install_routing_service_help")
+    )
+    subparsers.add_parser(
+        "uninstall-routing-service", help=_cli_text("cli.uninstall_routing_service_help")
     )
     subparsers.add_parser("status", help=_cli_text("cli.status_help"))
     subparsers.add_parser(
@@ -2393,9 +2402,12 @@ def main(arguments: Sequence[str] | None = None) -> int:
         elif options.command == "deactivate":
             command_deactivate(settings)
             print(_cli_text("cli.service_stopped"))
-        elif options.command == "uninstall-service":
-            command_uninstall_service(settings)
-            print(_cli_text("cli.helper_removed"))
+        elif options.command == "install-routing-service":
+            command_install_routing_service(settings)
+            print(_cli_text("cli.service_installed"))
+        elif options.command == "uninstall-routing-service":
+            command_uninstall_routing_service(settings)
+            print(_cli_text("cli.service_removed"))
         elif options.command == "status":
             command_status(settings)
         elif options.command == "host-tun":

@@ -31,9 +31,6 @@ class RecordingTransport implements Transport {
     if (path === '/api/v1/vpns/alpha' && init?.method === 'DELETE') {
       return { operation: { id: 'remove-1' } } as T;
     }
-    if (path.endsWith('/prerequisites/install-sing-box')) {
-      return { operation: { id: 'install-1' } } as T;
-    }
     if (path.startsWith('/api/v1/routes/apply')) {
       return { operation: { id: 'apply-1' } } as T;
     }
@@ -155,17 +152,6 @@ describe('TunnelBoardClient', () => {
     });
   });
 
-  it('sends the pinned version confirmation for sing-box installation', async () => {
-    const transport = new RecordingTransport();
-    const client = new TunnelBoardClient(transport);
-    const operation = await client.installSingBox('1.13.14');
-    expect(operation.id).toBe('install-1');
-    expect(transport.calls[0]).toMatchObject({
-      path: '/api/v1/prerequisites/install-sing-box',
-      init: { method: 'POST', body: JSON.stringify({ confirm_version: '1.13.14' }) }
-    });
-  });
-
   it('runs prerequisite checks without the removed deep probe fields', async () => {
     const transport = new RecordingTransport();
     const client = new TunnelBoardClient(transport);
@@ -242,7 +228,7 @@ describe('TunnelBoardClient', () => {
     });
   });
 
-  it('keeps stopping the service separate from removing the helper', async () => {
+  it('keeps stopping routing separate from removing the service', async () => {
     const transport = new RecordingTransport();
     const client = new TunnelBoardClient(transport);
     const stopped = await client.stopRoutingService();

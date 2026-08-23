@@ -61,6 +61,18 @@ class ParserTest(unittest.TestCase):
     def test_the_host_provider_has_its_own_command(self):
         self.assertEqual(self.parse(["host-tun"]).command, "host-tun")
 
+    def test_routing_service_commands_use_only_the_current_identity(self):
+        self.assertEqual(
+            self.parse(["install-routing-service"]).command,
+            "install-routing-service",
+        )
+        self.assertEqual(
+            self.parse(["uninstall-routing-service"]).command,
+            "uninstall-routing-service",
+        )
+        with self.assertRaises(SystemExit):
+            self.parse(["uninstall-service"])
+
 
 class AuthResponseInputTest(unittest.TestCase):
     def read(self, raw: str) -> dict[str, str]:

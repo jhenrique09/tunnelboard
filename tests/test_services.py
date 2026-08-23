@@ -1,227 +1,196 @@
-import subprocess
+import json
 import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
 
+from tunnelboard.app_paths import ApplicationPaths, RuntimeEnvironment
 from tunnelboard.errors import TunnelBoardError
 from tunnelboard.services import (
-    HELPER_VERSION,
+    DARWIN_SERVICE_NAME,
     LINUX_SERVICE_NAME,
     WINDOWS_SERVICE_NAME,
-    LinuxSystemdService,
-    MacOSPrivilegedService,
-    WindowsService,
+    RoutingServiceManager,
     native_service_logs,
     native_service_manager,
 )
 
 
-class RecordingRunner:
-    def __init__(self, loaded=False, launch_output=""):
-        self.loaded = loaded
-        self.launch_output = launch_output
-        self.calls = []
-
-    def __call__(self, arguments):
-        arguments = list(arguments)
-        self.calls.append(arguments)
-        if arguments[:2] == ["launchctl", "print"]:
-            return subprocess.CompletedProcess(
-                arguments, 0 if self.loaded else 113, self.launch_output, ""
-            )
-        if arguments[:2] == ["launchctl", "bootstrap"]:
-            self.loaded = True
-        return subprocess.CompletedProcess(arguments, 0, "", "")
-
-
-class FakeHelperClient:
-    def __init__(self, *, available=True, status=None, reported_version=None):
-        self.is_available = available
-        self.reported_version = reported_version
+class FakeServiceClient:
+    def __init__(self, *, version="1", status=None, answering=True):
+        self.version = version
+        self.answering = answering
         self.reported_status = status or {
-            "helper_version": "1",
-            "running": True,
-            "enabled": True,
-            "last_exit_code": None,
+            "installation_state": "ready",
+            "daemon_state": "ready",
+            "routing_state": "active",
+            "sing_box_state": "running",
+            "resolver_state": "ready",
+            "config_sha256": "abc",
+            "tun_ready": True,
+            "controller_ready": True,
+            "endpoint_ready": True,
         }
         self.applied = []
         self.stopped = False
 
+    def ping(self):
+        if not self.answering:
+            raise TunnelBoardError("the routing service is unavailable")
+        return {
+            "service_protocol_version": 1,
+            "service_version": self.version,
+            "platform": "darwin",
+        }
+
     def installed_version(self):
-        return self.reported_version
+        return self.version if self.answering else None
 
     def available(self):
-        return self.is_available
+        return self.answering and self.version == "1"
 
     def status(self):
         return self.reported_status
 
-    def apply(self, config):
-        self.applied.append(config)
+    def apply(self, document):
+        self.applied.append(document)
         return self.reported_status
 
     def stop(self):
         self.stopped = True
+        return self.reported_status
+
+    def logs(self, tail):
+        return {
+            "tail": tail,
+            "output": "INFO ready\n\x1b[31mERROR newest failure\x1b[0m",
+            "last_error": "ERROR newest failure",
+        }
 
 
 class NativeServiceTestCase(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.root = Path(self.temporary.name)
-        self.home = self.root / "home"
         source = self.root / "clients.json"
         source.write_text("{}", encoding="utf-8")
-        binary = self.root / "data/runtime/sing-box/1.13.14/sing-box"
-        binary.parent.mkdir(parents=True)
-        binary.write_bytes(b"binary")
-        binary.chmod(0o755)
         config = self.root / "data/runtime/sing-box/config.json"
-        config.write_text("{}", encoding="utf-8")
+        config.parent.mkdir(parents=True)
+        config.write_text('{"log": {}}', encoding="utf-8")
         self.settings = SimpleNamespace(
             source=source,
             sing_box_version="1.13.14",
             install_path=config,
         )
+        self.paths = ApplicationPaths(
+            RuntimeEnvironment.CHECKOUT, self.root, self.root
+        )
+        catalogue = self.paths.routing_service_catalogue
+        catalogue.parent.mkdir(parents=True)
+        catalogue.write_text(
+            json.dumps({"routing_service": {"version": "1"}}), encoding="utf-8"
+        )
 
     def tearDown(self):
         self.temporary.cleanup()
 
-    def test_native_service_logs_are_bounded_and_report_the_latest_error(self):
-        # Pin the platform: on macOS a helper running on the developer machine
-        # would answer with the real service log instead of this fixture.
-        self.enterContext(patch("tunnelboard.services.platform.system", return_value="Linux"))
-        log_directory = self.root / "data/logs"
-        log_directory.mkdir(parents=True)
-        (log_directory / "sing-box.log").write_text(
-            "old error\nready\n\x1b[31mFATAL\x1b[0m newest failure\n",
-            encoding="utf-8",
+    def manager(self, client, **arguments):
+        return RoutingServiceManager(
+            self.settings,
+            system="Darwin",
+            client=client,
+            paths=self.paths,
+            **arguments,
         )
 
-        logs = native_service_logs(self.settings, tail=2)
-
-        self.assertEqual(logs.output, "ready\nFATAL newest failure")
-        self.assertEqual(logs.last_error, "FATAL newest failure")
-
-    def test_native_service_logs_do_not_call_healthy_output_an_error(self):
-        self.enterContext(patch("tunnelboard.services.platform.system", return_value="Linux"))
-        log_directory = self.root / "data/logs"
-        log_directory.mkdir(parents=True)
-        (log_directory / "sing-box.log").write_text(
-            "INFO sing-box started (0.01s)\n", encoding="utf-8"
+    def test_service_logs_use_the_same_bounded_protocol_on_every_platform(self):
+        logs = native_service_logs(
+            self.settings, tail=2, client=FakeServiceClient(), paths=self.paths
         )
-
-        logs = native_service_logs(self.settings)
-
-        self.assertIn("sing-box started", logs.output)
-        self.assertIsNone(logs.last_error)
-
-    def test_native_service_logs_reject_an_unbounded_tail(self):
+        self.assertEqual(logs.output, "INFO ready\nERROR newest failure")
+        self.assertEqual(logs.last_error, "ERROR newest failure")
         with self.assertRaisesRegex(TunnelBoardError, "between 1 and 2000"):
-            native_service_logs(self.settings, tail=2001)
+            native_service_logs(self.settings, tail=2001, client=FakeServiceClient())
 
-    def test_native_service_logs_report_an_unavailable_installed_macos_helper(self):
-        marker = self.root / "data/runtime/sing-box/privileged-helper.json"
-        marker.parent.mkdir(parents=True, exist_ok=True)
-        marker.write_text("{}", encoding="utf-8")
+    def test_factory_uses_one_manager_with_platform_identity(self):
+        expected = {
+            "Darwin": ("macos-launchd", DARWIN_SERVICE_NAME),
+            "Linux": ("linux-systemd", LINUX_SERVICE_NAME),
+            "Windows": ("windows-scm", WINDOWS_SERVICE_NAME),
+        }
+        for system, identity in expected.items():
+            manager = native_service_manager(
+                self.settings, system=system, paths=self.paths
+            )
+            self.assertIsInstance(manager, RoutingServiceManager)
+            self.assertEqual(
+                (manager._details()["kind"], manager._details()["name"]),
+                identity,
+            )
 
-        with (
-            patch("tunnelboard.services.platform.system", return_value="Darwin"),
-            patch("tunnelboard.services.MacOSHelperClient") as client_class,
-        ):
-            client_class.return_value.available.return_value = False
-            logs = native_service_logs(self.settings)
-
-        self.assertEqual(
-            logs.last_error,
-            "the macOS privileged routing helper is not available",
+    def test_apply_never_performs_implicit_installation(self):
+        installer_calls = []
+        manager = self.manager(
+            FakeServiceClient(answering=False),
+            installer=lambda *args, **kwargs: installer_calls.append((args, kwargs)),
         )
 
-    def test_factory_uses_platform_specific_backend(self):
-        runner = RecordingRunner()
-        self.assertIsInstance(
-            native_service_manager(self.settings, system="Darwin", runner=runner),
-            MacOSPrivilegedService,
-        )
-        self.assertIsInstance(
-            native_service_manager(self.settings, system="Linux", runner=runner),
-            LinuxSystemdService,
-        )
-        self.assertIsInstance(
-            native_service_manager(self.settings, system="Windows", runner=runner),
-            WindowsService,
-        )
+        with self.assertRaisesRegex(TunnelBoardError, "installed or updated explicitly"):
+            manager.restart()
 
-    def test_linux_and_windows_report_unprovisioned_services(self):
-        def missing(arguments):
-            return subprocess.CompletedProcess(arguments, 1, "", "missing")
+        self.assertEqual(installer_calls, [])
 
-        with self.assertRaisesRegex(TunnelBoardError, LINUX_SERVICE_NAME):
-            LinuxSystemdService(self.settings, runner=missing).restart()
-        with self.assertRaisesRegex(TunnelBoardError, WINDOWS_SERVICE_NAME):
-            WindowsService(self.settings, runner=missing).restart()
-
-    def test_privileged_service_applies_only_the_installed_configuration(self):
-        client = FakeHelperClient()
-        manager = MacOSPrivilegedService(self.settings, client=client)
+    def test_installed_configuration_is_sent_as_a_document(self):
+        client = FakeServiceClient()
+        manager = self.manager(client)
 
         manager.restart()
 
-        self.assertEqual(client.applied, ["{}"])
+        self.assertEqual(client.applied, [{"log": {}}])
         self.assertEqual(manager.inspect().status, "ready")
 
-    def test_an_answering_helper_of_the_wrong_version_reads_as_outdated(self):
-        client = FakeHelperClient(available=False, reported_version="2")
-        manager = MacOSPrivilegedService(self.settings, client=client)
+    def test_daemon_ready_and_routing_inactive_are_separate(self):
+        client = FakeServiceClient(
+            status={
+                "installation_state": "ready",
+                "daemon_state": "ready",
+                "routing_state": "inactive",
+                "sing_box_state": "stopped",
+                "resolver_state": "inactive",
+                "tun_ready": False,
+                "controller_ready": False,
+                "endpoint_ready": False,
+            }
+        )
 
-        inspection = manager.inspect()
+        inspection = self.manager(client).inspect()
+
+        self.assertEqual(inspection.status, "stopped")
+        self.assertEqual(inspection.details["daemon_state"], "ready")
+        self.assertEqual(inspection.details["routing_state"], "inactive")
+
+    def test_incompatible_version_requests_an_update(self):
+        inspection = self.manager(FakeServiceClient(version="2")).inspect()
 
         self.assertEqual(inspection.status, "outdated")
-        self.assertEqual(inspection.details["helper_version"], "2")
-        self.assertEqual(
-            inspection.details["expected_helper_version"], HELPER_VERSION
-        )
-        self.assertIn("version 2", inspection.message)
-        self.assertIn("update", inspection.remediation.lower())
+        self.assertEqual(inspection.details["service_version"], "2")
+        self.assertEqual(inspection.details["expected_service_version"], "1")
+        self.assertIn("Update", inspection.remediation)
 
-    def test_a_silent_helper_is_not_mistaken_for_an_outdated_one(self):
-        client = FakeHelperClient(available=False, reported_version=None)
-        manager = MacOSPrivilegedService(self.settings, client=client)
+    def test_explicit_install_replaces_the_client(self):
+        installed = FakeServiceClient()
+        calls = []
 
-        self.assertEqual(manager.inspect().status, "missing")
-
-    def test_privileged_service_reports_the_admin_helper_requirement(self):
-        client = FakeHelperClient(available=False)
-        manager = MacOSPrivilegedService(self.settings, client=client)
-
-        inspection = manager.inspect()
-
-        self.assertEqual(inspection.status, "missing")
-        self.assertEqual(inspection.details["helper_required"], "true")
-        self.assertIn("administrator", inspection.remediation)
-
-    def test_privileged_service_installs_the_helper_before_first_apply(self):
-        unavailable = FakeHelperClient(available=False)
-        installed = FakeHelperClient()
-        install_calls = []
-
-        def installer(settings, runner):
-            install_calls.append((settings, runner))
+        def installer(settings, **arguments):
+            calls.append((settings, arguments))
             return installed
 
-        runner = RecordingRunner()
-        manager = MacOSPrivilegedService(
-            self.settings,
-            runner=runner,
-            client=unavailable,
-            installer=installer,
-        )
+        manager = self.manager(FakeServiceClient(answering=False), installer=installer)
+        manager.install()
 
-        manager.restart()
-
-        self.assertEqual(install_calls, [(self.settings, runner)])
-        self.assertEqual(installed.applied, ["{}"])
+        self.assertIs(manager.client, installed)
+        self.assertEqual(calls[0][0], self.settings)
+        self.assertEqual(calls[0][1]["system"], "Darwin")
 
 
 if __name__ == "__main__":

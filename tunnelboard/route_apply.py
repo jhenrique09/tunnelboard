@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import os
-import platform
 import stat
 import time
 from dataclasses import asdict, dataclass
@@ -21,12 +20,10 @@ from .core import (
     generate,
     load_settings,
     sha256_file,
-    socket_reachable,
-    tun_interface_state,
 )
 from .errors import ServiceSetupError, TunnelBoardError
 from .routes import client_routes
-from .services import native_service_logs
+from .services import native_service_logs, native_service_manager
 
 
 @dataclass(frozen=True)
@@ -245,30 +242,28 @@ class RouteApplyService:
 
     def _verify_activation(self, settings: Settings) -> None:
         generated = settings.source.parent / "generated" / "sing-box" / "config.json"
-        if sha256_file(generated) != sha256_file(settings.install_path):
+        expected_hash = sha256_file(generated)
+        if expected_hash != sha256_file(settings.install_path):
             raise TunnelBoardError(
                 "installed sing-box configuration does not match the generated routes"
             )
-        host, port_text = settings.clash_api.rsplit(":", 1)
-        system = platform.system()
         deadline = time.monotonic() + self.activation_timeout
         while time.monotonic() < deadline:
-            tun_ready = (
-                system in {"Darwin", "Windows"}
-                or tun_interface_state() == "present"
-            )
-            if tun_ready and socket_reachable(host, int(port_text), timeout=0.25):
+            inspection = native_service_manager(settings).inspect()
+            if (
+                inspection.status == "ready"
+                and inspection.details.get("config_sha256") == expected_hash
+                and inspection.details.get("tun_ready") is True
+                and inspection.details.get("controller_ready") is True
+                and inspection.details.get("endpoint_ready") is True
+            ):
                 return
             time.sleep(0.25)
         last_error = native_service_logs(settings).last_error
         detail = f": {last_error}" if last_error else ""
-        readiness_target = (
-            "local API"
-            if system in {"Darwin", "Windows"}
-            else "TUN interface and local API"
-        )
         raise TunnelBoardError(
-            f"sing-box reloaded but its {readiness_target} did not become ready{detail}"
+            "routing was applied but the service did not confirm matching config, "
+            f"TUN, controller, endpoint, and resolver readiness{detail}"
         )
 
     @staticmethod

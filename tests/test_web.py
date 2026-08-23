@@ -28,7 +28,7 @@ CONFIGURATION = {
 class IntegratedWebServerTestCase(unittest.TestCase):
     def test_a_missing_compiled_entry_point_stops_the_integrated_server(self):
         with tempfile.TemporaryDirectory() as temporary:
-            with self.assertRaisesRegex(TunnelBoardError, "scripts/build-web.sh"):
+            with self.assertRaisesRegex(TunnelBoardError, "npm --prefix web run build"):
                 compiled_web_directory(Path(temporary))
 
     def test_the_server_is_created_with_the_selected_compiled_directory(self):
@@ -49,8 +49,9 @@ class IntegratedWebServerTestCase(unittest.TestCase):
 
     def test_repository_launchers_are_executable_and_the_build_stays_ignored(self):
         root = Path(__file__).resolve().parent.parent
-        for name in ("build-web.sh", "start-tunnelboard.sh"):
-            self.assertTrue(os.access(root / "scripts" / name, os.X_OK))
+        self.assertTrue(
+            os.access(root / "scripts/prepare-native-resources.py", os.X_OK)
+        )
         self.assertIn("web/build/", (root / ".gitignore").read_text(encoding="utf-8"))
 
     def test_terminal_renderer_has_its_bounded_style_policy_and_control_key(self):
@@ -303,14 +304,6 @@ class IntegratedWebServerTestCase(unittest.TestCase):
 
         self.assertNotIn("name: 'trusted_cert'", types)
         self.assertIn("config.trusted_cert = trustedCertificate", settings)
-
-    def test_macos_launcher_detaches_without_holding_a_terminal(self):
-        root = Path(__file__).resolve().parent.parent
-        launcher = (root / "scripts/start-tunnelboard.sh").read_text(encoding="utf-8")
-        self.assertIn('\"$(uname -s)\" = \"Darwin\"', launcher)
-        self.assertIn("nohup", launcher)
-        self.assertIn("</dev/null", launcher)
-        self.assertIn("--foreground", launcher)
 
     def test_keyboard_interrupt_is_a_clean_server_shutdown(self):
         server = SimpleNamespace(run=lambda: (_ for _ in ()).throw(KeyboardInterrupt()))

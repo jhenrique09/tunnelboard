@@ -23,7 +23,7 @@ import {
   isContainerRunning,
   gatewayFields,
   healthLabel,
-  helperUpdateCopy,
+  serviceUpdateCopy,
   hostRoutingGuidance,
   pendingOperatorSignIn,
   profileSelectionError
@@ -76,12 +76,12 @@ describe('container health presentation', () => {
   });
 });
 
-describe('routing helper guidance', () => {
-  it('describes an outdated helper as an update', () => {
-    expect(helperUpdateCopy('7', '8')).toBe('Update from version 7 to 8');
+describe('routing service guidance', () => {
+  it('describes an outdated service as an update', () => {
+    expect(serviceUpdateCopy('7', '8')).toBe('Update from version 7 to 8');
     expect(hostRoutingGuidance(true, true)).toEqual({
-      message: 'Update the routing helper before applying routes.',
-      action: 'Open helper update'
+      message: 'Update the routing service before applying routes.',
+      action: 'Open service update'
     });
   });
 });
