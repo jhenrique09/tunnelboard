@@ -4,18 +4,23 @@ import json
 import plistlib
 import stat
 import subprocess
+import sys
 import tempfile
 import unittest
 import zipfile
 from os import environ
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from tunnelboard.desktop_packaging import (
     DesktopTarget,
     MACOS_MINIMUM_VERSION,
+    _verify_archive_artifact,
+    generate_dmg_background,
     generate_icons,
-    notarize_bundle,
+    notarize_artifact,
+    package_directory,
     prepare_native_routing_resources,
     read_driver_manifest,
     sbom_document,
@@ -79,14 +84,26 @@ class DesktopTargetTestCase(unittest.TestCase):
             "linux-x86_64",
         )
         self.assertEqual(
+            DesktopTarget.detect(system="Linux", machine="aarch64").name,
+            "linux-arm64",
+        )
+        self.assertEqual(
+            DesktopTarget.detect(system="Darwin", machine="x86_64").name,
+            "macos-x86_64",
+        )
+        self.assertEqual(
+            DesktopTarget.detect(system="Darwin", machine="x86_64").extension,
+            ".dmg",
+        )
+        self.assertEqual(
             DesktopTarget.detect(system="Windows", machine="x86_64").image_platform,
             "linux/amd64",
         )
 
     def test_cross_and_unsupported_targets_are_refused(self):
         for system, machine in (
-            ("Darwin", "x86_64"),
-            ("Linux", "arm64"),
+            ("Darwin", "i386"),
+            ("Linux", "ppc64le"),
             ("Windows", "arm64"),
             ("FreeBSD", "x86_64"),
         ):
@@ -240,6 +257,22 @@ Load command 9
         self.assertIn('os.environ.get("TUNNELBOARD_BUILD_MINIMUM_SYSTEM_VERSION")', source)
         self.assertIn('"LSMinimumSystemVersion": minimum_system_version', source)
 
+    def test_native_workflow_matrix_covers_all_supported_architectures(self):
+        root = Path(__file__).resolve().parent.parent
+        for name in ("desktop-ci.yml", "desktop-release.yml"):
+            source = (root / ".github/workflows" / name).read_text(encoding="utf-8")
+            for target in (
+                "windows-x86_64",
+                "linux-x86_64",
+                "linux-arm64",
+                "macos-arm64",
+                "macos-x86_64",
+            ):
+                with self.subTest(workflow=name, target=target):
+                    self.assertIn(f"host_target: {target}", source)
+            self.assertIn("runner: ubuntu-24.04-arm", source)
+            self.assertIn("runner: macos-26-intel", source)
+
 
 class DesktopBundleTestCase(unittest.TestCase):
     def setUp(self):
@@ -301,6 +334,27 @@ class DesktopBundleTestCase(unittest.TestCase):
         self.assertEqual(set(generated), {"png", "ico", "icns", "tray_dark", "tray_white"})
         for name in names:
             self.assertEqual((destination / name).read_bytes(), (source / name).read_bytes())
+
+    def test_macos_packaging_uses_reviewed_drag_to_applications_layout(self):
+        bundle = self.root / "TunnelBoard.app"
+        bundle.mkdir()
+        artifact = self.root / "TunnelBoard.dmg"
+        project_root = Path(__file__).resolve().parent.parent
+
+        def build_dmg(filename, _volume_name, *, settings):
+            Path(filename).write_bytes(b"disk image")
+            self.assertEqual(settings["filesystem"], "APFS")
+            self.assertEqual(settings["format"], "UDZO")
+            self.assertEqual(settings["symlinks"], {"Applications": "/Applications"})
+            self.assertEqual(settings["icon_locations"]["TunnelBoard.app"], (170, 222))
+            self.assertEqual(settings["icon_locations"]["Applications"], (490, 222))
+            self.assertEqual(settings["window_rect"], ((100, 100), (660, 420)))
+
+        dmgbuild = SimpleNamespace(build_dmg=build_dmg)
+        with patch.dict(sys.modules, {"dmgbuild": dmgbuild}):
+            package_directory(bundle, artifact, self.target, root=project_root)
+
+        self.assertEqual(artifact.read_bytes(), b"disk image")
 
     def test_downloaded_driver_input_is_validated_independently_of_directory_name(self):
         directory, expected = self.driver_input()
@@ -385,7 +439,7 @@ class DesktopBundleTestCase(unittest.TestCase):
     def test_verified_artifact_has_executable_resources_and_all_images(self):
         artifact = self.artifact()
 
-        result = verify_artifact(artifact, self.target)
+        result = _verify_archive_artifact(artifact, self.target)
 
         self.assertEqual(result["target"], "macos-arm64")
         self.assertEqual(result["minimum_system_version"], "26.0")
@@ -395,7 +449,7 @@ class DesktopBundleTestCase(unittest.TestCase):
         artifact = self.artifact(minimum_system_version="27.0")
 
         with self.assertRaisesRegex(TunnelBoardError, "minimum version"):
-            verify_artifact(artifact, self.target)
+            _verify_archive_artifact(artifact, self.target)
 
     def test_artifact_refuses_paths_frameworks_and_mutable_data(self):
         for extra, message in (
@@ -407,7 +461,7 @@ class DesktopBundleTestCase(unittest.TestCase):
             with self.subTest(extra=extra):
                 artifact = self.artifact(extra=extra)
                 with self.assertRaisesRegex(TunnelBoardError, message):
-                    verify_artifact(artifact, self.target)
+                    _verify_archive_artifact(artifact, self.target)
                 artifact.unlink()
 
     def test_artifact_refuses_unused_gui_backend(self):
@@ -416,7 +470,7 @@ class DesktopBundleTestCase(unittest.TestCase):
         )
 
         with self.assertRaisesRegex(TunnelBoardError, "unused GUI backend"):
-            verify_artifact(artifact, self.target)
+            _verify_archive_artifact(artifact, self.target)
 
     def test_artifact_refuses_unapproved_credential_backend(self):
         artifact = self.artifact(
@@ -424,7 +478,7 @@ class DesktopBundleTestCase(unittest.TestCase):
         )
 
         with self.assertRaisesRegex(TunnelBoardError, "unapproved backend"):
-            verify_artifact(artifact, self.target)
+            _verify_archive_artifact(artifact, self.target)
 
     def test_artifact_refuses_extra_native_routing_resources(self):
         artifact = self.artifact(
@@ -436,7 +490,7 @@ class DesktopBundleTestCase(unittest.TestCase):
             TunnelBoardError,
             "exactly one target routing service, sing-box, and catalogue",
         ):
-            verify_artifact(artifact, self.target)
+            _verify_archive_artifact(artifact, self.target)
 
     def test_artifact_ignores_bundle_symlink_aliases_for_native_inventory(self):
         artifact = self.artifact()
@@ -450,7 +504,7 @@ class DesktopBundleTestCase(unittest.TestCase):
             entry.external_attr = (stat.S_IFLNK | 0o777) << 16
             archive.writestr(entry, b"../../../Frameworks/native/routing-service/tunnelboard-routing-service")
 
-        result = verify_artifact(artifact, self.target)
+        result = _verify_archive_artifact(artifact, self.target)
 
         self.assertEqual(result["target"], "macos-arm64")
 
@@ -463,13 +517,71 @@ class DesktopBundleTestCase(unittest.TestCase):
                 b"AppleDouble metadata",
             )
 
-        result = verify_artifact(artifact, self.target)
+        result = _verify_archive_artifact(artifact, self.target)
 
         self.assertEqual(result["target"], "macos-arm64")
 
-    def test_signed_macos_bundle_is_notarized_and_stapled(self):
-        bundle = self.root / "TunnelBoard.app"
-        bundle.mkdir()
+    def test_dmg_is_mounted_and_verifies_the_drag_to_applications_layout(self):
+        archive = self.artifact()
+        mount = self.root / "mounted"
+        mount.mkdir()
+        with zipfile.ZipFile(archive) as source:
+            source.extractall(mount)
+        (mount / "Applications").symlink_to("/Applications", target_is_directory=True)
+        (mount / ".DS_Store").write_bytes(b"finder metadata")
+        (mount / ".VolumeIcon.icns").write_bytes(b"volume icon")
+        background = mount / ".background.png"
+        root = Path(__file__).resolve().parent.parent
+        generate_dmg_background(
+            background,
+            mark_path=root / "packaging/icons/source/master-mark-transparent-512.png",
+        )
+        dmg = self.root / "tunnelboard-1.0-macos-arm64.dmg"
+        dmg.write_bytes(b"disk image")
+
+        finder_entries = (
+            SimpleNamespace(
+                filename=".",
+                code=b"bwsp",
+                value={
+                    "WindowBounds": "{{100, 100}, {660, 420}}",
+                    "ShowToolbar": False,
+                    "ShowStatusBar": False,
+                },
+            ),
+            SimpleNamespace(
+                filename=".",
+                code=b"icvp",
+                value={"backgroundType": 2, "iconSize": 112.0, "textSize": 13.0},
+            ),
+            SimpleNamespace(filename="TunnelBoard.app", code=b"Iloc", value=(170, 222)),
+            SimpleNamespace(filename="Applications", code=b"Iloc", value=(490, 222)),
+        )
+
+        class Store:
+            def __enter__(self):
+                return finder_entries
+
+            def __exit__(self, *_arguments):
+                return False
+
+        ds_store = SimpleNamespace(
+            DSStore=SimpleNamespace(open=lambda *_arguments, **_options: Store())
+        )
+        with patch.dict(sys.modules, {"ds_store": ds_store}), patch(
+            "tunnelboard.desktop_packaging.mounted_dmg"
+        ) as mounted:
+            mounted.return_value.__enter__.return_value = mount
+            result = verify_artifact(dmg, self.target)
+
+        self.assertEqual(result["target"], "macos-arm64")
+        self.assertEqual(result["minimum_system_version"], "26.0")
+        self.assertIn("Applications", result["dmg_layout"])
+        self.assertEqual(result["sha256"], hashlib.sha256(dmg.read_bytes()).hexdigest())
+
+    def test_signed_macos_dmg_is_notarized_and_stapled(self):
+        artifact = self.root / "TunnelBoard.dmg"
+        artifact.write_bytes(b"signed disk image")
         commands = []
 
         with patch.dict(
@@ -479,32 +591,30 @@ class DesktopBundleTestCase(unittest.TestCase):
         ), patch(
             "tunnelboard.desktop_packaging.run_checked",
             side_effect=lambda arguments, **_kwargs: commands.append(arguments),
-        ), patch("tunnelboard.desktop_packaging.package_directory") as package:
-            result = notarize_bundle(
-                bundle,
+        ):
+            result = notarize_artifact(
+                artifact,
                 self.target,
                 signed=True,
-                staging=self.root,
             )
 
         self.assertTrue(result)
-        package.assert_called_once()
         self.assertIn("notarytool", commands[0])
+        self.assertIn(str(artifact), commands[0])
         self.assertIn("--keychain-profile", commands[0])
         self.assertEqual(commands[1][1:3], ["stapler", "staple"])
         self.assertEqual(commands[2][1:3], ["stapler", "validate"])
         self.assertEqual(commands[3][0], "spctl")
 
     def test_signed_macos_bundle_requires_notarization_credentials(self):
-        bundle = self.root / "TunnelBoard.app"
-        bundle.mkdir()
+        artifact = self.root / "TunnelBoard.dmg"
+        artifact.write_bytes(b"signed disk image")
 
         with patch.dict(environ, {}, clear=True), self.assertRaisesRegex(
             TunnelBoardError, "notarization requires"
         ):
-            notarize_bundle(
-                bundle,
+            notarize_artifact(
+                artifact,
                 self.target,
                 signed=True,
-                staging=self.root,
             )

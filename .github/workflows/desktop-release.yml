@@ -87,10 +87,19 @@ jobs:
         include:
           - runner: ubuntu-22.04
             image_artifact: release-driver-images-amd64
+            host_target: linux-x86_64
+          - runner: ubuntu-24.04-arm
+            image_artifact: release-driver-images-arm64
+            host_target: linux-arm64
           - runner: windows-2025
             image_artifact: release-driver-images-amd64
+            host_target: windows-x86_64
           - runner: macos-26
             image_artifact: release-driver-images-arm64
+            host_target: macos-arm64
+          - runner: macos-26-intel
+            image_artifact: release-driver-images-amd64
+            host_target: macos-x86_64
     runs-on: ${{ matrix.runner }}
     permissions:
       contents: read
@@ -119,6 +128,12 @@ jobs:
         with:
           name: ${{ matrix.image_artifact }}
           path: driver-images
+      - name: Verify native target
+        env:
+          EXPECTED_TARGET: ${{ matrix.host_target }}
+        run: python -c "import os; from tunnelboard.desktop_packaging import DesktopTarget; actual = DesktopTarget.detect().name; print(actual); assert actual == os.environ['EXPECTED_TARGET']"
+      - run: go test ./...
+        working-directory: routing-service
       - name: Import macOS signing certificate
         if: runner.os == 'macOS' && env.RELEASE_UNSIGNED != 'true'
         uses: apple-actions/import-codesign-certs@v7
@@ -178,7 +193,7 @@ jobs:
           subject-path: desktop-artifacts/tunnelboard-*.tar.gz
       - uses: actions/upload-artifact@v6
         with:
-          name: release-desktop-${{ runner.os }}
+          name: release-desktop-${{ matrix.host_target }}
           path: desktop-artifacts
           retention-days: 14
 
@@ -199,9 +214,11 @@ jobs:
         run: |
           jq -e '.target == "windows-x86_64" and .signed == true and .notarized == false' release-artifacts/*windows-x86_64.build-manifest.json
           jq -e '.target == "linux-x86_64" and .signed == false and .notarized == false' release-artifacts/*linux-x86_64.build-manifest.json
+          jq -e '.target == "linux-arm64" and .signed == false and .notarized == false' release-artifacts/*linux-arm64.build-manifest.json
           jq -e '.target == "macos-arm64" and .signed == true and .notarized == true' release-artifacts/*macos-arm64.build-manifest.json
+          jq -e '.target == "macos-x86_64" and .signed == true and .notarized == true' release-artifacts/*macos-x86_64.build-manifest.json
       - name: Verify authenticated Linux provenance
-        run: gh attestation verify release-artifacts/tunnelboard-*-linux-x86_64.tar.gz --repo "$GITHUB_REPOSITORY"
+        run: gh attestation verify release-artifacts/tunnelboard-*-linux-*.tar.gz --repo "$GITHUB_REPOSITORY"
         env:
           GH_TOKEN: ${{ github.token }}
       - run: gh release upload "${GITHUB_REF_NAME}" release-artifacts/*

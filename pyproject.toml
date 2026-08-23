@@ -71,7 +71,10 @@ desktop = [
   "pywinpty==3.0.5; sys_platform == 'win32'",
 ]
 dev = ["httpx==0.28.1", "watchfiles==1.2.0"]
-packaging = ["PyInstaller==6.21.0"]
+packaging = [
+  "PyInstaller==6.21.0",
+  "dmgbuild==1.6.7; sys_platform == 'darwin'",
+]
 
 [project.scripts]
 tunnelboard-web = "tunnelboard.web:main"

@@ -43,6 +43,8 @@ hidden_by_target = {
         "win32ctypes.pywin32.win32cred",
     ],
 }
+hidden_by_target["macos-x86_64"] = hidden_by_target["macos-arm64"]
+hidden_by_target["linux-arm64"] = hidden_by_target["linux-x86_64"]
 excluded_by_target = {
     "macos-arm64": [
         "gi",
@@ -86,11 +88,13 @@ excluded_by_target = {
         "webview.platforms.qt",
     ],
 }
+excluded_by_target["macos-x86_64"] = excluded_by_target["macos-arm64"]
+excluded_by_target["linux-arm64"] = excluded_by_target["linux-x86_64"]
 if target not in hidden_by_target:
     raise SystemExit(f"unsupported PyInstaller target: {target}")
-if target == "macos-arm64" and not minimum_system_version:
+if target.startswith("macos-") and not minimum_system_version:
     raise SystemExit("the macOS minimum system version is required")
-if target != "macos-arm64" and minimum_system_version:
+if not target.startswith("macos-") and minimum_system_version:
     raise SystemExit("a minimum system version is valid only for the macOS target")
 native_names = (
     ("tunnelboard-routing-service.exe", "sing-box.exe")
@@ -141,7 +145,10 @@ excluded = [
     "keyring.backends.null",
     *excluded_by_target[target],
 ]
-target_arch = "arm64" if target == "macos-arm64" else None
+target_arch = {
+    "macos-arm64": "arm64",
+    "macos-x86_64": "x86_64",
+}.get(target)
 
 analysis = Analysis(
     [str(root / "packaging/desktop_entry.py")],
@@ -186,7 +193,7 @@ collection = COLLECT(
     upx=False,
     name="TunnelBoard",
 )
-if target == "macos-arm64":
+if target.startswith("macos-"):
     app = BUNDLE(
         collection,
         name="TunnelBoard.app",

@@ -28,6 +28,14 @@ class SingBoxReleaseTestCase(unittest.TestCase):
             "sing-box-1.13.14-darwin-arm64.tar.gz",
         )
         self.assertEqual(
+            platform_asset_name("1.13.14", "Darwin", "x86_64"),
+            "sing-box-1.13.14-darwin-amd64.tar.gz",
+        )
+        self.assertEqual(
+            platform_asset_name("1.13.14", "Linux", "aarch64"),
+            "sing-box-1.13.14-linux-arm64.tar.gz",
+        )
+        self.assertEqual(
             platform_asset_name("1.13.14", "Windows", "AMD64"),
             "sing-box-1.13.14-windows-amd64.zip",
         )
