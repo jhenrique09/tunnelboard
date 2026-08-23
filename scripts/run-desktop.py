@@ -14,6 +14,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from tunnelboard.desktop import main as desktop_main
+from scripts.native_resources import prepare_development_native_resources
 
 
 def build_frontend(*, root: Path = ROOT, runner=subprocess.run) -> None:
@@ -40,6 +41,7 @@ def build_frontend(*, root: Path = ROOT, runner=subprocess.run) -> None:
 
 def main(arguments: list[str] | None = None) -> int:
     if not getattr(sys, "frozen", False):
+        prepare_development_native_resources(ROOT)
         build_frontend()
     return desktop_main(arguments)
 

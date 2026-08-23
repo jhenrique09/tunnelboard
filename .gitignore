@@ -4,6 +4,7 @@ data/
 
 # Build
 out/
+/native/
 
 # Local configuration created from clients.example.json on first use
 /clients.json

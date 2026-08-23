@@ -51,6 +51,10 @@ class DesktopLauncherTestCase(unittest.TestCase):
 
         with patch.object(
             LAUNCHER,
+            "prepare_development_native_resources",
+            side_effect=lambda root: calls.append(("native", root)),
+        ), patch.object(
+            LAUNCHER,
             "build_frontend",
             side_effect=lambda: calls.append("build"),
         ), patch.object(
@@ -61,12 +65,23 @@ class DesktopLauncherTestCase(unittest.TestCase):
             result = LAUNCHER.main(["--tray-only"])
 
         self.assertEqual(result, 0)
-        self.assertEqual(calls, ["build", ("desktop", ["--tray-only"])])
+        self.assertEqual(
+            calls,
+            [
+                ("native", ROOT),
+                "build",
+                ("desktop", ["--tray-only"]),
+            ],
+        )
 
     def test_frozen_launcher_uses_bundled_frontend(self):
         calls = []
 
         with patch.object(LAUNCHER.sys, "frozen", True, create=True), patch.object(
+            LAUNCHER,
+            "prepare_development_native_resources",
+            side_effect=lambda root: calls.append(("native", root)),
+        ), patch.object(
             LAUNCHER,
             "build_frontend",
             side_effect=lambda: calls.append("build"),

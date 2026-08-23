@@ -54,8 +54,10 @@ npm --prefix web ci
 ```
 
 Start the application and open **System health** to run the read-only prerequisite
-checks. A source checkout intentionally has no generated native payload; the native
-payload is assembled and verified by `scripts/build-desktop.py` for the current host.
+checks. Every source-checkout launcher compiles Routing Service v1 when its Go source
+or commit changes and stages it with the checksum-verified pinned sing-box under the
+ignored `native/routing-service/` directory. A current verified payload is reused.
+`scripts/build-desktop.py` uses the same native assembly contract for release bundles.
 
 In a packaged desktop build, choose **Install routing service**. The same UI flow is
 available on every supported target:
@@ -170,10 +172,10 @@ real vendor client in the loop, not on every edit.
 Build the Svelte frontend through the repository launcher:
 
 ```bash
-./scripts/build-web.sh
+npm --prefix web run build
 ```
 
-The script writes `web/build/index.html`. The complete `web/build/` directory is
+The command writes `web/build/index.html`. The complete `web/build/` directory is
 generated and ignored by Git. The integrated Python server serves that directory
 and refuses to start if the compiled entry point is absent.
 
@@ -183,17 +185,6 @@ compiled SPA:
 ```bash
 .venv/bin/python scripts/run-browser.py --open-browser
 ```
-
-The existing browser tray launcher remains supported:
-
-```bash
-./scripts/start-tunnelboard.sh
-```
-
-On macOS, this command detaches from the terminal, writes output to
-`data/logs/tray.log`, and runs as a menu-bar accessory without a Dock icon. Use
-`./scripts/start-tunnelboard.sh --foreground` when terminal output is useful for
-diagnosis.
 
 The browser launcher and pywebview desktop use the same tray presentation, backed by
 separate lifecycle adapters so the desktop process remains independent from FastAPI
@@ -259,7 +250,8 @@ hot-reload server.
 ## 4. Local development with hot reload
 
 The coordinated browser launcher starts Uvicorn reload and Vite HMR and stops both
-when either process fails:
+when either process fails. Before starting either process, it prepares or verifies
+the checkout-native routing payload:
 
 ```bash
 .venv/bin/python scripts/run-browser-dev.py
@@ -342,7 +334,7 @@ accepts only these host/target combinations:
 | --- | --- | --- |
 | Windows x86_64 | `windows-x86_64` | ZIP |
 | Ubuntu 22.04 x86_64 | `linux-x86_64` | TAR.GZ |
-| macOS 14 arm64 | `macos-arm64` | ZIP containing `TunnelBoard.app` |
+| macOS 26 arm64 | `macos-arm64` | ZIP containing `TunnelBoard.app` |
 
 Install the packaging group, keep Docker, OrbStack, or validated Podman running, and
 perform an unsigned local build:
@@ -382,8 +374,8 @@ workflow artifacts; no build step pushes or pulls them through a registry.
 ## Local data
 
 - `clients.example.json` is the safe configuration template tracked by Git.
-- `clients.json` is the local, ignored configuration source of truth. The bootstrap,
-  API, or CLI creates it from the template on first use and never overwrites an
+- `clients.json` is the local, ignored configuration source of truth. The application
+  or CLI creates it from the template on first use and never overwrites an
   existing file.
 - Imported profiles, certificates, and keys stay under `clients/<client>/`.
 - Durable usernames and passwords stay in the logged-in user's native credential

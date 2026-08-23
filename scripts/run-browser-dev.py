@@ -17,6 +17,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from tunnelboard.app_paths import ApplicationPaths
+from scripts.native_resources import prepare_development_native_resources
 
 
 def terminate(processes: list[subprocess.Popen[bytes]]) -> None:
@@ -45,6 +46,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(arguments: list[str] | None = None) -> int:
     options = build_parser().parse_args(arguments)
+    prepare_development_native_resources(ROOT)
     api_factory = "tunnelboard.api:create_app"
     if options.app_data:
         paths = ApplicationPaths.checkout_with_platform_data(checkout_root=ROOT)

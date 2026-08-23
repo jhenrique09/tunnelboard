@@ -157,7 +157,7 @@ python3 tunnelboard.py drivers build pangolin
 Build the SPA and run the loopback web application:
 
 ```bash
-./scripts/build-web.sh
+npm --prefix web run build
 .venv/bin/tunnelboard-web --port 8844
 ```
 
@@ -174,6 +174,13 @@ For HMR with checkout-local data, use the standard development launchers:
 .venv/bin/python scripts/run-desktop-dev.py
 ```
 
+Every source-checkout launcher first runs the shared native-resource preparation
+step. It compiles Routing Service v1 with Go and stages the checksum-verified pinned
+sing-box under the ignored `native/routing-service/` directory. The step is skipped
+when the service source digest, commit, sing-box version, catalogue, sizes, and hashes
+already match. Packaged applications never contain or invoke this development build
+step; they only verify their immutable bundled resources.
+
 The dedicated AppData launchers keep code and frontend assets in the checkout while
 using the platform `clients.json`, profiles, generated artifacts, logs, preferences,
 and database:
@@ -186,12 +193,6 @@ and database:
 These opt-in launchers never create or copy the platform configuration and fail if
 its `clients.json` is absent. Close the installed TunnelBoard application before
 using them so two application processes do not share mutable AppData concurrently.
-
-The tray launcher is available after the web build:
-
-```bash
-./scripts/start-tunnelboard.sh
-```
 
 ## Configuration
 

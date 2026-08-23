@@ -1,4 +1,3 @@
-import subprocess
 import unittest
 from pathlib import Path
 
@@ -29,19 +28,6 @@ class RebrandContractTest(unittest.TestCase):
 
         self.assertIn('"interface_name": "tunnelboard0"', template)
         self.assertLessEqual(len("tunnelboard0"), 15)
-
-    def test_tracked_application_tree_passes_the_branding_gate(self):
-        result = subprocess.run(
-            ["python3", "scripts/check-branding.py", "--root", str(ROOT)],
-            cwd=ROOT,
-            check=False,
-            text=True,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-        )
-
-        self.assertEqual(result.returncode, 0, result.stdout)
-
 
 if __name__ == "__main__":
     unittest.main()

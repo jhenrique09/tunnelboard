@@ -24,7 +24,7 @@ def compiled_web_directory(
     selected = directory.resolve()
     if not selected.is_dir() or not (selected / "index.html").is_file():
         raise TunnelBoardError(
-            f"compiled web UI not found at {selected}; run scripts/build-web.sh first"
+            f"compiled web UI not found at {selected}; run npm --prefix web run build first"
         )
     return selected
 

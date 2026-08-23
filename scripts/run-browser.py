@@ -16,6 +16,7 @@ if str(ROOT) not in sys.path:
 from tunnelboard.app_paths import ApplicationPaths
 from tunnelboard.errors import TunnelBoardError
 from tunnelboard.web import create_server
+from scripts.native_resources import prepare_development_native_resources
 
 
 def parser() -> argparse.ArgumentParser:
@@ -28,6 +29,7 @@ def parser() -> argparse.ArgumentParser:
 
 def main(arguments: list[str] | None = None) -> int:
     options = parser().parse_args(arguments)
+    prepare_development_native_resources(ROOT)
     paths = ApplicationPaths.detect(checkout_root=ROOT, frozen=False)
     config = options.config or paths.config
     if sys.prefix == sys.base_prefix:
