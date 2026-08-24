@@ -7,9 +7,10 @@ type RuntimeState = ContainerRuntimeStatus['state'];
 export function shouldPollVpnStatus(
   visibilityState: DocumentVisibilityState,
   wizardOpen: boolean,
-  operationActive: boolean
+  operationActive: boolean,
+  refreshSuspended = false
 ): boolean {
-  return visibilityState === 'visible' && !wizardOpen && !operationActive;
+  return visibilityState === 'visible' && !wizardOpen && !operationActive && !refreshSuspended;
 }
 
 export function shouldRefreshTroubleshooting(

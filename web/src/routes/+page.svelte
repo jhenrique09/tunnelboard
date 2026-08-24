@@ -94,6 +94,7 @@
   let noticeTitle = $state(t('page_routes_activated'));
   let refreshingVpns = $state(false);
   let refreshVpnsRequested = false;
+  let statusRefreshSuspended = $state(false);
   let uptimeNow = $state(Date.now());
   let activeTab = $state<'connections' | 'troubleshooting'>('connections');
   let systemInfo = $state<SystemInfo | null>(null);
@@ -423,6 +424,7 @@
   }
 
   async function performApplicationUninstallPreparation() {
+    statusRefreshSuspended = true;
     savingPreferences = true;
     failure = '';
     settingsFailure = '';
@@ -437,7 +439,11 @@
         // post-operation connection refresh would report their absence as a failure.
         false
       );
-      if (!completed) return;
+      if (!completed) {
+        statusRefreshSuspended = false;
+        return;
+      }
+      failure = '';
       settingsOpen = false;
       noticeTitle = t('settings_uninstall_ready_title');
       const platform = systemInfo?.window_controls.platform
@@ -448,6 +454,7 @@
             : 'linux');
       notice = t(`settings_uninstall_ready_description_${platform}`);
     } catch (reason) {
+      statusRefreshSuspended = false;
       activeOperation = null;
       failureTitle = t('settings_uninstall_failed');
       failure = userFacingError(reason, t('settings_uninstall_failed'));
@@ -470,6 +477,7 @@
   }
 
   async function refreshVpns(refreshTroubleshooting = false) {
+    if (statusRefreshSuspended) return;
     if (refreshingVpns) {
       refreshVpnsRequested = true;
       return;
@@ -503,8 +511,10 @@
         refreshTroubleshooting = false;
       } while (refreshVpnsRequested);
     } catch (reason) {
-      failureTitle = t('page_status_refresh_failed');
-      failure = userFacingError(reason, t('page_connection_refresh_failed'));
+      if (!statusRefreshSuspended) {
+        failureTitle = t('page_status_refresh_failed');
+        failure = userFacingError(reason, t('page_connection_refresh_failed'));
+      }
     } finally {
       refreshingVpns = false;
     }
@@ -1001,7 +1011,8 @@
       if (shouldPollVpnStatus(
         document.visibilityState,
         showWizard,
-        activeOperation !== null || hasVpnOperations
+        activeOperation !== null || hasVpnOperations,
+        statusRefreshSuspended
       )) {
         void refreshVpns();
       }
@@ -1017,7 +1028,7 @@
           if (disposed) return;
           if (event.revision > revision) {
             revision = event.revision;
-            await refreshVpns();
+            if (!statusRefreshSuspended) await refreshVpns();
           }
         } catch {
           await new Promise((resolve) => window.setTimeout(resolve, 1_000));

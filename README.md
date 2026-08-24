@@ -312,10 +312,10 @@ TAR.GZ includes `uninstall-tunnelboard`.
 
 Installing the desktop application never installs or starts TunnelBoard Routing
 Service. That privileged service remains an explicit UI setup action. Native package
-removal and the portable Linux uninstaller stop and remove proven TunnelBoard
-containers and images, then remove the independently installed routing service and
-its protected sing-box copy. The cleanup preserves AppData, imported profiles,
-credentials, and the database. On macOS, use **Prepare uninstall** in Settings before
+removal and the portable Linux uninstaller stop and remove configured TunnelBoard
+container names and registered driver image references, then remove the independently
+installed routing service and its protected sing-box copy. The cleanup preserves
+AppData, imported profiles, credentials, and the database. On macOS, use **Prepare uninstall** in Settings before
 quitting the app and moving it to the Trash because Finder provides no application
 uninstall hook.
 

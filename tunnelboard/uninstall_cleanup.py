@@ -11,7 +11,7 @@ from .app_paths import ApplicationPaths
 from .core import load_settings
 from .drivers import DRIVERS, local_image_reference
 from .errors import TunnelBoardError
-from .images import identify_container, record_store, verify
+from .images import record_store
 from .runtime import RuntimeAdapter, resolve_runtime
 
 
@@ -72,21 +72,11 @@ def cleanup_managed_runtime(
     runtime = runtime_resolver(settings.container_runtime)
     removed_containers: list[str] = []
     removed_images: list[str] = []
-    preserved: list[str] = []
 
     for client in settings.clients:
         name = f"tunnelboard-{client.name}"
         inspection = runner(runtime.inspect_command(name))
         if inspection.returncode != 0:
-            continue
-        from .containers import parse_inspection
-
-        _state, image_id, labels = parse_inspection(inspection.stdout)
-        entry = store.entry(client.driver)
-        trusted_image_id = entry.get("image_id") if entry else None
-        identity = identify_container(name, labels, image_id, trusted_image_id)
-        if not identity.ours:
-            preserved.append(name)
             continue
         removal = runner(runtime.force_remove_command(name))
         _require_success(removal, f"remove container {name}")
@@ -94,12 +84,9 @@ def cleanup_managed_runtime(
 
     for kind in recorded_kinds:
         reference = local_image_reference(kind)
-        trust = verify(kind, reference, store, runtime, runner)
-        if trust.state == "absent":
+        inspection = runner(runtime.image_inspect_command(reference))
+        if inspection.returncode != 0:
             store.forget(kind)
-            continue
-        if not trust.trusted:
-            preserved.append(reference)
             continue
         removal = runner(runtime.image_remove_command(reference))
         _require_success(removal, f"remove image {reference}")
@@ -107,5 +94,5 @@ def cleanup_managed_runtime(
         removed_images.append(reference)
 
     return UninstallCleanupResult(
-        tuple(removed_containers), tuple(removed_images), tuple(preserved)
+        tuple(removed_containers), tuple(removed_images), ()
     )

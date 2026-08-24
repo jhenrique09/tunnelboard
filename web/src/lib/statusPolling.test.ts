@@ -15,6 +15,7 @@ describe('VPN status polling', () => {
     expect(shouldPollVpnStatus('hidden', false, false)).toBe(false);
     expect(shouldPollVpnStatus('visible', true, false)).toBe(false);
     expect(shouldPollVpnStatus('visible', false, true)).toBe(false);
+    expect(shouldPollVpnStatus('visible', false, false, true)).toBe(false);
   });
 
   it('refreshes troubleshooting after a known runtime state transition', () => {
