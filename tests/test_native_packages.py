@@ -24,6 +24,7 @@ from tunnelboard.native_packages import (
     validate_package_sources,
     validate_payload_inventory,
     validate_requested_formats,
+    verify_microsoft_bootstrapper,
     windows_package_version,
 )
 
@@ -148,7 +149,7 @@ class NativePackageMetadataTestCase(unittest.TestCase):
             for relative in (
                 "packaging/windows/package.wxs",
                 "packaging/windows/bundle.wxs",
-                "packaging/linux/app.tunnelboard.desktop.desktop",
+                "packaging/linux/app.tunnelboard.desktop",
                 "packaging/linux/app.tunnelboard.desktop.metainfo.xml",
                 "packaging/linux/LICENSE.txt",
             ):
@@ -219,7 +220,7 @@ class NativePackagePayloadTestCase(unittest.TestCase):
             Path("../lib/tunnelboard/TunnelBoard"),
         )
         self.assertIn(
-            "/usr/share/applications/app.tunnelboard.desktop.desktop", inventory
+            "/usr/share/applications/app.tunnelboard.desktop", inventory
         )
         self.assertIn(
             "/usr/share/icons/hicolor/512x512/apps/app.tunnelboard.desktop.png",
@@ -290,6 +291,38 @@ class NativePackagePayloadTestCase(unittest.TestCase):
         self.assertEqual(wix_build.count("-d"), 5)
         self.assertNotIn(("-d", "-d"), list(zip(wix_build, wix_build[1:])))
         self.assertTrue(result.artifact.is_file())
+
+    def test_webview2_bootstrapper_uses_signtool_on_windows_arm64(self):
+        bootstrapper = self.root / "MicrosoftEdgeWebview2Setup.exe"
+        bootstrapper.write_bytes(b"bootstrapper")
+
+        with (
+            patch("tunnelboard.native_packages._windows_signtool", return_value="signtool"),
+            patch(
+                "tunnelboard.native_packages.run_captured",
+                return_value="Issued to: Microsoft Corporation",
+            ) as captured,
+        ):
+            verify_microsoft_bootstrapper(bootstrapper, root=self.root)
+
+        captured.assert_called_once_with(
+            ["signtool", "verify", "/pa", "/v", str(bootstrapper)],
+            cwd=self.root,
+        )
+
+    def test_webview2_bootstrapper_rejects_another_signer(self):
+        bootstrapper = self.root / "MicrosoftEdgeWebview2Setup.exe"
+        bootstrapper.write_bytes(b"bootstrapper")
+
+        with (
+            patch("tunnelboard.native_packages._windows_signtool", return_value="signtool"),
+            patch(
+                "tunnelboard.native_packages.run_captured",
+                return_value="Issued to: Example Corporation",
+            ),
+            self.assertRaisesRegex(TunnelBoardError, "not signed by Microsoft"),
+        ):
+            verify_microsoft_bootstrapper(bootstrapper, root=self.root)
 
     def test_windows_msi_accepts_the_wix_7_eula_explicitly(self):
         commands: list[list[str]] = []

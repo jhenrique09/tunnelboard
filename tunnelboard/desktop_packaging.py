@@ -491,6 +491,61 @@ def run_captured(arguments: Sequence[str], *, cwd: Path) -> bytes:
     return result.stdout
 
 
+def remove_linux_bundle_rpaths(bundle: Path, target: DesktopTarget) -> int:
+    """Remove build-host search paths from ELF files in a Linux release bundle."""
+    if target.system != "Linux":
+        return 0
+    patchelf = shutil.which("patchelf")
+    if patchelf is None:
+        raise TunnelBoardError("patchelf is required for Linux desktop packaging")
+    readelf = shutil.which("readelf")
+    if readelf is None:
+        raise TunnelBoardError("readelf is required for Linux desktop packaging")
+    changed = 0
+    for candidate in sorted(bundle.rglob("*")):
+        if candidate.is_symlink() or not candidate.is_file():
+            continue
+        try:
+            with candidate.open("rb") as stream:
+                is_elf = stream.read(4) == b"\x7fELF"
+        except OSError as error:
+            raise TunnelBoardError(
+                f"could not inspect bundled Linux file: {candidate.name}"
+            ) from error
+        if not is_elf:
+            continue
+        dynamic = run_captured([readelf, "--dynamic", str(candidate)], cwd=bundle)
+        if b"(RPATH)" not in dynamic and b"(RUNPATH)" not in dynamic:
+            continue
+        current = run_captured(
+            [patchelf, "--print-rpath", str(candidate)], cwd=bundle
+        ).decode("utf-8").strip()
+        search_paths = current.split(":") if current else []
+        retained = [path for path in search_paths if path.startswith("$ORIGIN")]
+        if retained == search_paths:
+            continue
+        if retained:
+            run_checked(
+                [patchelf, "--set-rpath", ":".join(retained), str(candidate)],
+                cwd=bundle,
+            )
+        else:
+            run_checked([patchelf, "--remove-rpath", str(candidate)], cwd=bundle)
+        remaining = run_captured(
+            [patchelf, "--print-rpath", str(candidate)], cwd=bundle
+        ).decode("utf-8").strip()
+        if any(
+            not path.startswith("$ORIGIN")
+            for path in remaining.split(":")
+            if path
+        ):
+            raise TunnelBoardError(
+                f"bundled Linux file retains a build-host search path: {candidate.name}"
+            )
+        changed += 1
+    return changed
+
+
 def prepare_native_routing_resources(
     *,
     root: Path,
@@ -1599,6 +1654,7 @@ def build_desktop_release(
         if not bundle.is_dir():
             raise TunnelBoardError("PyInstaller did not produce the expected onedir bundle")
         add_linux_portable_uninstaller(bundle, selected_target)
+        remove_linux_bundle_rpaths(bundle, selected_target)
         macos_compatibility = verify_macos_binary_compatibility(
             bundle,
             selected_target,

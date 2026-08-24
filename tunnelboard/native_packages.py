@@ -222,7 +222,7 @@ def validate_package_sources(root: Path) -> None:
     for relative in (
         "packaging/windows/package.wxs",
         "packaging/windows/bundle.wxs",
-        "packaging/linux/app.tunnelboard.desktop.desktop",
+        "packaging/linux/app.tunnelboard.desktop",
         "packaging/linux/app.tunnelboard.desktop.metainfo.xml",
         "packaging/linux/LICENSE.txt",
     ):
@@ -329,8 +329,8 @@ def stage_linux_tree(
     applications = destination / "usr/share/applications"
     applications.mkdir(parents=True)
     shutil.copy2(
-        root / "packaging/linux/app.tunnelboard.desktop.desktop",
-        applications / "app.tunnelboard.desktop.desktop",
+        root / "packaging/linux/app.tunnelboard.desktop",
+        applications / "app.tunnelboard.desktop",
     )
     metainfo = destination / "usr/share/metainfo"
     metainfo.mkdir(parents=True)
@@ -442,7 +442,7 @@ cp -a usr %{{buildroot}}/
 %files
 /usr/bin/tunnelboard
 %{{_libdir}}/tunnelboard/
-/usr/share/applications/app.tunnelboard.desktop.desktop
+/usr/share/applications/app.tunnelboard.desktop
 /usr/share/icons/hicolor/512x512/apps/app.tunnelboard.desktop.png
 /usr/share/metainfo/app.tunnelboard.desktop.metainfo.xml
 %license /usr/share/licenses/tunnelboard/LICENSE.txt
@@ -457,7 +457,7 @@ cp -a usr %{{buildroot}}/
 
 
 def _linux_metadata_checks(root: Path, staged: Path) -> None:
-    desktop_file = staged / "usr/share/applications/app.tunnelboard.desktop.desktop"
+    desktop_file = staged / "usr/share/applications/app.tunnelboard.desktop"
     metainfo = staged / "usr/share/metainfo/app.tunnelboard.desktop.metainfo.xml"
     desktop_validator = shutil.which("desktop-file-validate")
     if desktop_validator is None:
@@ -761,18 +761,15 @@ def build_windows_msi(
 def verify_microsoft_bootstrapper(path: Path, *, root: Path) -> None:
     if path.is_symlink() or not path.is_file():
         raise TunnelBoardError("the WebView2 Evergreen bootstrapper is missing or unsafe")
-    powershell = shutil.which("powershell") or shutil.which("powershell.exe")
-    if powershell is None:
-        raise TunnelBoardError("PowerShell is required to verify WebView2")
-    script = (
-        "$signature=Get-AuthenticodeSignature -LiteralPath $args[0];"
-        "if ($signature.Status -ne 'Valid' -or "
-        "$signature.SignerCertificate.Subject -notmatch 'Microsoft Corporation') { exit 1 }"
-    )
-    run_checked(
-        [powershell, "-NoProfile", "-NonInteractive", "-Command", script, str(path)],
+    signtool = _windows_signtool()
+    verification = run_captured(
+        [signtool, "verify", "/pa", "/v", str(path)],
         cwd=root,
     )
+    if "microsoft corporation" not in verification.lower():
+        raise TunnelBoardError(
+            "the WebView2 Evergreen bootstrapper is not signed by Microsoft Corporation"
+        )
 
 
 def build_windows_setup(

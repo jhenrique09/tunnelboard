@@ -26,6 +26,7 @@ from tunnelboard.desktop_packaging import (
     package_directory,
     prepare_native_routing_resources,
     read_driver_manifest,
+    remove_linux_bundle_rpaths,
     sbom_document,
     validate_native_system_version,
     verify_artifact,
@@ -306,6 +307,71 @@ Load command 9
         )
         self.assertIn('"native_packages.pyc"', source)
         self.assertIn("add_linux_portable_uninstaller(bundle, selected_target)", source)
+        self.assertIn("remove_linux_bundle_rpaths(bundle, selected_target)", source)
+
+    def test_linux_bundle_removes_rpaths_from_every_elf_file(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            bundle = Path(temporary)
+            executable = bundle / "TunnelBoard"
+            executable.write_bytes(b"\x7fELFpayload")
+            (bundle / "metadata.json").write_text("{}", encoding="utf-8")
+            target = DesktopTarget.detect(system="Linux", machine="aarch64")
+
+            with (
+                patch(
+                    "tunnelboard.desktop_packaging.shutil.which",
+                    side_effect=lambda name: name,
+                ),
+                patch("tunnelboard.desktop_packaging.run_checked") as checked,
+                patch(
+                    "tunnelboard.desktop_packaging.run_captured",
+                    side_effect=[
+                        b" 0x0 (RUNPATH) Library runpath: [/runner/python]",
+                        b"/runner/python\n",
+                        b"",
+                    ],
+                ) as captured,
+            ):
+                changed = remove_linux_bundle_rpaths(bundle, target)
+
+            self.assertEqual(changed, 1)
+            checked.assert_called_once_with(
+                ["patchelf", "--remove-rpath", str(executable)], cwd=bundle
+            )
+            self.assertEqual(captured.call_count, 3)
+            captured.assert_any_call(
+                ["readelf", "--dynamic", str(executable)], cwd=bundle
+            )
+
+    def test_linux_bundle_preserves_origin_relative_search_paths(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            bundle = Path(temporary)
+            executable = bundle / "TunnelBoard"
+            executable.write_bytes(b"\x7fELFpayload")
+            target = DesktopTarget.detect(system="Linux", machine="x86_64")
+
+            with (
+                patch(
+                    "tunnelboard.desktop_packaging.shutil.which",
+                    side_effect=lambda name: name,
+                ),
+                patch("tunnelboard.desktop_packaging.run_checked") as checked,
+                patch(
+                    "tunnelboard.desktop_packaging.run_captured",
+                    side_effect=[
+                        b" 0x0 (RUNPATH) Library runpath: [$ORIGIN:/runner/python]",
+                        b"$ORIGIN:/runner/python\n",
+                        b"$ORIGIN\n",
+                    ],
+                ),
+            ):
+                changed = remove_linux_bundle_rpaths(bundle, target)
+
+            self.assertEqual(changed, 1)
+            checked.assert_called_once_with(
+                ["patchelf", "--set-rpath", "$ORIGIN", str(executable)],
+                cwd=bundle,
+            )
 
     def test_linux_portable_uninstaller_has_bounded_self_removal(self):
         root = Path(__file__).resolve().parent.parent
@@ -417,6 +483,7 @@ Load command 9
             source = (root / ".github/workflows" / name).read_text(encoding="utf-8")
             with self.subTest(workflow=name):
                 self.assertGreaterEqual(source.count("libgirepository1.0-dev"), 2)
+                self.assertGreaterEqual(source.count("patchelf"), 2)
 
     def test_fedora_package_jobs_use_the_container_python_and_headers(self):
         root = Path(__file__).resolve().parent.parent
@@ -436,6 +503,17 @@ Load command 9
                     rpm_job,
                 )
                 self.assertNotIn("actions/setup-python", rpm_job)
+
+    def test_fedora_package_jobs_install_git_before_checkout(self):
+        root = Path(__file__).resolve().parent.parent
+        for name in ("desktop-ci.yml", "desktop-release.yml"):
+            source = (root / ".github/workflows" / name).read_text(encoding="utf-8")
+            rpm_job = source.split("container: fedora:44", 1)[1]
+            with self.subTest(workflow=name):
+                self.assertLess(
+                    rpm_job.index("Install Fedora native package toolchain"),
+                    rpm_job.index("actions/checkout@"),
+                )
 
     def test_windows_workflows_accept_the_pinned_wix_7_eula(self):
         root = Path(__file__).resolve().parent.parent
