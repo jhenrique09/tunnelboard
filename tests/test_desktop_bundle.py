@@ -320,6 +320,24 @@ Load command 9
             with self.subTest(workflow=name):
                 self.assertGreaterEqual(source.count("libgirepository1.0-dev"), 2)
 
+    def test_linux_frozen_diagnostics_run_in_a_virtual_display(self):
+        root = Path(__file__).resolve().parent.parent
+        for name in ("desktop-ci.yml", "desktop-release.yml"):
+            source = (root / ".github/workflows" / name).read_text(encoding="utf-8")
+            with self.subTest(workflow=name):
+                self.assertIn("xauth xvfb", source)
+                self.assertIn(
+                    "if: runner.os == 'Linux'\n"
+                    "        run: xvfb-run --auto-servernum python "
+                    "scripts/build-desktop.py",
+                    source,
+                )
+                self.assertIn(
+                    "if: runner.os != 'Linux'\n"
+                    "        run: python scripts/build-desktop.py",
+                    source,
+                )
+
     def test_pull_requests_check_only_and_main_pushes_build_artifacts(self):
         root = Path(__file__).resolve().parent.parent
         source = (root / ".github/workflows/desktop-ci.yml").read_text(encoding="utf-8")

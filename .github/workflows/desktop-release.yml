@@ -194,7 +194,7 @@ jobs:
           cache-dependency-path: routing-service/go.sum
       - name: Install Linux GUI build dependencies
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install --yes libgirepository1.0-dev libgtk-3-dev libwebkit2gtk-4.1-dev gir1.2-ayatanaappindicator3-0.1
+        run: sudo apt-get update && sudo apt-get install --yes libgirepository1.0-dev libgtk-3-dev libwebkit2gtk-4.1-dev gir1.2-ayatanaappindicator3-0.1 xauth xvfb
       - run: python -m pip install -e ".[desktop,packaging]"
       - run: npm --prefix web ci
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
@@ -207,7 +207,11 @@ jobs:
         run: python -c "import os; from tunnelboard.desktop_packaging import DesktopTarget; actual = DesktopTarget.detect().name; print(actual); assert actual == os.environ['EXPECTED_TARGET']"
       - run: go test ./...
         working-directory: routing-service
+      - name: Build Linux desktop artifact
+        if: runner.os == 'Linux'
+        run: xvfb-run --auto-servernum python scripts/build-desktop.py --version "${{ needs.prepare.outputs.version }}" --output-dir desktop-artifacts --driver-images-dir driver-images --unsigned
       - name: Build desktop artifact
+        if: runner.os != 'Linux'
         run: python scripts/build-desktop.py --version "${{ needs.prepare.outputs.version }}" --output-dir desktop-artifacts --driver-images-dir driver-images --unsigned
       - name: Attest Linux release provenance
         if: runner.os == 'Linux'
