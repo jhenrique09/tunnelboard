@@ -16,6 +16,12 @@ icons = Path(os.environ["TUNNELBOARD_BUILD_ICONS"]).resolve()
 metadata = Path(os.environ["TUNNELBOARD_BUILD_METADATA"]).resolve()
 native_resources = Path(os.environ["TUNNELBOARD_BUILD_NATIVE_RESOURCES"]).resolve()
 minimum_system_version = os.environ.get("TUNNELBOARD_BUILD_MINIMUM_SYSTEM_VERSION")
+windows_version_file_value = os.environ.get("TUNNELBOARD_BUILD_WINDOWS_VERSION_FILE")
+windows_version_file = (
+    Path(windows_version_file_value).resolve()
+    if windows_version_file_value
+    else None
+)
 
 hidden_by_target = {
     "macos-arm64": [
@@ -96,6 +102,11 @@ if target.startswith("macos-") and not minimum_system_version:
     raise SystemExit("the macOS minimum system version is required")
 if not target.startswith("macos-") and minimum_system_version:
     raise SystemExit("a minimum system version is valid only for the macOS target")
+if target == "windows-x86_64":
+    if windows_version_file is None or not windows_version_file.is_file():
+        raise SystemExit("the Windows version resource is required")
+elif windows_version_file is not None:
+    raise SystemExit("a Windows version resource is valid only for the Windows target")
 native_names = (
     ("tunnelboard-routing-service.exe", "sing-box.exe")
     if target == "windows-x86_64"
@@ -183,6 +194,7 @@ executable = EXE(
     upx=False,
     console=False,
     target_arch=target_arch,
+    version=str(windows_version_file) if windows_version_file is not None else None,
     icon=str(icons / ("tunnelboard.ico" if target == "windows-x86_64" else "tunnelboard.icns")),
 )
 collection = COLLECT(

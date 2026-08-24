@@ -221,6 +221,12 @@ class IntegratedWebServerTestCase(unittest.TestCase):
 
         self.assertIn('class="application-menu"', page)
         self.assertIn("t('about_title')", page)
+        about = (root / "web/src/lib/components/AboutDialog.svelte").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("about_build_channel", about)
+        self.assertIn("about_source_commit", about)
+        self.assertIn("about_build_target", about)
         self.assertIn("t('page_check_updates')", page)
         self.assertNotIn("t('page_coming_soon')", page)
         self.assertIn("t('settings_tray_label')", settings)

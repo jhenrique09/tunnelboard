@@ -37,6 +37,9 @@ export interface DesktopWindowActionResult {
 export interface SystemInfo {
   api_version: string;
   application_version: string;
+  build_channel: 'development' | 'release';
+  source_commit: string | null;
+  build_target: string | null;
   authentication: 'none' | 'session';
   bind_address: string | null;
   csrf_token: string | null;

@@ -172,6 +172,16 @@ class TunnelBoardApplicationTestCase(unittest.TestCase):
             "dev",
         )
         self.assertEqual(
+            application.system_info(transport="pywebview")["build_channel"],
+            "development",
+        )
+        self.assertIsNone(
+            application.system_info(transport="pywebview")["source_commit"]
+        )
+        self.assertIsNone(
+            application.system_info(transport="pywebview")["build_target"]
+        )
+        self.assertEqual(
             application.system_info(transport="http")["window_controls"],
             {"enabled": False, "platform": None},
         )
@@ -180,7 +190,15 @@ class TunnelBoardApplicationTestCase(unittest.TestCase):
 
     def test_bundled_facade_uses_the_embedded_release_version(self):
         (self.root / "build-info.json").write_text(
-            json.dumps({"schema_version": 1, "version": "1.0"}),
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "version": "1.2.3",
+                    "channel": "release",
+                    "source_commit": "0123456789abcdef0123456789abcdef01234567",
+                    "target": "linux-x86_64",
+                }
+            ),
             encoding="utf-8",
         )
         application = TunnelBoardApplication(
@@ -193,10 +211,11 @@ class TunnelBoardApplicationTestCase(unittest.TestCase):
             operation_executor=self.executor,
         )
 
-        self.assertEqual(
-            application.system_info(transport="pywebview")["application_version"],
-            "1.0",
-        )
+        info = application.system_info(transport="pywebview")
+        self.assertEqual(info["application_version"], "1.2.3")
+        self.assertEqual(info["build_channel"], "release")
+        self.assertEqual(info["source_commit"], "01234567")
+        self.assertEqual(info["build_target"], "linux-x86_64")
 
     def test_facade_exposes_transport_neutral_application_preferences(self):
         class Preferences:

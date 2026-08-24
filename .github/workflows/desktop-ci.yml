@@ -1,6 +1,9 @@
 name: Desktop CI
 
 on:
+  push:
+    branches:
+      - main
   pull_request:
     paths:
       - "tunnelboard/**"
@@ -16,6 +19,10 @@ on:
       - ".github/workflows/desktop-*.yml"
   workflow_dispatch:
 
+concurrency:
+  group: desktop-ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 
@@ -28,16 +35,16 @@ jobs:
   validate:
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: ${{ env.PYTHON_VERSION }}
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
           cache-dependency-path: web/package-lock.json
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version-file: routing-service/go.mod
           cache-dependency-path: routing-service/go.sum
@@ -53,6 +60,7 @@ jobs:
         working-directory: routing-service
 
   driver-images:
+    if: github.event_name != 'pull_request'
     strategy:
       fail-fast: false
       matrix:
@@ -65,8 +73,8 @@ jobs:
             artifact: driver-images-arm64
     runs-on: ${{ matrix.runner }}
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: ${{ env.PYTHON_VERSION }}
       - run: python -m pip install -e .
@@ -75,13 +83,14 @@ jobs:
           EXPECTED_TARGET: ${{ matrix.host_target }}
         run: python -c "import os; from tunnelboard.desktop_packaging import DesktopTarget; actual = DesktopTarget.detect().name; print(actual); assert actual == os.environ['EXPECTED_TARGET']"
       - run: python scripts/build-driver-bundles.py --version "${{ env.CI_VERSION }}" --host-target "${{ matrix.host_target }}" --output-dir driver-images
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: ${{ matrix.artifact }}
           path: driver-images
           retention-days: 3
 
   desktop-bundle:
+    if: github.event_name != 'pull_request'
     needs: [validate, driver-images]
     strategy:
       fail-fast: false
@@ -104,16 +113,16 @@ jobs:
             host_target: macos-x86_64
     runs-on: ${{ matrix.runner }}
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: ${{ env.PYTHON_VERSION }}
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
           cache-dependency-path: web/package-lock.json
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version-file: routing-service/go.mod
           cache-dependency-path: routing-service/go.sum
@@ -122,7 +131,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install --yes libgtk-3-dev libwebkit2gtk-4.1-dev gir1.2-ayatanaappindicator3-0.1
       - run: python -m pip install -e ".[desktop,packaging]"
       - run: npm --prefix web ci
-      - uses: actions/download-artifact@v6
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
         with:
           name: ${{ matrix.image_artifact }}
           path: driver-images
@@ -130,7 +139,7 @@ jobs:
       - run: go test ./...
         working-directory: routing-service
       - run: python scripts/build-desktop.py --version "${{ env.CI_VERSION }}" --output-dir desktop-artifacts --driver-images-dir driver-images --unsigned
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: desktop-${{ matrix.host_target }}
           path: desktop-artifacts

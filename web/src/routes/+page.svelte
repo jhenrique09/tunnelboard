@@ -1388,6 +1388,9 @@
   <AboutDialog
     applicationVersion={systemInfo?.application_version ?? 'dev'}
     apiVersion={systemInfo?.api_version ?? 'v1'}
+    buildChannel={systemInfo?.build_channel ?? 'development'}
+    sourceCommit={systemInfo?.source_commit ?? null}
+    buildTarget={systemInfo?.build_target ?? null}
     onclose={() => (aboutOpen = false)}
   />
 {/if}

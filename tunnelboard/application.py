@@ -67,6 +67,7 @@ from .tray import AutostartManager
 
 API_VERSION = "v1"
 DEVELOPMENT_APPLICATION_VERSION = "dev"
+DEVELOPMENT_BUILD_CHANNEL = "development"
 CONNECTION_MONITOR_INTERVAL_SECONDS = 3.0
 MAX_DRIVER_OPTIONS = 24
 NotificationSink = Callable[[str, str, str | None], None]
@@ -76,22 +77,59 @@ PreferenceSink = Callable[[dict[str, bool | str]], None]
 PrerequisiteChecker = Callable[..., PrerequisiteReport]
 
 
-def application_version(paths: ApplicationPaths) -> str:
-    """Use the checkout marker locally and embedded release metadata when bundled."""
+def application_build_info(paths: ApplicationPaths) -> dict[str, str | None]:
+    """Expose safe diagnostics from embedded build metadata or checkout defaults."""
+    fallback = {
+        "application_version": DEVELOPMENT_APPLICATION_VERSION,
+        "build_channel": DEVELOPMENT_BUILD_CHANNEL,
+        "source_commit": None,
+        "build_target": None,
+    }
     if not paths.bundled:
-        return DEVELOPMENT_APPLICATION_VERSION
+        return fallback
     try:
         document = json.loads(paths.build_info.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
-        return DEVELOPMENT_APPLICATION_VERSION
+        return fallback
+    if not isinstance(document, dict) or document.get("schema_version") != 1:
+        return fallback
     version = (
         document.get("version")
-        if isinstance(document, dict) and document.get("schema_version") == 1
+        if isinstance(document.get("version"), str)
         else None
     )
     if not isinstance(version, str) or not version.strip() or len(version) > 64:
-        return DEVELOPMENT_APPLICATION_VERSION
-    return version.strip()
+        return fallback
+    version = version.strip()
+    channel = document.get("channel")
+    if channel not in {"development", "release"}:
+        channel = (
+            "development"
+            if version == "dev" or version.startswith("0.0.0-ci.")
+            else "release"
+        )
+    source_commit = document.get("source_commit")
+    if not isinstance(source_commit, str) or re.fullmatch(
+        r"[0-9a-fA-F]{7,64}", source_commit
+    ) is None:
+        source_commit = None
+    target = document.get("target")
+    if not isinstance(target, str) or not target.strip() or len(target) > 64:
+        target = None
+    return {
+        "application_version": version,
+        "build_channel": channel,
+        "source_commit": source_commit[:8] if source_commit else None,
+        "build_target": target.strip() if target else None,
+    }
+
+
+def application_version(paths: ApplicationPaths) -> str:
+    """Use the checkout marker locally and embedded release metadata when bundled."""
+    return (
+        application_build_info(paths)["application_version"]
+        or DEVELOPMENT_APPLICATION_VERSION
+    )
 
 
 def _first_use_fortinet_digest(
@@ -433,7 +471,7 @@ class TunnelBoardApplication:
         preference = self.preferences.read().locale
         return {
             "api_version": API_VERSION,
-            "application_version": application_version(self.paths),
+            **application_build_info(self.paths),
             "authentication": "session" if transport == "pywebview" else "none",
             "bind_address": None if transport == "pywebview" else "127.0.0.1",
             "csrf_token": "" if transport == "pywebview" else None,

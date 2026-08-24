@@ -4,14 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: Release version
+        description: Release version without the v tag prefix
         required: true
         type: string
-      unsigned:
-        description: Build internal artifacts without signing or publication
-        required: true
-        default: true
-        type: boolean
   push:
     tags:
       - "v*"
@@ -19,26 +14,103 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: desktop-release-${{ inputs.version || github.ref_name }}
+  cancel-in-progress: false
+
 env:
-  RELEASE_VERSION: ${{ inputs.version || github.ref_name }}
-  RELEASE_UNSIGNED: ${{ github.event_name == 'workflow_dispatch' && inputs.unsigned }}
   PYTHON_VERSION: "3.13"
   NODE_VERSION: "24"
 
 jobs:
+  prepare:
+    runs-on: ubuntu-22.04
+    outputs:
+      version: ${{ steps.release.outputs.version }}
+      tag: ${{ steps.release.outputs.tag }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+      - name: Normalize release identity
+        id: release
+        shell: python
+        env:
+          REQUESTED_VERSION: ${{ inputs.version || github.ref_name }}
+          SOURCE_REF: ${{ github.ref }}
+        run: |
+          import os
+          import re
+
+          requested = os.environ["REQUESTED_VERSION"].strip()
+          version = requested[1:] if requested.startswith("v") else requested
+          semver = re.compile(
+              r"(?:0|[1-9][0-9]*)\."
+              r"(?:0|[1-9][0-9]*)\."
+              r"(?:0|[1-9][0-9]*)"
+              r"(?:-(?P<prerelease>[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?"
+              r"(?:\+(?:[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?"
+          )
+          match = semver.fullmatch(version)
+          if match is None:
+              raise SystemExit("release version must be semantic MAJOR.MINOR.PATCH")
+          prerelease = match.group("prerelease")
+          if prerelease and any(
+              identifier.isdigit()
+              and len(identifier) > 1
+              and identifier.startswith("0")
+              for identifier in prerelease.split(".")
+          ):
+              raise SystemExit("numeric prerelease identifiers cannot have leading zeroes")
+          if version.startswith("0.0.0-ci."):
+              raise SystemExit("the 0.0.0-ci.* namespace is reserved for continuous builds")
+          tag = f"v{version}"
+          if os.environ["GITHUB_EVENT_NAME"] == "workflow_dispatch" and os.environ["SOURCE_REF"] != "refs/heads/main":
+              raise SystemExit("manual releases must run from main")
+          if os.environ["GITHUB_EVENT_NAME"] != "workflow_dispatch" and os.environ["GITHUB_REF_NAME"] != tag:
+              raise SystemExit("release tag does not match its normalized version")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              output.write(f"version={version}\n")
+              output.write(f"tag={tag}\n")
+      - name: Validate release source and existing identity
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
+          SOURCE_SHA: ${{ github.sha }}
+        run: |
+          if ! git merge-base --is-ancestor "$SOURCE_SHA" origin/main; then
+            echo "Release commit $SOURCE_SHA is not in the history of main" >&2
+            exit 1
+          fi
+
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_TAG" >/dev/null 2>&1; then
+            tag_sha="$(gh api "repos/$GITHUB_REPOSITORY/commits/$RELEASE_TAG" --jq .sha)"
+            if [ "$tag_sha" != "$SOURCE_SHA" ]; then
+              echo "Tag $RELEASE_TAG already points to $tag_sha instead of $SOURCE_SHA" >&2
+              exit 1
+            fi
+          fi
+          if release_draft="$(gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft 2>/dev/null)"; then
+            if [ "$release_draft" != true ]; then
+              echo "Release $RELEASE_TAG is already published and immutable" >&2
+              exit 1
+            fi
+          fi
+
   validate:
+    needs: prepare
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: ${{ env.PYTHON_VERSION }}
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
           cache-dependency-path: web/package-lock.json
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version-file: routing-service/go.mod
           cache-dependency-path: routing-service/go.sum
@@ -54,7 +126,7 @@ jobs:
         working-directory: routing-service
 
   driver-images:
-    needs: validate
+    needs: [prepare, validate]
     strategy:
       matrix:
         include:
@@ -66,21 +138,20 @@ jobs:
             artifact: release-driver-images-arm64
     runs-on: ${{ matrix.runner }}
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: ${{ env.PYTHON_VERSION }}
       - run: python -m pip install -e .
-      - run: python scripts/build-driver-bundles.py --version "${{ env.RELEASE_VERSION }}" --host-target "${{ matrix.host_target }}" --output-dir driver-images
-      - uses: actions/upload-artifact@v6
+      - run: python scripts/build-driver-bundles.py --version "${{ needs.prepare.outputs.version }}" --host-target "${{ matrix.host_target }}" --output-dir driver-images
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: ${{ matrix.artifact }}
           path: driver-images
           retention-days: 3
 
   package:
-    needs: driver-images
-    environment: desktop-signing
+    needs: [prepare, driver-images]
     strategy:
       fail-fast: false
       matrix:
@@ -106,16 +177,16 @@ jobs:
       id-token: write
       attestations: write
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: ${{ env.PYTHON_VERSION }}
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
           cache-dependency-path: web/package-lock.json
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version-file: routing-service/go.mod
           cache-dependency-path: routing-service/go.sum
@@ -124,7 +195,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install --yes libgtk-3-dev libwebkit2gtk-4.1-dev gir1.2-ayatanaappindicator3-0.1
       - run: python -m pip install -e ".[desktop,packaging]"
       - run: npm --prefix web ci
-      - uses: actions/download-artifact@v6
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
         with:
           name: ${{ matrix.image_artifact }}
           path: driver-images
@@ -134,93 +205,91 @@ jobs:
         run: python -c "import os; from tunnelboard.desktop_packaging import DesktopTarget; actual = DesktopTarget.detect().name; print(actual); assert actual == os.environ['EXPECTED_TARGET']"
       - run: go test ./...
         working-directory: routing-service
-      - name: Import macOS signing certificate
-        if: runner.os == 'macOS' && env.RELEASE_UNSIGNED != 'true'
-        uses: apple-actions/import-codesign-certs@v7
-        with:
-          p12-file-base64: ${{ secrets.TUNNELBOARD_MACOS_CERTIFICATE_BASE64 }}
-          p12-password: ${{ secrets.TUNNELBOARD_MACOS_CERTIFICATE_PASSWORD }}
-      - name: Prepare protected macOS notarization key
-        if: runner.os == 'macOS' && env.RELEASE_UNSIGNED != 'true'
-        shell: python
-        env:
-          TUNNELBOARD_NOTARY_KEY_BASE64: ${{ secrets.TUNNELBOARD_NOTARY_KEY_BASE64 }}
-        run: |
-          import base64
-          import os
-          from pathlib import Path
-
-          key = base64.b64decode(os.environ["TUNNELBOARD_NOTARY_KEY_BASE64"], validate=True)
-          path = Path(os.environ["RUNNER_TEMP"]) / "tunnelboard-notary-key.p8"
-          path.write_bytes(key)
-          path.chmod(0o600)
-      - name: Import Windows signing certificate
-        if: runner.os == 'Windows' && env.RELEASE_UNSIGNED != 'true'
-        shell: pwsh
-        env:
-          TUNNELBOARD_WINDOWS_CERTIFICATE_BASE64: ${{ secrets.TUNNELBOARD_WINDOWS_CERTIFICATE_BASE64 }}
-          TUNNELBOARD_WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.TUNNELBOARD_WINDOWS_CERTIFICATE_PASSWORD }}
-        run: |
-          $certificatePath = Join-Path $env:RUNNER_TEMP "tunnelboard-signing.pfx"
-          $certificate = [Convert]::FromBase64String($env:TUNNELBOARD_WINDOWS_CERTIFICATE_BASE64)
-          [IO.File]::WriteAllBytes($certificatePath, $certificate)
-          $password = ConvertTo-SecureString $env:TUNNELBOARD_WINDOWS_CERTIFICATE_PASSWORD -AsPlainText -Force
-          Import-PfxCertificate -FilePath $certificatePath -CertStoreLocation Cert:\CurrentUser\My -Password $password | Out-Null
-      - name: Build signed desktop artifact
-        if: runner.os != 'Linux' && env.RELEASE_UNSIGNED != 'true'
-        env:
-          TUNNELBOARD_CODESIGN_IDENTITY: ${{ secrets.TUNNELBOARD_CODESIGN_IDENTITY }}
-          TUNNELBOARD_NOTARY_KEY_PATH: ${{ runner.temp }}/tunnelboard-notary-key.p8
-          TUNNELBOARD_NOTARY_KEY_ID: ${{ secrets.TUNNELBOARD_NOTARY_KEY_ID }}
-          TUNNELBOARD_NOTARY_ISSUER: ${{ secrets.TUNNELBOARD_NOTARY_ISSUER }}
-        run: python scripts/build-desktop.py --version "${{ env.RELEASE_VERSION }}" --output-dir desktop-artifacts --driver-images-dir driver-images
-      - name: Build unsigned desktop artifact
-        if: runner.os == 'Linux' || env.RELEASE_UNSIGNED == 'true'
-        run: python scripts/build-desktop.py --version "${{ env.RELEASE_VERSION }}" --output-dir desktop-artifacts --driver-images-dir driver-images --unsigned
-      - name: Remove temporary signing files
-        if: always()
-        shell: python
-        run: |
-          import os
-          from pathlib import Path
-
-          for name in ("tunnelboard-notary-key.p8", "tunnelboard-signing.pfx"):
-              (Path(os.environ["RUNNER_TEMP"]) / name).unlink(missing_ok=True)
+      - name: Build desktop artifact
+        run: python scripts/build-desktop.py --version "${{ needs.prepare.outputs.version }}" --output-dir desktop-artifacts --driver-images-dir driver-images --unsigned
       - name: Attest Linux release provenance
-        if: runner.os == 'Linux' && env.RELEASE_UNSIGNED != 'true'
-        uses: actions/attest-build-provenance@v3
+        if: runner.os == 'Linux'
+        uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3
         with:
           subject-path: desktop-artifacts/tunnelboard-*.tar.gz
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: release-desktop-${{ matrix.host_target }}
           path: desktop-artifacts
           retention-days: 14
 
   publish:
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: package
+    needs: [prepare, package]
     runs-on: ubuntu-22.04
     environment: desktop-release
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v6
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
         with:
           pattern: release-desktop-*
           path: release-artifacts
           merge-multiple: true
-      - name: Require signed public artifacts
+      - name: Require verified release artifacts
+        env:
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+          SOURCE_SHA: ${{ github.sha }}
         run: |
-          jq -e '.target == "windows-x86_64" and .signed == true and .notarized == false' release-artifacts/*windows-x86_64.build-manifest.json
-          jq -e '.target == "linux-x86_64" and .signed == false and .notarized == false' release-artifacts/*linux-x86_64.build-manifest.json
-          jq -e '.target == "linux-arm64" and .signed == false and .notarized == false' release-artifacts/*linux-arm64.build-manifest.json
-          jq -e '.target == "macos-arm64" and .signed == true and .notarized == true' release-artifacts/*macos-arm64.build-manifest.json
-          jq -e '.target == "macos-x86_64" and .signed == true and .notarized == true' release-artifacts/*macos-x86_64.build-manifest.json
+          jq -e --arg version "$RELEASE_VERSION" --arg commit "$SOURCE_SHA" '.target == "windows-x86_64" and .version == $version and .channel == "release" and .source_commit == $commit and .signed == false and .notarized == false' release-artifacts/*windows-x86_64.build-manifest.json
+          jq -e --arg version "$RELEASE_VERSION" --arg commit "$SOURCE_SHA" '.target == "linux-x86_64" and .version == $version and .channel == "release" and .source_commit == $commit and .signed == false and .notarized == false' release-artifacts/*linux-x86_64.build-manifest.json
+          jq -e --arg version "$RELEASE_VERSION" --arg commit "$SOURCE_SHA" '.target == "linux-arm64" and .version == $version and .channel == "release" and .source_commit == $commit and .signed == false and .notarized == false' release-artifacts/*linux-arm64.build-manifest.json
+          jq -e --arg version "$RELEASE_VERSION" --arg commit "$SOURCE_SHA" '.target == "macos-arm64" and .version == $version and .channel == "release" and .source_commit == $commit and .signed == false and .notarized == false' release-artifacts/*macos-arm64.build-manifest.json
+          jq -e --arg version "$RELEASE_VERSION" --arg commit "$SOURCE_SHA" '.target == "macos-x86_64" and .version == $version and .channel == "release" and .source_commit == $commit and .signed == false and .notarized == false' release-artifacts/*macos-x86_64.build-manifest.json
       - name: Verify authenticated Linux provenance
         run: gh attestation verify release-artifacts/tunnelboard-*-linux-*.tar.gz --repo "$GITHUB_REPOSITORY"
         env:
           GH_TOKEN: ${{ github.token }}
-      - run: gh release upload "${GITHUB_REF_NAME}" release-artifacts/*
+      - name: Publish immutable GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+          SOURCE_SHA: ${{ github.sha }}
+        run: |
+          tag_exists=false
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_TAG" >/dev/null 2>&1; then
+            tag_exists=true
+            tag_sha="$(gh api "repos/$GITHUB_REPOSITORY/commits/$RELEASE_TAG" --jq .sha)"
+            if [ "$tag_sha" != "$SOURCE_SHA" ]; then
+              echo "Tag $RELEASE_TAG points to $tag_sha instead of $SOURCE_SHA" >&2
+              exit 1
+            fi
+          fi
+
+          if [ "$tag_exists" = false ]; then
+            tag_object_sha="$(gh api --method POST "repos/$GITHUB_REPOSITORY/git/tags" \
+              -f tag="$RELEASE_TAG" \
+              -f message="TunnelBoard $RELEASE_VERSION" \
+              -f object="$SOURCE_SHA" \
+              -f type=commit \
+              --jq .sha)"
+            gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" \
+              -f ref="refs/tags/$RELEASE_TAG" \
+              -f sha="$tag_object_sha" >/dev/null
+          fi
+
+          if release_draft="$(gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft 2>/dev/null)"; then
+            if [ "$release_draft" != true ]; then
+              echo "Release $RELEASE_TAG is already published and immutable" >&2
+              exit 1
+            fi
+          else
+            prerelease=()
+            if [[ "$RELEASE_VERSION" == *-* ]]; then
+              prerelease+=(--prerelease)
+            fi
+            gh release create "$RELEASE_TAG" \
+              --draft \
+              --verify-tag \
+              --title "TunnelBoard $RELEASE_VERSION" \
+              --generate-notes \
+              "${prerelease[@]}"
+          fi
+
+          gh release upload "$RELEASE_TAG" release-artifacts/* --clobber
+          gh release edit "$RELEASE_TAG" --draft=false

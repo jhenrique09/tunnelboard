@@ -38,7 +38,7 @@ companion `tunnelboard-docs` repository. The primary references are
   no plaintext or file-backed fallback.
 - VPN profiles, certificates, private keys, local configuration, generated runtime
   artifacts, and databases stay outside Git.
-- Driver images are built locally or embedded in a signed desktop artifact. They are
+- Driver images are built locally or embedded in a verified desktop artifact. They are
   never pulled as a startup fallback or published by this project.
 - The local web application listens on loopback only. The pywebview desktop process
   imports no HTTP application framework and exposes no API listener.
@@ -297,9 +297,20 @@ and Windows x86_64. macOS releases are branded DMGs with `TunnelBoard.app` and a
 `Applications` shortcut; drag the application onto that shortcut to install it.
 Linux releases use TAR.GZ and Windows releases use ZIP.
 
-The release workflow verifies embedded driver archives by size, SHA-256, platform,
-reference, and loaded image ID. Public release signing and notarization require the
-explicit `TUNNELBOARD_*` secret inputs documented by the workflow.
+Pull requests run validation checks without producing artifacts. Every push to
+`main` builds unsigned development artifacts for all five native targets. The release
+workflow verifies embedded driver archives by size, SHA-256, platform, reference, and
+loaded image ID, then publishes the unsigned target matrix as durable GitHub Release
+assets. Application signing and notarization are not part of the current release plan.
+Normal releases are started manually from `main` with a strict SemVer input; after
+all gates pass, the workflow creates the annotated `v<version>` tag and an immutable
+published release automatically. Existing published assets are never overwritten.
+
+**About TunnelBoard** shows `dev` for a source checkout, `0.0.0-ci.<run_number>` for
+continuous artifacts, or the SemVer release version, together with the development or
+release channel, short source commit, and native target. The same release identity is
+embedded in package metadata, including Windows executable properties, but is never
+written to mutable application configuration.
 
 ## Project identity
 

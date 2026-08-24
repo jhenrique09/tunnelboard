@@ -199,6 +199,11 @@ is enabled by default; **Start automatically with the system** is opt-in. Tray
 visibility takes effect on the next application launch, while login startup is
 updated immediately.
 
+**About TunnelBoard** also identifies the running build. A source checkout shows
+version `dev` and channel **Development**; continuous and release artifacts add their
+injected version, source commit, and native target. This identity is read-only build
+metadata and is not stored in `clients.json` or AppData configuration.
+
 Every stopped connection has an **Edit** action. The shared editor can rename the
 connection, choose any authentication method declared by its driver, update the
 driver's field-based settings, and keep, replace, or remove protected credentials.
@@ -369,11 +374,19 @@ Verify it again on the same native platform with:
 ```
 
 Use the artifact name for the current target on Windows or Linux. On macOS, open the
-DMG and drag `TunnelBoard.app` onto the `Applications` shortcut. Public releases omit
-`--unsigned`, run only in the protected signing environment, and require the final
-macOS DMG to be signed, notarized, stapled, mounted, and inventory-verified before
-publication. Driver images are transferred only as workflow artifacts; no build step
-pushes or pulls them through a registry.
+DMG and drag `TunnelBoard.app` onto the `Applications` shortcut. Current public
+releases remain unsigned on every platform; signing and notarization are not planned
+yet. The protected publication environment still gates creation of the version tag
+and GitHub Release after the complete native matrix passes verification. Driver images
+are transferred only as workflow artifacts; no build step pushes or pulls them
+through a registry.
+
+For a normal release, run **Desktop Release** from `main` and enter a strict SemVer
+without `v`, such as `1.0.0`. The workflow creates the annotated `v1.0.0` tag only
+after all gates pass, so no local `git tag` command is required. A manually pushed
+`v*` tag remains supported for releasing an older commit that is still in `main`
+history. Published releases and their assets are immutable to the workflow; only an
+unfinished draft for the same tag and commit can be retried.
 
 ## Local data
 

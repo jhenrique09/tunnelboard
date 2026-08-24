@@ -5,10 +5,16 @@
   let {
     applicationVersion,
     apiVersion,
+    buildChannel,
+    sourceCommit,
+    buildTarget,
     onclose
   }: {
     applicationVersion: string;
     apiVersion: string;
+    buildChannel: 'development' | 'release';
+    sourceCommit: string | null;
+    buildTarget: string | null;
     onclose: () => void;
   } = $props();
 </script>
@@ -28,6 +34,9 @@
       <p>{t('about_description')}</p>
       <dl>
         <div><dt>{t('about_application_version')}</dt><dd>{applicationVersion}</dd></div>
+        <div><dt>{t('about_build_channel')}</dt><dd>{t(buildChannel === 'release' ? 'about_channel_release' : 'about_channel_development')}</dd></div>
+        <div><dt>{t('about_source_commit')}</dt><dd>{sourceCommit ?? '—'}</dd></div>
+        <div><dt>{t('about_build_target')}</dt><dd>{buildTarget ?? '—'}</dd></div>
         <div><dt>{t('about_api_contract')}</dt><dd>{apiVersion}</dd></div>
       </dl>
     </div>
@@ -46,5 +55,5 @@
   dl div { display: flex; justify-content: space-between; gap: 1rem; padding: 0.8rem; border-bottom: 1px solid var(--line); }
   dl div:last-child { border-bottom: 0; }
   dt { color: var(--ink3); font-size: 0.78rem; }
-  dd { margin: 0; color: var(--ink); font: 0.78rem ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+  dd { margin: 0; color: var(--ink); overflow-wrap: anywhere; text-align: right; font: 0.78rem ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
 </style>

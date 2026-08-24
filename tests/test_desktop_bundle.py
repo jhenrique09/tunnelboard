@@ -2,6 +2,7 @@ import hashlib
 import importlib.util
 import json
 import plistlib
+import re
 import stat
 import subprocess
 import sys
@@ -17,6 +18,7 @@ from tunnelboard.desktop_packaging import (
     DesktopTarget,
     MACOS_MINIMUM_VERSION,
     _verify_archive_artifact,
+    desktop_build_channel,
     generate_dmg_background,
     generate_icons,
     notarize_artifact,
@@ -27,7 +29,9 @@ from tunnelboard.desktop_packaging import (
     validate_native_system_version,
     verify_artifact,
     verify_macos_binary_compatibility,
+    windows_file_version,
     write_catalogue_module,
+    write_windows_version_file,
 )
 from tunnelboard.drivers import SUPPORTED_DRIVERS
 from tunnelboard.errors import TunnelBoardError
@@ -36,6 +40,19 @@ from tunnelboard_tunnel_contract import CONTRACT_VERSION
 
 
 class DesktopTargetTestCase(unittest.TestCase):
+    def test_build_versions_expose_channel_and_windows_resource_metadata(self):
+        self.assertEqual(desktop_build_channel("0.0.0-ci.184"), "development")
+        self.assertEqual(desktop_build_channel("1.2.3"), "release")
+        self.assertEqual(windows_file_version("0.0.0-ci.184"), (0, 0, 0, 184))
+        self.assertEqual(windows_file_version("1.2.3-beta.1"), (1, 2, 3, 0))
+        with tempfile.TemporaryDirectory() as temporary:
+            resource = Path(temporary) / "windows-version-info.txt"
+            write_windows_version_file(resource, "1.2.3")
+            document = resource.read_text(encoding="utf-8")
+        self.assertIn("filevers=(1, 2, 3, 0)", document)
+        self.assertIn("StringStruct('ProductVersion', '1.2.3')", document)
+        self.assertIn("StringStruct('OriginalFilename', 'TunnelBoard.exe')", document)
+
     def test_native_resource_assembly_uses_current_service_version_and_offline_catalogue(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -257,6 +274,15 @@ Load command 9
         self.assertIn('os.environ.get("TUNNELBOARD_BUILD_MINIMUM_SYSTEM_VERSION")', source)
         self.assertIn('"LSMinimumSystemVersion": minimum_system_version', source)
 
+    def test_spec_embeds_the_windows_file_version_resource(self):
+        root = Path(__file__).resolve().parent.parent
+        source = (root / "packaging/tunnelboard-desktop.spec").read_text(
+            encoding="utf-8"
+        )
+
+        self.assertIn('os.environ.get("TUNNELBOARD_BUILD_WINDOWS_VERSION_FILE")', source)
+        self.assertIn("version=str(windows_version_file)", source)
+
     def test_native_workflow_matrix_covers_all_supported_architectures(self):
         root = Path(__file__).resolve().parent.parent
         for name in ("desktop-ci.yml", "desktop-release.yml"):
@@ -272,6 +298,45 @@ Load command 9
                     self.assertIn(f"host_target: {target}", source)
             self.assertIn("runner: ubuntu-24.04-arm", source)
             self.assertIn("runner: macos-26-intel", source)
+
+    def test_pull_requests_check_only_and_main_pushes_build_artifacts(self):
+        root = Path(__file__).resolve().parent.parent
+        source = (root / ".github/workflows/desktop-ci.yml").read_text(encoding="utf-8")
+
+        self.assertIn("push:\n    branches:\n      - main", source)
+        self.assertGreaterEqual(
+            source.count("if: github.event_name != 'pull_request'"),
+            2,
+        )
+        self.assertIn("cancel-in-progress: ${{ github.event_name == 'pull_request' }}", source)
+
+    def test_desktop_workflows_pin_official_actions_to_commits(self):
+        root = Path(__file__).resolve().parent.parent
+        for name in ("desktop-ci.yml", "desktop-release.yml"):
+            source = (root / ".github/workflows" / name).read_text(encoding="utf-8")
+            uses = re.findall(r"uses: (actions/[^@\s]+)@([^\s]+)", source)
+            self.assertTrue(uses)
+            for action, revision in uses:
+                with self.subTest(workflow=name, action=action):
+                    self.assertRegex(revision, r"^[0-9a-f]{40}$")
+
+    def test_release_workflow_is_unsigned_and_creates_the_release_tag(self):
+        root = Path(__file__).resolve().parent.parent
+        source = (root / ".github/workflows/desktop-release.yml").read_text(
+            encoding="utf-8"
+        )
+
+        self.assertIn("--unsigned", source)
+        self.assertNotIn("Build signed desktop artifact", source)
+        self.assertNotIn("TUNNELBOARD_CODESIGN_IDENTITY", source)
+        self.assertIn('raise SystemExit("manual releases must run from main")', source)
+        self.assertIn('gh release create "$RELEASE_TAG"', source)
+        self.assertIn('object="$SOURCE_SHA"', source)
+        self.assertIn("release version must be semantic MAJOR.MINOR.PATCH", source)
+        self.assertIn("0.0.0-ci.* namespace is reserved", source)
+        self.assertIn("git merge-base --is-ancestor", source)
+        self.assertIn("is already published and immutable", source)
+        self.assertIn('gh release edit "$RELEASE_TAG" --draft=false', source)
 
 
 class DesktopBundleTestCase(unittest.TestCase):

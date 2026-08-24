@@ -159,6 +159,63 @@ FORBIDDEN_BACKEND_PARTS["macos-x86_64"] = FORBIDDEN_BACKEND_PARTS["macos-arm64"]
 FORBIDDEN_BACKEND_PARTS["linux-arm64"] = FORBIDDEN_BACKEND_PARTS["linux-x86_64"]
 
 
+def desktop_build_channel(version: str) -> str:
+    """Classify checkout/continuous builds separately from release builds."""
+    return (
+        "development"
+        if version == "dev" or version.startswith("0.0.0-ci.")
+        else "release"
+    )
+
+
+def windows_file_version(version: str) -> tuple[int, int, int, int]:
+    """Map the public build version to the four numeric Windows version fields."""
+    semantic = re.match(r"^(\d+)\.(\d+)\.(\d+)", version)
+    if semantic is None:
+        return (0, 0, 0, 0)
+    build = re.search(r"-ci\.(\d+)(?:[.+-]|$)", version)
+    values = (*semantic.groups(), build.group(1) if build else "0")
+    major, minor, patch, revision = (
+        min(int(value), 65535) for value in values
+    )
+    return (major, minor, patch, revision)
+
+
+def write_windows_version_file(path: Path, version: str) -> None:
+    """Write the PyInstaller resource that Explorer displays for TunnelBoard.exe."""
+    numeric_version = windows_file_version(version)
+    path.write_text(
+        f"""VSVersionInfo(
+  ffi=FixedFileInfo(
+    filevers={numeric_version!r},
+    prodvers={numeric_version!r},
+    mask=0x3f,
+    flags=0x0,
+    OS=0x40004,
+    fileType=0x1,
+    subtype=0x0,
+    date=(0, 0),
+  ),
+  kids=[
+    StringFileInfo([
+      StringTable('040904B0', [
+        StringStruct('CompanyName', 'TunnelBoard'),
+        StringStruct('FileDescription', 'TunnelBoard desktop application'),
+        StringStruct('FileVersion', {version!r}),
+        StringStruct('InternalName', 'TunnelBoard'),
+        StringStruct('OriginalFilename', 'TunnelBoard.exe'),
+        StringStruct('ProductName', 'TunnelBoard'),
+        StringStruct('ProductVersion', {version!r}),
+      ]),
+    ]),
+    VarFileInfo([VarStruct('Translation', [1033, 1200])]),
+  ],
+)
+""",
+        encoding="utf-8",
+    )
+
+
 @dataclass(frozen=True)
 class DesktopTarget:
     name: str
@@ -1395,6 +1452,7 @@ def build_desktop_release(
         build_info = {
             "schema_version": 1,
             "version": version,
+            "channel": desktop_build_channel(version),
             "target": selected_target.name,
             "system": selected_target.system,
             "machine": selected_target.machine,
@@ -1415,6 +1473,9 @@ def build_desktop_release(
             "sing_box_sha256": native_catalogue["sing_box"]["sha256"],
         }
         write_json(metadata_directory / "build-info.json", build_info)
+        windows_version_file = metadata_directory / "windows-version-info.txt"
+        if selected_target.system == "Windows":
+            write_windows_version_file(windows_version_file, version)
         sbom = sbom_document(version)
         sbom["components"].extend(
             [
@@ -1447,6 +1508,10 @@ def build_desktop_release(
                 "TUNNELBOARD_BUILD_NATIVE_RESOURCES": str(native_resources),
             }
         )
+        if selected_target.system == "Windows":
+            environment["TUNNELBOARD_BUILD_WINDOWS_VERSION_FILE"] = str(
+                windows_version_file
+            )
         if selected_target.minimum_system_version is not None:
             environment["TUNNELBOARD_BUILD_MINIMUM_SYSTEM_VERSION"] = (
                 selected_target.minimum_system_version
