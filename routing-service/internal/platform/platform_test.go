@@ -2,13 +2,33 @@ package platform
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tunnelboard/tunnelboard/routing-service/internal/buildinfo"
 )
+
+func TestServiceInstallationWaitsForTheAuthenticatedEndpointNotActiveRouting(t *testing.T) {
+	expected := Marker{Owner: "owner", ServiceVersion: "2"}
+	probes := 0
+	err := waitForServiceEndpoint("endpoint", expected, time.Second, func(endpoint string, marker Marker) error {
+		probes++
+		if endpoint != "endpoint" || marker != expected {
+			return errors.New("unexpected endpoint probe")
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if probes != 1 {
+		t.Fatalf("unexpected readiness probes: %d", probes)
+	}
+}
 
 func TestLayoutUsesOnlyRoutingServiceIdentity(t *testing.T) {
 	layout := DefaultLayout()

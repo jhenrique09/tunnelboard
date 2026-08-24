@@ -391,12 +391,12 @@ func InstallService(options InstallOptions) (resultErr error) {
 			return err
 		}
 	}
-	serviceSID, _, _, err := windows.LookupSID("", `NT SERVICE\`+install.WindowsService)
+	serviceSID, err := windowsServiceSID()
 	if err != nil {
 		return errors.New("the routing service SID could not be resolved")
 	}
 	for _, command := range install.WindowsACLCommands(
-		serviceSID.String(),
+		serviceSID,
 		filepath.Dir(layout.ServiceExecutable),
 		filepath.Dir(layout.Marker),
 		filepath.Dir(layout.ServiceLog),
@@ -540,11 +540,26 @@ func verifyPipeClient(handle windows.Handle, owner string, sessionID uint32) err
 	return nil
 }
 
-func newPipe(owner string) (windows.Handle, error) {
+func windowsServiceSID() (string, error) {
+	serviceSID, _, _, err := windows.LookupSID("", `NT SERVICE\`+install.WindowsService)
+	if err != nil {
+		return "", err
+	}
+	return serviceSID.String(), nil
+}
+
+func windowsPipeSecurityDescriptor(owner, serviceSID string) string {
+	return "D:P(D;;GA;;;NU)(A;;GA;;;SY)(A;;GA;;;" + serviceSID + ")(A;;GA;;;" + owner + ")"
+}
+
+func newPipe(owner, serviceSID string) (windows.Handle, error) {
 	if _, err := windows.StringToSid(owner); err != nil {
 		return windows.InvalidHandle, err
 	}
-	descriptor, err := windows.SecurityDescriptorFromString("D:P(D;;GA;;;NU)(A;;GA;;;SY)(A;;GA;;;" + owner + ")")
+	if _, err := windows.StringToSid(serviceSID); err != nil {
+		return windows.InvalidHandle, err
+	}
+	descriptor, err := windows.SecurityDescriptorFromString(windowsPipeSecurityDescriptor(owner, serviceSID))
 	if err != nil {
 		return windows.InvalidHandle, err
 	}
@@ -561,10 +576,14 @@ func serveEndpoint(ctx context.Context, owner string, engine *service.Engine) er
 	if err != nil || marker.Owner != owner {
 		return errors.New("routing service owner does not match its protected marker")
 	}
+	serviceSID, err := windowsServiceSID()
+	if err != nil {
+		return errors.New("routing service SID could not be resolved for its endpoint")
+	}
 	semaphore := make(chan struct{}, 16)
 	go func() { <-ctx.Done(); _, _ = requestEndpoint(windowsPipe, protocol.Request{Action: "ping"}) }()
 	for ctx.Err() == nil {
-		handle, err := newPipe(owner)
+		handle, err := newPipe(owner, serviceSID)
 		if err != nil {
 			return err
 		}

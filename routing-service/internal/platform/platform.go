@@ -15,7 +15,6 @@ import (
 	"github.com/tunnelboard/tunnelboard/routing-service/internal/install"
 	"github.com/tunnelboard/tunnelboard/routing-service/internal/protocol"
 	"github.com/tunnelboard/tunnelboard/routing-service/internal/service"
-	"github.com/tunnelboard/tunnelboard/routing-service/internal/state"
 )
 
 type Layout struct {
@@ -143,30 +142,18 @@ func ownerIdentityHint(owner string) string {
 }
 
 func waitForService(layout Layout, expected Marker, timeout time.Duration) error {
+	return waitForServiceEndpoint(layout.Endpoint, expected, timeout, pingEndpoint)
+}
+
+func waitForServiceEndpoint(endpoint string, expected Marker, timeout time.Duration, probe func(string, Marker) error) error {
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
-		if pingEndpoint(layout.Endpoint, expected) == nil {
-			current, err := state.Read(layout.State)
-			if err != nil || !current.Enabled {
-				return err
-			}
-			response, err := requestEndpoint(layout.Endpoint, protocol.Request{Action: "status"})
-			if err == nil && response.OK {
-				raw, marshalErr := json.Marshal(response.Result)
-				var status struct {
-					RoutingState  string `json:"routing_state"`
-					SingBoxState  string `json:"sing_box_state"`
-					ResolverState string `json:"resolver_state"`
-				}
-				if marshalErr == nil && json.Unmarshal(raw, &status) == nil &&
-					status.RoutingState == "active" && status.SingBoxState == "running" && status.ResolverState == "ready" {
-					return nil
-				}
-			}
+		if probe(endpoint, expected) == nil {
+			return nil
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	return errors.New("the routing service did not become ready")
+	return errors.New("the routing service endpoint did not become ready")
 }
 
 func refuseUnownedTargets(paths ...string) error {
