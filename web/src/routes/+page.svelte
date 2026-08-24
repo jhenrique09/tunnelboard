@@ -184,9 +184,6 @@
     { key: 'running' as const, label: 'page_running_section' as const, items: runningVpns },
     { key: 'idle' as const, label: 'page_idle_section' as const, items: idleVpns }
   ]);
-  const pendingRouteCount = $derived(vpns
-    .filter((vpn) => vpn.routes_pending_apply)
-    .reduce((count, vpn) => count + vpn.routes.length, 0));
   const latestVpnUpdate = $derived.by(() => {
     const timestamps = vpns.map((vpn) => new Date(vpn.updated_at).getTime()).filter(Number.isFinite);
     return timestamps.length ? new Date(Math.max(...timestamps)) : null;
@@ -992,9 +989,7 @@
               disabled={connectionActionsBusy || !singBoxServiceReady}
               title={!singBoxServiceReady ? t('routing_must_run_apply') : undefined}
               onclick={() => applyRoutes(false)}
-            ><RouteIcon size={15} /> <span>{pendingRouteCount > 0
-                ? t(pendingRouteCount === 1 ? 'page_apply_route_count_one' : 'page_apply_route_count_other', { count: pendingRouteCount })
-                : t('page_apply_route_changes')}</span></button>
+            ><RouteIcon size={15} /> <span>{t('page_apply_route_changes')}</span></button>
           {/if}
           <button
             class="button add-connection"
@@ -1109,8 +1104,8 @@
                         ? t(runningVpns.length === 0 ? 'page_no_active_connections' : 'page_no_attention')
                         : t(attentionVpns.length === 1 ? 'page_attention_one' : 'page_attention_other', { count: attentionVpns.length })}
                     </span>
-                    {#if pendingRouteCount > 0}
-                      {t(pendingRouteCount === 1 ? 'page_pending_routes_one' : 'page_pending_routes_other', { count: pendingRouteCount })}
+                    {#if hasPendingRoutes}
+                      {t('page_pending_routes')}
                     {/if}
                   </p>
                   <div class="overview-actions">

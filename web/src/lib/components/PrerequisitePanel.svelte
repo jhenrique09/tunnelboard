@@ -108,9 +108,7 @@
 
   function bundledSingBoxMessage(): string {
     if (!bundledResources) return t('status_not_checked');
-    if (bundledResources.status === 'ready' && bundledResources.details.sing_box_version) {
-      return t('prerequisite_version', { version: String(bundledResources.details.sing_box_version) });
-    }
+    if (bundledResources.status === 'ready') return t('status_ready');
     return bundledResources.status === 'missing'
       ? t('prerequisite_sing_box_missing')
       : t('prerequisite_sing_box_incompatible');
