@@ -29,7 +29,6 @@ SEMVER_RE = re.compile(
     r"(?:-(?P<prerelease>[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?"
     r"(?:\+(?P<build>[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?"
 )
-WINDOWS_TARGET = "windows-x86_64"
 LINUX_TARGETS = frozenset({"linux-x86_64", "linux-arm64"})
 DEBIAN_DEPENDENCIES = (
     "gir1.2-ayatanaappindicator3-0.1",
@@ -190,8 +189,10 @@ def package_architecture(target: str, package_format: str) -> str:
         ("linux-arm64", "deb"): "arm64",
         ("linux-x86_64", "rpm"): "x86_64",
         ("linux-arm64", "rpm"): "aarch64",
-        (WINDOWS_TARGET, "msi"): "x86_64",
-        (WINDOWS_TARGET, "setup"): "x86_64",
+        ("windows-x86_64", "msi"): "x86_64",
+        ("windows-x86_64", "setup"): "x86_64",
+        ("windows-arm64", "msi"): "arm64",
+        ("windows-arm64", "setup"): "arm64",
     }
     try:
         return values[(target, package_format)]
@@ -720,7 +721,7 @@ def build_windows_msi(
             target=target,
             source_commit=source_commit,
         )
-        name = f"tunnelboard-{version}-windows-x86_64.msi"
+        name = f"tunnelboard-{version}-{target}.msi"
         staged_artifact = staging / name
         run_checked(
             [
@@ -730,7 +731,7 @@ def build_windows_msi(
                 "wix7",
                 str(root / "packaging/windows/package.wxs"),
                 "-arch",
-                "x64",
+                "arm64" if architecture == "arm64" else "x64",
                 "-d",
                 f"Version={package_version}",
                 "-d",
@@ -790,7 +791,7 @@ def build_windows_setup(
     wix = _wix()
     with tempfile.TemporaryDirectory(prefix="tunnelboard-setup-", dir=output_directory) as temporary:
         staging = Path(temporary)
-        name = f"tunnelboard-{version}-windows-x86_64-setup.exe"
+        name = f"tunnelboard-{version}-{target}-setup.exe"
         unsigned_bundle = staging / f"unsigned-{name}"
         run_checked(
             [
@@ -799,6 +800,8 @@ def build_windows_setup(
                 "-acceptEula",
                 "wix7",
                 str(root / "packaging/windows/bundle.wxs"),
+                "-arch",
+                "arm64" if architecture == "arm64" else "x64",
                 "-ext",
                 "WixToolset.BootstrapperApplications.wixext",
                 "-ext",

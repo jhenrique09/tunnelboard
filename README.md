@@ -303,8 +303,8 @@ Native packages use the TunnelBoard identity throughout:
 - application and tray assets: `packaging/icons/`.
 
 The native release matrix is macOS 26 arm64 and x86_64, Ubuntu x86_64 and arm64,
-Fedora Workstation 44 x86_64 and aarch64, and Windows x86_64. Normal Windows users
-install the signed WiX Burn Setup executable; managed environments may deploy its
+Fedora Workstation 44 x86_64 and aarch64, and Windows x86_64 and arm64. Normal
+Windows users install the signed WiX Burn Setup executable; managed environments may deploy its
 signed MSI directly. Ubuntu uses DEB and Fedora uses signed RPM packages, all with
 native launcher, icon, dependency, upgrade, and uninstall integration. ZIP and
 TAR.GZ remain unmanaged portable alternatives for advanced users; each Linux

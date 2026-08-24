@@ -42,6 +42,10 @@ PINNED_RELEASE_ASSETS = {
             20_961_591,
             "f580782c6dd10f7691c66cea1d7c421813c5fbf7e305d1ee7ce0c3a40d196341",
         ),
+        "sing-box-1.13.14-windows-arm64.zip": (
+            18_760_915,
+            "b22b597063ccb0e2e4fff53f677fe896e882ec5560d74d8db4fca5a0fed0a7b6",
+        ),
     },
 }
 

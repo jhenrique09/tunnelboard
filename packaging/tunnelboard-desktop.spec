@@ -51,6 +51,7 @@ hidden_by_target = {
 }
 hidden_by_target["macos-x86_64"] = hidden_by_target["macos-arm64"]
 hidden_by_target["linux-arm64"] = hidden_by_target["linux-x86_64"]
+hidden_by_target["windows-arm64"] = hidden_by_target["windows-x86_64"]
 excluded_by_target = {
     "macos-arm64": [
         "gi",
@@ -96,20 +97,21 @@ excluded_by_target = {
 }
 excluded_by_target["macos-x86_64"] = excluded_by_target["macos-arm64"]
 excluded_by_target["linux-arm64"] = excluded_by_target["linux-x86_64"]
+excluded_by_target["windows-arm64"] = excluded_by_target["windows-x86_64"]
 if target not in hidden_by_target:
     raise SystemExit(f"unsupported PyInstaller target: {target}")
 if target.startswith("macos-") and not minimum_system_version:
     raise SystemExit("the macOS minimum system version is required")
 if not target.startswith("macos-") and minimum_system_version:
     raise SystemExit("a minimum system version is valid only for the macOS target")
-if target == "windows-x86_64":
+if target.startswith("windows-"):
     if windows_version_file is None or not windows_version_file.is_file():
         raise SystemExit("the Windows version resource is required")
 elif windows_version_file is not None:
     raise SystemExit("a Windows version resource is valid only for the Windows target")
 native_names = (
     ("tunnelboard-routing-service.exe", "sing-box.exe")
-    if target == "windows-x86_64"
+    if target.startswith("windows-")
     else ("tunnelboard-routing-service", "sing-box")
 )
 native_names += ("routing-service.manifest.json",)
@@ -195,7 +197,7 @@ executable = EXE(
     console=False,
     target_arch=target_arch,
     version=str(windows_version_file) if windows_version_file is not None else None,
-    icon=str(icons / ("tunnelboard.ico" if target == "windows-x86_64" else "tunnelboard.icns")),
+    icon=str(icons / ("tunnelboard.ico" if target.startswith("windows-") else "tunnelboard.icns")),
 )
 collection = COLLECT(
     executable,

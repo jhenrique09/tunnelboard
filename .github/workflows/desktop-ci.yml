@@ -71,15 +71,18 @@ jobs:
           - runner: ubuntu-22.04
             host_target: linux-x86_64
             artifact: driver-images-amd64
+            python_architecture: x64
           - runner: ubuntu-24.04-arm
             host_target: linux-arm64
             artifact: driver-images-arm64
+            python_architecture: arm64
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: ${{ env.PYTHON_VERSION }}
+          architecture: ${{ matrix.python_architecture }}
       - run: python -m pip install -e .
       - name: Verify native target
         env:
@@ -102,27 +105,44 @@ jobs:
           - runner: ubuntu-22.04
             image_artifact: driver-images-amd64
             host_target: linux-x86_64
+            python_architecture: x64
+            node_architecture: x64
           - runner: ubuntu-24.04-arm
             image_artifact: driver-images-arm64
             host_target: linux-arm64
+            python_architecture: arm64
+            node_architecture: arm64
           - runner: windows-2025
             image_artifact: driver-images-amd64
             host_target: windows-x86_64
+            python_architecture: x64
+            node_architecture: x64
+          - runner: windows-11-arm
+            image_artifact: driver-images-arm64
+            host_target: windows-arm64
+            python_architecture: arm64
+            node_architecture: x64
           - runner: macos-26
             image_artifact: driver-images-arm64
             host_target: macos-arm64
+            python_architecture: arm64
+            node_architecture: arm64
           - runner: macos-26-intel
             image_artifact: driver-images-amd64
             host_target: macos-x86_64
+            python_architecture: x64
+            node_architecture: x64
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: ${{ env.PYTHON_VERSION }}
+          architecture: ${{ matrix.python_architecture }}
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: ${{ env.NODE_VERSION }}
+          architecture: ${{ matrix.node_architecture }}
           cache: npm
           cache-dependency-path: web/package-lock.json
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0

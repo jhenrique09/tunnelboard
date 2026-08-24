@@ -84,6 +84,8 @@ def service_target(
         ("Linux", "aarch64"): "linux/arm64",
         ("Windows", "x86_64"): "windows/amd64",
         ("Windows", "amd64"): "windows/amd64",
+        ("Windows", "arm64"): "windows/arm64",
+        ("Windows", "aarch64"): "windows/arm64",
     }
     try:
         return targets[(selected_system, selected_machine)]

@@ -338,6 +338,7 @@ accepts only these host/target combinations:
 | Native host | Target | Artifact |
 | --- | --- | --- |
 | Windows x86_64 | `windows-x86_64` | WiX Setup, MSI, portable ZIP |
+| Windows arm64 | `windows-arm64` | WiX Setup, MSI, portable ZIP |
 | Ubuntu 22.04 x86_64 | `linux-x86_64` | DEB, portable TAR.GZ |
 | Ubuntu 24.04 arm64 | `linux-arm64` | DEB, portable TAR.GZ |
 | Fedora Workstation 44 x86_64 | `linux-x86_64` | signed RPM, portable TAR.GZ |

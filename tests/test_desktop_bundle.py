@@ -86,6 +86,46 @@ class DesktopTargetTestCase(unittest.TestCase):
         self.assertIn("-trimpath", commands[0][0])
         self.assertEqual(commands[0][2]["CGO_ENABLED"], "0")
 
+    def test_windows_arm64_native_resources_are_built_for_the_native_target(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "routing-service").mkdir()
+            output = root / "native"
+            commands = []
+
+            def build(arguments, *, cwd, environment=None):
+                commands.append((arguments, environment))
+                Path(arguments[arguments.index("-o") + 1]).write_bytes(b"service")
+
+            asset = ReleaseAsset(
+                "sing-box-1.13.14-windows-arm64.zip",
+                "https://example.invalid/sing-box",
+                "a" * 64,
+                7,
+            )
+            with (
+                patch("tunnelboard.desktop_packaging.release_asset", return_value=asset),
+                patch("tunnelboard.desktop_packaging.extract_binary", return_value=b"sing-box"),
+                patch("tunnelboard.desktop_packaging.run_checked", side_effect=build),
+            ):
+                catalogue = prepare_native_routing_resources(
+                    root=root,
+                    output_directory=output,
+                    target=DesktopTarget.detect(system="Windows", machine="ARM64"),
+                    commit="a" * 40,
+                    sing_box_version="1.13.14",
+                    fetcher=lambda _url: b"archive",
+                )
+
+        self.assertEqual(catalogue["target"], "windows/arm64")
+        self.assertEqual(commands[0][1]["GOOS"], "windows")
+        self.assertEqual(commands[0][1]["GOARCH"], "arm64")
+        self.assertEqual(
+            catalogue["routing_service"]["filename"],
+            "tunnelboard-routing-service.exe",
+        )
+        self.assertEqual(catalogue["sing_box"]["filename"], "sing-box.exe")
+
     def test_supported_native_targets_are_normalized_strictly(self):
         self.assertEqual(
             DesktopTarget.detect(system="Darwin", machine="aarch64").name,
@@ -117,12 +157,15 @@ class DesktopTargetTestCase(unittest.TestCase):
             DesktopTarget.detect(system="Windows", machine="x86_64").image_platform,
             "linux/amd64",
         )
+        windows_arm64 = DesktopTarget.detect(system="Windows", machine="ARM64")
+        self.assertEqual(windows_arm64.name, "windows-arm64")
+        self.assertEqual(windows_arm64.image_platform, "linux/arm64")
 
     def test_cross_and_unsupported_targets_are_refused(self):
         for system, machine in (
             ("Darwin", "i386"),
             ("Linux", "ppc64le"),
-            ("Windows", "arm64"),
+            ("Windows", "i686"),
             ("FreeBSD", "x86_64"),
         ):
             with self.subTest(system=system, machine=machine), self.assertRaises(TunnelBoardError):
@@ -342,6 +385,7 @@ Load command 9
             source = (root / ".github/workflows" / name).read_text(encoding="utf-8")
             for target in (
                 "windows-x86_64",
+                "windows-arm64",
                 "linux-x86_64",
                 "linux-arm64",
                 "macos-arm64",
@@ -350,6 +394,7 @@ Load command 9
                 with self.subTest(workflow=name, target=target):
                     self.assertIn(f"host_target: {target}", source)
             self.assertIn("runner: ubuntu-24.04-arm", source)
+            self.assertIn("runner: windows-11-arm", source)
             self.assertIn("runner: macos-26-intel", source)
 
     def test_arm_driver_images_use_the_native_linux_build_target(self):

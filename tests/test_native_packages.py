@@ -46,12 +46,17 @@ class NativePackageMetadataTestCase(unittest.TestCase):
     def test_formats_are_strictly_bound_to_native_targets(self):
         self.assertEqual(package_architecture("linux-x86_64", "deb"), "amd64")
         self.assertEqual(package_architecture("linux-arm64", "rpm"), "aarch64")
+        self.assertEqual(package_architecture("windows-arm64", "msi"), "arm64")
         self.assertEqual(
             validate_requested_formats("windows-x86_64", ["msi", "setup"]),
             ("msi", "setup"),
         )
         self.assertEqual(
             validate_requested_formats("windows-x86_64", ["setup", "msi"]),
+            ("msi", "setup"),
+        )
+        self.assertEqual(
+            validate_requested_formats("windows-arm64", ["msi", "setup"]),
             ("msi", "setup"),
         )
         with self.assertRaisesRegex(TunnelBoardError, "requires the MSI"):
@@ -313,6 +318,56 @@ class NativePackagePayloadTestCase(unittest.TestCase):
             commands[0][:4], ["wix", "build", "-acceptEula", "wix7"]
         )
         self.assertTrue(result.artifact.is_file())
+
+    def test_windows_arm64_installers_use_native_wix_architecture(self):
+        bootstrapper = self.root / "MicrosoftEdgeWebview2Setup.exe"
+        bootstrapper.write_bytes(b"bootstrapper")
+        commands: list[list[str]] = []
+
+        def run(arguments, *, cwd, environment=None):
+            command = list(arguments)
+            commands.append(command)
+            if "-o" in command:
+                Path(command[command.index("-o") + 1]).write_bytes(b"artifact")
+
+        with (
+            patch("tunnelboard.native_packages._wix", return_value="wix"),
+            patch("tunnelboard.native_packages.verify_microsoft_bootstrapper"),
+            patch("tunnelboard.native_packages.run_checked", side_effect=run),
+            patch("tunnelboard.native_packages.run_captured", return_value="7.0.0"),
+        ):
+            msi = build_windows_msi(
+                root=ROOT,
+                bundle=self.bundle,
+                output_directory=self.root,
+                version="1.2.3",
+                target="windows-arm64",
+                source_commit="a" * 40,
+                unsigned=True,
+            )
+            setup = build_windows_setup(
+                root=ROOT,
+                msi=msi.artifact,
+                webview2_bootstrapper=bootstrapper,
+                output_directory=self.root,
+                version="1.2.3",
+                target="windows-arm64",
+                unsigned=True,
+            )
+
+        wix_builds = [command for command in commands if command[1] == "build"]
+        self.assertEqual(len(wix_builds), 2)
+        self.assertTrue(
+            all(
+                command[command.index("-arch") + 1] == "arm64"
+                for command in wix_builds
+            )
+        )
+        self.assertEqual(msi.artifact.name, "tunnelboard-1.2.3-windows-arm64.msi")
+        self.assertEqual(
+            setup.artifact.name,
+            "tunnelboard-1.2.3-windows-arm64-setup.exe",
+        )
 
 
 if __name__ == "__main__":

@@ -26,7 +26,7 @@ class NativeDevelopmentResourcesTestCase(unittest.TestCase):
             def assemble(*, output_directory, target, commit, sing_box_version, **_options):
                 calls.append((target.name, commit, sing_box_version))
                 output_directory.mkdir(parents=True)
-                windows = target.name == "windows-x86_64"
+                windows = target.system == "Windows"
                 service_name = "tunnelboard-routing-service.exe" if windows else "tunnelboard-routing-service"
                 sing_box_name = "sing-box.exe" if windows else "sing-box"
                 service = f"service-{len(calls)}".encode()
@@ -39,6 +39,7 @@ class NativeDevelopmentResourcesTestCase(unittest.TestCase):
                     "linux-x86_64": "linux/amd64",
                     "linux-arm64": "linux/arm64",
                     "windows-x86_64": "windows/amd64",
+                    "windows-arm64": "windows/arm64",
                 }[target.name]
                 document = {
                     "schema_version": 1,
