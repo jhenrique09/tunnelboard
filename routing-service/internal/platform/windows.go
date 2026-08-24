@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 	"unsafe"
 
@@ -580,7 +581,6 @@ func serveEndpoint(ctx context.Context, owner string, engine *service.Engine) er
 	if err != nil {
 		return errors.New("routing service SID could not be resolved for its endpoint")
 	}
-	semaphore := make(chan struct{}, 16)
 	go func() { <-ctx.Done(); _, _ = requestEndpoint(windowsPipe, protocol.Request{Action: "ping"}) }()
 	for ctx.Err() == nil {
 		handle, err := newPipe(owner, serviceSID)
@@ -595,27 +595,27 @@ func serveEndpoint(ctx context.Context, owner string, engine *service.Engine) er
 			}
 			return err
 		}
-		semaphore <- struct{}{}
-		go func(pipe windows.Handle) {
-			defer func() { <-semaphore }()
-			defer windows.CloseHandle(pipe)
-			defer windows.DisconnectNamedPipe(pipe)
-			file := os.NewFile(uintptr(pipe), windowsPipe)
-			if credentialErr := verifyPipeClient(pipe, owner, marker.OwnerSessionID); credentialErr != nil {
-				_ = protocol.Write(file, protocol.Failure("unauthorized", "the routing service client is not authorized", "Run TunnelBoard as the user that installed the routing service."))
-				_ = windows.FlushFileBuffers(pipe)
-				return
-			}
-			request, readErr := protocol.Read(file)
-			if readErr != nil {
-				_ = protocol.Write(file, protocol.Failure("invalid_request", "the routing service request is invalid", "Retry with a compatible TunnelBoard build."))
-			} else {
-				_ = protocol.Write(file, engine.Handle(ctx, request))
-			}
-			_ = windows.FlushFileBuffers(pipe)
-		}(handle)
+		handlePipeClient(ctx, handle, owner, marker.OwnerSessionID, engine)
 	}
 	return nil
+}
+
+func handlePipeClient(ctx context.Context, pipe windows.Handle, owner string, sessionID uint32, engine *service.Engine) {
+	defer windows.CloseHandle(pipe)
+	defer windows.DisconnectNamedPipe(pipe)
+	file := os.NewFile(uintptr(pipe), windowsPipe)
+	if credentialErr := verifyPipeClient(pipe, owner, sessionID); credentialErr != nil {
+		_ = protocol.Write(file, protocol.Failure("unauthorized", "the routing service client is not authorized", "Run TunnelBoard as the user that installed the routing service."))
+		_ = windows.FlushFileBuffers(pipe)
+		return
+	}
+	request, readErr := protocol.Read(file)
+	if readErr != nil {
+		_ = protocol.Write(file, protocol.Failure("invalid_request", "the routing service request is invalid", "Retry with a compatible TunnelBoard build."))
+	} else {
+		_ = protocol.Write(file, engine.Handle(ctx, request))
+	}
+	_ = windows.FlushFileBuffers(pipe)
 }
 
 func requestEndpoint(endpoint string, request protocol.Request) (protocol.Response, error) {
@@ -670,6 +670,14 @@ type scmService struct {
 	engine *service.Engine
 }
 
+func windowsServiceExit(err error, fallback uint32) (bool, uint32) {
+	var errno syscall.Errno
+	if errors.As(err, &errno) && errno != 0 {
+		return false, uint32(errno)
+	}
+	return true, fallback
+}
+
 func (serviceRuntime *scmService) Execute(_ []string, requests <-chan svc.ChangeRequest, changes chan<- svc.Status) (bool, uint32) {
 	// Service-specific initialization belongs after StartServiceCtrlDispatcher has
 	// connected this process to SCM; resolver work before svc.Run triggers error 1053.
@@ -677,7 +685,7 @@ func (serviceRuntime *scmService) Execute(_ []string, requests <-chan svc.Change
 	ctx, cancel := context.WithCancel(context.Background())
 	if err := serviceRuntime.engine.Initialize(ctx); err != nil {
 		cancel()
-		return false, 1
+		return windowsServiceExit(err, 1001)
 	}
 	done := make(chan error, 1)
 	go func() { done <- ServeUntilCancelled(ctx, serviceRuntime.owner, serviceRuntime.engine) }()
@@ -697,7 +705,7 @@ func (serviceRuntime *scmService) Execute(_ []string, requests <-chan svc.Change
 			}
 		case err := <-done:
 			if err != nil {
-				return false, 1
+				return windowsServiceExit(err, 1002)
 			}
 			return false, 0
 		}

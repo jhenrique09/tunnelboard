@@ -3,7 +3,9 @@
 package platform
 
 import (
+	"errors"
 	"strings"
+	"syscall"
 	"testing"
 
 	"golang.org/x/sys/windows"
@@ -26,5 +28,17 @@ func TestWindowsPipeAllowsTheRestrictedServiceAndInstallationOwner(t *testing.T)
 	}
 	if _, err := windows.SecurityDescriptorFromString(descriptor); err != nil {
 		t.Fatalf("invalid pipe security descriptor: %v", err)
+	}
+}
+
+func TestWindowsServiceReportsNativeAndPhaseSpecificExitCodes(t *testing.T) {
+	serviceSpecific, code := windowsServiceExit(syscall.ERROR_ACCESS_DENIED, 1002)
+	if serviceSpecific || code != uint32(syscall.ERROR_ACCESS_DENIED) {
+		t.Fatalf("native error was hidden: serviceSpecific=%t code=%d", serviceSpecific, code)
+	}
+
+	serviceSpecific, code = windowsServiceExit(errors.New("endpoint failed"), 1002)
+	if !serviceSpecific || code != 1002 {
+		t.Fatalf("phase error was not preserved: serviceSpecific=%t code=%d", serviceSpecific, code)
 	}
 }
