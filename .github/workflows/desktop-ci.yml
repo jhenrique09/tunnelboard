@@ -142,6 +142,8 @@ jobs:
         working-directory: routing-service
       - name: Build Linux desktop artifact
         if: runner.os == 'Linux'
+        env:
+          NO_AT_BRIDGE: "1"
         run: xvfb-run --auto-servernum python scripts/build-desktop.py --version "${{ env.CI_VERSION }}" --output-dir desktop-artifacts --driver-images-dir driver-images --unsigned
       - name: Build desktop artifact
         if: runner.os != 'Linux'

@@ -328,6 +328,8 @@ Load command 9
                 self.assertIn("xauth xvfb", source)
                 self.assertIn(
                     "if: runner.os == 'Linux'\n"
+                    "        env:\n"
+                    '          NO_AT_BRIDGE: "1"\n'
                     "        run: xvfb-run --auto-servernum python "
                     "scripts/build-desktop.py",
                     source,
