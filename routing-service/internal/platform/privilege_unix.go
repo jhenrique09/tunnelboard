@@ -18,5 +18,8 @@ func requireRoot() error {
 }
 
 func RunService(ctx context.Context, owner string, engine *service.Engine) error {
+	if err := engine.Initialize(ctx); err != nil {
+		return err
+	}
 	return ServeUntilCancelled(ctx, owner, engine)
 }

@@ -382,6 +382,24 @@ func InstallService(options InstallOptions) (resultErr error) {
 			return err
 		}
 	}
+	serviceSID, _, _, err := windows.LookupSID("", `NT SERVICE\`+install.WindowsService)
+	if err != nil {
+		return errors.New("the routing service SID could not be resolved")
+	}
+	for _, command := range install.WindowsACLCommands(
+		serviceSID.String(),
+		filepath.Dir(layout.ServiceExecutable),
+		filepath.Dir(layout.Marker),
+		filepath.Dir(layout.ServiceLog),
+	) {
+		if err := windowsChecked(command[0], command[1:]...); err != nil {
+			return err
+		}
+	}
+	start := install.WindowsStartCommand()
+	if err := windowsChecked(start[0], start[1:]...); err != nil {
+		return err
+	}
 	return waitForService(layout, marker, 20*time.Second)
 }
 
@@ -625,8 +643,14 @@ type scmService struct {
 }
 
 func (serviceRuntime *scmService) Execute(_ []string, requests <-chan svc.ChangeRequest, changes chan<- svc.Status) (bool, uint32) {
-	changes <- svc.Status{State: svc.StartPending}
+	// Service-specific initialization belongs after StartServiceCtrlDispatcher has
+	// connected this process to SCM; resolver work before svc.Run triggers error 1053.
+	changes <- svc.Status{State: svc.StartPending, WaitHint: 30000}
 	ctx, cancel := context.WithCancel(context.Background())
+	if err := serviceRuntime.engine.Initialize(ctx); err != nil {
+		cancel()
+		return false, 1
+	}
 	done := make(chan error, 1)
 	go func() { done <- ServeUntilCancelled(ctx, serviceRuntime.owner, serviceRuntime.engine) }()
 	changes <- svc.Status{State: svc.Running, Accepts: svc.AcceptStop | svc.AcceptShutdown}

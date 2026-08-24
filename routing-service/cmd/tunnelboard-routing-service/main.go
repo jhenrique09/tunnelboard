@@ -124,9 +124,6 @@ func serviceMode(arguments []string) error {
 	engine := service.New(layout.ServicePaths(), manager, platform.NewResolver(), safeOwnerHint(*owner))
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
-	if err := engine.Initialize(ctx); err != nil {
-		return err
-	}
 	serveError := platform.RunService(ctx, *owner, engine)
 	return errors.Join(serveError, engine.Shutdown())
 }

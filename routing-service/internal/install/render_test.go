@@ -28,13 +28,32 @@ func TestSystemdUnitHasRequiredHardening(t *testing.T) {
 
 func TestWindowsCommandsAreLocalAndFixed(t *testing.T) {
 	commands := WindowsRegistrationCommands(`C:\Program Files\TunnelBoard\RoutingService\tunnelboard-routing-service.exe`, "S-1-5-21-1", false)
-	if len(commands) != 5 || commands[0][1] != "create" || commands[0][2] != WindowsService {
+	if len(commands) != 4 || commands[0][1] != "create" || commands[0][2] != WindowsService {
 		t.Fatalf("unexpected commands: %#v", commands)
 	}
 	for _, command := range commands {
 		if command[0] != `C:\Windows\System32\sc.exe` {
 			t.Fatalf("non-system sc.exe: %#v", command)
 		}
+	}
+}
+
+func TestWindowsACLCommandsGrantOnlyTheServiceSID(t *testing.T) {
+	commands := WindowsACLCommands("S-1-5-80-1", `C:\Program Files\TunnelBoard\RoutingService`, `C:\ProgramData\TunnelBoard\RoutingService`, `C:\ProgramData\TunnelBoard\Logs`)
+	if len(commands) != 3 {
+		t.Fatalf("unexpected ACL commands: %#v", commands)
+	}
+	for index, command := range commands {
+		if command[0] != `C:\Windows\System32\icacls.exe` || command[2] != "/grant:r" || !strings.HasPrefix(command[3], "*S-1-5-80-1:") {
+			t.Fatalf("unsafe ACL command: %#v", command)
+		}
+		if index == 0 && !strings.HasSuffix(command[3], "RX") {
+			t.Fatalf("executable directory is writable: %#v", command)
+		}
+	}
+	start := WindowsStartCommand()
+	if start[0] != `C:\Windows\System32\sc.exe` || start[1] != "start" || start[2] != WindowsService {
+		t.Fatalf("unexpected start command: %#v", start)
 	}
 }
 
