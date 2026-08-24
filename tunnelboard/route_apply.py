@@ -50,6 +50,15 @@ def _section(document: object, key: str) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
+def _optional_json_object(path: Path) -> dict[str, Any]:
+    """Read optional generated state without breaking status inspection."""
+    try:
+        document = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return {}
+    return document if isinstance(document, dict) else {}
+
+
 def client_config_slice(document: object, client: Client) -> dict[str, Any]:
     """The part of a sing-box configuration that belongs to one client.
 
@@ -119,10 +128,7 @@ class RouteApplyService:
         settings = load_settings(config_path)
         generated = settings.source.parent / "generated" / "sing-box" / "config.json"
         manifest_path = settings.source.parent / "generated" / "manifest.json"
-        try:
-            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-        except (FileNotFoundError, json.JSONDecodeError):
-            manifest = {}
+        manifest = _optional_json_object(manifest_path)
         generated_hash = sha256_file(generated)
         installed_hash = sha256_file(settings.install_path)
         source_current = manifest.get("source_sha256") == sha256_file(settings.source)
