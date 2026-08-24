@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	serviceconfig "github.com/tunnelboard/tunnelboard/routing-service/internal/config"
@@ -36,17 +37,24 @@ func TestUnsupportedActionUsesStableSafeError(t *testing.T) {
 
 func TestLogsAreBoundedAndRedacted(t *testing.T) {
 	directory := t.TempDir()
-	path := filepath.Join(directory, "service.log")
-	if err := os.WriteFile(path, []byte("INFO ready\nERROR token=unsafe-value\n"), 0o600); err != nil {
+	routingServiceLog := filepath.Join(directory, "routing-service.log")
+	if err := os.WriteFile(routingServiceLog, []byte("INFO daemon ready\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	engine := &Engine{paths: Paths{Log: path}}
+	singBoxLog := filepath.Join(directory, "sing-box.log")
+	if err := os.WriteFile(singBoxLog, []byte("INFO ready\nERROR token=unsafe-value\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	engine := &Engine{paths: Paths{RoutingServiceLog: routingServiceLog, SingBoxLog: singBoxLog}}
 	logs, err := engine.Logs(2)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if logs.LastError != "ERROR token=[redacted]" {
 		t.Fatalf("secret was not redacted: %#v", logs)
+	}
+	if !strings.Contains(logs.Output, "[routing-service]\nINFO daemon ready") || !strings.Contains(logs.Output, "[sing-box]\nINFO ready") {
+		t.Fatalf("both routing log sources were not returned: %#v", logs)
 	}
 	if _, err := engine.Logs(MaxLogTail + 1); err == nil {
 		t.Fatal("invalid tail was accepted")

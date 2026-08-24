@@ -31,7 +31,13 @@ type Layout struct {
 }
 
 func (layout Layout) ServicePaths() service.Paths {
-	return service.Paths{Config: layout.Config, State: layout.State, Runtime: layout.Runtime, Log: layout.SingBoxLog}
+	return service.Paths{
+		Config:            layout.Config,
+		State:             layout.State,
+		Runtime:           layout.Runtime,
+		RoutingServiceLog: layout.ServiceLog,
+		SingBoxLog:        layout.SingBoxLog,
+	}
 }
 
 type Marker struct {

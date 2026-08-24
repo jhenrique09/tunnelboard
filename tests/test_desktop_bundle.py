@@ -36,7 +36,7 @@ from tunnelboard_tunnel_contract import CONTRACT_VERSION
 
 
 class DesktopTargetTestCase(unittest.TestCase):
-    def test_native_resource_assembly_uses_service_version_one_and_offline_catalogue(self):
+    def test_native_resource_assembly_uses_current_service_version_and_offline_catalogue(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             (root / "routing-service").mkdir()
@@ -62,7 +62,7 @@ class DesktopTargetTestCase(unittest.TestCase):
                     fetcher=lambda _url: b"archive",
                 )
 
-        self.assertEqual(catalogue["routing_service"]["version"], "1")
+        self.assertEqual(catalogue["routing_service"]["version"], "2")
         self.assertEqual(catalogue["service_protocol_version"], 1)
         self.assertEqual(catalogue["target"], "darwin/arm64")
         self.assertIn("-trimpath", commands[0][0])
@@ -383,7 +383,7 @@ class DesktopBundleTestCase(unittest.TestCase):
                 "routing_service": {
                     "name": "TunnelBoard Routing Service",
                     "filename": "tunnelboard-routing-service",
-                    "version": "1",
+                    "version": "2",
                     "target": "darwin/arm64",
                     "size": len(service),
                     "sha256": hashlib.sha256(service).hexdigest(),

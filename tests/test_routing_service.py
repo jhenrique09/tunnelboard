@@ -50,7 +50,7 @@ class RoutingServiceClientTestCase(unittest.TestCase):
             "routing_service": {
                 "name": "TunnelBoard Routing Service",
                 "filename": "tunnelboard-routing-service",
-                "version": "1",
+                "version": "2",
                 "target": "darwin/arm64",
                 "size": self.paths.routing_service.stat().st_size,
                 "sha256": hashlib.sha256(

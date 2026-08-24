@@ -26,10 +26,11 @@ const (
 )
 
 type Paths struct {
-	Config  string
-	State   string
-	Runtime string
-	Log     string
+	Config            string
+	State             string
+	Runtime           string
+	RoutingServiceLog string
+	SingBoxLog        string
 }
 
 type Resolver interface {
@@ -288,22 +289,53 @@ func (engine *Engine) Logs(tail int) (Logs, error) {
 	if tail < 1 || tail > MaxLogTail {
 		return Logs{}, &codedError{"invalid_log_tail", "log tail is outside the supported range", "Request between 1 and 2000 lines.", nil}
 	}
-	raw, err := os.ReadFile(engine.paths.Log)
-	if errors.Is(err, os.ErrNotExist) {
-		return Logs{Tail: tail}, nil
-	}
+	routingServiceOutput, routingServiceError, err := readLog(engine.paths.RoutingServiceLog, tail)
 	if err != nil {
 		return Logs{}, err
 	}
-	lines := strings.Split(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\n")
+	singBoxOutput, singBoxError, err := readLog(engine.paths.SingBoxLog, tail)
+	if err != nil {
+		return Logs{}, err
+	}
+	sections := make([]string, 0, 2)
+	if routingServiceOutput != "" {
+		sections = append(sections, "[routing-service]\n"+routingServiceOutput)
+	}
+	if singBoxOutput != "" {
+		sections = append(sections, "[sing-box]\n"+singBoxOutput)
+	}
+	output := strings.Join(sections, "\n\n")
+	if len(output) > MaxLogCharacters {
+		output = "[Earlier routing log output omitted by TunnelBoard]\n" + output[len(output)-MaxLogCharacters:]
+	}
+	lastError := routingServiceError
+	if singBoxError != "" {
+		lastError = singBoxError
+	}
+	return Logs{Tail: tail, Output: output, LastError: lastError}, nil
+}
+
+func readLog(path string, tail int) (string, string, error) {
+	if path == "" {
+		return "", "", nil
+	}
+	raw, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", "", nil
+	}
+	if err != nil {
+		return "", "", err
+	}
+	normalized := strings.TrimRight(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\n")
+	if normalized == "" {
+		return "", "", nil
+	}
+	lines := strings.Split(normalized, "\n")
 	if len(lines) > tail {
 		lines = lines[len(lines)-tail:]
 	}
 	output := ansi.ReplaceAllString(strings.Join(lines, "\n"), "")
 	output = sensitive.ReplaceAllString(output, "$1$2[redacted]")
-	if len(output) > MaxLogCharacters {
-		output = "[Earlier routing-service log output omitted by TunnelBoard]\n" + output[len(output)-MaxLogCharacters:]
-	}
 	lastError := ""
 	for index := len(lines) - 1; index >= 0; index-- {
 		upper := strings.ToUpper(lines[index])
@@ -312,7 +344,7 @@ func (engine *Engine) Logs(tail int) (Logs, error) {
 			break
 		}
 	}
-	return Logs{Tail: tail, Output: output, LastError: lastError}, nil
+	return output, lastError, nil
 }
 
 type codedError struct {
