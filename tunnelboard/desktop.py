@@ -273,6 +273,9 @@ class DesktopApplication:
     def run(self) -> int:
         if self.paths.bundled:
             self.paths.initialize_data()
+        self.paths.webview_storage.mkdir(parents=True, exist_ok=True, mode=0o700)
+        if os.name != "nt":
+            self.paths.webview_storage.chmod(0o700)
         if not self.instance.acquire():
             self.instance.activate_existing()
             return 0
@@ -323,6 +326,8 @@ class DesktopApplication:
                 gui=desktop_backend(),
                 debug=False,
                 icon=str(application_icon_path(self.paths)),
+                private_mode=False,
+                storage_path=str(self.paths.webview_storage),
             )
             return 0
         finally:

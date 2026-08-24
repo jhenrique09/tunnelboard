@@ -326,6 +326,12 @@ class DesktopApplicationTestCase(unittest.TestCase):
             webview.started_options["icon"],
             str(self.icon_path),
         )
+        self.assertFalse(webview.started_options["private_mode"])
+        self.assertEqual(
+            webview.started_options["storage_path"],
+            str(self.paths.webview_storage),
+        )
+        self.assertTrue(self.paths.webview_storage.is_dir())
         self.assertGreater(webview.window.shown, 0)
         self.assertFalse(webview.created[2]["resizable"])
         self.assertTrue(webview.created[2]["frameless"])

@@ -142,6 +142,10 @@ class ApplicationPaths:
         return self.data / "preferences.json"
 
     @property
+    def webview_storage(self) -> Path:
+        return self.data / "webview"
+
+    @property
     def staging(self) -> Path:
         return self.data / "staging"
 
@@ -242,6 +246,7 @@ class ApplicationPaths:
             self.clients,
             self.generated,
             self.data,
+            self.webview_storage,
             self.logs,
             self.runtime,
             self.staging,
