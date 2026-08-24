@@ -356,6 +356,21 @@ class DesktopBundleTestCase(unittest.TestCase):
 
         self.assertEqual(artifact.read_bytes(), b"disk image")
 
+    def test_dmg_background_keeps_native_finder_labels_on_a_light_surface(self):
+        from PIL import Image
+
+        background = self.root / "dmg-background.png"
+        project_root = Path(__file__).resolve().parent.parent
+        generate_dmg_background(
+            background,
+            mark_path=project_root / "packaging/icons/source/master-mark-transparent-512.png",
+        )
+
+        with Image.open(background) as image:
+            self.assertEqual(image.getpixel((0, 0)), (232, 238, 247))
+            self.assertEqual(image.getpixel((170, 300)), (248, 250, 252))
+            self.assertEqual(image.getpixel((490, 300)), (248, 250, 252))
+
     def test_downloaded_driver_input_is_validated_independently_of_directory_name(self):
         directory, expected = self.driver_input()
 

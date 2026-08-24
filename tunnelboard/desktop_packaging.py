@@ -565,19 +565,19 @@ def generate_dmg_background(path: Path, *, mark_path: Path) -> None:
 
     if mark_path.is_symlink() or not mark_path.is_file():
         raise TunnelBoardError("reviewed DMG brand mark is missing or unsafe")
-    background = Image.new("RGB", (660, 420), "#070D18")
+    background = Image.new("RGB", (660, 420), "#E8EEF7")
     draw = ImageDraw.Draw(background)
     draw.rounded_rectangle(
         (24, 24, 636, 396),
         radius=20,
-        fill="#0B1220",
-        outline="#1E293B",
+        fill="#F8FAFC",
+        outline="#CBD5E1",
         width=2,
     )
     for x in range(48, 636, 32):
-        draw.line((x, 48, x, 372), fill="#101B2D", width=1)
+        draw.line((x, 48, x, 372), fill="#E2E8F0", width=1)
     for y in range(52, 380, 32):
-        draw.line((40, y, 620, y), fill="#101B2D", width=1)
+        draw.line((40, y, 620, y), fill="#E2E8F0", width=1)
 
     with Image.open(mark_path) as source_mark:
         mark = source_mark.convert("RGBA")
