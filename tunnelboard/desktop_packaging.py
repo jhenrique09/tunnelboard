@@ -119,6 +119,7 @@ DESKTOP_COMPONENTS = (
     "pywin32-ctypes",
     "more-itertools",
     "cryptography",
+    "pycryptodomex",
     "cffi",
     "pycparser",
     "backports.tarfile",

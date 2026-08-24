@@ -71,8 +71,12 @@ class NativePackageMetadataTestCase(unittest.TestCase):
         self.assertIn("Version: 1.2.0~rc.1", control)
         self.assertIn("Architecture: amd64", control)
         self.assertIn("gir1.2-webkit2-4.1", control)
+        self.assertIn("libc6", control)
+        self.assertIn("pkexec", control)
+        self.assertIn("polkitd", control)
         self.assertIn("systemd-resolved", control)
-        self.assertIn("util-linux", control)
+        self.assertNotIn("policykit-1", control)
+        self.assertNotIn("util-linux", control)
         self.assertIn(f"Homepage: {PRODUCT_ORIGIN}", control)
         self.assertIn(
             f"Maintainer: TunnelBoard Release Engineering <{RELEASE_CONTACT}>",
@@ -228,6 +232,27 @@ class NativePackagePayloadTestCase(unittest.TestCase):
         )
         self.assertFalse((destination / "etc/systemd").exists())
         self.assertFalse((destination / "DEBIAN/postinst").exists())
+        overrides = destination / "usr/share/lintian/overrides/tunnelboard"
+        self.assertIn("embedded-library", overrides.read_text(encoding="utf-8"))
+
+    def test_debian_staging_removes_execute_bits_from_shared_libraries(self):
+        library = self.bundle / "_internal/libexample.so.1"
+        library.write_bytes(b"shared library")
+        library.chmod(0o755)
+        destination = self.root / "deb-rootfs"
+
+        stage_linux_tree(
+            root=ROOT,
+            bundle=self.bundle,
+            destination=destination,
+            package_format="deb",
+            version="1.2.3",
+            target="linux-x86_64",
+            source_commit="a" * 40,
+        )
+
+        packaged = destination / "usr/lib/tunnelboard/_internal/libexample.so.1"
+        self.assertEqual(packaged.stat().st_mode & 0o777, 0o644)
 
     def test_payload_refuses_an_escaping_symlink(self):
         (self.bundle / "escape").symlink_to("../../outside")

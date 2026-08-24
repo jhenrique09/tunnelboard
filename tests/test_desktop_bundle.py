@@ -294,6 +294,8 @@ Load command 9
 
         names = {component["name"] for component in components}
         self.assertIn("keyring", names)
+        self.assertIn("cryptography", names)
+        self.assertIn("pycryptodomex", names)
         self.assertIn("SecretStorage", names)
         self.assertIn("pywin32-ctypes", names)
         self.assertIn("backports.tarfile", names)
@@ -514,6 +516,19 @@ Load command 9
                     rpm_job.index("Install Fedora native package toolchain"),
                     rpm_job.index("actions/checkout@"),
                 )
+                self.assertIn(
+                    'git config --global --add safe.directory "$GITHUB_WORKSPACE"',
+                    rpm_job,
+                )
+
+    def test_windows_installed_diagnostic_reports_the_native_error(self):
+        root = Path(__file__).resolve().parent.parent
+        for name in ("desktop-ci.yml", "desktop-release.yml"):
+            source = (root / ".github/workflows" / name).read_text(encoding="utf-8")
+            with self.subTest(workflow=name):
+                self.assertIn("tunnelboard-installed-diagnostic.stderr.txt", source)
+                self.assertIn("Get-Content -LiteralPath $diagnosticError", source)
+                self.assertIn("Installed application diagnostic failed with", source)
 
     def test_windows_workflows_accept_the_pinned_wix_7_eula(self):
         root = Path(__file__).resolve().parent.parent

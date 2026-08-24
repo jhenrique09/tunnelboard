@@ -64,19 +64,25 @@ def _b64decode(value: object, label: str) -> bytes:
 
 def _aesgcm():
     try:
-        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+        from Cryptodome.Cipher import AES
     except ImportError as error:
         raise TunnelBoardError(
             "connection archive encryption support is unavailable",
             operator_message=message("error.archive_crypto_unavailable"),
         ) from error
-    return AESGCM
+    return AES
 
 
 def encrypt_password(key: bytes, name: str, password: str) -> dict[str, str]:
     nonce = secrets.token_bytes(12)
     associated = f"{ARCHIVE_SCHEMA}:{ARCHIVE_VERSION}:{name}".encode("utf-8")
-    ciphertext = _aesgcm()(key).encrypt(nonce, password.encode("utf-8"), associated)
+    aes = _aesgcm()
+    cipher = aes.new(key, aes.MODE_GCM, nonce=nonce, mac_len=16)
+    cipher.update(associated)
+    encrypted, tag = cipher.encrypt_and_digest(password.encode("utf-8"))
+    # Keep the established archive representation: AESGCM stored the
+    # authentication tag as the final 16 bytes of the ciphertext field.
+    ciphertext = encrypted + tag
     return {"algorithm": "AES-256-GCM", "nonce": _b64encode(nonce), "ciphertext": _b64encode(ciphertext)}
 
 
@@ -87,8 +93,15 @@ def decrypt_password(key_text: str, name: str, encrypted: Mapping[str, str]) -> 
             raise InvalidArchiveKeyError()
         nonce = _b64decode(encrypted.get("nonce"), "credential nonce")
         ciphertext = _b64decode(encrypted.get("ciphertext"), "credential ciphertext")
+        if len(nonce) != 12 or len(ciphertext) < 16:
+            raise InvalidArchiveKeyError()
         associated = f"{ARCHIVE_SCHEMA}:{ARCHIVE_VERSION}:{name}".encode("utf-8")
-        return _aesgcm()(key).decrypt(nonce, ciphertext, associated).decode("utf-8")
+        aes = _aesgcm()
+        cipher = aes.new(key, aes.MODE_GCM, nonce=nonce, mac_len=16)
+        cipher.update(associated)
+        return cipher.decrypt_and_verify(ciphertext[:-16], ciphertext[-16:]).decode(
+            "utf-8"
+        )
     except InvalidArchiveKeyError:
         raise
     except Exception as error:

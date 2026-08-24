@@ -201,8 +201,13 @@ jobs:
           $msi = (Resolve-Path 'desktop-artifacts/*.msi').Path
           $install = Start-Process msiexec.exe -Wait -PassThru -ArgumentList @('/i', $msi, '/qn', '/norestart')
           if ($install.ExitCode -ne 0) { throw "MSI install failed with $($install.ExitCode)" }
-          & "$env:ProgramFiles\TunnelBoard\Application\TunnelBoard.exe" --diagnose --diagnostic-output "$env:RUNNER_TEMP\tunnelboard-installed-diagnostic.json"
-          if ($LASTEXITCODE -ne 0) { throw 'Installed application diagnostic failed' }
+          $diagnosticOutput = "$env:RUNNER_TEMP\tunnelboard-installed-diagnostic.json"
+          $diagnosticError = "$env:RUNNER_TEMP\tunnelboard-installed-diagnostic.stderr.txt"
+          $diagnostic = Start-Process "$env:ProgramFiles\TunnelBoard\Application\TunnelBoard.exe" -Wait -PassThru -NoNewWindow -RedirectStandardError $diagnosticError -ArgumentList @('--diagnose', '--diagnostic-output', $diagnosticOutput)
+          if ($diagnostic.ExitCode -ne 0) {
+            Get-Content -LiteralPath $diagnosticError -ErrorAction SilentlyContinue
+            throw "Installed application diagnostic failed with $($diagnostic.ExitCode)"
+          }
           $remove = Start-Process msiexec.exe -Wait -PassThru -ArgumentList @('/x', $msi, '/qn', '/norestart')
           if ($remove.ExitCode -ne 0) { throw "MSI removal failed with $($remove.ExitCode)" }
           if (Test-Path "$env:ProgramFiles\TunnelBoard\Application") { throw 'MSI left its application directory behind' }
@@ -234,6 +239,8 @@ jobs:
       - name: Install Fedora native package toolchain
         run: dnf install --assumeyes appstream binutils desktop-file-utils gcc gcc-c++ git gobject-introspection-devel gtk3-devel libayatana-appindicator-gtk3-devel patchelf python3-devel python3-pip rpm-build rpm-sign rpmlint tar gzip webkit2gtk4.1-devel xorg-x11-server-Xvfb
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Trust the mounted checkout in the Fedora container
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: ${{ env.NODE_VERSION }}

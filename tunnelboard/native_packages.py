@@ -31,14 +31,15 @@ SEMVER_RE = re.compile(
 )
 LINUX_TARGETS = frozenset({"linux-x86_64", "linux-arm64"})
 DEBIAN_DEPENDENCIES = (
+    "libc6",
     "gir1.2-ayatanaappindicator3-0.1",
     "gir1.2-gtk-3.0",
     "gir1.2-webkit2-4.1",
     "gnome-keyring",
-    "policykit-1",
+    "pkexec",
+    "polkitd",
     "systemd",
     "systemd-resolved",
-    "util-linux",
 )
 RPM_DEPENDENCIES = (
     "gtk3",
@@ -313,6 +314,13 @@ def stage_linux_tree(
     app = destination / f"usr/{library_directory}/tunnelboard"
     app.parent.mkdir(parents=True)
     shutil.copytree(bundle, app, symlinks=True)
+    for candidate in app.rglob("*"):
+        if (
+            candidate.is_file()
+            and not candidate.is_symlink()
+            and (candidate.suffix == ".so" or ".so." in candidate.name)
+        ):
+            candidate.chmod(0o644)
     write_json(
         app / PACKAGE_INFO_FILENAME,
         package_info_document(
@@ -355,6 +363,20 @@ def stage_linux_tree(
             "Mon, 24 Aug 2026 00:00:00 +0000\n"
         ).encode()
         (documentation / "changelog.gz").write_bytes(gzip.compress(changelog, mtime=0))
+        overrides = destination / "usr/share/lintian/overrides"
+        overrides.mkdir(parents=True)
+        (overrides / "tunnelboard").write_text(
+            "# TunnelBoard is a self-contained PyInstaller application. Its reviewed\n"
+            "# native libraries cannot be replaced by ABI-unstable system copies.\n"
+            "tunnelboard binary: embedded-library\n"
+            "tunnelboard binary: library-not-linked-against-libc\n"
+            "# PyInstaller wheels retain upstream symbols for actionable crash reports.\n"
+            "tunnelboard binary: unstripped-binary-or-object\n"
+            "# The privileged routing service is a deliberately static Go executable.\n"
+            "tunnelboard binary: statically-linked-binary\n",
+            encoding="utf-8",
+            newline="\n",
+        )
     else:
         licenses = destination / "usr/share/licenses/tunnelboard"
         licenses.mkdir(parents=True)
