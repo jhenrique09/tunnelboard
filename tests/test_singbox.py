@@ -8,6 +8,7 @@ from tunnelboard.singbox import (
     ReleaseAsset,
     extract_binary,
     platform_asset_name,
+    release_asset,
 )
 
 
@@ -52,6 +53,24 @@ class SingBoxReleaseTestCase(unittest.TestCase):
             len(archive),
         )
         self.assertEqual(extract_binary(asset, archive), binary)
+
+    def test_pinned_release_assets_do_not_require_github_api_metadata(self):
+        asset = release_asset("1.13.14", "Linux", "aarch64")
+
+        self.assertEqual(asset.name, "sing-box-1.13.14-linux-arm64.tar.gz")
+        self.assertEqual(asset.size, 22_028_804)
+        self.assertEqual(
+            asset.sha256,
+            "4742df6a4314e8ecc41736849fca6d73b8f9e91b6e8b06ee794ff17ba180579e",
+        )
+        self.assertEqual(
+            asset.url,
+            "https://github.com/SagerNet/sing-box/releases/download/"
+            "v1.13.14/sing-box-1.13.14-linux-arm64.tar.gz",
+        )
+
+        with self.assertRaisesRegex(TunnelBoardError, "not pinned"):
+            release_asset("1.13.15", "Linux", "aarch64")
 
     def test_checksum_mismatch_is_rejected(self):
         archive = tar_archive(b"binary")

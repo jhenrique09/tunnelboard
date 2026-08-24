@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import io
-import json
 import platform
 import tarfile
 import time
@@ -18,9 +17,33 @@ from typing import Callable
 from .errors import TunnelBoardError
 
 
-GITHUB_RELEASE_API = "https://api.github.com/repos/SagerNet/sing-box/releases/tags/v{version}"
+GITHUB_RELEASE_DOWNLOAD = "https://github.com/SagerNet/sing-box/releases/download/v{version}/{name}"
 MAX_ARCHIVE_SIZE = 150 * 1024 * 1024
 MAX_BINARY_SIZE = 100 * 1024 * 1024
+PINNED_RELEASE_ASSETS = {
+    "1.13.14": {
+        "sing-box-1.13.14-darwin-amd64.tar.gz": (
+            20_308_662,
+            "5245d645e847f90bb708da74bc020ae078c28489690756419685c04f56b4e3bb",
+        ),
+        "sing-box-1.13.14-darwin-arm64.tar.gz": (
+            18_646_813,
+            "73e8967b0fc08e17bce4263ca56ebc394822401a16497a1c4e02316c888202ab",
+        ),
+        "sing-box-1.13.14-linux-amd64.tar.gz": (
+            23_832_905,
+            "f48703461a15476951ac4967cdad339d986f4b8096b4eb3ff0829a500502d697",
+        ),
+        "sing-box-1.13.14-linux-arm64.tar.gz": (
+            22_028_804,
+            "4742df6a4314e8ecc41736849fca6d73b8f9e91b6e8b06ee794ff17ba180579e",
+        ),
+        "sing-box-1.13.14-windows-amd64.zip": (
+            20_961_591,
+            "f580782c6dd10f7691c66cea1d7c421813c5fbf7e305d1ee7ce0c3a40d196341",
+        ),
+    },
+}
 
 
 @dataclass(frozen=True)
@@ -94,34 +117,18 @@ def platform_asset_name(
 
 def release_asset(
     version: str,
-    fetcher: Fetcher = url_fetcher,
     system: str | None = None,
     machine: str | None = None,
 ) -> ReleaseAsset:
     expected_name = platform_asset_name(version, system, machine)
-    metadata_url = GITHUB_RELEASE_API.format(version=version)
     try:
-        metadata = json.loads(fetcher(metadata_url))
-    except (UnicodeDecodeError, json.JSONDecodeError) as error:
-        raise TunnelBoardError("GitHub returned invalid sing-box release metadata") from error
-    if metadata.get("tag_name") != f"v{version}" or metadata.get("prerelease") is True:
-        raise TunnelBoardError(f"sing-box release metadata does not match v{version}")
-    for raw_asset in metadata.get("assets", []):
-        if raw_asset.get("name") != expected_name:
-            continue
-        digest = raw_asset.get("digest", "")
-        if not isinstance(digest, str) or not digest.startswith("sha256:"):
-            raise TunnelBoardError(f"release asset {expected_name} has no published SHA-256 digest")
-        size = raw_asset.get("size")
-        if not isinstance(size, int) or not 0 < size <= MAX_ARCHIVE_SIZE:
-            raise TunnelBoardError(f"release asset {expected_name} has an invalid size")
-        url = raw_asset.get("browser_download_url")
-        if not isinstance(url, str) or not url.startswith(
-            "https://github.com/SagerNet/sing-box/releases/download/"
-        ):
-            raise TunnelBoardError(f"release asset {expected_name} has an unexpected URL")
-        return ReleaseAsset(expected_name, url, digest.removeprefix("sha256:"), size)
-    raise TunnelBoardError(f"sing-box release v{version} does not contain {expected_name}")
+        size, digest = PINNED_RELEASE_ASSETS[version][expected_name]
+    except KeyError as error:
+        raise TunnelBoardError(
+            f"sing-box release asset is not pinned: {expected_name}"
+        ) from error
+    url = GITHUB_RELEASE_DOWNLOAD.format(version=version, name=expected_name)
+    return ReleaseAsset(expected_name, url, digest, size)
 
 
 def _binary_from_tar(archive: bytes) -> bytes:

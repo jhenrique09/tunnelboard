@@ -513,7 +513,6 @@ def prepare_native_routing_resources(
 
     asset = release_asset(
         sing_box_version,
-        fetcher=fetcher,
         system=release_system,
         machine=release_machine,
     )
