@@ -15,6 +15,7 @@ from tunnelboard.routing_service import (
     install_routing_service,
     installation_marker_path,
     service_endpoint,
+    service_target,
     verify_resources,
 )
 
@@ -86,6 +87,26 @@ class RoutingServiceClientTestCase(unittest.TestCase):
             service_endpoint(system="Windows"),
             r"\\.\pipe\TunnelBoardRoutingService",
         )
+
+    def test_service_targets_cover_every_packaged_desktop_architecture(self):
+        cases = (
+            ("Darwin", "arm64", "darwin/arm64"),
+            ("Darwin", "aarch64", "darwin/arm64"),
+            ("Darwin", "x86_64", "darwin/amd64"),
+            ("Linux", "AMD64", "linux/amd64"),
+            ("Linux", "arm64", "linux/arm64"),
+            ("Linux", "aarch64", "linux/arm64"),
+            ("Windows", "AMD64", "windows/amd64"),
+        )
+        for system, machine, expected in cases:
+            with self.subTest(system=system, machine=machine):
+                self.assertEqual(
+                    service_target(system=system, machine=machine),
+                    expected,
+                )
+
+        with self.assertRaisesRegex(TunnelBoardError, "unsupported"):
+            service_target(system="Windows", machine="arm64")
 
     def test_resource_verification_checks_target_size_and_hash(self):
         self.write_resources()

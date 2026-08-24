@@ -75,8 +75,13 @@ def service_target(
     selected_machine = (machine or platform.machine()).lower()
     targets = {
         ("Darwin", "arm64"): "darwin/arm64",
+        ("Darwin", "aarch64"): "darwin/arm64",
+        ("Darwin", "x86_64"): "darwin/amd64",
+        ("Darwin", "amd64"): "darwin/amd64",
         ("Linux", "x86_64"): "linux/amd64",
         ("Linux", "amd64"): "linux/amd64",
+        ("Linux", "arm64"): "linux/arm64",
+        ("Linux", "aarch64"): "linux/arm64",
         ("Windows", "x86_64"): "windows/amd64",
         ("Windows", "amd64"): "windows/amd64",
     }
