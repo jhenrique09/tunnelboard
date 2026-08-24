@@ -175,6 +175,14 @@ class RoutingServiceClientTestCase(unittest.TestCase):
                 "tunnelboard.routing_service.RoutingServiceClient", Client
             ),
             patch(
+                "tunnelboard.routing_service.platform.system",
+                return_value="Darwin",
+            ),
+            patch(
+                "tunnelboard.routing_service.platform.machine",
+                return_value="arm64",
+            ),
+            patch(
                 "tunnelboard.routing_service._owner_identity",
                 return_value=(str(os.getuid()), 0),
             ),
