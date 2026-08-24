@@ -71,15 +71,18 @@ jobs:
           - runner: ubuntu-22.04
             host_target: linux-x86_64
             artifact: driver-images-amd64
+            python_architecture: x64
           - runner: ubuntu-24.04-arm
             host_target: linux-arm64
             artifact: driver-images-arm64
+            python_architecture: arm64
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: ${{ env.PYTHON_VERSION }}
+          architecture: ${{ matrix.python_architecture }}
       - run: python -m pip install -e .
       - name: Verify native target
         env:
@@ -102,27 +105,44 @@ jobs:
           - runner: ubuntu-22.04
             image_artifact: driver-images-amd64
             host_target: linux-x86_64
+            python_architecture: x64
+            node_architecture: x64
           - runner: ubuntu-24.04-arm
             image_artifact: driver-images-arm64
             host_target: linux-arm64
+            python_architecture: arm64
+            node_architecture: arm64
           - runner: windows-2025
             image_artifact: driver-images-amd64
             host_target: windows-x86_64
+            python_architecture: x64
+            node_architecture: x64
+          - runner: windows-11-arm
+            image_artifact: driver-images-arm64
+            host_target: windows-arm64
+            python_architecture: arm64
+            node_architecture: x64
           - runner: macos-26
             image_artifact: driver-images-arm64
             host_target: macos-arm64
+            python_architecture: arm64
+            node_architecture: arm64
           - runner: macos-26-intel
             image_artifact: driver-images-amd64
             host_target: macos-x86_64
+            python_architecture: x64
+            node_architecture: x64
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: ${{ env.PYTHON_VERSION }}
+          architecture: ${{ matrix.python_architecture }}
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: ${{ env.NODE_VERSION }}
+          architecture: ${{ matrix.node_architecture }}
           cache: npm
           cache-dependency-path: web/package-lock.json
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
@@ -131,7 +151,7 @@ jobs:
           cache-dependency-path: routing-service/go.sum
       - name: Install Linux GUI build dependencies
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install --yes appstream desktop-file-utils dpkg-dev lintian libgirepository1.0-dev libgtk-3-dev libwebkit2gtk-4.1-dev gir1.2-ayatanaappindicator3-0.1 xauth xvfb
+        run: sudo apt-get update && sudo apt-get install --yes appstream binutils desktop-file-utils dpkg-dev lintian patchelf libgirepository1.0-dev libgtk-3-dev libwebkit2gtk-4.1-dev gir1.2-ayatanaappindicator3-0.1 xauth xvfb
       - name: Install pinned WiX Toolset
         if: runner.os == 'Windows'
         shell: pwsh
@@ -181,8 +201,13 @@ jobs:
           $msi = (Resolve-Path 'desktop-artifacts/*.msi').Path
           $install = Start-Process msiexec.exe -Wait -PassThru -ArgumentList @('/i', $msi, '/qn', '/norestart')
           if ($install.ExitCode -ne 0) { throw "MSI install failed with $($install.ExitCode)" }
-          & "$env:ProgramFiles\TunnelBoard\Application\TunnelBoard.exe" --diagnose --diagnostic-output "$env:RUNNER_TEMP\tunnelboard-installed-diagnostic.json"
-          if ($LASTEXITCODE -ne 0) { throw 'Installed application diagnostic failed' }
+          $diagnosticOutput = "$env:RUNNER_TEMP\tunnelboard-installed-diagnostic.json"
+          $diagnosticError = "$env:RUNNER_TEMP\tunnelboard-installed-diagnostic.stderr.txt"
+          $diagnostic = Start-Process "$env:ProgramFiles\TunnelBoard\Application\TunnelBoard.exe" -Wait -PassThru -NoNewWindow -RedirectStandardError $diagnosticError -ArgumentList @('--diagnose', '--diagnostic-output', $diagnosticOutput)
+          if ($diagnostic.ExitCode -ne 0) {
+            Get-Content -LiteralPath $diagnosticError -ErrorAction SilentlyContinue
+            throw "Installed application diagnostic failed with $($diagnostic.ExitCode)"
+          }
           $remove = Start-Process msiexec.exe -Wait -PassThru -ArgumentList @('/x', $msi, '/qn', '/norestart')
           if ($remove.ExitCode -ne 0) { throw "MSI removal failed with $($remove.ExitCode)" }
           if (Test-Path "$env:ProgramFiles\TunnelBoard\Application") { throw 'MSI left its application directory behind' }
@@ -211,9 +236,11 @@ jobs:
     runs-on: ${{ matrix.runner }}
     container: fedora:44
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install Fedora native package toolchain
-        run: dnf install --assumeyes appstream desktop-file-utils gcc gcc-c++ git gobject-introspection-devel gtk3-devel libayatana-appindicator-gtk3-devel python3-devel python3-pip rpm-build rpm-sign rpmlint tar gzip webkit2gtk4.1-devel xorg-x11-server-Xvfb
+        run: dnf install --assumeyes appstream binutils desktop-file-utils gcc gcc-c++ git gobject-introspection-devel gtk3-devel libayatana-appindicator-gtk3-devel patchelf python3-devel python3-pip rpm-build rpm-sign rpmlint tar gzip webkit2gtk4.1-devel xorg-x11-server-Xvfb
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Trust the mounted checkout in the Fedora container
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: ${{ env.NODE_VERSION }}

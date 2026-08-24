@@ -11,7 +11,7 @@
       selected domains, addresses, and networks through the intended connection.
     </p>
   </description>
-  <launchable type="desktop-id">app.tunnelboard.desktop.desktop</launchable>
+  <launchable type="desktop-id">app.tunnelboard.desktop</launchable>
   <url type="homepage">https://tunnelboard.app</url>
   <developer id="app.tunnelboard">
     <name>TunnelBoard</name>

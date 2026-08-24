@@ -26,6 +26,7 @@ from tunnelboard.desktop_packaging import (
     package_directory,
     prepare_native_routing_resources,
     read_driver_manifest,
+    remove_linux_bundle_rpaths,
     sbom_document,
     validate_native_system_version,
     verify_artifact,
@@ -86,6 +87,46 @@ class DesktopTargetTestCase(unittest.TestCase):
         self.assertIn("-trimpath", commands[0][0])
         self.assertEqual(commands[0][2]["CGO_ENABLED"], "0")
 
+    def test_windows_arm64_native_resources_are_built_for_the_native_target(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "routing-service").mkdir()
+            output = root / "native"
+            commands = []
+
+            def build(arguments, *, cwd, environment=None):
+                commands.append((arguments, environment))
+                Path(arguments[arguments.index("-o") + 1]).write_bytes(b"service")
+
+            asset = ReleaseAsset(
+                "sing-box-1.13.14-windows-arm64.zip",
+                "https://example.invalid/sing-box",
+                "a" * 64,
+                7,
+            )
+            with (
+                patch("tunnelboard.desktop_packaging.release_asset", return_value=asset),
+                patch("tunnelboard.desktop_packaging.extract_binary", return_value=b"sing-box"),
+                patch("tunnelboard.desktop_packaging.run_checked", side_effect=build),
+            ):
+                catalogue = prepare_native_routing_resources(
+                    root=root,
+                    output_directory=output,
+                    target=DesktopTarget.detect(system="Windows", machine="ARM64"),
+                    commit="a" * 40,
+                    sing_box_version="1.13.14",
+                    fetcher=lambda _url: b"archive",
+                )
+
+        self.assertEqual(catalogue["target"], "windows/arm64")
+        self.assertEqual(commands[0][1]["GOOS"], "windows")
+        self.assertEqual(commands[0][1]["GOARCH"], "arm64")
+        self.assertEqual(
+            catalogue["routing_service"]["filename"],
+            "tunnelboard-routing-service.exe",
+        )
+        self.assertEqual(catalogue["sing_box"]["filename"], "sing-box.exe")
+
     def test_supported_native_targets_are_normalized_strictly(self):
         self.assertEqual(
             DesktopTarget.detect(system="Darwin", machine="aarch64").name,
@@ -117,12 +158,15 @@ class DesktopTargetTestCase(unittest.TestCase):
             DesktopTarget.detect(system="Windows", machine="x86_64").image_platform,
             "linux/amd64",
         )
+        windows_arm64 = DesktopTarget.detect(system="Windows", machine="ARM64")
+        self.assertEqual(windows_arm64.name, "windows-arm64")
+        self.assertEqual(windows_arm64.image_platform, "linux/arm64")
 
     def test_cross_and_unsupported_targets_are_refused(self):
         for system, machine in (
             ("Darwin", "i386"),
             ("Linux", "ppc64le"),
-            ("Windows", "arm64"),
+            ("Windows", "i686"),
             ("FreeBSD", "x86_64"),
         ):
             with self.subTest(system=system, machine=machine), self.assertRaises(TunnelBoardError):
@@ -250,6 +294,8 @@ Load command 9
 
         names = {component["name"] for component in components}
         self.assertIn("keyring", names)
+        self.assertIn("cryptography", names)
+        self.assertIn("pycryptodomex", names)
         self.assertIn("SecretStorage", names)
         self.assertIn("pywin32-ctypes", names)
         self.assertIn("backports.tarfile", names)
@@ -263,6 +309,71 @@ Load command 9
         )
         self.assertIn('"native_packages.pyc"', source)
         self.assertIn("add_linux_portable_uninstaller(bundle, selected_target)", source)
+        self.assertIn("remove_linux_bundle_rpaths(bundle, selected_target)", source)
+
+    def test_linux_bundle_removes_rpaths_from_every_elf_file(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            bundle = Path(temporary)
+            executable = bundle / "TunnelBoard"
+            executable.write_bytes(b"\x7fELFpayload")
+            (bundle / "metadata.json").write_text("{}", encoding="utf-8")
+            target = DesktopTarget.detect(system="Linux", machine="aarch64")
+
+            with (
+                patch(
+                    "tunnelboard.desktop_packaging.shutil.which",
+                    side_effect=lambda name: name,
+                ),
+                patch("tunnelboard.desktop_packaging.run_checked") as checked,
+                patch(
+                    "tunnelboard.desktop_packaging.run_captured",
+                    side_effect=[
+                        b" 0x0 (RUNPATH) Library runpath: [/runner/python]",
+                        b"/runner/python\n",
+                        b"",
+                    ],
+                ) as captured,
+            ):
+                changed = remove_linux_bundle_rpaths(bundle, target)
+
+            self.assertEqual(changed, 1)
+            checked.assert_called_once_with(
+                ["patchelf", "--remove-rpath", str(executable)], cwd=bundle
+            )
+            self.assertEqual(captured.call_count, 3)
+            captured.assert_any_call(
+                ["readelf", "--dynamic", str(executable)], cwd=bundle
+            )
+
+    def test_linux_bundle_preserves_origin_relative_search_paths(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            bundle = Path(temporary)
+            executable = bundle / "TunnelBoard"
+            executable.write_bytes(b"\x7fELFpayload")
+            target = DesktopTarget.detect(system="Linux", machine="x86_64")
+
+            with (
+                patch(
+                    "tunnelboard.desktop_packaging.shutil.which",
+                    side_effect=lambda name: name,
+                ),
+                patch("tunnelboard.desktop_packaging.run_checked") as checked,
+                patch(
+                    "tunnelboard.desktop_packaging.run_captured",
+                    side_effect=[
+                        b" 0x0 (RUNPATH) Library runpath: [$ORIGIN:/runner/python]",
+                        b"$ORIGIN:/runner/python\n",
+                        b"$ORIGIN\n",
+                    ],
+                ),
+            ):
+                changed = remove_linux_bundle_rpaths(bundle, target)
+
+            self.assertEqual(changed, 1)
+            checked.assert_called_once_with(
+                ["patchelf", "--set-rpath", "$ORIGIN", str(executable)],
+                cwd=bundle,
+            )
 
     def test_linux_portable_uninstaller_has_bounded_self_removal(self):
         root = Path(__file__).resolve().parent.parent
@@ -342,6 +453,7 @@ Load command 9
             source = (root / ".github/workflows" / name).read_text(encoding="utf-8")
             for target in (
                 "windows-x86_64",
+                "windows-arm64",
                 "linux-x86_64",
                 "linux-arm64",
                 "macos-arm64",
@@ -350,6 +462,7 @@ Load command 9
                 with self.subTest(workflow=name, target=target):
                     self.assertIn(f"host_target: {target}", source)
             self.assertIn("runner: ubuntu-24.04-arm", source)
+            self.assertIn("runner: windows-11-arm", source)
             self.assertIn("runner: macos-26-intel", source)
 
     def test_arm_driver_images_use_the_native_linux_build_target(self):
@@ -372,6 +485,7 @@ Load command 9
             source = (root / ".github/workflows" / name).read_text(encoding="utf-8")
             with self.subTest(workflow=name):
                 self.assertGreaterEqual(source.count("libgirepository1.0-dev"), 2)
+                self.assertGreaterEqual(source.count("patchelf"), 2)
 
     def test_fedora_package_jobs_use_the_container_python_and_headers(self):
         root = Path(__file__).resolve().parent.parent
@@ -391,6 +505,30 @@ Load command 9
                     rpm_job,
                 )
                 self.assertNotIn("actions/setup-python", rpm_job)
+
+    def test_fedora_package_jobs_install_git_before_checkout(self):
+        root = Path(__file__).resolve().parent.parent
+        for name in ("desktop-ci.yml", "desktop-release.yml"):
+            source = (root / ".github/workflows" / name).read_text(encoding="utf-8")
+            rpm_job = source.split("container: fedora:44", 1)[1]
+            with self.subTest(workflow=name):
+                self.assertLess(
+                    rpm_job.index("Install Fedora native package toolchain"),
+                    rpm_job.index("actions/checkout@"),
+                )
+                self.assertIn(
+                    'git config --global --add safe.directory "$GITHUB_WORKSPACE"',
+                    rpm_job,
+                )
+
+    def test_windows_installed_diagnostic_reports_the_native_error(self):
+        root = Path(__file__).resolve().parent.parent
+        for name in ("desktop-ci.yml", "desktop-release.yml"):
+            source = (root / ".github/workflows" / name).read_text(encoding="utf-8")
+            with self.subTest(workflow=name):
+                self.assertIn("tunnelboard-installed-diagnostic.stderr.txt", source)
+                self.assertIn("Get-Content -LiteralPath $diagnosticError", source)
+                self.assertIn("Installed application diagnostic failed with", source)
 
     def test_windows_workflows_accept_the_pinned_wix_7_eula(self):
         root = Path(__file__).resolve().parent.parent

@@ -1,5 +1,6 @@
 import base64
 import io
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -426,3 +427,10 @@ class DesktopUploadStoreTestCase(unittest.TestCase):
             DesktopUploadStore(staging)
 
             self.assertEqual(list(old.iterdir()), [])
+
+    def test_clear_tolerates_removed_staging_directory(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            store = DesktopUploadStore(Path(temporary))
+            shutil.rmtree(store.root)
+
+            store.clear()

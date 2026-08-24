@@ -345,6 +345,7 @@ accepts only these host/target combinations:
 | Native host | Target | Artifact |
 | --- | --- | --- |
 | Windows x86_64 | `windows-x86_64` | WiX Setup, MSI, portable ZIP |
+| Windows arm64 | `windows-arm64` | WiX Setup, MSI, portable ZIP |
 | Ubuntu 22.04 x86_64 | `linux-x86_64` | DEB, portable TAR.GZ |
 | Ubuntu 24.04 arm64 | `linux-arm64` | DEB, portable TAR.GZ |
 | Fedora Workstation 44 x86_64 | `linux-x86_64` | signed RPM, portable TAR.GZ |
@@ -396,10 +397,10 @@ are transferred only as workflow artifacts; no build step pushes or pulls them
 through a registry.
 
 Desktop installation never installs the privileged routing service; use the explicit
-UI setup action after launch. Native uninstall stops/removes proven TunnelBoard
-containers and images and removes the service plus protected sing-box while preserving
-AppData, profiles, credentials, and the database. The Linux TAR.GZ contains
-`TunnelBoard/uninstall-tunnelboard`. On macOS, choose **Prepare uninstall** in Settings,
+UI setup action after launch. Native uninstall stops/removes configured TunnelBoard
+container names and registered driver image references and removes the service plus
+protected sing-box while preserving AppData, profiles, credentials, and the database.
+The Linux TAR.GZ contains `TunnelBoard/uninstall-tunnelboard`. On macOS, choose **Prepare uninstall** in Settings,
 quit TunnelBoard, and then move it from Applications to the Trash.
 
 For a normal release, run **Desktop Release** from `main` and enter a strict SemVer

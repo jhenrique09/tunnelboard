@@ -25,6 +25,7 @@ SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 SUPPORTED_IMAGE_PLATFORMS = {"linux/amd64", "linux/arm64"}
 TARGET_IMAGE_PLATFORMS = {
     "windows-x86_64": "linux/amd64",
+    "windows-arm64": "linux/arm64",
     "linux-x86_64": "linux/amd64",
     "linux-arm64": "linux/arm64",
     "macos-arm64": "linux/arm64",

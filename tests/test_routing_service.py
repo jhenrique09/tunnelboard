@@ -97,6 +97,8 @@ class RoutingServiceClientTestCase(unittest.TestCase):
             ("Linux", "arm64", "linux/arm64"),
             ("Linux", "aarch64", "linux/arm64"),
             ("Windows", "AMD64", "windows/amd64"),
+            ("Windows", "ARM64", "windows/arm64"),
+            ("Windows", "aarch64", "windows/arm64"),
         )
         for system, machine, expected in cases:
             with self.subTest(system=system, machine=machine):
@@ -106,7 +108,7 @@ class RoutingServiceClientTestCase(unittest.TestCase):
                 )
 
         with self.assertRaisesRegex(TunnelBoardError, "unsupported"):
-            service_target(system="Windows", machine="arm64")
+            service_target(system="Windows", machine="i686")
 
     def test_resource_verification_checks_target_size_and_hash(self):
         self.write_resources()

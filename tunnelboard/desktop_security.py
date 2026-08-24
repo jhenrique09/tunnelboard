@@ -160,11 +160,18 @@ class DesktopUploadStore:
     def clear(self) -> None:
         with self._lock:
             self._uploads.clear()
-            for entry in self.root.iterdir():
-                if entry.is_symlink() or entry.is_file():
-                    entry.unlink()
-                elif entry.is_dir():
-                    shutil.rmtree(entry)
+            try:
+                entries = tuple(self.root.iterdir())
+            except FileNotFoundError:
+                return
+            for entry in entries:
+                try:
+                    if entry.is_symlink() or entry.is_file():
+                        entry.unlink()
+                    elif entry.is_dir():
+                        shutil.rmtree(entry)
+                except FileNotFoundError:
+                    continue
 
     def _discard_locked(self, identifier: str) -> None:
         upload = self._uploads.pop(identifier, None)

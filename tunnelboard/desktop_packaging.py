@@ -119,6 +119,7 @@ DESKTOP_COMPONENTS = (
     "pywin32-ctypes",
     "more-itertools",
     "cryptography",
+    "pycryptodomex",
     "cffi",
     "pycparser",
     "backports.tarfile",
@@ -154,10 +155,12 @@ NATIVE_RESOURCE_TARGETS = {
     "linux-x86_64": ("linux", "amd64", "Linux", "x86_64"),
     "linux-arm64": ("linux", "arm64", "Linux", "arm64"),
     "windows-x86_64": ("windows", "amd64", "Windows", "x86_64"),
+    "windows-arm64": ("windows", "arm64", "Windows", "arm64"),
 }
 
 FORBIDDEN_BACKEND_PARTS["macos-x86_64"] = FORBIDDEN_BACKEND_PARTS["macos-arm64"]
 FORBIDDEN_BACKEND_PARTS["linux-arm64"] = FORBIDDEN_BACKEND_PARTS["linux-x86_64"]
+FORBIDDEN_BACKEND_PARTS["windows-arm64"] = FORBIDDEN_BACKEND_PARTS["windows-x86_64"]
 
 
 def desktop_build_channel(version: str) -> str:
@@ -264,6 +267,9 @@ class DesktopTarget:
             ),
             ("Windows", "x86_64"): cls(
                 "windows-x86_64", "Windows", "x86_64", "linux/amd64", ".zip"
+            ),
+            ("Windows", "arm64"): cls(
+                "windows-arm64", "Windows", "arm64", "linux/arm64", ".zip"
             ),
         }
         try:
@@ -486,6 +492,61 @@ def run_captured(arguments: Sequence[str], *, cwd: Path) -> bytes:
     return result.stdout
 
 
+def remove_linux_bundle_rpaths(bundle: Path, target: DesktopTarget) -> int:
+    """Remove build-host search paths from ELF files in a Linux release bundle."""
+    if target.system != "Linux":
+        return 0
+    patchelf = shutil.which("patchelf")
+    if patchelf is None:
+        raise TunnelBoardError("patchelf is required for Linux desktop packaging")
+    readelf = shutil.which("readelf")
+    if readelf is None:
+        raise TunnelBoardError("readelf is required for Linux desktop packaging")
+    changed = 0
+    for candidate in sorted(bundle.rglob("*")):
+        if candidate.is_symlink() or not candidate.is_file():
+            continue
+        try:
+            with candidate.open("rb") as stream:
+                is_elf = stream.read(4) == b"\x7fELF"
+        except OSError as error:
+            raise TunnelBoardError(
+                f"could not inspect bundled Linux file: {candidate.name}"
+            ) from error
+        if not is_elf:
+            continue
+        dynamic = run_captured([readelf, "--dynamic", str(candidate)], cwd=bundle)
+        if b"(RPATH)" not in dynamic and b"(RUNPATH)" not in dynamic:
+            continue
+        current = run_captured(
+            [patchelf, "--print-rpath", str(candidate)], cwd=bundle
+        ).decode("utf-8").strip()
+        search_paths = current.split(":") if current else []
+        retained = [path for path in search_paths if path.startswith("$ORIGIN")]
+        if retained == search_paths:
+            continue
+        if retained:
+            run_checked(
+                [patchelf, "--set-rpath", ":".join(retained), str(candidate)],
+                cwd=bundle,
+            )
+        else:
+            run_checked([patchelf, "--remove-rpath", str(candidate)], cwd=bundle)
+        remaining = run_captured(
+            [patchelf, "--print-rpath", str(candidate)], cwd=bundle
+        ).decode("utf-8").strip()
+        if any(
+            not path.startswith("$ORIGIN")
+            for path in remaining.split(":")
+            if path
+        ):
+            raise TunnelBoardError(
+                f"bundled Linux file retains a build-host search path: {candidate.name}"
+            )
+        changed += 1
+    return changed
+
+
 def prepare_native_routing_resources(
     *,
     root: Path,
@@ -505,10 +566,10 @@ def prepare_native_routing_resources(
     output_directory.mkdir(parents=True, mode=0o700)
     service_name = (
         "tunnelboard-routing-service.exe"
-        if target.name == "windows-x86_64"
+        if target.system == "Windows"
         else "tunnelboard-routing-service"
     )
-    sing_box_name = "sing-box.exe" if target.name == "windows-x86_64" else "sing-box"
+    sing_box_name = "sing-box.exe" if target.system == "Windows" else "sing-box"
     service_path = output_directory / service_name
     sing_box_path = output_directory / sing_box_name
 
@@ -519,7 +580,7 @@ def prepare_native_routing_resources(
     )
     sing_box_binary = extract_binary(asset, fetcher(asset.url))
     sing_box_path.write_bytes(sing_box_binary)
-    if target.name != "windows-x86_64":
+    if target.system != "Windows":
         sing_box_path.chmod(0o755)
     sing_box_sha256 = file_sha256(sing_box_path)
 
@@ -551,7 +612,7 @@ def prepare_native_routing_resources(
     )
     if not service_path.is_file() or service_path.is_symlink():
         raise TunnelBoardError("the native routing-service build produced no executable")
-    if target.name != "windows-x86_64":
+    if target.system != "Windows":
         service_path.chmod(0o755)
 
     service_target = f"{goos}/{goarch}"
@@ -878,10 +939,10 @@ def _verify_archive_artifact(
             raise TunnelBoardError(f"desktop artifact is missing the {kind} image")
     expected_service_name = (
         "tunnelboard-routing-service.exe"
-        if target.name == "windows-x86_64"
+        if target.system == "Windows"
         else "tunnelboard-routing-service"
     )
-    expected_sing_box_name = "sing-box.exe" if target.name == "windows-x86_64" else "sing-box"
+    expected_sing_box_name = "sing-box.exe" if target.system == "Windows" else "sing-box"
     expected_native_names = {
         expected_service_name,
         expected_sing_box_name,
@@ -954,7 +1015,7 @@ def _verify_archive_artifact(
         "TunnelBoard.app/Contents/MacOS/TunnelBoard"
         if target.system == "Darwin"
         else "TunnelBoard/TunnelBoard.exe"
-        if target.name == "windows-x86_64"
+        if target.system == "Windows"
         else "TunnelBoard/TunnelBoard"
     )
     if not any(name.endswith(executable_suffix) for name in normalized):
@@ -1154,8 +1215,8 @@ def embedded_native_catalogue(bundle: Path) -> tuple[Path, dict[str, object]]:
 def refresh_embedded_native_hashes(bundle: Path, target: DesktopTarget) -> dict[str, object]:
     """Refresh catalogue metadata after native signing changes executable bytes."""
     catalogue_path, catalogue = embedded_native_catalogue(bundle)
-    service_name = "tunnelboard-routing-service.exe" if target.name == "windows-x86_64" else "tunnelboard-routing-service"
-    sing_box_name = "sing-box.exe" if target.name == "windows-x86_64" else "sing-box"
+    service_name = "tunnelboard-routing-service.exe" if target.system == "Windows" else "tunnelboard-routing-service"
+    sing_box_name = "sing-box.exe" if target.system == "Windows" else "sing-box"
     for key, filename in (("routing_service", service_name), ("sing_box", sing_box_name)):
         matches = unique_bundle_files(bundle, filename)
         if len(matches) != 1:
@@ -1165,7 +1226,7 @@ def refresh_embedded_native_hashes(bundle: Path, target: DesktopTarget) -> dict[
             raise TunnelBoardError("the embedded routing-service catalogue is invalid")
         entry["size"] = matches[0].stat().st_size
         entry["sha256"] = file_sha256(matches[0])
-        if key == "routing_service" and target.name == "windows-x86_64":
+        if key == "routing_service" and target.system == "Windows":
             entry["authenticode"] = "verified"
     write_json(catalogue_path, catalogue)
 
@@ -1291,7 +1352,10 @@ def windows_signtool() -> str:
     program_files = os.environ.get("ProgramFiles(x86)")
     if program_files:
         kits = Path(program_files) / "Windows Kits/10/bin"
-        candidates = sorted(kits.glob("*/x64/signtool.exe"), reverse=True)
+        candidates = sorted(
+            (*kits.glob("*/arm64/signtool.exe"), *kits.glob("*/x64/signtool.exe")),
+            reverse=True,
+        )
         if candidates:
             return str(candidates[0])
     raise TunnelBoardError("Windows signtool is unavailable")
@@ -1591,6 +1655,7 @@ def build_desktop_release(
         if not bundle.is_dir():
             raise TunnelBoardError("PyInstaller did not produce the expected onedir bundle")
         add_linux_portable_uninstaller(bundle, selected_target)
+        remove_linux_bundle_rpaths(bundle, selected_target)
         macos_compatibility = verify_macos_binary_compatibility(
             bundle,
             selected_target,
@@ -1629,7 +1694,7 @@ def build_desktop_release(
             bundle / "Contents/MacOS/TunnelBoard"
             if selected_target.system == "Darwin"
             else bundle / "TunnelBoard.exe"
-            if selected_target.name == "windows-x86_64"
+            if selected_target.system == "Windows"
             else bundle / "TunnelBoard"
         )
         run_checked(

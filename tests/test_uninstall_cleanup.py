@@ -102,7 +102,7 @@ class UninstallCleanupTestCase(unittest.TestCase):
             )
             self.assertIsNone(record_store(root).entry("openvpn"))
 
-    def test_cleanup_preserves_a_container_with_a_foreign_image(self):
+    def test_cleanup_removes_a_configured_container_with_a_replaced_image(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             write_config(root)
@@ -117,9 +117,12 @@ class UninstallCleanupTestCase(unittest.TestCase):
                 runtime_resolver=lambda _preference: runtime,
             )
 
-            self.assertIn("tunnelboard-alpha", result.foreign_resources_preserved)
-            self.assertNotIn(
+            self.assertEqual(result.foreign_resources_preserved, ())
+            self.assertIn(
                 ["docker", "rm", "--force", "tunnelboard-alpha"], runner.calls
+            )
+            self.assertIn(
+                ["docker", "image", "rm", "tunnelboard/openvpn:1"], runner.calls
             )
 
     def test_cleanup_without_user_configuration_is_a_noop(self):

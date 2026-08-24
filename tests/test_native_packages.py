@@ -24,6 +24,7 @@ from tunnelboard.native_packages import (
     validate_package_sources,
     validate_payload_inventory,
     validate_requested_formats,
+    verify_microsoft_bootstrapper,
     windows_package_version,
 )
 
@@ -46,12 +47,17 @@ class NativePackageMetadataTestCase(unittest.TestCase):
     def test_formats_are_strictly_bound_to_native_targets(self):
         self.assertEqual(package_architecture("linux-x86_64", "deb"), "amd64")
         self.assertEqual(package_architecture("linux-arm64", "rpm"), "aarch64")
+        self.assertEqual(package_architecture("windows-arm64", "msi"), "arm64")
         self.assertEqual(
             validate_requested_formats("windows-x86_64", ["msi", "setup"]),
             ("msi", "setup"),
         )
         self.assertEqual(
             validate_requested_formats("windows-x86_64", ["setup", "msi"]),
+            ("msi", "setup"),
+        )
+        self.assertEqual(
+            validate_requested_formats("windows-arm64", ["msi", "setup"]),
             ("msi", "setup"),
         )
         with self.assertRaisesRegex(TunnelBoardError, "requires the MSI"):
@@ -65,8 +71,12 @@ class NativePackageMetadataTestCase(unittest.TestCase):
         self.assertIn("Version: 1.2.0~rc.1", control)
         self.assertIn("Architecture: amd64", control)
         self.assertIn("gir1.2-webkit2-4.1", control)
+        self.assertIn("libc6", control)
+        self.assertIn("pkexec", control)
+        self.assertIn("polkitd", control)
         self.assertIn("systemd-resolved", control)
-        self.assertIn("util-linux", control)
+        self.assertNotIn("policykit-1", control)
+        self.assertNotIn("util-linux", control)
         self.assertIn(f"Homepage: {PRODUCT_ORIGIN}", control)
         self.assertIn(
             f"Maintainer: TunnelBoard Release Engineering <{RELEASE_CONTACT}>",
@@ -143,7 +153,7 @@ class NativePackageMetadataTestCase(unittest.TestCase):
             for relative in (
                 "packaging/windows/package.wxs",
                 "packaging/windows/bundle.wxs",
-                "packaging/linux/app.tunnelboard.desktop.desktop",
+                "packaging/linux/app.tunnelboard.desktop",
                 "packaging/linux/app.tunnelboard.desktop.metainfo.xml",
                 "packaging/linux/LICENSE.txt",
             ):
@@ -214,7 +224,7 @@ class NativePackagePayloadTestCase(unittest.TestCase):
             Path("../lib/tunnelboard/TunnelBoard"),
         )
         self.assertIn(
-            "/usr/share/applications/app.tunnelboard.desktop.desktop", inventory
+            "/usr/share/applications/app.tunnelboard.desktop", inventory
         )
         self.assertIn(
             "/usr/share/icons/hicolor/512x512/apps/app.tunnelboard.desktop.png",
@@ -222,6 +232,27 @@ class NativePackagePayloadTestCase(unittest.TestCase):
         )
         self.assertFalse((destination / "etc/systemd").exists())
         self.assertFalse((destination / "DEBIAN/postinst").exists())
+        overrides = destination / "usr/share/lintian/overrides/tunnelboard"
+        self.assertIn("embedded-library", overrides.read_text(encoding="utf-8"))
+
+    def test_debian_staging_removes_execute_bits_from_shared_libraries(self):
+        library = self.bundle / "_internal/libexample.so.1"
+        library.write_bytes(b"shared library")
+        library.chmod(0o755)
+        destination = self.root / "deb-rootfs"
+
+        stage_linux_tree(
+            root=ROOT,
+            bundle=self.bundle,
+            destination=destination,
+            package_format="deb",
+            version="1.2.3",
+            target="linux-x86_64",
+            source_commit="a" * 40,
+        )
+
+        packaged = destination / "usr/lib/tunnelboard/_internal/libexample.so.1"
+        self.assertEqual(packaged.stat().st_mode & 0o777, 0o644)
 
     def test_payload_refuses_an_escaping_symlink(self):
         (self.bundle / "escape").symlink_to("../../outside")
@@ -286,6 +317,38 @@ class NativePackagePayloadTestCase(unittest.TestCase):
         self.assertNotIn(("-d", "-d"), list(zip(wix_build, wix_build[1:])))
         self.assertTrue(result.artifact.is_file())
 
+    def test_webview2_bootstrapper_uses_signtool_on_windows_arm64(self):
+        bootstrapper = self.root / "MicrosoftEdgeWebview2Setup.exe"
+        bootstrapper.write_bytes(b"bootstrapper")
+
+        with (
+            patch("tunnelboard.native_packages._windows_signtool", return_value="signtool"),
+            patch(
+                "tunnelboard.native_packages.run_captured",
+                return_value="Issued to: Microsoft Corporation",
+            ) as captured,
+        ):
+            verify_microsoft_bootstrapper(bootstrapper, root=self.root)
+
+        captured.assert_called_once_with(
+            ["signtool", "verify", "/pa", "/v", str(bootstrapper)],
+            cwd=self.root,
+        )
+
+    def test_webview2_bootstrapper_rejects_another_signer(self):
+        bootstrapper = self.root / "MicrosoftEdgeWebview2Setup.exe"
+        bootstrapper.write_bytes(b"bootstrapper")
+
+        with (
+            patch("tunnelboard.native_packages._windows_signtool", return_value="signtool"),
+            patch(
+                "tunnelboard.native_packages.run_captured",
+                return_value="Issued to: Example Corporation",
+            ),
+            self.assertRaisesRegex(TunnelBoardError, "not signed by Microsoft"),
+        ):
+            verify_microsoft_bootstrapper(bootstrapper, root=self.root)
+
     def test_windows_msi_accepts_the_wix_7_eula_explicitly(self):
         commands: list[list[str]] = []
 
@@ -313,6 +376,56 @@ class NativePackagePayloadTestCase(unittest.TestCase):
             commands[0][:4], ["wix", "build", "-acceptEula", "wix7"]
         )
         self.assertTrue(result.artifact.is_file())
+
+    def test_windows_arm64_installers_use_native_wix_architecture(self):
+        bootstrapper = self.root / "MicrosoftEdgeWebview2Setup.exe"
+        bootstrapper.write_bytes(b"bootstrapper")
+        commands: list[list[str]] = []
+
+        def run(arguments, *, cwd, environment=None):
+            command = list(arguments)
+            commands.append(command)
+            if "-o" in command:
+                Path(command[command.index("-o") + 1]).write_bytes(b"artifact")
+
+        with (
+            patch("tunnelboard.native_packages._wix", return_value="wix"),
+            patch("tunnelboard.native_packages.verify_microsoft_bootstrapper"),
+            patch("tunnelboard.native_packages.run_checked", side_effect=run),
+            patch("tunnelboard.native_packages.run_captured", return_value="7.0.0"),
+        ):
+            msi = build_windows_msi(
+                root=ROOT,
+                bundle=self.bundle,
+                output_directory=self.root,
+                version="1.2.3",
+                target="windows-arm64",
+                source_commit="a" * 40,
+                unsigned=True,
+            )
+            setup = build_windows_setup(
+                root=ROOT,
+                msi=msi.artifact,
+                webview2_bootstrapper=bootstrapper,
+                output_directory=self.root,
+                version="1.2.3",
+                target="windows-arm64",
+                unsigned=True,
+            )
+
+        wix_builds = [command for command in commands if command[1] == "build"]
+        self.assertEqual(len(wix_builds), 2)
+        self.assertTrue(
+            all(
+                command[command.index("-arch") + 1] == "arm64"
+                for command in wix_builds
+            )
+        )
+        self.assertEqual(msi.artifact.name, "tunnelboard-1.2.3-windows-arm64.msi")
+        self.assertEqual(
+            setup.artifact.name,
+            "tunnelboard-1.2.3-windows-arm64-setup.exe",
+        )
 
 
 if __name__ == "__main__":

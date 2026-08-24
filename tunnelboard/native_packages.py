@@ -29,17 +29,17 @@ SEMVER_RE = re.compile(
     r"(?:-(?P<prerelease>[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?"
     r"(?:\+(?P<build>[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?"
 )
-WINDOWS_TARGET = "windows-x86_64"
 LINUX_TARGETS = frozenset({"linux-x86_64", "linux-arm64"})
 DEBIAN_DEPENDENCIES = (
+    "libc6",
     "gir1.2-ayatanaappindicator3-0.1",
     "gir1.2-gtk-3.0",
     "gir1.2-webkit2-4.1",
     "gnome-keyring",
-    "policykit-1",
+    "pkexec",
+    "polkitd",
     "systemd",
     "systemd-resolved",
-    "util-linux",
 )
 RPM_DEPENDENCIES = (
     "gtk3",
@@ -190,8 +190,10 @@ def package_architecture(target: str, package_format: str) -> str:
         ("linux-arm64", "deb"): "arm64",
         ("linux-x86_64", "rpm"): "x86_64",
         ("linux-arm64", "rpm"): "aarch64",
-        (WINDOWS_TARGET, "msi"): "x86_64",
-        (WINDOWS_TARGET, "setup"): "x86_64",
+        ("windows-x86_64", "msi"): "x86_64",
+        ("windows-x86_64", "setup"): "x86_64",
+        ("windows-arm64", "msi"): "arm64",
+        ("windows-arm64", "setup"): "arm64",
     }
     try:
         return values[(target, package_format)]
@@ -221,7 +223,7 @@ def validate_package_sources(root: Path) -> None:
     for relative in (
         "packaging/windows/package.wxs",
         "packaging/windows/bundle.wxs",
-        "packaging/linux/app.tunnelboard.desktop.desktop",
+        "packaging/linux/app.tunnelboard.desktop",
         "packaging/linux/app.tunnelboard.desktop.metainfo.xml",
         "packaging/linux/LICENSE.txt",
     ):
@@ -312,6 +314,13 @@ def stage_linux_tree(
     app = destination / f"usr/{library_directory}/tunnelboard"
     app.parent.mkdir(parents=True)
     shutil.copytree(bundle, app, symlinks=True)
+    for candidate in app.rglob("*"):
+        if (
+            candidate.is_file()
+            and not candidate.is_symlink()
+            and (candidate.suffix == ".so" or ".so." in candidate.name)
+        ):
+            candidate.chmod(0o644)
     write_json(
         app / PACKAGE_INFO_FILENAME,
         package_info_document(
@@ -328,8 +337,8 @@ def stage_linux_tree(
     applications = destination / "usr/share/applications"
     applications.mkdir(parents=True)
     shutil.copy2(
-        root / "packaging/linux/app.tunnelboard.desktop.desktop",
-        applications / "app.tunnelboard.desktop.desktop",
+        root / "packaging/linux/app.tunnelboard.desktop",
+        applications / "app.tunnelboard.desktop",
     )
     metainfo = destination / "usr/share/metainfo"
     metainfo.mkdir(parents=True)
@@ -354,6 +363,20 @@ def stage_linux_tree(
             "Mon, 24 Aug 2026 00:00:00 +0000\n"
         ).encode()
         (documentation / "changelog.gz").write_bytes(gzip.compress(changelog, mtime=0))
+        overrides = destination / "usr/share/lintian/overrides"
+        overrides.mkdir(parents=True)
+        (overrides / "tunnelboard").write_text(
+            "# TunnelBoard is a self-contained PyInstaller application. Its reviewed\n"
+            "# native libraries cannot be replaced by ABI-unstable system copies.\n"
+            "tunnelboard binary: embedded-library\n"
+            "tunnelboard binary: library-not-linked-against-libc\n"
+            "# PyInstaller wheels retain upstream symbols for actionable crash reports.\n"
+            "tunnelboard binary: unstripped-binary-or-object\n"
+            "# The privileged routing service is a deliberately static Go executable.\n"
+            "tunnelboard binary: statically-linked-binary\n",
+            encoding="utf-8",
+            newline="\n",
+        )
     else:
         licenses = destination / "usr/share/licenses/tunnelboard"
         licenses.mkdir(parents=True)
@@ -441,7 +464,7 @@ cp -a usr %{{buildroot}}/
 %files
 /usr/bin/tunnelboard
 %{{_libdir}}/tunnelboard/
-/usr/share/applications/app.tunnelboard.desktop.desktop
+/usr/share/applications/app.tunnelboard.desktop
 /usr/share/icons/hicolor/512x512/apps/app.tunnelboard.desktop.png
 /usr/share/metainfo/app.tunnelboard.desktop.metainfo.xml
 %license /usr/share/licenses/tunnelboard/LICENSE.txt
@@ -456,7 +479,7 @@ cp -a usr %{{buildroot}}/
 
 
 def _linux_metadata_checks(root: Path, staged: Path) -> None:
-    desktop_file = staged / "usr/share/applications/app.tunnelboard.desktop.desktop"
+    desktop_file = staged / "usr/share/applications/app.tunnelboard.desktop"
     metainfo = staged / "usr/share/metainfo/app.tunnelboard.desktop.metainfo.xml"
     desktop_validator = shutil.which("desktop-file-validate")
     if desktop_validator is None:
@@ -720,7 +743,7 @@ def build_windows_msi(
             target=target,
             source_commit=source_commit,
         )
-        name = f"tunnelboard-{version}-windows-x86_64.msi"
+        name = f"tunnelboard-{version}-{target}.msi"
         staged_artifact = staging / name
         run_checked(
             [
@@ -730,7 +753,7 @@ def build_windows_msi(
                 "wix7",
                 str(root / "packaging/windows/package.wxs"),
                 "-arch",
-                "x64",
+                "arm64" if architecture == "arm64" else "x64",
                 "-d",
                 f"Version={package_version}",
                 "-d",
@@ -760,18 +783,15 @@ def build_windows_msi(
 def verify_microsoft_bootstrapper(path: Path, *, root: Path) -> None:
     if path.is_symlink() or not path.is_file():
         raise TunnelBoardError("the WebView2 Evergreen bootstrapper is missing or unsafe")
-    powershell = shutil.which("powershell") or shutil.which("powershell.exe")
-    if powershell is None:
-        raise TunnelBoardError("PowerShell is required to verify WebView2")
-    script = (
-        "$signature=Get-AuthenticodeSignature -LiteralPath $args[0];"
-        "if ($signature.Status -ne 'Valid' -or "
-        "$signature.SignerCertificate.Subject -notmatch 'Microsoft Corporation') { exit 1 }"
-    )
-    run_checked(
-        [powershell, "-NoProfile", "-NonInteractive", "-Command", script, str(path)],
+    signtool = _windows_signtool()
+    verification = run_captured(
+        [signtool, "verify", "/pa", "/v", str(path)],
         cwd=root,
     )
+    if "microsoft corporation" not in verification.lower():
+        raise TunnelBoardError(
+            "the WebView2 Evergreen bootstrapper is not signed by Microsoft Corporation"
+        )
 
 
 def build_windows_setup(
@@ -790,7 +810,7 @@ def build_windows_setup(
     wix = _wix()
     with tempfile.TemporaryDirectory(prefix="tunnelboard-setup-", dir=output_directory) as temporary:
         staging = Path(temporary)
-        name = f"tunnelboard-{version}-windows-x86_64-setup.exe"
+        name = f"tunnelboard-{version}-{target}-setup.exe"
         unsigned_bundle = staging / f"unsigned-{name}"
         run_checked(
             [
@@ -799,6 +819,8 @@ def build_windows_setup(
                 "-acceptEula",
                 "wix7",
                 str(root / "packaging/windows/bundle.wxs"),
+                "-arch",
+                "arm64" if architecture == "arm64" else "x64",
                 "-ext",
                 "WixToolset.BootstrapperApplications.wixext",
                 "-ext",

@@ -38,7 +38,8 @@
   import {
     VPN_STATUS_POLL_INTERVAL_MS,
     shouldPollVpnStatus,
-    shouldRefreshTroubleshooting
+    shouldRefreshTroubleshooting,
+    visibleDashboardFailure
   } from '$lib/statusPolling';
   import { openExternalUrl } from '$lib/api/pywebviewTransport';
   import { userFacingError } from '$lib/userError';
@@ -94,6 +95,7 @@
   let noticeTitle = $state(t('page_routes_activated'));
   let refreshingVpns = $state(false);
   let refreshVpnsRequested = false;
+  let statusRefreshSuspended = $state(false);
   let uptimeNow = $state(Date.now());
   let activeTab = $state<'connections' | 'troubleshooting'>('connections');
   let systemInfo = $state<SystemInfo | null>(null);
@@ -113,6 +115,9 @@
   let loadingPreferences = $state(false);
   let settingsFailure = $state('');
   let preferencesRequest: Promise<void> | null = null;
+  const displayedFailure = $derived(
+    visibleDashboardFailure(failure, statusRefreshSuspended)
+  );
   let vpnGroupVisibility = $state<VpnGroupVisibility>({ ...DEFAULT_VPN_GROUP_VISIBILITY });
   initializeTheme();
   let currentThemePreference = $state<ThemePreference>(themePreference());
@@ -427,6 +432,7 @@
   }
 
   async function performApplicationUninstallPreparation() {
+    statusRefreshSuspended = true;
     savingPreferences = true;
     failure = '';
     settingsFailure = '';
@@ -436,9 +442,16 @@
         t('settings_uninstall_failed'),
         (message) => {
           settingsFailure = message;
-        }
+        },
+        // Runtime and routing resources were intentionally removed, so the normal
+        // post-operation connection refresh would report their absence as a failure.
+        false
       );
-      if (!completed) return;
+      if (!completed) {
+        statusRefreshSuspended = false;
+        return;
+      }
+      failure = '';
       settingsOpen = false;
       noticeTitle = t('settings_uninstall_ready_title');
       const platform = systemInfo?.window_controls.platform
@@ -449,6 +462,7 @@
             : 'linux');
       notice = t(`settings_uninstall_ready_description_${platform}`);
     } catch (reason) {
+      statusRefreshSuspended = false;
       activeOperation = null;
       failureTitle = t('settings_uninstall_failed');
       failure = userFacingError(reason, t('settings_uninstall_failed'));
@@ -471,6 +485,7 @@
   }
 
   async function refreshVpns(refreshTroubleshooting = false) {
+    if (statusRefreshSuspended) return;
     if (refreshingVpns) {
       refreshVpnsRequested = true;
       return;
@@ -504,8 +519,10 @@
         refreshTroubleshooting = false;
       } while (refreshVpnsRequested);
     } catch (reason) {
-      failureTitle = t('page_status_refresh_failed');
-      failure = userFacingError(reason, t('page_connection_refresh_failed'));
+      if (!statusRefreshSuspended) {
+        failureTitle = t('page_status_refresh_failed');
+        failure = userFacingError(reason, t('page_connection_refresh_failed'));
+      }
     } finally {
       refreshingVpns = false;
     }
@@ -829,7 +846,8 @@
   async function waitForOperation(
     operation: OperationRecord,
     operationFailureTitle = t('operation_failed'),
-    onfailure?: (message: string) => void | Promise<void>
+    onfailure?: (message: string) => void | Promise<void>,
+    refreshAfterSuccess = true
   ) {
     activeOperation = operation;
     for (;;) {
@@ -846,7 +864,7 @@
       if (activeOperation.status === 'succeeded') {
         const completed = activeOperation;
         presentChallenge(null);
-        await refreshVpns();
+        if (refreshAfterSuccess) await refreshVpns();
         activeOperation = null;
         return completed;
       }
@@ -1001,7 +1019,8 @@
       if (shouldPollVpnStatus(
         document.visibilityState,
         showWizard,
-        activeOperation !== null || hasVpnOperations
+        activeOperation !== null || hasVpnOperations,
+        statusRefreshSuspended
       )) {
         void refreshVpns();
       }
@@ -1017,7 +1036,7 @@
           if (disposed) return;
           if (event.revision > revision) {
             revision = event.revision;
-            await refreshVpns();
+            if (!statusRefreshSuspended) await refreshVpns();
           }
         } catch {
           await new Promise((resolve) => window.setTimeout(resolve, 1_000));
@@ -1123,9 +1142,9 @@
       class:empty-workspace={!loading && activeTab === 'connections' && vpns.length === 0}
       class:troubleshooting-content={activeTab === 'troubleshooting'}
     >
-      {#if failure}
+      {#if displayedFailure}
         <div class="banner" role="alert">
-          <div><strong>{failureTitle}</strong><p>{failure}</p></div>
+          <div><strong>{failureTitle}</strong><p>{displayedFailure}</p></div>
           <button class="button secondary" onclick={load}>{t('common_retry')}</button>
         </div>
       {/if}

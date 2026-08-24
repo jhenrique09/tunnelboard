@@ -40,6 +40,10 @@ class SingBoxReleaseTestCase(unittest.TestCase):
             platform_asset_name("1.13.14", "Windows", "AMD64"),
             "sing-box-1.13.14-windows-amd64.zip",
         )
+        self.assertEqual(
+            platform_asset_name("1.13.14", "Windows", "ARM64"),
+            "sing-box-1.13.14-windows-arm64.zip",
+        )
         with self.assertRaisesRegex(TunnelBoardError, "unsupported"):
             platform_asset_name("1.13.14", "FreeBSD", "amd64")
 
@@ -67,6 +71,13 @@ class SingBoxReleaseTestCase(unittest.TestCase):
             asset.url,
             "https://github.com/SagerNet/sing-box/releases/download/"
             "v1.13.14/sing-box-1.13.14-linux-arm64.tar.gz",
+        )
+
+        windows_arm64 = release_asset("1.13.14", "Windows", "ARM64")
+        self.assertEqual(windows_arm64.size, 18_760_915)
+        self.assertEqual(
+            windows_arm64.sha256,
+            "b22b597063ccb0e2e4fff53f677fe896e882ec5560d74d8db4fca5a0fed0a7b6",
         )
 
         with self.assertRaisesRegex(TunnelBoardError, "not pinned"):
