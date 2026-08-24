@@ -432,7 +432,10 @@
         t('settings_uninstall_failed'),
         (message) => {
           settingsFailure = message;
-        }
+        },
+        // Runtime and routing resources were intentionally removed, so the normal
+        // post-operation connection refresh would report their absence as a failure.
+        false
       );
       if (!completed) return;
       settingsOpen = false;
@@ -825,7 +828,8 @@
   async function waitForOperation(
     operation: OperationRecord,
     operationFailureTitle = t('operation_failed'),
-    onfailure?: (message: string) => void | Promise<void>
+    onfailure?: (message: string) => void | Promise<void>,
+    refreshAfterSuccess = true
   ) {
     activeOperation = operation;
     for (;;) {
@@ -842,7 +846,7 @@
       if (activeOperation.status === 'succeeded') {
         const completed = activeOperation;
         presentChallenge(null);
-        await refreshVpns();
+        if (refreshAfterSuccess) await refreshVpns();
         activeOperation = null;
         return completed;
       }
