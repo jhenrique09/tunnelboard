@@ -145,24 +145,31 @@ class RoutingServiceClientTestCase(unittest.TestCase):
                 destination.chmod(0o700)
 
     def test_resource_verification_checks_target_size_and_hash(self):
-        self.write_resources()
-        verified = verify_resources(self.paths, target="darwin/arm64")
-        self.assertEqual(verified["sing_box"]["version"], "1.13.14")
+        with patch("tunnelboard.app_paths.platform.system", return_value="Darwin"):
+            self.write_resources()
+            verified = verify_resources(self.paths, target="darwin/arm64")
+            self.assertEqual(verified["sing_box"]["version"], "1.13.14")
 
-        self.paths.bundled_sing_box.chmod(0o700)
-        self.paths.bundled_sing_box.write_bytes(b"modified")
-        with self.assertRaisesRegex(TunnelBoardError, "does not match"):
-            verify_resources(self.paths, target="darwin/arm64")
+            self.paths.bundled_sing_box.chmod(0o700)
+            self.paths.bundled_sing_box.write_bytes(b"modified")
+            with self.assertRaisesRegex(TunnelBoardError, "does not match"):
+                verify_resources(self.paths, target="darwin/arm64")
 
     def test_resource_verification_rejects_a_symlink(self):
-        self.write_resources()
-        target = self.root / "replacement"
-        target.write_bytes(b"routing-service")
-        self.paths.routing_service.unlink()
-        self.paths.routing_service.symlink_to(target)
+        with patch("tunnelboard.app_paths.platform.system", return_value="Darwin"):
+            self.write_resources()
+            service = self.paths.routing_service
 
-        with self.assertRaisesRegex(TunnelBoardError, "does not match"):
-            verify_resources(self.paths, target="darwin/arm64")
+            with (
+                patch.object(
+                    Path,
+                    "is_symlink",
+                    autospec=True,
+                    side_effect=lambda candidate: candidate == service,
+                ),
+                self.assertRaisesRegex(TunnelBoardError, "does not match"),
+            ):
+                verify_resources(self.paths, target="darwin/arm64")
 
     def test_macos_bundle_uses_regular_resources_across_pyinstaller_roots(self):
         contents = self.root / "TunnelBoard.app/Contents"
@@ -207,7 +214,6 @@ class RoutingServiceClientTestCase(unittest.TestCase):
         self.assertEqual(verified["sing_box"]["version"], "1.13.14")
 
     def test_macos_install_stages_both_binaries_before_authorization(self):
-        self.write_resources()
         calls = []
         staged = {}
 
@@ -229,6 +235,10 @@ class RoutingServiceClientTestCase(unittest.TestCase):
 
         with (
             patch(
+                "tunnelboard.app_paths.platform.system",
+                return_value="Darwin",
+            ),
+            patch(
                 "tunnelboard.routing_service.RoutingServiceClient", Client
             ),
             patch(
@@ -241,9 +251,10 @@ class RoutingServiceClientTestCase(unittest.TestCase):
             ),
             patch(
                 "tunnelboard.routing_service._owner_identity",
-                return_value=(str(os.getuid()), 0),
+                return_value=("501", 0),
             ),
         ):
+            self.write_resources()
             client = install_routing_service(
                 self.settings,
                 paths=self.paths,
