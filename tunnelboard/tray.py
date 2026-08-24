@@ -48,9 +48,15 @@ def tray_status(states: Mapping[str, Any]) -> TrayStatus:
 
 
 def tray_is_connecting(states: Mapping[str, Any]) -> bool:
-    """Report whether any expected connection is still being established."""
+    """Report whether any expected connection is connecting or recovering."""
     return any(
-        getattr(state, "status", None) == "connecting" for state in states.values()
+        getattr(state, "status", None) == "connecting"
+        or (
+            getattr(state, "status", None) == "degraded"
+            and getattr(state, "driver_message_code", None)
+            == "driver.state.reconnecting"
+        )
+        for state in states.values()
     )
 
 

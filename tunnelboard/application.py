@@ -26,7 +26,12 @@ from .clients import (
     ClientService,
     ClientUpdate,
 )
-from .containers import DEFAULT_LOG_TAIL, MAX_LOG_TAIL, ContainerService
+from .containers import (
+    DEFAULT_LOG_TAIL,
+    MAX_LOG_TAIL,
+    ContainerObservation,
+    ContainerService,
+)
 from .credentials import CredentialStore, create_credential_store
 from .core import (
     Client,
@@ -65,7 +70,7 @@ DEVELOPMENT_APPLICATION_VERSION = "dev"
 CONNECTION_MONITOR_INTERVAL_SECONDS = 3.0
 MAX_DRIVER_OPTIONS = 24
 NotificationSink = Callable[[str, str, str | None], None]
-StatusSink = Callable[[Mapping[str, VpnState]], None]
+StatusSink = Callable[[Mapping[str, ContainerObservation]], None]
 ActivitySink = Callable[[bool], None]
 PreferenceSink = Callable[[dict[str, bool | str]], None]
 PrerequisiteChecker = Callable[..., PrerequisiteReport]
@@ -352,7 +357,7 @@ class TunnelBoardApplication:
                 name for name, state in current.items() if state.status != "stopped"
             )
             tray_states = {
-                name: state
+                name: observations[name]
                 for name, state in current.items()
                 if name in self._desired_connections
             }

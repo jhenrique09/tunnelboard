@@ -41,7 +41,7 @@
   } from '$lib/statusPolling';
   import { openExternalUrl } from '$lib/api/pywebviewTransport';
   import { userFacingError } from '$lib/userError';
-  import { hostRoutingGuidance, identityWarning, pendingOperatorSignIn } from '$lib/vpnTypes';
+  import { hostRoutingGuidance, identityWarning, pendingOperatorSignIn, reconnectedVpnNames } from '$lib/vpnTypes';
   import { applyLocale, formatMessage, formatPlural, formatTime, t, type MessageId } from '$lib/i18n';
   import { applyThemePreference, initializeTheme, themePreference, type ThemePreference } from '$lib/theme';
   import {
@@ -415,6 +415,7 @@
       do {
         refreshVpnsRequested = false;
         const previousRuntimeState = containerRuntime?.state ?? null;
+        const previousVpns = vpns;
         const [vpnSnapshot, nextRouteStatus] = await Promise.all([
           client.vpnSnapshot(),
           client.routeApplyStatus()
@@ -422,6 +423,13 @@
         vpns = vpnSnapshot.items;
         containerRuntime = vpnSnapshot.runtime;
         routeApplyStatus = nextRouteStatus;
+        const reconnected = reconnectedVpnNames(previousVpns, vpnSnapshot.items);
+        if (reconnected.length > 0) {
+          noticeTitle = t('page_reconnected_title');
+          notice = reconnected.length === 1
+            ? t('page_reconnected_one', { name: reconnected[0] })
+            : t('page_reconnected_other', { count: reconnected.length });
+        }
         if (
           refreshTroubleshooting ||
           shouldRefreshTroubleshooting(previousRuntimeState, vpnSnapshot.runtime.state)

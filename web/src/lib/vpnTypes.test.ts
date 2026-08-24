@@ -21,13 +21,77 @@ import {
   identityWarning,
   isBrowserSignIn,
   isContainerRunning,
+  isReconnecting,
   gatewayFields,
   healthLabel,
   serviceUpdateCopy,
   hostRoutingGuidance,
   pendingOperatorSignIn,
-  profileSelectionError
+  profileSelectionError,
+  reconnectedVpnNames
 } from './vpnTypes';
+
+describe('driver-owned reconnection presentation', () => {
+  const vpn = (
+    status: VpnStatus,
+    options: Partial<VpnSummary> = {}
+  ) => ({
+    id: 'alpha',
+    name: 'alpha',
+    status,
+    driver_message_code: null,
+    restart_count: 0,
+    connected_since: null,
+    ...options
+  }) as VpnSummary;
+
+  it('recognizes only the explicit reconnecting driver state', () => {
+    expect(isReconnecting(vpn('degraded', {
+      driver_message_code: 'driver.state.reconnecting'
+    }))).toBe(true);
+    expect(isReconnecting(vpn('degraded'))).toBe(false);
+    expect(isReconnecting(vpn('connected', {
+      driver_message_code: 'driver.state.reconnecting'
+    }))).toBe(false);
+  });
+
+  it('reports recovery once after the visible reconnecting state', () => {
+    const reconnecting = vpn('degraded', {
+      driver_message_code: 'driver.state.reconnecting',
+      restart_count: 1
+    });
+    const connected = vpn('connected', {
+      restart_count: 1,
+      connected_since: '2026-08-24T13:30:00Z'
+    });
+
+    expect(reconnectedVpnNames([reconnecting], [connected])).toEqual(['alpha']);
+    expect(reconnectedVpnNames([connected], [connected])).toEqual([]);
+  });
+
+  it('detects a recovery completed between two UI snapshots without duplicating it', () => {
+    const before = vpn('connected', {
+      restart_count: 0,
+      connected_since: '2026-08-24T13:20:00Z'
+    });
+    const after = vpn('connected', {
+      restart_count: 1,
+      connected_since: '2026-08-24T13:30:00Z'
+    });
+
+    expect(reconnectedVpnNames([before], [after])).toEqual(['alpha']);
+    expect(reconnectedVpnNames([after], [after])).toEqual([]);
+  });
+
+  it('does not call an ordinary first connection a reconnection', () => {
+    const connected = vpn('connected', {
+      connected_since: '2026-08-24T13:30:00Z'
+    });
+
+    expect(reconnectedVpnNames([], [connected])).toEqual([]);
+    expect(reconnectedVpnNames([vpn('stopped')], [connected])).toEqual([]);
+  });
+});
 
 describe('connection profile selection', () => {
   const openvpn = {

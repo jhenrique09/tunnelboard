@@ -63,6 +63,35 @@ const RUNNING_STATUSES: ReadonlySet<VpnStatus> = new Set<VpnStatus>([
   'degraded'
 ]);
 
+const RECONNECTING_MESSAGE_CODE = 'driver.state.reconnecting';
+
+export function isReconnecting(vpn: VpnSummary): boolean {
+  return (
+    vpn.status === 'degraded' &&
+    vpn.driver_message_code === RECONNECTING_MESSAGE_CODE
+  );
+}
+
+/** Report each recovery once, including one completed between two UI snapshots. */
+export function reconnectedVpnNames(
+  previous: readonly VpnSummary[],
+  current: readonly VpnSummary[]
+): string[] {
+  const previousById = new Map(previous.map((vpn) => [vpn.id, vpn]));
+  return current
+    .filter((vpn) => {
+      const prior = previousById.get(vpn.id);
+      if (vpn.status !== 'connected' || prior === undefined) return false;
+      if (isReconnecting(prior)) return true;
+      return (
+        prior.status === 'connected' &&
+        vpn.restart_count > prior.restart_count &&
+        vpn.connected_since !== prior.connected_since
+      );
+    })
+    .map((vpn) => vpn.name);
+}
+
 export function isContainerRunning(vpn: VpnSummary): boolean {
   return vpn.container_identity === 'ours' && vpn.container_running;
 }

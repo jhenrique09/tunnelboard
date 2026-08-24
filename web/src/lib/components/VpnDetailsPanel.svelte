@@ -1,7 +1,7 @@
 <script lang="ts">
   import { X } from '@lucide/svelte';
   import type { VpnSummary } from '$lib/api/types';
-  import { authPrompt, healthLabel, pendingOperatorSignIn } from '$lib/vpnTypes';
+  import { authPrompt, healthLabel, isReconnecting, pendingOperatorSignIn } from '$lib/vpnTypes';
   import { formatClockDuration, formatMessage, formatNumber, t, type MessageId } from '$lib/i18n';
 
   let {
@@ -44,6 +44,7 @@
   function statusCopy(): string {
     if (!runtimeAvailable) return t('card_runtime_stopped');
     if (challenge) return authPrompt(challenge);
+    if (isReconnecting(vpn)) return formatMessage(vpn.driver_message_code, vpn.driver_message_arguments);
     if (vpn.operator_error_code) return formatMessage(vpn.operator_error_code, vpn.operator_error_arguments);
     return t(statusMessages[vpn.status] ?? 'status_unknown');
   }
@@ -63,6 +64,10 @@
     </div>
     <button class="icon-button close-details" aria-label={t('page_connection_details_close')} onclick={onclose}><X size={17} /></button>
   </div>
+
+  {#if isReconnecting(vpn) && vpn.operator_error_code}
+    <p class="reconnect-detail">{formatMessage(vpn.operator_error_code, vpn.operator_error_arguments)}</p>
+  {/if}
 
   <dl class="facts">
     <div><dt>{t('card_local_endpoint')}</dt><dd>127.0.0.1:{vpn.socks_port}</dd></div>
@@ -115,6 +120,7 @@
   .identity p.connected, dd.connected { color: var(--ok); }
   .identity p.warning { color: var(--warn); }
   .identity p.error { color: var(--danger); }
+  .reconnect-detail { margin: 0.85rem 0 0; color: var(--ink3); font-size: 0.78rem; line-height: 1.45; }
   .facts { display: flex; flex-direction: column; gap: 0.85rem; margin: 1.4rem 0 0; }
   .facts div { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; }
   dt { color: var(--ink3); font-size: 0.8rem; }

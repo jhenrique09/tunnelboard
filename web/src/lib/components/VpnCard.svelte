@@ -10,6 +10,7 @@
     credentialLookupWarning,
     identityWarning,
     isContainerRunning,
+    isReconnecting,
     pendingOperatorSignIn
   } from '$lib/vpnTypes';
   import { shouldOpenDropdownAbove } from '$lib/dropdownMenus';
@@ -65,6 +66,7 @@
     if (operatorChallenge) return authPrompt(operatorChallenge);
     if (vpn.status === 'connected') return t('card_connected_for', { duration: elapsed(vpn.connected_since) });
     if (identityWarning(vpn)) return identityWarning(vpn) ?? '';
+    if (isReconnecting(vpn)) return formatMessage(vpn.driver_message_code, vpn.driver_message_arguments);
     if (vpn.operator_error_code) return formatMessage(vpn.operator_error_code, vpn.operator_error_arguments);
     return t(statusMessages[vpn.status] ?? 'status_unknown');
   }
@@ -105,7 +107,7 @@
 <article data-vpn-card class:selected class:runtime-unavailable={!runtimeAvailable}>
   <button class="selection" aria-pressed={selected} onclick={() => onselect(vpn)}>
     <span class="identity">
-      <span class:connected={vpn.status === 'connected'} class:connecting={vpn.status === 'connecting'} class="state-dot"></span>
+      <span class:connected={vpn.status === 'connected'} class:connecting={vpn.status === 'connecting'} class:reconnecting={isReconnecting(vpn)} class="state-dot"></span>
       <span class="identity-copy">
         <strong>{vpn.name}</strong>
         <small>{vpn.driver_label}</small>
@@ -162,6 +164,7 @@
   .state-dot { width: 7px; height: 7px; flex: 0 0 auto; border-radius: 50%; background: transparent; }
   .state-dot.connected { background: var(--ok); }
   .state-dot.connecting { background: var(--acc); animation: pulse 1.6s ease-in-out infinite; }
+  .state-dot.reconnecting { background: var(--warn); animation: pulse 1.2s ease-in-out infinite; }
   .identity-copy, .state-copy { display: flex; min-width: 0; flex-direction: column; gap: 0.2rem; }
   .identity-copy strong { overflow: hidden; font-size: 0.94rem; font-weight: 500; letter-spacing: -0.005em; text-overflow: ellipsis; white-space: nowrap; }
   .identity-copy small, .state-copy small { overflow: hidden; color: var(--ink3); font-size: 0.78rem; font-weight: 400; text-overflow: ellipsis; white-space: nowrap; }

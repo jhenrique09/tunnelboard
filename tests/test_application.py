@@ -88,6 +88,7 @@ class TunnelBoardApplicationTestCase(unittest.TestCase):
             True,
             "2026-01-01T00:00:00+00:00",
             0,
+            driver_message_code="driver.state.reconnecting",
         )
         stopped = ContainerObservation("stopped", None, False, None, 0)
 
@@ -99,6 +100,10 @@ class TunnelBoardApplicationTestCase(unittest.TestCase):
         self.assertEqual(set(current), {"customer-a", "customer-b"})
         self.assertEqual(set(updates[0]), {"customer-a"})
         self.assertEqual(updates[0]["customer-a"].status, "connected")
+        self.assertEqual(
+            updates[0]["customer-a"].driver_message_code,
+            "driver.state.reconnecting",
+        )
 
         application._set_connection_expected("customer-a", False)
         application.observe_statuses(

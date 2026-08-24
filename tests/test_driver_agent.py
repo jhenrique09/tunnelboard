@@ -794,6 +794,7 @@ class DriverAgentTest(unittest.IsolatedAsyncioTestCase):
         observation = agent.observation()
         self.assertIs(observation.state, TunnelState.DEGRADED)
         self.assertIs(observation.error_code, ErrorCode.TUNNEL_LOST)
+        self.assertEqual(observation.message_code, "driver.state.reconnecting")
         self.assertEqual(observation.restart_count, 1)
         self.assertFalse(agent._stopping.is_set())
 

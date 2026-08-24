@@ -906,7 +906,7 @@ class TrayApplicationTestCase(unittest.TestCase):
             with self.subTest(states=states):
                 self.assertEqual(tray_status(states), "attention")
 
-    def test_tray_connecting_animation_only_tracks_connecting_connections(self):
+    def test_tray_animation_tracks_connecting_and_reconnecting_connections(self):
         self.assertFalse(tray_is_connecting({}))
         self.assertFalse(
             tray_is_connecting({"alpha": SimpleNamespace(status="connected")})
@@ -916,6 +916,26 @@ class TrayApplicationTestCase(unittest.TestCase):
                 {
                     "alpha": SimpleNamespace(status="connected"),
                     "beta": SimpleNamespace(status="connecting"),
+                }
+            )
+        )
+        self.assertFalse(
+            tray_is_connecting(
+                {
+                    "alpha": SimpleNamespace(
+                        status="connected",
+                        driver_message_code="driver.state.reconnecting",
+                    )
+                }
+            )
+        )
+        self.assertTrue(
+            tray_is_connecting(
+                {
+                    "alpha": SimpleNamespace(
+                        status="degraded",
+                        driver_message_code="driver.state.reconnecting",
+                    )
                 }
             )
         )
