@@ -3,6 +3,7 @@ package install
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -13,7 +14,8 @@ func TestFileTransactionRestoresExistingAndRemovesNewFiles(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(existing), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(existing, []byte("last-known-good"), 0o500); err != nil {
+	existingMode := portableTestMode(0o500)
+	if err := os.WriteFile(existing, []byte("last-known-good"), existingMode); err != nil {
 		t.Fatal(err)
 	}
 	transaction, err := BeginFileTransaction(filepath.Join(root, "transactions"), existing, created)
@@ -36,8 +38,12 @@ func TestFileTransactionRestoresExistingAndRemovesNewFiles(t *testing.T) {
 	if string(raw) != "last-known-good" {
 		t.Fatalf("restored content = %q", raw)
 	}
-	if info, err := os.Stat(existing); err != nil || info.Mode().Perm() != 0o500 {
-		t.Fatalf("restored mode = %v, error = %v", info.Mode().Perm(), err)
+	info, err := os.Stat(existing)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o500 {
+		t.Fatalf("restored mode = %v", info.Mode().Perm())
 	}
 	if _, err := os.Stat(created); !os.IsNotExist(err) {
 		t.Fatalf("new file survived rollback: %v", err)
@@ -47,7 +53,8 @@ func TestFileTransactionRestoresExistingAndRemovesNewFiles(t *testing.T) {
 func TestFileTransactionCommitKeepsCandidateAndDeletesBackups(t *testing.T) {
 	root := t.TempDir()
 	target := filepath.Join(root, "service")
-	if err := os.WriteFile(target, []byte("old"), 0o500); err != nil {
+	mode := portableTestMode(0o500)
+	if err := os.WriteFile(target, []byte("old"), mode); err != nil {
 		t.Fatal(err)
 	}
 	backupParent := filepath.Join(root, "transactions")
@@ -55,7 +62,7 @@ func TestFileTransactionCommitKeepsCandidateAndDeletesBackups(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := replaceTestFile(target, []byte("new"), 0o500); err != nil {
+	if err := replaceTestFile(target, []byte("new"), mode); err != nil {
 		t.Fatal(err)
 	}
 	if err := transaction.Commit(); err != nil {
@@ -92,4 +99,13 @@ func replaceTestFile(path string, contents []byte, mode os.FileMode) error {
 		return err
 	}
 	return os.Rename(candidate, path)
+}
+
+func portableTestMode(mode os.FileMode) os.FileMode {
+	if runtime.GOOS == "windows" {
+		// Windows maps files without a write bit to the read-only attribute,
+		// which prevents the replacement this test is intended to exercise.
+		return mode | 0o200
+	}
+	return mode
 }
