@@ -5,10 +5,14 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	serviceconfig "github.com/tunnelboard/tunnelboard/routing-service/internal/config"
 	"github.com/tunnelboard/tunnelboard/routing-service/internal/protocol"
+	"github.com/tunnelboard/tunnelboard/routing-service/internal/state"
+	"github.com/tunnelboard/tunnelboard/routing-service/internal/supervisor"
 )
 
 type fakeResolver struct {
@@ -26,6 +30,37 @@ func (resolver *fakeResolver) Apply(serviceconfig.Metadata) error {
 }
 func (resolver *fakeResolver) Clear() error                      { resolver.applied = false; return nil }
 func (resolver *fakeResolver) Ready(serviceconfig.Metadata) bool { return resolver.applied }
+
+type shutdownChild struct {
+	mutex   sync.Mutex
+	running bool
+	stopped bool
+}
+
+func (*shutdownChild) PID() int { return 42 }
+func (child *shutdownChild) Running() bool {
+	child.mutex.Lock()
+	defer child.mutex.Unlock()
+	return child.running
+}
+func (child *shutdownChild) Stop(time.Duration) error {
+	child.mutex.Lock()
+	defer child.mutex.Unlock()
+	child.running = false
+	child.stopped = true
+	return nil
+}
+func (*shutdownChild) Wait() error { return nil }
+
+type shutdownRunner struct{ child *shutdownChild }
+
+func (*shutdownRunner) Check(context.Context, string) error { return nil }
+func (runner *shutdownRunner) Start(string, string, string) (supervisor.Child, error) {
+	runner.child.running = true
+	return runner.child, nil
+}
+func (*shutdownRunner) TUNReady(string, string) bool { return true }
+func (*shutdownRunner) ControllerReady(string) bool  { return true }
 
 func TestUnsupportedActionUsesStableSafeError(t *testing.T) {
 	engine := &Engine{}
@@ -58,5 +93,32 @@ func TestLogsAreBoundedAndRedacted(t *testing.T) {
 	}
 	if _, err := engine.Logs(MaxLogTail + 1); err == nil {
 		t.Fatal("invalid tail was accepted")
+	}
+}
+
+func TestShutdownStopsChildWithoutDiscardingPersistedRoutingIntent(t *testing.T) {
+	child := &shutdownChild{}
+	manager := supervisor.New(
+		&shutdownRunner{child: child}, "config", "runtime", "log", time.Second,
+	)
+	if err := manager.Start("", "172.19.0.1", "127.0.0.1:9090"); err != nil {
+		t.Fatal(err)
+	}
+	resolver := &fakeResolver{applied: true}
+	engine := New(Paths{}, manager, resolver, "501")
+	engine.current = state.RoutingState{Enabled: true, ConfigSHA256: "current"}
+
+	if err := engine.Shutdown(); err != nil {
+		t.Fatal(err)
+	}
+
+	if !child.stopped || manager.Running() {
+		t.Fatal("daemon shutdown left the sing-box child running")
+	}
+	if resolver.applied {
+		t.Fatal("daemon shutdown left resolver state active")
+	}
+	if !engine.current.Enabled || engine.current.ConfigSHA256 != "current" {
+		t.Fatalf("daemon shutdown changed persisted routing intent: %#v", engine.current)
 	}
 }

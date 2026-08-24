@@ -122,7 +122,8 @@ func serviceMode(arguments []string) error {
 	if err := engine.Initialize(ctx); err != nil {
 		return err
 	}
-	return platform.RunService(ctx, *owner, engine)
+	serveError := platform.RunService(ctx, *owner, engine)
+	return errors.Join(serveError, engine.Shutdown())
 }
 
 func safeOwnerHint(owner string) string {

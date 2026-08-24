@@ -242,6 +242,16 @@ func (engine *Engine) Stop() (Status, error) {
 	return engine.statusLocked(), nil
 }
 
+// Shutdown releases resources owned by this daemon without changing the
+// persisted routing intent. A replacement daemon can therefore restore the
+// active configuration, while the current sing-box child never outlives its
+// supervisor during a service stop or update.
+func (engine *Engine) Shutdown() error {
+	engine.mutex.Lock()
+	defer engine.mutex.Unlock()
+	return errors.Join(engine.supervisor.Stop(), engine.resolver.Clear())
+}
+
 func (engine *Engine) Status() Status {
 	engine.mutex.Lock()
 	defer engine.mutex.Unlock()
