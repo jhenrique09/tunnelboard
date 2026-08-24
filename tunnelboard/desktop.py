@@ -732,6 +732,7 @@ def frozen_diagnostics(paths: ApplicationPaths) -> dict[str, object]:
 
     from .embedded_images import parse_catalogue, verify_archive, verify_manifest
     from .credentials import SystemCredentialStore
+    from .routing_service import verify_resources
 
     from ._embedded_driver_catalogue import CATALOGUE
 
@@ -743,6 +744,7 @@ def frozen_diagnostics(paths: ApplicationPaths) -> dict[str, object]:
     verify_manifest(paths, CATALOGUE)
     for entry in entries.values():
         verify_archive(paths, entry)
+    verify_resources(paths)
     forbidden_imports = sorted({"fastapi", "uvicorn"}.intersection(sys.modules))
     if forbidden_imports:
         raise TunnelBoardError("the desktop process imported an HTTP application server")

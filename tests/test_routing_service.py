@@ -107,6 +107,48 @@ class RoutingServiceClientTestCase(unittest.TestCase):
         with self.assertRaisesRegex(TunnelBoardError, "does not match"):
             verify_resources(self.paths, target="darwin/arm64")
 
+    def test_macos_bundle_uses_regular_resources_across_pyinstaller_roots(self):
+        contents = self.root / "TunnelBoard.app/Contents"
+        frameworks = contents / "Frameworks"
+        resources = contents / "Resources/native/routing-service"
+        resources.mkdir(parents=True)
+        paths = ApplicationPaths(RuntimeEnvironment.BUNDLED, frameworks, self.root / "data")
+
+        with patch("tunnelboard.app_paths.platform.system", return_value="Darwin"):
+            native = paths.routing_service.parent
+            native.mkdir(parents=True)
+            paths.routing_service.write_bytes(b"routing-service")
+            paths.bundled_sing_box.write_bytes(b"sing-box")
+            catalogue = {
+                "schema_version": 1,
+                "service_protocol_version": 1,
+                "target": "darwin/arm64",
+                "routing_service": {
+                    "filename": "tunnelboard-routing-service",
+                    "version": "2",
+                    "target": "darwin/arm64",
+                    "size": paths.routing_service.stat().st_size,
+                    "sha256": hashlib.sha256(paths.routing_service.read_bytes()).hexdigest(),
+                },
+                "sing_box": {
+                    "filename": "sing-box",
+                    "version": "1.13.14",
+                    "target": "darwin/arm64",
+                    "size": paths.bundled_sing_box.stat().st_size,
+                    "sha256": hashlib.sha256(paths.bundled_sing_box.read_bytes()).hexdigest(),
+                },
+            }
+            paths.routing_service_catalogue.write_text(json.dumps(catalogue), encoding="utf-8")
+
+            verified = verify_resources(paths, target="darwin/arm64")
+            self.assertEqual(
+                paths.routing_service_catalogue,
+                resources / "routing-service.manifest.json",
+            )
+
+        self.assertEqual(paths.routing_service.parent, frameworks / "native/routing-service")
+        self.assertEqual(verified["sing_box"]["version"], "1.13.14")
+
     def test_macos_install_stages_both_binaries_before_authorization(self):
         self.write_resources()
         calls = []

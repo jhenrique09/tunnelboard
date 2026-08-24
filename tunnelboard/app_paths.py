@@ -193,8 +193,16 @@ class ApplicationPaths:
 
     @property
     def routing_service_catalogue(self) -> Path:
+        resource_root = self.resources_root
+        if (
+            self.bundled
+            and platform.system() == "Darwin"
+            and resource_root.name == "Frameworks"
+            and resource_root.parent.name == "Contents"
+        ):
+            resource_root = resource_root.parent / "Resources"
         return (
-            self.resources_root
+            resource_root
             / "native"
             / "routing-service"
             / "routing-service.manifest.json"
