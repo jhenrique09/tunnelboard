@@ -159,7 +159,14 @@
         {/if}
       {:else}
         <p>{t('transfer_import_description')}</p>
-        <label class="file-field">{t('transfer_json_file')}<input type="file" accept="application/json,.json" disabled={busy} onchange={chooseArchive} /></label>
+        <label class="file-field">
+          <span>{t('transfer_json_file')}</span>
+          <input type="file" accept="application/json,.json" disabled={busy} onchange={chooseArchive} />
+          <span class="file-picker">
+            <strong>{t('transfer_choose_json_file')}</strong>
+            <small>{archive?.name ?? t('transfer_no_file_selected')}</small>
+          </span>
+        </label>
         {#if inspection}
           <fieldset>
             <legend>{t('transfer_select_connections')}</legend>
@@ -209,6 +216,11 @@
   .choice small.warning { color: var(--warn); }
   .credential { padding: 0.7rem; border-radius: 10px; background: var(--sunk); }
   .file-field, .body > label:not(.choice) { display: grid; gap: 0.4rem; color: var(--ink2); font-size: 0.8rem; }
+  .file-field input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+  .file-picker { display: grid; gap: 0.3rem; min-height: 4.5rem; place-items: center; align-content: center; padding: 0.8rem; border: 1px dashed var(--line2); border-radius: 10px; color: var(--acc); background: var(--sunk); text-align: center; cursor: pointer; }
+  .file-picker small { max-width: 100%; overflow-wrap: anywhere; color: var(--ink3); font-weight: 400; }
+  .file-field input:focus-visible + .file-picker { outline: 2px solid var(--acc); outline-offset: 2px; }
+  .file-field input:disabled + .file-picker { cursor: not-allowed; opacity: 0.45; }
   .error { color: var(--danger) !important; }
   .warning-box, .key-warning { padding: 0.8rem; border: 1px solid color-mix(in srgb, var(--warn) 35%, transparent); border-radius: 10px; background: color-mix(in srgb, var(--warn) 7%, var(--card)); }
   .key-warning { display: grid; gap: 0.65rem; }

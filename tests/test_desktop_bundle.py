@@ -318,6 +318,15 @@ Load command 9
         self.assertIn('os.environ.get("TUNNELBOARD_BUILD_MINIMUM_SYSTEM_VERSION")', source)
         self.assertIn('"LSMinimumSystemVersion": minimum_system_version', source)
 
+    def test_spec_declares_the_supported_macos_localizations(self):
+        root = Path(__file__).resolve().parent.parent
+        source = (root / "packaging/tunnelboard-desktop.spec").read_text(
+            encoding="utf-8"
+        )
+
+        self.assertIn('"CFBundleDevelopmentRegion": "en"', source)
+        self.assertIn('"CFBundleLocalizations": ["en", "pt-BR"]', source)
+
     def test_spec_embeds_the_windows_file_version_resource(self):
         root = Path(__file__).resolve().parent.parent
         source = (root / "packaging/tunnelboard-desktop.spec").read_text(

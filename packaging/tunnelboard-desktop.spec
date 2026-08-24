@@ -216,6 +216,8 @@ if target.startswith("macos-"):
         info_plist={
             "CFBundleDisplayName": "TunnelBoard",
             "CFBundleName": "TunnelBoard",
+            "CFBundleDevelopmentRegion": "en",
+            "CFBundleLocalizations": ["en", "pt-BR"],
             "LSMinimumSystemVersion": minimum_system_version,
             "NSHighResolutionCapable": True,
         },

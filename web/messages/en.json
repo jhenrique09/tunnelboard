@@ -26,6 +26,8 @@
   "transfer_export_action": "Export JSON",
   "transfer_import_action": "Import selected",
   "transfer_json_file": "JSON archive",
+  "transfer_choose_json_file": "Choose JSON archive",
+  "transfer_no_file_selected": "No file selected",
   "transfer_will_overwrite": "An existing connection and its container will be removed and replaced.",
   "transfer_secret_key": "Secret key",
   "transfer_key_title": "Save this secret key now",
