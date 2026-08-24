@@ -42,3 +42,14 @@ func TestWindowsServiceReportsNativeAndPhaseSpecificExitCodes(t *testing.T) {
 		t.Fatalf("phase error was not preserved: serviceSpecific=%t code=%d", serviceSpecific, code)
 	}
 }
+
+func TestWindowsPipeRetriesCancelledAndEarlyClosedAccepts(t *testing.T) {
+	for _, err := range []error{windows.ERROR_OPERATION_ABORTED, windows.ERROR_NO_DATA} {
+		if !recoverableWindowsPipeAcceptError(err) {
+			t.Fatalf("recoverable pipe accept error was fatal: %v", err)
+		}
+	}
+	if recoverableWindowsPipeAcceptError(windows.ERROR_ACCESS_DENIED) {
+		t.Fatal("pipe access denial was treated as recoverable")
+	}
+}

@@ -572,6 +572,10 @@ func newPipe(owner, serviceSID string) (windows.Handle, error) {
 	return windows.CreateNamedPipe(name, windows.PIPE_ACCESS_DUPLEX, windows.PIPE_TYPE_BYTE|windows.PIPE_READMODE_BYTE|windows.PIPE_WAIT|windows.PIPE_REJECT_REMOTE_CLIENTS, windows.PIPE_UNLIMITED_INSTANCES, protocol.MaxMessageBytes, protocol.MaxMessageBytes, 5000, attributes)
 }
 
+func recoverableWindowsPipeAcceptError(err error) bool {
+	return errors.Is(err, windows.ERROR_OPERATION_ABORTED) || errors.Is(err, windows.ERROR_NO_DATA)
+}
+
 func serveEndpoint(ctx context.Context, owner string, engine *service.Engine) error {
 	marker, err := ReadMarker(DefaultLayout().Marker)
 	if err != nil || marker.Owner != owner {
@@ -592,6 +596,10 @@ func serveEndpoint(ctx context.Context, owner string, engine *service.Engine) er
 			windows.CloseHandle(handle)
 			if ctx.Err() != nil {
 				return nil
+			}
+			if recoverableWindowsPipeAcceptError(err) {
+				time.Sleep(10 * time.Millisecond)
+				continue
 			}
 			return err
 		}

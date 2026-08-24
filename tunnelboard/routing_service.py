@@ -142,6 +142,69 @@ def _read_exact(stream, length: int) -> bytes:
     return b"".join(chunks)
 
 
+def _open_windows_pipe(endpoint: str, timeout: float):
+    """Open one authenticated named-pipe client using explicit Windows SQOS."""
+    import ctypes.wintypes
+    import msvcrt
+
+    generic_read = 0x80000000
+    generic_write = 0x40000000
+    open_existing = 3
+    security_identification = 0x00010000
+    security_sqos_present = 0x00100000
+    error_pipe_busy = 231
+    invalid_handle = ctypes.c_void_p(-1).value
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateFileW.argtypes = (
+        ctypes.wintypes.LPCWSTR,
+        ctypes.wintypes.DWORD,
+        ctypes.wintypes.DWORD,
+        ctypes.wintypes.LPVOID,
+        ctypes.wintypes.DWORD,
+        ctypes.wintypes.DWORD,
+        ctypes.wintypes.HANDLE,
+    )
+    kernel32.CreateFileW.restype = ctypes.wintypes.HANDLE
+    kernel32.WaitNamedPipeW.argtypes = (
+        ctypes.wintypes.LPCWSTR,
+        ctypes.wintypes.DWORD,
+    )
+    kernel32.WaitNamedPipeW.restype = ctypes.wintypes.BOOL
+    kernel32.CloseHandle.argtypes = (ctypes.wintypes.HANDLE,)
+    kernel32.CloseHandle.restype = ctypes.wintypes.BOOL
+
+    deadline = time.monotonic() + timeout
+    while True:
+        handle = kernel32.CreateFileW(
+            endpoint,
+            generic_read | generic_write,
+            0,
+            None,
+            open_existing,
+            security_sqos_present | security_identification,
+            None,
+        )
+        if handle != invalid_handle:
+            break
+        error = ctypes.get_last_error()
+        remaining = deadline - time.monotonic()
+        if error != error_pipe_busy or remaining <= 0:
+            raise ctypes.WinError(error)
+        wait_milliseconds = max(1, min(int(remaining * 1000), 0xFFFFFFFF))
+        if not kernel32.WaitNamedPipeW(endpoint, wait_milliseconds):
+            raise ctypes.WinError(ctypes.get_last_error())
+
+    try:
+        descriptor = msvcrt.open_osfhandle(
+            int(handle), os.O_RDWR | getattr(os, "O_BINARY", 0)
+        )
+    except Exception:
+        kernel32.CloseHandle(handle)
+        raise
+    return os.fdopen(descriptor, "r+b", buffering=0)
+
+
 def _encode_message(value: Mapping[str, Any]) -> bytes:
     return json.dumps(value, separators=(",", ":")).encode("utf-8")
 
@@ -168,7 +231,7 @@ class RoutingServiceClient:
 
     def _connect(self):
         if self.system == "Windows":
-            return open(self.endpoint, "r+b", buffering=0)
+            return _open_windows_pipe(self.endpoint, self.timeout)
         connection = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         try:
             connection.settimeout(self.timeout)

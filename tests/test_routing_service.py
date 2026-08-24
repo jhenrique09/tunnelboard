@@ -90,6 +90,18 @@ class RoutingServiceClientTestCase(unittest.TestCase):
             r"\\.\pipe\TunnelBoardRoutingService",
         )
 
+    def test_windows_client_uses_the_native_identifying_pipe_opener(self):
+        expected = object()
+        client = RoutingServiceClient(self.settings, system="Windows", timeout=3.5)
+
+        with patch(
+            "tunnelboard.routing_service._open_windows_pipe",
+            return_value=expected,
+        ) as opener:
+            self.assertIs(client._connect(), expected)
+
+        opener.assert_called_once_with(r"\\.\pipe\TunnelBoardRoutingService", 3.5)
+
     def test_service_targets_cover_every_packaged_desktop_architecture(self):
         cases = (
             ("Darwin", "arm64", "darwin/arm64"),
