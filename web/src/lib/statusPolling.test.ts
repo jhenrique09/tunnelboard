@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   VPN_STATUS_POLL_INTERVAL_MS,
   shouldPollVpnStatus,
-  shouldRefreshTroubleshooting
+  shouldRefreshTroubleshooting,
+  visibleDashboardFailure
 } from './statusPolling';
 
 describe('VPN status polling', () => {
@@ -23,5 +24,10 @@ describe('VPN status polling', () => {
     expect(shouldRefreshTroubleshooting('stopped', 'ready')).toBe(true);
     expect(shouldRefreshTroubleshooting('stopped', 'stopped')).toBe(false);
     expect(shouldRefreshTroubleshooting(null, 'ready')).toBe(false);
+  });
+
+  it('hides late dashboard failures after uninstall preparation starts', () => {
+    expect(visibleDashboardFailure('late refresh failure', true)).toBe('');
+    expect(visibleDashboardFailure('operation failure', false)).toBe('operation failure');
   });
 });

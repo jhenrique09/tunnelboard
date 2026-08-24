@@ -38,7 +38,8 @@
   import {
     VPN_STATUS_POLL_INTERVAL_MS,
     shouldPollVpnStatus,
-    shouldRefreshTroubleshooting
+    shouldRefreshTroubleshooting,
+    visibleDashboardFailure
   } from '$lib/statusPolling';
   import { openExternalUrl } from '$lib/api/pywebviewTransport';
   import { userFacingError } from '$lib/userError';
@@ -114,6 +115,9 @@
   let loadingPreferences = $state(false);
   let settingsFailure = $state('');
   let preferencesRequest: Promise<void> | null = null;
+  const displayedFailure = $derived(
+    visibleDashboardFailure(failure, statusRefreshSuspended)
+  );
   let vpnGroupVisibility = $state<VpnGroupVisibility>({ ...DEFAULT_VPN_GROUP_VISIBILITY });
   initializeTheme();
   let currentThemePreference = $state<ThemePreference>(themePreference());
@@ -1134,9 +1138,9 @@
       class:empty-workspace={!loading && activeTab === 'connections' && vpns.length === 0}
       class:troubleshooting-content={activeTab === 'troubleshooting'}
     >
-      {#if failure}
+      {#if displayedFailure}
         <div class="banner" role="alert">
-          <div><strong>{failureTitle}</strong><p>{failure}</p></div>
+          <div><strong>{failureTitle}</strong><p>{displayedFailure}</p></div>
           <button class="button secondary" onclick={load}>{t('common_retry')}</button>
         </div>
       {/if}

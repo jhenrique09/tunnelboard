@@ -13,6 +13,13 @@ export function shouldPollVpnStatus(
   return visibilityState === 'visible' && !wizardOpen && !operationActive && !refreshSuspended;
 }
 
+export function visibleDashboardFailure(
+  failure: string,
+  refreshSuspended: boolean
+): string {
+  return refreshSuspended ? '' : failure;
+}
+
 export function shouldRefreshTroubleshooting(
   previousRuntimeState: RuntimeState | null,
   nextRuntimeState: RuntimeState
