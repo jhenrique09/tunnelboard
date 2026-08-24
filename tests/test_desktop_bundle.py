@@ -299,6 +299,27 @@ Load command 9
             self.assertIn("runner: ubuntu-24.04-arm", source)
             self.assertIn("runner: macos-26-intel", source)
 
+    def test_arm_driver_images_use_the_native_linux_build_target(self):
+        root = Path(__file__).resolve().parent.parent
+        for name in ("desktop-ci.yml", "desktop-release.yml"):
+            source = (root / ".github/workflows" / name).read_text(encoding="utf-8")
+            with self.subTest(workflow=name):
+                self.assertIn(
+                    "runner: ubuntu-24.04-arm\n            host_target: linux-arm64",
+                    source,
+                )
+                self.assertNotIn(
+                    "runner: ubuntu-24.04-arm\n            host_target: macos-arm64",
+                    source,
+                )
+
+    def test_linux_workflow_jobs_install_pygobject_build_dependencies(self):
+        root = Path(__file__).resolve().parent.parent
+        for name in ("desktop-ci.yml", "desktop-release.yml"):
+            source = (root / ".github/workflows" / name).read_text(encoding="utf-8")
+            with self.subTest(workflow=name):
+                self.assertGreaterEqual(source.count("libgirepository1.0-dev"), 2)
+
     def test_pull_requests_check_only_and_main_pushes_build_artifacts(self):
         root = Path(__file__).resolve().parent.parent
         source = (root / ".github/workflows/desktop-ci.yml").read_text(encoding="utf-8")
