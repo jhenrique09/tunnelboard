@@ -38,6 +38,7 @@ const structuredMessages: Record<string, MessageId> = {
   'operation.certificate.saving': 'operation_certificate_saving',
   'operation.registration.removing': 'operation_registration_removing',
   'operation.service.preparing': 'operation_service_preparing',
+  'operation.service.installing': 'operation_service_installing',
   'operation.service.stopping': 'operation_service_stopping',
   'operation.service.removing': 'operation_service_removing',
   'operation.uninstall.disabling_autostart': 'operation_uninstall_disabling_autostart',

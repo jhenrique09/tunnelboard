@@ -213,6 +213,7 @@ type windowsResolver struct {
 	mutex           sync.Mutex
 	runner          windowsDNSRunner
 	active          bool
+	dirty           bool
 	interfaceName   string
 	resolverAddress string
 	domains         []string
@@ -235,11 +236,15 @@ func (resolver *windowsResolver) PolicyState() string {
 func (resolver *windowsResolver) Apply(metadata serviceconfig.Metadata) error {
 	resolver.mutex.Lock()
 	defer resolver.mutex.Unlock()
+	resolver.interfaceName = metadata.InterfaceName
+	resolver.resolverAddress = metadata.ResolverAddress
+	resolver.domains = append([]string(nil), metadata.ResolverDomains...)
+	resolver.dirty = true
 	result, err := resolver.runner.Run(windowsDNSRequest{
 		Action:          "apply",
-		InterfaceName:   metadata.InterfaceName,
-		ResolverAddress: metadata.ResolverAddress,
-		Domains:         metadata.ResolverDomains,
+		InterfaceName:   resolver.interfaceName,
+		ResolverAddress: resolver.resolverAddress,
+		Domains:         resolver.domains,
 	})
 	if errors.Is(err, errWindowsNRPTPolicy) {
 		return &service.ResolverError{
@@ -255,25 +260,29 @@ func (resolver *windowsResolver) Apply(metadata serviceconfig.Metadata) error {
 	if !result.Ready {
 		return errors.New("the Windows DNS client did not accept the TunnelBoard resolver")
 	}
-	resolver.interfaceName = metadata.InterfaceName
-	resolver.resolverAddress = metadata.ResolverAddress
-	resolver.domains = append([]string(nil), metadata.ResolverDomains...)
 	resolver.active = true
 	return nil
 }
 func (resolver *windowsResolver) Clear() error {
 	resolver.mutex.Lock()
+	defer resolver.mutex.Unlock()
+	if !resolver.dirty {
+		return nil
+	}
 	_, err := resolver.runner.Run(windowsDNSRequest{
 		Action:          "clear",
 		InterfaceName:   resolver.interfaceName,
 		ResolverAddress: resolver.resolverAddress,
 	})
+	if err != nil {
+		return err
+	}
 	resolver.active = false
+	resolver.dirty = false
 	resolver.interfaceName = ""
 	resolver.resolverAddress = ""
 	resolver.domains = nil
-	resolver.mutex.Unlock()
-	return err
+	return nil
 }
 func (resolver *windowsResolver) Ready(metadata serviceconfig.Metadata) bool {
 	resolver.mutex.Lock()

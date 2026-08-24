@@ -79,6 +79,24 @@ func TestWindowsResolverReportsPolicyFailureWithoutPretendingToBeReady(t *testin
 	if resolver.Ready(windowsMetadata()) {
 		t.Fatal("failed Windows policy was reported ready")
 	}
+	if err := resolver.Clear(); err != nil {
+		t.Fatal(err)
+	}
+	if len(runner.requests) != 2 || runner.requests[1].Action != "clear" || runner.requests[1].InterfaceName != "tunnelboard0" {
+		t.Fatalf("partial resolver application was not cleaned: %#v", runner.requests)
+	}
+}
+
+func TestWindowsResolverDoesNotTouchDNSBeforeManagingState(t *testing.T) {
+	runner := &fakeWindowsDNSRunner{results: map[string]windowsDNSResult{}}
+	resolver := newWindowsResolver(runner)
+
+	if err := resolver.Clear(); err != nil {
+		t.Fatal(err)
+	}
+	if len(runner.requests) != 0 {
+		t.Fatalf("fresh resolver changed Windows DNS state: %#v", runner.requests)
+	}
 }
 
 func TestWindowsResolverExposesReadOnlyPolicyAvailability(t *testing.T) {

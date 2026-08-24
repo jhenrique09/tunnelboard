@@ -1155,6 +1155,7 @@ class TunnelBoardApplication:
             settings = load_settings(self.config_path)
             provider = self.host_tun_provider_factory(settings)
             if provider.inspect().state in {"missing", "failed", "outdated"}:
+                update("installing_service", "operation.service.installing")
                 provider.install()
             try:
                 return self.route_activation.apply(self.config_path, update)

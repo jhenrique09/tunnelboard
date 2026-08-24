@@ -158,6 +158,7 @@
   "operation_certificate_saving": "Saving the gateway certificate accepted on first use",
   "operation_registration_removing": "Removing the local profile, credentials, and routes",
   "operation_service_preparing": "Preparing the native routing service",
+  "operation_service_installing": "Installing the routing service; approve UAC and wait for Windows to start it",
   "operation_service_stopping": "Stopping the native routing service",
   "operation_service_removing": "Removing the routing service; approve the native authorization prompt",
   "operation_uninstall_disabling_autostart": "Disabling start at login",
