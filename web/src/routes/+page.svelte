@@ -450,6 +450,7 @@
       failure = userFacingError(reason, t('settings_uninstall_failed'));
       settingsFailure = failure;
     } finally {
+      await refreshApplicationPreferences(false);
       savingPreferences = false;
     }
   }
