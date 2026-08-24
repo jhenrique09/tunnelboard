@@ -161,7 +161,7 @@
   "operation_service_stopping": "Parando o serviço nativo de roteamento",
   "operation_service_removing": "Removendo o serviço de roteamento; aprove a solicitação de autorização nativa",
   "operation_uninstall_disabling_autostart": "Desativando a inicialização com a sessão",
-  "operation_uninstall_removing_runtime": "Parando e removendo contêineres e imagens confiáveis do TunnelBoard",
+  "operation_uninstall_removing_runtime": "Parando e removendo contêineres configurados e imagens registradas pelo TunnelBoard",
   "operation_uninstall_removing_service": "Removendo o serviço de roteamento e a cópia protegida do sing-box; aprove a solicitação de autorização nativa",
   "operation_routes_checking_connections": "Verificando conexões VPN ativas",
   "operation_routes_validating": "Gerando e validando as rotas do sing-box",

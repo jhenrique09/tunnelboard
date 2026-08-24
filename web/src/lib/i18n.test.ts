@@ -121,4 +121,19 @@ describe('localized presentation helpers', () => {
     );
     expect(formatMessage('operation.completed')).toBe('Operação concluída');
   });
+
+  it('localizes every uninstall preparation phase', () => {
+    browserGlobals();
+    applyLocale('pt-BR');
+
+    expect(formatMessage('operation.uninstall.disabling_autostart')).toBe(
+      'Desativando a inicialização com a sessão'
+    );
+    expect(formatMessage('operation.uninstall.removing_runtime')).toBe(
+      'Parando e removendo contêineres configurados e imagens registradas pelo TunnelBoard'
+    );
+    expect(formatMessage('operation.uninstall.removing_service')).toContain(
+      'Removendo o serviço de roteamento'
+    );
+  });
 });

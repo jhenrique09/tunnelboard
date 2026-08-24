@@ -161,7 +161,7 @@
   "operation_service_stopping": "Stopping the native routing service",
   "operation_service_removing": "Removing the routing service; approve the native authorization prompt",
   "operation_uninstall_disabling_autostart": "Disabling start at login",
-  "operation_uninstall_removing_runtime": "Stopping and removing TunnelBoard containers and trusted images",
+  "operation_uninstall_removing_runtime": "Stopping and removing configured TunnelBoard containers and registered images",
   "operation_uninstall_removing_service": "Removing the routing service and protected sing-box copy; approve the native authorization prompt",
   "operation_routes_checking_connections": "Checking for active VPN connections",
   "operation_routes_validating": "Generating and validating sing-box routes",
