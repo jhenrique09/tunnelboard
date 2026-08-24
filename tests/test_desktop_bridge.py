@@ -269,6 +269,48 @@ class DesktopBridgeTestCase(unittest.TestCase):
         self.assertFalse(refused["ok"])
         self.assertEqual(opened, ["https://login.example.com/authorize"])
 
+    def test_connection_archive_uses_only_the_bounded_native_saver(self):
+        saved = []
+
+        def save_archive(filename, content):
+            saved.append((filename, content))
+            return True
+
+        bridge = DesktopBridge(
+            self.application,
+            owner="window-b",
+            session=DesktopSession("t" * 43),
+            archive_saver=save_archive,
+        )
+        try:
+            accepted = bridge.save_connection_archive(
+                bridge.session_token,
+                self.correlation,
+                "tunnelboard-connections.json",
+                '{"schema":"app.tunnelboard.connections"}\n',
+            )
+            refused = bridge.save_connection_archive(
+                bridge.session_token,
+                self.correlation,
+                "another-file.json",
+                "{}\n",
+            )
+        finally:
+            bridge.close()
+
+        self.assertTrue(accepted["ok"])
+        self.assertTrue(accepted["result"]["saved"])
+        self.assertFalse(refused["ok"])
+        self.assertEqual(
+            saved,
+            [
+                (
+                    "tunnelboard-connections.json",
+                    '{"schema":"app.tunnelboard.connections"}\n',
+                )
+            ],
+        )
+
     def test_upload_is_staged_bounded_consumed_and_removed(self):
         started = self.bridge.upload_begin(
             self.session.token,

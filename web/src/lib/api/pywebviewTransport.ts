@@ -15,6 +15,7 @@ interface BridgeEnvelope<T> {
 interface DesktopBridgeApi {
   handshake(correlation: string): Promise<BridgeEnvelope<{ token: string }>>;
   open_external(token: string, correlation: string, url: string): Promise<BridgeEnvelope<{ opened: boolean }>>;
+  save_connection_archive(token: string, correlation: string, filename: string, content: string): Promise<BridgeEnvelope<{ saved: boolean }>>;
   invoke(token: string, correlation: string, operation: OperationName, payload: OperationPayload): Promise<BridgeEnvelope<unknown>>;
   upload_begin(token: string, correlation: string, name: string, size: number, kind: 'profile' | 'support' | 'archive'): Promise<BridgeEnvelope<{ upload_id: string }>>;
   upload_chunk(token: string, correlation: string, uploadId: string, data: string, final: boolean): Promise<BridgeEnvelope<unknown>>;
@@ -88,6 +89,17 @@ export class PyWebViewTransport implements ApplicationTransport {
       );
       throw error;
     }
+  }
+
+  async saveFile(filename: string, content: string): Promise<boolean> {
+    return unwrap(
+      await this.desktop.api.save_connection_archive(
+        this.desktop.token,
+        correlation(),
+        filename,
+        content
+      )
+    ).saved;
   }
 
   private async upload(file: File, kind: 'profile' | 'support' | 'archive', active: string[]) {

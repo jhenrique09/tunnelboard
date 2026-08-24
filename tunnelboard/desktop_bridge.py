@@ -18,6 +18,7 @@ from .application_models import (
     UploadedFile,
 )
 from .clients import MAX_SUPPORT_FILES
+from .connection_archives import MAX_ARCHIVE_BYTES
 from .desktop_security import (
     DesktopSession,
     DesktopUploadStore,
@@ -41,6 +42,7 @@ class DesktopBridge:
         shells: DesktopShellManager | None = None,
         origin_checker: Callable[[], bool] | None = None,
         external_opener: Callable[[str], Any] = webbrowser.open,
+        archive_saver: Callable[[str, str], bool] | None = None,
         window_action: Callable[[str], Mapping[str, object]] | None = None,
         window_platform: str | None = None,
     ) -> None:
@@ -53,6 +55,7 @@ class DesktopBridge:
         self.shells = shells or DesktopShellManager(application.open_shell)
         self.origin_checker = origin_checker or (lambda: True)
         self.external_opener = external_opener
+        self.archive_saver = archive_saver
         self.window_action = window_action
         self.window_platform = window_platform
         self._operations: dict[str, Callable[[dict[str, Any]], Any]] = {
@@ -164,6 +167,26 @@ class DesktopBridge:
             return {"opened": True}
 
         return self._guarded(token, correlation_id, open_url)
+
+    def save_connection_archive(
+        self,
+        token: object,
+        correlation_id: object,
+        filename: object,
+        content: object,
+    ) -> dict[str, object]:
+        def save() -> dict[str, bool]:
+            if filename != "tunnelboard-connections.json":
+                raise TunnelBoardError("connection archive filename is invalid")
+            if not isinstance(content, str):
+                raise TunnelBoardError("connection archive content is invalid")
+            if not content or len(content.encode("utf-8")) > MAX_ARCHIVE_BYTES:
+                raise TunnelBoardError("connection archive size is invalid")
+            if self.archive_saver is None:
+                raise TunnelBoardError("connection archive saving is unavailable")
+            return {"saved": self.archive_saver(filename, content)}
+
+        return self._guarded(token, correlation_id, save)
 
     def upload_begin(
         self,

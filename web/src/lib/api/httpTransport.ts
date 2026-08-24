@@ -93,6 +93,20 @@ export function httpRequest(
   }
 }
 
+export async function saveBrowserFile(filename: string, content: string): Promise<boolean> {
+  if (typeof document === 'undefined') return false;
+  const url = URL.createObjectURL(new Blob([content], { type: 'application/json' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  link.hidden = true;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  globalThis.setTimeout(() => URL.revokeObjectURL(url), 0);
+  return true;
+}
+
 function withoutClient(payload: OperationPayload): OperationPayload {
   const { client: _client, ...body } = payload;
   return body;
@@ -124,6 +138,10 @@ export class HttpTransport implements ApplicationTransport, LegacyTransport {
     if (!response.ok) throw new ApiError(response.status, body);
     return body as T;
   }
+
+  saveFile(filename: string, content: string): Promise<boolean> {
+    return saveBrowserFile(filename, content);
+  }
 }
 
 export class LegacyTransportAdapter implements ApplicationTransport {
@@ -132,5 +150,9 @@ export class LegacyTransportAdapter implements ApplicationTransport {
   request<T>(operation: OperationName, payload: OperationPayload = {}): Promise<T> {
     const request = httpRequest(operation, payload);
     return this.legacy.send<T>(request.path, request.init);
+  }
+
+  saveFile(filename: string, content: string): Promise<boolean> {
+    return saveBrowserFile(filename, content);
   }
 }

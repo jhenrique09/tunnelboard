@@ -56,6 +56,13 @@ class DefaultApplicationTransport implements ApplicationTransport {
     );
     return this.selected.then((transport) => transport.request<T>(operation, payload));
   }
+
+  saveFile(filename: string, content: string): Promise<boolean> {
+    this.selected ??= resolveDesktopBootstrap().then((desktop) =>
+      desktop ? new PyWebViewTransport(desktop) : new HttpTransport()
+    );
+    return this.selected.then((transport) => transport.saveFile(filename, content));
+  }
 }
 
 export class TunnelBoardClient {
@@ -283,14 +290,17 @@ export class TunnelBoardClient {
     ).operation;
   }
 
-  exportConnections(
+  async exportConnections(
     connections: string[],
     includeCredentials: boolean
-  ): Promise<ConnectionArchiveExport> {
-    return this.request('export_connections', {
+  ): Promise<ConnectionArchiveExport | null> {
+    const archive = await this.request<ConnectionArchiveExport>('export_connections', {
       connections,
       include_credentials: includeCredentials
     });
+    return await this.transport.saveFile(archive.filename, archive.content)
+      ? archive
+      : null;
   }
 
   inspectConnectionArchive(archive: File): Promise<ConnectionArchiveInspection> {

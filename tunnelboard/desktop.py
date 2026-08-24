@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import platform
 import secrets
 import sys
+import tempfile
 import threading
 import traceback
 from pathlib import Path
@@ -36,6 +38,40 @@ from .tray import (
 
 DESKTOP_FRAGMENT = "tunnelboard_transport=pywebview"
 FRONTEND_LOAD_CHECK_DELAY_SECONDS = 0.5
+
+
+def save_desktop_file(
+    window: Any,
+    dialog_type: Any,
+    filename: str,
+    content: str,
+) -> bool:
+    """Save one generated archive through an explicit native destination dialog."""
+    if window is None:
+        raise TunnelBoardError("desktop window is unavailable")
+    selected = window.create_file_dialog(
+        dialog_type,
+        save_filename=filename,
+        file_types=("JSON files (*.json)",),
+    )
+    if not selected:
+        return False
+    selected_path = selected[0] if isinstance(selected, (list, tuple)) else selected
+    destination = Path(selected_path)
+    descriptor, temporary_name = tempfile.mkstemp(
+        prefix=f".{destination.name}.", dir=destination.parent
+    )
+    temporary = Path(temporary_name)
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8", newline="\n") as stream:
+            stream.write(content)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, destination)
+    except Exception:
+        temporary.unlink(missing_ok=True)
+        raise
+    return True
 
 
 def load_webview() -> Any:
@@ -254,6 +290,12 @@ class DesktopApplication:
                 self.application,
                 owner=secrets.token_urlsafe(24),
                 origin_checker=self._origin_allowed,
+                archive_saver=lambda filename, content: save_desktop_file(
+                    self.window,
+                    webview.FileDialog.SAVE,
+                    filename,
+                    content,
+                ),
                 window_action=self._control_window,
                 window_platform=desktop_window_platform(),
             )

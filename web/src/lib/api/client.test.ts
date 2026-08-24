@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { TunnelBoardClient, type Transport } from './client';
+import type { ApplicationTransport, OperationName, OperationPayload } from './transport';
 
 class RecordingTransport implements Transport {
   calls: Array<{ path: string; init?: RequestInit }> = [];
@@ -57,6 +58,32 @@ class RecordingTransport implements Transport {
 }
 
 describe('TunnelBoardClient', () => {
+  it('saves exports through the selected transport and preserves cancellation', async () => {
+    const archive = {
+      filename: 'tunnelboard-connections.json',
+      content: '{}\n',
+      secret_key: null
+    };
+    const saves: Array<[string, string]> = [];
+    let allowSave = true;
+    const transport: ApplicationTransport = {
+      request: async <T>(_operation: OperationName, _payload?: OperationPayload) => archive as T,
+      saveFile: async (filename, content) => {
+        saves.push([filename, content]);
+        return allowSave;
+      }
+    };
+    const client = new TunnelBoardClient(transport);
+
+    await expect(client.exportConnections(['alpha'], false)).resolves.toEqual(archive);
+    allowSave = false;
+    await expect(client.exportConnections(['alpha'], false)).resolves.toBeNull();
+    expect(saves).toEqual([
+      ['tunnelboard-connections.json', '{}\n'],
+      ['tunnelboard-connections.json', '{}\n']
+    ]);
+  });
+
   it('retains container runtime availability with the connection snapshot', async () => {
     const transport = new RecordingTransport();
     const client = new TunnelBoardClient(transport);

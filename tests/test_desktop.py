@@ -17,6 +17,7 @@ from tunnelboard.desktop import (
     desktop_window_platform,
     frozen_diagnostics,
     maximize_desktop_window,
+    save_desktop_file,
 )
 from tunnelboard.desktop_logging import desktop_output
 from tunnelboard.errors import TunnelBoardError
@@ -65,6 +66,8 @@ class FakeWindow:
         self.height = 820
         self.page_title = "TunnelBoard · Connections"
         self.loaded_urls = []
+        self.file_dialog_result = None
+        self.file_dialog_calls = []
 
     def get_current_url(self):
         return self.url
@@ -99,8 +102,14 @@ class FakeWindow:
     def load_url(self, url):
         self.loaded_urls.append(url)
 
+    def create_file_dialog(self, dialog_type, **options):
+        self.file_dialog_calls.append((dialog_type, options))
+        return self.file_dialog_result
+
 
 class FakeWebView:
+    FileDialog = SimpleNamespace(SAVE="save")
+
     def __init__(self, load_count=1):
         self.created = None
         self.window = None
@@ -207,6 +216,44 @@ class DesktopApplicationTestCase(unittest.TestCase):
         monitor = DesktopMonitor(SimpleNamespace())
 
         self.assertEqual(monitor.interval, 3.0)
+
+    def test_native_save_dialog_writes_atomically_and_honors_cancellation(self):
+        window = FakeWindow("file:///index.html")
+        destination = self.root / "saved-connections.json"
+        window.file_dialog_result = (str(destination),)
+
+        self.assertTrue(
+            save_desktop_file(
+                window,
+                "save",
+                "tunnelboard-connections.json",
+                "{}\n",
+            )
+        )
+        self.assertEqual(destination.read_text(encoding="utf-8"), "{}\n")
+        self.assertEqual(
+            window.file_dialog_calls,
+            [
+                (
+                    "save",
+                    {
+                        "save_filename": "tunnelboard-connections.json",
+                        "file_types": ("JSON files (*.json)",),
+                    },
+                )
+            ],
+        )
+
+        window.file_dialog_result = None
+        self.assertFalse(
+            save_desktop_file(
+                window,
+                "save",
+                "tunnelboard-connections.json",
+                "changed\n",
+            )
+        )
+        self.assertEqual(destination.read_text(encoding="utf-8"), "{}\n")
 
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()

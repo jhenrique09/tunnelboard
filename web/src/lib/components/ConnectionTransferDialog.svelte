@@ -44,21 +44,12 @@
       : selected.filter((item) => item !== name);
   }
 
-  function download(filename: string, content: string) {
-    const url = URL.createObjectURL(new Blob([content], { type: 'application/json' }));
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = filename;
-    link.click();
-    URL.revokeObjectURL(url);
-  }
-
   async function exportSelected() {
     busy = true;
     error = '';
     try {
       const result = await client.exportConnections(selected, includeCredentials);
-      download(result.filename, result.content);
+      if (!result) return;
       revealedKey = result.secret_key ?? '';
       if (!revealedKey) close();
     } catch (reason) {

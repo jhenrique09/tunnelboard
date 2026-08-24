@@ -79,6 +79,24 @@ describe('PyWebViewTransport', () => {
     );
   });
 
+  it('saves an exported archive through the authenticated native dialog', async () => {
+    const save = vi.fn(async () => envelope({ saved: true }));
+    const api = {
+      save_connection_archive: save
+    } as unknown as DesktopBootstrap['api'];
+    const transport = new PyWebViewTransport({ token: 'session-token', api });
+
+    await expect(
+      transport.saveFile('tunnelboard-connections.json', '{}\n')
+    ).resolves.toBe(true);
+    expect(save).toHaveBeenCalledWith(
+      'session-token',
+      expect.any(String),
+      'tunnelboard-connections.json',
+      '{}\n'
+    );
+  });
+
   it('waits until pywebview has injected the handshake method', async () => {
     const originalWindow = globalThis.window;
     const bridgeWindow = new EventTarget() as Window;
