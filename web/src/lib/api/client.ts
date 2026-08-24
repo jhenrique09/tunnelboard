@@ -2,6 +2,8 @@ import type {
   AuthMethod,
   ApplicationPreferences,
   ComposeLogs,
+  ConnectionArchiveExport,
+  ConnectionArchiveInspection,
   CredentialUpdate,
   DriverInfo,
   DiagnosticResult,
@@ -271,6 +273,36 @@ export class TunnelBoardClient {
       await this.request<{ operation: OperationRecord }>('remove_vpn', {
         client,
         confirm_name: confirmName
+      })
+    ).operation;
+  }
+
+  exportConnections(
+    connections: string[],
+    includeCredentials: boolean
+  ): Promise<ConnectionArchiveExport> {
+    return this.request('export_connections', {
+      connections,
+      include_credentials: includeCredentials
+    });
+  }
+
+  inspectConnectionArchive(archive: File): Promise<ConnectionArchiveInspection> {
+    return this.request('inspect_connection_archive', { archive });
+  }
+
+  async importConnections(
+    archive: File,
+    connections: string[],
+    secretKey: string,
+    restoreCredentials: boolean
+  ): Promise<OperationRecord> {
+    return (
+      await this.request<{ operation: OperationRecord }>('import_connections', {
+        archive,
+        connections,
+        secret_key: secretKey,
+        restore_credentials: restoreCredentials
       })
     ).operation;
   }

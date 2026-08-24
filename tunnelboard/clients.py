@@ -49,6 +49,7 @@ class ClientImport:
     driver: str = DEFAULT_DRIVER
     authentication: str | None = None
     driver_options: Mapping[str, Any] = field(default_factory=dict)
+    configuration: Mapping[str, Any] | None = None
 
     @property
     def descriptor(self):
@@ -683,6 +684,14 @@ class ClientService:
             "test_hosts": [],
             "databases": [],
         }
+        if imported.configuration is not None:
+            entry = json.loads(json.dumps(dict(imported.configuration)))
+            entry["name"] = imported.name
+            entry["index"] = index
+            entry["driver"] = kind
+            entry["authentication"] = authentication.value
+            entry["driver_config"] = dict(imported.driver_options)
+            entry.pop("credential_ref", None)
         credential_reference: str | None = None
         if imported.username:
             credential_reference = new_credential_reference()

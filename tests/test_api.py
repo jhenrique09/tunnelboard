@@ -782,6 +782,88 @@ class OnboardingApiTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(vpns.json()["items"][0]["credentials_configured"])
         self.assertEqual(vpns.json()["items"][0]["status"], "connected")
 
+    async def test_json_archive_encrypts_credentials_and_overwrites_selected_connection(self):
+        created = await self.client.post(
+            "/api/v1/vpns",
+            data={"name": "alpha", "username": "alice", "password": "private-password"},
+            files={
+                "profile": (
+                    "alpha.ovpn",
+                    b"client\nremote 203.0.113.10 1194\nauth-user-pass\n",
+                )
+            },
+            headers=self.headers,
+        )
+        operation_id = created.json()["operation"]["id"]
+        for _ in range(100):
+            operation = await self.client.get(f"/api/v1/operations/{operation_id}")
+            if operation.json()["status"] in {"succeeded", "failed"}:
+                break
+            await asyncio.sleep(0.01)
+        self.assertEqual(operation.json()["status"], "succeeded")
+
+        exported = await self.client.post(
+            "/api/v1/connections/export",
+            json={"connections": ["alpha"], "include_credentials": True},
+            headers=self.headers,
+        )
+        self.assertEqual(exported.status_code, 200)
+        archive = exported.json()["content"]
+        key = exported.json()["secret_key"]
+        self.assertEqual(json.loads(archive)["connections"][0]["credential"]["username"], "alice")
+        self.assertNotIn("private-password", archive)
+        self.assertIsInstance(key, str)
+
+        inspected = await self.client.post(
+            "/api/v1/connections/import/inspect",
+            files={"archive": ("connections.json", archive, "application/json")},
+            headers=self.headers,
+        )
+        self.assertEqual(
+            inspected.json(),
+            {
+                "connections": [
+                    {"name": "alpha", "conflict": True, "credentials_encrypted": True}
+                ],
+                "requires_key": True,
+            },
+        )
+
+        invalid = await self.client.post(
+            "/api/v1/connections/import",
+            data={
+                "connections": '["alpha"]',
+                "secret_key": "invalid",
+                "restore_credentials": "true",
+            },
+            files={"archive": ("connections.json", archive, "application/json")},
+            headers=self.headers,
+        )
+        self.assertEqual(invalid.status_code, 400)
+        self.assertEqual(invalid.json()["code"], "error.archive_key_invalid")
+
+        imported = await self.client.post(
+            "/api/v1/connections/import",
+            data={
+                "connections": '["alpha"]',
+                "secret_key": key,
+                "restore_credentials": "true",
+            },
+            files={"archive": ("connections.json", archive, "application/json")},
+            headers=self.headers,
+        )
+        self.assertEqual(imported.status_code, 202)
+        operation_id = imported.json()["operation"]["id"]
+        for _ in range(100):
+            operation = await self.client.get(f"/api/v1/operations/{operation_id}")
+            if operation.json()["status"] in {"succeeded", "failed"}:
+                break
+            await asyncio.sleep(0.01)
+        self.assertEqual(operation.json()["status"], "succeeded")
+        self.assertEqual(operation.json()["result"]["overwritten"], ["alpha"])
+        self.assertIn(("remove", "alpha"), self.containers.calls)
+        self.assertIn("alpha", self.containers.purged)
+
     async def test_stopped_runtime_keeps_status_readable_and_rejects_onboarding(self):
         self.containers.runtime = RuntimeAvailability(
             "stopped",

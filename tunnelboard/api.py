@@ -18,7 +18,7 @@ from starlette.staticfiles import StaticFiles
 
 from .app_paths import ApplicationPaths, DEFAULT_PATHS
 from .application import API_VERSION, TunnelBoardApplication, validated_driver_options
-from .application_models import CreateVpnInput, RouteEditInput, RouteInput, UpdateVpnInput, UploadedFile
+from .application_models import CreateVpnInput, ImportConnectionsInput, RouteEditInput, RouteInput, UpdateVpnInput, UploadedFile
 from .clients import MAX_BUNDLE_BYTES, MAX_PROFILE_BYTES, MAX_SUPPORT_FILES
 from .containers import DEFAULT_LOG_TAIL, MAX_LOG_TAIL, ContainerService
 from .core import DEFAULT_CONFIG
@@ -33,7 +33,7 @@ from .runtime import ContainerRuntimeUnavailableError, resolve_runtime
 from .services import DEFAULT_SERVICE_LOG_TAIL, MAX_SERVICE_LOG_TAIL
 
 
-MAX_REQUEST_BYTES = 12 * 1024 * 1024
+MAX_REQUEST_BYTES = 65 * 1024 * 1024
 MAX_DRIVER_CONFIG_BYTES = 8 * 1024
 MUTATING_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1"}
@@ -71,6 +71,12 @@ class PrerequisiteRequest(BaseModel):
 class RemoveVpnRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     confirm_name: str = Field(min_length=1, max_length=63)
+
+
+class ExportConnectionsRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    connections: list[str] = Field(min_length=1, max_length=256)
+    include_credentials: bool = False
 
 
 class AuthSubmitRequest(BaseModel):
@@ -334,6 +340,44 @@ def create_app(
     @app.get(f"/api/{API_VERSION}/vpns")
     def list_vpns():
         return domain.vpn_snapshot()
+
+    @app.post(f"/api/{API_VERSION}/connections/export")
+    def export_connections(payload: ExportConnectionsRequest):
+        return domain.export_connections(
+            tuple(payload.connections), payload.include_credentials
+        )
+
+    @app.post(f"/api/{API_VERSION}/connections/import/inspect")
+    async def inspect_connection_archive(archive: UploadFile = File()):
+        content = await archive.read(MAX_REQUEST_BYTES + 1)
+        return await asyncio.to_thread(
+            domain.inspect_connection_archive,
+            UploadedFile(archive.filename or "", content),
+        )
+
+    @app.post(f"/api/{API_VERSION}/connections/import", status_code=status.HTTP_202_ACCEPTED)
+    async def import_connections(
+        archive: UploadFile = File(),
+        connections: str = Form(max_length=16 * 1024),
+        secret_key: str = Form(default="", max_length=128),
+        restore_credentials: bool = Form(default=True),
+    ):
+        try:
+            selected = json.loads(connections)
+        except json.JSONDecodeError as error:
+            raise TunnelBoardError("connections must be a JSON array") from error
+        if not isinstance(selected, list) or not all(isinstance(item, str) for item in selected):
+            raise TunnelBoardError("connections must be a JSON array of names")
+        content = await archive.read(MAX_REQUEST_BYTES + 1)
+        return await asyncio.to_thread(
+            domain.import_connections,
+            ImportConnectionsInput(
+                UploadedFile(archive.filename or "", content),
+                tuple(selected),
+                secret_key,
+                restore_credentials,
+            ),
+        )
 
     @app.get(f"/api/{API_VERSION}/vpns/events")
     def wait_for_vpn_status(after: int = Query(default=0, ge=0, le=2_147_483_647)):

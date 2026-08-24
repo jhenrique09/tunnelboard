@@ -14,7 +14,7 @@ from typing import Callable, Mapping
 from tunnelboard_tunnel_contract import Challenge, ContractError, Observation
 
 from .app_paths import ApplicationPaths, DEFAULT_PATHS, RuntimeEnvironment
-from .application_models import CreateVpnInput, RouteEditInput, RouteInput, UpdateVpnInput
+from .application_models import CreateVpnInput, ImportConnectionsInput, RouteEditInput, RouteInput, UpdateVpnInput, UploadedFile
 from .auth import AuthCoordinator, challenge_view
 from .build import ensure_image, image_trust
 from .clients import (
@@ -25,6 +25,7 @@ from .clients import (
     ClientImport,
     ClientService,
     ClientUpdate,
+    next_client_index,
 )
 from .containers import (
     DEFAULT_LOG_TAIL,
@@ -32,11 +33,13 @@ from .containers import (
     ContainerObservation,
     ContainerService,
 )
+from .connection_archives import ConnectionArchiveService
 from .credentials import CredentialStore, create_credential_store
 from .core import (
     Client,
     ensure_local_config,
     load_settings,
+    parse_clients,
     sing_box_service_state,
 )
 from .diagnostics import ContainerDiagnosticService
@@ -208,6 +211,9 @@ class TunnelBoardApplication:
             self.repository,
             ClientFileStore(paths.data_root),
             self.credential_store,
+        )
+        self.connection_archives = ConnectionArchiveService(
+            self.repository, self.clients.files.clients_root, self.credential_store
         )
         self.prerequisite_checker = (
             functools.partial(
@@ -712,6 +718,90 @@ class TunnelBoardApplication:
         return {
             "operation": self._submit_operation(
                 "create_vpn", self._creation(imported), tray_activity=True
+            ).to_dict()
+        }
+
+    def export_connections(
+        self, connections: tuple[str, ...], include_credentials: bool
+    ) -> dict[str, object]:
+        return self.connection_archives.export(connections, include_credentials)
+
+    def inspect_connection_archive(self, archive: UploadedFile) -> dict[str, object]:
+        return self.connection_archives.inspect(archive.content)
+
+    def import_connections(self, input_value: ImportConnectionsInput) -> dict[str, object]:
+        archive = self.connection_archives.parse(input_value.archive.content)
+        selected_names = input_value.connections
+        if not selected_names or len(set(selected_names)) != len(selected_names):
+            raise TunnelBoardError("at least one unique connection must be selected")
+        by_name = {item.name: item for item in archive.connections}
+        if any(name not in by_name for name in selected_names):
+            raise TunnelBoardError("an imported connection selection is invalid")
+        imported = tuple(
+            self.connection_archives.imported_connection(
+                by_name[name], input_value.secret_key, input_value.restore_credentials
+            )
+            for name in selected_names
+        )
+        candidate = json.loads(json.dumps(self.repository.read()))
+        candidate["clients"] = [
+            entry
+            for entry in candidate.get("clients", [])
+            if not (
+                isinstance(entry, dict) and entry.get("name") in selected_names
+            )
+        ]
+        for item in imported:
+            entry = json.loads(json.dumps(dict(item.configuration or {})))
+            entry["name"] = item.name
+            entry["index"] = next_client_index(candidate)
+            entry.pop("credential_ref", None)
+            candidate["clients"].append(entry)
+        parse_clients(candidate["clients"])
+        # Validate every profile bundle before removing any existing connection.
+        # The real transaction stages again because preflight material is disposable
+        # and must never survive as an alternative source of truth.
+        for item in imported:
+            staging = self.clients.files.stage(item)
+            self.clients.files.discard(staging)
+        settings = load_settings(self.config_path)
+        existing = {client.name: client for client in settings.clients}
+        conflicts = tuple(name for name in selected_names if name in existing)
+        if conflicts:
+            self.require_container_runtime(settings)
+
+        def work(update):
+            warnings: list[str] = []
+            for item in imported:
+                current_settings = load_settings(self.config_path)
+                current = next(
+                    (client for client in current_settings.clients if client.name == item.name),
+                    None,
+                )
+                if current is not None:
+                    update("removing_container", "operation.container.removing")
+                    self.containers.remove(current_settings, current, purge_state=True)
+                    _removed, removed_warnings = self.clients.remove(item.name)
+                    warnings.extend(removed_warnings)
+                    self.states.delete(item.name)
+                update(
+                    "importing_connection",
+                    "operation.connection.importing",
+                    {"name": item.name},
+                )
+                _created, created_warnings = self.clients.create(item)
+                warnings.extend(created_warnings)
+                self._set_connection_expected(item.name, False)
+            return {
+                "connections": list(selected_names),
+                "overwritten": list(conflicts),
+                "credentials_restored": input_value.restore_credentials,
+                "warnings": warnings,
+            }
+
+        return {
+            "operation": self._submit_operation(
+                "import_connections", work, tray_activity=True
             ).to_dict()
         }
 

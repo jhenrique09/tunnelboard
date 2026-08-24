@@ -1,0 +1,206 @@
+<script lang="ts">
+  import { Download, Upload, X } from '@lucide/svelte';
+  import { untrack } from 'svelte';
+  import { ApiError, type TunnelBoardClient } from '$lib/api/client';
+  import type { ConnectionArchiveInspection, OperationRecord, VpnSummary } from '$lib/api/types';
+  import { t } from '$lib/i18n';
+  import { userFacingError } from '$lib/userError';
+
+  let {
+    mode,
+    vpns,
+    client,
+    onclose,
+    onimported
+  }: {
+    mode: 'export' | 'import';
+    vpns: VpnSummary[];
+    client: TunnelBoardClient;
+    onclose: () => void;
+    onimported: (operation: OperationRecord) => void;
+  } = $props();
+
+  let selected = $state<string[]>(
+    untrack(() => mode === 'export' ? vpns.map((vpn) => vpn.id) : [])
+  );
+  let includeCredentials = $state(false);
+  let secretKey = $state('');
+  let revealedKey = $state('');
+  let archive = $state<File | null>(null);
+  let inspection = $state<ConnectionArchiveInspection | null>(null);
+  let busy = $state(false);
+  let error = $state('');
+  let invalidKey = $state(false);
+
+  function close() {
+    revealedKey = '';
+    secretKey = '';
+    onclose();
+  }
+
+  function toggle(name: string, checked: boolean) {
+    selected = checked
+      ? [...selected, name]
+      : selected.filter((item) => item !== name);
+  }
+
+  function download(filename: string, content: string) {
+    const url = URL.createObjectURL(new Blob([content], { type: 'application/json' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    link.click();
+    URL.revokeObjectURL(url);
+  }
+
+  async function exportSelected() {
+    busy = true;
+    error = '';
+    try {
+      const result = await client.exportConnections(selected, includeCredentials);
+      download(result.filename, result.content);
+      revealedKey = result.secret_key ?? '';
+      if (!revealedKey) close();
+    } catch (reason) {
+      error = userFacingError(reason, t('transfer_export_failed'));
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function chooseArchive(event: Event) {
+    const input = event.currentTarget as HTMLInputElement;
+    archive = input.files?.[0] ?? null;
+    inspection = null;
+    selected = [];
+    secretKey = '';
+    invalidKey = false;
+    error = '';
+    if (!archive) return;
+    busy = true;
+    try {
+      inspection = await client.inspectConnectionArchive(archive);
+      selected = inspection.connections.map((item) => item.name);
+    } catch (reason) {
+      error = userFacingError(reason, t('transfer_import_invalid'));
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function importSelected(restoreCredentials = true) {
+    if (!archive) return;
+    busy = true;
+    error = '';
+    invalidKey = false;
+    try {
+      const operation = await client.importConnections(
+        archive,
+        selected,
+        secretKey.trim(),
+        restoreCredentials
+      );
+      secretKey = '';
+      onimported(operation);
+      close();
+    } catch (reason) {
+      if (reason instanceof ApiError && reason.body.code === 'error.archive_key_invalid') {
+        invalidKey = true;
+        error = t('transfer_key_invalid');
+      } else {
+        error = userFacingError(reason, t('transfer_import_failed'));
+      }
+    } finally {
+      busy = false;
+    }
+  }
+</script>
+
+<svelte:window onkeydown={(event) => event.key === 'Escape' && !busy && close()} />
+
+<div class="scrim" role="presentation">
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="transfer-title">
+    <header>
+      <div>
+        <p class="eyebrow">{t('transfer_eyebrow')}</p>
+        <h2 id="transfer-title">{t(mode === 'export' ? 'transfer_export_title' : 'transfer_import_title')}</h2>
+      </div>
+      <button class="icon-button" disabled={busy} aria-label={t('common_close')} onclick={close}><X size={16} /></button>
+    </header>
+
+    <div class="body">
+      {#if mode === 'export'}
+        {#if revealedKey}
+          <div class="key-warning" role="status">
+            <strong>{t('transfer_key_title')}</strong>
+            <p>{t('transfer_key_once')}</p>
+            <output>{revealedKey}</output>
+          </div>
+        {:else}
+          <p>{t('transfer_export_description')}</p>
+          <fieldset>
+            <legend>{t('transfer_select_connections')}</legend>
+            {#each vpns as vpn (vpn.id)}
+              <label class="choice"><input type="checkbox" checked={selected.includes(vpn.id)} onchange={(event) => toggle(vpn.id, event.currentTarget.checked)} /> <span>{vpn.name}</span></label>
+            {/each}
+          </fieldset>
+          <label class="choice credential"><input type="checkbox" bind:checked={includeCredentials} /> <span><strong>{t('transfer_include_credentials')}</strong><small>{t('transfer_credentials_help')}</small></span></label>
+        {/if}
+      {:else}
+        <p>{t('transfer_import_description')}</p>
+        <label class="file-field">{t('transfer_json_file')}<input type="file" accept="application/json,.json" disabled={busy} onchange={chooseArchive} /></label>
+        {#if inspection}
+          <fieldset>
+            <legend>{t('transfer_select_connections')}</legend>
+            {#each inspection.connections as item (item.name)}
+              <label class="choice"><input type="checkbox" checked={selected.includes(item.name)} onchange={(event) => toggle(item.name, event.currentTarget.checked)} /> <span>{item.name}{#if item.conflict}<small class="warning">{t('transfer_will_overwrite')}</small>{/if}</span></label>
+            {/each}
+          </fieldset>
+          {#if inspection.requires_key}
+            <label>{t('transfer_secret_key')}<input type="password" autocomplete="off" bind:value={secretKey} disabled={busy} /></label>
+          {/if}
+        {/if}
+      {/if}
+      {#if error}<p class="error" role="alert">{error}</p>{/if}
+      {#if invalidKey}<p class="warning-box">{t('transfer_without_passwords_question')}</p>{/if}
+    </div>
+
+    <footer>
+      {#if revealedKey}
+        <button class="button" onclick={close}>{t('transfer_key_saved')}</button>
+      {:else}
+        <button class="button secondary" disabled={busy} onclick={close}>{t('common_cancel')}</button>
+        {#if invalidKey}
+          <button class="button secondary" disabled={busy} onclick={() => importSelected(false)}>{t('transfer_continue_without_passwords')}</button>
+        {/if}
+        <button class="button" disabled={busy || selected.length === 0 || (mode === 'import' && !inspection)} onclick={() => mode === 'export' ? exportSelected() : importSelected(true)}>
+          {#if mode === 'export'}<Download size={15} />{:else}<Upload size={15} />{/if}
+          {t(mode === 'export' ? 'transfer_export_action' : 'transfer_import_action')}
+        </button>
+      {/if}
+    </footer>
+  </div>
+</div>
+
+<style>
+  .scrim { position: fixed; inset: 0; z-index: 70; display: grid; place-items: center; padding: 1rem; }
+  .dialog { width: min(38rem, 100%); max-height: calc(100vh - 2rem); overflow: auto; }
+  header, footer { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+  footer { justify-content: flex-end; }
+  .body { display: grid; gap: 1rem; }
+  .body > p { margin: 0; color: var(--ink2); font-size: 0.84rem; line-height: 1.5; }
+  fieldset { display: grid; gap: 0.4rem; max-height: 17rem; margin: 0; padding: 0.75rem; overflow: auto; border: 1px solid var(--line); border-radius: 10px; }
+  legend { padding: 0 0.35rem; color: var(--ink2); font-size: 0.8rem; }
+  .choice { display: flex; align-items: flex-start; gap: 0.6rem; padding: 0.4rem; font-size: 0.84rem; }
+  .choice input { width: 1rem; min-height: 1rem; margin: 0.15rem 0 0; }
+  .choice span { display: grid; gap: 0.2rem; }
+  .choice small { color: var(--ink3); font-size: 0.74rem; font-weight: 400; }
+  .choice small.warning { color: var(--warn); }
+  .credential { padding: 0.7rem; border-radius: 10px; background: var(--sunk); }
+  .file-field, .body > label { display: grid; gap: 0.4rem; color: var(--ink2); font-size: 0.8rem; }
+  .error { color: var(--danger) !important; }
+  .warning-box, .key-warning { padding: 0.8rem; border: 1px solid color-mix(in srgb, var(--warn) 35%, transparent); border-radius: 10px; background: color-mix(in srgb, var(--warn) 7%, var(--card)); }
+  .key-warning { display: grid; gap: 0.65rem; }
+  .key-warning p { margin: 0; color: var(--ink2); font-size: 0.82rem; line-height: 1.5; }
+  output { padding: 0.75rem; overflow-wrap: anywhere; border: 1px solid var(--line2); border-radius: 8px; background: var(--paper); font-family: ui-monospace, monospace; user-select: all; }
+</style>

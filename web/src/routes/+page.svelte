@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { ChevronDown, ChevronRight, Info, Network, Plus, RefreshCw, Route as RouteIcon, Settings, Wrench } from '@lucide/svelte';
+  import { ChevronDown, ChevronRight, Download, Info, Network, Plus, RefreshCw, Route as RouteIcon, Settings, Upload, Wrench } from '@lucide/svelte';
   import { TunnelBoardClient } from '$lib/api/client';
   import type {
     AuthChallenge,
@@ -24,6 +24,7 @@
   import ComposeLogsDialog from '$lib/components/ComposeLogsDialog.svelte';
   import ConfirmationDialog from '$lib/components/ConfirmationDialog.svelte';
   import ConnectionSettingsDialog from '$lib/components/ConnectionSettingsDialog.svelte';
+  import ConnectionTransferDialog from '$lib/components/ConnectionTransferDialog.svelte';
   import GatewayCertificateDialog from '$lib/components/GatewayCertificateDialog.svelte';
   import DiagnosticsDialog from '$lib/components/DiagnosticsDialog.svelte';
   import ConnectionWizard from '$lib/components/ConnectionWizard.svelte';
@@ -72,6 +73,7 @@
   let logReason = $state('');
   let showServiceLogs = $state(false);
   let showWizard = $state(false);
+  let transferMode = $state<'export' | 'import' | null>(null);
   let drivers = $state<DriverInfo[]>([]);
   let hostTun = $state<HostTunProvider | null>(null);
   let challenge = $state<AuthChallenge | null>(null);
@@ -749,6 +751,18 @@
     await load();
   }
 
+  async function connectionsImported(operation: OperationRecord) {
+    const completed = await waitForOperation(operation, t('transfer_import_failed'));
+    if (completed) {
+      noticeTitle = t('transfer_import_complete_title');
+      notice = t('transfer_import_complete', {
+        count: Array.isArray(completed.result?.connections)
+          ? completed.result.connections.length
+          : 0
+      });
+    }
+  }
+
   async function waitForOperation(
     operation: OperationRecord,
     operationFailureTitle = t('operation_failed'),
@@ -1027,6 +1041,9 @@
               aria-busy={loadingPreferences}
               onclick={openApplicationSettings}
             ><span class="menu-label"><Settings size={15} /> {t('settings_title')}</span></button>
+            <div class="menu-separator"></div>
+            <button disabled={vpns.length === 0 || connectionActionsBusy} onclick={() => { applicationMenuOpen = false; transferMode = 'export'; }}><span class="menu-label"><Download size={15} /> {t('transfer_export_title')}</span></button>
+            <button disabled={connectionActionsBusy} onclick={() => { applicationMenuOpen = false; transferMode = 'import'; }}><span class="menu-label"><Upload size={15} /> {t('transfer_import_title')}</span></button>
             <div class="menu-separator"></div>
             <button disabled title={t('page_updates_future')}><span class="menu-label"><RefreshCw size={15} /> {t('page_check_updates')}</span></button>
             <button onclick={() => { applicationMenuOpen = false; aboutOpen = true; }}><span class="menu-label"><Info size={15} /> {t('about_title')}</span></button>
@@ -1330,6 +1347,16 @@
 
 {#if showWizard}
   <ConnectionWizard {client} {drivers} onclose={() => (showWizard = false)} oncreated={vpnCreated} />
+{/if}
+
+{#if transferMode}
+  <ConnectionTransferDialog
+    mode={transferMode}
+    {vpns}
+    {client}
+    onclose={() => (transferMode = null)}
+    onimported={(operation) => void connectionsImported(operation)}
+  />
 {/if}
 
 {#if challenge}

@@ -58,6 +58,23 @@ export interface ApplicationPreferences {
   locale: 'system' | 'en' | 'pt-BR';
 }
 
+export interface ConnectionArchiveExport {
+  filename: string;
+  content: string;
+  secret_key: string | null;
+}
+
+export interface ConnectionArchiveEntry {
+  name: string;
+  conflict: boolean;
+  credentials_encrypted: boolean;
+}
+
+export interface ConnectionArchiveInspection {
+  connections: ConnectionArchiveEntry[];
+  requires_key: boolean;
+}
+
 /**
  * One entry of GET /api/v1/drivers. `available` is computed from the prerequisite
  * probe, so an unavailable driver is rendered disabled with its reason rather than

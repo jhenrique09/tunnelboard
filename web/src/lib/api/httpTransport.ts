@@ -29,6 +29,17 @@ function form(payload: OperationPayload, update: boolean): FormData {
   return value;
 }
 
+function archiveForm(payload: OperationPayload, inspect: boolean): FormData {
+  const value = new FormData();
+  if (payload.archive instanceof File) value.set('archive', payload.archive);
+  if (!inspect) {
+    value.set('connections', JSON.stringify(payload.connections ?? []));
+    value.set('secret_key', String(payload.secret_key ?? ''));
+    value.set('restore_credentials', String(payload.restore_credentials ?? true));
+  }
+  return value;
+}
+
 export function httpRequest(
   operation: OperationName,
   payload: OperationPayload = {}
@@ -60,6 +71,9 @@ export function httpRequest(
         : { path: `/api/v1/vpns/${client}/${action}`, init: { method: 'POST' } };
     }
     case 'remove_vpn': return { path: `/api/v1/vpns/${client}`, init: json('DELETE', { confirm_name: payload.confirm_name }) };
+    case 'export_connections': return { path: '/api/v1/connections/export', init: json('POST', payload) };
+    case 'inspect_connection_archive': return { path: '/api/v1/connections/import/inspect', init: { method: 'POST', body: archiveForm(payload, true) } };
+    case 'import_connections': return { path: '/api/v1/connections/import', init: { method: 'POST', body: archiveForm(payload, false) } };
     case 'submit_auth': return { path: `/api/v1/vpns/${client}/auth/${challenge}/submit`, init: json('POST', { fields: payload.fields }) };
     case 'cancel_auth': return { path: `/api/v1/vpns/${client}/auth/${challenge}/cancel`, init: { method: 'POST' } };
     case 'confirm_gateway_certificate': return { path: `/api/v1/vpns/${client}/gateway-certificate/${challenge}/confirm`, init: json('POST', { gateway_certificate_sha256: payload.digest }) };

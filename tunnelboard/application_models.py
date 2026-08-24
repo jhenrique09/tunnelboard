@@ -43,6 +43,14 @@ class UpdateVpnInput:
     support_files: tuple[UploadedFile, ...] = ()
 
 
+@dataclass(frozen=True, repr=False)
+class ImportConnectionsInput:
+    archive: UploadedFile
+    connections: tuple[str, ...]
+    secret_key: str = ""
+    restore_credentials: bool = True
+
+
 @dataclass(frozen=True)
 class RouteInput:
     kind: RouteKind

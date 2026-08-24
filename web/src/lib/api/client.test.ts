@@ -31,6 +31,9 @@ class RecordingTransport implements Transport {
     if (path === '/api/v1/vpns/alpha' && init?.method === 'DELETE') {
       return { operation: { id: 'remove-1' } } as T;
     }
+    if (path === '/api/v1/connections/import' && init?.method === 'POST') {
+      return { operation: { id: 'import-1' } } as T;
+    }
     if (path.startsWith('/api/v1/routes/apply')) {
       return { operation: { id: 'apply-1' } } as T;
     }
@@ -104,6 +107,29 @@ describe('TunnelBoardClient', () => {
     expect(operation.id).toBe('operation-1');
     expect(transport.calls[0].init?.body).toBeInstanceOf(FormData);
     expect((transport.calls[0].init?.body as FormData).getAll('support_files')).toHaveLength(1);
+  });
+
+  it('uses typed JSON export and multipart archive import operations', async () => {
+    const transport = new RecordingTransport();
+    const client = new TunnelBoardClient(transport);
+    await client.exportConnections(['alpha'], true);
+    const archive = new File(['{}'], 'connections.json', { type: 'application/json' });
+    await client.inspectConnectionArchive(archive);
+    const operation = await client.importConnections(archive, ['alpha'], 'secret-key', true);
+
+    expect(transport.calls[0]).toMatchObject({
+      path: '/api/v1/connections/export',
+      init: {
+        method: 'POST',
+        body: JSON.stringify({ connections: ['alpha'], include_credentials: true })
+      }
+    });
+    expect(transport.calls[1].path).toBe('/api/v1/connections/import/inspect');
+    expect(transport.calls[1].init?.body).toBeInstanceOf(FormData);
+    const imported = transport.calls[2].init?.body as FormData;
+    expect(imported.get('connections')).toBe('["alpha"]');
+    expect(imported.get('secret_key')).toBe('secret-key');
+    expect(operation.id).toBe('import-1');
   });
 
   it('maps lifecycle actions to explicit API operations', async () => {

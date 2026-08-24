@@ -16,7 +16,7 @@ interface DesktopBridgeApi {
   handshake(correlation: string): Promise<BridgeEnvelope<{ token: string }>>;
   open_external(token: string, correlation: string, url: string): Promise<BridgeEnvelope<{ opened: boolean }>>;
   invoke(token: string, correlation: string, operation: OperationName, payload: OperationPayload): Promise<BridgeEnvelope<unknown>>;
-  upload_begin(token: string, correlation: string, name: string, size: number, kind: 'profile' | 'support'): Promise<BridgeEnvelope<{ upload_id: string }>>;
+  upload_begin(token: string, correlation: string, name: string, size: number, kind: 'profile' | 'support' | 'archive'): Promise<BridgeEnvelope<{ upload_id: string }>>;
   upload_chunk(token: string, correlation: string, uploadId: string, data: string, final: boolean): Promise<BridgeEnvelope<unknown>>;
   upload_cancel(token: string, correlation: string, uploadId: string): Promise<BridgeEnvelope<unknown>>;
   shell_open(token: string, correlation: string, client: string): Promise<BridgeEnvelope<{ session_id: string }>>;
@@ -69,6 +69,9 @@ export class PyWebViewTransport implements ApplicationTransport {
           payload.support_files.map((file) => this.upload(file as File, 'support', activeUploads))
         );
       }
+      if (payload.archive instanceof File) {
+        prepared.archive = await this.upload(payload.archive, 'archive', activeUploads);
+      }
       return unwrap<T>(
         await this.desktop.api.invoke(
           this.desktop.token,
@@ -87,7 +90,7 @@ export class PyWebViewTransport implements ApplicationTransport {
     }
   }
 
-  private async upload(file: File, kind: 'profile' | 'support', active: string[]) {
+  private async upload(file: File, kind: 'profile' | 'support' | 'archive', active: string[]) {
     const started = unwrap(
       await this.desktop.api.upload_begin(
         this.desktop.token,

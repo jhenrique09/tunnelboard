@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .clients import MAX_BUNDLE_BYTES, MAX_PROFILE_BYTES, MAX_SUPPORT_FILES
+from .connection_archives import MAX_ARCHIVE_BYTES
 from .errors import TunnelBoardError
 
 
@@ -86,8 +87,13 @@ class DesktopUploadStore:
         filename = validate_base_name(name)
         if not isinstance(expected_size, int) or isinstance(expected_size, bool):
             raise TunnelBoardError("upload size must be an integer")
-        limit = MAX_PROFILE_BYTES if kind == "profile" else MAX_BUNDLE_BYTES
-        if kind not in {"profile", "support"} or not 0 <= expected_size <= limit:
+        limits = {
+            "profile": MAX_PROFILE_BYTES,
+            "support": MAX_BUNDLE_BYTES,
+            "archive": MAX_ARCHIVE_BYTES,
+        }
+        limit = limits.get(kind, -1)
+        if kind not in limits or not 0 <= expected_size <= limit:
             raise TunnelBoardError("upload size exceeds the allowed limit")
         with self._lock:
             if len(self._uploads) >= MAX_SUPPORT_FILES + 1:

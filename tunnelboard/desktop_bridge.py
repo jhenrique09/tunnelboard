@@ -11,6 +11,7 @@ from urllib.parse import urlparse
 from .application import TunnelBoardApplication
 from .application_models import (
     CreateVpnInput,
+    ImportConnectionsInput,
     RouteEditInput,
     RouteInput,
     UpdateVpnInput,
@@ -74,6 +75,9 @@ class DesktopBridge:
             "operation": self._operation,
             "lifecycle": self._lifecycle,
             "remove_vpn": self._remove_vpn,
+            "export_connections": self._export_connections,
+            "inspect_connection_archive": self._inspect_connection_archive,
+            "import_connections": self._import_connections,
             "submit_auth": self._submit_auth,
             "cancel_auth": self._cancel_auth,
             "confirm_gateway_certificate": self._confirm_gateway_certificate,
@@ -485,6 +489,35 @@ class DesktopBridge:
         return self.application.remove_vpn(
             self._string(payload.get("client"), "client", 63),
             self._string(payload.get("confirm_name"), "confirm_name", 63),
+        )
+
+    def _export_connections(self, payload):
+        connections = payload.get("connections")
+        if not isinstance(connections, list) or not all(isinstance(item, str) for item in connections):
+            raise TunnelBoardError("connections must be an array of names")
+        return self.application.export_connections(
+            tuple(connections),
+            self._boolean(payload.get("include_credentials"), "include_credentials"),
+        )
+
+    def _inspect_connection_archive(self, payload):
+        archive = self._uploaded(payload.get("archive"))
+        if archive is None:
+            raise TunnelBoardError("archive upload is required")
+        return self.application.inspect_connection_archive(archive)
+
+    def _import_connections(self, payload):
+        archive = self._uploaded(payload.get("archive"))
+        connections = payload.get("connections")
+        if archive is None or not isinstance(connections, list) or not all(isinstance(item, str) for item in connections):
+            raise TunnelBoardError("connection import payload is invalid")
+        return self.application.import_connections(
+            ImportConnectionsInput(
+                archive,
+                tuple(connections),
+                self._string(payload.get("secret_key", ""), "secret_key", 128, empty=True),
+                self._boolean(payload.get("restore_credentials"), "restore_credentials", True),
+            )
         )
 
     def _submit_auth(self, payload):
