@@ -74,7 +74,14 @@ class NativePackageMetadataTestCase(unittest.TestCase):
         self.assertIn("libc6", control)
         self.assertIn("pkexec", control)
         self.assertIn("polkitd", control)
-        self.assertIn("systemd-resolved", control)
+        depends = next(
+            line for line in control.splitlines() if line.startswith("Depends: ")
+        )
+        recommends = next(
+            line for line in control.splitlines() if line.startswith("Recommends: ")
+        )
+        self.assertNotIn("systemd-resolved", depends)
+        self.assertEqual(recommends, "Recommends: systemd-resolved")
         self.assertNotIn("policykit-1", control)
         self.assertNotIn("util-linux", control)
         self.assertIn(f"Homepage: {PRODUCT_ORIGIN}", control)
@@ -93,6 +100,7 @@ class NativePackageMetadataTestCase(unittest.TestCase):
 
         self.assertIn("Version:        1.2.0~rc.1", document)
         self.assertIn("BuildArch:      x86_64", document)
+        self.assertIn("%global _build_id_links none", document)
         self.assertIn("webkit2gtk4.1", document)
         self.assertIn("Requires:       util-linux", document)
         self.assertIn(f"URL:            {PRODUCT_ORIGIN}", document)

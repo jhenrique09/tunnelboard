@@ -39,8 +39,8 @@ DEBIAN_DEPENDENCIES = (
     "pkexec",
     "polkitd",
     "systemd",
-    "systemd-resolved",
 )
+DEBIAN_RECOMMENDATIONS = ("systemd-resolved",)
 RPM_DEPENDENCIES = (
     "gtk3",
     "webkit2gtk4.1",
@@ -397,6 +397,7 @@ def debian_control(*, version: str, architecture: str) -> str:
         f"Architecture: {architecture}\n"
         f"Maintainer: TunnelBoard Release Engineering <{RELEASE_CONTACT}>\n"
         f"Depends: {', '.join(DEBIAN_DEPENDENCIES)}\n"
+        f"Recommends: {', '.join(DEBIAN_RECOMMENDATIONS)}\n"
         f"Homepage: {PRODUCT_ORIGIN}\n"
         "Description: Multi-VPN desktop control center\n"
         " TunnelBoard runs isolated VPN connections and applies selective routing.\n"
@@ -439,7 +440,9 @@ def rpm_spec(*, version: str, architecture: str, source_name: str) -> str:
     requires = "\n".join(f"Requires:       {name}" for name in RPM_DEPENDENCIES)
     uninstall = linux_uninstall_script(library_directory="lib64").splitlines()
     uninstall_body = "\n".join(uninstall[1:])
-    return f"""Name:           tunnelboard
+    return f"""%global _build_id_links none
+
+Name:           tunnelboard
 Version:        {rpm_package_version(version)}
 Release:        1%{{?dist}}
 Summary:        Multi-VPN desktop control center
