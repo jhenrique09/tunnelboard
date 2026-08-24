@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Download, Upload, X } from '@lucide/svelte';
+  import { Check, Copy, Download, Upload, X } from '@lucide/svelte';
   import { untrack } from 'svelte';
   import { ApiError, type TunnelBoardClient } from '$lib/api/client';
   import type { ConnectionArchiveInspection, OperationRecord, VpnSummary } from '$lib/api/types';
@@ -31,10 +31,12 @@
   let busy = $state(false);
   let error = $state('');
   let invalidKey = $state(false);
+  let keyCopied = $state(false);
 
   function close() {
     revealedKey = '';
     secretKey = '';
+    keyCopied = false;
     onclose();
   }
 
@@ -50,12 +52,25 @@
     try {
       const result = await client.exportConnections(selected, includeCredentials);
       if (!result) return;
+      keyCopied = false;
       revealedKey = result.secret_key ?? '';
       if (!revealedKey) close();
     } catch (reason) {
       error = userFacingError(reason, t('transfer_export_failed'));
     } finally {
       busy = false;
+    }
+  }
+
+  async function copyRevealedKey() {
+    if (!revealedKey) return;
+    error = '';
+    try {
+      await navigator.clipboard.writeText(revealedKey);
+      keyCopied = true;
+    } catch {
+      keyCopied = false;
+      error = t('transfer_key_copy_failed');
     }
   }
 
@@ -125,7 +140,12 @@
           <div class="key-warning" role="status">
             <strong>{t('transfer_key_title')}</strong>
             <p>{t('transfer_key_once')}</p>
-            <output>{revealedKey}</output>
+            <div class="key-row">
+              <output>{revealedKey}</output>
+              <button class="button secondary copy-key" type="button" onclick={copyRevealedKey} aria-live="polite">
+                {#if keyCopied}<Check size={15} /> {t('transfer_key_copied')}{:else}<Copy size={15} /> {t('transfer_key_copy')}{/if}
+              </button>
+            </div>
           </div>
         {:else}
           <p>{t('transfer_export_description')}</p>
@@ -188,10 +208,13 @@
   .choice small { color: var(--ink3); font-size: 0.74rem; font-weight: 400; }
   .choice small.warning { color: var(--warn); }
   .credential { padding: 0.7rem; border-radius: 10px; background: var(--sunk); }
-  .file-field, .body > label { display: grid; gap: 0.4rem; color: var(--ink2); font-size: 0.8rem; }
+  .file-field, .body > label:not(.choice) { display: grid; gap: 0.4rem; color: var(--ink2); font-size: 0.8rem; }
   .error { color: var(--danger) !important; }
   .warning-box, .key-warning { padding: 0.8rem; border: 1px solid color-mix(in srgb, var(--warn) 35%, transparent); border-radius: 10px; background: color-mix(in srgb, var(--warn) 7%, var(--card)); }
   .key-warning { display: grid; gap: 0.65rem; }
   .key-warning p { margin: 0; color: var(--ink2); font-size: 0.82rem; line-height: 1.5; }
-  output { padding: 0.75rem; overflow-wrap: anywhere; border: 1px solid var(--line2); border-radius: 8px; background: var(--paper); font-family: ui-monospace, monospace; user-select: all; }
+  .key-row { display: flex; align-items: stretch; gap: 0.55rem; }
+  output { min-width: 0; flex: 1; padding: 0.75rem; overflow-wrap: anywhere; border: 1px solid var(--line2); border-radius: 8px; background: var(--paper); font-family: ui-monospace, monospace; user-select: all; }
+  .copy-key { flex: 0 0 auto; align-self: stretch; }
+  @media (max-width: 520px) { .key-row { flex-direction: column; } .copy-key { justify-content: center; } }
 </style>
