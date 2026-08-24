@@ -278,8 +278,9 @@ validation must never start a VPN container, install system files, alter routes,
 create a TUN interface.
 
 The default command is `python scripts/build-desktop.py --unsigned`. It reads the
-release version from `web/package.json` and writes artifacts to `out/` at the
-repository root. Use `--version` or `--output-dir` only to override those defaults.
+development version (`dev`) from `web/package.json` and writes artifacts to `out/`
+at the repository root. Release automation passes the numbered release explicitly
+through `--version`; use that option or `--output-dir` to override the local defaults.
 
 ## Desktop artifacts
 

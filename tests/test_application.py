@@ -10,6 +10,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from tunnelboard.api import create_app
+from tunnelboard.app_paths import ApplicationPaths, RuntimeEnvironment
 from tunnelboard.application import TunnelBoardApplication
 from tunnelboard.application_models import CreateVpnInput, UpdateVpnInput, UploadedFile
 from tunnelboard.containers import ContainerObservation
@@ -163,7 +164,7 @@ class TunnelBoardApplicationTestCase(unittest.TestCase):
         )
         self.assertEqual(
             application.system_info(transport="pywebview")["application_version"],
-            "1.0",
+            "dev",
         )
         self.assertEqual(
             application.system_info(transport="http")["window_controls"],
@@ -171,6 +172,26 @@ class TunnelBoardApplicationTestCase(unittest.TestCase):
         )
         self.assertTrue(application.prerequisites()["ready"])
         self.assertEqual(calls, [(self.config, {})])
+
+    def test_bundled_facade_uses_the_embedded_release_version(self):
+        (self.root / "build-info.json").write_text(
+            json.dumps({"schema_version": 1, "version": "1.0"}),
+            encoding="utf-8",
+        )
+        application = TunnelBoardApplication(
+            self.config,
+            paths=ApplicationPaths(
+                RuntimeEnvironment.BUNDLED,
+                self.root,
+                self.root,
+            ),
+            operation_executor=self.executor,
+        )
+
+        self.assertEqual(
+            application.system_info(transport="pywebview")["application_version"],
+            "1.0",
+        )
 
     def test_facade_exposes_transport_neutral_application_preferences(self):
         class Preferences:

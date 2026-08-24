@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "tunnelboard"
-version = "1.0"
+version = "0.dev0"
 description = "Cross-platform desktop control center for multiple isolated VPN tunnels"
 requires-python = ">=3.10"
 dependencies = []

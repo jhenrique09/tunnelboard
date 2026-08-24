@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import functools
-import importlib.metadata
+import json
 import re
 import sys
 import threading
@@ -61,7 +61,7 @@ from .tray import AutostartManager
 
 
 API_VERSION = "v1"
-FALLBACK_APPLICATION_VERSION = "1.0"
+DEVELOPMENT_APPLICATION_VERSION = "dev"
 CONNECTION_MONITOR_INTERVAL_SECONDS = 3.0
 MAX_DRIVER_OPTIONS = 24
 NotificationSink = Callable[[str, str, str | None], None]
@@ -69,6 +69,24 @@ StatusSink = Callable[[Mapping[str, VpnState]], None]
 ActivitySink = Callable[[bool], None]
 PreferenceSink = Callable[[dict[str, bool | str]], None]
 PrerequisiteChecker = Callable[..., PrerequisiteReport]
+
+
+def application_version(paths: ApplicationPaths) -> str:
+    """Use the checkout marker locally and embedded release metadata when bundled."""
+    if not paths.bundled:
+        return DEVELOPMENT_APPLICATION_VERSION
+    try:
+        document = json.loads(paths.build_info.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return DEVELOPMENT_APPLICATION_VERSION
+    version = (
+        document.get("version")
+        if isinstance(document, dict) and document.get("schema_version") == 1
+        else None
+    )
+    if not isinstance(version, str) or not version.strip() or len(version) > 64:
+        return DEVELOPMENT_APPLICATION_VERSION
+    return version.strip()
 
 
 def _first_use_fortinet_digest(
@@ -407,14 +425,10 @@ class TunnelBoardApplication:
     def system_info(
         self, *, transport: str, accept_language: str | None = None
     ) -> dict[str, object]:
-        try:
-            application_version = importlib.metadata.version("tunnelboard")
-        except importlib.metadata.PackageNotFoundError:
-            application_version = FALLBACK_APPLICATION_VERSION
         preference = self.preferences.read().locale
         return {
             "api_version": API_VERSION,
-            "application_version": application_version,
+            "application_version": application_version(self.paths),
             "authentication": "session" if transport == "pywebview" else "none",
             "bind_address": None if transport == "pywebview" else "127.0.0.1",
             "csrf_token": "" if transport == "pywebview" else None,

@@ -193,6 +193,19 @@ class ApplicationPaths:
 
     @property
     def routing_service_catalogue(self) -> Path:
+        resource_root = self._packaged_resource_root()
+        return (
+            resource_root
+            / "native"
+            / "routing-service"
+            / "routing-service.manifest.json"
+        )
+
+    @property
+    def build_info(self) -> Path:
+        return self._packaged_resource_root() / "build-info.json"
+
+    def _packaged_resource_root(self) -> Path:
         resource_root = self.resources_root
         if (
             self.bundled
@@ -201,12 +214,7 @@ class ApplicationPaths:
             and resource_root.parent.name == "Contents"
         ):
             resource_root = resource_root.parent / "Resources"
-        return (
-            resource_root
-            / "native"
-            / "routing-service"
-            / "routing-service.manifest.json"
-        )
+        return resource_root
 
     @property
     def icons(self) -> Path:

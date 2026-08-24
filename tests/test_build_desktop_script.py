@@ -21,6 +21,7 @@ class BuildDesktopScriptTestCase(unittest.TestCase):
         frontend_version = json.loads(
             (ROOT / "web/package.json").read_text(encoding="utf-8")
         )["version"]
+        self.assertEqual(frontend_version, "dev")
 
         with patch.object(
             BUILD_DESKTOP,

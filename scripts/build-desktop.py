@@ -17,7 +17,7 @@ from tunnelboard.errors import TunnelBoardError
 
 
 def frontend_version(package_path: Path = ROOT / "web/package.json") -> str:
-    """Return the release version declared by the frontend package."""
+    """Return the default artifact version declared by the frontend package."""
     try:
         document = json.loads(package_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as error:
@@ -36,7 +36,7 @@ def parser() -> argparse.ArgumentParser:
     result = argparse.ArgumentParser(description=__doc__)
     result.add_argument(
         "--version",
-        help="release version (defaults to web/package.json)",
+        help="artifact version (defaults to web/package.json)",
     )
     result.add_argument(
         "--output-dir",

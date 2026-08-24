@@ -1378,7 +1378,7 @@
 
 {#if aboutOpen}
   <AboutDialog
-    applicationVersion={systemInfo?.application_version ?? '1.0'}
+    applicationVersion={systemInfo?.application_version ?? 'dev'}
     apiVersion={systemInfo?.api_version ?? 'v1'}
     onclose={() => (aboutOpen = false)}
   />

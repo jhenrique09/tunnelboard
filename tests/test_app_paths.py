@@ -2,6 +2,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from tunnelboard.app_paths import ApplicationPaths, RuntimeEnvironment
 from tunnelboard.errors import TunnelBoardError
@@ -81,6 +82,20 @@ class ApplicationPathsTestCase(unittest.TestCase):
                     self.assertEqual(paths.environment, RuntimeEnvironment.BUNDLED)
                     self.assertEqual(paths.resources_root, resources.resolve())
                     self.assertEqual(paths.data_root, expected.resolve())
+
+    def test_macos_bundle_metadata_uses_the_resources_directory(self):
+        resources = Path("/Applications/TunnelBoard.app/Contents/Frameworks")
+        paths = ApplicationPaths(
+            RuntimeEnvironment.BUNDLED,
+            resources,
+            Path("/tmp/tunnelboard-data"),
+        )
+
+        with patch("tunnelboard.app_paths.platform.system", return_value="Darwin"):
+            self.assertEqual(
+                paths.build_info,
+                Path("/Applications/TunnelBoard.app/Contents/Resources/build-info.json"),
+            )
 
     def test_first_use_is_atomic_private_and_never_overwrites_configuration(self):
         with tempfile.TemporaryDirectory() as temporary:
