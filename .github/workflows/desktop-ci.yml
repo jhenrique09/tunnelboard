@@ -30,7 +30,7 @@ env:
   CI_VERSION: 0.0.0-ci.${{ github.run_number }}
   PYTHON_VERSION: "3.13"
   NODE_VERSION: "24"
-  WIX_VERSION: "5.0.2"
+  WIX_VERSION: "7.0.0"
 
 jobs:
   validate:
@@ -137,6 +137,7 @@ jobs:
         shell: pwsh
         run: |
           dotnet tool install --global wix --version $env:WIX_VERSION
+          wix eula accept wix7
           wix extension add -g "WixToolset.BootstrapperApplications.wixext/$env:WIX_VERSION"
           wix extension add -g "WixToolset.Util.wixext/$env:WIX_VERSION"
       - name: Download official WebView2 Evergreen bootstrapper

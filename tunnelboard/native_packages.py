@@ -726,6 +726,8 @@ def build_windows_msi(
             [
                 wix,
                 "build",
+                "-acceptEula",
+                "wix7",
                 str(root / "packaging/windows/package.wxs"),
                 "-arch",
                 "x64",
@@ -794,6 +796,8 @@ def build_windows_setup(
             [
                 wix,
                 "build",
+                "-acceptEula",
+                "wix7",
                 str(root / "packaging/windows/bundle.wxs"),
                 "-ext",
                 "WixToolset.BootstrapperApplications.wixext",

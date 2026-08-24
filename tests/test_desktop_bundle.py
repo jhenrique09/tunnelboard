@@ -383,12 +383,13 @@ Load command 9
                 )
                 self.assertNotIn("actions/setup-python", rpm_job)
 
-    def test_windows_workflows_pin_the_pre_osmf_wix_toolset(self):
+    def test_windows_workflows_accept_the_pinned_wix_7_eula(self):
         root = Path(__file__).resolve().parent.parent
         for name in ("desktop-ci.yml", "desktop-release.yml"):
             source = (root / ".github/workflows" / name).read_text(encoding="utf-8")
             with self.subTest(workflow=name):
-                self.assertIn('WIX_VERSION: "5.0.2"', source)
+                self.assertIn('WIX_VERSION: "7.0.0"', source)
+                self.assertIn("wix eula accept wix7", source)
 
     def test_linux_frozen_diagnostics_run_in_a_virtual_display(self):
         root = Path(__file__).resolve().parent.parent
@@ -434,7 +435,8 @@ Load command 9
             encoding="utf-8"
         )
 
-        self.assertIn('WIX_VERSION: "5.0.2"', source)
+        self.assertIn('WIX_VERSION: "7.0.0"', source)
+        self.assertIn("wix eula accept wix7", source)
         self.assertIn("Build signed Windows desktop artifacts", source)
         self.assertIn("WINDOWS_SIGNING_CERTIFICATE_BASE64", source)
         self.assertIn("RPM_SIGNING_PRIVATE_KEY_BASE64", source)

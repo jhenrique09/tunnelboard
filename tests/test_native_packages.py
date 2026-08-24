@@ -10,6 +10,7 @@ from tunnelboard.native_packages import (
     PACKAGE_INFO_FILENAME,
     PRODUCT_ORIGIN,
     RELEASE_CONTACT,
+    build_windows_msi,
     build_windows_setup,
     debian_control,
     debian_package_version,
@@ -280,8 +281,37 @@ class NativePackagePayloadTestCase(unittest.TestCase):
             )
 
         wix_build = commands[0]
+        self.assertEqual(wix_build[:4], ["wix", "build", "-acceptEula", "wix7"])
         self.assertEqual(wix_build.count("-d"), 5)
         self.assertNotIn(("-d", "-d"), list(zip(wix_build, wix_build[1:])))
+        self.assertTrue(result.artifact.is_file())
+
+    def test_windows_msi_accepts_the_wix_7_eula_explicitly(self):
+        commands: list[list[str]] = []
+
+        def run(arguments, *, cwd, environment=None):
+            command = list(arguments)
+            commands.append(command)
+            Path(command[command.index("-o") + 1]).write_bytes(b"msi")
+
+        with (
+            patch("tunnelboard.native_packages._wix", return_value="wix"),
+            patch("tunnelboard.native_packages.run_checked", side_effect=run),
+            patch("tunnelboard.native_packages.run_captured", return_value="7.0.0"),
+        ):
+            result = build_windows_msi(
+                root=ROOT,
+                bundle=self.bundle,
+                output_directory=self.root,
+                version="1.2.3",
+                target="windows-x86_64",
+                source_commit="a" * 40,
+                unsigned=True,
+            )
+
+        self.assertEqual(
+            commands[0][:4], ["wix", "build", "-acceptEula", "wix7"]
+        )
         self.assertTrue(result.artifact.is_file())
 
 
