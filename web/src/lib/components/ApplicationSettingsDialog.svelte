@@ -9,6 +9,8 @@
     preferences,
     themePreference,
     busy = false,
+    blocked = false,
+    error = '',
     onclose,
     onsave,
     onprepareuninstall
@@ -16,6 +18,8 @@
     preferences: ApplicationPreferences;
     themePreference: ThemePreference;
     busy?: boolean;
+    blocked?: boolean;
+    error?: string;
     onclose: () => void;
     onsave: (preferences: ApplicationPreferences, theme: ThemePreference) => void;
     onprepareuninstall: () => void;
@@ -27,16 +31,16 @@
   let theme = $state<ThemePreference>(untrack(() => themePreference));
 </script>
 
-<svelte:window onkeydown={(event) => event.key === 'Escape' && !busy && onclose()} />
+<svelte:window onkeydown={(event) => event.key === 'Escape' && !busy && !blocked && onclose()} />
 
-<div class="scrim" role="presentation">
+<div class="scrim" role="presentation" inert={blocked} aria-hidden={blocked}>
   <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="settings-title">
     <header>
       <div>
         <h2 id="settings-title">{t('settings_title')}</h2>
         <p>{t('settings_description')}</p>
       </div>
-      <button class="icon-button" disabled={busy} aria-label={t('settings_close')} onclick={onclose}><X size={16} /></button>
+      <button class="icon-button" disabled={busy || blocked} aria-label={t('settings_close')} onclick={onclose}><X size={16} /></button>
     </header>
 
     <div class="body">
@@ -68,10 +72,11 @@
       <div class="uninstall-note">
         <strong>{t('settings_uninstall_title')}</strong>
         <small>{t('settings_uninstall_help')}</small>
-        <button class="button danger uninstall-action" disabled={busy} onclick={onprepareuninstall}>
+        <button class="button danger uninstall-action" disabled={busy || blocked} onclick={onprepareuninstall}>
           {t('settings_uninstall_action')}
         </button>
       </div>
+      {#if error}<p class="settings-error" role="alert">{error}</p>{/if}
       <label class="setting">
         <span>
           <strong>{t('settings_theme_label')}</strong>
@@ -86,10 +91,10 @@
     </div>
 
     <footer>
-      <button class="button secondary" disabled={busy} onclick={onclose}>{t('common_cancel')}</button>
+      <button class="button secondary" disabled={busy || blocked} onclick={onclose}>{t('common_cancel')}</button>
       <button
         class="button"
-        disabled={busy}
+        disabled={busy || blocked}
         onclick={() => onsave({ show_in_tray: showInTray, start_at_login: startAtLogin, locale }, theme)}
       >{busy ? t('common_saving') : t('common_save_settings')}</button>
     </footer>
@@ -119,5 +124,6 @@
   .uninstall-note strong { font-size: 0.9rem; font-weight: 500; }
   .uninstall-note small { max-width: 31rem; color: var(--ink2); font-size: 0.8rem; line-height: 1.5; }
   .uninstall-action { justify-self: start; margin-top: 0.45rem; }
+  .settings-error { margin: 0; padding: 0.75rem; border-radius: 8px; color: var(--danger); background: color-mix(in srgb, var(--danger) 8%, transparent); font-size: 0.8rem; line-height: 1.45; }
   @media (max-width: 560px) { .scrim { padding: 0.75rem; } .dialog { max-height: calc(100vh - 1.5rem); } .setting { flex-direction: column; gap: 0.85rem; } .setting select { width: 100%; } }
 </style>

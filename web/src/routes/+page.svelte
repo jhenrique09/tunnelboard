@@ -97,12 +97,21 @@
   let uptimeNow = $state(Date.now());
   let activeTab = $state<'connections' | 'troubleshooting'>('connections');
   let systemInfo = $state<SystemInfo | null>(null);
+  let rememberedWindowControls = $state<SystemInfo['window_controls'] | null>(
+    typeof window !== 'undefined' &&
+    (window.location.hash.includes('tunnelboard_transport=pywebview') ||
+      new URLSearchParams(window.location.search).get('tunnelboard_transport') === 'pywebview') &&
+    window.__TUNNELBOARD_WINDOW_PLATFORM__
+      ? { enabled: true, platform: window.__TUNNELBOARD_WINDOW_PLATFORM__ }
+      : null
+  );
   let preferences = $state<ApplicationPreferences | null>(null);
   let aboutOpen = $state(false);
   let settingsOpen = $state(false);
   let savingPreferences = $state(false);
   let applicationMenuOpen = $state(false);
   let loadingPreferences = $state(false);
+  let settingsFailure = $state('');
   let preferencesRequest: Promise<void> | null = null;
   let vpnGroupVisibility = $state<VpnGroupVisibility>({ ...DEFAULT_VPN_GROUP_VISIBILITY });
   initializeTheme();
@@ -168,7 +177,7 @@
   const windowControls = $derived(
     systemInfo?.window_controls.enabled && systemInfo.window_controls.platform
       ? systemInfo.window_controls
-      : null
+      : rememberedWindowControls
   );
   const attentionVpns = $derived(vpns.filter((vpn) =>
     pendingOperatorSignIn(vpn) !== null ||
@@ -344,7 +353,12 @@
     failure = '';
     const preferencesRequest = refreshApplicationPreferences(false);
     try {
-      systemInfo = await client.system();
+      const nextSystemInfo = await client.system();
+      systemInfo = nextSystemInfo;
+      if (nextSystemInfo.window_controls.enabled && nextSystemInfo.window_controls.platform) {
+        rememberedWindowControls = nextSystemInfo.window_controls;
+        window.__TUNNELBOARD_WINDOW_PLATFORM__ = nextSystemInfo.window_controls.platform;
+      }
       const [nextPrerequisites, vpnSnapshot, nextDrivers, nextHostTun, nextRouteStatus] = await Promise.all([
         client.prerequisites(),
         client.vpnSnapshot(),
@@ -397,6 +411,7 @@
   }
 
   function prepareApplicationUninstall() {
+    settingsFailure = '';
     confirmAction({
       eyebrow: t('settings_uninstall_title'),
       title: t('settings_uninstall_confirm_title'),
@@ -410,11 +425,16 @@
   async function performApplicationUninstallPreparation() {
     savingPreferences = true;
     failure = '';
+    settingsFailure = '';
     try {
-      await waitForOperation(
+      const completed = await waitForOperation(
         await client.prepareUninstall(),
-        t('settings_uninstall_failed')
+        t('settings_uninstall_failed'),
+        (message) => {
+          settingsFailure = message;
+        }
       );
+      if (!completed) return;
       settingsOpen = false;
       noticeTitle = t('settings_uninstall_ready_title');
       const platform = systemInfo?.window_controls.platform
@@ -428,6 +448,7 @@
       activeOperation = null;
       failureTitle = t('settings_uninstall_failed');
       failure = userFacingError(reason, t('settings_uninstall_failed'));
+      settingsFailure = failure;
     } finally {
       savingPreferences = false;
     }
@@ -1367,7 +1388,7 @@
   .connection-group > h2 button:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
   .rows { display: flex; flex-direction: column; gap: 2px; }
   .application-menu { position: relative; }
-  .application-menu summary { display: grid; width: 2rem; height: 2rem; place-items: center; border: 0; border-radius: 8px; color: var(--ink3); background: transparent; cursor: pointer; list-style: none; }
+  .application-menu summary { display: grid; width: 2rem; height: 2rem; place-items: center; border: 0; border-radius: 8px; color: var(--ink); background: transparent; cursor: pointer; list-style: none; }
   .application-menu summary::-webkit-details-marker { display: none; }
   .application-menu summary:hover, .application-menu[open] summary { color: var(--ink); background: var(--sunk); }
   .application-menu summary:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
@@ -1465,7 +1486,9 @@
     {preferences}
     themePreference={currentThemePreference}
     busy={savingPreferences}
-    onclose={() => (settingsOpen = false)}
+    blocked={Boolean(confirmation)}
+    error={settingsFailure}
+    onclose={() => { settingsOpen = false; settingsFailure = ''; }}
     onsave={(nextPreferences, nextTheme) => void saveApplicationPreferences(nextPreferences, nextTheme)}
     onprepareuninstall={prepareApplicationUninstall}
   />

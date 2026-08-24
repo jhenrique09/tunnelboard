@@ -49,7 +49,7 @@
 </div>
 
 <style>
-  .scrim { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; }
+  .scrim { position: fixed; inset: 0; z-index: 80; display: grid; place-items: center; background: rgba(24, 26, 29, 0.36); backdrop-filter: blur(4px); }
   .dialog { width: min(34rem, 100%); }
   header, footer { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
   footer { justify-content: flex-end; }
