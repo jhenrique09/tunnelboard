@@ -100,6 +100,7 @@ class NativePackageMetadataTestCase(unittest.TestCase):
 
         self.assertIn("Version:        1.2.0~rc.1", document)
         self.assertIn("BuildArch:      x86_64", document)
+        self.assertIn("%global debug_package %{nil}", document)
         self.assertIn("%global _build_id_links none", document)
         self.assertIn("webkit2gtk4.1", document)
         self.assertIn("Requires:       util-linux", document)

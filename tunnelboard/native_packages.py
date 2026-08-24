@@ -440,7 +440,8 @@ def rpm_spec(*, version: str, architecture: str, source_name: str) -> str:
     requires = "\n".join(f"Requires:       {name}" for name in RPM_DEPENDENCIES)
     uninstall = linux_uninstall_script(library_directory="lib64").splitlines()
     uninstall_body = "\n".join(uninstall[1:])
-    return f"""%global _build_id_links none
+    return f"""%global debug_package %{{nil}}
+%global _build_id_links none
 
 Name:           tunnelboard
 Version:        {rpm_package_version(version)}
