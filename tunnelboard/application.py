@@ -87,6 +87,7 @@ def application_build_info(paths: ApplicationPaths) -> dict[str, str | None]:
         "build_channel": DEVELOPMENT_BUILD_CHANNEL,
         "source_commit": None,
         "build_target": None,
+        "package_format": "checkout" if not paths.bundled else "portable",
     }
     if not paths.bundled:
         return fallback
@@ -119,11 +120,28 @@ def application_build_info(paths: ApplicationPaths) -> dict[str, str | None]:
     target = document.get("target")
     if not isinstance(target, str) or not target.strip() or len(target) > 64:
         target = None
+    package_format = "portable"
+    try:
+        package_document = json.loads(
+            paths.native_package_info.read_text(encoding="utf-8")
+        )
+    except (OSError, json.JSONDecodeError):
+        package_document = None
+    if (
+        isinstance(package_document, dict)
+        and package_document.get("schema_version") == 1
+        and package_document.get("format") in {"deb", "rpm", "msi"}
+        and package_document.get("version") == version
+        and package_document.get("target") == target
+        and package_document.get("source_commit") == source_commit
+    ):
+        package_format = package_document["format"]
     return {
         "application_version": version,
         "build_channel": channel,
         "source_commit": source_commit[:8] if source_commit else None,
         "build_target": target.strip() if target else None,
+        "package_format": package_format,
     }
 
 
@@ -1174,6 +1192,41 @@ class TunnelBoardApplication:
             "operation": self._submit_operation(
                 "uninstall_routing_service", work
             ).to_dict()
+        }
+
+    def prepare_uninstall(self):
+        """Remove machine/runtime resources while preserving user-owned AppData."""
+        def work(update):
+            update("disabling_autostart", "operation.uninstall.disabling_autostart")
+            current = self.preferences.read()
+            self.preferences.update(
+                show_in_tray=current.show_in_tray,
+                start_at_login=False,
+                locale=current.locale,
+            )
+            update("removing_runtime", "operation.uninstall.removing_runtime")
+            from .uninstall_cleanup import cleanup_managed_runtime
+
+            cleanup = cleanup_managed_runtime(
+                self.paths,
+                config_path=self.config_path,
+                runtime_resolver=self.runtime_resolver,
+            )
+            settings = load_settings(self.config_path)
+            from .routing_service import installation_marker_path
+
+            service_removed = installation_marker_path(settings).is_file()
+            if service_removed:
+                update("removing_service", "operation.uninstall.removing_service")
+                self.host_tun_provider_factory(settings).uninstall()
+            return {
+                **cleanup.to_dict(),
+                "routing_service_removed": service_removed,
+                "user_data_preserved": True,
+            }
+
+        return {
+            "operation": self._submit_operation("prepare_uninstall", work).to_dict()
         }
 
     def apply_routes(self, *, force: bool = False):

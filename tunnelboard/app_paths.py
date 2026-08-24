@@ -205,6 +205,13 @@ class ApplicationPaths:
     def build_info(self) -> Path:
         return self._packaged_resource_root() / "build-info.json"
 
+    @property
+    def native_package_info(self) -> Path:
+        """Return package-manager metadata beside the frozen executable."""
+        if not self.bundled:
+            return self.resources_root / "native-package.json"
+        return Path(sys.executable).resolve().parent / "native-package.json"
+
     def _packaged_resource_root(self) -> Path:
         resource_root = self.resources_root
         if (

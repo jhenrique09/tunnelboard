@@ -1,0 +1,919 @@
+"""Build native application packages from one verified PyInstaller payload."""
+
+from __future__ import annotations
+
+import hashlib
+import gzip
+import json
+import os
+import re
+import shutil
+import subprocess
+import tarfile
+import tempfile
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Mapping, Sequence
+
+from .errors import TunnelBoardError
+
+
+PACKAGE_INFO_FILENAME = "native-package.json"
+PACKAGE_FORMATS = frozenset({"deb", "rpm", "msi", "setup"})
+SEMVER_RE = re.compile(
+    r"(?P<major>0|[1-9][0-9]*)\."
+    r"(?P<minor>0|[1-9][0-9]*)\."
+    r"(?P<patch>0|[1-9][0-9]*)"
+    r"(?:-(?P<prerelease>[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?"
+    r"(?:\+(?P<build>[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?"
+)
+WINDOWS_TARGET = "windows-x86_64"
+LINUX_TARGETS = frozenset({"linux-x86_64", "linux-arm64"})
+DEBIAN_DEPENDENCIES = (
+    "gir1.2-ayatanaappindicator3-0.1",
+    "gir1.2-gtk-3.0",
+    "gir1.2-webkit2-4.1",
+    "gnome-keyring",
+    "policykit-1",
+    "systemd",
+    "systemd-resolved",
+    "util-linux",
+)
+RPM_DEPENDENCIES = (
+    "gtk3",
+    "webkit2gtk4.1",
+    "libayatana-appindicator-gtk3",
+    "gnome-keyring",
+    "polkit",
+    "systemd",
+    "systemd-resolved",
+    "util-linux",
+)
+FORBIDDEN_PACKAGE_ACTIONS = (
+    "<serviceinstall",
+    "<servicecontrol",
+    "install-routing-service",
+    "sc.exe",
+    "systemctl",
+    "%systemd_",
+    " docker system prune",
+    " podman system prune",
+)
+
+
+@dataclass(frozen=True)
+class NativePackageResult:
+    """One independently verified outer package."""
+
+    format: str
+    artifact: Path
+    architecture: str
+    package_version: str
+    signed: bool
+    toolchain: str
+    inventory: tuple[str, ...]
+
+    def manifest_entry(self) -> dict[str, object]:
+        return {
+            "format": self.format,
+            "artifact": self.artifact.name,
+            "architecture": self.architecture,
+            "package_version": self.package_version,
+            "size": self.artifact.stat().st_size,
+            "sha256": file_sha256(self.artifact),
+            "signed": self.signed,
+            "toolchain": self.toolchain,
+            "service_install_actions": False,
+            "uninstall_cleanup": True,
+            "inventory": list(self.inventory),
+        }
+
+
+def file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def write_json(path: Path, document: object) -> None:
+    path.write_text(
+        json.dumps(document, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+
+
+def run_checked(
+    arguments: Sequence[str],
+    *,
+    cwd: Path,
+    environment: Mapping[str, str] | None = None,
+) -> None:
+    try:
+        result = subprocess.run(
+            list(arguments),
+            cwd=cwd,
+            env=dict(environment) if environment is not None else None,
+            check=False,
+            text=True,
+        )
+    except OSError as error:
+        raise TunnelBoardError(f"could not execute {arguments[0]}") from error
+    if result.returncode != 0:
+        raise TunnelBoardError(
+            f"command failed with exit code {result.returncode}: {arguments[0]}"
+        )
+
+
+def run_captured(arguments: Sequence[str], *, cwd: Path) -> str:
+    try:
+        result = subprocess.run(
+            list(arguments),
+            cwd=cwd,
+            check=False,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+    except OSError as error:
+        raise TunnelBoardError(f"could not execute {arguments[0]}") from error
+    if result.returncode != 0:
+        raise TunnelBoardError(
+            f"command failed with exit code {result.returncode}: {arguments[0]}"
+        )
+    return result.stdout
+
+
+def semantic_version(value: str) -> re.Match[str]:
+    match = SEMVER_RE.fullmatch(value)
+    if match is None:
+        raise TunnelBoardError("native package version must be semantic MAJOR.MINOR.PATCH")
+    return match
+
+
+def debian_package_version(value: str) -> str:
+    match = semantic_version(value)
+    result = ".".join(match.group(name) for name in ("major", "minor", "patch"))
+    if match.group("prerelease"):
+        result += "~" + match.group("prerelease")
+    if match.group("build"):
+        result += "+" + match.group("build")
+    return result
+
+
+def rpm_package_version(value: str) -> str:
+    match = semantic_version(value)
+    result = ".".join(match.group(name) for name in ("major", "minor", "patch"))
+    if match.group("prerelease"):
+        result += "~" + match.group("prerelease")
+    if match.group("build"):
+        result += "+" + match.group("build")
+    return result
+
+
+def windows_package_version(value: str, *, unsigned: bool) -> str:
+    match = semantic_version(value)
+    if (match.group("prerelease") or match.group("build")) and not unsigned:
+        raise TunnelBoardError(
+            "signed Windows installers require a stable semantic version"
+        )
+    return ".".join(match.group(name) for name in ("major", "minor", "patch"))
+
+
+def package_architecture(target: str, package_format: str) -> str:
+    values = {
+        ("linux-x86_64", "deb"): "amd64",
+        ("linux-arm64", "deb"): "arm64",
+        ("linux-x86_64", "rpm"): "x86_64",
+        ("linux-arm64", "rpm"): "aarch64",
+        (WINDOWS_TARGET, "msi"): "x86_64",
+        (WINDOWS_TARGET, "setup"): "x86_64",
+    }
+    try:
+        return values[(target, package_format)]
+    except KeyError as error:
+        raise TunnelBoardError(
+            f"{package_format} packaging is unsupported for {target}"
+        ) from error
+
+
+def validate_requested_formats(target: str, formats: Sequence[str]) -> tuple[str, ...]:
+    requested = tuple(dict.fromkeys(formats))
+    selected = tuple(
+        package_format
+        for package_format in ("deb", "rpm", "msi", "setup")
+        if package_format in requested
+    )
+    if any(value not in PACKAGE_FORMATS for value in requested):
+        raise TunnelBoardError("unsupported native package format")
+    for value in selected:
+        package_architecture(target, value)
+    if "setup" in selected and "msi" not in selected:
+        raise TunnelBoardError("Windows setup requires the MSI package")
+    return selected
+
+
+def validate_package_sources(root: Path) -> None:
+    for relative in (
+        "packaging/windows/package.wxs",
+        "packaging/windows/bundle.wxs",
+        "packaging/linux/com.tunnelboard.desktop.desktop",
+        "packaging/linux/com.tunnelboard.desktop.metainfo.xml",
+        "packaging/linux/LICENSE.txt",
+    ):
+        path = root / relative
+        if path.is_symlink() or not path.is_file():
+            raise TunnelBoardError(f"native package metadata is missing or unsafe: {relative}")
+        lowered = path.read_text(encoding="utf-8").lower()
+        forbidden = next(
+            (token for token in FORBIDDEN_PACKAGE_ACTIONS if token in lowered),
+            None,
+        )
+        if forbidden is not None:
+            raise TunnelBoardError(
+                f"native package metadata contains a forbidden service action: {forbidden}"
+            )
+
+
+def payload_inventory(bundle: Path) -> tuple[dict[str, object], ...]:
+    root = bundle.resolve()
+    if bundle.is_symlink() or not bundle.is_dir():
+        raise TunnelBoardError("native package payload is missing or unsafe")
+    result: list[dict[str, object]] = []
+    for item in sorted(bundle.rglob("*")):
+        relative = item.relative_to(bundle).as_posix()
+        if item.is_symlink():
+            try:
+                resolved = item.resolve(strict=True)
+            except OSError as error:
+                raise TunnelBoardError(
+                    f"native package payload has a broken symlink: {relative}"
+                ) from error
+            if not resolved.is_relative_to(root):
+                raise TunnelBoardError(
+                    f"native package payload symlink escapes its root: {relative}"
+                )
+        elif item.is_file():
+            result.append(
+                {
+                    "path": relative,
+                    "size": item.stat().st_size,
+                    "sha256": file_sha256(item),
+                }
+            )
+        elif not item.is_dir():
+            raise TunnelBoardError(
+                f"native package payload contains an unsupported file: {relative}"
+            )
+    return tuple(result)
+
+
+def validate_payload_inventory(
+    bundle: Path, expected: Sequence[Mapping[str, object]]
+) -> tuple[dict[str, object], ...]:
+    actual = payload_inventory(bundle)
+    normalized = tuple(dict(entry) for entry in expected)
+    if actual != normalized:
+        raise TunnelBoardError(
+            "native package payload does not match the verified bundle inventory"
+        )
+    return actual
+
+
+def package_info_document(
+    *, package_format: str, version: str, target: str, source_commit: str
+) -> dict[str, object]:
+    return {
+        "schema_version": 1,
+        "format": package_format,
+        "version": version,
+        "target": target,
+        "source_commit": source_commit,
+    }
+
+
+def stage_linux_tree(
+    *,
+    root: Path,
+    bundle: Path,
+    destination: Path,
+    package_format: str,
+    version: str,
+    target: str,
+    source_commit: str,
+) -> tuple[str, ...]:
+    if destination.exists():
+        raise TunnelBoardError("native Linux package staging already exists")
+    library_directory = "lib64" if package_format == "rpm" else "lib"
+    app = destination / f"usr/{library_directory}/tunnelboard"
+    app.parent.mkdir(parents=True)
+    shutil.copytree(bundle, app, symlinks=True)
+    write_json(
+        app / PACKAGE_INFO_FILENAME,
+        package_info_document(
+            package_format=package_format,
+            version=version,
+            target=target,
+            source_commit=source_commit,
+        ),
+    )
+    launcher = destination / "usr/bin/tunnelboard"
+    launcher.parent.mkdir(parents=True)
+    launcher.symlink_to(f"../{library_directory}/tunnelboard/TunnelBoard")
+
+    applications = destination / "usr/share/applications"
+    applications.mkdir(parents=True)
+    shutil.copy2(
+        root / "packaging/linux/com.tunnelboard.desktop.desktop",
+        applications / "com.tunnelboard.desktop.desktop",
+    )
+    metainfo = destination / "usr/share/metainfo"
+    metainfo.mkdir(parents=True)
+    shutil.copy2(
+        root / "packaging/linux/com.tunnelboard.desktop.metainfo.xml",
+        metainfo / "com.tunnelboard.desktop.metainfo.xml",
+    )
+    icons = destination / "usr/share/icons/hicolor/512x512/apps"
+    icons.mkdir(parents=True)
+    shutil.copy2(
+        root / "packaging/icons/tunnelboard.png",
+        icons / "com.tunnelboard.desktop.png",
+    )
+    if package_format == "deb":
+        documentation = destination / "usr/share/doc/tunnelboard"
+        documentation.mkdir(parents=True)
+        shutil.copy2(root / "packaging/linux/LICENSE.txt", documentation / "copyright")
+        changelog = (
+            f"tunnelboard ({debian_package_version(version)}) stable; urgency=medium\n\n"
+            "  * Publish the native TunnelBoard desktop package.\n\n"
+            " -- TunnelBoard Release Engineering <releases@tunnelboard.com>  "
+            "Mon, 24 Aug 2026 00:00:00 +0000\n"
+        ).encode()
+        (documentation / "changelog.gz").write_bytes(gzip.compress(changelog, mtime=0))
+    else:
+        licenses = destination / "usr/share/licenses/tunnelboard"
+        licenses.mkdir(parents=True)
+        shutil.copy2(root / "packaging/linux/LICENSE.txt", licenses / "LICENSE.txt")
+    return tuple(
+        "/" + item.relative_to(destination).as_posix()
+        for item in sorted(destination.rglob("*"))
+        if item.is_file() or item.is_symlink()
+    )
+
+
+def debian_control(*, version: str, architecture: str) -> str:
+    return (
+        "Package: tunnelboard\n"
+        f"Version: {debian_package_version(version)}\n"
+        "Section: net\n"
+        "Priority: optional\n"
+        f"Architecture: {architecture}\n"
+        "Maintainer: TunnelBoard Release Engineering <releases@tunnelboard.com>\n"
+        f"Depends: {', '.join(DEBIAN_DEPENDENCIES)}\n"
+        "Homepage: https://tunnelboard.com\n"
+        "Description: Multi-VPN desktop control center\n"
+        " TunnelBoard runs isolated VPN connections and applies selective routing.\n"
+    )
+
+
+def linux_uninstall_script(*, library_directory: str) -> str:
+    """Clean each local user's proven runtime resources, then the native service."""
+    application = f"/usr/{library_directory}/tunnelboard/TunnelBoard"
+    service = (
+        f"/usr/{library_directory}/tunnelboard/_internal/native/routing-service/"
+        "tunnelboard-routing-service"
+    )
+    return f"""#!/bin/sh
+set -eu
+
+case "${{1:-}}" in
+  remove|0)
+    getent passwd | while IFS=: read -r user _ uid _ _ home shell; do
+      case "$uid:$shell" in
+        0:*|[1-9][0-9][0-9][0-9]*:*) ;;
+        *) continue ;;
+      esac
+      case "$shell" in
+        */nologin|*/false) continue ;;
+      esac
+      config="$home/.local/share/tunnelboard/clients.json"
+      if [ -f "$config" ]; then
+        runuser -u "$user" -- env HOME="$home" XDG_RUNTIME_DIR="/run/user/$uid" \
+          "{application}" --config "$config" --uninstall-cleanup-runtime
+      fi
+    done
+    "{service}" uninstall-package
+    ;;
+esac
+"""
+
+
+def rpm_spec(*, version: str, architecture: str, source_name: str) -> str:
+    requires = "\n".join(f"Requires:       {name}" for name in RPM_DEPENDENCIES)
+    uninstall = linux_uninstall_script(library_directory="lib64").splitlines()
+    uninstall_body = "\n".join(uninstall[1:])
+    return f"""Name:           tunnelboard
+Version:        {rpm_package_version(version)}
+Release:        1%{{?dist}}
+Summary:        Multi-VPN desktop control center
+License:        LicenseRef-TunnelBoard-Proprietary
+URL:            https://tunnelboard.com
+Source0:        {source_name}
+BuildArch:      {architecture}
+{requires}
+
+%description
+TunnelBoard runs isolated VPN connections and applies selective routing.
+
+%prep
+%setup -q
+
+%build
+
+%install
+mkdir -p %{{buildroot}}
+cp -a usr %{{buildroot}}/
+
+%files
+/usr/bin/tunnelboard
+%{{_libdir}}/tunnelboard/
+/usr/share/applications/com.tunnelboard.desktop.desktop
+/usr/share/icons/hicolor/512x512/apps/com.tunnelboard.desktop.png
+/usr/share/metainfo/com.tunnelboard.desktop.metainfo.xml
+%license /usr/share/licenses/tunnelboard/LICENSE.txt
+
+%preun
+{uninstall_body}
+
+%changelog
+* Mon Aug 24 2026 TunnelBoard Release Engineering <releases@tunnelboard.com> - {rpm_package_version(version)}-1
+- Publish the native TunnelBoard desktop package.
+"""
+
+
+def _linux_metadata_checks(root: Path, staged: Path) -> None:
+    desktop_file = staged / "usr/share/applications/com.tunnelboard.desktop.desktop"
+    metainfo = staged / "usr/share/metainfo/com.tunnelboard.desktop.metainfo.xml"
+    desktop_validator = shutil.which("desktop-file-validate")
+    if desktop_validator is None:
+        raise TunnelBoardError("desktop-file-validate is required for Linux packages")
+    run_checked([desktop_validator, str(desktop_file)], cwd=root)
+    appstream = shutil.which("appstreamcli")
+    if appstream is None:
+        raise TunnelBoardError("appstreamcli is required for Linux packages")
+    run_checked([appstream, "validate", "--no-net", str(metainfo)], cwd=root)
+
+
+def build_deb(
+    *,
+    root: Path,
+    bundle: Path,
+    output_directory: Path,
+    version: str,
+    target: str,
+    source_commit: str,
+) -> NativePackageResult:
+    architecture = package_architecture(target, "deb")
+    dpkg_deb = shutil.which("dpkg-deb")
+    if dpkg_deb is None:
+        raise TunnelBoardError("dpkg-deb is required for DEB packaging")
+    with tempfile.TemporaryDirectory(prefix="tunnelboard-deb-", dir=output_directory) as temporary:
+        staging = Path(temporary) / "root"
+        inventory = stage_linux_tree(
+            root=root,
+            bundle=bundle,
+            destination=staging,
+            package_format="deb",
+            version=version,
+            target=target,
+            source_commit=source_commit,
+        )
+        control = staging / "DEBIAN/control"
+        control.parent.mkdir(parents=True)
+        control.write_text(
+            debian_control(version=version, architecture=architecture),
+            encoding="utf-8",
+            newline="\n",
+        )
+        prerm = staging / "DEBIAN/prerm"
+        prerm.write_text(
+            linux_uninstall_script(library_directory="lib"),
+            encoding="utf-8",
+            newline="\n",
+        )
+        prerm.chmod(0o755)
+        _linux_metadata_checks(root, staging)
+        name = f"tunnelboard_{debian_package_version(version)}_{architecture}.deb"
+        staged_artifact = Path(temporary) / name
+        run_checked(
+            [dpkg_deb, "--root-owner-group", "--build", str(staging), str(staged_artifact)],
+            cwd=root,
+        )
+        scripts = run_captured([dpkg_deb, "--info", str(staged_artifact)], cwd=root)
+        if any(token in scripts for token in ("preinst", "postinst", "postrm")):
+            raise TunnelBoardError("DEB contains an unexpected maintainer script")
+        extracted_control = Path(temporary) / "control"
+        run_checked([dpkg_deb, "--control", str(staged_artifact), str(extracted_control)], cwd=root)
+        packaged_prerm = extracted_control / "prerm"
+        if (
+            packaged_prerm.is_symlink()
+            or not packaged_prerm.is_file()
+            or packaged_prerm.read_text(encoding="utf-8")
+            != linux_uninstall_script(library_directory="lib")
+        ):
+            raise TunnelBoardError("DEB uninstall cleanup does not match its reviewed source")
+        artifact = output_directory / name
+        shutil.copy2(staged_artifact, artifact)
+    return NativePackageResult(
+        "deb",
+        artifact,
+        architecture,
+        debian_package_version(version),
+        False,
+        run_captured([dpkg_deb, "--version"], cwd=root).splitlines()[0],
+        inventory,
+    )
+
+
+def _source_archive(source: Path, staged: Path, version: str) -> Path:
+    directory_name = f"tunnelboard-{rpm_package_version(version)}"
+    source_root = staged / directory_name
+    shutil.copytree(source, source_root, symlinks=True)
+    archive = staged / f"{directory_name}.tar.gz"
+    with tarfile.open(archive, "w:gz", format=tarfile.PAX_FORMAT) as output:
+        output.add(source_root, arcname=directory_name, recursive=True)
+    return archive
+
+
+def build_rpm(
+    *,
+    root: Path,
+    bundle: Path,
+    output_directory: Path,
+    version: str,
+    target: str,
+    source_commit: str,
+    unsigned: bool,
+) -> NativePackageResult:
+    architecture = package_architecture(target, "rpm")
+    rpmbuild = shutil.which("rpmbuild")
+    rpm = shutil.which("rpm")
+    if rpmbuild is None or rpm is None:
+        raise TunnelBoardError("rpmbuild and rpm are required for RPM packaging")
+    with tempfile.TemporaryDirectory(prefix="tunnelboard-rpm-", dir=output_directory) as temporary:
+        staging = Path(temporary)
+        rootfs = staging / "payload"
+        inventory = stage_linux_tree(
+            root=root,
+            bundle=bundle,
+            destination=rootfs,
+            package_format="rpm",
+            version=version,
+            target=target,
+            source_commit=source_commit,
+        )
+        _linux_metadata_checks(root, rootfs)
+        top = staging / "rpmbuild"
+        for name in ("BUILD", "BUILDROOT", "RPMS", "SOURCES", "SPECS", "SRPMS"):
+            (top / name).mkdir(parents=True)
+        source = _source_archive(rootfs, top / "SOURCES", version)
+        spec = top / "SPECS/tunnelboard.spec"
+        spec.write_text(
+            rpm_spec(
+                version=version,
+                architecture=architecture,
+                source_name=source.name,
+            ),
+            encoding="utf-8",
+            newline="\n",
+        )
+        lowered = spec.read_text(encoding="utf-8").lower()
+        if any(token in lowered for token in ("%pre\n", "%post\n", "%postun\n")):
+            raise TunnelBoardError("RPM spec contains an unexpected scriptlet")
+        run_checked(
+            [rpmbuild, "-bb", "--define", f"_topdir {top}", str(spec)],
+            cwd=root,
+        )
+        built = sorted((top / "RPMS").rglob("tunnelboard-*.rpm"))
+        if len(built) != 1:
+            raise TunnelBoardError("RPM build did not produce exactly one binary package")
+        artifact = output_directory / (
+            f"tunnelboard-{rpm_package_version(version)}-1.{architecture}.rpm"
+        )
+        shutil.copy2(built[0], artifact)
+        signed = False
+        if not unsigned:
+            signer = os.environ.get("TUNNELBOARD_RPM_GPG_NAME")
+            rpmsign = shutil.which("rpmsign")
+            if not signer or rpmsign is None:
+                raise TunnelBoardError(
+                    "signed RPM packaging requires TUNNELBOARD_RPM_GPG_NAME and rpmsign"
+                )
+            run_checked(
+                [rpmsign, "--define", f"_gpg_name {signer}", "--addsign", str(artifact)],
+                cwd=root,
+            )
+            signed = True
+        scripts = run_captured([rpm, "-qp", "--scripts", str(artifact)], cwd=root)
+        for required in ("--uninstall-cleanup-runtime", "uninstall-package"):
+            if required not in scripts:
+                raise TunnelBoardError("RPM is missing its reviewed uninstall cleanup")
+        if any(token in scripts.lower() for token in FORBIDDEN_PACKAGE_ACTIONS):
+            raise TunnelBoardError("RPM uninstall cleanup contains an unsafe action")
+        run_checked([rpm, "-K", str(artifact)], cwd=root)
+    return NativePackageResult(
+        "rpm",
+        artifact,
+        architecture,
+        rpm_package_version(version),
+        signed,
+        run_captured([rpmbuild, "--version"], cwd=root).strip(),
+        inventory,
+    )
+
+
+def _windows_signtool() -> str:
+    from .desktop_packaging import windows_signtool
+
+    return windows_signtool()
+
+
+def _sign_windows_file(path: Path, *, root: Path) -> None:
+    signtool = _windows_signtool()
+    run_checked(
+        [
+            signtool,
+            "sign",
+            "/fd",
+            "SHA256",
+            "/td",
+            "SHA256",
+            "/tr",
+            "http://timestamp.digicert.com",
+            "/a",
+            str(path),
+        ],
+        cwd=root,
+    )
+    run_checked([signtool, "verify", "/pa", str(path)], cwd=root)
+
+
+def _wix() -> str:
+    executable = shutil.which("wix") or shutil.which("wix.exe")
+    if executable is None:
+        raise TunnelBoardError("WiX is required for Windows installer packaging")
+    return executable
+
+
+def _windows_payload(
+    *,
+    bundle: Path,
+    destination: Path,
+    package_format: str,
+    version: str,
+    target: str,
+    source_commit: str,
+) -> tuple[Path, tuple[str, ...]]:
+    payload = destination / "TunnelBoard"
+    shutil.copytree(bundle, payload, symlinks=True)
+    write_json(
+        payload / PACKAGE_INFO_FILENAME,
+        package_info_document(
+            package_format=package_format,
+            version=version,
+            target=target,
+            source_commit=source_commit,
+        ),
+    )
+    inventory = tuple(
+        item.relative_to(payload).as_posix()
+        for item in sorted(payload.rglob("*"))
+        if item.is_file()
+    )
+    return payload, inventory
+
+
+def build_windows_msi(
+    *,
+    root: Path,
+    bundle: Path,
+    output_directory: Path,
+    version: str,
+    target: str,
+    source_commit: str,
+    unsigned: bool,
+) -> NativePackageResult:
+    architecture = package_architecture(target, "msi")
+    package_version = windows_package_version(version, unsigned=unsigned)
+    wix = _wix()
+    with tempfile.TemporaryDirectory(prefix="tunnelboard-msi-", dir=output_directory) as temporary:
+        staging = Path(temporary)
+        payload, inventory = _windows_payload(
+            bundle=bundle,
+            destination=staging,
+            package_format="msi",
+            version=version,
+            target=target,
+            source_commit=source_commit,
+        )
+        name = f"tunnelboard-{version}-windows-x86_64.msi"
+        staged_artifact = staging / name
+        run_checked(
+            [
+                wix,
+                "build",
+                str(root / "packaging/windows/package.wxs"),
+                "-arch",
+                "x64",
+                "-d",
+                f"Version={package_version}",
+                "-d",
+                f"PayloadDir={payload}",
+                "-d",
+                f"IconPath={root / 'packaging/icons/tunnelboard.ico'}",
+                "-o",
+                str(staged_artifact),
+            ],
+            cwd=root,
+        )
+        if not unsigned:
+            _sign_windows_file(staged_artifact, root=root)
+        artifact = output_directory / name
+        shutil.copy2(staged_artifact, artifact)
+    return NativePackageResult(
+        "msi",
+        artifact,
+        architecture,
+        package_version,
+        not unsigned,
+        run_captured([wix, "--version"], cwd=root).strip(),
+        inventory,
+    )
+
+
+def verify_microsoft_bootstrapper(path: Path, *, root: Path) -> None:
+    if path.is_symlink() or not path.is_file():
+        raise TunnelBoardError("the WebView2 Evergreen bootstrapper is missing or unsafe")
+    powershell = shutil.which("powershell") or shutil.which("powershell.exe")
+    if powershell is None:
+        raise TunnelBoardError("PowerShell is required to verify WebView2")
+    script = (
+        "$signature=Get-AuthenticodeSignature -LiteralPath $args[0];"
+        "if ($signature.Status -ne 'Valid' -or "
+        "$signature.SignerCertificate.Subject -notmatch 'Microsoft Corporation') { exit 1 }"
+    )
+    run_checked(
+        [powershell, "-NoProfile", "-NonInteractive", "-Command", script, str(path)],
+        cwd=root,
+    )
+
+
+def build_windows_setup(
+    *,
+    root: Path,
+    msi: Path,
+    webview2_bootstrapper: Path,
+    output_directory: Path,
+    version: str,
+    target: str,
+    unsigned: bool,
+) -> NativePackageResult:
+    architecture = package_architecture(target, "setup")
+    package_version = windows_package_version(version, unsigned=unsigned)
+    verify_microsoft_bootstrapper(webview2_bootstrapper, root=root)
+    wix = _wix()
+    with tempfile.TemporaryDirectory(prefix="tunnelboard-setup-", dir=output_directory) as temporary:
+        staging = Path(temporary)
+        name = f"tunnelboard-{version}-windows-x86_64-setup.exe"
+        unsigned_bundle = staging / f"unsigned-{name}"
+        run_checked(
+            [
+                wix,
+                "build",
+                str(root / "packaging/windows/bundle.wxs"),
+                "-ext",
+                "WixToolset.BootstrapperApplications.wixext",
+                "-ext",
+                "WixToolset.Util.wixext",
+                "-d",
+                f"Version={package_version}",
+                "-d",
+                f"MsiPath={msi}",
+                "-d",
+                f"WebView2Bootstrapper={webview2_bootstrapper}",
+                "-d",
+                f"IconPath={root / 'packaging/icons/tunnelboard.ico'}",
+                "-d",
+                f"LogoPath={root / 'packaging/icons/tunnelboard.png'}",
+                "-o",
+                str(unsigned_bundle),
+            ],
+            cwd=root,
+        )
+        final_bundle = unsigned_bundle
+        if not unsigned:
+            engine = staging / "burn-engine.exe"
+            reattached = staging / name
+            run_checked(
+                [wix, "burn", "detach", str(unsigned_bundle), "-engine", str(engine)],
+                cwd=root,
+            )
+            _sign_windows_file(engine, root=root)
+            run_checked(
+                [
+                    wix,
+                    "burn",
+                    "reattach",
+                    str(unsigned_bundle),
+                    "-engine",
+                    str(engine),
+                    "-o",
+                    str(reattached),
+                ],
+                cwd=root,
+            )
+            _sign_windows_file(reattached, root=root)
+            final_bundle = reattached
+        artifact = output_directory / name
+        shutil.copy2(final_bundle, artifact)
+    return NativePackageResult(
+        "setup",
+        artifact,
+        architecture,
+        package_version,
+        not unsigned,
+        run_captured([wix, "--version"], cwd=root).strip(),
+        (msi.name, webview2_bootstrapper.name),
+    )
+
+
+def build_native_packages(
+    *,
+    root: Path,
+    bundle: Path,
+    output_directory: Path,
+    version: str,
+    target: str,
+    source_commit: str,
+    expected_inventory: Sequence[Mapping[str, object]],
+    formats: Sequence[str],
+    unsigned: bool,
+    webview2_bootstrapper: Path | None = None,
+) -> tuple[NativePackageResult, ...]:
+    selected = validate_requested_formats(target, formats)
+    if not selected:
+        return ()
+    validate_package_sources(root)
+    validate_payload_inventory(bundle, expected_inventory)
+    output_directory.mkdir(parents=True, exist_ok=True)
+    results: list[NativePackageResult] = []
+    msi: Path | None = None
+    for package_format in selected:
+        if package_format == "deb":
+            result = build_deb(
+                root=root,
+                bundle=bundle,
+                output_directory=output_directory,
+                version=version,
+                target=target,
+                source_commit=source_commit,
+            )
+        elif package_format == "rpm":
+            result = build_rpm(
+                root=root,
+                bundle=bundle,
+                output_directory=output_directory,
+                version=version,
+                target=target,
+                source_commit=source_commit,
+                unsigned=unsigned,
+            )
+        elif package_format == "msi":
+            result = build_windows_msi(
+                root=root,
+                bundle=bundle,
+                output_directory=output_directory,
+                version=version,
+                target=target,
+                source_commit=source_commit,
+                unsigned=unsigned,
+            )
+            msi = result.artifact
+        else:
+            if msi is None or webview2_bootstrapper is None:
+                raise TunnelBoardError(
+                    "Windows setup requires its built MSI and WebView2 bootstrapper"
+                )
+            result = build_windows_setup(
+                root=root,
+                msi=msi,
+                webview2_bootstrapper=webview2_bootstrapper,
+                output_directory=output_directory,
+                version=version,
+                target=target,
+                unsigned=unsigned,
+            )
+        results.append(result)
+    return tuple(results)

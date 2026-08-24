@@ -39,6 +39,11 @@ func run(arguments []string) error {
 		return installMode(arguments[1:])
 	case "uninstall":
 		return uninstallMode(arguments[1:])
+	case "uninstall-package":
+		if len(arguments) != 1 {
+			return errors.New("invalid uninstall-package arguments")
+		}
+		return platform.UninstallPackage()
 	case "service":
 		return serviceMode(arguments[1:])
 	default:

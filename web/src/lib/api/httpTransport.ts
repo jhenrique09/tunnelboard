@@ -89,6 +89,7 @@ export function httpRequest(
     case 'setup_routing_service': return { path: '/api/v1/routing-service/setup', init: { method: 'POST' } };
     case 'stop_routing_service': return { path: '/api/v1/routing-service/stop', init: { method: 'POST' } };
     case 'uninstall_routing_service': return { path: '/api/v1/routing-service/uninstall', init: { method: 'POST' } };
+    case 'prepare_uninstall': return { path: '/api/v1/application/uninstall-preparation', init: { method: 'POST' } };
   }
 }
 

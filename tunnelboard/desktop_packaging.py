@@ -50,6 +50,7 @@ SENSITIVE_SUFFIXES = {
 FORBIDDEN_MODULE_PARTS = {
     "desktop_packaging.pyc",
     "fastapi",
+    "native_packages.pyc",
     "native_resources.pyc",
     "singbox.pyc",
     "starlette",
@@ -738,6 +739,45 @@ def package_directory(
     _package_zip_directory(source, artifact)
 
 
+def add_linux_portable_uninstaller(bundle: Path, target: DesktopTarget) -> Path | None:
+    """Add a self-removing helper only to the portable Linux application tree."""
+    if target.system != "Linux":
+        return None
+    uninstaller = bundle / "uninstall-tunnelboard"
+    if uninstaller.exists():
+        raise TunnelBoardError("portable uninstaller path is already occupied")
+    uninstaller.write_text(
+        """#!/bin/sh
+set -eu
+
+bundle_root=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
+case "$bundle_root" in
+  /|/usr|/opt|/home|"${HOME:-/nonexistent}")
+    echo "Refusing to remove an unsafe application directory: $bundle_root" >&2
+    exit 1
+    ;;
+esac
+if [ "$(basename -- "$bundle_root")" != "TunnelBoard" ] || \
+   [ ! -x "$bundle_root/TunnelBoard" ] || \
+   [ ! -x "$bundle_root/_internal/native/routing-service/tunnelboard-routing-service" ]; then
+  echo "This is not a verified TunnelBoard portable application directory." >&2
+  exit 1
+fi
+
+"$bundle_root/TunnelBoard" --uninstall-cleanup-runtime
+/usr/bin/pkexec \
+  "$bundle_root/_internal/native/routing-service/tunnelboard-routing-service" \
+  uninstall-package
+cd /
+rm -rf -- "$bundle_root"
+""",
+        encoding="utf-8",
+        newline="\n",
+    )
+    uninstaller.chmod(0o755)
+    return uninstaller
+
+
 def archive_names(artifact: Path) -> list[str]:
     if artifact.name.endswith(".tar.gz"):
         with tarfile.open(artifact, "r:gz") as archive:
@@ -1357,12 +1397,19 @@ def build_desktop_release(
     driver_images_directory: Path | None = None,
     unsigned: bool = False,
     target: DesktopTarget | None = None,
+    native_package_formats: Sequence[str] = (),
+    webview2_bootstrapper: Path | None = None,
 ) -> Path:
     """Build, smoke-test, package and verify one native desktop release."""
     selected_target = target or DesktopTarget.detect()
     detected_target = DesktopTarget.detect()
     if selected_target != detected_target:
         raise TunnelBoardError("desktop target override does not match the native build host")
+    from .native_packages import validate_requested_formats
+
+    selected_package_formats = validate_requested_formats(
+        selected_target.name, native_package_formats
+    )
     native_system_version = validate_native_system_version(selected_target)
     if VERSION_RE.fullmatch(version) is None:
         raise TunnelBoardError("desktop release version is invalid")
@@ -1543,6 +1590,7 @@ def build_desktop_release(
         )
         if not bundle.is_dir():
             raise TunnelBoardError("PyInstaller did not produce the expected onedir bundle")
+        add_linux_portable_uninstaller(bundle, selected_target)
         macos_compatibility = verify_macos_binary_compatibility(
             bundle,
             selected_target,
@@ -1610,6 +1658,30 @@ def build_desktop_release(
         )
         verification = verify_artifact(staged_artifact, selected_target)
         bundle_inventory = inventory(bundle)
+        native_results = ()
+        native_package_manifests: list[Path] = []
+        native_package_checksums: list[Path] = []
+        if selected_package_formats:
+            from .native_packages import build_native_packages
+
+            native_output = staging / "native-packages"
+            native_output.mkdir()
+            native_results = build_native_packages(
+                root=checkout,
+                bundle=bundle,
+                output_directory=native_output,
+                version=version,
+                target=selected_target.name,
+                source_commit=commit,
+                expected_inventory=bundle_inventory,
+                formats=selected_package_formats,
+                unsigned=unsigned,
+                webview2_bootstrapper=(
+                    webview2_bootstrapper.resolve()
+                    if webview2_bootstrapper is not None
+                    else None
+                ),
+            )
         build_manifest = {
             **build_info,
             "signed": signed,
@@ -1621,6 +1693,7 @@ def build_desktop_release(
             "artifact_entries": verification["entries"],
             "bundle_inventory": bundle_inventory,
             "frozen_diagnostic": diagnostic_result,
+            "native_packages": [result.manifest_entry() for result in native_results],
         }
         manifest_name = f"tunnelboard-{version}-{selected_target.name}.build-manifest.json"
         sbom_name = f"tunnelboard-{version}-{selected_target.name}.sbom.json"
@@ -1628,6 +1701,35 @@ def build_desktop_release(
         checksums_name = f"tunnelboard-{version}-{selected_target.name}.SHA256SUMS"
         staged_manifest = staging / manifest_name
         write_json(staged_manifest, build_manifest)
+        for result in native_results:
+            package_manifest = staging / (
+                f"tunnelboard-{version}-{selected_target.name}-"
+                f"{result.format}.package-manifest.json"
+            )
+            write_json(
+                package_manifest,
+                {
+                    "schema_version": 1,
+                    "version": version,
+                    "channel": build_info["channel"],
+                    "source_commit": commit,
+                    "target": selected_target.name,
+                    "payload_artifact": artifact_name,
+                    "payload_sha256": verification["sha256"],
+                    "package": result.manifest_entry(),
+                },
+            )
+            native_package_manifests.append(package_manifest)
+            package_checksum = staging / (
+                f"tunnelboard-{version}-{selected_target.name}-"
+                f"{result.format}.SHA256SUMS"
+            )
+            package_checksum.write_text(
+                f"{file_sha256(result.artifact)}  {result.artifact.name}\n",
+                encoding="utf-8",
+                newline="\n",
+            )
+            native_package_checksums.append(package_checksum)
         staged_sbom = staging / sbom_name
         write_json(staged_sbom, sbom)
         staged_notices = staging / notices_name
@@ -1637,15 +1739,38 @@ def build_desktop_release(
         )
         staged_checksums = staging / checksums_name
         staged_checksums.write_text(
-            f"{verification['sha256']}  {artifact_name}\n",
+            "".join(
+                [
+                    f"{verification['sha256']}  {artifact_name}\n",
+                    *[
+                        f"{file_sha256(result.artifact)}  {result.artifact.name}\n"
+                        for result in native_results
+                    ],
+                ]
+            ),
             encoding="utf-8",
         )
-        for sidecar in (
+        sidecars = (
             staged_manifest,
             staged_sbom,
             staged_notices,
             staged_checksums,
-        ):
+            *native_package_manifests,
+            *native_package_checksums,
+        )
+        deliverables = [
+            *(output / sidecar.name for sidecar in sidecars),
+            *(output / result.artifact.name for result in native_results),
+        ]
+        occupied = next((path for path in deliverables if path.exists()), None)
+        if occupied is not None:
+            raise TunnelBoardError(
+                f"refusing to replace an existing release file: {occupied.name}"
+            )
+        for sidecar in sidecars:
             shutil.copy2(sidecar, output / sidecar.name)
+        for result in native_results:
+            destination = output / result.artifact.name
+            shutil.copy2(result.artifact, destination)
         os.replace(staged_artifact, final_artifact)
     return output / f"tunnelboard-{version}-{selected_target.name}.build-manifest.json"

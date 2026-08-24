@@ -222,6 +222,21 @@ func InstallService(options InstallOptions) (resultErr error) {
 }
 
 func UninstallService(owner string) error {
+	return uninstallService(owner, true)
+}
+
+// UninstallPackage removes only an installation with a valid protected marker.
+func UninstallPackage() error {
+	layout := DefaultLayout()
+	if _, err := os.Lstat(layout.Marker); errors.Is(err, os.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	return uninstallService("", false)
+}
+
+func uninstallService(owner string, enforceOwner bool) error {
 	if err := requireRoot(); err != nil {
 		return err
 	}
@@ -230,7 +245,7 @@ func UninstallService(owner string) error {
 	if err != nil {
 		return err
 	}
-	if marker.Owner != owner {
+	if enforceOwner && marker.Owner != owner {
 		return errors.New("the routing service is owned by another desktop user")
 	}
 	_, _ = requestEndpoint(layout.Endpoint, protocol.Request{Action: "stop"})

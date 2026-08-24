@@ -10,13 +10,15 @@
     themePreference,
     busy = false,
     onclose,
-    onsave
+    onsave,
+    onprepareuninstall
   }: {
     preferences: ApplicationPreferences;
     themePreference: ThemePreference;
     busy?: boolean;
     onclose: () => void;
     onsave: (preferences: ApplicationPreferences, theme: ThemePreference) => void;
+    onprepareuninstall: () => void;
   } = $props();
 
   let showInTray = $state(untrack(() => preferences.show_in_tray));
@@ -63,6 +65,13 @@
           <option value="pt-BR">{t('locale_pt_br')}</option>
         </select>
       </label>
+      <div class="uninstall-note">
+        <strong>{t('settings_uninstall_title')}</strong>
+        <small>{t('settings_uninstall_help')}</small>
+        <button class="button danger uninstall-action" disabled={busy} onclick={onprepareuninstall}>
+          {t('settings_uninstall_action')}
+        </button>
+      </div>
       <label class="setting">
         <span>
           <strong>{t('settings_theme_label')}</strong>
@@ -106,5 +115,9 @@
   .setting input:checked::after { transform: translateX(1.13rem); }
   .setting input:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
   .setting select { width: auto; min-width: 12.25rem; }
+  .uninstall-note { display: grid; gap: 0.32rem; padding: 1.125rem 0; border-top: 1px solid var(--line); }
+  .uninstall-note strong { font-size: 0.9rem; font-weight: 500; }
+  .uninstall-note small { max-width: 31rem; color: var(--ink2); font-size: 0.8rem; line-height: 1.5; }
+  .uninstall-action { justify-self: start; margin-top: 0.45rem; }
   @media (max-width: 560px) { .scrim { padding: 0.75rem; } .dialog { max-height: calc(100vh - 1.5rem); } .setting { flex-direction: column; gap: 0.85rem; } .setting select { width: 100%; } }
 </style>

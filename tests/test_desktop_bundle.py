@@ -18,6 +18,7 @@ from tunnelboard.desktop_packaging import (
     DesktopTarget,
     MACOS_MINIMUM_VERSION,
     _verify_archive_artifact,
+    add_linux_portable_uninstaller,
     desktop_build_channel,
     generate_dmg_background,
     generate_icons,
@@ -260,6 +261,49 @@ Load command 9
         self.assertIn(
             'frontend_environment["TUNNELBOARD_FRONTEND_MODE"] = "desktop"', source
         )
+        self.assertIn('"native_packages.pyc"', source)
+        self.assertIn("add_linux_portable_uninstaller(bundle, selected_target)", source)
+
+    def test_linux_portable_uninstaller_has_bounded_self_removal(self):
+        root = Path(__file__).resolve().parent.parent
+        source = (root / "tunnelboard/desktop_packaging.py").read_text(
+            encoding="utf-8"
+        )
+
+        self.assertIn('basename -- "$bundle_root"', source)
+        self.assertIn('[ ! -x "$bundle_root/TunnelBoard" ]', source)
+        self.assertIn("--uninstall-cleanup-runtime", source)
+        self.assertIn("uninstall-package", source)
+        self.assertIn('rm -rf -- "$bundle_root"', source)
+
+    def test_linux_portable_uninstaller_is_executable_and_platform_specific(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            bundle = Path(temporary) / "TunnelBoard"
+            service = bundle / "_internal/native/routing-service/tunnelboard-routing-service"
+            service.parent.mkdir(parents=True)
+            (bundle / "TunnelBoard").write_bytes(b"application")
+            service.write_bytes(b"service")
+
+            result = add_linux_portable_uninstaller(
+                bundle,
+                DesktopTarget.detect(system="Linux", machine="x86_64"),
+            )
+
+            self.assertEqual(result, bundle / "uninstall-tunnelboard")
+            self.assertTrue(result.stat().st_mode & stat.S_IXUSR)
+            document = result.read_text(encoding="utf-8")
+            self.assertIn("uninstall-package", document)
+            self.assertIn('rm -rf -- "$bundle_root"', document)
+
+            mac_bundle = Path(temporary) / "TunnelBoard.app"
+            mac_bundle.mkdir()
+            self.assertIsNone(
+                add_linux_portable_uninstaller(
+                    mac_bundle,
+                    DesktopTarget.detect(system="Darwin", machine="arm64"),
+                )
+            )
+            self.assertFalse((mac_bundle / "uninstall-tunnelboard").exists())
 
     def test_macos_bundle_does_not_hide_the_dock_icon_unconditionally(self):
         root = Path(__file__).resolve().parent.parent
@@ -334,11 +378,8 @@ Load command 9
                     "scripts/build-desktop.py",
                     source,
                 )
-                self.assertIn(
-                    "if: runner.os != 'Linux'\n"
-                    "        run: python scripts/build-desktop.py",
-                    source,
-                )
+                self.assertIn("if: runner.os == 'macOS'", source)
+                self.assertIn("run: python scripts/build-desktop.py", source)
 
     def test_pull_requests_check_only_and_main_pushes_build_artifacts(self):
         root = Path(__file__).resolve().parent.parent
@@ -361,15 +402,23 @@ Load command 9
                 with self.subTest(workflow=name, action=action):
                     self.assertRegex(revision, r"^[0-9a-f]{40}$")
 
-    def test_release_workflow_is_unsigned_and_creates_the_release_tag(self):
+    def test_release_workflow_signs_native_installers_and_creates_the_release_tag(self):
         root = Path(__file__).resolve().parent.parent
         source = (root / ".github/workflows/desktop-release.yml").read_text(
             encoding="utf-8"
         )
 
-        self.assertIn("--unsigned", source)
-        self.assertNotIn("Build signed desktop artifact", source)
-        self.assertNotIn("TUNNELBOARD_CODESIGN_IDENTITY", source)
+        self.assertIn('WIX_VERSION: "7.0.0"', source)
+        self.assertIn("Build signed Windows desktop artifacts", source)
+        self.assertIn("WINDOWS_SIGNING_CERTIFICATE_BASE64", source)
+        self.assertIn("RPM_SIGNING_PRIVATE_KEY_BASE64", source)
+        self.assertIn("TUNNELBOARD_RPM_GPG_NAME", source)
+        self.assertIn("--native-package', 'msi'", source)
+        self.assertIn("--native-package', 'setup'", source)
+        self.assertIn("--native-package deb", source)
+        self.assertIn("--native-package rpm", source)
+        self.assertIn("desktop-artifacts/tunnelboard_*.deb", source)
+        self.assertIn("desktop-artifacts/*.rpm", source)
         self.assertIn('raise SystemExit("manual releases must run from main")', source)
         self.assertIn('gh release create "$RELEASE_TAG"', source)
         self.assertIn('object="$SOURCE_SHA"', source)

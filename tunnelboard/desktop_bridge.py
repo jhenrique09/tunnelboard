@@ -90,6 +90,7 @@ class DesktopBridge:
             "setup_routing_service": lambda _payload: application.setup_routing_service(),
             "stop_routing_service": lambda _payload: application.stop_routing_service(),
             "uninstall_routing_service": lambda _payload: application.uninstall_routing_service(),
+            "prepare_uninstall": lambda _payload: application.prepare_uninstall(),
         }
 
     def _system_info(self, _payload: dict[str, Any]) -> dict[str, object]:

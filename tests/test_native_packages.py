@@ -1,0 +1,271 @@
+import json
+import tempfile
+import unittest
+import xml.etree.ElementTree as ElementTree
+from pathlib import Path
+from unittest.mock import patch
+
+from tunnelboard.errors import TunnelBoardError
+from tunnelboard.native_packages import (
+    PACKAGE_INFO_FILENAME,
+    build_windows_setup,
+    debian_control,
+    debian_package_version,
+    package_architecture,
+    package_info_document,
+    payload_inventory,
+    linux_uninstall_script,
+    rpm_package_version,
+    rpm_spec,
+    stage_linux_tree,
+    validate_package_sources,
+    validate_payload_inventory,
+    validate_requested_formats,
+    windows_package_version,
+)
+
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+class NativePackageMetadataTestCase(unittest.TestCase):
+    def test_native_versions_preserve_prerelease_ordering(self):
+        self.assertEqual(debian_package_version("1.2.0-rc.1"), "1.2.0~rc.1")
+        self.assertEqual(rpm_package_version("1.2.0-rc.1"), "1.2.0~rc.1")
+        self.assertEqual(debian_package_version("1.2.0+build.7"), "1.2.0+build.7")
+        self.assertEqual(windows_package_version("1.2.3", unsigned=False), "1.2.3")
+        self.assertEqual(
+            windows_package_version("0.0.0-ci.42", unsigned=True), "0.0.0"
+        )
+        with self.assertRaisesRegex(TunnelBoardError, "stable semantic version"):
+            windows_package_version("1.2.3-rc.1", unsigned=False)
+
+    def test_formats_are_strictly_bound_to_native_targets(self):
+        self.assertEqual(package_architecture("linux-x86_64", "deb"), "amd64")
+        self.assertEqual(package_architecture("linux-arm64", "rpm"), "aarch64")
+        self.assertEqual(
+            validate_requested_formats("windows-x86_64", ["msi", "setup"]),
+            ("msi", "setup"),
+        )
+        self.assertEqual(
+            validate_requested_formats("windows-x86_64", ["setup", "msi"]),
+            ("msi", "setup"),
+        )
+        with self.assertRaisesRegex(TunnelBoardError, "requires the MSI"):
+            validate_requested_formats("windows-x86_64", ["setup"])
+        with self.assertRaisesRegex(TunnelBoardError, "unsupported"):
+            validate_requested_formats("linux-x86_64", ["msi"])
+
+    def test_debian_control_declares_desktop_dependencies(self):
+        control = debian_control(version="1.2.0-rc.1", architecture="amd64")
+
+        self.assertIn("Version: 1.2.0~rc.1", control)
+        self.assertIn("Architecture: amd64", control)
+        self.assertIn("gir1.2-webkit2-4.1", control)
+        self.assertIn("systemd-resolved", control)
+        self.assertIn("util-linux", control)
+        self.assertNotIn("systemctl", control)
+
+    def test_rpm_spec_has_only_the_reviewed_uninstall_cleanup(self):
+        document = rpm_spec(
+            version="1.2.0-rc.1",
+            architecture="x86_64",
+            source_name="tunnelboard.tar.gz",
+        )
+
+        self.assertIn("Version:        1.2.0~rc.1", document)
+        self.assertIn("BuildArch:      x86_64", document)
+        self.assertIn("webkit2gtk4.1", document)
+        self.assertIn("Requires:       util-linux", document)
+        self.assertRegex(document, r"(?m)^%preun$")
+        self.assertNotRegex(document, r"(?m)^%(?:pre|post|postun)\s*$")
+        self.assertIn("--uninstall-cleanup-runtime", document)
+        self.assertIn("uninstall-package", document)
+        self.assertNotIn("systemctl", document)
+
+    def test_linux_uninstall_cleanup_runs_only_for_final_removal(self):
+        script = linux_uninstall_script(library_directory="lib64")
+
+        self.assertIn('case "${1:-}" in\n  remove|0)', script)
+        self.assertIn("getent passwd", script)
+        self.assertIn("runuser", script)
+        self.assertIn("--uninstall-cleanup-runtime", script)
+        self.assertIn("uninstall-package", script)
+        self.assertNotIn("system prune", script)
+        self.assertNotIn("systemctl", script)
+
+    def test_reviewed_package_sources_are_well_formed_and_service_blind(self):
+        validate_package_sources(ROOT)
+        for relative in (
+            "packaging/linux/com.tunnelboard.desktop.metainfo.xml",
+            "packaging/windows/package.wxs",
+            "packaging/windows/bundle.wxs",
+        ):
+            ElementTree.parse(ROOT / relative)
+        package = (ROOT / "packaging/windows/package.wxs").read_text(encoding="utf-8")
+        bundle = (ROOT / "packaging/windows/bundle.wxs").read_text(encoding="utf-8")
+        self.assertIn("<Files Include=", package)
+        self.assertIn("<MajorUpgrade", package)
+        self.assertIn("F3017226-FE2A-4295-8BDF-00C3A9A7E4C5", package)
+        self.assertIn("<ExePackage", bundle)
+        self.assertIn("<MsiPackage", bundle)
+        self.assertIn('Id="CleanupTunnelBoardRuntime"', package)
+        self.assertIn('Id="CleanupTunnelBoardRoutingService"', package)
+        self.assertIn("--uninstall-cleanup-runtime", package)
+        self.assertIn("uninstall-package", package)
+        for source in (package, bundle):
+            self.assertNotIn("ServiceInstall", source)
+            self.assertNotIn("ServiceControl", source)
+            self.assertNotIn("install-routing-service", source)
+
+    def test_metadata_validation_rejects_service_actions(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            for relative in (
+                "packaging/windows/package.wxs",
+                "packaging/windows/bundle.wxs",
+                "packaging/linux/com.tunnelboard.desktop.desktop",
+                "packaging/linux/com.tunnelboard.desktop.metainfo.xml",
+                "packaging/linux/LICENSE.txt",
+            ):
+                path = root / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("safe", encoding="utf-8")
+            (root / "packaging/windows/package.wxs").write_text(
+                "<ServiceInstall />", encoding="utf-8"
+            )
+
+            with self.assertRaisesRegex(TunnelBoardError, "forbidden service action"):
+                validate_package_sources(root)
+
+
+class NativePackagePayloadTestCase(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.root = Path(self.temporary.name)
+        self.bundle = self.root / "TunnelBoard"
+        internal = self.bundle / "_internal"
+        internal.mkdir(parents=True)
+        executable = self.bundle / "TunnelBoard"
+        executable.write_bytes(b"application")
+        executable.chmod(0o755)
+        (internal / "resource.txt").write_text("resource", encoding="utf-8")
+
+    def tearDown(self):
+        self.temporary.cleanup()
+
+    def test_payload_inventory_is_exact_and_rejects_changes(self):
+        expected = payload_inventory(self.bundle)
+        self.assertEqual(validate_payload_inventory(self.bundle, expected), expected)
+
+        (self.bundle / "unexpected").write_text("x", encoding="utf-8")
+        with self.assertRaisesRegex(TunnelBoardError, "does not match"):
+            validate_payload_inventory(self.bundle, expected)
+
+    def test_linux_staging_adds_native_desktop_integration_only(self):
+        destination = self.root / "rootfs"
+        inventory = stage_linux_tree(
+            root=ROOT,
+            bundle=self.bundle,
+            destination=destination,
+            package_format="deb",
+            version="1.2.3",
+            target="linux-x86_64",
+            source_commit="a" * 40,
+        )
+
+        marker = json.loads(
+            (
+                destination
+                / "usr/lib/tunnelboard"
+                / PACKAGE_INFO_FILENAME
+            ).read_text(encoding="utf-8")
+        )
+        self.assertEqual(
+            marker,
+            package_info_document(
+                package_format="deb",
+                version="1.2.3",
+                target="linux-x86_64",
+                source_commit="a" * 40,
+            ),
+        )
+        self.assertEqual(
+            (destination / "usr/bin/tunnelboard").readlink(),
+            Path("../lib/tunnelboard/TunnelBoard"),
+        )
+        self.assertIn(
+            "/usr/share/applications/com.tunnelboard.desktop.desktop", inventory
+        )
+        self.assertIn(
+            "/usr/share/icons/hicolor/512x512/apps/com.tunnelboard.desktop.png",
+            inventory,
+        )
+        self.assertFalse((destination / "etc/systemd").exists())
+        self.assertFalse((destination / "DEBIAN/postinst").exists())
+
+    def test_payload_refuses_an_escaping_symlink(self):
+        (self.bundle / "escape").symlink_to("../../outside")
+
+        with self.assertRaisesRegex(TunnelBoardError, "broken symlink|escapes"):
+            payload_inventory(self.bundle)
+
+    def test_rpm_staging_uses_the_native_64_bit_library_directory(self):
+        destination = self.root / "rpm-rootfs"
+
+        inventory = stage_linux_tree(
+            root=ROOT,
+            bundle=self.bundle,
+            destination=destination,
+            package_format="rpm",
+            version="1.2.3",
+            target="linux-arm64",
+            source_commit="b" * 40,
+        )
+
+        self.assertTrue(
+            (destination / "usr/lib64/tunnelboard/native-package.json").is_file()
+        )
+        self.assertEqual(
+            (destination / "usr/bin/tunnelboard").readlink(),
+            Path("../lib64/tunnelboard/TunnelBoard"),
+        )
+        self.assertIn("/usr/lib64/tunnelboard/native-package.json", inventory)
+
+    def test_windows_setup_passes_each_wix_definition_once(self):
+        msi = self.root / "tunnelboard.msi"
+        bootstrapper = self.root / "MicrosoftEdgeWebview2Setup.exe"
+        msi.write_bytes(b"msi")
+        bootstrapper.write_bytes(b"bootstrapper")
+        commands: list[list[str]] = []
+
+        def run(arguments, *, cwd, environment=None):
+            command = list(arguments)
+            commands.append(command)
+            if len(command) > 1 and command[1] == "build":
+                Path(command[command.index("-o") + 1]).write_bytes(b"setup")
+
+        with (
+            patch("tunnelboard.native_packages._wix", return_value="wix"),
+            patch("tunnelboard.native_packages.verify_microsoft_bootstrapper"),
+            patch("tunnelboard.native_packages.run_checked", side_effect=run),
+            patch("tunnelboard.native_packages.run_captured", return_value="7.0.0"),
+        ):
+            result = build_windows_setup(
+                root=ROOT,
+                msi=msi,
+                webview2_bootstrapper=bootstrapper,
+                output_directory=self.root,
+                version="1.2.3",
+                target="windows-x86_64",
+                unsigned=True,
+            )
+
+        wix_build = commands[0]
+        self.assertEqual(wix_build.count("-d"), 5)
+        self.assertNotIn(("-d", "-d"), list(zip(wix_build, wix_build[1:])))
+        self.assertTrue(result.artifact.is_file())
+
+
+if __name__ == "__main__":
+    unittest.main()

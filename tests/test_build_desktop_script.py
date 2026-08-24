@@ -37,6 +37,8 @@ class BuildDesktopScriptTestCase(unittest.TestCase):
             version=frontend_version,
             driver_images_directory=None,
             unsigned=True,
+            native_package_formats=[],
+            webview2_bootstrapper=None,
         )
 
     def test_explicit_version_and_output_directory_override_defaults(self):
@@ -59,6 +61,29 @@ class BuildDesktopScriptTestCase(unittest.TestCase):
         self.assertEqual(result, 0)
         self.assertEqual(build.call_args.kwargs["version"], "2.3.4")
         self.assertEqual(build.call_args.kwargs["output_directory"], output)
+
+    def test_native_package_options_are_forwarded(self):
+        bootstrapper = ROOT / "webview2.exe"
+        with patch.object(
+            BUILD_DESKTOP,
+            "build_desktop_release",
+            return_value=ROOT / "out/manifest.json",
+        ) as build, redirect_stdout(io.StringIO()):
+            result = BUILD_DESKTOP.main(
+                [
+                    "--unsigned",
+                    "--native-package",
+                    "msi",
+                    "--native-package",
+                    "setup",
+                    "--webview2-bootstrapper",
+                    str(bootstrapper),
+                ]
+            )
+
+        self.assertEqual(result, 0)
+        self.assertEqual(build.call_args.kwargs["native_package_formats"], ["msi", "setup"])
+        self.assertEqual(build.call_args.kwargs["webview2_bootstrapper"], bootstrapper)
 
     def test_frontend_version_rejects_a_missing_version(self):
         with tempfile.TemporaryDirectory() as directory:

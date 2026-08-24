@@ -165,6 +165,12 @@ export class TunnelBoardClient {
     ).operation;
   }
 
+  async prepareUninstall(): Promise<OperationRecord> {
+    return (
+      await this.request<{ operation: OperationRecord }>('prepare_uninstall')
+    ).operation;
+  }
+
   vpnSnapshot(): Promise<VpnSnapshot> {
     return this.request('vpn_snapshot');
   }

@@ -396,6 +396,43 @@
     }
   }
 
+  function prepareApplicationUninstall() {
+    confirmAction({
+      eyebrow: t('settings_uninstall_title'),
+      title: t('settings_uninstall_confirm_title'),
+      message: t('settings_uninstall_confirm_description'),
+      confirmLabel: t('settings_uninstall_action'),
+      danger: true,
+      action: () => void performApplicationUninstallPreparation()
+    });
+  }
+
+  async function performApplicationUninstallPreparation() {
+    savingPreferences = true;
+    failure = '';
+    try {
+      await waitForOperation(
+        await client.prepareUninstall(),
+        t('settings_uninstall_failed')
+      );
+      settingsOpen = false;
+      noticeTitle = t('settings_uninstall_ready_title');
+      const platform = systemInfo?.window_controls.platform
+        ?? (systemInfo?.build_target?.startsWith('macos-')
+          ? 'macos'
+          : systemInfo?.build_target?.startsWith('windows-')
+            ? 'windows'
+            : 'linux');
+      notice = t(`settings_uninstall_ready_description_${platform}`);
+    } catch (reason) {
+      activeOperation = null;
+      failureTitle = t('settings_uninstall_failed');
+      failure = userFacingError(reason, t('settings_uninstall_failed'));
+    } finally {
+      savingPreferences = false;
+    }
+  }
+
   function toggleVpnGroup(group: CollapsibleVpnGroup) {
     vpnGroupVisibility = {
       ...vpnGroupVisibility,
@@ -1418,6 +1455,7 @@
     buildChannel={systemInfo?.build_channel ?? 'development'}
     sourceCommit={systemInfo?.source_commit ?? null}
     buildTarget={systemInfo?.build_target ?? null}
+    packageFormat={systemInfo?.package_format ?? 'checkout'}
     onclose={() => (aboutOpen = false)}
   />
 {/if}
@@ -1429,5 +1467,6 @@
     busy={savingPreferences}
     onclose={() => (settingsOpen = false)}
     onsave={(nextPreferences, nextTheme) => void saveApplicationPreferences(nextPreferences, nextTheme)}
+    onprepareuninstall={prepareApplicationUninstall}
   />
 {/if}

@@ -216,6 +216,46 @@ class TunnelBoardApplicationTestCase(unittest.TestCase):
         self.assertEqual(info["build_channel"], "release")
         self.assertEqual(info["source_commit"], "01234567")
         self.assertEqual(info["build_target"], "linux-x86_64")
+        self.assertEqual(info["package_format"], "portable")
+
+    def test_bundled_facade_reports_verified_native_package_format(self):
+        commit = "0123456789abcdef0123456789abcdef01234567"
+        (self.root / "build-info.json").write_text(
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "version": "1.2.3",
+                    "channel": "release",
+                    "source_commit": commit,
+                    "target": "linux-x86_64",
+                }
+            ),
+            encoding="utf-8",
+        )
+        executable = self.root / "TunnelBoard"
+        executable.write_bytes(b"application")
+        (self.root / "native-package.json").write_text(
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "format": "deb",
+                    "version": "1.2.3",
+                    "source_commit": commit,
+                    "target": "linux-x86_64",
+                }
+            ),
+            encoding="utf-8",
+        )
+        application = TunnelBoardApplication(
+            self.config,
+            paths=ApplicationPaths(RuntimeEnvironment.BUNDLED, self.root, self.root),
+            operation_executor=self.executor,
+        )
+
+        with patch.object(sys, "executable", str(executable)):
+            info = application.system_info(transport="pywebview")
+
+        self.assertEqual(info["package_format"], "deb")
 
     def test_facade_exposes_transport_neutral_application_preferences(self):
         class Preferences:
@@ -351,6 +391,70 @@ class TunnelBoardApplicationTestCase(unittest.TestCase):
         )
 
         self.assertFalse(application.reconcile_host_routing_at_startup())
+
+    def test_uninstall_preparation_cleans_runtime_service_and_autostart(self):
+        class Preferences:
+            def __init__(self):
+                self.updated = None
+
+            def read(self):
+                return ApplicationPreferences(True, True, "pt-BR")
+
+            def update(self, **values):
+                self.updated = values
+                return ApplicationPreferences(
+                    values["show_in_tray"], values["start_at_login"], values["locale"]
+                )
+
+        class Provider:
+            def __init__(self):
+                self.uninstalled = 0
+
+            def uninstall(self):
+                self.uninstalled += 1
+
+        preferences = Preferences()
+        provider = Provider()
+        paths = ApplicationPaths(RuntimeEnvironment.CHECKOUT, self.root, self.root)
+        marker = self.root / "data/runtime/routing-service/installation.json"
+        marker.parent.mkdir(parents=True)
+        marker.write_text("{}", encoding="utf-8")
+        application = TunnelBoardApplication(
+            self.config,
+            paths=paths,
+            operation_executor=self.executor,
+            preference_service=preferences,
+            host_tun_provider_factory=lambda _settings: provider,
+        )
+
+        with (
+            patch.object(
+                application,
+                "_submit_operation",
+                return_value=SimpleNamespace(to_dict=lambda: {"id": "prepare-1"}),
+            ) as submit,
+            patch(
+                "tunnelboard.uninstall_cleanup.cleanup_managed_runtime",
+                return_value=SimpleNamespace(
+                    to_dict=lambda: {
+                        "containers_removed": ["tunnelboard-alpha"],
+                        "images_removed": ["tunnelboard/openvpn:1"],
+                        "foreign_resources_preserved": [],
+                    }
+                ),
+            ),
+        ):
+            response = application.prepare_uninstall()
+            result = submit.call_args.args[1](lambda *_args: None)
+
+        self.assertEqual(response["operation"]["id"], "prepare-1")
+        self.assertEqual(
+            preferences.updated,
+            {"show_in_tray": True, "start_at_login": False, "locale": "pt-BR"},
+        )
+        self.assertEqual(provider.uninstalled, 1)
+        self.assertTrue(result["user_data_preserved"])
+        self.assertTrue(result["routing_service_removed"])
 
     def test_startup_waits_silently_for_an_unavailable_container_runtime(self):
         provider = SimpleNamespace(

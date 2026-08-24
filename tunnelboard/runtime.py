@@ -203,6 +203,9 @@ class RuntimeAdapter:
         command.extend(["--output", str(archive), reference])
         return command
 
+    def image_remove_command(self, reference: str) -> list[str]:
+        return [self.executable, "image", "rm", reference]
+
     def restart_count_command(self, container: str) -> list[str]:
         return [self.executable, "inspect", "--format", "{{.RestartCount}}", container]
 

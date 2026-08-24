@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Wix
+    xmlns="http://wixtoolset.org/schemas/v4/wxs"
+    xmlns:bal="http://wixtoolset.org/schemas/v4/wxs/bal"
+    xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
+  <Bundle
+      Name="TunnelBoard Setup"
+      Manufacturer="TunnelBoard"
+      Version="$(Version)"
+      UpgradeCode="{3D745A70-2F39-49A9-8E69-F6EF45815C48}"
+      IconSourceFile="$(IconPath)"
+      Compressed="yes">
+    <BootstrapperApplication>
+      <bal:WixStandardBootstrapperApplication
+          Theme="hyperlinkLicense"
+          LicenseUrl=""
+          LogoFile="$(LogoPath)" />
+    </BootstrapperApplication>
+
+    <util:RegistrySearch
+        Id="WebView2MachineSearch"
+        Variable="WebView2MachineVersion"
+        Root="HKLM"
+        Key="SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
+        Value="pv"
+        Result="value" />
+    <util:RegistrySearch
+        Id="WebView2UserSearch"
+        Variable="WebView2UserVersion"
+        Root="HKCU"
+        Key="Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
+        Value="pv"
+        Result="value" />
+
+    <Chain>
+      <ExePackage
+          Id="WebView2Evergreen"
+          DisplayName="Microsoft Edge WebView2 Evergreen Runtime"
+          SourceFile="$(WebView2Bootstrapper)"
+          InstallArguments="/silent /install"
+          DetectCondition='(WebView2MachineVersion AND WebView2MachineVersion &lt;&gt; "0.0.0.0") OR (WebView2UserVersion AND WebView2UserVersion &lt;&gt; "0.0.0.0")'
+          PerMachine="yes"
+          Permanent="yes"
+          Vital="yes" />
+      <MsiPackage
+          Id="TunnelBoardMsi"
+          SourceFile="$(MsiPath)"
+          Compressed="yes"
+          Visible="no"
+          Vital="yes" />
+    </Chain>
+  </Bundle>
+</Wix>

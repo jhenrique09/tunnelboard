@@ -8,6 +8,7 @@
     buildChannel,
     sourceCommit,
     buildTarget,
+    packageFormat,
     onclose
   }: {
     applicationVersion: string;
@@ -15,6 +16,7 @@
     buildChannel: 'development' | 'release';
     sourceCommit: string | null;
     buildTarget: string | null;
+    packageFormat: 'checkout' | 'portable' | 'msi' | 'deb' | 'rpm';
     onclose: () => void;
   } = $props();
 </script>
@@ -37,6 +39,7 @@
         <div><dt>{t('about_build_channel')}</dt><dd>{t(buildChannel === 'release' ? 'about_channel_release' : 'about_channel_development')}</dd></div>
         <div><dt>{t('about_source_commit')}</dt><dd>{sourceCommit ?? '—'}</dd></div>
         <div><dt>{t('about_build_target')}</dt><dd>{buildTarget ?? '—'}</dd></div>
+        <div><dt>{t('about_package_format')}</dt><dd>{packageFormat}</dd></div>
         <div><dt>{t('about_api_contract')}</dt><dd>{apiVersion}</dd></div>
       </dl>
     </div>

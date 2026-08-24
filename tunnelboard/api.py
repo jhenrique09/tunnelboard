@@ -517,6 +517,10 @@ def create_app(
     def uninstall_routing_service():
         return domain.uninstall_routing_service()
 
+    @app.post(f"/api/{API_VERSION}/application/uninstall-preparation", status_code=status.HTTP_202_ACCEPTED)
+    def prepare_uninstall():
+        return domain.prepare_uninstall()
+
     @app.post(f"/api/{API_VERSION}/routes/apply", status_code=status.HTTP_202_ACCEPTED)
     def apply_routes(force: bool = Query(default=False)):
         return domain.apply_routes(force=force)

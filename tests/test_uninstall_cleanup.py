@@ -1,0 +1,140 @@
+import json
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+from tunnelboard.app_paths import ApplicationPaths, RuntimeEnvironment
+from tunnelboard.images import record_store
+from tunnelboard.runtime import RuntimeAdapter
+from tunnelboard.uninstall_cleanup import cleanup_managed_runtime
+
+
+TRUSTED_IMAGE = "sha256:" + "a" * 64
+
+
+def write_config(root: Path) -> None:
+    (root / "clients/alpha").mkdir(parents=True)
+    (root / "clients/alpha/alpha.ovpn").write_text(
+        "client\nremote 192.0.2.10 1194\n", encoding="utf-8"
+    )
+    (root / "clients.json").write_text(
+        json.dumps(
+            {
+                "sing_box": {
+                    "version": "1.13.14",
+                    "tun_address": "172.19.0.1/30",
+                    "tun_mtu": 1500,
+                    "public_dns": "https://1.1.1.1/dns-query",
+                    "clash_api": "127.0.0.1:9090",
+                    "block_quic": True,
+                },
+                "container_runtime": "docker",
+                "clients": [
+                    {
+                        "name": "alpha",
+                        "index": 1,
+                        "driver": "openvpn",
+                        "config": "alpha.ovpn",
+                        "routes": [],
+                        "internal_dns": None,
+                        "test_hosts": [],
+                        "databases": [],
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+
+class CleanupRunner:
+    def __init__(self, *, container_image: str = TRUSTED_IMAGE):
+        self.calls = []
+        self.container_image = container_image
+
+    def __call__(self, arguments):
+        command = list(arguments)
+        self.calls.append(command)
+        if command[1:3] == ["image", "inspect"]:
+            return subprocess.CompletedProcess(command, 0, TRUSTED_IMAGE + "\n", "")
+        if command[1] == "inspect":
+            return subprocess.CompletedProcess(
+                command,
+                0,
+                json.dumps(
+                    {
+                        "state": {"Status": "running"},
+                        "image": self.container_image,
+                        "labels": {
+                            "com.docker.compose.project": "tunnelboard-alpha"
+                        },
+                    }
+                ),
+                "",
+            )
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+
+class UninstallCleanupTestCase(unittest.TestCase):
+    def test_cleanup_removes_only_proven_container_and_image(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            write_config(root)
+            record_store(root).record("openvpn", TRUSTED_IMAGE)
+            paths = ApplicationPaths(RuntimeEnvironment.CHECKOUT, root, root)
+            runtime = RuntimeAdapter("docker", "docker", "docker-engine")
+            runner = CleanupRunner()
+
+            result = cleanup_managed_runtime(
+                paths,
+                runner=runner,
+                runtime_resolver=lambda _preference: runtime,
+            )
+
+            self.assertEqual(result.containers_removed, ("tunnelboard-alpha",))
+            self.assertEqual(result.images_removed, ("tunnelboard/openvpn:1",))
+            self.assertIn(
+                ["docker", "rm", "--force", "tunnelboard-alpha"], runner.calls
+            )
+            self.assertIn(
+                ["docker", "image", "rm", "tunnelboard/openvpn:1"], runner.calls
+            )
+            self.assertIsNone(record_store(root).entry("openvpn"))
+
+    def test_cleanup_preserves_a_container_with_a_foreign_image(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            write_config(root)
+            record_store(root).record("openvpn", TRUSTED_IMAGE)
+            paths = ApplicationPaths(RuntimeEnvironment.CHECKOUT, root, root)
+            runtime = RuntimeAdapter("docker", "docker", "docker-engine")
+            runner = CleanupRunner(container_image="sha256:" + "b" * 64)
+
+            result = cleanup_managed_runtime(
+                paths,
+                runner=runner,
+                runtime_resolver=lambda _preference: runtime,
+            )
+
+            self.assertIn("tunnelboard-alpha", result.foreign_resources_preserved)
+            self.assertNotIn(
+                ["docker", "rm", "--force", "tunnelboard-alpha"], runner.calls
+            )
+
+    def test_cleanup_without_user_configuration_is_a_noop(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            paths = ApplicationPaths(RuntimeEnvironment.CHECKOUT, root, root)
+
+            result = cleanup_managed_runtime(
+                paths,
+                runtime_resolver=lambda _preference: self.fail("runtime was resolved"),
+            )
+
+            self.assertEqual(result.containers_removed, ())
+            self.assertEqual(result.images_removed, ())
+
+
+if __name__ == "__main__":
+    unittest.main()

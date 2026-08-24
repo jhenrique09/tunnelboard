@@ -40,6 +40,7 @@ export interface SystemInfo {
   build_channel: 'development' | 'release';
   source_commit: string | null;
   build_target: string | null;
+  package_format: 'checkout' | 'portable' | 'msi' | 'deb' | 'rpm';
   authentication: 'none' | 'session';
   bind_address: string | null;
   csrf_token: string | null;

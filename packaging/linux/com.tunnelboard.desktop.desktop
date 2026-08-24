@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=TunnelBoard
+GenericName=Multi-VPN control center
+Comment=Run isolated VPN connections with selective routing
+Exec=tunnelboard
+Icon=com.tunnelboard.desktop
+Terminal=false
+Categories=Network;System;
+StartupNotify=true
+StartupWMClass=TunnelBoard

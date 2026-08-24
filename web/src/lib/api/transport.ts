@@ -35,7 +35,8 @@ export type OperationName =
   | 'apply_routes'
   | 'setup_routing_service'
   | 'stop_routing_service'
-  | 'uninstall_routing_service';
+  | 'uninstall_routing_service'
+  | 'prepare_uninstall';
 
 export type OperationPayload = Record<string, unknown>;
 

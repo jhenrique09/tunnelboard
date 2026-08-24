@@ -1,0 +1,99 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package
+      Name="TunnelBoard"
+      Manufacturer="TunnelBoard"
+      Version="$(Version)"
+      UpgradeCode="{3E305D25-995B-4E61-8368-F38A56AE2095}"
+      Scope="perMachine">
+    <SummaryInformation Description="TunnelBoard desktop application" />
+    <MajorUpgrade
+        DowngradeErrorMessage="A newer TunnelBoard version is already installed."
+        Schedule="afterInstallInitialize" />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+
+    <Property Id="WEBVIEW2_MACHINE">
+      <RegistrySearch
+          Id="WebView2MachineSearch"
+          Root="HKLM"
+          Key="SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
+          Name="pv"
+          Type="raw" />
+    </Property>
+    <Property Id="WEBVIEW2_USER">
+      <RegistrySearch
+          Id="WebView2UserSearch"
+          Root="HKCU"
+          Key="Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
+          Name="pv"
+          Type="raw" />
+    </Property>
+    <Launch
+        Condition='Installed OR (WEBVIEW2_MACHINE AND WEBVIEW2_MACHINE &lt;&gt; "0.0.0.0") OR (WEBVIEW2_USER AND WEBVIEW2_USER &lt;&gt; "0.0.0.0")'
+        Message="Microsoft Edge WebView2 Evergreen Runtime is required. Run TunnelBoard Setup or install WebView2 before this MSI." />
+
+    <Icon Id="TunnelBoardIcon" SourceFile="$(IconPath)" />
+    <Property Id="ARPPRODUCTICON" Value="TunnelBoardIcon" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="TunnelBoardProgramFolder" Name="TunnelBoard">
+        <Directory Id="INSTALLFOLDER" Name="Application" />
+      </Directory>
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="TunnelBoardMenuFolder" Name="TunnelBoard">
+        <Component Id="StartMenuShortcut" Guid="{04798AAF-36E4-46D2-B998-F9AF04D70950}" Bitness="always64">
+          <Shortcut
+              Id="TunnelBoardStartMenuShortcut"
+              Name="TunnelBoard"
+              Description="TunnelBoard desktop application"
+              Target="[INSTALLFOLDER]TunnelBoard.exe"
+              WorkingDirectory="INSTALLFOLDER"
+              Icon="TunnelBoardIcon" />
+          <RemoveFolder Id="RemoveTunnelBoardMenuFolder" On="uninstall" />
+          <RegistryValue
+              Root="HKLM"
+              Key="Software\TunnelBoard\Desktop"
+              Name="StartMenuShortcut"
+              Type="integer"
+              Value="1"
+              KeyPath="yes" />
+        </Component>
+      </Directory>
+    </StandardDirectory>
+
+    <ComponentGroup Id="TunnelBoardPayload">
+      <Files Include="$(PayloadDir)\**" Directory="INSTALLFOLDER" />
+    </ComponentGroup>
+
+    <CustomAction
+        Id="CleanupTunnelBoardRuntime"
+        Directory="INSTALLFOLDER"
+        ExeCommand='&quot;[INSTALLFOLDER]TunnelBoard.exe&quot; --uninstall-cleanup-runtime'
+        Execute="immediate"
+        Impersonate="yes"
+        Return="check" />
+    <CustomAction
+        Id="CleanupTunnelBoardRoutingService"
+        Directory="INSTALLFOLDER"
+        ExeCommand='&quot;[INSTALLFOLDER]_internal\native\routing-service\tunnelboard-routing-service.exe&quot; uninstall-package'
+        Execute="deferred"
+        Impersonate="no"
+        Return="check" />
+    <InstallExecuteSequence>
+      <Custom
+          Action="CleanupTunnelBoardRuntime"
+          Before="CleanupTunnelBoardRoutingService"
+          Condition='REMOVE~=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE' />
+      <Custom
+          Action="CleanupTunnelBoardRoutingService"
+          Before="RemoveFiles"
+          Condition='REMOVE~=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE' />
+    </InstallExecuteSequence>
+
+    <Feature Id="Complete" Title="TunnelBoard" Level="1">
+      <ComponentGroupRef Id="TunnelBoardPayload" />
+      <ComponentRef Id="StartMenuShortcut" />
+    </Feature>
+  </Package>
+</Wix>

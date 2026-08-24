@@ -337,9 +337,11 @@ accepts only these host/target combinations:
 
 | Native host | Target | Artifact |
 | --- | --- | --- |
-| Windows x86_64 | `windows-x86_64` | ZIP |
-| Ubuntu 22.04 x86_64 | `linux-x86_64` | TAR.GZ |
-| Ubuntu 24.04 arm64 | `linux-arm64` | TAR.GZ |
+| Windows x86_64 | `windows-x86_64` | WiX Setup, MSI, portable ZIP |
+| Ubuntu 22.04 x86_64 | `linux-x86_64` | DEB, portable TAR.GZ |
+| Ubuntu 24.04 arm64 | `linux-arm64` | DEB, portable TAR.GZ |
+| Fedora Workstation 44 x86_64 | `linux-x86_64` | signed RPM, portable TAR.GZ |
+| Fedora Workstation 44 aarch64 | `linux-arm64` | signed RPM, portable TAR.GZ |
 | macOS 26 arm64 | `macos-arm64` | branded drag-to-Applications DMG |
 | macOS 26 x86_64 | `macos-x86_64` | branded drag-to-Applications DMG |
 
@@ -365,6 +367,10 @@ artifact. It does not start a VPN, create a TUN interface, alter routes, install
 routing service, or restart a service.
 
 The output contains the package plus `SHA256SUMS`, SBOM, notices, and a build manifest.
+Pass `--native-package deb` on Ubuntu, `--native-package rpm` on Fedora, or both
+`--native-package msi --native-package setup` on Windows. Setup also requires the
+official Microsoft WebView2 Evergreen bootstrapper through
+`--webview2-bootstrapper PATH`; the build verifies its Microsoft Authenticode signer.
 Verify it again on the same native platform with:
 
 ```bash
@@ -373,13 +379,21 @@ Verify it again on the same native platform with:
   --build-manifest dist/desktop/tunnelboard-1.0-macos-arm64.build-manifest.json
 ```
 
-Use the artifact name for the current target on Windows or Linux. On macOS, open the
-DMG and drag `TunnelBoard.app` onto the `Applications` shortcut. Current public
-releases remain unsigned on every platform; signing and notarization are not planned
-yet. The protected publication environment still gates creation of the version tag
+Use the artifact name for the current target on Windows or Linux. Normal installations
+use Setup on Windows, DEB on Ubuntu, or RPM on Fedora. On macOS, open the DMG and drag
+`TunnelBoard.app` onto the `Applications` shortcut. Windows release payloads and
+installers are Authenticode-signed, RPMs use the project release key, and Linux native
+packages have authenticated provenance. The protected publication environment gates creation of the version tag
 and GitHub Release after the complete native matrix passes verification. Driver images
 are transferred only as workflow artifacts; no build step pushes or pulls them
 through a registry.
+
+Desktop installation never installs the privileged routing service; use the explicit
+UI setup action after launch. Native uninstall stops/removes proven TunnelBoard
+containers and images and removes the service plus protected sing-box while preserving
+AppData, profiles, credentials, and the database. The Linux TAR.GZ contains
+`TunnelBoard/uninstall-tunnelboard`. On macOS, choose **Prepare uninstall** in Settings,
+quit TunnelBoard, and then move it from Applications to the Trash.
 
 For a normal release, run **Desktop Release** from `main` and enter a strict SemVer
 without `v`, such as `1.0.0`. The workflow creates the annotated `v1.0.0` tag only

@@ -303,15 +303,28 @@ Native packages use the TunnelBoard identity throughout:
 - application and tray assets: `packaging/icons/`.
 
 The native release matrix is macOS 26 arm64 and x86_64, Ubuntu x86_64 and arm64,
-and Windows x86_64. macOS releases are branded DMGs with `TunnelBoard.app` and an
-`Applications` shortcut; drag the application onto that shortcut to install it.
-Linux releases use TAR.GZ and Windows releases use ZIP.
+Fedora Workstation 44 x86_64 and aarch64, and Windows x86_64. Normal Windows users
+install the signed WiX Burn Setup executable; managed environments may deploy its
+signed MSI directly. Ubuntu uses DEB and Fedora uses signed RPM packages, all with
+native launcher, icon, dependency, upgrade, and uninstall integration. ZIP and
+TAR.GZ remain unmanaged portable alternatives for advanced users; each Linux
+TAR.GZ includes `uninstall-tunnelboard`.
+
+Installing the desktop application never installs or starts TunnelBoard Routing
+Service. That privileged service remains an explicit UI setup action. Native package
+removal and the portable Linux uninstaller stop and remove proven TunnelBoard
+containers and images, then remove the independently installed routing service and
+its protected sing-box copy. The cleanup preserves AppData, imported profiles,
+credentials, and the database. On macOS, use **Prepare uninstall** in Settings before
+quitting the app and moving it to the Trash because Finder provides no application
+uninstall hook.
 
 Pull requests run validation checks without producing artifacts. Every push to
-`main` builds unsigned development artifacts for all five native targets. The release
+`main` builds unsigned development artifacts for every native target and format. The release
 workflow verifies embedded driver archives by size, SHA-256, platform, reference, and
-loaded image ID, then publishes the unsigned target matrix as durable GitHub Release
-assets. Application signing and notarization are not part of the current release plan.
+loaded image ID, signs Windows payloads, MSI, Setup, and Fedora RPM packages, attests
+Linux TAR.GZ, DEB, and RPM artifacts, and publishes the verified matrix as durable
+GitHub Release assets. macOS signing and notarization remain outside this delivery.
 Normal releases are started manually from `main` with a strict SemVer input; after
 all gates pass, the workflow creates the annotated `v<version>` tag and an immutable
 published release automatically. Existing published assets are never overwritten.

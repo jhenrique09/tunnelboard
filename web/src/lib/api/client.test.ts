@@ -46,6 +46,9 @@ class RecordingTransport implements Transport {
     if (path === '/api/v1/routing-service/uninstall') {
       return { operation: { id: 'uninstall-1' } } as T;
     }
+    if (path === '/api/v1/application/uninstall-preparation') {
+      return { operation: { id: 'prepare-uninstall-1' } } as T;
+    }
     if (path.startsWith('/api/v1/routing-service/logs?')) {
       return { tail: 500, stdout: '', stderr: '', last_error: null } as T;
     }
@@ -266,6 +269,19 @@ describe('TunnelBoardClient', () => {
       '/api/v1/routing-service/uninstall'
     ]);
     expect(transport.calls.every((call) => call.init?.method === 'POST')).toBe(true);
+  });
+
+  it('prepares native application uninstall through one operation', async () => {
+    const transport = new RecordingTransport();
+    const client = new TunnelBoardClient(transport);
+
+    const operation = await client.prepareUninstall();
+
+    expect(operation.id).toBe('prepare-uninstall-1');
+    expect(transport.calls[0]).toMatchObject({
+      path: '/api/v1/application/uninstall-preparation',
+      init: { method: 'POST' }
+    });
   });
 
   it('reads bounded native service logs', async () => {

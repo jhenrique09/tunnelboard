@@ -46,6 +46,18 @@ def parser() -> argparse.ArgumentParser:
     )
     result.add_argument("--driver-images-dir", type=Path)
     result.add_argument("--unsigned", action="store_true")
+    result.add_argument(
+        "--native-package",
+        action="append",
+        choices=("deb", "rpm", "msi", "setup"),
+        default=[],
+        help="additional native package format (repeatable)",
+    )
+    result.add_argument(
+        "--webview2-bootstrapper",
+        type=Path,
+        help="official Microsoft WebView2 Evergreen bootstrapper for Windows setup",
+    )
     return result
 
 
@@ -59,6 +71,8 @@ def main(arguments: list[str] | None = None) -> int:
             version=version,
             driver_images_directory=options.driver_images_dir,
             unsigned=options.unsigned,
+            native_package_formats=options.native_package,
+            webview2_bootstrapper=options.webview2_bootstrapper,
         )
     except (OSError, TunnelBoardError) as error:
         print(f"Error: {error}", file=sys.stderr)

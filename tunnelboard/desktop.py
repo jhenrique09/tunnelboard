@@ -707,6 +707,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--dev-url")
     parser.add_argument("--diagnose", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--diagnostic-output", type=Path, help=argparse.SUPPRESS)
+    parser.add_argument(
+        "--uninstall-cleanup-runtime", action="store_true", help=argparse.SUPPRESS
+    )
     return parser
 
 
@@ -797,6 +800,19 @@ def main(arguments: list[str] | None = None) -> int:
                 options.diagnostic_output.write_text(payload, encoding="utf-8")
             else:
                 print(payload, end="")
+            return 0
+        except (OSError, TunnelBoardError) as error:
+            print(_desktop_text("cli.error", detail=str(error)), file=sys.stderr)
+            return 1
+    if options.uninstall_cleanup_runtime:
+        try:
+            from .uninstall_cleanup import cleanup_managed_runtime
+
+            result = cleanup_managed_runtime(
+                paths,
+                config_path=options.config,
+            )
+            print(json.dumps(result.to_dict(), sort_keys=True))
             return 0
         except (OSError, TunnelBoardError) as error:
             print(_desktop_text("cli.error", detail=str(error)), file=sys.stderr)

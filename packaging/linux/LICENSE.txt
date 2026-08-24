@@ -1,0 +1,9 @@
+TunnelBoard Desktop Application License
+
+Copyright (c) 2026 TunnelBoard. All rights reserved.
+
+TunnelBoard is proprietary software. Redistribution, modification, and use are
+permitted only under a separate written agreement with TunnelBoard.
+
+Third-party components retain their own licenses. Their notices are distributed
+with the application in THIRD_PARTY_NOTICES.txt and the software bill of materials.
