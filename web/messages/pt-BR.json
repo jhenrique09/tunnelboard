@@ -158,7 +158,7 @@
   "operation_certificate_saving": "Salvando o certificado do gateway aceito no primeiro uso",
   "operation_registration_removing": "Removendo o perfil local, as credenciais e as rotas",
   "operation_service_preparing": "Preparando o serviço nativo de roteamento",
-  "operation_service_installing": "Instalando o serviço de roteamento; aprove o UAC e aguarde o Windows iniciá-lo",
+  "operation_service_installing": "Instalando e iniciando o serviço de roteamento",
   "operation_service_stopping": "Parando o serviço nativo de roteamento",
   "operation_service_removing": "Removendo o serviço de roteamento; aprove a solicitação de autorização nativa",
   "operation_uninstall_disabling_autostart": "Desativando a inicialização com a sessão",
