@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
+import xml.etree.ElementTree as ElementTree
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Mapping, Sequence
@@ -298,6 +299,24 @@ def package_info_document(
     }
 
 
+def _write_linux_metainfo(source: Path, destination: Path, package_format: str) -> None:
+    tree = ElementTree.parse(source)
+    component = tree.getroot()
+    if package_format == "deb":
+        developer = component.find("developer")
+        name = developer.find("name") if developer is not None else None
+        if developer is None or name is None or not name.text:
+            raise TunnelBoardError("native package developer metadata is missing")
+        legacy = ElementTree.Element("developer_name")
+        legacy.text = name.text
+        legacy.tail = developer.tail
+        position = list(component).index(developer)
+        component.remove(developer)
+        component.insert(position, legacy)
+    ElementTree.indent(tree, space="  ")
+    tree.write(destination, encoding="utf-8", xml_declaration=True)
+
+
 def stage_linux_tree(
     *,
     root: Path,
@@ -342,9 +361,10 @@ def stage_linux_tree(
     )
     metainfo = destination / "usr/share/metainfo"
     metainfo.mkdir(parents=True)
-    shutil.copy2(
+    _write_linux_metainfo(
         root / "packaging/linux/app.tunnelboard.desktop.metainfo.xml",
         metainfo / "app.tunnelboard.desktop.metainfo.xml",
+        package_format,
     )
     icons = destination / "usr/share/icons/hicolor/512x512/apps"
     icons.mkdir(parents=True)

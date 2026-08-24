@@ -140,6 +140,10 @@ class NativePackageMetadataTestCase(unittest.TestCase):
             metainfo.findtext("url[@type='homepage']"),
             PRODUCT_ORIGIN,
         )
+        self.assertEqual(
+            metainfo.find("content_rating").attrib,
+            {"type": "oars-1.1"},
+        )
         package = (ROOT / "packaging/windows/package.wxs").read_text(encoding="utf-8")
         bundle = (ROOT / "packaging/windows/bundle.wxs").read_text(encoding="utf-8")
         self.assertIn("<Files Include=", package)
@@ -239,6 +243,11 @@ class NativePackagePayloadTestCase(unittest.TestCase):
             "/usr/share/icons/hicolor/512x512/apps/app.tunnelboard.desktop.png",
             inventory,
         )
+        metainfo = ElementTree.parse(
+            destination / "usr/share/metainfo/app.tunnelboard.desktop.metainfo.xml"
+        )
+        self.assertEqual(metainfo.findtext("developer_name"), "TunnelBoard")
+        self.assertIsNone(metainfo.find("developer"))
         self.assertFalse((destination / "etc/systemd").exists())
         self.assertFalse((destination / "DEBIAN/postinst").exists())
         overrides = destination / "usr/share/lintian/overrides/tunnelboard"
@@ -290,6 +299,11 @@ class NativePackagePayloadTestCase(unittest.TestCase):
             Path("../lib64/tunnelboard/TunnelBoard"),
         )
         self.assertIn("/usr/lib64/tunnelboard/native-package.json", inventory)
+        metainfo = ElementTree.parse(
+            destination / "usr/share/metainfo/app.tunnelboard.desktop.metainfo.xml"
+        )
+        self.assertEqual(metainfo.findtext("developer/name"), "TunnelBoard")
+        self.assertIsNone(metainfo.find("developer_name"))
 
     def test_windows_setup_passes_each_wix_definition_once(self):
         msi = self.root / "tunnelboard.msi"
