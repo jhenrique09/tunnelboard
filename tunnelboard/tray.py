@@ -553,14 +553,17 @@ class TrayExitAnimation:
         image: Any,
         *,
         interval: float = EXIT_ANIMATION_INTERVAL_SECONDS,
+        scheduler: Callable[[Callable[[], None]], None] | None = None,
     ) -> None:
         self.original = image
         self.frames = tray_exit_frames(image)
         self.interval = interval
+        self.scheduler = scheduler or (lambda callback: callback())
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._icon: Any | None = None
         self._lock = threading.Lock()
+        self._generation = 0
 
     def start(self, icon: Any) -> None:
         with self._lock:
@@ -568,25 +571,40 @@ class TrayExitAnimation:
                 return
             self._stop.clear()
             self._icon = icon
-            icon.icon = self.frames[0]
+            self._generation += 1
+            generation = self._generation
             self._thread = threading.Thread(
                 target=self._run,
-                args=(icon, 1),
+                args=(icon, generation, 1),
                 name="tunnelboard-tray-loading-animation",
                 daemon=True,
             )
             thread = self._thread
+        self._schedule_frame(icon, self.frames[0], generation)
         thread.start()
 
-    def _run(self, icon: Any, index: int) -> None:
+    def _run(self, icon: Any, generation: int, index: int) -> None:
         while not self._stop.is_set():
             if self._stop.wait(self.interval):
                 return
+            self._schedule_frame(icon, self.frames[index], generation)
+            index = (index + 1) % len(self.frames)
+
+    def _schedule_frame(self, icon: Any, frame: Any, generation: int) -> None:
+        self.scheduler(lambda: self._apply_frame(icon, frame, generation))
+
+    def _apply_frame(self, icon: Any, frame: Any, generation: int) -> None:
+        with self._lock:
+            if (
+                self._stop.is_set()
+                or self._icon is not icon
+                or self._generation != generation
+            ):
+                return
             try:
-                icon.icon = self.frames[index]
+                icon.icon = frame
             except Exception:
                 return
-            index = (index + 1) % len(self.frames)
 
     def stop(self, *, restore: bool = False) -> None:
         with self._lock:
@@ -595,13 +613,21 @@ class TrayExitAnimation:
             self._thread = None
             self._icon = None
             self._stop.set()
+            self._generation += 1
+            generation = self._generation
         if thread is not None and thread is not threading.current_thread():
             thread.join(timeout=max(1.0, self.interval * 2))
         if restore and icon is not None:
+            self.scheduler(lambda: self._restore(icon, generation))
+
+    def _restore(self, icon: Any, generation: int) -> None:
+        with self._lock:
+            if self._icon is not None or self._generation != generation:
+                return
             try:
                 icon.icon = self.original
             except Exception:
-                pass
+                return
 
 
 def load_tray_backend() -> Any:
@@ -1020,9 +1046,15 @@ class TrayPresentationController:
             self.status_animation = None
         image = tray_icon(self.paths, status=self._connection_status)
         self.icon.icon = image
-        self.exit_animation = TrayExitAnimation(image)
+        self.exit_animation = TrayExitAnimation(
+            image,
+            scheduler=self.lifecycle_adapter.schedule,
+        )
         if self._loading:
-            self.status_animation = TrayExitAnimation(image)
+            self.status_animation = TrayExitAnimation(
+                image,
+                scheduler=self.lifecycle_adapter.schedule,
+            )
             self.status_animation.start(self.icon)
 
     def create_menu(self) -> None:
@@ -1067,10 +1099,16 @@ class TrayPresentationController:
             else {}
         )
         image = tray_icon(self.paths, status=self._connection_status)
-        self.exit_animation = TrayExitAnimation(image)
+        self.exit_animation = TrayExitAnimation(
+            image,
+            scheduler=self.lifecycle_adapter.schedule,
+        )
         self.icon = pystray.Icon("tunnelboard", image, "TunnelBoard", self.menu, **options)
         if self._loading:
-            self.status_animation = TrayExitAnimation(image)
+            self.status_animation = TrayExitAnimation(
+                image,
+                scheduler=self.lifecycle_adapter.schedule,
+            )
             self.status_animation.start(self.icon)
 
     def start(self, *, macos_application: Any | None = None) -> None:

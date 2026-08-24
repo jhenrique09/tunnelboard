@@ -1,6 +1,7 @@
 import io
 import plistlib
 import tempfile
+import threading
 import unittest
 from contextlib import redirect_stderr
 from pathlib import Path
@@ -20,6 +21,7 @@ from tunnelboard.tray import (
     MacOSActionNotificationCenter,
     notification_content_icon_path,
     TrayApplication,
+    TrayExitAnimation,
     TrayPresentationController,
     application_icon_path,
     configure_macos_accessory_application,
@@ -340,6 +342,40 @@ class DesktopTrayControllerTestCase(unittest.TestCase):
 
         def start(self):
             self.target()
+
+    def test_loading_animation_schedules_worker_frames_for_the_gui_thread(self):
+        callbacks = []
+        worker_scheduled = threading.Event()
+        caller_thread = threading.current_thread().name
+
+        def scheduler(callback):
+            callbacks.append((threading.current_thread().name, callback))
+            if threading.current_thread().name == "tunnelboard-tray-loading-animation":
+                worker_scheduled.set()
+
+        image = Image.new("RGBA", (64, 64), (255, 255, 255, 255))
+        untouched = object()
+        icon = SimpleNamespace(icon=untouched)
+        animation = TrayExitAnimation(image, interval=0.001, scheduler=scheduler)
+
+        animation.start(icon)
+        self.assertEqual(callbacks[0][0], caller_thread)
+        self.assertIs(icon.icon, untouched)
+        callbacks[0][1]()
+        self.assertIs(icon.icon, animation.frames[0])
+
+        worker_untouched = object()
+        icon.icon = worker_untouched
+        self.assertTrue(worker_scheduled.wait(1))
+        animation.stop()
+
+        self.assertIs(icon.icon, worker_untouched)
+        self.assertTrue(
+            any(
+                thread_name == "tunnelboard-tray-loading-animation"
+                for thread_name, _callback in callbacks
+            )
+        )
 
     def test_quit_exits_the_presentation_without_stopping_network(self):
         calls = []
@@ -931,7 +967,7 @@ class TrayApplicationTestCase(unittest.TestCase):
         animations = []
 
         class FakeAnimation:
-            def __init__(self, image):
+            def __init__(self, image, **_options):
                 self.image = image
                 self.started = []
                 self.stopped = []

@@ -14,7 +14,7 @@ from typing import Any, Callable, Mapping
 from urllib.parse import parse_qs, unquote, urlparse
 
 from .app_paths import ApplicationPaths, DEFAULT_PATHS
-from .application import TunnelBoardApplication
+from .application import CONNECTION_MONITOR_INTERVAL_SECONDS, TunnelBoardApplication
 from .desktop_bridge import DesktopBridge
 from .desktop_logging import desktop_output
 from .errors import TunnelBoardError
@@ -121,7 +121,11 @@ def run_delayed_desktop_task(callback: Callable[[], None]) -> None:
 class DesktopMonitor:
     """Run the shared status observation without an asyncio or HTTP server."""
 
-    def __init__(self, application: TunnelBoardApplication, interval: float = 5.0) -> None:
+    def __init__(
+        self,
+        application: TunnelBoardApplication,
+        interval: float = CONNECTION_MONITOR_INTERVAL_SECONDS,
+    ) -> None:
         self.application = application
         self.interval = interval
         self.stop_event = threading.Event()

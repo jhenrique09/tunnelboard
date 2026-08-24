@@ -62,6 +62,7 @@ from .tray import AutostartManager
 
 API_VERSION = "v1"
 FALLBACK_APPLICATION_VERSION = "1.0"
+CONNECTION_MONITOR_INTERVAL_SECONDS = 3.0
 MAX_DRIVER_OPTIONS = 24
 NotificationSink = Callable[[str, str, str | None], None]
 StatusSink = Callable[[Mapping[str, VpnState]], None]
@@ -277,7 +278,7 @@ class TunnelBoardApplication:
                 raise
             except Exception:
                 pass
-            await asyncio.sleep(5)
+            await asyncio.sleep(CONNECTION_MONITOR_INTERVAL_SECONDS)
 
     def poll_connections(self) -> None:
         settings = load_settings(self.config_path)

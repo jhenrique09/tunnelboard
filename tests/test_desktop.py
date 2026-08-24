@@ -13,6 +13,7 @@ from unittest.mock import Mock
 from tunnelboard.app_paths import ApplicationPaths, RuntimeEnvironment
 from tunnelboard.desktop import (
     DesktopApplication,
+    DesktopMonitor,
     desktop_window_platform,
     frozen_diagnostics,
     maximize_desktop_window,
@@ -202,6 +203,11 @@ class FakeInstance:
 
 
 class DesktopApplicationTestCase(unittest.TestCase):
+    def test_connection_monitor_defaults_to_three_seconds(self):
+        monitor = DesktopMonitor(SimpleNamespace())
+
+        self.assertEqual(monitor.interval, 3.0)
+
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.root = Path(self.temporary.name)
