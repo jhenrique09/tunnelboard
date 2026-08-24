@@ -12,6 +12,8 @@ from tunnelboard.app_paths import ApplicationPaths, RuntimeEnvironment
 from tunnelboard.errors import TunnelBoardError
 from tunnelboard.routing_service import (
     RoutingServiceClient,
+    _stage_file,
+    _windows_owner_identity,
     install_routing_service,
     installation_marker_path,
     service_endpoint,
@@ -109,6 +111,26 @@ class RoutingServiceClientTestCase(unittest.TestCase):
 
         with self.assertRaisesRegex(TunnelBoardError, "unsupported"):
             service_target(system="Windows", machine="i686")
+
+    @unittest.skipUnless(os.name == "nt", "Windows token APIs are required")
+    def test_windows_owner_identity_uses_the_native_process_token(self):
+        owner, session = _windows_owner_identity()
+
+        self.assertRegex(owner, r"^S-1-5-(?:\d+-)+\d+$")
+        self.assertGreaterEqual(session, 0)
+
+    def test_staging_preserves_binary_executables(self):
+        source = self.root / "source.exe"
+        destination = self.root / "staged.exe"
+        payload = b"MZ\r\n\x1a\n" + bytes(range(256)) * 32
+        source.write_bytes(payload)
+
+        try:
+            _stage_file(source, destination, "test executable")
+            self.assertEqual(destination.read_bytes(), payload)
+        finally:
+            if destination.exists():
+                destination.chmod(0o700)
 
     def test_resource_verification_checks_target_size_and_hash(self):
         self.write_resources()

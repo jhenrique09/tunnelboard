@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 from tunnelboard.core import build_sing_box_config, load_settings, sha256_file
 from tunnelboard.errors import ServiceSetupError, TunnelBoardError
-from tunnelboard.route_apply import RouteApplyService
+from tunnelboard.route_apply import RouteApplyService, _optional_json_object
 from tunnelboard.routing_service import routing_service_config_sha256
 
 
@@ -27,6 +27,20 @@ def config(install_path: Path):
 
 
 class RouteApplyTestCase(unittest.TestCase):
+    def test_optional_generated_state_treats_permission_failure_as_missing(self):
+        class UnreadablePath:
+            def read_text(self, *, encoding):
+                raise PermissionError("denied")
+
+        self.assertEqual(_optional_json_object(UnreadablePath()), {})
+
+    def test_sha256_treats_permission_failure_as_missing(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            source = Path(temporary) / "generated.json"
+            source.write_text("{}", encoding="utf-8")
+            with patch.object(Path, "open", side_effect=PermissionError("denied")):
+                self.assertIsNone(sha256_file(source))
+
     def test_apply_rebuilds_validates_installs_reloads_and_records_current_source(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

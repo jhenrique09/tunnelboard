@@ -317,8 +317,15 @@ def verify_resources(
 
 
 def _stage_file(source: Path, destination: Path, label: str) -> None:
-    read_flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
-    write_flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    binary_flag = getattr(os, "O_BINARY", 0)
+    read_flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | binary_flag
+    write_flags = (
+        os.O_WRONLY
+        | os.O_CREAT
+        | os.O_EXCL
+        | getattr(os, "O_NOFOLLOW", 0)
+        | binary_flag
+    )
     try:
         source_descriptor = os.open(source, read_flags)
     except OSError as error:
@@ -361,8 +368,48 @@ def _windows_owner_identity() -> tuple[str, int]:
 
     token_query = 0x0008
     token_user = 1
+    error_insufficient_buffer = 122
+
+    class SidAndAttributes(ctypes.Structure):
+        _fields_ = [("sid", wintypes.LPVOID), ("attributes", wintypes.DWORD)]
+
+    class TokenUser(ctypes.Structure):
+        _fields_ = [("user", SidAndAttributes)]
+
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
     advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+    kernel32.GetCurrentProcess.argtypes = ()
+    kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+    kernel32.GetCurrentProcessId.argtypes = ()
+    kernel32.GetCurrentProcessId.restype = wintypes.DWORD
+    kernel32.ProcessIdToSessionId.argtypes = (
+        wintypes.DWORD,
+        ctypes.POINTER(wintypes.DWORD),
+    )
+    kernel32.ProcessIdToSessionId.restype = wintypes.BOOL
+    kernel32.LocalFree.argtypes = (wintypes.HLOCAL,)
+    kernel32.LocalFree.restype = wintypes.HLOCAL
+    kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+    kernel32.CloseHandle.restype = wintypes.BOOL
+    advapi32.OpenProcessToken.argtypes = (
+        wintypes.HANDLE,
+        wintypes.DWORD,
+        ctypes.POINTER(wintypes.HANDLE),
+    )
+    advapi32.OpenProcessToken.restype = wintypes.BOOL
+    advapi32.GetTokenInformation.argtypes = (
+        wintypes.HANDLE,
+        wintypes.DWORD,
+        wintypes.LPVOID,
+        wintypes.DWORD,
+        ctypes.POINTER(wintypes.DWORD),
+    )
+    advapi32.GetTokenInformation.restype = wintypes.BOOL
+    advapi32.ConvertSidToStringSidW.argtypes = (
+        wintypes.LPVOID,
+        ctypes.POINTER(wintypes.LPWSTR),
+    )
+    advapi32.ConvertSidToStringSidW.restype = wintypes.BOOL
     token = wintypes.HANDLE()
     if not advapi32.OpenProcessToken(
         kernel32.GetCurrentProcess(), token_query, ctypes.byref(token)
@@ -370,22 +417,29 @@ def _windows_owner_identity() -> tuple[str, int]:
         raise TunnelBoardError("could not identify the routing-service owner")
     try:
         required = wintypes.DWORD()
-        advapi32.GetTokenInformation(token, token_user, None, 0, ctypes.byref(required))
+        if advapi32.GetTokenInformation(
+            token, token_user, None, 0, ctypes.byref(required)
+        ) or ctypes.get_last_error() != error_insufficient_buffer:
+            raise TunnelBoardError("could not identify the routing-service owner")
         buffer = ctypes.create_string_buffer(required.value)
         if not advapi32.GetTokenInformation(
             token, token_user, buffer, required, ctypes.byref(required)
         ):
             raise TunnelBoardError("could not identify the routing-service owner")
-        sid_pointer = ctypes.cast(buffer, ctypes.POINTER(ctypes.c_void_p))[0]
+        token_document = ctypes.cast(buffer, ctypes.POINTER(TokenUser)).contents
         sid_text = wintypes.LPWSTR()
-        if not advapi32.ConvertSidToStringSidW(sid_pointer, ctypes.byref(sid_text)):
+        if not advapi32.ConvertSidToStringSidW(
+            token_document.user.sid, ctypes.byref(sid_text)
+        ):
             raise TunnelBoardError("could not identify the routing-service owner")
         try:
             sid = sid_text.value
         finally:
             kernel32.LocalFree(sid_text)
         session = wintypes.DWORD()
-        if not kernel32.ProcessIdToSessionId(os.getpid(), ctypes.byref(session)):
+        if not kernel32.ProcessIdToSessionId(
+            kernel32.GetCurrentProcessId(), ctypes.byref(session)
+        ):
             raise TunnelBoardError("could not identify the desktop logon session")
         return sid, int(session.value)
     finally:

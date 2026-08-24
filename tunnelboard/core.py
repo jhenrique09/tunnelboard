@@ -1602,13 +1602,16 @@ def command_down(settings: Settings, names: Sequence[str]) -> None:
 
 
 def sha256_file(path: Path) -> str | None:
-    if not path.is_file():
+    try:
+        if not path.is_file():
+            return None
+        digest = hashlib.sha256()
+        with path.open("rb") as stream:
+            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                digest.update(chunk)
+        return digest.hexdigest()
+    except OSError:
         return None
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 def command_install(settings: Settings) -> None:
@@ -1618,7 +1621,7 @@ def command_install(settings: Settings) -> None:
         raise TunnelBoardError(f"generated config not found: {source}; run gen first")
     try:
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    except (FileNotFoundError, json.JSONDecodeError) as error:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
         raise TunnelBoardError("generated manifest is missing or invalid; run gen again") from error
     if manifest.get("host_checks_passed") is not True:
         raise TunnelBoardError(
