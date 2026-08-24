@@ -356,11 +356,28 @@ class HostTunProviderTest(unittest.TestCase):
         )
         self.assertNotIn("resolver_warning_code", provider.inspect().details)
 
-    def test_pending_windows_resolver_acceptance_is_visible(self):
-        details = self.provider("Windows").inspect().details
+    def test_windows_declares_nrpt_resolver_management(self):
+        provider = self.provider("Windows")
+        self.assertTrue(provider.capabilities.manages_system_resolver)
+        self.assertEqual(provider.capabilities.resolver_mode, "windows-nrpt")
+        self.assertNotIn("resolver_warning_code", provider.inspect().details)
+
+    def test_blocked_windows_nrpt_policy_is_visible(self):
+        manager = FakeManager(
+            NativeServiceInspection(
+                "failed",
+                "message",
+                "remediation",
+                {"resolver_policy_state": "blocked"},
+            )
+        )
+        with patch("tunnelboard.host_tun.native_service_manager", return_value=manager):
+            details = RoutingServiceProvider(
+                self.settings, system="Windows"
+            ).inspect().details
         self.assertEqual(
             details["resolver_warning_code"],
-            "host_tun.resolver.pending_acceptance",
+            "host_tun.resolver.windows_policy",
         )
 
     def test_every_real_provider_intercepts_host_applications(self):

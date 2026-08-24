@@ -169,6 +169,34 @@ class NativeServiceTestCase(unittest.TestCase):
         self.assertEqual(inspection.details["daemon_state"], "ready")
         self.assertEqual(inspection.details["routing_state"], "inactive")
 
+    def test_windows_nrpt_policy_failure_has_specific_remediation(self):
+        client = FakeServiceClient(
+            status={
+                "installation_state": "ready",
+                "daemon_state": "ready",
+                "routing_state": "inactive",
+                "sing_box_state": "stopped",
+                "resolver_state": "inactive",
+                "resolver_policy_state": "blocked",
+                "tun_ready": False,
+                "controller_ready": False,
+                "endpoint_ready": False,
+                "last_exit_category": "resolver_policy",
+            }
+        )
+        manager = RoutingServiceManager(
+            self.settings,
+            system="Windows",
+            client=client,
+            paths=self.paths,
+        )
+
+        inspection = manager.inspect()
+
+        self.assertEqual(inspection.status, "failed")
+        self.assertIn("DNS policy", inspection.message)
+        self.assertIn("NRPT", inspection.remediation)
+
     def test_incompatible_version_requests_an_update(self):
         inspection = self.manager(FakeServiceClient(version="1")).inspect()
 

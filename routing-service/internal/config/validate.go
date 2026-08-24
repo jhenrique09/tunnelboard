@@ -223,8 +223,12 @@ func validateInbound(value any) (string, string, error) {
 		if !ok || parseErr != nil {
 			return "", "", invalid("the TUN inbound contains an invalid address")
 		}
-		if resolver == "" || prefix.Addr().Is4() {
-			resolver = prefix.Addr().String()
+		candidate := prefix.Addr().Next()
+		if !candidate.IsValid() || !prefix.Contains(candidate) {
+			return "", "", invalid("the TUN address range has no DNS endpoint")
+		}
+		if resolver == "" || candidate.Is4() {
+			resolver = candidate.String()
 		}
 	}
 	return resolver, name, nil
@@ -293,6 +297,7 @@ func validateDNS(value any, socks map[string]bool) (map[string]bool, []string, e
 		return nil, nil, invalid("DNS servers are required")
 	}
 	tags := map[string]bool{}
+	managedResolverTags := map[string]bool{}
 	for index, value := range servers {
 		field := fmt.Sprintf("dns.servers[%d]", index)
 		server, err := object(value, field)
@@ -329,6 +334,9 @@ func validateDNS(value any, socks map[string]bool) (map[string]bool, []string, e
 			return nil, nil, invalid("DNS server tags must be unique non-empty strings")
 		}
 		tags[tag] = true
+		if kind != "https" {
+			managedResolverTags[tag] = true
+		}
 	}
 	final, _ := dns["final"].(string)
 	if !tags[final] {
@@ -343,6 +351,10 @@ func validateDNS(value any, socks map[string]bool) (map[string]bool, []string, e
 		rule, err := object(value, fmt.Sprintf("dns.rules[%d]", index))
 		if err != nil {
 			return nil, nil, err
+		}
+		server, _ := rule["server"].(string)
+		if !managedResolverTags[server] {
+			continue
 		}
 		for _, key := range []string{"domain", "domain_suffix"} {
 			entries, err := stringList(rule[key], fmt.Sprintf("dns.rules[%d].%s", index, key))

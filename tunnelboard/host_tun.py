@@ -81,10 +81,10 @@ def _capabilities(system: str) -> HostTunCapabilities:
     resolver_modes = {
         "Darwin": "darwin-resolver-files",
         "Linux": "systemd-resolved",
-        "Windows": "sing-box-dns-hijack-pending-native-acceptance",
+        "Windows": "windows-nrpt",
     }
     return HostTunCapabilities(
-        manages_system_resolver=system in {"Darwin", "Linux"},
+        manages_system_resolver=system in {"Darwin", "Linux", "Windows"},
         can_install=True,
         can_update=True,
         can_uninstall=True,
@@ -124,7 +124,12 @@ class RoutingServiceProvider:
             inspection = NativeServiceInspection("failed", str(error), None, {})
         details = dict(inspection.details)
         if not self.capabilities.manages_system_resolver:
-            details["resolver_warning_code"] = "host_tun.resolver.pending_acceptance"
+            details["resolver_warning_code"] = "host_tun.resolver.unmanaged"
+        elif self.system == "Windows" and (
+            details.get("resolver_policy_state") in {"blocked", "unavailable"}
+            or details.get("last_exit_category") == "resolver_policy"
+        ):
+            details["resolver_warning_code"] = "host_tun.resolver.windows_policy"
         return HostTunProviderInfo(
             kind=self.kind,
             label=self.label,

@@ -86,6 +86,13 @@ last. Internal DNS is sent over TCP through the same client SOCKS5 outbound. Pub
 gateway and authentication endpoints receive exact direct bootstrap rules so a
 wildcard route cannot capture the connection that must establish the tunnel.
 
+The native routing service connects tunnel-only namespaces to the sing-box DNS
+endpoint: `/etc/resolver` on macOS, `systemd-resolved` on Linux, and the Windows DNS
+client plus locally owned NRPT rules on Windows. Windows domain policy can override
+local NRPT rules. TunnelBoard reports that condition in the UI and refuses to
+activate domain-based routes; IP and CIDR routes remain available in configurations
+that do not require those rules.
+
 The host depends only on `tunnelboard_tunnel_contract`. Driver images carry
 `tunnelboard_tunnel_agent` and one vendor plugin; they never carry FastAPI, Uvicorn,
 or the local database.

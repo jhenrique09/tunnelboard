@@ -3,6 +3,7 @@
 package platform
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"encoding/json"
@@ -28,6 +29,109 @@ import (
 
 const windowsPipe = `\\.\pipe\TunnelBoardRoutingService`
 
+const windowsPowerShell = `C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`
+
+const windowsDNSScript = `$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+$request = [Console]::In.ReadToEnd() | ConvertFrom-Json
+$ownedDisplayName = 'TunnelBoard Routing Service'
+$ownedComment = 'Managed by TunnelBoard Routing Service'
+$domainPolicyPath = 'HKLM:\Software\Policies\Microsoft\Windows NT\DNSClient\DnsPolicyConfig'
+
+function Get-PolicyState {
+    if (-not (Get-Command Add-DnsClientNrptRule -ErrorAction SilentlyContinue) -or
+        -not (Get-Command Get-DnsClientNrptPolicy -ErrorAction SilentlyContinue) -or
+        -not (Get-Command Set-DnsClientServerAddress -ErrorAction SilentlyContinue)) {
+        return 'unavailable'
+    }
+    if (Test-Path -LiteralPath $domainPolicyPath) {
+        return 'blocked'
+    }
+    return 'available'
+}
+
+function Get-OwnedRules {
+    if (-not (Get-Command Get-DnsClientNrptRule -ErrorAction SilentlyContinue)) {
+        return @()
+    }
+    return @(Get-DnsClientNrptRule -ErrorAction Stop | Where-Object {
+        $_.DisplayName -eq $ownedDisplayName -and $_.Comment -eq $ownedComment
+    })
+}
+
+function Remove-OwnedRules {
+    foreach ($rule in @(Get-OwnedRules)) {
+        Remove-DnsClientNrptRule -Name $rule.Name -Force -ErrorAction Stop
+    }
+}
+
+function Test-InterfaceDNS {
+    if (-not $request.interface_name -or -not $request.resolver_address) {
+        return $false
+    }
+    $configuration = Get-DnsClientServerAddress -InterfaceAlias $request.interface_name -AddressFamily IPv4 -ErrorAction SilentlyContinue
+    return @($configuration.ServerAddresses) -contains $request.resolver_address
+}
+
+function Test-EffectiveRules {
+    foreach ($domain in @($request.domains)) {
+        $namespace = '.' + $domain.Trim('.')
+        $effective = @(Get-DnsClientNrptPolicy -Effective -Namespace $namespace -ErrorAction Stop)
+        $matches = @($effective | Where-Object { @($_.NameServers) -contains $request.resolver_address })
+        if ($matches.Count -eq 0) {
+            return $false
+        }
+    }
+    return $true
+}
+
+try {
+    $policyState = Get-PolicyState
+    switch ($request.action) {
+        'probe' {
+        }
+        'clear' {
+            Remove-OwnedRules
+            if (Test-InterfaceDNS) {
+                Set-DnsClientServerAddress -InterfaceAlias $request.interface_name -ResetServerAddresses -ErrorAction Stop
+            }
+            Clear-DnsClientCache -ErrorAction Stop
+        }
+        'apply' {
+            if (@($request.domains).Count -gt 0 -and $policyState -ne 'available') {
+                throw 'TUNNELBOARD_NRPT_POLICY_BLOCKED'
+            }
+            Remove-OwnedRules
+            Set-DnsClientServerAddress -InterfaceAlias $request.interface_name -ServerAddresses @($request.resolver_address) -ErrorAction Stop
+            foreach ($domain in @($request.domains)) {
+                $namespace = '.' + $domain.Trim('.')
+                Add-DnsClientNrptRule -Namespace $namespace -NameServers @($request.resolver_address) -DisplayName $ownedDisplayName -Comment $ownedComment -ErrorAction Stop | Out-Null
+            }
+            if (-not (Test-InterfaceDNS) -or -not (Test-EffectiveRules)) {
+                throw 'TUNNELBOARD_NRPT_POLICY_BLOCKED'
+            }
+            Clear-DnsClientCache -ErrorAction Stop
+        }
+        'status' {
+        }
+        default {
+            throw 'TUNNELBOARD_DNS_INVALID_ACTION'
+        }
+    }
+    $ready = (Test-InterfaceDNS) -and (Test-EffectiveRules)
+    [pscustomobject]@{
+        policy_state = $policyState
+        ready = $ready
+    } | ConvertTo-Json -Compress
+} catch {
+    if ($_.Exception.Message -eq 'TUNNELBOARD_NRPT_POLICY_BLOCKED') {
+        [Console]::Error.Write('TUNNELBOARD_NRPT_POLICY_BLOCKED')
+    } else {
+        [Console]::Error.Write('TUNNELBOARD_DNS_OPERATION_FAILED')
+    }
+    exit 1
+}`
+
 func windowsDirectory(variable, fallback string) string {
 	if value := os.Getenv(variable); value != "" {
 		return value
@@ -49,32 +153,141 @@ func DefaultLayout() Layout {
 	}
 }
 
-type windowsResolver struct {
-	mutex  sync.Mutex
-	active bool
+type windowsDNSRequest struct {
+	Action          string   `json:"action"`
+	InterfaceName   string   `json:"interface_name,omitempty"`
+	ResolverAddress string   `json:"resolver_address,omitempty"`
+	Domains         []string `json:"domains,omitempty"`
 }
 
-func NewResolver() *windowsResolver   { return &windowsResolver{} }
-func (*windowsResolver) Mode() string { return "sing-box-dns-hijack-pending-native-acceptance" }
+type windowsDNSResult struct {
+	PolicyState string `json:"policy_state"`
+	Ready       bool   `json:"ready"`
+}
+
+type windowsDNSRunner interface {
+	Run(windowsDNSRequest) (windowsDNSResult, error)
+}
+
+type powershellDNSRunner struct{}
+
+var errWindowsNRPTPolicy = errors.New("Windows policy prevents local NRPT rules")
+
+func (powershellDNSRunner) Run(request windowsDNSRequest) (windowsDNSResult, error) {
+	raw, err := json.Marshal(request)
+	if err != nil {
+		return windowsDNSResult{}, err
+	}
+	command := exec.Command(
+		windowsPowerShell,
+		"-NoLogo",
+		"-NoProfile",
+		"-NonInteractive",
+		"-Command",
+		windowsDNSScript,
+	)
+	command.Stdin = bytes.NewReader(raw)
+	var stderr bytes.Buffer
+	command.Stderr = &stderr
+	output, err := command.Output()
+	if err != nil {
+		if strings.Contains(stderr.String(), "TUNNELBOARD_NRPT_POLICY_BLOCKED") {
+			return windowsDNSResult{}, errWindowsNRPTPolicy
+		}
+		return windowsDNSResult{}, errors.New("the Windows DNS client operation failed")
+	}
+	if len(output) > 64*1024 {
+		return windowsDNSResult{}, errors.New("the Windows DNS client returned too much data")
+	}
+	var result windowsDNSResult
+	if err := json.Unmarshal(output, &result); err != nil {
+		return windowsDNSResult{}, errors.New("the Windows DNS client returned an invalid response")
+	}
+	if result.PolicyState != "available" && result.PolicyState != "blocked" && result.PolicyState != "unavailable" {
+		return windowsDNSResult{}, errors.New("the Windows DNS client returned an invalid policy state")
+	}
+	return result, nil
+}
+
+type windowsResolver struct {
+	mutex           sync.Mutex
+	runner          windowsDNSRunner
+	active          bool
+	interfaceName   string
+	resolverAddress string
+	domains         []string
+}
+
+func NewResolver() *windowsResolver { return newWindowsResolver(powershellDNSRunner{}) }
+func newWindowsResolver(runner windowsDNSRunner) *windowsResolver {
+	return &windowsResolver{runner: runner}
+}
+func (*windowsResolver) Mode() string { return "windows-nrpt" }
+func (resolver *windowsResolver) PolicyState() string {
+	resolver.mutex.Lock()
+	defer resolver.mutex.Unlock()
+	result, err := resolver.runner.Run(windowsDNSRequest{Action: "probe"})
+	if err != nil {
+		return "unavailable"
+	}
+	return result.PolicyState
+}
 func (resolver *windowsResolver) Apply(metadata serviceconfig.Metadata) error {
 	resolver.mutex.Lock()
 	defer resolver.mutex.Unlock()
-	if len(metadata.ResolverDomains) > 0 {
-		return errors.New("routed domains require Windows DNS acceptance before activation")
+	result, err := resolver.runner.Run(windowsDNSRequest{
+		Action:          "apply",
+		InterfaceName:   metadata.InterfaceName,
+		ResolverAddress: metadata.ResolverAddress,
+		Domains:         metadata.ResolverDomains,
+	})
+	if errors.Is(err, errWindowsNRPTPolicy) {
+		return &service.ResolverError{
+			Code:        "resolver_policy",
+			Message:     "Windows DNS policy prevents TunnelBoard from activating domain-based routes",
+			Remediation: "Ask the system administrator to allow local NRPT rules, or use only IP and CIDR routes.",
+			Cause:       err,
+		}
 	}
+	if err != nil {
+		return err
+	}
+	if !result.Ready {
+		return errors.New("the Windows DNS client did not accept the TunnelBoard resolver")
+	}
+	resolver.interfaceName = metadata.InterfaceName
+	resolver.resolverAddress = metadata.ResolverAddress
+	resolver.domains = append([]string(nil), metadata.ResolverDomains...)
 	resolver.active = true
 	return nil
 }
 func (resolver *windowsResolver) Clear() error {
 	resolver.mutex.Lock()
+	_, err := resolver.runner.Run(windowsDNSRequest{
+		Action:          "clear",
+		InterfaceName:   resolver.interfaceName,
+		ResolverAddress: resolver.resolverAddress,
+	})
 	resolver.active = false
+	resolver.interfaceName = ""
+	resolver.resolverAddress = ""
+	resolver.domains = nil
 	resolver.mutex.Unlock()
-	return nil
+	return err
 }
 func (resolver *windowsResolver) Ready(metadata serviceconfig.Metadata) bool {
 	resolver.mutex.Lock()
 	defer resolver.mutex.Unlock()
-	return resolver.active && len(metadata.ResolverDomains) == 0
+	if !resolver.active || resolver.interfaceName != metadata.InterfaceName || resolver.resolverAddress != metadata.ResolverAddress {
+		return false
+	}
+	result, err := resolver.runner.Run(windowsDNSRequest{
+		Action:          "status",
+		InterfaceName:   metadata.InterfaceName,
+		ResolverAddress: metadata.ResolverAddress,
+		Domains:         metadata.ResolverDomains,
+	})
+	return err == nil && result.Ready
 }
 
 func requireRoot() error {

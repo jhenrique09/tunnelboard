@@ -35,9 +35,24 @@ type Paths struct {
 
 type Resolver interface {
 	Mode() string
+	PolicyState() string
 	Apply(serviceconfig.Metadata) error
 	Clear() error
 	Ready(serviceconfig.Metadata) bool
+}
+
+type ResolverError struct {
+	Code        string
+	Message     string
+	Remediation string
+	Cause       error
+}
+
+func (resolverError *ResolverError) Error() string {
+	if resolverError.Cause != nil {
+		return fmt.Sprintf("%s: %v", resolverError.Message, resolverError.Cause)
+	}
+	return resolverError.Message
 }
 
 type Engine struct {
@@ -52,19 +67,20 @@ type Engine struct {
 }
 
 type Status struct {
-	InstallationState string `json:"installation_state"`
-	DaemonState       string `json:"daemon_state"`
-	RoutingState      string `json:"routing_state"`
-	SingBoxState      string `json:"sing_box_state"`
-	ResolverState     string `json:"resolver_state"`
-	ResolverMode      string `json:"resolver_mode"`
-	ConfigSHA256      string `json:"config_sha256,omitempty"`
-	TUNReady          bool   `json:"tun_ready"`
-	ControllerReady   bool   `json:"controller_ready"`
-	EndpointReady     bool   `json:"endpoint_ready"`
-	LastExitCategory  string `json:"last_exit_category,omitempty"`
-	LastError         string `json:"last_error,omitempty"`
-	PID               int    `json:"pid,omitempty"`
+	InstallationState   string `json:"installation_state"`
+	DaemonState         string `json:"daemon_state"`
+	RoutingState        string `json:"routing_state"`
+	SingBoxState        string `json:"sing_box_state"`
+	ResolverState       string `json:"resolver_state"`
+	ResolverMode        string `json:"resolver_mode"`
+	ResolverPolicyState string `json:"resolver_policy_state"`
+	ConfigSHA256        string `json:"config_sha256,omitempty"`
+	TUNReady            bool   `json:"tun_ready"`
+	ControllerReady     bool   `json:"controller_ready"`
+	EndpointReady       bool   `json:"endpoint_ready"`
+	LastExitCategory    string `json:"last_exit_category,omitempty"`
+	LastError           string `json:"last_error,omitempty"`
+	PID                 int    `json:"pid,omitempty"`
 }
 
 func New(paths Paths, manager *supervisor.Manager, resolver Resolver, owner string) *Engine {
@@ -97,15 +113,19 @@ func (engine *Engine) Initialize(ctx context.Context) error {
 		return engine.disableSafely("sing_box_start")
 	}
 	if err := engine.resolver.Apply(metadata); err != nil {
-		_ = engine.supervisor.Stop()
-		return engine.disableSafely("resolver_apply")
+		category := "resolver_apply"
+		var resolverError *ResolverError
+		if errors.As(err, &resolverError) {
+			category = resolverError.Code
+		}
+		return engine.disableSafely(category)
 	}
 	return nil
 }
 
 func (engine *Engine) disableSafely(category string) error {
-	_ = engine.supervisor.Stop()
 	_ = engine.resolver.Clear()
+	_ = engine.supervisor.Stop()
 	engine.current.Enabled = false
 	engine.current.LastExitCategory = category
 	if err := state.Write(engine.paths.State, engine.current); err != nil {
@@ -173,16 +193,16 @@ func (engine *Engine) Apply(ctx context.Context, raw []byte) (Status, error) {
 	}
 	previousConfig, previousConfigError := os.ReadFile(engine.paths.Config)
 	previousState := engine.current
-	_ = engine.supervisor.Stop()
 	if err := engine.resolver.Clear(); err != nil {
 		return Status{}, &codedError{"resolver_cleanup", "the routing service could not clear its resolver state", "Retry after the operating system resolver becomes available.", err}
 	}
+	_ = engine.supervisor.Stop()
 	if err := state.AtomicWrite(engine.paths.Config, raw, 0o600); err != nil {
 		return Status{}, err
 	}
-	rollback := func(category string, cause error) (Status, error) {
-		_ = engine.supervisor.Stop()
+	rollback := func(category, message, remediation string, cause error) (Status, error) {
 		_ = engine.resolver.Clear()
+		_ = engine.supervisor.Stop()
 		if previousConfigError == nil {
 			_ = state.AtomicWrite(engine.paths.Config, previousConfig, 0o600)
 			if previousState.Enabled {
@@ -201,23 +221,27 @@ func (engine *Engine) Apply(ctx context.Context, raw []byte) (Status, error) {
 		}
 		engine.current.LastExitCategory = category
 		_ = state.Write(engine.paths.State, engine.current)
-		return Status{}, &codedError{category, "routing activation failed and the previous safe state was restored", "Review routing-service logs and retry.", cause}
+		return Status{}, &codedError{category, message, remediation, cause}
 	}
 	if err := engine.supervisor.Start(metadata.InterfaceName, metadata.ResolverAddress, metadata.Controller); err != nil {
-		return rollback("sing_box_start", err)
+		return rollback("sing_box_start", "routing activation failed and the previous safe state was restored", "Review routing-service logs and retry.", err)
 	}
 	if err := engine.resolver.Apply(metadata); err != nil {
-		return rollback("resolver_apply", err)
+		var resolverError *ResolverError
+		if errors.As(err, &resolverError) {
+			return rollback(resolverError.Code, resolverError.Message, resolverError.Remediation, resolverError.Cause)
+		}
+		return rollback("resolver_apply", "routing activation failed and the previous safe state was restored", "Review routing-service logs and retry.", err)
 	}
 	if !engine.resolver.Ready(metadata) {
-		return rollback("resolver_readiness", errors.New("resolver readiness check failed"))
+		return rollback("resolver_readiness", "routing activation failed and the previous safe state was restored", "Review routing-service logs and retry.", errors.New("resolver readiness check failed"))
 	}
 	engine.current = state.RoutingState{
 		Enabled: true, ConfigSHA256: metadata.SHA256, ResolverDomains: metadata.ResolverDomains,
 		ResolverAddress: metadata.ResolverAddress, Controller: metadata.Controller, InterfaceName: metadata.InterfaceName,
 	}
 	if err := state.Write(engine.paths.State, engine.current); err != nil {
-		return rollback("state_commit", err)
+		return rollback("state_commit", "routing activation failed and the previous safe state was restored", "Review routing-service logs and retry.", err)
 	}
 	engine.lastError = ""
 	return engine.statusLocked(), nil
@@ -226,8 +250,8 @@ func (engine *Engine) Apply(ctx context.Context, raw []byte) (Status, error) {
 func (engine *Engine) Stop() (Status, error) {
 	engine.mutex.Lock()
 	defer engine.mutex.Unlock()
-	stopError := engine.supervisor.Stop()
 	resolverError := engine.resolver.Clear()
+	stopError := engine.supervisor.Stop()
 	engine.current.Enabled = false
 	engine.current.LastExitCategory = ""
 	if err := state.Write(engine.paths.State, engine.current); err != nil {
@@ -249,7 +273,7 @@ func (engine *Engine) Stop() (Status, error) {
 func (engine *Engine) Shutdown() error {
 	engine.mutex.Lock()
 	defer engine.mutex.Unlock()
-	return errors.Join(engine.supervisor.Stop(), engine.resolver.Clear())
+	return errors.Join(engine.resolver.Clear(), engine.supervisor.Stop())
 }
 
 func (engine *Engine) Status() Status {
@@ -271,7 +295,8 @@ func (engine *Engine) statusLocked() Status {
 	active := engine.current.Enabled && running && resolverReady && tunReady && controllerReady
 	status := Status{
 		InstallationState: "ready", DaemonState: "ready", ResolverMode: engine.resolver.Mode(),
-		RoutingState: choose(active, "active", "inactive"), SingBoxState: choose(running, "running", "stopped"),
+		ResolverPolicyState: engine.resolver.PolicyState(),
+		RoutingState:        choose(active, "active", "inactive"), SingBoxState: choose(running, "running", "stopped"),
 		ResolverState: choose(resolverReady, "ready", "inactive"), ConfigSHA256: engine.current.ConfigSHA256,
 		TUNReady: tunReady, ControllerReady: controllerReady, EndpointReady: active,
 		LastExitCategory: engine.current.LastExitCategory, LastError: engine.lastError, PID: engine.supervisor.PID(),

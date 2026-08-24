@@ -580,6 +580,8 @@
   "page_host_not_intercepted_description": "{provider} não está interceptando os aplicativos do host. As conexões ainda podem ser iniciadas, mas os aplicativos desta máquina não as usarão.",
   "page_resolver_missing": "Nomes resolvidos apenas dentro de um túnel não serão resolvidos aqui",
   "page_resolver_missing_description": "{provider} não gerencia o resolvedor deste sistema; o roteamento funciona, mas nomes de host exclusivos do túnel devem ser acessados por endereço ou por um alias local.",
+  "page_resolver_policy_blocked": "A política de DNS do Windows impede rotas baseadas em domínio",
+  "page_resolver_policy_blocked_description": "O TunnelBoard não pode instalar regras NRPT locais efetivas neste sistema. Rotas por IP e CIDR continuam disponíveis, mas rotas baseadas em nomes exclusivos do túnel não podem ser ativadas até que um administrador permita regras NRPT locais.",
   "page_loading": "Lendo a configuração local…",
   "page_connection_summary": "Resumo das conexões",
   "page_configured_connections": "Conexões configuradas",

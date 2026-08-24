@@ -580,6 +580,8 @@
   "page_host_not_intercepted_description": "{provider} is not intercepting host applications. Connections can still be started, but applications on this machine will not use them.",
   "page_resolver_missing": "Names that only resolve inside a tunnel will not resolve here",
   "page_resolver_missing_description": "{provider} does not manage this system's resolver, so routing works but tunnel-only host names must be reached by address or through a local alias.",
+  "page_resolver_policy_blocked": "Windows DNS policy prevents domain-based routes",
+  "page_resolver_policy_blocked_description": "TunnelBoard cannot install effective local NRPT rules on this system. IP and CIDR routes remain supported, but routes based on tunnel-only host names cannot be activated until an administrator allows local NRPT rules.",
   "page_loading": "Reading local configuration…",
   "page_connection_summary": "Connection summary",
   "page_configured_connections": "Configured connections",

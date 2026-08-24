@@ -1,0 +1,106 @@
+//go:build windows
+
+package platform
+
+import (
+	"errors"
+	"testing"
+
+	serviceconfig "github.com/tunnelboard/tunnelboard/routing-service/internal/config"
+	"github.com/tunnelboard/tunnelboard/routing-service/internal/service"
+)
+
+type fakeWindowsDNSRunner struct {
+	requests []windowsDNSRequest
+	results  map[string]windowsDNSResult
+	errors   map[string]error
+}
+
+func (runner *fakeWindowsDNSRunner) Run(request windowsDNSRequest) (windowsDNSResult, error) {
+	runner.requests = append(runner.requests, request)
+	if err := runner.errors[request.Action]; err != nil {
+		return windowsDNSResult{}, err
+	}
+	return runner.results[request.Action], nil
+}
+
+func windowsMetadata() serviceconfig.Metadata {
+	return serviceconfig.Metadata{
+		ResolverDomains: []string{"internal.example"},
+		ResolverAddress: "172.19.0.2",
+		InterfaceName:   "tunnelboard0",
+	}
+}
+
+func TestWindowsResolverAppliesChecksAndClearsOwnedDNSState(t *testing.T) {
+	runner := &fakeWindowsDNSRunner{results: map[string]windowsDNSResult{
+		"apply":  {PolicyState: "available", Ready: true},
+		"status": {PolicyState: "available", Ready: true},
+		"clear":  {PolicyState: "available"},
+	}}
+	resolver := newWindowsResolver(runner)
+	metadata := windowsMetadata()
+
+	if err := resolver.Apply(metadata); err != nil {
+		t.Fatal(err)
+	}
+	if !resolver.Ready(metadata) {
+		t.Fatal("applied Windows resolver was not ready")
+	}
+	if err := resolver.Clear(); err != nil {
+		t.Fatal(err)
+	}
+
+	if len(runner.requests) != 3 {
+		t.Fatalf("unexpected requests: %#v", runner.requests)
+	}
+	apply := runner.requests[0]
+	if apply.Action != "apply" || apply.InterfaceName != "tunnelboard0" || apply.ResolverAddress != "172.19.0.2" || len(apply.Domains) != 1 {
+		t.Fatalf("unexpected apply request: %#v", apply)
+	}
+	clear := runner.requests[2]
+	if clear.Action != "clear" || clear.ResolverAddress != "172.19.0.2" {
+		t.Fatalf("owned resolver state was not identified during cleanup: %#v", clear)
+	}
+}
+
+func TestWindowsResolverReportsPolicyFailureWithoutPretendingToBeReady(t *testing.T) {
+	runner := &fakeWindowsDNSRunner{
+		results: map[string]windowsDNSResult{},
+		errors:  map[string]error{"apply": errWindowsNRPTPolicy},
+	}
+	resolver := newWindowsResolver(runner)
+
+	err := resolver.Apply(windowsMetadata())
+	var policyError *service.ResolverError
+	if !errors.As(err, &policyError) || policyError.Code != "resolver_policy" {
+		t.Fatalf("unexpected policy failure: %#v", err)
+	}
+	if resolver.Ready(windowsMetadata()) {
+		t.Fatal("failed Windows policy was reported ready")
+	}
+}
+
+func TestWindowsResolverExposesReadOnlyPolicyAvailability(t *testing.T) {
+	runner := &fakeWindowsDNSRunner{results: map[string]windowsDNSResult{
+		"probe": {PolicyState: "blocked"},
+	}}
+	resolver := newWindowsResolver(runner)
+
+	if state := resolver.PolicyState(); state != "blocked" {
+		t.Fatalf("unexpected policy state: %s", state)
+	}
+	if len(runner.requests) != 1 || runner.requests[0].Action != "probe" {
+		t.Fatalf("policy inspection was not read-only: %#v", runner.requests)
+	}
+}
+
+func TestWindowsDNSPolicyProbeUsesTheNativeReadOnlySurface(t *testing.T) {
+	result, err := (powershellDNSRunner{}).Run(windowsDNSRequest{Action: "probe"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.PolicyState != "available" && result.PolicyState != "blocked" && result.PolicyState != "unavailable" {
+		t.Fatalf("unexpected policy state: %s", result.PolicyState)
+	}
+}

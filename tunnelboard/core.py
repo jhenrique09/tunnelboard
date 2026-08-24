@@ -311,6 +311,16 @@ def load_settings(config_path: Path) -> Settings:
         )
     except ValueError as error:
         raise TunnelBoardError(f"invalid sing_box.tun_address: {error}") from error
+    try:
+        tun_dns_address = ipaddress.ip_address(int(tun_address.ip) + 1)
+    except ValueError as error:
+        raise TunnelBoardError(
+            "sing_box.tun_address must leave one address for the TUN DNS endpoint"
+        ) from error
+    if tun_dns_address not in tun_address.network:
+        raise TunnelBoardError(
+            "sing_box.tun_address must leave one address for the TUN DNS endpoint"
+        )
     tun_mtu = sing_box.get("tun_mtu", 1500)
     if not isinstance(tun_mtu, int) or not 576 <= tun_mtu <= 9000:
         raise TunnelBoardError("sing_box.tun_mtu must be an integer between 576 and 9000")

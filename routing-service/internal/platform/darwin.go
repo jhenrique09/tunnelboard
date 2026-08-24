@@ -42,8 +42,9 @@ type darwinResolver struct {
 	domains []string
 }
 
-func NewResolver() *darwinResolver   { return &darwinResolver{} }
-func (*darwinResolver) Mode() string { return "darwin-resolver-files" }
+func NewResolver() *darwinResolver          { return &darwinResolver{} }
+func (*darwinResolver) Mode() string        { return "darwin-resolver-files" }
+func (*darwinResolver) PolicyState() string { return "available" }
 
 func (resolver *darwinResolver) Apply(metadata serviceconfig.Metadata) error {
 	resolver.mutex.Lock()

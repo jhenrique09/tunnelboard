@@ -149,6 +149,7 @@
   "host_tun.state.unsupported": "O roteamento do host não é compatível com esta plataforma.",
   "host_tun.remediation": "Conclua a configuração do roteamento do host nesta plataforma.",
   "host_tun.resolver.unmanaged": "Este provedor não gerencia o resolvedor do sistema; nomes exclusivos do túnel não serão resolvidos aqui.",
+  "host_tun.resolver.windows_policy": "A política de DNS do Windows impede regras NRPT locais efetivas; rotas baseadas em domínio não podem ser ativadas, mas rotas por IP e CIDR continuam disponíveis.",
   "error.generic": "Algo deu errado.",
   "error.invalid_request": "Não foi possível concluir a solicitação.",
   "error.validation": "Os valores enviados são inválidos.",

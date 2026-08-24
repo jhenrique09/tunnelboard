@@ -266,7 +266,11 @@
       visibleCheckIds.has(check.id) &&
       check.status !== 'ready'
     ).length;
-    if (hostTun && (!hostTun.intercepts_host_applications || !hostTun.capabilities.manages_system_resolver)) {
+    if (hostTun && (
+      !hostTun.intercepts_host_applications ||
+      !hostTun.capabilities.manages_system_resolver ||
+      Boolean(hostTun.details.resolver_warning_code)
+    )) {
       count += 1;
     }
     return count;
@@ -1162,6 +1166,13 @@
             <p>
               {t('page_resolver_missing_description', { provider: hostProviderLabel(hostTun) })}
             </p>
+          </div>
+        </div>
+      {:else if hostTun?.details.resolver_warning_code === 'host_tun.resolver.windows_policy'}
+        <div class="banner provider" role="alert">
+          <div>
+            <strong>{t('page_resolver_policy_blocked')}</strong>
+            <p>{t('page_resolver_policy_blocked_description')}</p>
           </div>
         </div>
       {/if}

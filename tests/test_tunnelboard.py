@@ -143,6 +143,13 @@ class TunnelBoardTestCase(unittest.TestCase):
                 "OPENVPN_USER=test\nOPENVPN_PASSWORD=test\n", encoding="utf-8"
             )
 
+    def test_tun_network_reserves_the_next_address_for_dns(self):
+        configured = base_config()
+        configured["sing_box"]["tun_address"] = "172.19.0.1/32"
+
+        with self.assertRaisesRegex(vpn.TunnelBoardError, "TUN DNS endpoint"):
+            self.write_config(configured)
+
     def sign_in_adapter(self, observations):
         """A tunnel adapter that answers with a queued observation, then records."""
 

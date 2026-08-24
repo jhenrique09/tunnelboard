@@ -66,6 +66,13 @@ available on every supported target:
 - Ubuntu uses the graphical polkit agent and installs a hardened systemd unit;
 - Windows uses UAC and installs a real Windows SCM service.
 
+The service owns resolver integration only while routing is active. Windows assigns
+the virtual TUN DNS endpoint to the TunnelBoard interface and installs local NRPT
+rules for managed namespaces. If domain Group Policy makes local NRPT rules
+ineffective, the dashboard reports that domain-based routes cannot be activated;
+configurations using only IP and CIDR routes remain supported. TunnelBoard never
+edits the system `hosts` file as a substitute for dynamic DNS answers.
+
 Installation and route activation are separate transactions. If service installation
 succeeds but saved routes cannot be activated, TunnelBoard reports **service ready,
 routing failed** and leaves the service available for repair. Normal apply, stop,

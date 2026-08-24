@@ -41,8 +41,9 @@ type linuxResolver struct {
 	active bool
 }
 
-func NewResolver() *linuxResolver   { return &linuxResolver{} }
-func (*linuxResolver) Mode() string { return "systemd-resolved" }
+func NewResolver() *linuxResolver          { return &linuxResolver{} }
+func (*linuxResolver) Mode() string        { return "systemd-resolved" }
+func (*linuxResolver) PolicyState() string { return "available" }
 
 func (resolver *linuxResolver) Apply(metadata serviceconfig.Metadata) error {
 	resolver.mutex.Lock()

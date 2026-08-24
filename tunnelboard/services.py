@@ -137,7 +137,7 @@ def _resolver_mode(system: str) -> str:
     return {
         "Darwin": "darwin-resolver-files",
         "Linux": "systemd-resolved",
-        "Windows": "sing-box-dns-hijack-pending-native-acceptance",
+        "Windows": "windows-nrpt",
     }.get(system, "unsupported")
 
 
@@ -283,6 +283,13 @@ class RoutingServiceManager:
                 details,
             )
         if status.get("last_exit_category"):
+            if status.get("last_exit_category") == "resolver_policy":
+                return NativeServiceInspection(
+                    "failed",
+                    "Windows DNS policy prevents domain-based route activation",
+                    "Ask the system administrator to allow local NRPT rules, or use only IP and CIDR routes.",
+                    details,
+                )
             return NativeServiceInspection(
                 "failed",
                 "The routing service is installed but routing failed",

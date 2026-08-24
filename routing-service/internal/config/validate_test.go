@@ -21,6 +21,9 @@ func TestConformanceCorpus(t *testing.T) {
 			if len(metadata.SHA256) != 64 || metadata.ResolverAddress == "" || metadata.Controller == "" {
 				t.Fatalf("incomplete metadata: %#v", metadata)
 			}
+			if metadata.ResolverAddress != "172.19.0.2" {
+				t.Fatalf("unexpected virtual DNS endpoint: %s", metadata.ResolverAddress)
+			}
 		})
 	}
 	for _, rejected := range corpusFiles(t, "rejected") {
@@ -60,5 +63,50 @@ func TestValidationReturnsStableErrorCode(t *testing.T) {
 	validation, ok := err.(*ValidationError)
 	if !ok || validation.Code != "invalid_config" || !strings.Contains(validation.Message, "unsupported fields") {
 		t.Fatalf("unexpected error: %#v", err)
+	}
+}
+
+func TestValidationRequiresASeparateVirtualDNSEndpoint(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "testdata", "conformance", "accepted", "generated-base.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw = []byte(strings.Replace(string(raw), "172.19.0.1/30", "172.19.0.1/32", 1))
+	if _, err := Validate(raw); err == nil || !strings.Contains(err.Error(), "no DNS endpoint") {
+		t.Fatalf("unexpected validation result: %v", err)
+	}
+}
+
+func TestResolverDomainsExcludePublicBootstrapRules(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "testdata", "conformance", "accepted", "generated-base.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw = []byte(strings.Replace(
+		string(raw),
+		`"rules": [{"action": "route", "server": "dns-public"}]`,
+		`"rules": [{"domain": ["gateway.example"], "action": "route", "server": "dns-public"}, {"action": "route", "server": "dns-public"}]`,
+		1,
+	))
+	metadata, err := Validate(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(metadata.ResolverDomains) != 0 {
+		t.Fatalf("public bootstrap rules entered resolver policy: %#v", metadata.ResolverDomains)
+	}
+}
+
+func TestResolverDomainsIncludeTunnelDNSRules(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "testdata", "conformance", "accepted", "generated-linux.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	metadata, err := Validate(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(metadata.ResolverDomains) != 1 || metadata.ResolverDomains[0] != "internal.example" {
+		t.Fatalf("unexpected tunnel resolver domains: %#v", metadata.ResolverDomains)
 	}
 }

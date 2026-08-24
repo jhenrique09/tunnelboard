@@ -149,6 +149,7 @@
   "host_tun.state.unsupported": "Host routing is not supported on this platform.",
   "host_tun.remediation": "Complete the host routing setup for this platform.",
   "host_tun.resolver.unmanaged": "This provider does not manage the system resolver, so tunnel-only names will not resolve here.",
+  "host_tun.resolver.windows_policy": "Windows DNS policy prevents effective local NRPT rules; domain-based routes cannot be activated, but IP and CIDR routes remain available.",
   "error.generic": "Something went wrong.",
   "error.invalid_request": "The request could not be completed.",
   "error.validation": "The submitted values are invalid.",
