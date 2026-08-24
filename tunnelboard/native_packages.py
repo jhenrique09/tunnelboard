@@ -20,6 +20,8 @@ from .errors import TunnelBoardError
 
 PACKAGE_INFO_FILENAME = "native-package.json"
 PACKAGE_FORMATS = frozenset({"deb", "rpm", "msi", "setup"})
+PRODUCT_ORIGIN = "https://tunnelboard.app"
+RELEASE_CONTACT = "releases@tunnelboard.app"
 SEMVER_RE = re.compile(
     r"(?P<major>0|[1-9][0-9]*)\."
     r"(?P<minor>0|[1-9][0-9]*)\."
@@ -219,8 +221,8 @@ def validate_package_sources(root: Path) -> None:
     for relative in (
         "packaging/windows/package.wxs",
         "packaging/windows/bundle.wxs",
-        "packaging/linux/com.tunnelboard.desktop.desktop",
-        "packaging/linux/com.tunnelboard.desktop.metainfo.xml",
+        "packaging/linux/app.tunnelboard.desktop.desktop",
+        "packaging/linux/app.tunnelboard.desktop.metainfo.xml",
         "packaging/linux/LICENSE.txt",
     ):
         path = root / relative
@@ -326,20 +328,20 @@ def stage_linux_tree(
     applications = destination / "usr/share/applications"
     applications.mkdir(parents=True)
     shutil.copy2(
-        root / "packaging/linux/com.tunnelboard.desktop.desktop",
-        applications / "com.tunnelboard.desktop.desktop",
+        root / "packaging/linux/app.tunnelboard.desktop.desktop",
+        applications / "app.tunnelboard.desktop.desktop",
     )
     metainfo = destination / "usr/share/metainfo"
     metainfo.mkdir(parents=True)
     shutil.copy2(
-        root / "packaging/linux/com.tunnelboard.desktop.metainfo.xml",
-        metainfo / "com.tunnelboard.desktop.metainfo.xml",
+        root / "packaging/linux/app.tunnelboard.desktop.metainfo.xml",
+        metainfo / "app.tunnelboard.desktop.metainfo.xml",
     )
     icons = destination / "usr/share/icons/hicolor/512x512/apps"
     icons.mkdir(parents=True)
     shutil.copy2(
         root / "packaging/icons/tunnelboard.png",
-        icons / "com.tunnelboard.desktop.png",
+        icons / "app.tunnelboard.desktop.png",
     )
     if package_format == "deb":
         documentation = destination / "usr/share/doc/tunnelboard"
@@ -348,7 +350,7 @@ def stage_linux_tree(
         changelog = (
             f"tunnelboard ({debian_package_version(version)}) stable; urgency=medium\n\n"
             "  * Publish the native TunnelBoard desktop package.\n\n"
-            " -- TunnelBoard Release Engineering <releases@tunnelboard.com>  "
+            f" -- TunnelBoard Release Engineering <{RELEASE_CONTACT}>  "
             "Mon, 24 Aug 2026 00:00:00 +0000\n"
         ).encode()
         (documentation / "changelog.gz").write_bytes(gzip.compress(changelog, mtime=0))
@@ -370,9 +372,9 @@ def debian_control(*, version: str, architecture: str) -> str:
         "Section: net\n"
         "Priority: optional\n"
         f"Architecture: {architecture}\n"
-        "Maintainer: TunnelBoard Release Engineering <releases@tunnelboard.com>\n"
+        f"Maintainer: TunnelBoard Release Engineering <{RELEASE_CONTACT}>\n"
         f"Depends: {', '.join(DEBIAN_DEPENDENCIES)}\n"
-        "Homepage: https://tunnelboard.com\n"
+        f"Homepage: {PRODUCT_ORIGIN}\n"
         "Description: Multi-VPN desktop control center\n"
         " TunnelBoard runs isolated VPN connections and applies selective routing.\n"
     )
@@ -419,7 +421,7 @@ Version:        {rpm_package_version(version)}
 Release:        1%{{?dist}}
 Summary:        Multi-VPN desktop control center
 License:        LicenseRef-TunnelBoard-Proprietary
-URL:            https://tunnelboard.com
+URL:            {PRODUCT_ORIGIN}
 Source0:        {source_name}
 BuildArch:      {architecture}
 {requires}
@@ -439,23 +441,23 @@ cp -a usr %{{buildroot}}/
 %files
 /usr/bin/tunnelboard
 %{{_libdir}}/tunnelboard/
-/usr/share/applications/com.tunnelboard.desktop.desktop
-/usr/share/icons/hicolor/512x512/apps/com.tunnelboard.desktop.png
-/usr/share/metainfo/com.tunnelboard.desktop.metainfo.xml
+/usr/share/applications/app.tunnelboard.desktop.desktop
+/usr/share/icons/hicolor/512x512/apps/app.tunnelboard.desktop.png
+/usr/share/metainfo/app.tunnelboard.desktop.metainfo.xml
 %license /usr/share/licenses/tunnelboard/LICENSE.txt
 
 %preun
 {uninstall_body}
 
 %changelog
-* Mon Aug 24 2026 TunnelBoard Release Engineering <releases@tunnelboard.com> - {rpm_package_version(version)}-1
+* Mon Aug 24 2026 TunnelBoard Release Engineering <{RELEASE_CONTACT}> - {rpm_package_version(version)}-1
 - Publish the native TunnelBoard desktop package.
 """
 
 
 def _linux_metadata_checks(root: Path, staged: Path) -> None:
-    desktop_file = staged / "usr/share/applications/com.tunnelboard.desktop.desktop"
-    metainfo = staged / "usr/share/metainfo/com.tunnelboard.desktop.metainfo.xml"
+    desktop_file = staged / "usr/share/applications/app.tunnelboard.desktop.desktop"
+    metainfo = staged / "usr/share/metainfo/app.tunnelboard.desktop.metainfo.xml"
     desktop_validator = shutil.which("desktop-file-validate")
     if desktop_validator is None:
         raise TunnelBoardError("desktop-file-validate is required for Linux packages")

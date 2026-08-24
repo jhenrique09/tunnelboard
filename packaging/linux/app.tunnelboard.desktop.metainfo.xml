@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <component type="desktop-application">
-  <id>com.tunnelboard.desktop</id>
+  <id>app.tunnelboard.desktop</id>
   <name>TunnelBoard</name>
   <summary>Control multiple isolated VPN tunnels</summary>
   <metadata_license>CC0-1.0</metadata_license>
@@ -11,9 +11,9 @@
       selected domains, addresses, and networks through the intended connection.
     </p>
   </description>
-  <launchable type="desktop-id">com.tunnelboard.desktop.desktop</launchable>
-  <url type="homepage">https://tunnelboard.com</url>
-  <developer id="com.tunnelboard">
+  <launchable type="desktop-id">app.tunnelboard.desktop.desktop</launchable>
+  <url type="homepage">https://tunnelboard.app</url>
+  <developer id="app.tunnelboard">
     <name>TunnelBoard</name>
   </developer>
   <provides>

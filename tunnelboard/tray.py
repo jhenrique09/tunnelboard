@@ -25,7 +25,7 @@ from .localization import effective_locale, localize, message
 
 
 AUTOSTART_MARKER = "TunnelBoardManaged"
-AUTOSTART_LABEL = "com.tunnelboard.tray"
+AUTOSTART_LABEL = "app.tunnelboard.tray"
 MACOS_LOGIN_PATH = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 EXIT_ANIMATION_INTERVAL_SECONDS = 0.24
 EXIT_ANIMATION_MINIMUM_SECONDS = 2.0

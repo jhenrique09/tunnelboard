@@ -8,6 +8,8 @@ from unittest.mock import patch
 from tunnelboard.errors import TunnelBoardError
 from tunnelboard.native_packages import (
     PACKAGE_INFO_FILENAME,
+    PRODUCT_ORIGIN,
+    RELEASE_CONTACT,
     build_windows_setup,
     debian_control,
     debian_package_version,
@@ -64,6 +66,11 @@ class NativePackageMetadataTestCase(unittest.TestCase):
         self.assertIn("gir1.2-webkit2-4.1", control)
         self.assertIn("systemd-resolved", control)
         self.assertIn("util-linux", control)
+        self.assertIn(f"Homepage: {PRODUCT_ORIGIN}", control)
+        self.assertIn(
+            f"Maintainer: TunnelBoard Release Engineering <{RELEASE_CONTACT}>",
+            control,
+        )
         self.assertNotIn("systemctl", control)
 
     def test_rpm_spec_has_only_the_reviewed_uninstall_cleanup(self):
@@ -77,6 +84,10 @@ class NativePackageMetadataTestCase(unittest.TestCase):
         self.assertIn("BuildArch:      x86_64", document)
         self.assertIn("webkit2gtk4.1", document)
         self.assertIn("Requires:       util-linux", document)
+        self.assertIn(f"URL:            {PRODUCT_ORIGIN}", document)
+        self.assertIn(
+            f"TunnelBoard Release Engineering <{RELEASE_CONTACT}>", document
+        )
         self.assertRegex(document, r"(?m)^%preun$")
         self.assertNotRegex(document, r"(?m)^%(?:pre|post|postun)\s*$")
         self.assertIn("--uninstall-cleanup-runtime", document)
@@ -97,11 +108,18 @@ class NativePackageMetadataTestCase(unittest.TestCase):
     def test_reviewed_package_sources_are_well_formed_and_service_blind(self):
         validate_package_sources(ROOT)
         for relative in (
-            "packaging/linux/com.tunnelboard.desktop.metainfo.xml",
+            "packaging/linux/app.tunnelboard.desktop.metainfo.xml",
             "packaging/windows/package.wxs",
             "packaging/windows/bundle.wxs",
         ):
             ElementTree.parse(ROOT / relative)
+        metainfo = ElementTree.parse(
+            ROOT / "packaging/linux/app.tunnelboard.desktop.metainfo.xml"
+        )
+        self.assertEqual(
+            metainfo.findtext("url[@type='homepage']"),
+            PRODUCT_ORIGIN,
+        )
         package = (ROOT / "packaging/windows/package.wxs").read_text(encoding="utf-8")
         bundle = (ROOT / "packaging/windows/bundle.wxs").read_text(encoding="utf-8")
         self.assertIn("<Files Include=", package)
@@ -124,8 +142,8 @@ class NativePackageMetadataTestCase(unittest.TestCase):
             for relative in (
                 "packaging/windows/package.wxs",
                 "packaging/windows/bundle.wxs",
-                "packaging/linux/com.tunnelboard.desktop.desktop",
-                "packaging/linux/com.tunnelboard.desktop.metainfo.xml",
+                "packaging/linux/app.tunnelboard.desktop.desktop",
+                "packaging/linux/app.tunnelboard.desktop.metainfo.xml",
                 "packaging/linux/LICENSE.txt",
             ):
                 path = root / relative
@@ -195,10 +213,10 @@ class NativePackagePayloadTestCase(unittest.TestCase):
             Path("../lib/tunnelboard/TunnelBoard"),
         )
         self.assertIn(
-            "/usr/share/applications/com.tunnelboard.desktop.desktop", inventory
+            "/usr/share/applications/app.tunnelboard.desktop.desktop", inventory
         )
         self.assertIn(
-            "/usr/share/icons/hicolor/512x512/apps/com.tunnelboard.desktop.png",
+            "/usr/share/icons/hicolor/512x512/apps/app.tunnelboard.desktop.png",
             inventory,
         )
         self.assertFalse((destination / "etc/systemd").exists())

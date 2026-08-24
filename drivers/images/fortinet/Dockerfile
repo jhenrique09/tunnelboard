@@ -124,9 +124,9 @@ RUN set -eu; \
       echo "contract=$(python3 -c "import importlib.metadata as m; print(m.version('tunnelboard-tunnel-contract'))")"; \
     } > /tunnelboard/build-metadata
 
-LABEL com.tunnelboard.driver.kind="fortinet" \
-      com.tunnelboard.driver.contract="1" \
-      com.tunnelboard.driver.publishable="false"
+LABEL app.tunnelboard.driver.kind="fortinet" \
+      app.tunnelboard.driver.contract="1" \
+      app.tunnelboard.driver.publishable="false"
 
 ENTRYPOINT ["/usr/bin/tini", "--", "tunnelboard-driver"]
 CMD ["serve", "--config", "/tunnelboard/config/driver.json"]

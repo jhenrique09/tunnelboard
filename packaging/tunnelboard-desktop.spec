@@ -210,7 +210,7 @@ if target.startswith("macos-"):
         collection,
         name="TunnelBoard.app",
         icon=str(icons / "tunnelboard.icns"),
-        bundle_identifier="com.tunnelboard.desktop",
+        bundle_identifier="app.tunnelboard.desktop",
         version=version,
         target_arch=target_arch,
         info_plist={

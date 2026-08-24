@@ -17,7 +17,7 @@ from .localization import message
 from .storage import ConfigRepository
 
 
-ARCHIVE_SCHEMA = "com.tunnelboard.connections"
+ARCHIVE_SCHEMA = "app.tunnelboard.connections"
 ARCHIVE_VERSION = 1
 MAX_ARCHIVE_BYTES = 64 * 1024 * 1024
 MAX_ARCHIVE_CONNECTIONS = 256

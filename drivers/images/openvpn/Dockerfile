@@ -100,9 +100,9 @@ RUN set -eu; \
       echo "contract=$(python3 -c "import importlib.metadata as m; print(m.version('tunnelboard-tunnel-contract'))")"; \
     } > /tunnelboard/build-metadata
 
-LABEL com.tunnelboard.driver.kind="openvpn" \
-      com.tunnelboard.driver.contract="1" \
-      com.tunnelboard.driver.publishable="false"
+LABEL app.tunnelboard.driver.kind="openvpn" \
+      app.tunnelboard.driver.contract="1" \
+      app.tunnelboard.driver.publishable="false"
 
 # tini reaps whatever the client leaves behind. The agent runs as PID 2 rather than
 # PID 1 for exactly that reason.

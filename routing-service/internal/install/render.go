@@ -9,7 +9,7 @@ import (
 )
 
 const (
-	MacOSLabel     = "com.tunnelboard.routing-service"
+	MacOSLabel     = "app.tunnelboard.routing-service"
 	LinuxUnit      = "tunnelboard-routing.service"
 	WindowsService = "TunnelBoardRoutingService"
 )

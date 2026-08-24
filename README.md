@@ -57,7 +57,7 @@ companion `tunnelboard-docs` repository. The primary references are
   application never receives administrator credentials.
 
 TunnelBoard recognizes only its current `tunnelboard*` runtime resources and
-`com.tunnelboard` platform identities. It does not import, adopt, mutate, or delete
+`app.tunnelboard` platform identities. It does not import, adopt, mutate, or delete
 state created by pre-rebrand development builds.
 
 ## Architecture
@@ -297,7 +297,7 @@ through `--version`; use that option or `--output-dir` to override the local def
 Native packages use the TunnelBoard identity throughout:
 
 - application bundle: `TunnelBoard.app` on macOS;
-- bundle identifier: `com.tunnelboard.desktop`;
+- bundle identifier: `app.tunnelboard.desktop`;
 - executable and onedir bundle: `TunnelBoard`;
 - release artifacts: `tunnelboard-<version>-<target>`;
 - application and tray assets: `packaging/icons/`.
@@ -337,7 +337,7 @@ written to mutable application configuration.
 
 ## Project identity
 
-The canonical product origin is [tunnelboard.com](https://tunnelboard.com). Current
+The canonical product origin is [tunnelboard.app](https://tunnelboard.app). Current
 documentation, downloads, and status services use subdomains of that origin only
 when those services actually exist. Repository and DNS renames are owner-operated
 external actions and are not performed by build or validation scripts.

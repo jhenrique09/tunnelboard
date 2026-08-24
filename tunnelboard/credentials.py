@@ -21,7 +21,7 @@ from typing import Protocol
 from .errors import TunnelBoardError
 
 
-SERVICE_NAME = "com.tunnelboard.credentials"
+SERVICE_NAME = "app.tunnelboard.credentials"
 PAYLOAD_SCHEMA = 1
 REFERENCE_RE = re.compile(r"^vpn_[A-Za-z0-9_-]{32,64}$")
 MAX_USERNAME_CHARS = 1024

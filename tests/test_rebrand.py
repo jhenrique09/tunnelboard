@@ -2,8 +2,10 @@ import unittest
 from pathlib import Path
 
 from tunnelboard.app_paths import APPLICATION_DIRECTORY, APPLICATION_NAME, ApplicationPaths
+from tunnelboard.connection_archives import ARCHIVE_SCHEMA
 from tunnelboard.credentials import SERVICE_NAME
 from tunnelboard.services import DARWIN_SERVICE_NAME
+from tunnelboard.tray import AUTOSTART_LABEL
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -20,8 +22,10 @@ class RebrandContractTest(unittest.TestCase):
         self.assertEqual(APPLICATION_DIRECTORY, "tunnelboard")
         self.assertNotEqual(current, old_root)
         self.assertEqual(current.name, "TunnelBoard")
-        self.assertEqual(SERVICE_NAME, "com.tunnelboard.credentials")
-        self.assertEqual(DARWIN_SERVICE_NAME, "com.tunnelboard.routing-service")
+        self.assertEqual(SERVICE_NAME, "app.tunnelboard.credentials")
+        self.assertEqual(DARWIN_SERVICE_NAME, "app.tunnelboard.routing-service")
+        self.assertEqual(AUTOSTART_LABEL, "app.tunnelboard.tray")
+        self.assertEqual(ARCHIVE_SCHEMA, "app.tunnelboard.connections")
 
     def test_linux_tun_name_is_explicit_and_portable(self):
         template = (ROOT / "templates/sing-box.json.tmpl").read_text(encoding="utf-8")

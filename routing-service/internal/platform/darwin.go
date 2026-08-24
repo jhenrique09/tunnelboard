@@ -22,7 +22,7 @@ import (
 
 const (
 	darwinRoot              = "/Library/Application Support/TunnelBoard/Service"
-	darwinPlist             = "/Library/LaunchDaemons/com.tunnelboard.routing-service.plist"
+	darwinPlist             = "/Library/LaunchDaemons/app.tunnelboard.routing-service.plist"
 	darwinResolverDirectory = "/etc/resolver"
 	darwinResolverMarker    = "# Managed by TunnelBoard Routing Service"
 )

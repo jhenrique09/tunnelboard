@@ -22,7 +22,7 @@ from .routing_service import (
 )
 
 
-DARWIN_SERVICE_NAME = "com.tunnelboard.routing-service"
+DARWIN_SERVICE_NAME = "app.tunnelboard.routing-service"
 LINUX_SERVICE_NAME = "tunnelboard-routing.service"
 WINDOWS_SERVICE_NAME = "TunnelBoardRoutingService"
 DEFAULT_SERVICE_LOG_TAIL = 500
