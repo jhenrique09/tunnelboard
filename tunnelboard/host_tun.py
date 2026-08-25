@@ -126,7 +126,7 @@ class RoutingServiceProvider:
         if not self.capabilities.manages_system_resolver:
             details["resolver_warning_code"] = "host_tun.resolver.unmanaged"
         elif self.system == "Windows" and (
-            details.get("resolver_policy_state") in {"blocked", "unavailable"}
+            details.get("resolver_policy_state") == "blocked"
             or details.get("last_exit_category") == "resolver_policy"
         ):
             details["resolver_warning_code"] = "host_tun.resolver.windows_policy"

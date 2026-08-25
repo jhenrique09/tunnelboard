@@ -380,6 +380,45 @@ class HostTunProviderTest(unittest.TestCase):
             "host_tun.resolver.windows_policy",
         )
 
+    def test_unavailable_windows_nrpt_probe_is_not_reported_as_policy(self):
+        manager = FakeManager(
+            NativeServiceInspection(
+                "failed",
+                "message",
+                "remediation",
+                {
+                    "resolver_policy_state": "unavailable",
+                    "last_exit_category": "resolver_apply",
+                },
+            )
+        )
+        with patch("tunnelboard.host_tun.native_service_manager", return_value=manager):
+            details = RoutingServiceProvider(
+                self.settings, system="Windows"
+            ).inspect().details
+        self.assertNotIn("resolver_warning_code", details)
+
+    def test_explicit_windows_nrpt_policy_failure_is_visible(self):
+        manager = FakeManager(
+            NativeServiceInspection(
+                "failed",
+                "message",
+                "remediation",
+                {
+                    "resolver_policy_state": "unavailable",
+                    "last_exit_category": "resolver_policy",
+                },
+            )
+        )
+        with patch("tunnelboard.host_tun.native_service_manager", return_value=manager):
+            details = RoutingServiceProvider(
+                self.settings, system="Windows"
+            ).inspect().details
+        self.assertEqual(
+            details["resolver_warning_code"],
+            "host_tun.resolver.windows_policy",
+        )
+
     def test_every_real_provider_intercepts_host_applications(self):
         for system in ("Darwin", "Linux", "Windows"):
             with self.subTest(system=system):
