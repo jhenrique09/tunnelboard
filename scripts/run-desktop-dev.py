@@ -35,6 +35,7 @@ IGNORED_PARTS = {
     "clients",
 }
 VITE_URL = "http://127.0.0.1:5173/"
+VITE_PAGE_MODULE = "src/routes/+page.svelte"
 VITE_START_TIMEOUT_SECONDS = 30.0
 VITE_RETRY_INTERVAL_SECONDS = 0.1
 
@@ -59,8 +60,9 @@ def wait_for_vite(
     clock: Callable[[], float] = time.monotonic,
     sleeper: Callable[[float], None] = time.sleep,
 ) -> None:
-    """Wait until Vite can render the SPA, not merely accept a TCP connection."""
+    """Wait until Vite can transform the SPA page, not merely return its shell."""
     deadline = clock() + timeout
+    readiness_url = f"{url.rstrip('/')}/{VITE_PAGE_MODULE}"
     while True:
         returncode = process.poll()
         if returncode is not None:
@@ -71,7 +73,7 @@ def wait_for_vite(
                 f"Vite did not render {url} within {timeout:.0f} seconds"
             )
         try:
-            with opener(url, timeout=min(1.0, remaining)) as response:
+            with opener(readiness_url, timeout=min(1.0, remaining)) as response:
                 status = int(getattr(response, "status", 200))
                 if 200 <= status < 300 and response.read(1):
                     return
@@ -88,6 +90,22 @@ def build_parser() -> argparse.ArgumentParser:
         help="use existing platform AppData instead of checkout-local data",
     )
     return parser
+
+
+def vite_command(npm: str) -> list[str]:
+    return [
+        npm,
+        "--prefix",
+        "web",
+        "run",
+        "dev",
+        "--",
+        "--host",
+        "127.0.0.1",
+        "--strictPort",
+        "--mode",
+        "desktop",
+    ]
 
 
 def main(arguments: list[str] | None = None) -> int:
@@ -109,18 +127,7 @@ def main(arguments: list[str] | None = None) -> int:
     environment = dict(os.environ)
     environment["TUNNELBOARD_FRONTEND_MODE"] = "desktop"
     vite = subprocess.Popen(
-        [
-            npm,
-            "--prefix",
-            "web",
-            "run",
-            "dev",
-            "--",
-            "--host",
-            "127.0.0.1",
-            "--mode",
-            "desktop",
-        ],
+        vite_command(npm),
         cwd=ROOT,
         env=environment,
     )

@@ -117,8 +117,10 @@ class DevelopmentAppDataTestCase(unittest.TestCase):
                 return None
 
         attempts = iter((URLError("not ready"), Response()))
+        opened_urls: list[str] = []
 
-        def open_page(*_args, **_kwargs):
+        def open_page(url, **_kwargs):
+            opened_urls.append(url)
             result = next(attempts)
             if isinstance(result, Exception):
                 raise result
@@ -132,6 +134,33 @@ class DevelopmentAppDataTestCase(unittest.TestCase):
         )
 
         self.assertEqual(sleeps, [launcher.VITE_RETRY_INTERVAL_SECONDS])
+        self.assertEqual(
+            opened_urls,
+            [
+                f"{launcher.VITE_URL}{launcher.VITE_PAGE_MODULE}",
+                f"{launcher.VITE_URL}{launcher.VITE_PAGE_MODULE}",
+            ],
+        )
+
+    def test_desktop_launcher_requires_its_fixed_vite_port(self):
+        launcher = load_script("run-desktop-dev.py")
+
+        self.assertEqual(
+            launcher.vite_command("npm.cmd"),
+            [
+                "npm.cmd",
+                "--prefix",
+                "web",
+                "run",
+                "dev",
+                "--",
+                "--host",
+                "127.0.0.1",
+                "--strictPort",
+                "--mode",
+                "desktop",
+            ],
+        )
 
     def test_desktop_launcher_does_not_open_a_webview_after_vite_exits(self):
         launcher = load_script("run-desktop-dev.py")
