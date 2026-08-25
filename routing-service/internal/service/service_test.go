@@ -175,6 +175,27 @@ func TestRecordedServiceErrorHasTimestampAndTakesPrecedence(t *testing.T) {
 	}
 }
 
+func TestRoutineRoutingConnectionClosuresAreNotPromotedToServiceFailures(t *testing.T) {
+	directory := t.TempDir()
+	routingLog := filepath.Join(directory, "routing.log")
+	closure := "ERROR connection: connection download closed: raw-read tcp 192.0.2.10:443: connection reset by peer\n"
+	if err := os.WriteFile(routingLog, []byte(closure), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	engine := &Engine{paths: Paths{SingBoxLog: routingLog}}
+
+	logs, err := engine.Logs(10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if logs.LastError != "" {
+		t.Fatalf("routine TCP closure became a service failure: %#v", logs)
+	}
+	if !strings.Contains(logs.Output, "[routing] "+strings.TrimSpace(closure)) {
+		t.Fatalf("routine TCP closure disappeared from the log history: %#v", logs)
+	}
+}
+
 func TestShutdownStopsChildWithoutDiscardingPersistedRoutingIntent(t *testing.T) {
 	child := &shutdownChild{}
 	manager := supervisor.New(

@@ -331,6 +331,7 @@ type Logs struct {
 var ansi = regexp.MustCompile(`\x1b\[[0-?]*[ -/]*[@-~]`)
 var sensitive = regexp.MustCompile(`(?i)(password|token|secret|authorization)(\s*[:=]\s*)\S+`)
 var datedLogLine = regexp.MustCompile(`^\d{4}[-/]\d{2}[-/]\d{2}[T ]`)
+var routineRoutingClosure = regexp.MustCompile(`(?i)connection: connection (upload|download) closed: raw-read tcp`)
 
 func (engine *Engine) Logs(tail int) (Logs, error) {
 	if tail < 1 || tail > MaxLogTail {
@@ -407,7 +408,11 @@ func readLog(path string, tail int, source string, addMissingTimestamp bool) (st
 	lastError := ""
 	for index := len(lines) - 1; index >= 0; index-- {
 		upper := strings.ToUpper(lines[index])
-		if strings.Contains(upper, "ERROR") || strings.Contains(upper, "FATAL") {
+		isError := strings.Contains(upper, "ERROR") || strings.Contains(upper, "FATAL")
+		isRoutineClosure := source == "routing" &&
+			!strings.Contains(upper, "FATAL") &&
+			routineRoutingClosure.MatchString(lines[index])
+		if isError && !isRoutineClosure {
 			clean := ansi.ReplaceAllString(lines[index], "")
 			clean = sensitive.ReplaceAllString(clean, "$1$2[redacted]")
 			lastError = formatLogLine(source, clean, metadata.ModTime(), addMissingTimestamp)

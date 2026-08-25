@@ -131,6 +131,11 @@ class IntegratedWebServerTestCase(unittest.TestCase):
         self.assertIn("MINIMUM_REFRESH_DURATION_MS = 1_000", dialog)
         self.assertIn("aria-busy={loading}", dialog)
         self.assertIn("class:spinning={loading}", dialog)
+        self.assertIn("user-select: text", dialog)
+        connection_logs = (
+            root / "web/src/lib/components/ComposeLogsDialog.svelte"
+        ).read_text(encoding="utf-8")
+        self.assertIn("user-select: text", connection_logs)
 
     def test_browser_profiles_hide_credentials_and_cards_keep_routes_with_actions(self):
         root = Path(__file__).resolve().parent.parent

@@ -97,13 +97,13 @@
   .toolbar { padding: 0.75rem 1.75rem; border-block: 1px solid var(--line); background: var(--sunk); }
   .failure-context { margin: 0 1.75rem 1rem; padding: 0.85rem 1rem; border-radius: 10px; background: color-mix(in srgb, var(--danger) 7%, transparent); }
   .failure-context strong { color: var(--danger); font-size: 0.8rem; }
-  .failure-context p { margin: 0.3rem 0 0; color: var(--ink2); font: 0.75rem/1.45 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+  .failure-context p { margin: 0.3rem 0 0; color: var(--ink2); font: 0.75rem/1.45 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; cursor: text; user-select: text; -webkit-user-select: text; }
   .toolbar span, footer small { color: var(--ink3); font-size: 0.76rem; }
   .toolbar .button { min-height: 2rem; padding: 0.35rem 0.65rem; }
   .refresh-icon { display: inline-flex; }
   .refresh-icon.spinning { animation: spin 0.8s linear infinite; }
   .output { min-height: 12rem; overflow: auto; background: var(--terminal); }
-  pre { min-width: max-content; margin: 0; padding: 1rem 1.2rem; color: #c7d0d8; font: 0.76rem/1.55 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; white-space: pre; tab-size: 2; }
+  pre { min-width: max-content; margin: 0; padding: 1rem 1.2rem; color: #c7d0d8; font: 0.76rem/1.55 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; white-space: pre; tab-size: 2; cursor: text; user-select: text; -webkit-user-select: text; }
   .placeholder, .error { margin: 0; padding: 1.2rem; font-size: 0.78rem; }
   .placeholder { color: var(--muted); }
   .error { color: var(--coral); }
