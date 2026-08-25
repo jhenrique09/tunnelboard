@@ -345,13 +345,14 @@ def stage_linux_tree(
                 encoding="utf-8",
                 newline="\n",
             )
-    for candidate in app.rglob("*"):
-        if (
-            candidate.is_file()
-            and not candidate.is_symlink()
-            and (candidate.suffix == ".so" or ".so." in candidate.name)
-        ):
-            candidate.chmod(0o644)
+    if package_format == "deb":
+        for candidate in app.rglob("*"):
+            if (
+                candidate.is_file()
+                and not candidate.is_symlink()
+                and (candidate.suffix == ".so" or ".so." in candidate.name)
+            ):
+                candidate.chmod(0o644)
     write_json(
         app / PACKAGE_INFO_FILENAME,
         package_info_document(

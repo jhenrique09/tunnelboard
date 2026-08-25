@@ -307,6 +307,25 @@ class NativePackagePayloadTestCase(unittest.TestCase):
         packaged = destination / "usr/lib/tunnelboard/_internal/libexample.so.1"
         self.assertEqual(packaged.stat().st_mode & 0o777, 0o644)
 
+    def test_rpm_staging_preserves_shared_library_execute_bits_for_provides(self):
+        library = self.bundle / "_internal/libexample.so.1"
+        library.write_bytes(b"shared library")
+        library.chmod(0o755)
+        destination = self.root / "rpm-rootfs"
+
+        stage_linux_tree(
+            root=ROOT,
+            bundle=self.bundle,
+            destination=destination,
+            package_format="rpm",
+            version="1.2.3",
+            target="linux-x86_64",
+            source_commit="a" * 40,
+        )
+
+        packaged = destination / "usr/lib64/tunnelboard/_internal/libexample.so.1"
+        self.assertEqual(packaged.stat().st_mode & 0o777, 0o755)
+
     def test_linux_staging_materializes_an_empty_gdkpixbuf_loader_cache(self):
         cache = self.bundle / "_internal/lib/gdk-pixbuf/loaders.cache"
         cache.parent.mkdir(parents=True)
