@@ -4,6 +4,7 @@ package platform
 
 import (
 	"errors"
+	"runtime"
 	"strings"
 	"syscall"
 	"testing"
@@ -12,6 +13,24 @@ import (
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/svc"
 )
+
+func TestWindowsImpersonationWorkStaysOnOneOSThread(t *testing.T) {
+	var before uint32
+	var after uint32
+	if err := withLockedOSThread(func() error {
+		before = windows.GetCurrentThreadId()
+		for range 128 {
+			runtime.Gosched()
+		}
+		after = windows.GetCurrentThreadId()
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if before == 0 || before != after {
+		t.Fatalf("thread-bound impersonation work migrated: before=%d after=%d", before, after)
+	}
+}
 
 func TestWindowsPipeAllowsTheRestrictedServiceAndInstallationOwner(t *testing.T) {
 	owner := "S-1-5-21-1-2-3-1001"

@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"syscall"
@@ -65,7 +66,8 @@ function Test-NRPTWriteAccess {
 
 function Get-FailureCode($record) {
     $identifier = [string]$record.FullyQualifiedErrorId
-    if ($identifier -match 'WIN32 5') {
+    $category = [string]$record.CategoryInfo.Category
+    if ($identifier -match 'WIN32 5|0x80041003' -or $category -eq 'PermissionDenied') {
         return 'access_denied'
     }
     if ($identifier -match 'WIN32 87') {
@@ -367,9 +369,9 @@ func (resolver *windowsResolver) Apply(metadata serviceconfig.Metadata) error {
 	}
 	if errors.Is(err, errWindowsNRPTAccessDenied) {
 		return &service.ResolverError{
-			Code:        "resolver_policy",
-			Message:     "Windows denied creation of local NRPT rules",
-			Remediation: "Ask the system administrator to allow local NRPT rules, or use only IP and CIDR routes.",
+			Code:        "resolver_permission",
+			Message:     "Windows denied the routing service permission to create local NRPT rules",
+			Remediation: "Verify the installed routing service identity, then repair or update the service and retry.",
 			Cause:       err,
 		}
 	}
@@ -672,32 +674,42 @@ func waitForWindowsServiceStopped(timeout time.Duration) error {
 
 var impersonateNamedPipeClient = windows.NewLazySystemDLL("advapi32.dll").NewProc("ImpersonateNamedPipeClient")
 
+func withLockedOSThread(work func() error) error {
+	// Windows impersonation belongs to the current OS thread. A goroutine must not
+	// migrate until RevertToSelf has restored the privileged service identity.
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	return work()
+}
+
 func verifyPipeClient(handle windows.Handle, owner string, sessionID uint32) error {
-	result, _, callError := impersonateNamedPipeClient.Call(uintptr(handle))
-	if result == 0 {
-		return callError
-	}
-	defer windows.RevertToSelf()
-	var token windows.Token
-	if err := windows.OpenThreadToken(windows.CurrentThread(), windows.TOKEN_QUERY, true, &token); err != nil {
-		return err
-	}
-	defer token.Close()
-	user, err := token.GetTokenUser()
-	if err != nil || user.User.Sid.String() != owner {
-		return errors.New("named-pipe client owner does not match the installation owner")
-	}
-	if sessionID != 0 {
-		var current uint32
-		var returned uint32
-		if err := windows.GetTokenInformation(token, windows.TokenSessionId, (*byte)(unsafe.Pointer(&current)), uint32(unsafe.Sizeof(current)), &returned); err != nil {
+	return withLockedOSThread(func() error {
+		result, _, callError := impersonateNamedPipeClient.Call(uintptr(handle))
+		if result == 0 {
+			return callError
+		}
+		defer windows.RevertToSelf()
+		var token windows.Token
+		if err := windows.OpenThreadToken(windows.CurrentThread(), windows.TOKEN_QUERY, true, &token); err != nil {
 			return err
 		}
-		if current != sessionID {
-			return errors.New("named-pipe client belongs to another desktop session")
+		defer token.Close()
+		user, err := token.GetTokenUser()
+		if err != nil || user.User.Sid.String() != owner {
+			return errors.New("named-pipe client owner does not match the installation owner")
 		}
-	}
-	return nil
+		if sessionID != 0 {
+			var current uint32
+			var returned uint32
+			if err := windows.GetTokenInformation(token, windows.TokenSessionId, (*byte)(unsafe.Pointer(&current)), uint32(unsafe.Sizeof(current)), &returned); err != nil {
+				return err
+			}
+			if current != sessionID {
+				return errors.New("named-pipe client belongs to another desktop session")
+			}
+		}
+		return nil
+	})
 }
 
 func windowsServiceSID() (string, error) {

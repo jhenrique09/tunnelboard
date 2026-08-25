@@ -45,7 +45,10 @@ func TestWindowsDNSUsesOwnedNRPTRulesAndTheTunnelInterface(t *testing.T) {
 		}
 	}
 	if err := windowsDNSOperationError("TUNNELBOARD_DNS_OPERATION_FAILED:add_rule:access_denied"); !errors.Is(err, errWindowsNRPTAccessDenied) {
-		t.Fatalf("NRPT access denial was not classified as policy: %v", err)
+		t.Fatalf("NRPT access denial was not classified: %v", err)
+	}
+	if !strings.Contains(windowsDNSScript, "0x80041003") || !strings.Contains(windowsDNSScript, "PermissionDenied") {
+		t.Fatal("WMI access denial is not classified from its native error metadata")
 	}
 }
 
@@ -158,7 +161,7 @@ func TestWindowsResolverReportsPolicyFailureWithoutPretendingToBeReady(t *testin
 	}
 }
 
-func TestWindowsResolverTreatsNRPTAccessDenialAsPolicy(t *testing.T) {
+func TestWindowsResolverKeepsNRPTAccessDenialSeparateFromPolicy(t *testing.T) {
 	runner := &fakeWindowsDNSRunner{
 		results: map[string]windowsDNSResult{},
 		errors:  map[string]error{"apply": errWindowsNRPTAccessDenied},
@@ -166,8 +169,8 @@ func TestWindowsResolverTreatsNRPTAccessDenialAsPolicy(t *testing.T) {
 	resolver := newWindowsResolver(runner)
 
 	err := resolver.Apply(windowsMetadata())
-	var policyError *service.ResolverError
-	if !errors.As(err, &policyError) || policyError.Code != "resolver_policy" || !strings.Contains(policyError.Message, "denied") {
+	var permissionError *service.ResolverError
+	if !errors.As(err, &permissionError) || permissionError.Code != "resolver_permission" || !strings.Contains(permissionError.Message, "denied") {
 		t.Fatalf("unexpected NRPT access failure: %#v", err)
 	}
 }
