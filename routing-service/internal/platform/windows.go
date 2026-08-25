@@ -67,12 +67,29 @@ function Remove-OwnedRules {
     }
 }
 
+function Find-InterfaceDNS([bool]$wait) {
+    if (-not $request.interface_name) {
+        return $null
+    }
+    $attempts = if ($wait) { 50 } else { 1 }
+    for ($attempt = 0; $attempt -lt $attempts; $attempt++) {
+        $configuration = Get-DnsClientServerAddress -InterfaceAlias $request.interface_name -AddressFamily IPv4 -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($null -ne $configuration) {
+            return $configuration
+        }
+        if ($wait) {
+            Start-Sleep -Milliseconds 100
+        }
+    }
+    return $null
+}
+
 function Test-InterfaceDNS {
-    if (-not $request.interface_name -or -not $request.resolver_address) {
+    if (-not $request.resolver_address) {
         return $false
     }
-    $configuration = Get-DnsClientServerAddress -InterfaceAlias $request.interface_name -AddressFamily IPv4 -ErrorAction SilentlyContinue
-    return @($configuration.ServerAddresses) -contains $request.resolver_address
+    $configuration = Find-InterfaceDNS $false
+    return $null -ne $configuration -and @($configuration.ServerAddresses) -contains $request.resolver_address
 }
 
 function Test-EffectiveRules {
@@ -87,31 +104,46 @@ function Test-EffectiveRules {
     return $true
 }
 
+$operation = 'probe'
 try {
     $policyState = Get-PolicyState
     switch ($request.action) {
         'probe' {
         }
         'clear' {
+            $operation = 'remove_rules'
             Remove-OwnedRules
-            if (Test-InterfaceDNS) {
-                Set-DnsClientServerAddress -InterfaceAlias $request.interface_name -ResetServerAddresses -ErrorAction Stop
+            $operation = 'reset_interface'
+            $configuration = Find-InterfaceDNS $false
+            if ($null -ne $configuration -and @($configuration.ServerAddresses) -contains $request.resolver_address) {
+                Set-DnsClientServerAddress -InterfaceIndex $configuration.InterfaceIndex -ResetServerAddresses -ErrorAction Stop
             }
+            $operation = 'clear_cache'
             Clear-DnsClientCache -ErrorAction Stop
         }
         'apply' {
             if (@($request.domains).Count -gt 0 -and $policyState -ne 'available') {
                 throw 'TUNNELBOARD_NRPT_POLICY_BLOCKED'
             }
+            $operation = 'remove_rules'
             Remove-OwnedRules
-            Set-DnsClientServerAddress -InterfaceAlias $request.interface_name -ServerAddresses @($request.resolver_address) -ErrorAction Stop
+            $operation = 'wait_interface'
+            $configuration = Find-InterfaceDNS $true
+            if ($null -eq $configuration) {
+                throw 'TUNNELBOARD_DNS_INTERFACE_UNAVAILABLE'
+            }
+            $operation = 'set_interface'
+            Set-DnsClientServerAddress -InterfaceIndex $configuration.InterfaceIndex -ServerAddresses @($request.resolver_address) -ErrorAction Stop
             foreach ($domain in @($request.domains)) {
+                $operation = 'add_rule'
                 $namespace = '.' + $domain.Trim('.')
                 Add-DnsClientNrptRule -Namespace $namespace -NameServers @($request.resolver_address) -DisplayName $ownedDisplayName -Comment $ownedComment -ErrorAction Stop | Out-Null
             }
+            $operation = 'verify_rules'
             if (-not (Test-InterfaceDNS) -or -not (Test-EffectiveRules)) {
                 throw 'TUNNELBOARD_NRPT_POLICY_BLOCKED'
             }
+            $operation = 'clear_cache'
             Clear-DnsClientCache -ErrorAction Stop
         }
         'status' {
@@ -120,6 +152,7 @@ try {
             throw 'TUNNELBOARD_DNS_INVALID_ACTION'
         }
     }
+    $operation = 'verify_rules'
     $ready = (Test-InterfaceDNS) -and (Test-EffectiveRules)
     [pscustomobject]@{
         policy_state = $policyState
@@ -128,8 +161,10 @@ try {
 } catch {
     if ($_.Exception.Message -eq 'TUNNELBOARD_NRPT_POLICY_BLOCKED') {
         [Console]::Error.Write('TUNNELBOARD_NRPT_POLICY_BLOCKED')
+    } elseif ($_.Exception.Message -eq 'TUNNELBOARD_DNS_INTERFACE_UNAVAILABLE') {
+        [Console]::Error.Write('TUNNELBOARD_DNS_INTERFACE_UNAVAILABLE')
     } else {
-        [Console]::Error.Write('TUNNELBOARD_DNS_OPERATION_FAILED')
+        [Console]::Error.Write('TUNNELBOARD_DNS_OPERATION_FAILED:' + $operation)
     }
     exit 1
 }`
@@ -174,6 +209,32 @@ type windowsDNSRunner interface {
 type powershellDNSRunner struct{}
 
 var errWindowsNRPTPolicy = errors.New("Windows policy prevents local NRPT rules")
+var errWindowsDNSInterfaceUnavailable = errors.New("the Windows DNS client did not register the tunnel interface in time")
+
+func windowsDNSOperationError(stderr string) error {
+	if strings.Contains(stderr, "TUNNELBOARD_NRPT_POLICY_BLOCKED") {
+		return errWindowsNRPTPolicy
+	}
+	if strings.Contains(stderr, "TUNNELBOARD_DNS_INTERFACE_UNAVAILABLE") {
+		return errWindowsDNSInterfaceUnavailable
+	}
+	operations := map[string]string{
+		"remove_rules":    "the Windows DNS client could not remove TunnelBoard NRPT rules",
+		"reset_interface": "the Windows DNS client could not reset the tunnel interface",
+		"wait_interface":  "the Windows DNS client could not inspect the tunnel interface",
+		"set_interface":   "the Windows DNS client could not configure the tunnel interface",
+		"add_rule":        "the Windows DNS client could not add a TunnelBoard NRPT rule",
+		"verify_rules":    "the Windows DNS client could not verify TunnelBoard NRPT rules",
+		"clear_cache":     "the Windows DNS client could not clear its cache",
+		"probe":           "the Windows DNS client policy probe failed",
+	}
+	for operation, message := range operations {
+		if strings.Contains(stderr, "TUNNELBOARD_DNS_OPERATION_FAILED:"+operation) {
+			return errors.New(message)
+		}
+	}
+	return errors.New("the Windows DNS client operation failed")
+}
 
 func (powershellDNSRunner) Run(request windowsDNSRequest) (windowsDNSResult, error) {
 	raw, err := json.Marshal(request)
@@ -193,10 +254,7 @@ func (powershellDNSRunner) Run(request windowsDNSRequest) (windowsDNSResult, err
 	command.Stderr = &stderr
 	output, err := command.Output()
 	if err != nil {
-		if strings.Contains(stderr.String(), "TUNNELBOARD_NRPT_POLICY_BLOCKED") {
-			return windowsDNSResult{}, errWindowsNRPTPolicy
-		}
-		return windowsDNSResult{}, errors.New("the Windows DNS client operation failed")
+		return windowsDNSResult{}, windowsDNSOperationError(stderr.String())
 	}
 	if len(output) > 64*1024 {
 		return windowsDNSResult{}, errors.New("the Windows DNS client returned too much data")
@@ -248,11 +306,22 @@ func (resolver *windowsResolver) Apply(metadata serviceconfig.Metadata) error {
 		ResolverAddress: resolver.resolverAddress,
 		Domains:         resolver.domains,
 	})
+	if err != nil {
+		resolver.active = false
+	}
 	if errors.Is(err, errWindowsNRPTPolicy) {
 		return &service.ResolverError{
 			Code:        "resolver_policy",
 			Message:     "Windows DNS policy prevents TunnelBoard from activating domain-based routes",
 			Remediation: "Ask the system administrator to allow local NRPT rules, or use only IP and CIDR routes.",
+			Cause:       err,
+		}
+	}
+	if errors.Is(err, errWindowsDNSInterfaceUnavailable) {
+		return &service.ResolverError{
+			Code:        "resolver_unavailable",
+			Message:     "Windows DNS Client did not register the tunnel interface in time",
+			Remediation: "Retry route activation after Windows finishes registering the tunnel interface.",
 			Cause:       err,
 		}
 	}
@@ -269,6 +338,7 @@ func (resolver *windowsResolver) Clear() error {
 	resolver.mutex.Lock()
 	defer resolver.mutex.Unlock()
 	if !resolver.dirty {
+		resolver.resetLocked()
 		return nil
 	}
 	_, err := resolver.runner.Run(windowsDNSRequest{
@@ -279,12 +349,15 @@ func (resolver *windowsResolver) Clear() error {
 	if err != nil {
 		return err
 	}
+	resolver.resetLocked()
+	return nil
+}
+func (resolver *windowsResolver) resetLocked() {
 	resolver.active = false
 	resolver.dirty = false
 	resolver.interfaceName = ""
 	resolver.resolverAddress = ""
 	resolver.domains = nil
-	return nil
 }
 func (resolver *windowsResolver) Ready(metadata serviceconfig.Metadata) bool {
 	resolver.mutex.Lock()

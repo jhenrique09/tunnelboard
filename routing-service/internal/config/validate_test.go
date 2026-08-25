@@ -110,3 +110,29 @@ func TestResolverDomainsIncludeTunnelDNSRules(t *testing.T) {
 		t.Fatalf("unexpected tunnel resolver domains: %#v", metadata.ResolverDomains)
 	}
 }
+
+func TestResolverDomainsIncludeStandaloneLocalAliases(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "testdata", "conformance", "accepted", "generated-base.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw = []byte(strings.Replace(
+		string(raw),
+		`"rules": [{"action": "route", "server": "dns-public"}]`,
+		`"rules": [{"domain": ["database.internal"], "action": "route", "server": "dns-vpn-domains"}, {"action": "route", "server": "dns-public"}]`,
+		1,
+	))
+	raw = []byte(strings.Replace(
+		string(raw),
+		`"servers": [{"path": "/dns-query", "server": "1.1.1.1", "server_port": 443, "tag": "dns-public", "type": "https"}]`,
+		`"servers": [{"path": "/dns-query", "server": "1.1.1.1", "server_port": 443, "tag": "dns-public", "type": "https"}, {"type": "fakeip", "tag": "dns-vpn-domains", "inet4_range": "198.18.0.0/15", "inet6_range": "fc00::/18"}]`,
+		1,
+	))
+	metadata, err := Validate(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(metadata.ResolverDomains) != 1 || metadata.ResolverDomains[0] != "database.internal" {
+		t.Fatalf("local alias did not enter resolver policy: %#v", metadata.ResolverDomains)
+	}
+}

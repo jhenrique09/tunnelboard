@@ -4,6 +4,7 @@ package platform
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	serviceconfig "github.com/tunnelboard/tunnelboard/routing-service/internal/config"
@@ -14,6 +15,43 @@ type fakeWindowsDNSRunner struct {
 	requests []windowsDNSRequest
 	results  map[string]windowsDNSResult
 	errors   map[string]error
+}
+
+func TestWindowsDNSUsesOwnedNRPTRulesAndTheTunnelInterface(t *testing.T) {
+	if !strings.Contains(windowsDNSScript, "Set-DnsClientServerAddress -InterfaceIndex") {
+		t.Fatal("Windows resolver does not configure DNS through the resolved tunnel interface")
+	}
+	if !strings.Contains(windowsDNSScript, "$attempts = if ($wait) { 50 } else { 1 }") || !strings.Contains(windowsDNSScript, "Start-Sleep -Milliseconds 100") {
+		t.Fatal("Windows resolver does not wait for DNS Client to register the tunnel interface")
+	}
+	for marker, expected := range map[string]string{
+		"remove_rules":    "remove TunnelBoard NRPT rules",
+		"reset_interface": "reset the tunnel interface",
+		"wait_interface":  "inspect the tunnel interface",
+		"set_interface":   "configure the tunnel interface",
+		"add_rule":        "add a TunnelBoard NRPT rule",
+		"verify_rules":    "verify TunnelBoard NRPT rules",
+		"clear_cache":     "clear its cache",
+	} {
+		err := windowsDNSOperationError("TUNNELBOARD_DNS_OPERATION_FAILED:" + marker)
+		if !strings.Contains(err.Error(), expected) {
+			t.Fatalf("unexpected %s diagnostic: %v", marker, err)
+		}
+	}
+}
+
+func TestWindowsResolverReportsDelayedInterfaceRegistration(t *testing.T) {
+	runner := &fakeWindowsDNSRunner{
+		results: map[string]windowsDNSResult{},
+		errors:  map[string]error{"apply": errWindowsDNSInterfaceUnavailable},
+	}
+	resolver := newWindowsResolver(runner)
+
+	err := resolver.Apply(windowsMetadata())
+	var resolverError *service.ResolverError
+	if !errors.As(err, &resolverError) || resolverError.Code != "resolver_unavailable" || !strings.Contains(resolverError.Message, "register") {
+		t.Fatalf("unexpected interface registration failure: %#v", err)
+	}
 }
 
 func (runner *fakeWindowsDNSRunner) Run(request windowsDNSRequest) (windowsDNSResult, error) {
@@ -61,6 +99,30 @@ func TestWindowsResolverAppliesChecksAndClearsOwnedDNSState(t *testing.T) {
 	clear := runner.requests[2]
 	if clear.Action != "clear" || clear.ResolverAddress != "172.19.0.2" {
 		t.Fatalf("owned resolver state was not identified during cleanup: %#v", clear)
+	}
+}
+
+func TestWindowsResolverChecksDNSCapabilityBeforeDomainsAreConfigured(t *testing.T) {
+	runner := &fakeWindowsDNSRunner{results: map[string]windowsDNSResult{
+		"apply":  {PolicyState: "available", Ready: true},
+		"status": {PolicyState: "available", Ready: true},
+		"clear":  {PolicyState: "available"},
+	}}
+	resolver := newWindowsResolver(runner)
+	metadata := windowsMetadata()
+	metadata.ResolverDomains = nil
+
+	if err := resolver.Apply(metadata); err != nil {
+		t.Fatal(err)
+	}
+	if !resolver.Ready(metadata) {
+		t.Fatal("Windows DNS capability was not checked before aliases were configured")
+	}
+	if err := resolver.Clear(); err != nil {
+		t.Fatal(err)
+	}
+	if len(runner.requests) != 3 || runner.requests[0].Action != "apply" || runner.requests[1].Action != "status" || runner.requests[2].Action != "clear" {
+		t.Fatalf("Windows DNS capability lifecycle was not exercised: %#v", runner.requests)
 	}
 }
 
