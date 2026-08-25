@@ -134,6 +134,22 @@ clients.example.json     versioned empty configuration template
 tunnelboard.py           standard-library-compatible source CLI
 ```
 
+## Continuous integration
+
+GitHub Actions and GitLab CI are independent, additive CI providers. GitHub keeps
+the native Windows, macOS, Linux, and release-signing workflows under
+`.github/workflows/`. GitLab.com uses `.gitlab-ci.yml` and `scripts/ci/` without
+calling, replacing, or generating those GitHub workflows.
+
+Every GitLab merge request and branch pipeline validates the Python application,
+Svelte SPA, and Go routing service. Default-branch, tag, and manually started
+pipelines additionally build local driver-image archives and unsigned DEB and RPM
+artifacts on the official GitLab.com amd64 and arm64 Linux runners. The GitLab jobs
+never publish driver images or install routing or VPN services on a persistent host;
+package installation checks run only inside disposable CI containers.
+Both providers cancel interruptible CI work from older commits on the same branch
+or merge request. GitHub release and signing workflows remain non-interruptible.
+
 Mutable data belongs in the platform AppData root in packaged releases:
 
 - macOS: `~/Library/Application Support/TunnelBoard`;

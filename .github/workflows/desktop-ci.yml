@@ -14,14 +14,16 @@ on:
       - "packaging/**"
       - "scripts/build-desktop.py"
       - "scripts/build-driver-bundles.py"
+      - "scripts/ci/**"
       - "scripts/verify-desktop-artifact.py"
       - "pyproject.toml"
+      - ".gitlab-ci.yml"
       - ".github/workflows/desktop-*.yml"
   workflow_dispatch:
 
 concurrency:
-  group: desktop-ci-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read

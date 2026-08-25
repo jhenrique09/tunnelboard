@@ -556,7 +556,7 @@ Load command 9
                 self.assertIn("if: runner.os == 'macOS'", source)
                 self.assertIn("run: python scripts/build-desktop.py", source)
 
-    def test_pull_requests_check_only_and_main_pushes_build_artifacts(self):
+    def test_pull_requests_check_only_and_main_pushes_build_latest_artifacts(self):
         root = Path(__file__).resolve().parent.parent
         source = (root / ".github/workflows/desktop-ci.yml").read_text(encoding="utf-8")
 
@@ -565,7 +565,8 @@ Load command 9
             source.count("if: github.event_name != 'pull_request'"),
             2,
         )
-        self.assertIn("cancel-in-progress: ${{ github.event_name == 'pull_request' }}", source)
+        self.assertIn("github.event.pull_request.number || github.ref", source)
+        self.assertIn("cancel-in-progress: true", source)
 
     def test_desktop_workflows_pin_official_actions_to_commits(self):
         root = Path(__file__).resolve().parent.parent

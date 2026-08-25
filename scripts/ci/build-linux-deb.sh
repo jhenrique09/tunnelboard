@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+: "${CI_VERSION:?CI_VERSION is required}"
+: "${HOST_TARGET:?HOST_TARGET is required}"
+: "${DRIVER_IMAGES_DIR:?DRIVER_IMAGES_DIR is required}"
+
+python3 -m venv .venv
+.venv/bin/python -m pip install -e ".[desktop,packaging]"
+npm --prefix web ci
+.venv/bin/python -c \
+  "import os; from tunnelboard.desktop_packaging import DesktopTarget; actual = DesktopTarget.detect().name; print(actual); assert actual == os.environ['HOST_TARGET']"
+(
+  cd routing-service
+  go test ./...
+)
+NO_AT_BRIDGE=1 xvfb-run --auto-servernum .venv/bin/python scripts/build-desktop.py \
+  --version "$CI_VERSION" \
+  --output-dir desktop-artifacts \
+  --driver-images-dir "$DRIVER_IMAGES_DIR" \
+  --native-package deb \
+  --unsigned
+lintian --fail-on error desktop-artifacts/*.deb
+apt-get install --yes ./desktop-artifacts/*.deb
+NO_AT_BRIDGE=1 xvfb-run --auto-servernum /usr/bin/tunnelboard \
+  --diagnose \
+  --diagnostic-output /tmp/tunnelboard-installed-diagnostic.json
+apt-get remove --yes tunnelboard
+test ! -e /usr/bin/tunnelboard
