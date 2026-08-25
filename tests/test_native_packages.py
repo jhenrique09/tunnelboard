@@ -403,6 +403,38 @@ class NativePackagePayloadTestCase(unittest.TestCase):
         self.assertEqual(packaged_first.read_bytes(), b"duplicate payload")
         self.assertEqual(packaged_first.stat().st_ino, packaged_second.stat().st_ino)
 
+    def test_rpm_staging_does_not_hardlink_across_install_partitions(self):
+        internal_icon = self.bundle / "_internal/icons/tunnelboard.png"
+        internal_icon.parent.mkdir(parents=True)
+        internal_icon.write_bytes(
+            (ROOT / "packaging/icons/tunnelboard.png").read_bytes()
+        )
+        destination = self.root / "rpm-rootfs"
+
+        stage_linux_tree(
+            root=ROOT,
+            bundle=self.bundle,
+            destination=destination,
+            package_format="rpm",
+            version="1.2.3",
+            target="linux-x86_64",
+            source_commit="a" * 40,
+        )
+
+        packaged_internal = (
+            destination
+            / "usr/lib64/tunnelboard/_internal/icons/tunnelboard.png"
+        )
+        packaged_system = (
+            destination
+            / "usr/share/icons/hicolor/512x512/apps/app.tunnelboard.desktop.png"
+        )
+        self.assertEqual(packaged_internal.read_bytes(), packaged_system.read_bytes())
+        self.assertNotEqual(
+            packaged_internal.stat().st_ino,
+            packaged_system.stat().st_ino,
+        )
+
     def test_rpm_source_archive_preserves_staged_hardlinks(self):
         source = self.root / "source"
         source.mkdir()

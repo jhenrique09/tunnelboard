@@ -453,7 +453,7 @@ def stage_linux_tree(
         licenses = destination / "usr/share/licenses/tunnelboard"
         licenses.mkdir(parents=True)
         shutil.copy2(root / "packaging/linux/LICENSE.txt", licenses / "LICENSE.txt")
-        _deduplicate_regular_files(destination)
+        _deduplicate_regular_files(app)
     return tuple(
         "/" + item.relative_to(destination).as_posix()
         for item in sorted(destination.rglob("*"))
