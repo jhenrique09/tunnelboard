@@ -16,6 +16,7 @@
   <developer id="app.tunnelboard">
     <name>TunnelBoard</name>
   </developer>
+  <content_rating type="oars-1.1" />
   <provides>
     <binary>tunnelboard</binary>
   </provides>

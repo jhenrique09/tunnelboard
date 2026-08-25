@@ -1,0 +1,9 @@
+# TunnelBoard ships a reviewed, self-contained PyInstaller payload. These filters
+# cover findings that Fedora permits configuration to suppress. Checks blocked by
+# Fedora's rpmlint policy are handled by the path-specific CI validator.
+
+# PyInstaller generates this artifact for direct consumption by zipimport.
+addFilter(r" E: uncompressed-zip /usr/lib64/tunnelboard/_internal/base_library\.zip$")
+
+# GObject introspection cannot infer this runtime typelib/provider dependency.
+addFilter(r" E: explicit-lib-dependency libayatana-appindicator-gtk3$")

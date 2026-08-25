@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Check, Copy, Download, Upload, X } from '@lucide/svelte';
+  import { Check, ClipboardPaste, Copy, Download, Upload, X } from '@lucide/svelte';
   import { untrack } from 'svelte';
   import { ApiError, type TunnelBoardClient } from '$lib/api/client';
   import type { ConnectionArchiveInspection, OperationRecord, VpnSummary } from '$lib/api/types';
@@ -47,6 +47,7 @@
   }
 
   async function exportSelected() {
+    if (busy) return;
     busy = true;
     error = '';
     try {
@@ -95,7 +96,7 @@
   }
 
   async function importSelected(restoreCredentials = true) {
-    if (!archive) return;
+    if (busy || !archive) return;
     busy = true;
     error = '';
     invalidKey = false;
@@ -118,6 +119,17 @@
       }
     } finally {
       busy = false;
+    }
+  }
+
+  async function pasteSecretKey() {
+    if (busy) return;
+    error = '';
+    invalidKey = false;
+    try {
+      secretKey = (await navigator.clipboard.readText()).trim();
+    } catch {
+      error = t('transfer_key_paste_failed');
     }
   }
 </script>
@@ -175,7 +187,15 @@
             {/each}
           </fieldset>
           {#if inspection.requires_key}
-            <label>{t('transfer_secret_key')}<input type="password" autocomplete="off" bind:value={secretKey} disabled={busy} /></label>
+            <div class="secret-key-field">
+              <label for="connection-archive-secret-key">{t('transfer_secret_key')}</label>
+              <span class="secret-key-row">
+                <input id="connection-archive-secret-key" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" bind:value={secretKey} disabled={busy} />
+                <button class="button secondary paste-key" type="button" disabled={busy} onclick={pasteSecretKey}>
+                  <ClipboardPaste size={15} /> {t('transfer_key_paste')}
+                </button>
+              </span>
+            </div>
           {/if}
         {/if}
       {/if}
@@ -215,12 +235,15 @@
   .choice small { color: var(--ink3); font-size: 0.74rem; font-weight: 400; }
   .choice small.warning { color: var(--warn); }
   .credential { padding: 0.7rem; border-radius: 10px; background: var(--sunk); }
-  .file-field, .body > label:not(.choice) { display: grid; gap: 0.4rem; color: var(--ink2); font-size: 0.8rem; }
+  .file-field, .secret-key-field, .body > label:not(.choice) { display: grid; gap: 0.4rem; color: var(--ink2); font-size: 0.8rem; }
   .file-field input { position: absolute; width: 1px; height: 1px; opacity: 0; }
   .file-picker { display: grid; gap: 0.3rem; min-height: 4.5rem; place-items: center; align-content: center; padding: 0.8rem; border: 1px dashed var(--line2); border-radius: 10px; color: var(--acc); background: var(--sunk); text-align: center; cursor: pointer; }
   .file-picker small { max-width: 100%; overflow-wrap: anywhere; color: var(--ink3); font-weight: 400; }
   .file-field input:focus-visible + .file-picker { outline: 2px solid var(--acc); outline-offset: 2px; }
   .file-field input:disabled + .file-picker { cursor: not-allowed; opacity: 0.45; }
+  .secret-key-row { display: flex; align-items: stretch; gap: 0.55rem; }
+  .secret-key-row input { min-width: 0; flex: 1; }
+  .paste-key { flex: 0 0 auto; }
   .error { color: var(--danger) !important; }
   .warning-box, .key-warning { padding: 0.8rem; border: 1px solid color-mix(in srgb, var(--warn) 35%, transparent); border-radius: 10px; background: color-mix(in srgb, var(--warn) 7%, var(--card)); }
   .key-warning { display: grid; gap: 0.65rem; }
@@ -228,5 +251,5 @@
   .key-row { display: flex; align-items: stretch; gap: 0.55rem; }
   output { min-width: 0; flex: 1; padding: 0.75rem; overflow-wrap: anywhere; border: 1px solid var(--line2); border-radius: 8px; background: var(--paper); font-family: ui-monospace, monospace; user-select: all; }
   .copy-key { flex: 0 0 auto; align-self: stretch; }
-  @media (max-width: 520px) { .key-row { flex-direction: column; } .copy-key { justify-content: center; } }
+  @media (max-width: 520px) { .key-row, .secret-key-row { flex-direction: column; } .copy-key, .paste-key { justify-content: center; } }
 </style>

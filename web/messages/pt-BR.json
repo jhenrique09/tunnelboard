@@ -35,6 +35,8 @@
   "transfer_key_copy": "Copiar",
   "transfer_key_copied": "Copiado",
   "transfer_key_copy_failed": "Não foi possível copiar a chave secreta. Selecione-a e copie-a manualmente.",
+  "transfer_key_paste": "Colar",
+  "transfer_key_paste_failed": "Não foi possível ler a chave secreta da área de transferência. Cole-a manualmente no campo.",
   "transfer_key_saved": "Salvei a chave",
   "transfer_key_invalid": "A chave secreta é inválida para este arquivo.",
   "transfer_without_passwords_question": "Deseja continuar importando as conexões selecionadas sem restaurar as senhas?",

@@ -603,6 +603,17 @@ Load command 9
         self.assertIn("is already published and immutable", source)
         self.assertIn('gh release edit "$RELEASE_TAG" --draft=false', source)
 
+    def test_desktop_workflows_apply_the_reviewed_rpmlint_policy(self):
+        root = Path(__file__).resolve().parent.parent
+        for name in ("desktop-ci.yml", "desktop-release.yml"):
+            source = (root / ".github/workflows" / name).read_text(encoding="utf-8")
+            with self.subTest(workflow=name):
+                self.assertIn(
+                    ".venv/bin/python scripts/check-rpm.py desktop-artifacts/*.rpm",
+                    source,
+                )
+                self.assertIn("LC_ALL: C.UTF-8", source)
+
 
 class DesktopBundleTestCase(unittest.TestCase):
     def setUp(self):

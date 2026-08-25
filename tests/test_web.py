@@ -98,6 +98,17 @@ class IntegratedWebServerTestCase(unittest.TestCase):
         self.assertIn("t('page_routing_setup_action')", page)
         self.assertIn("activeTab = 'troubleshooting'", page)
 
+    def test_connection_archive_key_flow_prevents_duplicate_exports_and_supports_paste(self):
+        root = Path(__file__).resolve().parent.parent
+        dialog = (
+            root / "web/src/lib/components/ConnectionTransferDialog.svelte"
+        ).read_text(encoding="utf-8")
+
+        self.assertIn("async function exportSelected() {\n    if (busy) return;", dialog)
+        self.assertIn("if (busy || !archive) return;", dialog)
+        self.assertIn("navigator.clipboard.readText()", dialog)
+        self.assertIn("<ClipboardPaste size={15} /> {t('transfer_key_paste')}", dialog)
+
     def test_saved_profile_connections_expose_transactional_bundle_replacement(self):
         root = Path(__file__).resolve().parent.parent
         settings = (

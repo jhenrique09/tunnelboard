@@ -35,6 +35,8 @@
   "transfer_key_copy": "Copy",
   "transfer_key_copied": "Copied",
   "transfer_key_copy_failed": "The secret key could not be copied. Select it and copy it manually.",
+  "transfer_key_paste": "Paste",
+  "transfer_key_paste_failed": "The secret key could not be read from the clipboard. Paste it into the field manually.",
   "transfer_key_saved": "I saved the key",
   "transfer_key_invalid": "The secret key is invalid for this archive.",
   "transfer_without_passwords_question": "Do you want to continue importing the selected connections without restoring their passwords?",

@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
+import xml.etree.ElementTree as ElementTree
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Mapping, Sequence
@@ -39,8 +40,8 @@ DEBIAN_DEPENDENCIES = (
     "pkexec",
     "polkitd",
     "systemd",
-    "systemd-resolved",
 )
+DEBIAN_RECOMMENDATIONS = ("systemd-resolved",)
 RPM_DEPENDENCIES = (
     "gtk3",
     "webkit2gtk4.1",
@@ -226,6 +227,8 @@ def validate_package_sources(root: Path) -> None:
         "packaging/linux/app.tunnelboard.desktop",
         "packaging/linux/app.tunnelboard.desktop.metainfo.xml",
         "packaging/linux/LICENSE.txt",
+        "packaging/linux/tunnelboard.rpmlintrc",
+        "scripts/check-rpm.py",
     ):
         path = root / relative
         if path.is_symlink() or not path.is_file():
@@ -298,6 +301,24 @@ def package_info_document(
     }
 
 
+def _write_linux_metainfo(source: Path, destination: Path, package_format: str) -> None:
+    tree = ElementTree.parse(source)
+    component = tree.getroot()
+    if package_format == "deb":
+        developer = component.find("developer")
+        name = developer.find("name") if developer is not None else None
+        if developer is None or name is None or not name.text:
+            raise TunnelBoardError("native package developer metadata is missing")
+        legacy = ElementTree.Element("developer_name")
+        legacy.text = name.text
+        legacy.tail = developer.tail
+        position = list(component).index(developer)
+        component.remove(developer)
+        component.insert(position, legacy)
+    ElementTree.indent(tree, space="  ")
+    tree.write(destination, encoding="utf-8", xml_declaration=True)
+
+
 def stage_linux_tree(
     *,
     root: Path,
@@ -314,13 +335,24 @@ def stage_linux_tree(
     app = destination / f"usr/{library_directory}/tunnelboard"
     app.parent.mkdir(parents=True)
     shutil.copytree(bundle, app, symlinks=True)
-    for candidate in app.rglob("*"):
-        if (
-            candidate.is_file()
-            and not candidate.is_symlink()
-            and (candidate.suffix == ".so" or ".so." in candidate.name)
-        ):
-            candidate.chmod(0o644)
+    loaders_cache = app / "_internal/lib/gdk-pixbuf/loaders.cache"
+    if loaders_cache.exists():
+        if loaders_cache.is_symlink() or not loaders_cache.is_file():
+            raise TunnelBoardError("the GdkPixbuf loader cache is unsafe")
+        if loaders_cache.stat().st_size == 0:
+            loaders_cache.write_text(
+                "# No external GdkPixbuf loaders were collected.\n",
+                encoding="utf-8",
+                newline="\n",
+            )
+    if package_format == "deb":
+        for candidate in app.rglob("*"):
+            if (
+                candidate.is_file()
+                and not candidate.is_symlink()
+                and (candidate.suffix == ".so" or ".so." in candidate.name)
+            ):
+                candidate.chmod(0o644)
     write_json(
         app / PACKAGE_INFO_FILENAME,
         package_info_document(
@@ -342,9 +374,10 @@ def stage_linux_tree(
     )
     metainfo = destination / "usr/share/metainfo"
     metainfo.mkdir(parents=True)
-    shutil.copy2(
+    _write_linux_metainfo(
         root / "packaging/linux/app.tunnelboard.desktop.metainfo.xml",
         metainfo / "app.tunnelboard.desktop.metainfo.xml",
+        package_format,
     )
     icons = destination / "usr/share/icons/hicolor/512x512/apps"
     icons.mkdir(parents=True)
@@ -397,6 +430,7 @@ def debian_control(*, version: str, architecture: str) -> str:
         f"Architecture: {architecture}\n"
         f"Maintainer: TunnelBoard Release Engineering <{RELEASE_CONTACT}>\n"
         f"Depends: {', '.join(DEBIAN_DEPENDENCIES)}\n"
+        f"Recommends: {', '.join(DEBIAN_RECOMMENDATIONS)}\n"
         f"Homepage: {PRODUCT_ORIGIN}\n"
         "Description: Multi-VPN desktop control center\n"
         " TunnelBoard runs isolated VPN connections and applies selective routing.\n"
@@ -439,7 +473,10 @@ def rpm_spec(*, version: str, architecture: str, source_name: str) -> str:
     requires = "\n".join(f"Requires:       {name}" for name in RPM_DEPENDENCIES)
     uninstall = linux_uninstall_script(library_directory="lib64").splitlines()
     uninstall_body = "\n".join(uninstall[1:])
-    return f"""Name:           tunnelboard
+    return f"""%global debug_package %{{nil}}
+%global _build_id_links none
+
+Name:           tunnelboard
 Version:        {rpm_package_version(version)}
 Release:        1%{{?dist}}
 Summary:        Multi-VPN desktop control center

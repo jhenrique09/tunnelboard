@@ -1,4 +1,5 @@
 import json
+import re
 import tempfile
 import unittest
 import xml.etree.ElementTree as ElementTree
@@ -74,7 +75,14 @@ class NativePackageMetadataTestCase(unittest.TestCase):
         self.assertIn("libc6", control)
         self.assertIn("pkexec", control)
         self.assertIn("polkitd", control)
-        self.assertIn("systemd-resolved", control)
+        depends = next(
+            line for line in control.splitlines() if line.startswith("Depends: ")
+        )
+        recommends = next(
+            line for line in control.splitlines() if line.startswith("Recommends: ")
+        )
+        self.assertNotIn("systemd-resolved", depends)
+        self.assertEqual(recommends, "Recommends: systemd-resolved")
         self.assertNotIn("policykit-1", control)
         self.assertNotIn("util-linux", control)
         self.assertIn(f"Homepage: {PRODUCT_ORIGIN}", control)
@@ -93,6 +101,8 @@ class NativePackageMetadataTestCase(unittest.TestCase):
 
         self.assertIn("Version:        1.2.0~rc.1", document)
         self.assertIn("BuildArch:      x86_64", document)
+        self.assertIn("%global debug_package %{nil}", document)
+        self.assertIn("%global _build_id_links none", document)
         self.assertIn("webkit2gtk4.1", document)
         self.assertIn("Requires:       util-linux", document)
         self.assertIn(f"URL:            {PRODUCT_ORIGIN}", document)
@@ -104,6 +114,38 @@ class NativePackageMetadataTestCase(unittest.TestCase):
         self.assertIn("--uninstall-cleanup-runtime", document)
         self.assertIn("uninstall-package", document)
         self.assertNotIn("systemctl", document)
+
+    def test_rpmlint_filters_only_reviewed_frozen_payload_findings(self):
+        configuration = (
+            ROOT / "packaging/linux/tunnelboard.rpmlintrc"
+        ).read_text(encoding="utf-8")
+
+        patterns = []
+        exec(
+            compile(configuration, "tunnelboard.rpmlintrc", "exec"),
+            {"__builtins__": {}, "addFilter": patterns.append},
+        )
+
+        self.assertEqual(len(patterns), 2)
+        expected = (
+            "E: uncompressed-zip /usr/lib64/tunnelboard/_internal/base_library.zip",
+            "E: explicit-lib-dependency libayatana-appindicator-gtk3",
+        )
+        for finding in expected:
+            output = f"tunnelboard.aarch64: {finding}"
+            self.assertTrue(
+                any(re.search(pattern, output) for pattern in patterns),
+                finding,
+            )
+        self.assertFalse(
+            any(
+                re.search(
+                    pattern,
+                    "tunnelboard.aarch64: E: zero-length /usr/bin/tunnelboard",
+                )
+                for pattern in patterns
+            )
+        )
 
     def test_linux_uninstall_cleanup_runs_only_for_final_removal(self):
         script = linux_uninstall_script(library_directory="lib64")
@@ -131,6 +173,10 @@ class NativePackageMetadataTestCase(unittest.TestCase):
             metainfo.findtext("url[@type='homepage']"),
             PRODUCT_ORIGIN,
         )
+        self.assertEqual(
+            metainfo.find("content_rating").attrib,
+            {"type": "oars-1.1"},
+        )
         package = (ROOT / "packaging/windows/package.wxs").read_text(encoding="utf-8")
         bundle = (ROOT / "packaging/windows/bundle.wxs").read_text(encoding="utf-8")
         self.assertIn("<Files Include=", package)
@@ -156,6 +202,8 @@ class NativePackageMetadataTestCase(unittest.TestCase):
                 "packaging/linux/app.tunnelboard.desktop",
                 "packaging/linux/app.tunnelboard.desktop.metainfo.xml",
                 "packaging/linux/LICENSE.txt",
+                "packaging/linux/tunnelboard.rpmlintrc",
+                "scripts/check-rpm.py",
             ):
                 path = root / relative
                 path.parent.mkdir(parents=True, exist_ok=True)
@@ -230,6 +278,11 @@ class NativePackagePayloadTestCase(unittest.TestCase):
             "/usr/share/icons/hicolor/512x512/apps/app.tunnelboard.desktop.png",
             inventory,
         )
+        metainfo = ElementTree.parse(
+            destination / "usr/share/metainfo/app.tunnelboard.desktop.metainfo.xml"
+        )
+        self.assertEqual(metainfo.findtext("developer_name"), "TunnelBoard")
+        self.assertIsNone(metainfo.find("developer"))
         self.assertFalse((destination / "etc/systemd").exists())
         self.assertFalse((destination / "DEBIAN/postinst").exists())
         overrides = destination / "usr/share/lintian/overrides/tunnelboard"
@@ -253,6 +306,50 @@ class NativePackagePayloadTestCase(unittest.TestCase):
 
         packaged = destination / "usr/lib/tunnelboard/_internal/libexample.so.1"
         self.assertEqual(packaged.stat().st_mode & 0o777, 0o644)
+
+    def test_rpm_staging_preserves_shared_library_execute_bits_for_provides(self):
+        library = self.bundle / "_internal/libexample.so.1"
+        library.write_bytes(b"shared library")
+        library.chmod(0o755)
+        destination = self.root / "rpm-rootfs"
+
+        stage_linux_tree(
+            root=ROOT,
+            bundle=self.bundle,
+            destination=destination,
+            package_format="rpm",
+            version="1.2.3",
+            target="linux-x86_64",
+            source_commit="a" * 40,
+        )
+
+        packaged = destination / "usr/lib64/tunnelboard/_internal/libexample.so.1"
+        self.assertEqual(packaged.stat().st_mode & 0o777, 0o755)
+
+    def test_linux_staging_materializes_an_empty_gdkpixbuf_loader_cache(self):
+        cache = self.bundle / "_internal/lib/gdk-pixbuf/loaders.cache"
+        cache.parent.mkdir(parents=True)
+        cache.write_bytes(b"")
+        destination = self.root / "rpm-rootfs"
+
+        stage_linux_tree(
+            root=ROOT,
+            bundle=self.bundle,
+            destination=destination,
+            package_format="rpm",
+            version="1.2.3",
+            target="linux-arm64",
+            source_commit="a" * 40,
+        )
+
+        packaged = (
+            destination
+            / "usr/lib64/tunnelboard/_internal/lib/gdk-pixbuf/loaders.cache"
+        )
+        self.assertEqual(
+            packaged.read_text(encoding="utf-8"),
+            "# No external GdkPixbuf loaders were collected.\n",
+        )
 
     def test_payload_refuses_an_escaping_symlink(self):
         (self.bundle / "escape").symlink_to("../../outside")
@@ -281,6 +378,11 @@ class NativePackagePayloadTestCase(unittest.TestCase):
             Path("../lib64/tunnelboard/TunnelBoard"),
         )
         self.assertIn("/usr/lib64/tunnelboard/native-package.json", inventory)
+        metainfo = ElementTree.parse(
+            destination / "usr/share/metainfo/app.tunnelboard.desktop.metainfo.xml"
+        )
+        self.assertEqual(metainfo.findtext("developer/name"), "TunnelBoard")
+        self.assertIsNone(metainfo.find("developer_name"))
 
     def test_windows_setup_passes_each_wix_definition_once(self):
         msi = self.root / "tunnelboard.msi"
