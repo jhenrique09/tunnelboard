@@ -25,10 +25,8 @@ variables:
 default:
   interruptible: true
 
-.full-build:
+.manual-package:
   rules:
-    - if: '$CI_COMMIT_TAG'
-    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
     - if: '$CI_PIPELINE_SOURCE == "web"'
     - when: never
 
@@ -84,7 +82,6 @@ validate:routing-service:
     - scripts/ci/validate-routing-service.sh
 
 .driver-images:
-  extends: .full-build
   stage: drivers
   image: docker:27-cli
   services:
@@ -119,7 +116,7 @@ driver-images:linux-arm64:
     DRIVER_IMAGES_DIR: driver-images/linux-arm64
 
 .deb-package:
-  extends: .full-build
+  extends: .manual-package
   stage: package
   image: ubuntu:22.04
   before_script:
@@ -157,7 +154,7 @@ package:deb:linux-arm64:
     DRIVER_IMAGES_DIR: driver-images/linux-arm64
 
 .rpm-package:
-  extends: .full-build
+  extends: .manual-package
   stage: package
   image: fedora:44
   before_script:

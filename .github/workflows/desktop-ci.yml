@@ -3,7 +3,7 @@ name: Desktop CI
 on:
   push:
     branches:
-      - main
+      - "**"
   pull_request:
     paths:
       - "tunnelboard/**"
@@ -98,7 +98,7 @@ jobs:
           retention-days: 3
 
   desktop-bundle:
-    if: github.event_name != 'pull_request'
+    if: github.event_name == 'workflow_dispatch'
     needs: [validate, driver-images]
     strategy:
       fail-fast: false
@@ -223,7 +223,7 @@ jobs:
           retention-days: 7
 
   rpm-package:
-    if: github.event_name != 'pull_request'
+    if: github.event_name == 'workflow_dispatch'
     needs: [validate, driver-images]
     strategy:
       fail-fast: false

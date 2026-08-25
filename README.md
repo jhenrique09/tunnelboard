@@ -141,10 +141,11 @@ the native Windows, macOS, Linux, and release-signing workflows under
 `.github/workflows/`. GitLab.com uses `.gitlab-ci.yml` and `scripts/ci/` without
 calling, replacing, or generating those GitHub workflows.
 
-Every GitLab merge request and branch pipeline validates the Python application,
-Svelte SPA, and Go routing service. Default-branch, tag, and manually started
-pipelines additionally build local driver-image archives and unsigned DEB and RPM
-artifacts on the official GitLab.com amd64 and arm64 Linux runners. The GitLab jobs
+Every branch pipeline validates the Python application, Svelte SPA, and Go routing
+service and builds local driver-image archives on Linux runners. Native desktop and
+package jobs run only in manually started pipelines. GitHub manual runs cover the
+complete Linux, Windows, and macOS matrix; GitLab.com manual runs build unsigned DEB
+and RPM artifacts on its official amd64 and arm64 Linux runners. The GitLab jobs
 never publish driver images or install routing or VPN services on a persistent host;
 package installation checks run only inside disposable CI containers.
 Both providers cancel interruptible CI work from older commits on the same branch
@@ -342,9 +343,11 @@ AppData, imported profiles, credentials, and the database. On macOS, use **Prepa
 quitting the app and moving it to the Trash because Finder provides no application
 uninstall hook.
 
-Pull requests run validation checks without producing artifacts. Every push to
-`main` builds unsigned development artifacts for every native target and format. The release
-workflow verifies embedded driver archives by size, SHA-256, platform, reference, and
+Pull requests run validation checks without producing artifacts. Pushes to `main`
+and other branches run validation and build only the Linux-hosted driver archives.
+Unsigned desktop artifacts for every native target and format are built only by a
+manually started CI workflow. The manually started release workflow verifies
+embedded driver archives by size, SHA-256, platform, reference, and
 loaded image ID, signs Windows payloads, MSI, Setup, and Fedora RPM packages, attests
 Linux TAR.GZ, DEB, and RPM artifacts, and publishes the verified matrix as durable
 GitHub Release assets. macOS signing and notarization remain outside this delivery.

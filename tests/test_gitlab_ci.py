@@ -42,13 +42,21 @@ class GitLabCiTestCase(unittest.TestCase):
             self.assertIn(f"package:deb:{target}:", source)
             self.assertIn(f"package:rpm:{target}:", source)
 
-    def test_gitlab_merge_requests_do_not_build_native_artifacts(self):
+    def test_gitlab_branches_build_drivers_but_packages_are_manual(self):
         source = GITLAB_CI.read_text(encoding="utf-8")
-        full_build = source.split(".full-build:", 1)[1].split("validate:python:", 1)[0]
+        manual_package = source.split(".manual-package:", 1)[1].split(
+            "validate:python:", 1
+        )[0]
+        driver_jobs = source.split(".driver-images:", 1)[1].split(
+            "driver-images:linux-x86_64:", 1
+        )[0]
 
-        self.assertIn("$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH", full_build)
-        self.assertIn('$CI_PIPELINE_SOURCE == "web"', full_build)
-        self.assertTrue(full_build.rstrip().endswith("- when: never"))
+        self.assertIn('$CI_PIPELINE_SOURCE == "web"', manual_package)
+        self.assertNotIn("$CI_DEFAULT_BRANCH", manual_package)
+        self.assertNotIn("$CI_COMMIT_TAG", manual_package)
+        self.assertTrue(manual_package.rstrip().endswith("- when: never"))
+        self.assertNotIn("extends: .manual-package", driver_jobs)
+        self.assertIn("extends: .manual-package", source)
 
     def test_gitlab_driver_archives_remain_local_artifacts(self):
         source = GITLAB_CI.read_text(encoding="utf-8")

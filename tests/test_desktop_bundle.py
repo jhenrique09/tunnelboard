@@ -556,15 +556,21 @@ Load command 9
                 self.assertIn("if: runner.os == 'macOS'", source)
                 self.assertIn("run: python scripts/build-desktop.py", source)
 
-    def test_pull_requests_check_only_and_main_pushes_build_latest_artifacts(self):
+    def test_branch_pushes_build_only_linux_driver_images_automatically(self):
         root = Path(__file__).resolve().parent.parent
         source = (root / ".github/workflows/desktop-ci.yml").read_text(encoding="utf-8")
+        driver_job = source.split("  driver-images:", 1)[1].split(
+            "  desktop-bundle:", 1
+        )[0]
+        desktop_job = source.split("  desktop-bundle:", 1)[1].split(
+            "  rpm-package:", 1
+        )[0]
+        rpm_job = source.split("  rpm-package:", 1)[1]
 
-        self.assertIn("push:\n    branches:\n      - main", source)
-        self.assertGreaterEqual(
-            source.count("if: github.event_name != 'pull_request'"),
-            2,
-        )
+        self.assertIn('push:\n    branches:\n      - "**"', source)
+        self.assertIn("if: github.event_name != 'pull_request'", driver_job)
+        self.assertIn("if: github.event_name == 'workflow_dispatch'", desktop_job)
+        self.assertIn("if: github.event_name == 'workflow_dispatch'", rpm_job)
         self.assertIn("github.event.pull_request.number || github.ref", source)
         self.assertIn("cancel-in-progress: true", source)
 
@@ -585,6 +591,9 @@ Load command 9
         )
 
         self.assertIn('WIX_VERSION: "7.0.0"', source)
+        trigger = source.split("permissions:", 1)[0]
+        self.assertIn("workflow_dispatch:", trigger)
+        self.assertNotIn("  push:", trigger)
         self.assertIn("wix eula accept wix7", source)
         self.assertIn("Build signed Windows desktop artifacts", source)
         self.assertIn("WINDOWS_SIGNING_CERTIFICATE_BASE64", source)

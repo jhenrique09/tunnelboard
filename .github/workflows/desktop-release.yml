@@ -7,15 +7,12 @@ on:
         description: Release version without the v tag prefix
         required: true
         type: string
-  push:
-    tags:
-      - "v*"
 
 permissions:
   contents: read
 
 concurrency:
-  group: desktop-release-${{ inputs.version || github.ref_name }}
+  group: desktop-release-${{ inputs.version }}
   cancel-in-progress: false
 
 env:
@@ -37,7 +34,7 @@ jobs:
         id: release
         shell: python
         env:
-          REQUESTED_VERSION: ${{ inputs.version || github.ref_name }}
+          REQUESTED_VERSION: ${{ inputs.version }}
           SOURCE_REF: ${{ github.ref }}
         run: |
           import os
@@ -66,10 +63,8 @@ jobs:
           if version.startswith("0.0.0-ci."):
               raise SystemExit("the 0.0.0-ci.* namespace is reserved for continuous builds")
           tag = f"v{version}"
-          if os.environ["GITHUB_EVENT_NAME"] == "workflow_dispatch" and os.environ["SOURCE_REF"] != "refs/heads/main":
+          if os.environ["SOURCE_REF"] != "refs/heads/main":
               raise SystemExit("manual releases must run from main")
-          if os.environ["GITHUB_EVENT_NAME"] != "workflow_dispatch" and os.environ["GITHUB_REF_NAME"] != tag:
-              raise SystemExit("release tag does not match its normalized version")
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
               output.write(f"version={version}\n")
               output.write(f"tag={tag}\n")
