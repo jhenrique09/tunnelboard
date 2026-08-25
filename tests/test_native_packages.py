@@ -1,3 +1,4 @@
+import hashlib
 import json
 import re
 import tempfile
@@ -25,6 +26,7 @@ from tunnelboard.native_packages import (
     stage_linux_tree,
     validate_package_sources,
     validate_payload_inventory,
+    validate_rpm_payload_digests,
     validate_requested_formats,
     verify_microsoft_bootstrapper,
     windows_package_version,
@@ -102,6 +104,11 @@ class NativePackageMetadataTestCase(unittest.TestCase):
 
         self.assertIn("Version:        1.2.0~rc.1", document)
         self.assertIn("BuildArch:      x86_64", document)
+        self.assertIn("%global __os_install_post %{nil}", document)
+        self.assertIn(
+            "verified PyInstaller payload must remain byte-for-byte unchanged",
+            document,
+        )
         self.assertIn("%global debug_package %{nil}", document)
         self.assertIn("%global _build_id_links none", document)
         self.assertIn(
@@ -139,6 +146,25 @@ class NativePackageMetadataTestCase(unittest.TestCase):
         ):
             with self.subTest(requirement=requirement):
                 self.assertNotRegex(requirement, RPM_PRIVATE_SYMBOL_REQUIRES)
+
+    def test_rpm_payload_digest_validation_rejects_build_mutation(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            staged = Path(temporary)
+            payload = staged / "usr/lib64/tunnelboard/TunnelBoard"
+            payload.parent.mkdir(parents=True)
+            payload.write_bytes(b"verified application")
+            digest = hashlib.sha256(payload.read_bytes()).hexdigest()
+            inventory = f"/usr/lib64/tunnelboard/TunnelBoard\t{digest}\n"
+
+            validate_rpm_payload_digests(staged, inventory)
+
+            with self.assertRaisesRegex(
+                TunnelBoardError, "modified its verified payload"
+            ):
+                validate_rpm_payload_digests(
+                    staged,
+                    "/usr/lib64/tunnelboard/TunnelBoard\t" + "0" * 64 + "\n",
+                )
 
     def test_rpmlint_filters_only_reviewed_frozen_payload_findings(self):
         configuration = (

@@ -479,7 +479,9 @@ def rpm_spec(*, version: str, architecture: str, source_name: str) -> str:
     requires = "\n".join(f"Requires:       {name}" for name in RPM_DEPENDENCIES)
     uninstall = linux_uninstall_script(library_directory="lib64").splitlines()
     uninstall_body = "\n".join(uninstall[1:])
-    return f"""%global debug_package %{{nil}}
+    return f"""# The verified PyInstaller payload must remain byte-for-byte unchanged.
+%global __os_install_post %{{nil}}
+%global debug_package %{{nil}}
 %global _build_id_links none
 %global __requires_exclude {RPM_PRIVATE_SYMBOL_REQUIRES}
 
@@ -520,6 +522,23 @@ cp -a usr %{{buildroot}}/
 * Mon Aug 24 2026 TunnelBoard Release Engineering <{RELEASE_CONTACT}> - {rpm_package_version(version)}-1
 - Publish the native TunnelBoard desktop package.
 """
+
+
+def validate_rpm_payload_digests(staged: Path, query_output: str) -> None:
+    """Ensure every regular staged file has the same SHA-256 in the RPM."""
+
+    packaged: dict[str, str] = {}
+    for line in query_output.splitlines():
+        name, separator, digest = line.partition("\t")
+        if not separator or not name or name in packaged:
+            raise TunnelBoardError("RPM file digest inventory is malformed")
+        packaged[name] = digest
+    for item in staged.rglob("*"):
+        if not item.is_file() or item.is_symlink():
+            continue
+        name = "/" + item.relative_to(staged).as_posix()
+        if packaged.get(name) != file_sha256(item):
+            raise TunnelBoardError(f"RPM modified its verified payload: {name}")
 
 
 def _linux_metadata_checks(root: Path, staged: Path) -> None:
@@ -672,6 +691,17 @@ def build_rpm(
             f"tunnelboard-{rpm_package_version(version)}-1.{architecture}.rpm"
         )
         shutil.copy2(built[0], artifact)
+        digest_inventory = run_captured(
+            [
+                rpm,
+                "-qp",
+                "--queryformat",
+                "[%{FILENAMES}\t%{FILEDIGESTS}\n]",
+                str(artifact),
+            ],
+            cwd=root,
+        )
+        validate_rpm_payload_digests(rootfs, digest_inventory)
         requirements = run_captured(
             [rpm, "-qp", "--requires", str(artifact)], cwd=root
         ).splitlines()
