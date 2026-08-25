@@ -227,6 +227,7 @@ def validate_package_sources(root: Path) -> None:
         "packaging/linux/app.tunnelboard.desktop",
         "packaging/linux/app.tunnelboard.desktop.metainfo.xml",
         "packaging/linux/LICENSE.txt",
+        "packaging/linux/tunnelboard.rpmlintrc",
     ):
         path = root / relative
         if path.is_symlink() or not path.is_file():

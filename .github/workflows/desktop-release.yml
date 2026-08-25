@@ -368,7 +368,7 @@ jobs:
           NO_AT_BRIDGE: "1"
           TUNNELBOARD_RPM_GPG_NAME: ${{ secrets.RPM_SIGNING_KEY_NAME }}
         run: xvfb-run --auto-servernum .venv/bin/python scripts/build-desktop.py --version "${{ needs.prepare.outputs.version }}" --output-dir desktop-artifacts --driver-images-dir driver-images --native-package rpm
-      - run: rpmlint desktop-artifacts/*.rpm
+      - run: rpmlint --rpmlintrc packaging/linux/tunnelboard.rpmlintrc desktop-artifacts/*.rpm
       - name: Install, diagnose, and remove RPM in Fedora
         env:
           NO_AT_BRIDGE: "1"

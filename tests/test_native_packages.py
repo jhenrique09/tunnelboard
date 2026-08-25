@@ -1,4 +1,5 @@
 import json
+import re
 import tempfile
 import unittest
 import xml.etree.ElementTree as ElementTree
@@ -114,6 +115,45 @@ class NativePackageMetadataTestCase(unittest.TestCase):
         self.assertIn("uninstall-package", document)
         self.assertNotIn("systemctl", document)
 
+    def test_rpmlint_filters_only_reviewed_frozen_payload_findings(self):
+        configuration = (
+            ROOT / "packaging/linux/tunnelboard.rpmlintrc"
+        ).read_text(encoding="utf-8")
+
+        patterns = []
+        exec(
+            compile(configuration, "tunnelboard.rpmlintrc", "exec"),
+            {"__builtins__": {}, "addFilter": patterns.append},
+        )
+
+        self.assertEqual(len(patterns), 5)
+        expected = (
+            "E: zero-length /usr/lib64/tunnelboard/_internal/lib/gdk-pixbuf/loaders.cache",
+            "E: uncompressed-zip /usr/lib64/tunnelboard/_internal/base_library.zip",
+            "E: statically-linked-binary /usr/lib64/tunnelboard/_internal/native/"
+            "routing-service/tunnelboard-routing-service",
+            "E: missing-call-to-setgroups-before-setuid "
+            "/usr/lib64/tunnelboard/_internal/libblkid.so.1",
+            "E: missing-call-to-setgroups-before-setuid "
+            "/usr/lib64/tunnelboard/_internal/libmount.so.1",
+            "E: explicit-lib-dependency libayatana-appindicator-gtk3",
+        )
+        for finding in expected:
+            output = f"tunnelboard.aarch64: {finding}"
+            self.assertTrue(
+                any(re.search(pattern, output) for pattern in patterns),
+                finding,
+            )
+        self.assertFalse(
+            any(
+                re.search(
+                    pattern,
+                    "tunnelboard.aarch64: E: zero-length /usr/bin/tunnelboard",
+                )
+                for pattern in patterns
+            )
+        )
+
     def test_linux_uninstall_cleanup_runs_only_for_final_removal(self):
         script = linux_uninstall_script(library_directory="lib64")
 
@@ -169,6 +209,7 @@ class NativePackageMetadataTestCase(unittest.TestCase):
                 "packaging/linux/app.tunnelboard.desktop",
                 "packaging/linux/app.tunnelboard.desktop.metainfo.xml",
                 "packaging/linux/LICENSE.txt",
+                "packaging/linux/tunnelboard.rpmlintrc",
             ):
                 path = root / relative
                 path.parent.mkdir(parents=True, exist_ok=True)
