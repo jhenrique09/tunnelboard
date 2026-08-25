@@ -11,6 +11,7 @@ from tunnelboard.native_packages import (
     PACKAGE_INFO_FILENAME,
     PRODUCT_ORIGIN,
     RELEASE_CONTACT,
+    RPM_PRIVATE_SYMBOL_REQUIRES,
     build_windows_msi,
     build_windows_setup,
     debian_control,
@@ -103,6 +104,9 @@ class NativePackageMetadataTestCase(unittest.TestCase):
         self.assertIn("BuildArch:      x86_64", document)
         self.assertIn("%global debug_package %{nil}", document)
         self.assertIn("%global _build_id_links none", document)
+        self.assertIn(
+            f"%global __requires_exclude {RPM_PRIVATE_SYMBOL_REQUIRES}", document
+        )
         self.assertIn("webkit2gtk4.1", document)
         self.assertIn("Requires:       util-linux", document)
         self.assertIn(f"URL:            {PRODUCT_ORIGIN}", document)
@@ -114,6 +118,27 @@ class NativePackageMetadataTestCase(unittest.TestCase):
         self.assertIn("--uninstall-cleanup-runtime", document)
         self.assertIn("uninstall-package", document)
         self.assertNotIn("systemctl", document)
+
+    def test_rpm_filters_only_versioned_symbols_from_bundled_pillow_libraries(self):
+        for requirement in (
+            "libjpeg-31e2ca52.so.62.4.0(LIBJPEG_6.2)(64bit)",
+            "libjpeg-f7df23c0.so.62.4.0(LIBJPEG_6.2)(64bit)",
+            "liblzma-2be87c3e.so.5.8.3(XZ_5.0)(64bit)",
+            "liblzma-d6711707.so.5.8.3(XZ_5.0)(64bit)",
+            "libpng16-abb096d5.so.16.58.0(PNG16_0)(64bit)",
+            "libpng16-5a20c924.so.16.58.0(PNG16_0)(64bit)",
+            "libtiff-fc87e79d.so.6.2.0(LIBTIFF_4.0)(64bit)",
+            "libtiff-fb36a6b9.so.6.2.0(LIBTIFF_4.0)(64bit)",
+        ):
+            with self.subTest(requirement=requirement):
+                self.assertRegex(requirement, RPM_PRIVATE_SYMBOL_REQUIRES)
+        for requirement in (
+            "libjpeg.so.62(LIBJPEG_6.2)(64bit)",
+            "libpng16-5a20c924.so.16.58.0(UNEXPECTED)(64bit)",
+            "libtiff-fb36a6b9.so.6.2.1(LIBTIFF_4.0)(64bit)",
+        ):
+            with self.subTest(requirement=requirement):
+                self.assertNotRegex(requirement, RPM_PRIVATE_SYMBOL_REQUIRES)
 
     def test_rpmlint_filters_only_reviewed_frozen_payload_findings(self):
         configuration = (

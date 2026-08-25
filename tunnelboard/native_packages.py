@@ -52,6 +52,12 @@ RPM_DEPENDENCIES = (
     "systemd-resolved",
     "util-linux",
 )
+RPM_PRIVATE_SYMBOL_REQUIRES = (
+    r"^(libjpeg-[0-9a-f]+[.]so[.]62[.]4[.]0[(]LIBJPEG_6[.]2[)]|"
+    r"liblzma-[0-9a-f]+[.]so[.]5[.]8[.]3[(]XZ_5[.]0[)]|"
+    r"libpng16-[0-9a-f]+[.]so[.]16[.]58[.]0[(]PNG16_0[)]|"
+    r"libtiff-[0-9a-f]+[.]so[.]6[.]2[.]0[(]LIBTIFF_4[.]0[)])[(]64bit[)]$"
+)
 FORBIDDEN_PACKAGE_ACTIONS = (
     "<serviceinstall",
     "<servicecontrol",
@@ -475,6 +481,7 @@ def rpm_spec(*, version: str, architecture: str, source_name: str) -> str:
     uninstall_body = "\n".join(uninstall[1:])
     return f"""%global debug_package %{{nil}}
 %global _build_id_links none
+%global __requires_exclude {RPM_PRIVATE_SYMBOL_REQUIRES}
 
 Name:           tunnelboard
 Version:        {rpm_package_version(version)}
@@ -665,6 +672,16 @@ def build_rpm(
             f"tunnelboard-{rpm_package_version(version)}-1.{architecture}.rpm"
         )
         shutil.copy2(built[0], artifact)
+        requirements = run_captured(
+            [rpm, "-qp", "--requires", str(artifact)], cwd=root
+        ).splitlines()
+        if any(
+            re.fullmatch(RPM_PRIVATE_SYMBOL_REQUIRES, item)
+            for item in requirements
+        ):
+            raise TunnelBoardError(
+                "RPM retained a private bundled library symbol requirement"
+            )
         signed = False
         if not unsigned:
             signer = os.environ.get("TUNNELBOARD_RPM_GPG_NAME")
