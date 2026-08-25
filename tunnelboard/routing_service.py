@@ -212,7 +212,10 @@ def _open_windows_pipe(endpoint: str, timeout: float):
     open_existing = 3
     security_identification = 0x00010000
     security_sqos_present = 0x00100000
+    error_file_not_found = 2
     error_pipe_busy = 231
+    replacement_grace_seconds = 0.1
+    replacement_retry_seconds = 0.01
     invalid_handle = ctypes.c_void_p(-1).value
 
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -250,7 +253,9 @@ def _open_windows_pipe(endpoint: str, timeout: float):
     )
     kernel32.ReadFile.restype = ctypes.wintypes.BOOL
 
-    deadline = time.monotonic() + timeout
+    started = time.monotonic()
+    deadline = started + timeout
+    replacement_deadline = min(deadline, started + replacement_grace_seconds)
     while True:
         handle = kernel32.CreateFileW(
             endpoint,
@@ -264,12 +269,31 @@ def _open_windows_pipe(endpoint: str, timeout: float):
         if handle != invalid_handle:
             break
         error = ctypes.get_last_error()
-        remaining = deadline - time.monotonic()
+        now = time.monotonic()
+        remaining = deadline - now
+        # The service replaces its single listening instance after each request.
+        # Do not misclassify that short hand-off as an unavailable service.
+        if error == error_file_not_found and now < replacement_deadline:
+            time.sleep(
+                min(replacement_retry_seconds, replacement_deadline - now, remaining)
+            )
+            continue
         if error != error_pipe_busy or remaining <= 0:
             raise ctypes.WinError(error)
         wait_milliseconds = max(1, min(int(remaining * 1000), 0xFFFFFFFF))
         if not kernel32.WaitNamedPipeW(endpoint, wait_milliseconds):
-            raise ctypes.WinError(ctypes.get_last_error())
+            wait_error = ctypes.get_last_error()
+            now = time.monotonic()
+            if wait_error == error_file_not_found and now < replacement_deadline:
+                time.sleep(
+                    min(
+                        replacement_retry_seconds,
+                        replacement_deadline - now,
+                        deadline - now,
+                    )
+                )
+                continue
+            raise ctypes.WinError(wait_error)
 
     return _WindowsPipeConnection(handle, kernel32)
 

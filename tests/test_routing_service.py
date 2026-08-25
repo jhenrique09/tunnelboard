@@ -14,6 +14,7 @@ from tunnelboard.errors import ServiceSetupError, TunnelBoardError
 from tunnelboard.routing_service import (
     RoutingServiceClient,
     _WindowsPipeConnection,
+    _open_windows_pipe,
     _stage_file,
     _windows_owner_identity,
     install_routing_service,
@@ -134,6 +135,48 @@ class RoutingServiceClientTestCase(unittest.TestCase):
 
         self.assertEqual(kernel32.written, [b"ping"])
         self.assertEqual(kernel32.closed, [42])
+
+    @unittest.skipUnless(os.name == "nt", "Windows named-pipe APIs are required")
+    def test_windows_pipe_retries_the_brief_gap_between_server_instances(self):
+        invalid_handle = ctypes.c_void_p(-1).value
+
+        class NativeCall:
+            def __init__(self, callback):
+                self.callback = callback
+                self.argtypes = None
+                self.restype = None
+
+            def __call__(self, *arguments):
+                return self.callback(*arguments)
+
+        class Kernel32:
+            def __init__(self):
+                self.create_attempts = 0
+                self.CreateFileW = NativeCall(self.create_file)
+                self.WaitNamedPipeW = NativeCall(lambda *_arguments: True)
+                self.CloseHandle = NativeCall(lambda *_arguments: True)
+                self.WriteFile = NativeCall(lambda *_arguments: True)
+                self.ReadFile = NativeCall(lambda *_arguments: True)
+
+            def create_file(self, *_arguments):
+                self.create_attempts += 1
+                if self.create_attempts == 1:
+                    ctypes.set_last_error(2)
+                    return invalid_handle
+                return 42
+
+        kernel32 = Kernel32()
+        with (
+            patch("tunnelboard.routing_service.ctypes.WinDLL", return_value=kernel32),
+            patch("tunnelboard.routing_service.time.sleep") as pause,
+        ):
+            connection = _open_windows_pipe(
+                r"\\.\pipe\TunnelBoardRoutingService", 1.0
+            )
+
+        self.assertEqual(connection.handle, 42)
+        self.assertEqual(kernel32.create_attempts, 2)
+        pause.assert_called_once()
 
     def test_service_targets_cover_every_packaged_desktop_architecture(self):
         cases = (

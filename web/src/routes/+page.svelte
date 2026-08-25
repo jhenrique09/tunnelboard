@@ -165,9 +165,13 @@
   const singBoxServiceReady = $derived(
     prerequisites?.checks.find((check) => check.id === 'sing_box_service')?.status === 'ready'
   );
-  const routingServiceState = $derived(
-    String(prerequisites?.checks.find((check) => check.id === 'sing_box_service')?.details.service_state ?? 'not_configured')
-  );
+  function serviceStateFrom(report: PrerequisiteReport | null): string {
+    return String(
+      report?.checks.find((check) => check.id === 'sing_box_service')?.details.service_state
+        ?? 'not_configured'
+    );
+  }
+  const routingServiceState = $derived(serviceStateFrom(prerequisites));
   const routingServiceUpdateRequired = $derived(
     prerequisites?.checks.find((check) => check.id === 'sing_box_service')?.details.service_state === 'outdated'
   );
@@ -540,6 +544,7 @@
     containerRuntime = vpnSnapshot.runtime;
     hostTun = nextHostTun;
     routeApplyStatus = nextRouteStatus;
+    return nextPrerequisites;
   }
 
   // A dialog opened from a card carries whatever challenge that poll reported, and the
@@ -694,33 +699,35 @@
     try {
       completed = await waitForOperation(
         await client.setupRoutingService(),
-        t('page_routing_setup_failed')
+        t('page_routing_setup_failed'),
+        undefined,
+        false
       );
-      if (completed) {
-        const restarted = Number(completed.result?.restarted_connections ?? 0);
-        noticeTitle = updatedService ? t('page_service_updated') : t('page_routing_ready');
-        notice = updatedService
-          ? t('page_service_updated_description')
-          : t('page_routing_ready_description');
-        if (restarted > 0) {
-          notice = formatPlural(
-            restarted,
-            'page_one_connection_restarted_notice',
-            'page_connections_restarted_notice',
-            { summary: notice }
-          );
-        }
-      }
     } catch (reason) {
       activeOperation = null;
       failureTitle = t('page_routing_setup_failed');
       failure = userFacingError(reason, t('page_routing_setup_failed'));
     } finally {
       try {
-        await refreshRoutingState();
-        if (failure && updatedService && !routingServiceUpdateRequired) {
+        const refreshedPrerequisites = await refreshRoutingState();
+        const refreshedServiceState = serviceStateFrom(refreshedPrerequisites);
+        if (failure && updatedService && refreshedServiceState !== 'outdated') {
           failureTitle = t('page_route_activation_failed');
           failure = t('page_route_activation_failed');
+        } else if (completed && refreshedServiceState === 'running') {
+          const restarted = Number(completed.result?.restarted_connections ?? 0);
+          noticeTitle = updatedService ? t('page_service_updated') : t('page_routing_ready');
+          notice = updatedService
+            ? t('page_service_updated_description')
+            : t('page_routing_ready_description');
+          if (restarted > 0) {
+            notice = formatPlural(
+              restarted,
+              'page_one_connection_restarted_notice',
+              'page_connections_restarted_notice',
+              { summary: notice }
+            );
+          }
         }
       } catch (reason) {
         if (!failure) {
@@ -1158,46 +1165,48 @@
           <button class="button secondary" onclick={() => (notice = '')}>{t('common_dismiss')}</button>
         </div>
       {/if}
-      {#if containerRuntime && !containerRuntimeReady}
-        <div class="banner runtime" role="status">
-          <div>
-            <strong>
-              {containerRuntime.state === 'stopped'
-                ? t('page_runtime_not_running')
-                : t('error_runtime_unavailable')}
-            </strong>
-            <p>{t('page_runtime_unavailable_description')}</p>
+      {#if activeTab === 'connections'}
+        {#if containerRuntime && !containerRuntimeReady}
+          <div class="banner runtime" role="status">
+            <div>
+              <strong>
+                {containerRuntime.state === 'stopped'
+                  ? t('page_runtime_not_running')
+                  : t('error_runtime_unavailable')}
+              </strong>
+              <p>{t('page_runtime_unavailable_description')}</p>
+            </div>
+            <button class="button secondary" disabled={refreshingVpns} onclick={() => refreshVpns(true)}>
+              {t('prerequisite_check_again')}
+            </button>
           </div>
-          <button class="button secondary" disabled={refreshingVpns} onclick={() => refreshVpns(true)}>
-            {t('prerequisite_check_again')}
-          </button>
-        </div>
-      {/if}
-      {#if hostTun && !hostTun.intercepts_host_applications}
-        <div class="banner provider" role="alert">
-          <div>
-            <strong>{t('page_host_not_intercepted')}</strong>
-            <p>
-              {t('page_host_not_intercepted_description', { provider: hostProviderLabel(hostTun) })}
-            </p>
+        {/if}
+        {#if hostTun && !hostTun.intercepts_host_applications}
+          <div class="banner provider" role="alert">
+            <div>
+              <strong>{t('page_host_not_intercepted')}</strong>
+              <p>
+                {t('page_host_not_intercepted_description', { provider: hostProviderLabel(hostTun) })}
+              </p>
+            </div>
           </div>
-        </div>
-      {:else if hostTun && !hostTun.capabilities.manages_system_resolver}
-        <div class="banner provider" role="status">
-          <div>
-            <strong>{t('page_resolver_missing')}</strong>
-            <p>
-              {t('page_resolver_missing_description', { provider: hostProviderLabel(hostTun) })}
-            </p>
+        {:else if hostTun && !hostTun.capabilities.manages_system_resolver}
+          <div class="banner provider" role="status">
+            <div>
+              <strong>{t('page_resolver_missing')}</strong>
+              <p>
+                {t('page_resolver_missing_description', { provider: hostProviderLabel(hostTun) })}
+              </p>
+            </div>
           </div>
-        </div>
-      {:else if hostTun?.details.resolver_warning_code === 'host_tun.resolver.windows_policy'}
-        <div class="banner provider" role="alert">
-          <div>
-            <strong>{t('page_resolver_policy_blocked')}</strong>
-            <p>{t('page_resolver_policy_blocked_description')}</p>
+        {:else if hostTun?.details.resolver_warning_code === 'host_tun.resolver.windows_policy'}
+          <div class="banner provider" role="alert">
+            <div>
+              <strong>{t('page_resolver_policy_blocked')}</strong>
+              <p>{t('page_resolver_policy_blocked_description')}</p>
+            </div>
           </div>
-        </div>
+        {/if}
       {/if}
       {#if displayedOperation}
         <div class="operation-banner" aria-live="polite">

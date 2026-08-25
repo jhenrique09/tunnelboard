@@ -198,6 +198,25 @@ class IntegratedWebServerTestCase(unittest.TestCase):
         ):
             self.assertIn(hidden, checks)
 
+    def test_routing_setup_reconciles_status_before_showing_success(self):
+        root = Path(__file__).resolve().parent.parent
+        page = (root / "web/src/routes/+page.svelte").read_text(encoding="utf-8")
+        setup = page[
+            page.index("async function performRoutingServiceSetup()") :
+            page.index("function stopSingBoxService()")
+        ]
+
+        self.assertIn("undefined,\n        false", setup)
+        self.assertLess(
+            setup.index("await refreshRoutingState()"),
+            setup.index("noticeTitle = updatedService"),
+        )
+        self.assertIn("completed && refreshedServiceState === 'running'", setup)
+        self.assertIn(
+            "{#if activeTab === 'connections'}\n        {#if containerRuntime",
+            page,
+        )
+
     def test_route_overlap_card_identifies_connections_and_opens_a_repair_flow(self):
         root = Path(__file__).resolve().parent.parent
         page = (root / "web/src/routes/+page.svelte").read_text(encoding="utf-8")
