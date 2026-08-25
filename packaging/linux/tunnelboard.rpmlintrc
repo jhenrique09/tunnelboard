@@ -1,25 +1,9 @@
-# TunnelBoard ships a reviewed, self-contained PyInstaller payload. Keep these
-# filters path-specific so rpmlint still rejects the same findings elsewhere.
+# TunnelBoard ships a reviewed, self-contained PyInstaller payload. These filters
+# cover findings that Fedora permits configuration to suppress. Checks blocked by
+# Fedora's rpmlint policy are handled by the path-specific CI validator.
 
-# PyInstaller generates both artifacts. Its GDK runtime hook explicitly owns the
-# loader cache, which can be empty when no external loaders are collected, while
-# base_library.zip is consumed directly by zipimport.
-addFilter(
-    r" E: zero-length /usr/lib64/tunnelboard/_internal/lib/gdk-pixbuf/loaders\.cache$"
-)
+# PyInstaller generates this artifact for direct consumption by zipimport.
 addFilter(r" E: uncompressed-zip /usr/lib64/tunnelboard/_internal/base_library\.zip$")
-
-# The privileged routing service is intentionally a static Go executable so it does
-# not depend on the mutable host runtime after explicit administrator installation.
-addFilter(
-    r" E: statically-linked-binary /usr/lib64/tunnelboard/_internal/native/routing-service/tunnelboard-routing-service$"
-)
-
-# These bundled system libraries are never setuid executables. The symbol-based
-# check is a false positive when applied to the private PyInstaller library copies.
-addFilter(
-    r" E: missing-call-to-setgroups-before-setuid /usr/lib64/tunnelboard/_internal/lib(?:blkid|mount)\.so\.1$"
-)
 
 # GObject introspection cannot infer this runtime typelib/provider dependency.
 addFilter(r" E: explicit-lib-dependency libayatana-appindicator-gtk3$")

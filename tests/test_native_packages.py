@@ -126,16 +126,9 @@ class NativePackageMetadataTestCase(unittest.TestCase):
             {"__builtins__": {}, "addFilter": patterns.append},
         )
 
-        self.assertEqual(len(patterns), 5)
+        self.assertEqual(len(patterns), 2)
         expected = (
-            "E: zero-length /usr/lib64/tunnelboard/_internal/lib/gdk-pixbuf/loaders.cache",
             "E: uncompressed-zip /usr/lib64/tunnelboard/_internal/base_library.zip",
-            "E: statically-linked-binary /usr/lib64/tunnelboard/_internal/native/"
-            "routing-service/tunnelboard-routing-service",
-            "E: missing-call-to-setgroups-before-setuid "
-            "/usr/lib64/tunnelboard/_internal/libblkid.so.1",
-            "E: missing-call-to-setgroups-before-setuid "
-            "/usr/lib64/tunnelboard/_internal/libmount.so.1",
             "E: explicit-lib-dependency libayatana-appindicator-gtk3",
         )
         for finding in expected:
@@ -210,6 +203,7 @@ class NativePackageMetadataTestCase(unittest.TestCase):
                 "packaging/linux/app.tunnelboard.desktop.metainfo.xml",
                 "packaging/linux/LICENSE.txt",
                 "packaging/linux/tunnelboard.rpmlintrc",
+                "scripts/check-rpm.py",
             ):
                 path = root / relative
                 path.parent.mkdir(parents=True, exist_ok=True)
@@ -312,6 +306,31 @@ class NativePackagePayloadTestCase(unittest.TestCase):
 
         packaged = destination / "usr/lib/tunnelboard/_internal/libexample.so.1"
         self.assertEqual(packaged.stat().st_mode & 0o777, 0o644)
+
+    def test_linux_staging_materializes_an_empty_gdkpixbuf_loader_cache(self):
+        cache = self.bundle / "_internal/lib/gdk-pixbuf/loaders.cache"
+        cache.parent.mkdir(parents=True)
+        cache.write_bytes(b"")
+        destination = self.root / "rpm-rootfs"
+
+        stage_linux_tree(
+            root=ROOT,
+            bundle=self.bundle,
+            destination=destination,
+            package_format="rpm",
+            version="1.2.3",
+            target="linux-arm64",
+            source_commit="a" * 40,
+        )
+
+        packaged = (
+            destination
+            / "usr/lib64/tunnelboard/_internal/lib/gdk-pixbuf/loaders.cache"
+        )
+        self.assertEqual(
+            packaged.read_text(encoding="utf-8"),
+            "# No external GdkPixbuf loaders were collected.\n",
+        )
 
     def test_payload_refuses_an_escaping_symlink(self):
         (self.bundle / "escape").symlink_to("../../outside")

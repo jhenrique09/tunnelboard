@@ -609,9 +609,10 @@ Load command 9
             source = (root / ".github/workflows" / name).read_text(encoding="utf-8")
             with self.subTest(workflow=name):
                 self.assertIn(
-                    "rpmlint --rpmlintrc packaging/linux/tunnelboard.rpmlintrc",
+                    ".venv/bin/python scripts/check-rpm.py desktop-artifacts/*.rpm",
                     source,
                 )
+                self.assertIn("LC_ALL: C.UTF-8", source)
 
 
 class DesktopBundleTestCase(unittest.TestCase):

@@ -228,6 +228,7 @@ def validate_package_sources(root: Path) -> None:
         "packaging/linux/app.tunnelboard.desktop.metainfo.xml",
         "packaging/linux/LICENSE.txt",
         "packaging/linux/tunnelboard.rpmlintrc",
+        "scripts/check-rpm.py",
     ):
         path = root / relative
         if path.is_symlink() or not path.is_file():
@@ -334,6 +335,16 @@ def stage_linux_tree(
     app = destination / f"usr/{library_directory}/tunnelboard"
     app.parent.mkdir(parents=True)
     shutil.copytree(bundle, app, symlinks=True)
+    loaders_cache = app / "_internal/lib/gdk-pixbuf/loaders.cache"
+    if loaders_cache.exists():
+        if loaders_cache.is_symlink() or not loaders_cache.is_file():
+            raise TunnelBoardError("the GdkPixbuf loader cache is unsafe")
+        if loaders_cache.stat().st_size == 0:
+            loaders_cache.write_text(
+                "# No external GdkPixbuf loaders were collected.\n",
+                encoding="utf-8",
+                newline="\n",
+            )
     for candidate in app.rglob("*"):
         if (
             candidate.is_file()
