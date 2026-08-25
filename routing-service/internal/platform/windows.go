@@ -825,6 +825,21 @@ func recoverableWindowsPipeAcceptError(err error) bool {
 	return errors.Is(err, windows.ERROR_OPERATION_ABORTED) || errors.Is(err, windows.ERROR_NO_DATA)
 }
 
+func dispatchWindowsPipeClient(ctx context.Context, semaphore chan struct{}, clients *sync.WaitGroup, work func()) bool {
+	select {
+	case semaphore <- struct{}{}:
+	case <-ctx.Done():
+		return false
+	}
+	clients.Add(1)
+	go func() {
+		defer clients.Done()
+		defer func() { <-semaphore }()
+		work()
+	}()
+	return true
+}
+
 func serveEndpoint(ctx context.Context, owner string, engine *service.Engine) error {
 	marker, err := ReadMarker(DefaultLayout().Marker)
 	if err != nil || marker.Owner != owner {
@@ -834,6 +849,9 @@ func serveEndpoint(ctx context.Context, owner string, engine *service.Engine) er
 	if err != nil {
 		return errors.New("routing service SID could not be resolved for its endpoint")
 	}
+	semaphore := make(chan struct{}, 16)
+	var clients sync.WaitGroup
+	defer clients.Wait()
 	go func() { <-ctx.Done(); _, _ = requestEndpoint(windowsPipe, protocol.Request{Action: "ping"}) }()
 	for ctx.Err() == nil {
 		handle, err := newPipe(owner, serviceSID)
@@ -852,7 +870,13 @@ func serveEndpoint(ctx context.Context, owner string, engine *service.Engine) er
 			}
 			return err
 		}
-		handlePipeClient(ctx, handle, owner, marker.OwnerSessionID, engine)
+		clientHandle := handle
+		if !dispatchWindowsPipeClient(ctx, semaphore, &clients, func() {
+			handlePipeClient(ctx, clientHandle, owner, marker.OwnerSessionID, engine)
+		}) {
+			windows.CloseHandle(clientHandle)
+			return nil
+		}
 	}
 	return nil
 }

@@ -3,9 +3,11 @@
 package platform
 
 import (
+	"context"
 	"errors"
 	"runtime"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -94,6 +96,41 @@ func TestWindowsPipeRetriesCancelledAndEarlyClosedAccepts(t *testing.T) {
 	}
 	if recoverableWindowsPipeAcceptError(windows.ERROR_ACCESS_DENIED) {
 		t.Fatal("pipe access denial was treated as recoverable")
+	}
+}
+
+func TestWindowsPipeDispatchKeepsTheNextClientAvailable(t *testing.T) {
+	ctx := context.Background()
+	semaphore := make(chan struct{}, 2)
+	var clients sync.WaitGroup
+	firstRelease := make(chan struct{})
+	started := make(chan int, 2)
+
+	if !dispatchWindowsPipeClient(ctx, semaphore, &clients, func() {
+		started <- 1
+		<-firstRelease
+	}) {
+		t.Fatal("first client was not dispatched")
+	}
+	if !dispatchWindowsPipeClient(ctx, semaphore, &clients, func() {
+		started <- 2
+	}) {
+		t.Fatal("second client was not dispatched")
+	}
+
+	seen := map[int]bool{}
+	for range 2 {
+		select {
+		case client := <-started:
+			seen[client] = true
+		case <-time.After(time.Second):
+			t.Fatal("a client waited for the previous request to complete")
+		}
+	}
+	close(firstRelease)
+	clients.Wait()
+	if !seen[1] || !seen[2] {
+		t.Fatalf("not every client was served concurrently: %#v", seen)
 	}
 }
 
