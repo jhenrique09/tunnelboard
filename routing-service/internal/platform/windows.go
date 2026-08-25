@@ -609,9 +609,13 @@ func serveEndpoint(ctx context.Context, owner string, engine *service.Engine) er
 }
 
 func handlePipeClient(ctx context.Context, pipe windows.Handle, owner string, sessionID uint32, engine *service.Engine) {
-	defer windows.CloseHandle(pipe)
-	defer windows.DisconnectNamedPipe(pipe)
 	file := os.NewFile(uintptr(pipe), windowsPipe)
+	if file == nil {
+		windows.CloseHandle(pipe)
+		return
+	}
+	defer file.Close()
+	defer windows.DisconnectNamedPipe(pipe)
 	if credentialErr := verifyPipeClient(pipe, owner, sessionID); credentialErr != nil {
 		_ = protocol.Write(file, protocol.Failure("unauthorized", "the routing service client is not authorized", "Run TunnelBoard as the user that installed the routing service."))
 		_ = windows.FlushFileBuffers(pipe)
@@ -643,8 +647,12 @@ func requestEndpoint(endpoint string, request protocol.Request) (protocol.Respon
 	if err != nil {
 		return protocol.Response{}, err
 	}
-	defer windows.CloseHandle(handle)
 	file := os.NewFile(uintptr(handle), endpoint)
+	if file == nil {
+		windows.CloseHandle(handle)
+		return protocol.Response{}, errors.New("routing service pipe handle is invalid")
+	}
+	defer file.Close()
 	payload, err := json.Marshal(request)
 	if err != nil {
 		return protocol.Response{}, err

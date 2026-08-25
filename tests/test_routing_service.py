@@ -1,3 +1,4 @@
+import ctypes
 import hashlib
 import json
 import os
@@ -12,6 +13,7 @@ from tunnelboard.app_paths import ApplicationPaths, RuntimeEnvironment
 from tunnelboard.errors import TunnelBoardError
 from tunnelboard.routing_service import (
     RoutingServiceClient,
+    _WindowsPipeConnection,
     _stage_file,
     _windows_owner_identity,
     install_routing_service,
@@ -53,7 +55,7 @@ class RoutingServiceClientTestCase(unittest.TestCase):
             "routing_service": {
                 "name": "TunnelBoard Routing Service",
                 "filename": "tunnelboard-routing-service",
-                "version": "2",
+                "version": "3",
                 "target": "darwin/arm64",
                 "size": self.paths.routing_service.stat().st_size,
                 "sha256": hashlib.sha256(
@@ -101,6 +103,37 @@ class RoutingServiceClientTestCase(unittest.TestCase):
             self.assertIs(client._connect(), expected)
 
         opener.assert_called_once_with(r"\\.\pipe\TunnelBoardRoutingService", 3.5)
+
+    def test_windows_pipe_connection_uses_native_io_and_closes_the_handle(self):
+        class Kernel32:
+            def __init__(self):
+                self.closed = []
+                self.written = []
+                self.response = b"pong"
+
+            def WriteFile(self, _handle, buffer, length, written, _overlapped):
+                self.written.append(ctypes.string_at(buffer, length))
+                written._obj.value = length
+                return True
+
+            def ReadFile(self, _handle, buffer, length, received, _overlapped):
+                payload = self.response[:length]
+                ctypes.memmove(buffer, payload, len(payload))
+                received._obj.value = len(payload)
+                return True
+
+            def CloseHandle(self, handle):
+                self.closed.append(handle)
+                return True
+
+        kernel32 = Kernel32()
+        with _WindowsPipeConnection(42, kernel32) as connection:
+            self.assertEqual(connection.write(b"ping"), 4)
+            connection.flush()
+            self.assertEqual(connection.read(4), b"pong")
+
+        self.assertEqual(kernel32.written, [b"ping"])
+        self.assertEqual(kernel32.closed, [42])
 
     def test_service_targets_cover_every_packaged_desktop_architecture(self):
         cases = (
@@ -189,7 +222,7 @@ class RoutingServiceClientTestCase(unittest.TestCase):
                 "target": "darwin/arm64",
                 "routing_service": {
                     "filename": "tunnelboard-routing-service",
-                    "version": "2",
+                    "version": "3",
                     "target": "darwin/arm64",
                     "size": paths.routing_service.stat().st_size,
                     "sha256": hashlib.sha256(paths.routing_service.read_bytes()).hexdigest(),

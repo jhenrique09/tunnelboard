@@ -21,7 +21,7 @@ from .errors import ServiceSetupError, TunnelBoardError
 
 
 SERVICE_PROTOCOL_VERSION = 1
-SERVICE_VERSION = "2"
+SERVICE_VERSION = "3"
 MAX_MESSAGE_BYTES = 2 * 1024 * 1024
 MAX_EXECUTABLE_BYTES = 256 * 1024 * 1024
 INSTALL_STAGING_ROOT = Path("/private/tmp") if platform.system() == "Darwin" else None
@@ -142,10 +142,70 @@ def _read_exact(stream, length: int) -> bytes:
     return b"".join(chunks)
 
 
+class _WindowsPipeConnection:
+    """Synchronous Win32 named-pipe transport without a CRT descriptor."""
+
+    def __init__(self, handle: int, kernel32) -> None:
+        self.handle = handle
+        self.kernel32 = kernel32
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, _error_type, _error, _traceback) -> None:
+        self.close()
+
+    def close(self) -> None:
+        if self.handle is None:
+            return
+        handle = self.handle
+        self.handle = None
+        self.kernel32.CloseHandle(handle)
+
+    def write(self, payload: bytes) -> int:
+        import ctypes.wintypes
+
+        data = bytes(payload)
+        total = 0
+        while total < len(data):
+            remaining = data[total:]
+            buffer = ctypes.create_string_buffer(remaining, len(remaining))
+            written = ctypes.wintypes.DWORD()
+            if not self.kernel32.WriteFile(
+                self.handle,
+                buffer,
+                len(remaining),
+                ctypes.byref(written),
+                None,
+            ):
+                raise ctypes.WinError(ctypes.get_last_error())
+            if written.value == 0:
+                raise OSError("the routing-service pipe accepted no data")
+            total += written.value
+        return total
+
+    def read(self, length: int) -> bytes:
+        import ctypes.wintypes
+
+        buffer = ctypes.create_string_buffer(length)
+        received = ctypes.wintypes.DWORD()
+        if not self.kernel32.ReadFile(
+            self.handle,
+            buffer,
+            length,
+            ctypes.byref(received),
+            None,
+        ):
+            raise ctypes.WinError(ctypes.get_last_error())
+        return buffer.raw[: received.value]
+
+    def flush(self) -> None:
+        return None
+
+
 def _open_windows_pipe(endpoint: str, timeout: float):
     """Open one authenticated named-pipe client using explicit Windows SQOS."""
     import ctypes.wintypes
-    import msvcrt
 
     generic_read = 0x80000000
     generic_write = 0x40000000
@@ -173,6 +233,22 @@ def _open_windows_pipe(endpoint: str, timeout: float):
     kernel32.WaitNamedPipeW.restype = ctypes.wintypes.BOOL
     kernel32.CloseHandle.argtypes = (ctypes.wintypes.HANDLE,)
     kernel32.CloseHandle.restype = ctypes.wintypes.BOOL
+    kernel32.WriteFile.argtypes = (
+        ctypes.wintypes.HANDLE,
+        ctypes.wintypes.LPCVOID,
+        ctypes.wintypes.DWORD,
+        ctypes.POINTER(ctypes.wintypes.DWORD),
+        ctypes.wintypes.LPVOID,
+    )
+    kernel32.WriteFile.restype = ctypes.wintypes.BOOL
+    kernel32.ReadFile.argtypes = (
+        ctypes.wintypes.HANDLE,
+        ctypes.wintypes.LPVOID,
+        ctypes.wintypes.DWORD,
+        ctypes.POINTER(ctypes.wintypes.DWORD),
+        ctypes.wintypes.LPVOID,
+    )
+    kernel32.ReadFile.restype = ctypes.wintypes.BOOL
 
     deadline = time.monotonic() + timeout
     while True:
@@ -195,14 +271,7 @@ def _open_windows_pipe(endpoint: str, timeout: float):
         if not kernel32.WaitNamedPipeW(endpoint, wait_milliseconds):
             raise ctypes.WinError(ctypes.get_last_error())
 
-    try:
-        descriptor = msvcrt.open_osfhandle(
-            int(handle), os.O_RDWR | getattr(os, "O_BINARY", 0)
-        )
-    except Exception:
-        kernel32.CloseHandle(handle)
-        raise
-    return os.fdopen(descriptor, "r+b", buffering=0)
+    return _WindowsPipeConnection(handle, kernel32)
 
 
 def _encode_message(value: Mapping[str, Any]) -> bytes:
