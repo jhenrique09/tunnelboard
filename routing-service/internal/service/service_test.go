@@ -75,6 +75,11 @@ func TestResolverPolicyFailureKeepsItsPublicCategoryAndRemediation(t *testing.T)
 	if response.Error == nil || response.Error.Code != "resolver_policy" || !strings.Contains(response.Error.Remediation, "IP and CIDR") {
 		t.Fatalf("unexpected public resolver failure: %#v", response)
 	}
+	engine.rememberError(err)
+	logs, logErr := engine.Logs(10)
+	if logErr != nil || !strings.Contains(logs.LastError, "Windows DNS policy") {
+		t.Fatalf("resolver failure was not available through service logs: %#v, %v", logs, logErr)
+	}
 	persisted, err := state.Read(filepath.Join(directory, "state.json"))
 	if err != nil || persisted.LastExitCategory != "resolver_policy" {
 		t.Fatalf("resolver failure category was not persisted: %#v, %v", persisted, err)
@@ -140,7 +145,7 @@ func TestLogsAreBoundedAndRedacted(t *testing.T) {
 	if logs.LastError != "ERROR token=[redacted]" {
 		t.Fatalf("secret was not redacted: %#v", logs)
 	}
-	if !strings.Contains(logs.Output, "[routing-service]\nINFO daemon ready") || !strings.Contains(logs.Output, "[sing-box]\nINFO ready") {
+	if !strings.Contains(logs.Output, "INFO daemon ready") || !strings.Contains(logs.Output, "INFO ready") || strings.Contains(logs.Output, "[sing-box]") {
 		t.Fatalf("both routing log sources were not returned: %#v", logs)
 	}
 	if _, err := engine.Logs(MaxLogTail + 1); err == nil {

@@ -150,12 +150,14 @@ func (engine *Engine) Handle(ctx context.Context, request protocol.Request) prot
 		}
 		status, err := engine.Apply(ctx, request.Config)
 		if err != nil {
+			engine.rememberError(err)
 			return publicError(err)
 		}
 		return protocol.Success(status)
 	case "stop":
 		status, err := engine.Stop()
 		if err != nil {
+			engine.rememberError(err)
 			return publicError(err)
 		}
 		return protocol.Success(status)
@@ -282,6 +284,12 @@ func (engine *Engine) Status() Status {
 	return engine.statusLocked()
 }
 
+func (engine *Engine) rememberError(err error) {
+	engine.mutex.Lock()
+	defer engine.mutex.Unlock()
+	engine.lastError = err.Error()
+}
+
 func (engine *Engine) statusLocked() Status {
 	running := engine.supervisor.Running()
 	resolverReady := false
@@ -334,10 +342,10 @@ func (engine *Engine) Logs(tail int) (Logs, error) {
 	}
 	sections := make([]string, 0, 2)
 	if routingServiceOutput != "" {
-		sections = append(sections, "[routing-service]\n"+routingServiceOutput)
+		sections = append(sections, routingServiceOutput)
 	}
 	if singBoxOutput != "" {
-		sections = append(sections, "[sing-box]\n"+singBoxOutput)
+		sections = append(sections, singBoxOutput)
 	}
 	output := strings.Join(sections, "\n\n")
 	if len(output) > MaxLogCharacters {
@@ -346,6 +354,12 @@ func (engine *Engine) Logs(tail int) (Logs, error) {
 	lastError := routingServiceError
 	if singBoxError != "" {
 		lastError = singBoxError
+	}
+	engine.mutex.Lock()
+	recordedError := engine.lastError
+	engine.mutex.Unlock()
+	if lastError == "" && recordedError != "" {
+		lastError = sensitive.ReplaceAllString(recordedError, "$1$2[redacted]")
 	}
 	return Logs{Tail: tail, Output: output, LastError: lastError}, nil
 }

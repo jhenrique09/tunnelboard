@@ -36,6 +36,9 @@ func TestWindowsCommandsAreLocalAndFixed(t *testing.T) {
 			t.Fatalf("non-system sc.exe: %#v", command)
 		}
 	}
+	if commands[3][1] != "sidtype" || commands[3][3] != "unrestricted" {
+		t.Fatalf("routing service SID type is incompatible with native child processes: %#v", commands[3])
+	}
 }
 
 func TestWindowsACLCommandsGrantOnlyTheServiceSID(t *testing.T) {

@@ -13,7 +13,7 @@ import (
 )
 
 func TestServiceInstallationWaitsForTheAuthenticatedEndpointNotActiveRouting(t *testing.T) {
-	expected := Marker{Owner: "owner", ServiceVersion: "3"}
+	expected := Marker{Owner: "owner", ServiceVersion: "4"}
 	probes := 0
 	err := waitForServiceEndpoint("endpoint", expected, time.Second, func(endpoint string, marker Marker) error {
 		probes++

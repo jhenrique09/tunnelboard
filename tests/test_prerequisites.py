@@ -9,7 +9,7 @@ from unittest.mock import patch
 from tunnelboard.prerequisites import check_prerequisites, json_report
 from tunnelboard.credentials import CredentialStoreReadiness
 from tunnelboard.runtime import RuntimeAdapter, RuntimeFailure, RuntimeUnavailableError
-from tunnelboard.services import NativeServiceInspection
+from tunnelboard.services import NativeServiceInspection, NativeServiceLogs
 
 
 BASE_CONFIG = {
@@ -62,6 +62,11 @@ class PrerequisiteTestCase(unittest.TestCase):
             return_value=ReadyService(),
         )
         self.service_patcher.start()
+        self.logs_patcher = patch(
+            "tunnelboard.prerequisites.native_service_logs",
+            return_value=NativeServiceLogs(500, "", None),
+        )
+        self.logs_patcher.start()
         self.resources_patcher = patch(
             "tunnelboard.prerequisites.verify_resources",
             return_value={
@@ -73,6 +78,7 @@ class PrerequisiteTestCase(unittest.TestCase):
 
     def tearDown(self):
         self.resources_patcher.stop()
+        self.logs_patcher.stop()
         self.service_patcher.stop()
 
     def make_project(self, temporary):

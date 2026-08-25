@@ -116,8 +116,8 @@ describe('localized presentation helpers', () => {
     expect(
       formatMessage('operation.sing_box.downloading', { version: '1.13.14' })
     ).toBe('Baixando o sing-box 1.13.14');
-    expect(formatMessage('operation.routes.activating')).toContain(
-      'Ativando o serviço nativo do sing-box'
+    expect(formatMessage('operation.routes.activating')).toBe(
+      'Ativando o roteamento protegido'
     );
     expect(formatMessage('operation.completed')).toBe('Operação concluída');
   });

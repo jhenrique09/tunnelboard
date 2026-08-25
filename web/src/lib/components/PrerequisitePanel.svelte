@@ -187,9 +187,7 @@
         {:else if serviceState === 'running'}
           <p class="active-copy">{t('prerequisite_routing_active')}</p>
         {/if}
-        {#if serviceInstalled}
-          <button class="button secondary compact" disabled={busy} onclick={onlogs}>{t('card_view_logs')}</button>
-        {/if}
+        <button class="button secondary compact" disabled={busy} onclick={onlogs}>{t('card_view_logs')}</button>
       </div>
       {#if serviceInstalled && provider?.capabilities.can_uninstall}
         <div class="service-management">

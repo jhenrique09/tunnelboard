@@ -184,7 +184,7 @@
   "operation.routes.checking_connections": "Checking for active VPN connections",
   "operation.routes.validating": "Generating and validating sing-box routes",
   "operation.routes.installing": "Installing the host routes",
-  "operation.routes.activating": "Activating the native sing-box service; approve the macOS prompt if shown",
+  "operation.routes.activating": "Activating protected routing",
   "operation.routes.verifying": "Verifying the activated configuration",
   "operation.routes.stopping_connections": "Stopping {count} active VPN connection(s) before route activation",
   "operation.routes.waiting_connections": "Verifying that every active VPN container has stopped",
