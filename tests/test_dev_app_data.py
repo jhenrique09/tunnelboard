@@ -1,4 +1,5 @@
 import importlib.util
+import os
 import subprocess
 import tempfile
 import unittest
@@ -161,6 +162,70 @@ class DevelopmentAppDataTestCase(unittest.TestCase):
                 "desktop",
             ],
         )
+
+    def test_desktop_launcher_detects_an_existing_vite_listener(self):
+        launcher = load_script("run-desktop-dev.py")
+
+        class Connection:
+            def __init__(self):
+                self.closed = False
+
+            def close(self):
+                self.closed = True
+
+        connection = Connection()
+        calls = []
+
+        def connect(address, **options):
+            calls.append((address, options))
+            return connection
+
+        self.assertTrue(launcher.vite_port_in_use(connector=connect))
+        self.assertTrue(connection.closed)
+        self.assertEqual(calls, [(('127.0.0.1', 5173), {'timeout': 0.2})])
+
+    def test_desktop_launcher_recognizes_an_available_vite_port(self):
+        launcher = load_script("run-desktop-dev.py")
+
+        def refuse(_address, **_options):
+            raise ConnectionRefusedError
+
+        self.assertFalse(launcher.vite_port_in_use(connector=refuse))
+
+    @unittest.skipUnless(os.name == "nt", "Windows process trees use taskkill")
+    def test_desktop_launcher_terminates_the_windows_child_tree(self):
+        launcher = load_script("run-desktop-dev.py")
+
+        class Process:
+            pid = 42
+            terminated = False
+
+            def poll(self):
+                return None
+
+            def terminate(self):
+                self.terminated = True
+
+            def wait(self, **_options):
+                return 0
+
+            def kill(self):
+                raise AssertionError(
+                    "the process tree should stop before the fallback"
+                )
+
+        process = Process()
+        completed = subprocess.CompletedProcess([], 0)
+        with patch.object(launcher.subprocess, "run", return_value=completed) as run:
+            launcher.terminate(process)
+
+        run.assert_called_once_with(
+            ["taskkill.exe", "/PID", "42", "/T", "/F"],
+            check=False,
+            stdout=launcher.subprocess.DEVNULL,
+            stderr=launcher.subprocess.DEVNULL,
+        )
+        self.assertFalse(process.terminated)
 
     def test_desktop_launcher_does_not_open_a_webview_after_vite_exits(self):
         launcher = load_script("run-desktop-dev.py")

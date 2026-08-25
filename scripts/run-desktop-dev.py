@@ -8,6 +8,7 @@ import os
 import queue
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import threading
@@ -15,6 +16,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable
 from urllib.error import URLError
+from urllib.parse import urlparse
 from urllib.request import urlopen
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -43,7 +45,17 @@ VITE_RETRY_INTERVAL_SECONDS = 0.1
 def terminate(process: subprocess.Popen[bytes] | None) -> None:
     if process is None or process.poll() is not None:
         return
-    process.terminate()
+    if os.name == "nt":
+        terminated = subprocess.run(
+            ["taskkill.exe", "/PID", str(process.pid), "/T", "/F"],
+            check=False,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        if terminated.returncode != 0 and process.poll() is None:
+            process.terminate()
+    else:
+        process.terminate()
     try:
         process.wait(timeout=5)
     except subprocess.TimeoutExpired:
@@ -108,6 +120,22 @@ def vite_command(npm: str) -> list[str]:
     ]
 
 
+def vite_port_in_use(
+    url: str = VITE_URL,
+    *,
+    connector: Callable[..., Any] = socket.create_connection,
+) -> bool:
+    parsed = urlparse(url)
+    if parsed.hostname is None or parsed.port is None:
+        raise RuntimeError(f"Vite URL has no host port: {url}")
+    try:
+        connection = connector((parsed.hostname, parsed.port), timeout=0.2)
+    except OSError:
+        return False
+    connection.close()
+    return True
+
+
 def main(arguments: list[str] | None = None) -> int:
     options = build_parser().parse_args(arguments)
     prepare_development_native_resources(ROOT)
@@ -124,6 +152,13 @@ def main(arguments: list[str] | None = None) -> int:
     npm = shutil.which("npm.cmd" if os.name == "nt" else "npm")
     if npm is None:
         raise SystemExit("Error: npm is unavailable")
+    if vite_port_in_use():
+        print(
+            f"Error: {VITE_URL} is already in use; stop the previous desktop "
+            "development launcher and retry.",
+            file=sys.stderr,
+        )
+        return 1
     environment = dict(os.environ)
     environment["TUNNELBOARD_FRONTEND_MODE"] = "desktop"
     vite = subprocess.Popen(
