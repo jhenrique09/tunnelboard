@@ -3,6 +3,7 @@
 package platform
 
 import (
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -35,6 +36,9 @@ func TestWindowsDNSUsesOwnedNRPTRulesAndTheTunnelInterface(t *testing.T) {
 	if !strings.Contains(windowsDNSScript, "Assert-ServiceIdentity") || !strings.Contains(windowsDNSScript, "S-1-5-18") {
 		t.Fatal("Windows resolver mutations do not verify the routing service identity")
 	}
+	if !strings.Contains(windowsDNSScript, "Get-RequestedDomains") || !strings.Contains(windowsDNSScript, "$null -ne $_") {
+		t.Fatal("Windows resolver does not normalize an omitted domain list")
+	}
 	for marker, expected := range map[string]string{
 		"remove_rules":    "remove TunnelBoard NRPT rules",
 		"reset_interface": "reset the tunnel interface",
@@ -57,6 +61,24 @@ func TestWindowsDNSUsesOwnedNRPTRulesAndTheTunnelInterface(t *testing.T) {
 	}
 	if !strings.Contains(windowsDNSScript, "0x80041003") || !strings.Contains(windowsDNSScript, "PermissionDenied") {
 		t.Fatal("WMI access denial is not classified from its native error metadata")
+	}
+	detailed := windowsDNSOperationError("TUNNELBOARD_DNS_OPERATION_FAILED:write_rules:native_error:InvokeMethodOnNull,Microsoft.PowerShell.Commands.ForEachObjectCommand")
+	if !strings.Contains(detailed.Error(), "InvokeMethodOnNull") {
+		t.Fatalf("safe Windows DNS failure detail was discarded: %v", detailed)
+	}
+	unsafe := windowsDNSOperationError("TUNNELBOARD_DNS_OPERATION_FAILED:write_rules:native_error:path=C:\\sensitive")
+	if strings.Contains(unsafe.Error(), "sensitive") {
+		t.Fatalf("unsafe Windows DNS failure detail was exposed: %v", unsafe)
+	}
+}
+
+func TestWindowsDNSRequestPreservesAnEmptyDomainList(t *testing.T) {
+	raw, err := json.Marshal(windowsDNSRequest{Action: "apply", Domains: []string{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `"domains":[]`) {
+		t.Fatalf("empty Windows resolver domains were omitted: %s", raw)
 	}
 }
 

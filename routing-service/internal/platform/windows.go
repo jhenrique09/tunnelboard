@@ -60,6 +60,10 @@ function Assert-ServiceIdentity {
     }
 }
 
+function Get-RequestedDomains {
+    return @($request.domains | Where-Object { $null -ne $_ })
+}
+
 function Get-FailureCode($record) {
     $identifier = [string]$record.FullyQualifiedErrorId
     $category = [string]$record.CategoryInfo.Category
@@ -73,6 +77,14 @@ function Get-FailureCode($record) {
         return 'already_exists'
     }
     return 'native_error'
+}
+
+function Get-FailureDetail($record) {
+    $identifier = [string]$record.FullyQualifiedErrorId
+    if ($identifier -match '^[A-Za-z0-9_.-]+(,[A-Za-z0-9_.-]+)?$') {
+        return $identifier
+    }
+    return 'unavailable'
 }
 
 function Get-OwnedRules {
@@ -91,7 +103,7 @@ function Remove-OwnedRules {
 }
 
 function Add-OwnedRules {
-    $domains = @($request.domains)
+    $domains = @(Get-RequestedDomains)
     if ($domains.Count -eq 0) {
         return
     }
@@ -137,7 +149,7 @@ function Test-InterfaceDNS {
 }
 
 function Test-EffectiveRules {
-    foreach ($domain in @($request.domains)) {
+    foreach ($domain in @(Get-RequestedDomains)) {
         $namespace = '.' + $domain.Trim('.')
         $effective = @(Get-DnsClientNrptPolicy -Effective -Namespace $namespace -ErrorAction Stop)
         $matches = @($effective | Where-Object { @($_.NameServers) -contains $request.resolver_address })
@@ -168,7 +180,7 @@ try {
         }
         'apply' {
             Assert-ServiceIdentity
-            if (@($request.domains).Count -gt 0 -and $policyState -ne 'available') {
+            if (@(Get-RequestedDomains).Count -gt 0 -and $policyState -ne 'available') {
                 throw 'TUNNELBOARD_NRPT_POLICY_BLOCKED'
             }
             $operation = 'remove_rules'
@@ -209,7 +221,7 @@ try {
     } elseif ($_.Exception.Message -eq 'TUNNELBOARD_DNS_SERVICE_IDENTITY_INVALID') {
         [Console]::Error.Write('TUNNELBOARD_DNS_SERVICE_IDENTITY_INVALID')
     } else {
-        [Console]::Error.Write('TUNNELBOARD_DNS_OPERATION_FAILED:' + $operation + ':' + (Get-FailureCode $_))
+        [Console]::Error.Write('TUNNELBOARD_DNS_OPERATION_FAILED:' + $operation + ':' + (Get-FailureCode $_) + ':' + (Get-FailureDetail $_))
     }
     exit 1
 }`
@@ -239,7 +251,7 @@ type windowsDNSRequest struct {
 	Action          string   `json:"action"`
 	InterfaceName   string   `json:"interface_name,omitempty"`
 	ResolverAddress string   `json:"resolver_address,omitempty"`
-	Domains         []string `json:"domains,omitempty"`
+	Domains         []string `json:"domains"`
 }
 
 type windowsDNSResult struct {
@@ -285,17 +297,36 @@ func windowsDNSOperationError(stderr string) error {
 	for operation, message := range operations {
 		marker := "TUNNELBOARD_DNS_OPERATION_FAILED:" + operation + ":"
 		if offset := strings.Index(stderr, marker); offset >= 0 {
-			code := strings.TrimSpace(stderr[offset+len(marker):])
-			if separator := strings.IndexAny(code, "\r\n "); separator >= 0 {
-				code = code[:separator]
+			diagnostic := strings.TrimSpace(stderr[offset+len(marker):])
+			if separator := strings.IndexAny(diagnostic, "\r\n "); separator >= 0 {
+				diagnostic = diagnostic[:separator]
 			}
+			parts := strings.SplitN(diagnostic, ":", 2)
+			code := parts[0]
 			if code == "access_denied" || code == "invalid_parameter" || code == "already_exists" || code == "native_error" {
+				if len(parts) == 2 && parts[1] != "unavailable" && safeWindowsDNSDetail(parts[1]) {
+					return fmt.Errorf("%s (%s; %s)", message, code, parts[1])
+				}
 				return fmt.Errorf("%s (%s)", message, code)
 			}
 			return errors.New(message)
 		}
 	}
 	return errors.New("the Windows DNS client operation failed")
+}
+
+func safeWindowsDNSDetail(value string) bool {
+	if value == "" || len(value) > 160 {
+		return false
+	}
+	for _, character := range value {
+		if (character >= 'a' && character <= 'z') || (character >= 'A' && character <= 'Z') ||
+			(character >= '0' && character <= '9') || strings.ContainsRune("_.,-", character) {
+			continue
+		}
+		return false
+	}
+	return true
 }
 
 func (powershellDNSRunner) Run(request windowsDNSRequest) (windowsDNSResult, error) {
