@@ -61,9 +61,10 @@ type Engine struct {
 	resolver   Resolver
 	owner      string
 
-	mutex     sync.Mutex
-	current   state.RoutingState
-	lastError string
+	mutex       sync.Mutex
+	current     state.RoutingState
+	lastError   string
+	lastErrorAt time.Time
 }
 
 type Status struct {
@@ -246,6 +247,7 @@ func (engine *Engine) Apply(ctx context.Context, raw []byte) (Status, error) {
 		return rollback("state_commit", "routing activation failed and the previous safe state was restored", "Review routing-service logs and retry.", err)
 	}
 	engine.lastError = ""
+	engine.lastErrorAt = time.Time{}
 	return engine.statusLocked(), nil
 }
 
@@ -288,6 +290,7 @@ func (engine *Engine) rememberError(err error) {
 	engine.mutex.Lock()
 	defer engine.mutex.Unlock()
 	engine.lastError = err.Error()
+	engine.lastErrorAt = time.Now().UTC()
 }
 
 func (engine *Engine) statusLocked() Status {
@@ -327,16 +330,17 @@ type Logs struct {
 
 var ansi = regexp.MustCompile(`\x1b\[[0-?]*[ -/]*[@-~]`)
 var sensitive = regexp.MustCompile(`(?i)(password|token|secret|authorization)(\s*[:=]\s*)\S+`)
+var datedLogLine = regexp.MustCompile(`^\d{4}[-/]\d{2}[-/]\d{2}[T ]`)
 
 func (engine *Engine) Logs(tail int) (Logs, error) {
 	if tail < 1 || tail > MaxLogTail {
 		return Logs{}, &codedError{"invalid_log_tail", "log tail is outside the supported range", "Request between 1 and 2000 lines.", nil}
 	}
-	routingServiceOutput, routingServiceError, err := readLog(engine.paths.RoutingServiceLog, tail)
+	routingServiceOutput, routingServiceError, err := readLog(engine.paths.RoutingServiceLog, tail, "service", true)
 	if err != nil {
 		return Logs{}, err
 	}
-	singBoxOutput, singBoxError, err := readLog(engine.paths.SingBoxLog, tail)
+	routingOutput, routingError, err := readLog(engine.paths.SingBoxLog, tail, "routing", false)
 	if err != nil {
 		return Logs{}, err
 	}
@@ -344,27 +348,33 @@ func (engine *Engine) Logs(tail int) (Logs, error) {
 	if routingServiceOutput != "" {
 		sections = append(sections, routingServiceOutput)
 	}
-	if singBoxOutput != "" {
-		sections = append(sections, singBoxOutput)
+	if routingOutput != "" {
+		sections = append(sections, routingOutput)
 	}
 	output := strings.Join(sections, "\n\n")
 	if len(output) > MaxLogCharacters {
 		output = "[Earlier routing log output omitted by TunnelBoard]\n" + output[len(output)-MaxLogCharacters:]
 	}
 	lastError := routingServiceError
-	if singBoxError != "" {
-		lastError = singBoxError
+	if routingError != "" {
+		lastError = routingError
 	}
 	engine.mutex.Lock()
 	recordedError := engine.lastError
+	recordedErrorAt := engine.lastErrorAt
 	engine.mutex.Unlock()
-	if lastError == "" && recordedError != "" {
-		lastError = sensitive.ReplaceAllString(recordedError, "$1$2[redacted]")
+	if recordedError != "" {
+		lastError = formatLogLine(
+			"service",
+			"ERROR "+sensitive.ReplaceAllString(recordedError, "$1$2[redacted]"),
+			recordedErrorAt,
+			true,
+		)
 	}
 	return Logs{Tail: tail, Output: output, LastError: lastError}, nil
 }
 
-func readLog(path string, tail int) (string, string, error) {
+func readLog(path string, tail int, source string, addMissingTimestamp bool) (string, string, error) {
 	if path == "" {
 		return "", "", nil
 	}
@@ -372,6 +382,10 @@ func readLog(path string, tail int) (string, string, error) {
 	if errors.Is(err, os.ErrNotExist) {
 		return "", "", nil
 	}
+	if err != nil {
+		return "", "", err
+	}
+	metadata, err := os.Stat(path)
 	if err != nil {
 		return "", "", err
 	}
@@ -383,17 +397,31 @@ func readLog(path string, tail int) (string, string, error) {
 	if len(lines) > tail {
 		lines = lines[len(lines)-tail:]
 	}
-	output := ansi.ReplaceAllString(strings.Join(lines, "\n"), "")
-	output = sensitive.ReplaceAllString(output, "$1$2[redacted]")
+	formatted := make([]string, 0, len(lines))
+	for _, line := range lines {
+		clean := ansi.ReplaceAllString(line, "")
+		clean = sensitive.ReplaceAllString(clean, "$1$2[redacted]")
+		formatted = append(formatted, formatLogLine(source, clean, metadata.ModTime(), addMissingTimestamp))
+	}
+	output := strings.Join(formatted, "\n")
 	lastError := ""
 	for index := len(lines) - 1; index >= 0; index-- {
 		upper := strings.ToUpper(lines[index])
 		if strings.Contains(upper, "ERROR") || strings.Contains(upper, "FATAL") {
-			lastError = sensitive.ReplaceAllString(lines[index], "$1$2[redacted]")
+			clean := ansi.ReplaceAllString(lines[index], "")
+			clean = sensitive.ReplaceAllString(clean, "$1$2[redacted]")
+			lastError = formatLogLine(source, clean, metadata.ModTime(), addMissingTimestamp)
 			break
 		}
 	}
 	return output, lastError, nil
+}
+
+func formatLogLine(source, line string, fallback time.Time, addMissingTimestamp bool) string {
+	if addMissingTimestamp && !datedLogLine.MatchString(line) {
+		line = fallback.UTC().Format(time.RFC3339) + " " + line
+	}
+	return "[" + source + "] " + line
 }
 
 type codedError struct {

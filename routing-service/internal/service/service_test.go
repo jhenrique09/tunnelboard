@@ -133,6 +133,10 @@ func TestLogsAreBoundedAndRedacted(t *testing.T) {
 	if err := os.WriteFile(routingServiceLog, []byte("INFO daemon ready\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	serviceTimestamp := time.Date(2026, time.August, 24, 12, 30, 0, 0, time.UTC)
+	if err := os.Chtimes(routingServiceLog, serviceTimestamp, serviceTimestamp); err != nil {
+		t.Fatal(err)
+	}
 	singBoxLog := filepath.Join(directory, "sing-box.log")
 	if err := os.WriteFile(singBoxLog, []byte("INFO ready\nERROR token=unsafe-value\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -142,14 +146,32 @@ func TestLogsAreBoundedAndRedacted(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if logs.LastError != "ERROR token=[redacted]" {
+	if logs.LastError != "[routing] ERROR token=[redacted]" {
 		t.Fatalf("secret was not redacted: %#v", logs)
 	}
-	if !strings.Contains(logs.Output, "INFO daemon ready") || !strings.Contains(logs.Output, "INFO ready") || strings.Contains(logs.Output, "[sing-box]") {
+	if !strings.Contains(logs.Output, "[service] 2026-08-24T12:30:00Z INFO daemon ready") || !strings.Contains(logs.Output, "[routing] INFO ready") || strings.Contains(logs.Output, "sing-box") {
 		t.Fatalf("both routing log sources were not returned: %#v", logs)
 	}
 	if _, err := engine.Logs(MaxLogTail + 1); err == nil {
 		t.Fatal("invalid tail was accepted")
+	}
+}
+
+func TestRecordedServiceErrorHasTimestampAndTakesPrecedence(t *testing.T) {
+	directory := t.TempDir()
+	routingLog := filepath.Join(directory, "routing.log")
+	if err := os.WriteFile(routingLog, []byte("ERROR stale routing failure\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	engine := &Engine{paths: Paths{SingBoxLog: routingLog}}
+	engine.rememberError(errors.New("current native failure"))
+
+	logs, err := engine.Logs(10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(logs.LastError, "[service] 20") || !strings.Contains(logs.LastError, "Z ERROR current native failure") {
+		t.Fatalf("native error was not identified and timestamped: %#v", logs)
 	}
 }
 

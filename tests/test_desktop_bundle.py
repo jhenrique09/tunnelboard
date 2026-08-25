@@ -81,7 +81,7 @@ class DesktopTargetTestCase(unittest.TestCase):
                     fetcher=lambda _url: b"archive",
                 )
 
-        self.assertEqual(catalogue["routing_service"]["version"], "7")
+        self.assertEqual(catalogue["routing_service"]["version"], "8")
         self.assertEqual(catalogue["service_protocol_version"], 1)
         self.assertEqual(catalogue["target"], "darwin/arm64")
         self.assertIn("-trimpath", commands[0][0])
