@@ -49,12 +49,18 @@ function Get-PolicyState {
     if (Test-Path -LiteralPath $domainPolicyPath) {
         return 'blocked'
     }
-    try {
-        Add-DnsClientNrptRule -Namespace '.probe.example.com' -NameServers @('192.0.2.53') -DisplayName 'TunnelBoard Routing Service capability probe' -Comment 'TunnelBoard read-only capability probe' -WhatIf -ErrorAction Stop 6>$null | Out-Null
-    } catch {
-        return 'blocked'
-    }
     return 'available'
+}
+
+function Test-NRPTWriteAccess {
+    try {
+        & {
+            Add-DnsClientNrptRule -Namespace '.probe.example.com' -NameServers @('192.0.2.53') -DisplayName 'TunnelBoard Routing Service capability probe' -Comment 'TunnelBoard read-only capability probe' -WhatIf -ErrorAction Stop
+        } *> $null
+        return $true
+    } catch {
+        return $false
+    }
 }
 
 function Get-FailureCode($record) {
@@ -126,6 +132,9 @@ function Test-EffectiveRules {
 $operation = 'probe'
 try {
     $policyState = Get-PolicyState
+    if ($request.action -eq 'probe' -and $policyState -eq 'available' -and -not (Test-NRPTWriteAccess)) {
+        $policyState = 'blocked'
+    }
     switch ($request.action) {
         'probe' {
         }

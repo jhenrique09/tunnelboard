@@ -24,8 +24,11 @@ func TestWindowsDNSUsesOwnedNRPTRulesAndTheTunnelInterface(t *testing.T) {
 	if !strings.Contains(windowsDNSScript, "$attempts = if ($wait) { 50 } else { 1 }") || !strings.Contains(windowsDNSScript, "Start-Sleep -Milliseconds 100") {
 		t.Fatal("Windows resolver does not wait for DNS Client to register the tunnel interface")
 	}
-	if !strings.Contains(windowsDNSScript, "-WhatIf") || !strings.Contains(windowsDNSScript, ".probe.example.com") {
+	if !strings.Contains(windowsDNSScript, "-WhatIf") || !strings.Contains(windowsDNSScript, ".probe.example.com") || !strings.Contains(windowsDNSScript, "} *> $null") {
 		t.Fatal("Windows resolver does not probe local NRPT write capability without changing state")
+	}
+	if !strings.Contains(windowsDNSScript, "$request.action -eq 'probe'") {
+		t.Fatal("Windows resolver runs its capability probe during mutating or cleanup actions")
 	}
 	for marker, expected := range map[string]string{
 		"remove_rules":    "remove TunnelBoard NRPT rules",
