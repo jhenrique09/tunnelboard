@@ -81,7 +81,7 @@ class DesktopTargetTestCase(unittest.TestCase):
                     fetcher=lambda _url: b"archive",
                 )
 
-        self.assertEqual(catalogue["routing_service"]["version"], "5")
+        self.assertEqual(catalogue["routing_service"]["version"], "6")
         self.assertEqual(catalogue["service_protocol_version"], 1)
         self.assertEqual(catalogue["target"], "darwin/arm64")
         self.assertIn("-trimpath", commands[0][0])
@@ -739,7 +739,7 @@ class DesktopBundleTestCase(unittest.TestCase):
                 "routing_service": {
                     "name": "TunnelBoard Routing Service",
                     "filename": "tunnelboard-routing-service",
-                    "version": "5",
+                    "version": "6",
                     "target": "darwin/arm64",
                     "size": len(service),
                     "sha256": hashlib.sha256(service).hexdigest(),

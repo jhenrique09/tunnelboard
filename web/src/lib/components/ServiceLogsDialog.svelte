@@ -17,6 +17,9 @@
   let logs = $state<NativeServiceLogs | null>(null);
   let loading = $state(false);
   let error = $state('');
+  let visibleOutput = $derived(
+    logs ? [logs.last_error, logs.output].filter((entry) => Boolean(entry)).join('\n\n') : ''
+  );
   const MINIMUM_REFRESH_DURATION_MS = 1_000;
 
   async function refresh() {
@@ -75,7 +78,7 @@
         <p class="placeholder">{t('logs_service_reading')}</p>
       {:else}
         <section>
-          <pre>{logs?.output || t('logs_service_empty')}</pre>
+          <pre>{visibleOutput || t('logs_service_empty')}</pre>
         </section>
       {/if}
     </div>

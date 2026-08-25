@@ -24,6 +24,9 @@ func TestWindowsDNSUsesOwnedNRPTRulesAndTheTunnelInterface(t *testing.T) {
 	if !strings.Contains(windowsDNSScript, "$attempts = if ($wait) { 50 } else { 1 }") || !strings.Contains(windowsDNSScript, "Start-Sleep -Milliseconds 100") {
 		t.Fatal("Windows resolver does not wait for DNS Client to register the tunnel interface")
 	}
+	if !strings.Contains(windowsDNSScript, "-WhatIf") || !strings.Contains(windowsDNSScript, ".probe.example.com") {
+		t.Fatal("Windows resolver does not probe local NRPT write capability without changing state")
+	}
 	for marker, expected := range map[string]string{
 		"remove_rules":    "remove TunnelBoard NRPT rules",
 		"reset_interface": "reset the tunnel interface",
@@ -33,10 +36,13 @@ func TestWindowsDNSUsesOwnedNRPTRulesAndTheTunnelInterface(t *testing.T) {
 		"verify_rules":    "verify TunnelBoard NRPT rules",
 		"clear_cache":     "clear its cache",
 	} {
-		err := windowsDNSOperationError("TUNNELBOARD_DNS_OPERATION_FAILED:" + marker)
+		err := windowsDNSOperationError("TUNNELBOARD_DNS_OPERATION_FAILED:" + marker + ":native_error")
 		if !strings.Contains(err.Error(), expected) {
 			t.Fatalf("unexpected %s diagnostic: %v", marker, err)
 		}
+	}
+	if err := windowsDNSOperationError("TUNNELBOARD_DNS_OPERATION_FAILED:add_rule:access_denied"); !errors.Is(err, errWindowsNRPTAccessDenied) {
+		t.Fatalf("NRPT access denial was not classified as policy: %v", err)
 	}
 }
 
@@ -146,6 +152,20 @@ func TestWindowsResolverReportsPolicyFailureWithoutPretendingToBeReady(t *testin
 	}
 	if len(runner.requests) != 2 || runner.requests[1].Action != "clear" || runner.requests[1].InterfaceName != "tunnelboard0" {
 		t.Fatalf("partial resolver application was not cleaned: %#v", runner.requests)
+	}
+}
+
+func TestWindowsResolverTreatsNRPTAccessDenialAsPolicy(t *testing.T) {
+	runner := &fakeWindowsDNSRunner{
+		results: map[string]windowsDNSResult{},
+		errors:  map[string]error{"apply": errWindowsNRPTAccessDenied},
+	}
+	resolver := newWindowsResolver(runner)
+
+	err := resolver.Apply(windowsMetadata())
+	var policyError *service.ResolverError
+	if !errors.As(err, &policyError) || policyError.Code != "resolver_policy" || !strings.Contains(policyError.Message, "denied") {
+		t.Fatalf("unexpected NRPT access failure: %#v", err)
 	}
 }
 

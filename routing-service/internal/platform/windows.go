@@ -49,7 +49,26 @@ function Get-PolicyState {
     if (Test-Path -LiteralPath $domainPolicyPath) {
         return 'blocked'
     }
+    try {
+        Add-DnsClientNrptRule -Namespace '.probe.example.com' -NameServers @('192.0.2.53') -DisplayName 'TunnelBoard Routing Service capability probe' -Comment 'TunnelBoard read-only capability probe' -WhatIf -ErrorAction Stop 6>$null | Out-Null
+    } catch {
+        return 'blocked'
+    }
     return 'available'
+}
+
+function Get-FailureCode($record) {
+    $identifier = [string]$record.FullyQualifiedErrorId
+    if ($identifier -match 'WIN32 5') {
+        return 'access_denied'
+    }
+    if ($identifier -match 'WIN32 87') {
+        return 'invalid_parameter'
+    }
+    if ($identifier -match 'WIN32 183') {
+        return 'already_exists'
+    }
+    return 'native_error'
 }
 
 function Get-OwnedRules {
@@ -164,7 +183,7 @@ try {
     } elseif ($_.Exception.Message -eq 'TUNNELBOARD_DNS_INTERFACE_UNAVAILABLE') {
         [Console]::Error.Write('TUNNELBOARD_DNS_INTERFACE_UNAVAILABLE')
     } else {
-        [Console]::Error.Write('TUNNELBOARD_DNS_OPERATION_FAILED:' + $operation)
+        [Console]::Error.Write('TUNNELBOARD_DNS_OPERATION_FAILED:' + $operation + ':' + (Get-FailureCode $_))
     }
     exit 1
 }`
@@ -210,6 +229,7 @@ type powershellDNSRunner struct{}
 
 var errWindowsNRPTPolicy = errors.New("Windows policy prevents local NRPT rules")
 var errWindowsDNSInterfaceUnavailable = errors.New("the Windows DNS client did not register the tunnel interface in time")
+var errWindowsNRPTAccessDenied = errors.New("Windows denied access to local NRPT rules")
 
 func windowsDNSOperationError(stderr string) error {
 	if strings.Contains(stderr, "TUNNELBOARD_NRPT_POLICY_BLOCKED") {
@@ -217,6 +237,9 @@ func windowsDNSOperationError(stderr string) error {
 	}
 	if strings.Contains(stderr, "TUNNELBOARD_DNS_INTERFACE_UNAVAILABLE") {
 		return errWindowsDNSInterfaceUnavailable
+	}
+	if strings.Contains(stderr, "TUNNELBOARD_DNS_OPERATION_FAILED:add_rule:access_denied") {
+		return errWindowsNRPTAccessDenied
 	}
 	operations := map[string]string{
 		"remove_rules":    "the Windows DNS client could not remove TunnelBoard NRPT rules",
@@ -229,7 +252,15 @@ func windowsDNSOperationError(stderr string) error {
 		"probe":           "the Windows DNS client policy probe failed",
 	}
 	for operation, message := range operations {
-		if strings.Contains(stderr, "TUNNELBOARD_DNS_OPERATION_FAILED:"+operation) {
+		marker := "TUNNELBOARD_DNS_OPERATION_FAILED:" + operation + ":"
+		if offset := strings.Index(stderr, marker); offset >= 0 {
+			code := strings.TrimSpace(stderr[offset+len(marker):])
+			if separator := strings.IndexAny(code, "\r\n "); separator >= 0 {
+				code = code[:separator]
+			}
+			if code == "access_denied" || code == "invalid_parameter" || code == "already_exists" || code == "native_error" {
+				return fmt.Errorf("%s (%s)", message, code)
+			}
 			return errors.New(message)
 		}
 	}
@@ -322,6 +353,14 @@ func (resolver *windowsResolver) Apply(metadata serviceconfig.Metadata) error {
 			Code:        "resolver_unavailable",
 			Message:     "Windows DNS Client did not register the tunnel interface in time",
 			Remediation: "Retry route activation after Windows finishes registering the tunnel interface.",
+			Cause:       err,
+		}
+	}
+	if errors.Is(err, errWindowsNRPTAccessDenied) {
+		return &service.ResolverError{
+			Code:        "resolver_policy",
+			Message:     "Windows denied creation of local NRPT rules",
+			Remediation: "Ask the system administrator to allow local NRPT rules, or use only IP and CIDR routes.",
 			Cause:       err,
 		}
 	}

@@ -718,6 +718,10 @@
     } finally {
       try {
         await refreshRoutingState();
+        if (failure && updatedService && !routingServiceUpdateRequired) {
+          failureTitle = t('page_route_activation_failed');
+          failure = t('page_route_activation_failed');
+        }
       } catch (reason) {
         if (!failure) {
           failureTitle = t('page_status_refresh_failed');
