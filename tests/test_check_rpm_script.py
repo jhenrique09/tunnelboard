@@ -1,6 +1,8 @@
 import importlib.util
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -44,6 +46,21 @@ class CheckRpmScriptTestCase(unittest.TestCase):
 
     def test_preserves_a_non_lint_command_failure(self):
         self.assertEqual(CHECK_RPM.validation_exit_code(2, "rpmlint crashed"), 2)
+
+    def test_main_forces_an_available_utf8_locale_for_rpmlint(self):
+        with (
+            patch.object(CHECK_RPM.shutil, "which", return_value="/usr/bin/rpmlint"),
+            patch.object(
+                CHECK_RPM.subprocess,
+                "run",
+                return_value=SimpleNamespace(returncode=0, stdout="clean\n"),
+            ) as run,
+        ):
+            self.assertEqual(CHECK_RPM.main(["artifact.rpm"]), 0)
+
+        environment = run.call_args.kwargs["env"]
+        self.assertEqual(environment["LANG"], "C.UTF-8")
+        self.assertEqual(environment["LC_ALL"], "C.UTF-8")
 
 
 if __name__ == "__main__":

@@ -1,5 +1,7 @@
+import hashlib
 import json
 import re
+import tarfile
 import tempfile
 import unittest
 import xml.etree.ElementTree as ElementTree
@@ -11,6 +13,8 @@ from tunnelboard.native_packages import (
     PACKAGE_INFO_FILENAME,
     PRODUCT_ORIGIN,
     RELEASE_CONTACT,
+    RPM_PRIVATE_SYMBOL_REQUIRES,
+    _source_archive,
     build_windows_msi,
     build_windows_setup,
     debian_control,
@@ -24,6 +28,7 @@ from tunnelboard.native_packages import (
     stage_linux_tree,
     validate_package_sources,
     validate_payload_inventory,
+    validate_rpm_payload_digests,
     validate_requested_formats,
     verify_microsoft_bootstrapper,
     windows_package_version,
@@ -101,8 +106,16 @@ class NativePackageMetadataTestCase(unittest.TestCase):
 
         self.assertIn("Version:        1.2.0~rc.1", document)
         self.assertIn("BuildArch:      x86_64", document)
+        self.assertIn("%global __os_install_post %{nil}", document)
+        self.assertIn(
+            "verified PyInstaller payload must remain byte-for-byte unchanged",
+            document,
+        )
         self.assertIn("%global debug_package %{nil}", document)
         self.assertIn("%global _build_id_links none", document)
+        self.assertIn(
+            f"%global __requires_exclude {RPM_PRIVATE_SYMBOL_REQUIRES}", document
+        )
         self.assertIn("webkit2gtk4.1", document)
         self.assertIn("Requires:       util-linux", document)
         self.assertIn(f"URL:            {PRODUCT_ORIGIN}", document)
@@ -114,6 +127,46 @@ class NativePackageMetadataTestCase(unittest.TestCase):
         self.assertIn("--uninstall-cleanup-runtime", document)
         self.assertIn("uninstall-package", document)
         self.assertNotIn("systemctl", document)
+
+    def test_rpm_filters_only_versioned_symbols_from_bundled_pillow_libraries(self):
+        for requirement in (
+            "libjpeg-31e2ca52.so.62.4.0(LIBJPEG_6.2)(64bit)",
+            "libjpeg-f7df23c0.so.62.4.0(LIBJPEG_6.2)(64bit)",
+            "liblzma-2be87c3e.so.5.8.3(XZ_5.0)(64bit)",
+            "liblzma-d6711707.so.5.8.3(XZ_5.0)(64bit)",
+            "libpng16-abb096d5.so.16.58.0(PNG16_0)(64bit)",
+            "libpng16-5a20c924.so.16.58.0(PNG16_0)(64bit)",
+            "libtiff-fc87e79d.so.6.2.0(LIBTIFF_4.0)(64bit)",
+            "libtiff-fb36a6b9.so.6.2.0(LIBTIFF_4.0)(64bit)",
+        ):
+            with self.subTest(requirement=requirement):
+                self.assertRegex(requirement, RPM_PRIVATE_SYMBOL_REQUIRES)
+        for requirement in (
+            "libjpeg.so.62(LIBJPEG_6.2)(64bit)",
+            "libpng16-5a20c924.so.16.58.0(UNEXPECTED)(64bit)",
+            "libtiff-fb36a6b9.so.6.2.1(LIBTIFF_4.0)(64bit)",
+        ):
+            with self.subTest(requirement=requirement):
+                self.assertNotRegex(requirement, RPM_PRIVATE_SYMBOL_REQUIRES)
+
+    def test_rpm_payload_digest_validation_rejects_build_mutation(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            staged = Path(temporary)
+            payload = staged / "usr/lib64/tunnelboard/TunnelBoard"
+            payload.parent.mkdir(parents=True)
+            payload.write_bytes(b"verified application")
+            digest = hashlib.sha256(payload.read_bytes()).hexdigest()
+            inventory = f"/usr/lib64/tunnelboard/TunnelBoard\t{digest}\n"
+
+            validate_rpm_payload_digests(staged, inventory)
+
+            with self.assertRaisesRegex(
+                TunnelBoardError, "modified its verified payload"
+            ):
+                validate_rpm_payload_digests(
+                    staged,
+                    "/usr/lib64/tunnelboard/TunnelBoard\t" + "0" * 64 + "\n",
+                )
 
     def test_rpmlint_filters_only_reviewed_frozen_payload_findings(self):
         configuration = (
@@ -325,6 +378,86 @@ class NativePackagePayloadTestCase(unittest.TestCase):
 
         packaged = destination / "usr/lib64/tunnelboard/_internal/libexample.so.1"
         self.assertEqual(packaged.stat().st_mode & 0o777, 0o755)
+
+    def test_rpm_staging_hardlinks_identical_files_without_changing_content(self):
+        first = self.bundle / "_internal/first.dat"
+        second = self.bundle / "_internal/second.dat"
+        first.write_bytes(b"duplicate payload")
+        second.write_bytes(b"duplicate payload")
+        first.chmod(0o644)
+        second.chmod(0o644)
+        destination = self.root / "rpm-rootfs"
+
+        stage_linux_tree(
+            root=ROOT,
+            bundle=self.bundle,
+            destination=destination,
+            package_format="rpm",
+            version="1.2.3",
+            target="linux-x86_64",
+            source_commit="a" * 40,
+        )
+
+        packaged_first = destination / "usr/lib64/tunnelboard/_internal/first.dat"
+        packaged_second = destination / "usr/lib64/tunnelboard/_internal/second.dat"
+        self.assertEqual(packaged_first.read_bytes(), b"duplicate payload")
+        self.assertEqual(packaged_first.stat().st_ino, packaged_second.stat().st_ino)
+
+    def test_rpm_staging_does_not_hardlink_across_install_partitions(self):
+        internal_icon = self.bundle / "_internal/icons/tunnelboard.png"
+        internal_icon.parent.mkdir(parents=True)
+        internal_icon.write_bytes(
+            (ROOT / "packaging/icons/tunnelboard.png").read_bytes()
+        )
+        destination = self.root / "rpm-rootfs"
+
+        stage_linux_tree(
+            root=ROOT,
+            bundle=self.bundle,
+            destination=destination,
+            package_format="rpm",
+            version="1.2.3",
+            target="linux-x86_64",
+            source_commit="a" * 40,
+        )
+
+        packaged_internal = (
+            destination
+            / "usr/lib64/tunnelboard/_internal/icons/tunnelboard.png"
+        )
+        packaged_system = (
+            destination
+            / "usr/share/icons/hicolor/512x512/apps/app.tunnelboard.desktop.png"
+        )
+        self.assertEqual(packaged_internal.read_bytes(), packaged_system.read_bytes())
+        self.assertNotEqual(
+            packaged_internal.stat().st_ino,
+            packaged_system.stat().st_ino,
+        )
+
+    def test_rpm_source_archive_preserves_staged_hardlinks(self):
+        source = self.root / "source"
+        source.mkdir()
+        first = source / "first.dat"
+        second = source / "second.dat"
+        first.write_bytes(b"duplicate payload")
+        second.hardlink_to(first)
+        archive_directory = self.root / "archives"
+        archive_directory.mkdir()
+
+        archive = _source_archive(source, archive_directory, "1.2.3")
+
+        with tarfile.open(archive, "r:gz") as packaged:
+            members = {
+                member.name: member
+                for member in packaged.getmembers()
+                if member.isfile() or member.islnk()
+            }
+        self.assertEqual(len(members), 2)
+        self.assertEqual(
+            sum(member.islnk() for member in members.values()),
+            1,
+        )
 
     def test_linux_staging_materializes_an_empty_gdkpixbuf_loader_cache(self):
         cache = self.bundle / "_internal/lib/gdk-pixbuf/loaders.cache"

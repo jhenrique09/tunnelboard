@@ -494,6 +494,7 @@ Load command 9
             rpm_job = source.split("container: fedora:44", 1)[1]
             with self.subTest(workflow=name):
                 self.assertIn("python3-devel python3-pip", rpm_job)
+                self.assertIn("glibc-langpack-en", rpm_job)
                 self.assertIn("python3 -m venv .venv", rpm_job)
                 self.assertIn(
                     '.venv/bin/python -m pip install -e ".[desktop,packaging]"',

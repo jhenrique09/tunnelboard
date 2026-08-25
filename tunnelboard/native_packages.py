@@ -52,6 +52,12 @@ RPM_DEPENDENCIES = (
     "systemd-resolved",
     "util-linux",
 )
+RPM_PRIVATE_SYMBOL_REQUIRES = (
+    r"^(libjpeg-[0-9a-f]+[.]so[.]62[.]4[.]0[(]LIBJPEG_6[.]2[)]|"
+    r"liblzma-[0-9a-f]+[.]so[.]5[.]8[.]3[(]XZ_5[.]0[)]|"
+    r"libpng16-[0-9a-f]+[.]so[.]16[.]58[.]0[(]PNG16_0[)]|"
+    r"libtiff-[0-9a-f]+[.]so[.]6[.]2[.]0[(]LIBTIFF_4[.]0[)])[(]64bit[)]$"
+)
 FORBIDDEN_PACKAGE_ACTIONS = (
     "<serviceinstall",
     "<servicecontrol",
@@ -319,6 +325,39 @@ def _write_linux_metainfo(source: Path, destination: Path, package_format: str) 
     tree.write(destination, encoding="utf-8", xml_declaration=True)
 
 
+def _deduplicate_regular_files(root: Path) -> None:
+    groups: dict[tuple[int, int], list[Path]] = {}
+    for candidate in sorted(root.rglob("*")):
+        if not candidate.is_file() or candidate.is_symlink():
+            continue
+        metadata = candidate.stat()
+        if metadata.st_size == 0:
+            continue
+        signature = (metadata.st_size, metadata.st_mode & 0o7777)
+        groups.setdefault(signature, []).append(candidate)
+    for candidates in groups.values():
+        if len(candidates) < 2:
+            continue
+        originals: dict[str, Path] = {}
+        for candidate in candidates:
+            digest = file_sha256(candidate)
+            original = originals.setdefault(digest, candidate)
+            if original == candidate:
+                continue
+            temporary = candidate.with_name(f".{candidate.name}.tunnelboard-link")
+            if os.path.lexists(temporary):
+                raise TunnelBoardError("RPM payload hardlink staging is unsafe")
+            try:
+                os.link(original, temporary)
+                os.replace(temporary, candidate)
+            except OSError as error:
+                if os.path.lexists(temporary):
+                    temporary.unlink()
+                raise TunnelBoardError(
+                    "could not deduplicate the RPM payload"
+                ) from error
+
+
 def stage_linux_tree(
     *,
     root: Path,
@@ -414,6 +453,7 @@ def stage_linux_tree(
         licenses = destination / "usr/share/licenses/tunnelboard"
         licenses.mkdir(parents=True)
         shutil.copy2(root / "packaging/linux/LICENSE.txt", licenses / "LICENSE.txt")
+        _deduplicate_regular_files(app)
     return tuple(
         "/" + item.relative_to(destination).as_posix()
         for item in sorted(destination.rglob("*"))
@@ -473,8 +513,11 @@ def rpm_spec(*, version: str, architecture: str, source_name: str) -> str:
     requires = "\n".join(f"Requires:       {name}" for name in RPM_DEPENDENCIES)
     uninstall = linux_uninstall_script(library_directory="lib64").splitlines()
     uninstall_body = "\n".join(uninstall[1:])
-    return f"""%global debug_package %{{nil}}
+    return f"""# The verified PyInstaller payload must remain byte-for-byte unchanged.
+%global __os_install_post %{{nil}}
+%global debug_package %{{nil}}
 %global _build_id_links none
+%global __requires_exclude {RPM_PRIVATE_SYMBOL_REQUIRES}
 
 Name:           tunnelboard
 Version:        {rpm_package_version(version)}
@@ -513,6 +556,23 @@ cp -a usr %{{buildroot}}/
 * Mon Aug 24 2026 TunnelBoard Release Engineering <{RELEASE_CONTACT}> - {rpm_package_version(version)}-1
 - Publish the native TunnelBoard desktop package.
 """
+
+
+def validate_rpm_payload_digests(staged: Path, query_output: str) -> None:
+    """Ensure every regular staged file has the same SHA-256 in the RPM."""
+
+    packaged: dict[str, str] = {}
+    for line in query_output.splitlines():
+        name, separator, digest = line.partition("\t")
+        if not separator or not name or name in packaged:
+            raise TunnelBoardError("RPM file digest inventory is malformed")
+        packaged[name] = digest
+    for item in staged.rglob("*"):
+        if not item.is_file() or item.is_symlink():
+            continue
+        name = "/" + item.relative_to(staged).as_posix()
+        if packaged.get(name) != file_sha256(item):
+            raise TunnelBoardError(f"RPM modified its verified payload: {name}")
 
 
 def _linux_metadata_checks(root: Path, staged: Path) -> None:
@@ -601,11 +661,9 @@ def build_deb(
 
 def _source_archive(source: Path, staged: Path, version: str) -> Path:
     directory_name = f"tunnelboard-{rpm_package_version(version)}"
-    source_root = staged / directory_name
-    shutil.copytree(source, source_root, symlinks=True)
     archive = staged / f"{directory_name}.tar.gz"
     with tarfile.open(archive, "w:gz", format=tarfile.PAX_FORMAT) as output:
-        output.add(source_root, arcname=directory_name, recursive=True)
+        output.add(source, arcname=directory_name, recursive=True)
     return archive
 
 
@@ -665,6 +723,27 @@ def build_rpm(
             f"tunnelboard-{rpm_package_version(version)}-1.{architecture}.rpm"
         )
         shutil.copy2(built[0], artifact)
+        digest_inventory = run_captured(
+            [
+                rpm,
+                "-qp",
+                "--queryformat",
+                "[%{FILENAMES}\t%{FILEDIGESTS}\n]",
+                str(artifact),
+            ],
+            cwd=root,
+        )
+        validate_rpm_payload_digests(rootfs, digest_inventory)
+        requirements = run_captured(
+            [rpm, "-qp", "--requires", str(artifact)], cwd=root
+        ).splitlines()
+        if any(
+            re.fullmatch(RPM_PRIVATE_SYMBOL_REQUIRES, item)
+            for item in requirements
+        ):
+            raise TunnelBoardError(
+                "RPM retained a private bundled library symbol requirement"
+            )
         signed = False
         if not unsigned:
             signer = os.environ.get("TUNNELBOARD_RPM_GPG_NAME")
