@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import subprocess
@@ -59,9 +60,12 @@ def main(arguments: Sequence[str] | None = None) -> int:
         *package_arguments,
     ]
     try:
+        environment = dict(os.environ)
+        environment.update({"LANG": "C.UTF-8", "LC_ALL": "C.UTF-8"})
         result = subprocess.run(
             command,
             cwd=ROOT,
+            env=environment,
             check=False,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,

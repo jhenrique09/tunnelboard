@@ -237,7 +237,7 @@ jobs:
     container: fedora:44
     steps:
       - name: Install Fedora native package toolchain
-        run: dnf install --assumeyes appstream binutils desktop-file-utils gcc gcc-c++ git gobject-introspection-devel gtk3-devel libayatana-appindicator-gtk3-devel patchelf python3-devel python3-pip rpm-build rpm-sign rpmlint tar gzip webkit2gtk4.1-devel xorg-x11-server-Xvfb
+        run: dnf install --assumeyes appstream binutils desktop-file-utils gcc gcc-c++ git glibc-langpack-en gobject-introspection-devel gtk3-devel libayatana-appindicator-gtk3-devel patchelf python3-devel python3-pip rpm-build rpm-sign rpmlint tar gzip webkit2gtk4.1-devel xorg-x11-server-Xvfb
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Trust the mounted checkout in the Fedora container
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"

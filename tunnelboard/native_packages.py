@@ -325,6 +325,39 @@ def _write_linux_metainfo(source: Path, destination: Path, package_format: str) 
     tree.write(destination, encoding="utf-8", xml_declaration=True)
 
 
+def _deduplicate_regular_files(root: Path) -> None:
+    groups: dict[tuple[int, int], list[Path]] = {}
+    for candidate in sorted(root.rglob("*")):
+        if not candidate.is_file() or candidate.is_symlink():
+            continue
+        metadata = candidate.stat()
+        if metadata.st_size == 0:
+            continue
+        signature = (metadata.st_size, metadata.st_mode & 0o7777)
+        groups.setdefault(signature, []).append(candidate)
+    for candidates in groups.values():
+        if len(candidates) < 2:
+            continue
+        originals: dict[str, Path] = {}
+        for candidate in candidates:
+            digest = file_sha256(candidate)
+            original = originals.setdefault(digest, candidate)
+            if original == candidate:
+                continue
+            temporary = candidate.with_name(f".{candidate.name}.tunnelboard-link")
+            if os.path.lexists(temporary):
+                raise TunnelBoardError("RPM payload hardlink staging is unsafe")
+            try:
+                os.link(original, temporary)
+                os.replace(temporary, candidate)
+            except OSError as error:
+                if os.path.lexists(temporary):
+                    temporary.unlink()
+                raise TunnelBoardError(
+                    "could not deduplicate the RPM payload"
+                ) from error
+
+
 def stage_linux_tree(
     *,
     root: Path,
@@ -420,6 +453,7 @@ def stage_linux_tree(
         licenses = destination / "usr/share/licenses/tunnelboard"
         licenses.mkdir(parents=True)
         shutil.copy2(root / "packaging/linux/LICENSE.txt", licenses / "LICENSE.txt")
+        _deduplicate_regular_files(destination)
     return tuple(
         "/" + item.relative_to(destination).as_posix()
         for item in sorted(destination.rglob("*"))
@@ -627,11 +661,9 @@ def build_deb(
 
 def _source_archive(source: Path, staged: Path, version: str) -> Path:
     directory_name = f"tunnelboard-{rpm_package_version(version)}"
-    source_root = staged / directory_name
-    shutil.copytree(source, source_root, symlinks=True)
     archive = staged / f"{directory_name}.tar.gz"
     with tarfile.open(archive, "w:gz", format=tarfile.PAX_FORMAT) as output:
-        output.add(source_root, arcname=directory_name, recursive=True)
+        output.add(source, arcname=directory_name, recursive=True)
     return archive
 
 

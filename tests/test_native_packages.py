@@ -1,6 +1,7 @@
 import hashlib
 import json
 import re
+import tarfile
 import tempfile
 import unittest
 import xml.etree.ElementTree as ElementTree
@@ -13,6 +14,7 @@ from tunnelboard.native_packages import (
     PRODUCT_ORIGIN,
     RELEASE_CONTACT,
     RPM_PRIVATE_SYMBOL_REQUIRES,
+    _source_archive,
     build_windows_msi,
     build_windows_setup,
     debian_control,
@@ -376,6 +378,54 @@ class NativePackagePayloadTestCase(unittest.TestCase):
 
         packaged = destination / "usr/lib64/tunnelboard/_internal/libexample.so.1"
         self.assertEqual(packaged.stat().st_mode & 0o777, 0o755)
+
+    def test_rpm_staging_hardlinks_identical_files_without_changing_content(self):
+        first = self.bundle / "_internal/first.dat"
+        second = self.bundle / "_internal/second.dat"
+        first.write_bytes(b"duplicate payload")
+        second.write_bytes(b"duplicate payload")
+        first.chmod(0o644)
+        second.chmod(0o644)
+        destination = self.root / "rpm-rootfs"
+
+        stage_linux_tree(
+            root=ROOT,
+            bundle=self.bundle,
+            destination=destination,
+            package_format="rpm",
+            version="1.2.3",
+            target="linux-x86_64",
+            source_commit="a" * 40,
+        )
+
+        packaged_first = destination / "usr/lib64/tunnelboard/_internal/first.dat"
+        packaged_second = destination / "usr/lib64/tunnelboard/_internal/second.dat"
+        self.assertEqual(packaged_first.read_bytes(), b"duplicate payload")
+        self.assertEqual(packaged_first.stat().st_ino, packaged_second.stat().st_ino)
+
+    def test_rpm_source_archive_preserves_staged_hardlinks(self):
+        source = self.root / "source"
+        source.mkdir()
+        first = source / "first.dat"
+        second = source / "second.dat"
+        first.write_bytes(b"duplicate payload")
+        second.hardlink_to(first)
+        archive_directory = self.root / "archives"
+        archive_directory.mkdir()
+
+        archive = _source_archive(source, archive_directory, "1.2.3")
+
+        with tarfile.open(archive, "r:gz") as packaged:
+            members = {
+                member.name: member
+                for member in packaged.getmembers()
+                if member.isfile() or member.islnk()
+            }
+        self.assertEqual(len(members), 2)
+        self.assertEqual(
+            sum(member.islnk() for member in members.values()),
+            1,
+        )
 
     def test_linux_staging_materializes_an_empty_gdkpixbuf_loader_cache(self):
         cache = self.bundle / "_internal/lib/gdk-pixbuf/loaders.cache"
