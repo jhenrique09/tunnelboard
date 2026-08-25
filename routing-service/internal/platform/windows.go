@@ -26,6 +26,7 @@ import (
 	"github.com/tunnelboard/tunnelboard/routing-service/internal/state"
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/svc"
+	"golang.org/x/sys/windows/svc/mgr"
 )
 
 const windowsPipe = `\\.\pipe\TunnelBoardRoutingService`
@@ -370,6 +371,9 @@ func InstallService(options InstallOptions) (resultErr error) {
 	}()
 	if installed {
 		_ = windowsCommand(`C:\Windows\System32\sc.exe`, "stop", install.WindowsService)
+		if err := waitForWindowsServiceStopped(20 * time.Second); err != nil {
+			return err
+		}
 	}
 	if err := install.CopyProtected(options.SourceService, layout.ServiceExecutable); err != nil {
 		return err
@@ -509,6 +513,40 @@ func windowsCommand(executable string, arguments ...string) error {
 	command.Stdout = nil
 	command.Stderr = nil
 	return command.Run()
+}
+
+func waitForWindowsServiceState(timeout time.Duration, probe func() (svc.State, error)) error {
+	deadline := time.Now().Add(timeout)
+	for {
+		current, err := probe()
+		if err != nil {
+			return err
+		}
+		if current == svc.Stopped {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return errors.New("the routing service did not stop before its update")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+func waitForWindowsServiceStopped(timeout time.Duration) error {
+	manager, err := mgr.Connect()
+	if err != nil {
+		return fmt.Errorf("open Windows service manager: %w", err)
+	}
+	defer manager.Disconnect()
+	serviceHandle, err := manager.OpenService(install.WindowsService)
+	if err != nil {
+		return fmt.Errorf("open routing service: %w", err)
+	}
+	defer serviceHandle.Close()
+	return waitForWindowsServiceState(timeout, func() (svc.State, error) {
+		status, queryErr := serviceHandle.Query()
+		return status.State, queryErr
+	})
 }
 
 var impersonateNamedPipeClient = windows.NewLazySystemDLL("advapi32.dll").NewProc("ImpersonateNamedPipeClient")

@@ -7,8 +7,10 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/svc"
 )
 
 func TestWindowsPipeAllowsTheRestrictedServiceAndInstallationOwner(t *testing.T) {
@@ -51,5 +53,21 @@ func TestWindowsPipeRetriesCancelledAndEarlyClosedAccepts(t *testing.T) {
 	}
 	if recoverableWindowsPipeAcceptError(windows.ERROR_ACCESS_DENIED) {
 		t.Fatal("pipe access denial was treated as recoverable")
+	}
+}
+
+func TestWindowsUpdateWaitsUntilTheExistingServiceStops(t *testing.T) {
+	states := []svc.State{svc.StopPending, svc.StopPending, svc.Stopped}
+	probes := 0
+	err := waitForWindowsServiceState(time.Second, func() (svc.State, error) {
+		state := states[probes]
+		probes++
+		return state, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if probes != len(states) {
+		t.Fatalf("unexpected service state probes: %d", probes)
 	}
 }

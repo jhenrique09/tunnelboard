@@ -10,7 +10,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from tunnelboard.app_paths import ApplicationPaths, RuntimeEnvironment
-from tunnelboard.errors import TunnelBoardError
+from tunnelboard.errors import ServiceSetupError, TunnelBoardError
 from tunnelboard.routing_service import (
     RoutingServiceClient,
     _WindowsPipeConnection,
@@ -302,6 +302,34 @@ class RoutingServiceClientTestCase(unittest.TestCase):
         self.assertEqual(staged["sing_box"], b"sing-box")
         marker = json.loads(installation_marker_path(self.settings).read_text())
         self.assertEqual(marker["service_protocol_version"], 1)
+
+    def test_native_installer_failure_reports_its_exit_code(self):
+        with (
+            patch("tunnelboard.app_paths.platform.system", return_value="Darwin"),
+            patch("tunnelboard.routing_service.platform.machine", return_value="arm64"),
+            patch(
+                "tunnelboard.routing_service._owner_identity",
+                return_value=("501", 0),
+            ),
+            patch(
+                "tunnelboard.routing_service._run_elevated",
+                return_value=subprocess.CompletedProcess([], 7, "", ""),
+            ),
+            patch(
+                "tunnelboard.routing_service.RoutingServiceClient",
+                return_value=SimpleNamespace(available=lambda: False),
+            ),
+        ):
+            self.write_resources()
+            with self.assertRaisesRegex(
+                ServiceSetupError, "native installer exited with code 7"
+            ):
+                install_routing_service(
+                    self.settings,
+                    paths=self.paths,
+                    system="Darwin",
+                    wait_timeout=0,
+                )
 
 
 if __name__ == "__main__":

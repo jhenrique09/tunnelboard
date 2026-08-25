@@ -752,7 +752,11 @@ def install_routing_service(
             session=session,
         )
     if result.returncode != 0:
-        detail = (result.stderr or result.stdout or "authorization was cancelled").strip()
+        detail = (
+            result.stderr
+            or result.stdout
+            or f"native installer exited with code {result.returncode}"
+        ).strip()
         raise ServiceSetupError(f"routing-service installation failed: {detail}")
     deadline = time.monotonic() + wait_timeout
     while time.monotonic() < deadline:
