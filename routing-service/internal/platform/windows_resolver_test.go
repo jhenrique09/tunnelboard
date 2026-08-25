@@ -24,18 +24,23 @@ func TestWindowsDNSUsesOwnedNRPTRulesAndTheTunnelInterface(t *testing.T) {
 	if !strings.Contains(windowsDNSScript, "$attempts = if ($wait) { 50 } else { 1 }") || !strings.Contains(windowsDNSScript, "Start-Sleep -Milliseconds 100") {
 		t.Fatal("Windows resolver does not wait for DNS Client to register the tunnel interface")
 	}
-	if !strings.Contains(windowsDNSScript, "-WhatIf") || !strings.Contains(windowsDNSScript, ".probe.example.com") || !strings.Contains(windowsDNSScript, "} *> $null") {
-		t.Fatal("Windows resolver does not probe local NRPT write capability without changing state")
+	if strings.Contains(windowsDNSScript, "Add-DnsClientNrptRule") || strings.Contains(windowsDNSScript, "Remove-DnsClientNrptRule") {
+		t.Fatal("Windows resolver still depends on the failing NRPT WMI mutation methods")
 	}
-	if !strings.Contains(windowsDNSScript, "$request.action -eq 'probe'") {
-		t.Fatal("Windows resolver runs its capability probe during mutating or cleanup actions")
+	for _, expected := range []string{"Dnscache\\Parameters\\DnsPolicyConfig", "GenericDNSServers", "ConfigOptions", "MultiString", "$offset += 50"} {
+		if !strings.Contains(windowsDNSScript, expected) {
+			t.Fatalf("Windows resolver registry rules omit %s", expected)
+		}
+	}
+	if !strings.Contains(windowsDNSScript, "Assert-ServiceIdentity") || !strings.Contains(windowsDNSScript, "S-1-5-18") {
+		t.Fatal("Windows resolver mutations do not verify the routing service identity")
 	}
 	for marker, expected := range map[string]string{
 		"remove_rules":    "remove TunnelBoard NRPT rules",
 		"reset_interface": "reset the tunnel interface",
 		"wait_interface":  "inspect the tunnel interface",
 		"set_interface":   "configure the tunnel interface",
-		"add_rule":        "add a TunnelBoard NRPT rule",
+		"write_rules":     "write TunnelBoard NRPT rules",
 		"verify_rules":    "verify TunnelBoard NRPT rules",
 		"clear_cache":     "clear its cache",
 	} {
@@ -44,8 +49,11 @@ func TestWindowsDNSUsesOwnedNRPTRulesAndTheTunnelInterface(t *testing.T) {
 			t.Fatalf("unexpected %s diagnostic: %v", marker, err)
 		}
 	}
-	if err := windowsDNSOperationError("TUNNELBOARD_DNS_OPERATION_FAILED:add_rule:access_denied"); !errors.Is(err, errWindowsNRPTAccessDenied) {
+	if err := windowsDNSOperationError("TUNNELBOARD_DNS_OPERATION_FAILED:write_rules:access_denied"); !errors.Is(err, errWindowsNRPTAccessDenied) {
 		t.Fatalf("NRPT access denial was not classified: %v", err)
+	}
+	if err := windowsDNSOperationError("TUNNELBOARD_DNS_SERVICE_IDENTITY_INVALID"); !errors.Is(err, errWindowsDNSServiceIdentity) {
+		t.Fatalf("routing service identity failure was not classified: %v", err)
 	}
 	if !strings.Contains(windowsDNSScript, "0x80041003") || !strings.Contains(windowsDNSScript, "PermissionDenied") {
 		t.Fatal("WMI access denial is not classified from its native error metadata")
@@ -172,6 +180,20 @@ func TestWindowsResolverKeepsNRPTAccessDenialSeparateFromPolicy(t *testing.T) {
 	var permissionError *service.ResolverError
 	if !errors.As(err, &permissionError) || permissionError.Code != "resolver_permission" || !strings.Contains(permissionError.Message, "denied") {
 		t.Fatalf("unexpected NRPT access failure: %#v", err)
+	}
+}
+
+func TestWindowsResolverReportsInvalidServiceIdentityAsPermissionFailure(t *testing.T) {
+	runner := &fakeWindowsDNSRunner{
+		results: map[string]windowsDNSResult{},
+		errors:  map[string]error{"apply": errWindowsDNSServiceIdentity},
+	}
+	resolver := newWindowsResolver(runner)
+
+	err := resolver.Apply(windowsMetadata())
+	var permissionError *service.ResolverError
+	if !errors.As(err, &permissionError) || permissionError.Code != "resolver_permission" || !strings.Contains(permissionError.Remediation, "repair") {
+		t.Fatalf("unexpected routing service identity failure: %#v", err)
 	}
 }
 

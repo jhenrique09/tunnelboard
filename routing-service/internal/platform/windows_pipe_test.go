@@ -32,6 +32,28 @@ func TestWindowsImpersonationWorkStaysOnOneOSThread(t *testing.T) {
 	}
 }
 
+func TestWindowsPrivilegedWorkClearsThreadImpersonation(t *testing.T) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	if err := windows.ImpersonateSelf(windows.SecurityImpersonation); err != nil {
+		t.Fatal(err)
+	}
+	if err := withoutThreadImpersonation(func() error {
+		var token windows.Token
+		err := windows.OpenThreadToken(windows.CurrentThread(), windows.TOKEN_QUERY, true, &token)
+		if err == nil {
+			token.Close()
+			return errors.New("privileged work retained a thread impersonation token")
+		}
+		if !errors.Is(err, windows.ERROR_NO_TOKEN) {
+			return err
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestWindowsPipeAllowsTheRestrictedServiceAndInstallationOwner(t *testing.T) {
 	owner := "S-1-5-21-1-2-3-1001"
 	serviceSID := "S-1-5-80-1-2-3-4-5"

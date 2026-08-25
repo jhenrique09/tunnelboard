@@ -40,10 +40,10 @@ $request = [Console]::In.ReadToEnd() | ConvertFrom-Json
 $ownedDisplayName = 'TunnelBoard Routing Service'
 $ownedComment = 'Managed by TunnelBoard Routing Service'
 $domainPolicyPath = 'HKLM:\Software\Policies\Microsoft\Windows NT\DNSClient\DnsPolicyConfig'
+$localPolicyPath = 'HKLM:\SYSTEM\CurrentControlSet\Services\Dnscache\Parameters\DnsPolicyConfig'
 
 function Get-PolicyState {
-    if (-not (Get-Command Add-DnsClientNrptRule -ErrorAction SilentlyContinue) -or
-        -not (Get-Command Get-DnsClientNrptPolicy -ErrorAction SilentlyContinue) -or
+    if (-not (Get-Command Get-DnsClientNrptPolicy -ErrorAction SilentlyContinue) -or
         -not (Get-Command Set-DnsClientServerAddress -ErrorAction SilentlyContinue)) {
         return 'unavailable'
     }
@@ -53,14 +53,10 @@ function Get-PolicyState {
     return 'available'
 }
 
-function Test-NRPTWriteAccess {
-    try {
-        & {
-            Add-DnsClientNrptRule -Namespace '.probe.example.com' -NameServers @('192.0.2.53') -DisplayName 'TunnelBoard Routing Service capability probe' -Comment 'TunnelBoard read-only capability probe' -WhatIf -ErrorAction Stop
-        } *> $null
-        return $true
-    } catch {
-        return $false
+function Assert-ServiceIdentity {
+    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    if ($null -eq $identity.User -or $identity.User.Value -ne 'S-1-5-18') {
+        throw 'TUNNELBOARD_DNS_SERVICE_IDENTITY_INVALID'
     }
 }
 
@@ -80,17 +76,38 @@ function Get-FailureCode($record) {
 }
 
 function Get-OwnedRules {
-    if (-not (Get-Command Get-DnsClientNrptRule -ErrorAction SilentlyContinue)) {
+    if (-not (Test-Path -LiteralPath $localPolicyPath)) {
         return @()
     }
-    return @(Get-DnsClientNrptRule -ErrorAction Stop | Where-Object {
-        $_.DisplayName -eq $ownedDisplayName -and $_.Comment -eq $ownedComment
+    return @(Get-ChildItem -LiteralPath $localPolicyPath -ErrorAction Stop | Where-Object {
+        $_.GetValue('DisplayName') -eq $ownedDisplayName -and $_.GetValue('Comment') -eq $ownedComment
     })
 }
 
 function Remove-OwnedRules {
     foreach ($rule in @(Get-OwnedRules)) {
-        Remove-DnsClientNrptRule -Name $rule.Name -Force -ErrorAction Stop
+        Remove-Item -LiteralPath $rule.PSPath -Recurse -Force -ErrorAction Stop
+    }
+}
+
+function Add-OwnedRules {
+    $domains = @($request.domains)
+    if ($domains.Count -eq 0) {
+        return
+    }
+    New-Item -Path $localPolicyPath -Force -ErrorAction Stop | Out-Null
+    for ($offset = 0; $offset -lt $domains.Count; $offset += 50) {
+        $last = [Math]::Min($offset + 49, $domains.Count - 1)
+        $namespaces = [string[]]@($domains[$offset..$last] | ForEach-Object { '.' + $_.Trim('.') })
+        $ruleName = '{' + [Guid]::NewGuid().ToString() + '}'
+        $rulePath = Join-Path $localPolicyPath $ruleName
+        New-Item -Path $rulePath -Force -ErrorAction Stop | Out-Null
+        New-ItemProperty -LiteralPath $rulePath -Name 'DisplayName' -PropertyType String -Value $ownedDisplayName -Force -ErrorAction Stop | Out-Null
+        New-ItemProperty -LiteralPath $rulePath -Name 'Comment' -PropertyType String -Value $ownedComment -Force -ErrorAction Stop | Out-Null
+        New-ItemProperty -LiteralPath $rulePath -Name 'Version' -PropertyType DWord -Value 1 -Force -ErrorAction Stop | Out-Null
+        New-ItemProperty -LiteralPath $rulePath -Name 'Name' -PropertyType MultiString -Value $namespaces -Force -ErrorAction Stop | Out-Null
+        New-ItemProperty -LiteralPath $rulePath -Name 'GenericDNSServers' -PropertyType String -Value $request.resolver_address -Force -ErrorAction Stop | Out-Null
+        New-ItemProperty -LiteralPath $rulePath -Name 'ConfigOptions' -PropertyType DWord -Value 8 -Force -ErrorAction Stop | Out-Null
     }
 }
 
@@ -134,13 +151,11 @@ function Test-EffectiveRules {
 $operation = 'probe'
 try {
     $policyState = Get-PolicyState
-    if ($request.action -eq 'probe' -and $policyState -eq 'available' -and -not (Test-NRPTWriteAccess)) {
-        $policyState = 'blocked'
-    }
     switch ($request.action) {
         'probe' {
         }
         'clear' {
+            Assert-ServiceIdentity
             $operation = 'remove_rules'
             Remove-OwnedRules
             $operation = 'reset_interface'
@@ -152,6 +167,7 @@ try {
             Clear-DnsClientCache -ErrorAction Stop
         }
         'apply' {
+            Assert-ServiceIdentity
             if (@($request.domains).Count -gt 0 -and $policyState -ne 'available') {
                 throw 'TUNNELBOARD_NRPT_POLICY_BLOCKED'
             }
@@ -164,11 +180,8 @@ try {
             }
             $operation = 'set_interface'
             Set-DnsClientServerAddress -InterfaceIndex $configuration.InterfaceIndex -ServerAddresses @($request.resolver_address) -ErrorAction Stop
-            foreach ($domain in @($request.domains)) {
-                $operation = 'add_rule'
-                $namespace = '.' + $domain.Trim('.')
-                Add-DnsClientNrptRule -Namespace $namespace -NameServers @($request.resolver_address) -DisplayName $ownedDisplayName -Comment $ownedComment -ErrorAction Stop | Out-Null
-            }
+            $operation = 'write_rules'
+            Add-OwnedRules
             $operation = 'verify_rules'
             if (-not (Test-InterfaceDNS) -or -not (Test-EffectiveRules)) {
                 throw 'TUNNELBOARD_NRPT_POLICY_BLOCKED'
@@ -193,6 +206,8 @@ try {
         [Console]::Error.Write('TUNNELBOARD_NRPT_POLICY_BLOCKED')
     } elseif ($_.Exception.Message -eq 'TUNNELBOARD_DNS_INTERFACE_UNAVAILABLE') {
         [Console]::Error.Write('TUNNELBOARD_DNS_INTERFACE_UNAVAILABLE')
+    } elseif ($_.Exception.Message -eq 'TUNNELBOARD_DNS_SERVICE_IDENTITY_INVALID') {
+        [Console]::Error.Write('TUNNELBOARD_DNS_SERVICE_IDENTITY_INVALID')
     } else {
         [Console]::Error.Write('TUNNELBOARD_DNS_OPERATION_FAILED:' + $operation + ':' + (Get-FailureCode $_))
     }
@@ -241,6 +256,7 @@ type powershellDNSRunner struct{}
 var errWindowsNRPTPolicy = errors.New("Windows policy prevents local NRPT rules")
 var errWindowsDNSInterfaceUnavailable = errors.New("the Windows DNS client did not register the tunnel interface in time")
 var errWindowsNRPTAccessDenied = errors.New("Windows denied access to local NRPT rules")
+var errWindowsDNSServiceIdentity = errors.New("the Windows DNS client helper is not running as the routing service")
 
 func windowsDNSOperationError(stderr string) error {
 	if strings.Contains(stderr, "TUNNELBOARD_NRPT_POLICY_BLOCKED") {
@@ -249,7 +265,11 @@ func windowsDNSOperationError(stderr string) error {
 	if strings.Contains(stderr, "TUNNELBOARD_DNS_INTERFACE_UNAVAILABLE") {
 		return errWindowsDNSInterfaceUnavailable
 	}
-	if strings.Contains(stderr, "TUNNELBOARD_DNS_OPERATION_FAILED:add_rule:access_denied") {
+	if strings.Contains(stderr, "TUNNELBOARD_DNS_SERVICE_IDENTITY_INVALID") {
+		return errWindowsDNSServiceIdentity
+	}
+	if strings.Contains(stderr, "TUNNELBOARD_DNS_OPERATION_FAILED:write_rules:access_denied") ||
+		strings.Contains(stderr, "TUNNELBOARD_DNS_OPERATION_FAILED:add_rule:access_denied") {
 		return errWindowsNRPTAccessDenied
 	}
 	operations := map[string]string{
@@ -257,7 +277,7 @@ func windowsDNSOperationError(stderr string) error {
 		"reset_interface": "the Windows DNS client could not reset the tunnel interface",
 		"wait_interface":  "the Windows DNS client could not inspect the tunnel interface",
 		"set_interface":   "the Windows DNS client could not configure the tunnel interface",
-		"add_rule":        "the Windows DNS client could not add a TunnelBoard NRPT rule",
+		"write_rules":     "the Windows DNS client could not write TunnelBoard NRPT rules",
 		"verify_rules":    "the Windows DNS client could not verify TunnelBoard NRPT rules",
 		"clear_cache":     "the Windows DNS client could not clear its cache",
 		"probe":           "the Windows DNS client policy probe failed",
@@ -294,8 +314,16 @@ func (powershellDNSRunner) Run(request windowsDNSRequest) (windowsDNSResult, err
 	command.Stdin = bytes.NewReader(raw)
 	var stderr bytes.Buffer
 	command.Stderr = &stderr
-	output, err := command.Output()
+	var output []byte
+	err = withoutThreadImpersonation(func() error {
+		var commandErr error
+		output, commandErr = command.Output()
+		return commandErr
+	})
 	if err != nil {
+		if stderr.Len() == 0 {
+			return windowsDNSResult{}, fmt.Errorf("the Windows DNS client helper could not start with the routing service identity: %w", err)
+		}
 		return windowsDNSResult{}, windowsDNSOperationError(stderr.String())
 	}
 	if len(output) > 64*1024 {
@@ -372,6 +400,14 @@ func (resolver *windowsResolver) Apply(metadata serviceconfig.Metadata) error {
 			Code:        "resolver_permission",
 			Message:     "Windows denied the routing service permission to create local NRPT rules",
 			Remediation: "Verify the installed routing service identity, then repair or update the service and retry.",
+			Cause:       err,
+		}
+	}
+	if errors.Is(err, errWindowsDNSServiceIdentity) {
+		return &service.ResolverError{
+			Code:        "resolver_permission",
+			Message:     "The routing service could not run Windows DNS operations with its system identity",
+			Remediation: "Update or repair the routing service, then retry route activation.",
 			Cause:       err,
 		}
 	}
@@ -682,13 +718,24 @@ func withLockedOSThread(work func() error) error {
 	return work()
 }
 
-func verifyPipeClient(handle windows.Handle, owner string, sessionID uint32) error {
+func withoutThreadImpersonation(work func() error) error {
 	return withLockedOSThread(func() error {
+		if err := windows.RevertToSelf(); err != nil {
+			return fmt.Errorf("restore routing service process identity: %w", err)
+		}
+		return work()
+	})
+}
+
+func verifyPipeClient(handle windows.Handle, owner string, sessionID uint32) error {
+	return withLockedOSThread(func() (resultErr error) {
 		result, _, callError := impersonateNamedPipeClient.Call(uintptr(handle))
 		if result == 0 {
 			return callError
 		}
-		defer windows.RevertToSelf()
+		defer func() {
+			resultErr = errors.Join(resultErr, windows.RevertToSelf())
+		}()
 		var token windows.Token
 		if err := windows.OpenThreadToken(windows.CurrentThread(), windows.TOKEN_QUERY, true, &token); err != nil {
 			return err
