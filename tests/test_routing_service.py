@@ -56,7 +56,7 @@ class RoutingServiceClientTestCase(unittest.TestCase):
             "routing_service": {
                 "name": "TunnelBoard Routing Service",
                 "filename": "tunnelboard-routing-service",
-                "version": "13",
+                "version": "14",
                 "target": "darwin/arm64",
                 "size": self.paths.routing_service.stat().st_size,
                 "sha256": hashlib.sha256(
@@ -92,6 +92,36 @@ class RoutingServiceClientTestCase(unittest.TestCase):
             service_endpoint(system="Windows"),
             r"\\.\pipe\TunnelBoardRoutingService",
         )
+
+    def test_previous_service_version_requires_replacement(self):
+        self.write_resources()
+        client = RoutingServiceClient(
+            self.settings,
+            system="Darwin",
+            paths=self.paths,
+        )
+
+        with patch.object(
+            client,
+            "ping",
+            return_value={
+                "service_protocol_version": 1,
+                "service_version": "13",
+                "platform": "darwin",
+            },
+        ):
+            self.assertFalse(client.available())
+
+        with patch.object(
+            client,
+            "ping",
+            return_value={
+                "service_protocol_version": 1,
+                "service_version": "14",
+                "platform": "darwin",
+            },
+        ):
+            self.assertTrue(client.available())
 
     def test_windows_client_uses_the_native_identifying_pipe_opener(self):
         expected = object()
@@ -265,7 +295,7 @@ class RoutingServiceClientTestCase(unittest.TestCase):
                 "target": "darwin/arm64",
                 "routing_service": {
                     "filename": "tunnelboard-routing-service",
-                    "version": "13",
+                    "version": "14",
                     "target": "darwin/arm64",
                     "size": paths.routing_service.stat().st_size,
                     "sha256": hashlib.sha256(paths.routing_service.read_bytes()).hexdigest(),
