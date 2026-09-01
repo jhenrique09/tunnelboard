@@ -23,6 +23,7 @@ func (e *ValidationError) Error() string { return e.Message }
 type Metadata struct {
 	SHA256          string   `json:"config_sha256"`
 	ResolverDomains []string `json:"resolver_domains"`
+	TUNAddress      string   `json:"tun_address"`
 	ResolverAddress string   `json:"resolver_address"`
 	Controller      string   `json:"controller"`
 	InterfaceName   string   `json:"interface_name"`
@@ -156,7 +157,7 @@ func Validate(raw []byte) (Metadata, error) {
 	if err := validateLog(config["log"]); err != nil {
 		return Metadata{}, err
 	}
-	resolverAddress, interfaceName, err := validateInbound(config["inbounds"])
+	tunAddress, resolverAddress, interfaceName, err := validateInbound(config["inbounds"])
 	if err != nil {
 		return Metadata{}, err
 	}
@@ -178,7 +179,8 @@ func Validate(raw []byte) (Metadata, error) {
 	digest := sha256.Sum256(raw)
 	return Metadata{
 		SHA256: hex.EncodeToString(digest[:]), ResolverDomains: resolverDomains,
-		ResolverAddress: resolverAddress, Controller: controller, InterfaceName: interfaceName,
+		TUNAddress: tunAddress, ResolverAddress: resolverAddress,
+		Controller: controller, InterfaceName: interfaceName,
 	}, nil
 }
 
@@ -190,48 +192,50 @@ func validateLog(value any) error {
 	return keys(document, "log", "level", "timestamp")
 }
 
-func validateInbound(value any) (string, string, error) {
+func validateInbound(value any) (string, string, string, error) {
 	values, err := array(value, "inbounds")
 	if err != nil || len(values) != 1 {
-		return "", "", invalid("configuration must contain exactly one TUN inbound")
+		return "", "", "", invalid("configuration must contain exactly one TUN inbound")
 	}
 	inbound, err := object(values[0], "inbounds[0]")
 	if err != nil {
-		return "", "", err
+		return "", "", "", err
 	}
 	if err := keys(inbound, "inbounds[0]", "type", "tag", "interface_name", "address", "mtu", "auto_route", "strict_route", "stack"); err != nil {
-		return "", "", err
+		return "", "", "", err
 	}
 	if inbound["type"] != "tun" || inbound["auto_route"] != true || inbound["strict_route"] != true {
-		return "", "", invalid("the privileged inbound must be a strict auto-routed TUN")
+		return "", "", "", invalid("the privileged inbound must be a strict auto-routed TUN")
 	}
 	name := ""
 	if rawName := inbound["interface_name"]; rawName != nil {
 		if rawName != "tunnelboard0" {
-			return "", "", invalid("the TUN interface name must be tunnelboard0")
+			return "", "", "", invalid("the TUN interface name must be tunnelboard0")
 		}
 		name = "tunnelboard0"
 	}
 	addresses, err := array(inbound["address"], "inbounds[0].address")
 	if err != nil || len(addresses) == 0 {
-		return "", "", invalid("the TUN inbound requires at least one address")
+		return "", "", "", invalid("the TUN inbound requires at least one address")
 	}
+	tun := ""
 	resolver := ""
 	for _, value := range addresses {
 		raw, ok := value.(string)
 		prefix, parseErr := netip.ParsePrefix(raw)
 		if !ok || parseErr != nil {
-			return "", "", invalid("the TUN inbound contains an invalid address")
+			return "", "", "", invalid("the TUN inbound contains an invalid address")
 		}
 		candidate := prefix.Addr().Next()
 		if !candidate.IsValid() || !prefix.Contains(candidate) {
-			return "", "", invalid("the TUN address range has no DNS endpoint")
+			return "", "", "", invalid("the TUN address range has no DNS endpoint")
 		}
 		if resolver == "" || candidate.Is4() {
+			tun = prefix.Addr().String()
 			resolver = candidate.String()
 		}
 	}
-	return resolver, name, nil
+	return tun, resolver, name, nil
 }
 
 func validateOutbounds(value any) (map[string]bool, map[string]bool, error) {

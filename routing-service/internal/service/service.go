@@ -110,7 +110,7 @@ func (engine *Engine) Initialize(ctx context.Context) error {
 	if err := engine.supervisor.Validate(ctx, engine.paths.Config); err != nil {
 		return engine.disableSafely("sing_box_validation")
 	}
-	if err := engine.supervisor.Start(metadata.InterfaceName, metadata.ResolverAddress, metadata.Controller); err != nil {
+	if err := engine.supervisor.Start(metadata.InterfaceName, metadata.TUNAddress, metadata.Controller); err != nil {
 		return engine.disableSafely("sing_box_start")
 	}
 	if err := engine.resolver.Apply(metadata); err != nil {
@@ -210,7 +210,7 @@ func (engine *Engine) Apply(ctx context.Context, raw []byte) (Status, error) {
 			_ = state.AtomicWrite(engine.paths.Config, previousConfig, 0o600)
 			if previousState.Enabled {
 				if previousMetadata, validationError := serviceconfig.Validate(previousConfig); validationError == nil {
-					if startError := engine.supervisor.Start(previousMetadata.InterfaceName, previousMetadata.ResolverAddress, previousMetadata.Controller); startError == nil {
+					if startError := engine.supervisor.Start(previousMetadata.InterfaceName, previousMetadata.TUNAddress, previousMetadata.Controller); startError == nil {
 						_ = engine.resolver.Apply(previousMetadata)
 					}
 				}
@@ -226,7 +226,7 @@ func (engine *Engine) Apply(ctx context.Context, raw []byte) (Status, error) {
 		_ = state.Write(engine.paths.State, engine.current)
 		return Status{}, &codedError{category, message, remediation, cause}
 	}
-	if err := engine.supervisor.Start(metadata.InterfaceName, metadata.ResolverAddress, metadata.Controller); err != nil {
+	if err := engine.supervisor.Start(metadata.InterfaceName, metadata.TUNAddress, metadata.Controller); err != nil {
 		return rollback("sing_box_start", "routing activation failed and the previous safe state was restored", "Review routing-service logs and retry.", err)
 	}
 	if err := engine.resolver.Apply(metadata); err != nil {

@@ -18,8 +18,11 @@ func TestConformanceCorpus(t *testing.T) {
 			if err != nil {
 				t.Fatalf("fixture rejected: %v", err)
 			}
-			if len(metadata.SHA256) != 64 || metadata.ResolverAddress == "" || metadata.Controller == "" {
+			if len(metadata.SHA256) != 64 || metadata.TUNAddress == "" || metadata.ResolverAddress == "" || metadata.Controller == "" {
 				t.Fatalf("incomplete metadata: %#v", metadata)
+			}
+			if metadata.TUNAddress != "172.19.0.1" {
+				t.Fatalf("unexpected TUN address: %s", metadata.TUNAddress)
 			}
 			if metadata.ResolverAddress != "172.19.0.2" {
 				t.Fatalf("unexpected virtual DNS endpoint: %s", metadata.ResolverAddress)

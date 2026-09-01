@@ -104,11 +104,11 @@ type Manager struct {
 	log     string
 	timeout time.Duration
 
-	mutex           sync.Mutex
-	child           Child
-	interfaceName   string
-	resolverAddress string
-	controller      string
+	mutex         sync.Mutex
+	child         Child
+	interfaceName string
+	tunAddress    string
+	controller    string
 }
 
 func New(runner Runner, configPath, runtimeDirectory, logPath string, timeout time.Duration) *Manager {
@@ -119,7 +119,7 @@ func (manager *Manager) Validate(ctx context.Context, configPath string) error {
 	return manager.runner.Check(ctx, configPath)
 }
 
-func (manager *Manager) Start(interfaceName, resolverAddress, controller string) error {
+func (manager *Manager) Start(interfaceName, tunAddress, controller string) error {
 	manager.mutex.Lock()
 	defer manager.mutex.Unlock()
 	if manager.child != nil && manager.child.Running() {
@@ -131,7 +131,7 @@ func (manager *Manager) Start(interfaceName, resolverAddress, controller string)
 	}
 	manager.child = child
 	manager.interfaceName = interfaceName
-	manager.resolverAddress = resolverAddress
+	manager.tunAddress = tunAddress
 	manager.controller = controller
 	deadline := time.Now().Add(manager.timeout)
 	for time.Now().Before(deadline) {
@@ -139,7 +139,7 @@ func (manager *Manager) Start(interfaceName, resolverAddress, controller string)
 			manager.child = nil
 			return errors.New("sing-box exited during startup")
 		}
-		if manager.runner.TUNReady(interfaceName, resolverAddress) && manager.runner.ControllerReady(controller) {
+		if manager.runner.TUNReady(interfaceName, tunAddress) && manager.runner.ControllerReady(controller) {
 			return nil
 		}
 		time.Sleep(50 * time.Millisecond)
@@ -158,7 +158,7 @@ func (manager *Manager) Stop() error {
 	err := manager.child.Stop(5 * time.Second)
 	manager.child = nil
 	manager.interfaceName = ""
-	manager.resolverAddress = ""
+	manager.tunAddress = ""
 	manager.controller = ""
 	return err
 }
@@ -186,7 +186,7 @@ func (manager *Manager) Readiness() (bool, bool) {
 	}
 	return manager.runner.TUNReady(
 		manager.interfaceName,
-		manager.resolverAddress,
+		manager.tunAddress,
 	), manager.runner.ControllerReady(manager.controller)
 }
 

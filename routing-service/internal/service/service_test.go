@@ -109,15 +109,74 @@ func (child *shutdownChild) Stop(time.Duration) error {
 }
 func (*shutdownChild) Wait() error { return nil }
 
-type shutdownRunner struct{ child *shutdownChild }
+type shutdownRunner struct {
+	child            *shutdownChild
+	tunInterfaceName string
+	tunAddress       string
+	controller       string
+}
 
 func (*shutdownRunner) Check(context.Context, string) error { return nil }
 func (runner *shutdownRunner) Start(string, string, string) (supervisor.Child, error) {
 	runner.child.running = true
 	return runner.child, nil
 }
-func (*shutdownRunner) TUNReady(string, string) bool { return true }
-func (*shutdownRunner) ControllerReady(string) bool  { return true }
+func (runner *shutdownRunner) TUNReady(interfaceName, address string) bool {
+	runner.tunInterfaceName = interfaceName
+	runner.tunAddress = address
+	return true
+}
+func (runner *shutdownRunner) ControllerReady(address string) bool {
+	runner.controller = address
+	return true
+}
+
+func TestApplyUsesTheTunAddressWithoutChangingNamedInterfaceReadiness(t *testing.T) {
+	for _, test := range []struct {
+		name          string
+		fixture       string
+		interfaceName string
+	}{
+		{name: "dynamic-macos-interface", fixture: "generated-base.json"},
+		{name: "named-windows-linux-interface", fixture: "generated-linux.json", interfaceName: "tunnelboard0"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			directory := t.TempDir()
+			raw, err := os.ReadFile(filepath.Join("..", "..", "testdata", "conformance", "accepted", test.fixture))
+			if err != nil {
+				t.Fatal(err)
+			}
+			child := &shutdownChild{}
+			runner := &shutdownRunner{child: child}
+			manager := supervisor.New(
+				runner,
+				filepath.Join(directory, "config.json"),
+				filepath.Join(directory, "runtime"),
+				filepath.Join(directory, "sing-box.log"),
+				time.Second,
+			)
+			engine := New(
+				Paths{
+					Config: filepath.Join(directory, "config.json"),
+					State:  filepath.Join(directory, "state.json"),
+				},
+				manager,
+				&fakeResolver{},
+				"owner",
+			)
+
+			if _, err := engine.Apply(context.Background(), raw); err != nil {
+				t.Fatal(err)
+			}
+			if runner.tunAddress != "172.19.0.1" {
+				t.Fatalf("readiness probed the wrong TUN address: %s", runner.tunAddress)
+			}
+			if runner.tunInterfaceName != test.interfaceName || runner.controller != "127.0.0.1:9090" {
+				t.Fatalf("unexpected readiness targets: %#v", runner)
+			}
+		})
+	}
+}
 
 func TestUnsupportedActionUsesStableSafeError(t *testing.T) {
 	engine := &Engine{}
