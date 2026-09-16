@@ -1,0 +1,53 @@
+name: Feature request
+description: Propose a change or a new capability
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Architecture changes, new drivers, driver-contract changes, routing-model
+        changes, credential or archive-format changes, and packaging changes need a
+        maintainer to confirm the approach before any code is written. This form is
+        that conversation.
+
+        Generic WireGuard profiles, remote administration, and dynamic route
+        discovery are deliberately deferred. See CONTRIBUTING.md.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What can you not do today, and in what situation does it come up?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed change
+      description: What behaviour do you want instead?
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - New or changed tunnel driver
+        - Routing and DNS
+        - Credentials and connection archives
+        - User interface
+        - CLI
+        - Packaging and installers
+        - Documentation
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+  - type: checkboxes
+    id: contribution
+    attributes:
+      label: Contribution
+      options:
+        - label: I am willing to implement this if the approach is confirmed.

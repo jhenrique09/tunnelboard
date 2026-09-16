@@ -1,0 +1,113 @@
+name: Bug report
+description: Report incorrect behaviour in TunnelBoard
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not use this form for a security vulnerability. Report it privately
+        through the Security tab, as described in SECURITY.md.
+
+        Never paste real credentials, one-time codes, tokens, VPN profiles,
+        certificates, private keys, customer names, corporate gateway hostnames, or
+        tenant identifiers. Redact them before submitting.
+  - type: checkboxes
+    id: preconditions
+    attributes:
+      label: Before reporting
+      options:
+        - label: This is not a security vulnerability.
+          required: true
+        - label: I searched existing issues for a duplicate.
+          required: true
+        - label: Everything I attach is redacted and contains no real identifier or secret.
+          required: true
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened
+      description: Describe the observed behaviour and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. ...
+        2. ...
+        3. ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: TunnelBoard version
+      description: The value shown in About TunnelBoard, or the commit for a source checkout.
+      placeholder: 0.0.0-ci.123, v1.2.3, or dev (commit abc1234)
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: How are you running TunnelBoard?
+      options:
+        - Packaged desktop application
+        - Source checkout, desktop shell
+        - Source checkout, browser application
+        - Source checkout, CLI only
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Operating system and architecture
+      options:
+        - macOS arm64
+        - macOS x86_64
+        - Ubuntu x86_64
+        - Ubuntu arm64
+        - Fedora x86_64
+        - Fedora aarch64
+        - Windows x86_64
+        - Windows arm64
+        - Other
+    validations:
+      required: true
+  - type: dropdown
+    id: runtime
+    attributes:
+      label: Container runtime
+      options:
+        - Docker with Compose v2
+        - OrbStack
+        - Podman
+        - Not applicable
+    validations:
+      required: true
+  - type: dropdown
+    id: driver
+    attributes:
+      label: Driver involved
+      options:
+        - openvpn
+        - fortinet
+        - azure
+        - pangolin
+        - None or not driver specific
+    validations:
+      required: true
+  - type: input
+    id: routing_service
+    attributes:
+      label: Routing service version
+      description: Shown in the application when the service is installed.
+      placeholder: "15"
+  - type: textarea
+    id: logs
+    attributes:
+      label: Redacted logs and diagnostics
+      description: |
+        Application diagnostics, routing-service log output, or terminal output.
+        Include the operation ID and kind when one is reported.
+      render: text
