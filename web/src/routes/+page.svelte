@@ -58,6 +58,7 @@
     type VpnGroupVisibility
   } from '$lib/groupVisibility';
   import { closeDropdownMenusOutside } from '$lib/dropdownMenus';
+  import { newestOperation, pendingOperation } from '$lib/operationProgress';
 
   const INFORMATION_BANNER_TIMEOUT_MS = 5_000;
   const VPN_GROUP_VISIBILITY_KEY = 'TUNNELBOARD_VPN_GROUP_VISIBILITY';
@@ -276,12 +277,15 @@
     connectionActionPending || activeOperation !== null || hasVpnOperations
   );
   const displayedOperation = $derived(
-    activeOperation ?? Object.values(vpnOperations)[0] ?? null
+    pendingOperation([activeOperation, ...Object.values(vpnOperations)])
   );
   // A suppressed step formats to an empty string; the banner then keeps the step
   // before it instead of flashing blank.
   let operationLabel = $state('');
+  let operationLabelId = '';
   $effect(() => {
+    if (operationLabelId !== displayedOperation?.id) operationLabel = '';
+    operationLabelId = displayedOperation?.id ?? '';
     if (!displayedOperation) {
       operationLabel = '';
       return;
@@ -536,6 +540,9 @@
           client.routeApplyStatus(),
           client.hostTunProvider()
         ]);
+        // Reconcile progress before showing the status snapshot. A connection
+        // event can arrive before the next scheduled operation poll.
+        await refreshOperationProgress();
         vpns = vpnSnapshot.items;
         containerRuntime = vpnSnapshot.runtime;
         routeApplyStatus = nextRouteStatus;
@@ -589,8 +596,8 @@
   // opened — the state it carries belongs to a sign-in that no longer exists — so the
   // open dialog follows the connection instead of holding a snapshot.
   //
-  // Only while no operation is running: an operation is the source of its own
-  // challenge, and the connection list is not refreshed while one is in flight.
+  // Only while no operation is running: its record owns the challenge even when
+  // a connection event refreshes the dashboard during that operation.
   $effect(() => {
     if (!visibleChallenge || activeOperation || vpnOperations[visibleChallenge.client]) return;
     const connection = vpns.find((item) => item.id === visibleChallenge?.client);
@@ -900,6 +907,29 @@
     }
   }
 
+  function acceptOperationProgress(incoming: OperationRecord) {
+    if (activeOperation?.id === incoming.id) {
+      activeOperation = newestOperation(activeOperation, incoming);
+    }
+    for (const [name, current] of Object.entries(vpnOperations)) {
+      if (current.id === incoming.id) {
+        vpnOperations = { ...vpnOperations, [name]: newestOperation(current, incoming) };
+      }
+    }
+  }
+
+  async function refreshOperationProgress() {
+    const operations = [activeOperation, ...Object.values(vpnOperations)]
+      .filter((operation): operation is OperationRecord => pendingOperation([operation]) !== null);
+    const updates = await Promise.allSettled(
+      operations.map((operation) => client.operation(operation.id))
+    );
+    for (const update of updates) {
+      if (update.status === 'fulfilled') acceptOperationProgress(update.value);
+      // The owning operation poll reports read failures through its usual error UI.
+    }
+  }
+
   async function waitForOperation(
     operation: OperationRecord,
     operationFailureTitle = t('operation_failed'),
@@ -908,7 +938,7 @@
   ) {
     activeOperation = operation;
     for (;;) {
-      activeOperation = await client.operation(operation.id);
+      acceptOperationProgress(await client.operation(operation.id));
       // An operation that pauses for a sign-in carries the challenge on its own
       // record, so polling it is all the UI needs to know to ask. A challenge the
       // operator hid is not asked again until they ask for it from the connection.
@@ -950,8 +980,8 @@
     vpnOperations = { ...vpnOperations, [vpnName]: operation };
     try {
       for (;;) {
-        const current = await client.operation(operation.id);
-        vpnOperations = { ...vpnOperations, [vpnName]: current };
+        acceptOperationProgress(await client.operation(operation.id));
+        const current = vpnOperations[vpnName];
         const pending = current.challenge ?? null;
         if (!pending) {
           if (visibleChallenge?.client === vpnName) presentChallenge(null);

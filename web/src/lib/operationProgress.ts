@@ -1,0 +1,23 @@
+// SPDX-FileCopyrightText: 2026 José Henrique
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import type { OperationRecord } from './api/types';
+
+export function pendingOperation(
+  operations: (OperationRecord | null)[]
+): OperationRecord | null {
+  return operations.find((operation) =>
+    operation?.status === 'queued' || operation?.status === 'running'
+  ) ?? null;
+}
+
+export function newestOperation(
+  current: OperationRecord,
+  incoming: OperationRecord
+): OperationRecord {
+  // Status events and the operation poll can complete in a different order.
+  // A late response must not revive a finished operation or replace a new one.
+  if (incoming.id !== current.id || !pendingOperation([current])) return current;
+  if (Date.parse(incoming.updated_at) < Date.parse(current.updated_at)) return current;
+  return incoming;
+}
