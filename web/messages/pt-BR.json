@@ -98,7 +98,6 @@
   "setup_stopped": "Configuração interrompida",
   "setup_starting": "Iniciando a conexão",
   "setup_checking": "Verificando a conexão",
-  "setup_saving_sign_in": "Salvando o acesso",
   "setup_preparing": "Preparando a conexão",
   "service_update_versions": "Atualizar da versão {installed} para {expected}",
   "service_update_required": "É necessário atualizar o serviço de roteamento",

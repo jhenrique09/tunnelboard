@@ -275,6 +275,20 @@
   const displayedOperation = $derived(
     activeOperation ?? Object.values(vpnOperations)[0] ?? null
   );
+  // A suppressed step formats to an empty string; the banner then keeps the step
+  // before it instead of flashing blank.
+  let operationLabel = $state('');
+  $effect(() => {
+    if (!displayedOperation) {
+      operationLabel = '';
+      return;
+    }
+    const next = formatMessage(
+      displayedOperation.message_code,
+      displayedOperation.message_arguments
+    );
+    if (next) operationLabel = next;
+  });
   const visibleChallenge = $derived(certificateChallenge ?? challenge);
   const attentionCount = $derived.by(() => {
     if (!prerequisites) return 0;
@@ -1242,10 +1256,10 @@
           </div>
         {/if}
       {/if}
-      {#if displayedOperation}
+      {#if displayedOperation && operationLabel}
         <div class="operation-banner" aria-live="polite">
           <span></span>
-          <strong>{formatMessage(displayedOperation.message_code, displayedOperation.message_arguments)}</strong>
+          <strong>{operationLabel}</strong>
         </div>
       {/if}
 

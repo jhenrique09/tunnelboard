@@ -129,6 +129,21 @@ describe('connection setup status', () => {
     expect(connectionSetupStatus(operation('operation.container.starting'))).toBe('Starting connection');
     expect(connectionSetupStatus(operation('operation.connection.testing'))).toBe('Checking connection');
   });
+
+  it('reports no status for a step the operator cannot act on', () => {
+    // Answering a challenge from the credential vault is not progress the operator
+    // needs announced; null tells the caller to keep the previous status.
+    expect(connectionSetupStatus(operation('operation.auth.stored_credentials'))).toBeNull();
+  });
+
+  it('still reports terminal outcomes for a suppressed step', () => {
+    expect(
+      connectionSetupStatus(operation('operation.auth.stored_credentials', 'succeeded'))
+    ).toBe('Connection ready');
+    expect(
+      connectionSetupStatus(operation('operation.auth.stored_credentials', 'failed'))
+    ).toBe('Setup stopped');
+  });
 });
 
 describe('container health presentation', () => {

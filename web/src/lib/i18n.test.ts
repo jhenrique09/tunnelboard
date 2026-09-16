@@ -11,6 +11,7 @@ import {
   formatRelativeDuration,
   formatTime,
   initializeLocale,
+  isSilentOperationStep,
   t
 } from './i18n';
 
@@ -138,6 +139,17 @@ describe('localized presentation helpers', () => {
         other: 'page_connections_restarted_notice'
       }, { summary: 'Routes activated.' })
     ).toContain('0 active VPN connections were restarted');
+  });
+
+  it('formats a suppressed step as empty instead of the generic error', () => {
+    browserGlobals();
+
+    applyLocale('en');
+    expect(isSilentOperationStep('operation.auth.stored_credentials')).toBe(true);
+    expect(formatMessage('operation.auth.stored_credentials', {})).toBe('');
+    expect(isSilentOperationStep('operation.container.starting')).toBe(false);
+    expect(formatMessage('operation.container.starting', {})).toBe('Starting connection');
+    expect(formatMessage('an.unmapped.code', {})).not.toBe('');
   });
 
   it('formats connection uptime as a stable clock', () => {

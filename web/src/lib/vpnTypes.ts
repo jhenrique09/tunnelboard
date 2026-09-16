@@ -3,7 +3,7 @@
 // Everything renderable arrives as data, so a backend that gains a driver is usable
 // before the frontend is taught anything about it.
 import type { AuthChallenge, AuthMethod, DriverInfo, OperationRecord, VpnStatus, VpnSummary } from '$lib/api/types';
-import { formatMessage, t, type MessageId } from '$lib/i18n';
+import { formatMessage, isSilentOperationStep, t, type MessageId } from '$lib/i18n';
 
 const AUTH_LABELS: Record<AuthMethod, MessageId> = {
   password: 'auth_password',
@@ -236,13 +236,17 @@ export function profileSelectionError(
       });
 }
 
-/** Keep connection creation progress concise and free of runtime implementation details. */
-export function connectionSetupStatus(operation: OperationRecord | null): string {
+/**
+ * Keep connection creation progress concise and free of runtime implementation
+ * details. Returns null for a suppressed step, meaning the caller should leave the
+ * status it is already showing in place.
+ */
+export function connectionSetupStatus(operation: OperationRecord | null): string | null {
   if (operation?.status === 'succeeded') return t('setup_ready');
   if (operation?.status === 'failed') return t('setup_stopped');
-  return operation
-    ? formatMessage(operation.message_code, operation.message_arguments)
-    : t('setup_preparing');
+  if (!operation) return t('setup_preparing');
+  if (isSilentOperationStep(operation.message_code)) return null;
+  return formatMessage(operation.message_code, operation.message_arguments);
 }
 
 export function serviceUpdateCopy(

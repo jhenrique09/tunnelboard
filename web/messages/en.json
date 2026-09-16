@@ -98,7 +98,6 @@
   "setup_stopped": "Setup stopped",
   "setup_starting": "Starting connection",
   "setup_checking": "Checking connection",
-  "setup_saving_sign_in": "Saving sign-in",
   "setup_preparing": "Preparing connection",
   "service_update_versions": "Update from version {installed} to {expected}",
   "service_update_required": "A routing service update is required",

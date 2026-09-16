@@ -109,7 +109,13 @@
       ? Boolean(profile) && !profileError && validCredentials
       : missingRequired.length === 0 && !invalidNumbers && validCredentials
   );
-  const setupStatus = $derived(connectionSetupStatus(operation));
+  // A suppressed step reports null, which keeps the status already on screen
+  // rather than replacing a meaningful phase with a blank one.
+  let setupStatus = $state(t('setup_preparing'));
+  $effect(() => {
+    const next = connectionSetupStatus(operation);
+    if (next !== null) setupStatus = next;
+  });
 
   function chooseDriver(kind: string) {
     chosenKind = kind;

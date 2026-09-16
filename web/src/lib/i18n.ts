@@ -17,6 +17,18 @@ export function t(id: MessageId, arguments_: MessageArguments = {}): string {
   return formatter(arguments_);
 }
 
+/**
+ * Steps the operator has no decision to make about. The host answering a challenge
+ * from the credential vault is internal bookkeeping, not progress: announcing it
+ * replaces a meaningful step with a shorter-lived one that says nothing. Callers
+ * keep the previous step on screen instead.
+ */
+const silentOperationCodes = new Set<string>(['operation.auth.stored_credentials']);
+
+export function isSilentOperationStep(code: string | null | undefined): boolean {
+  return typeof code === 'string' && silentOperationCodes.has(code);
+}
+
 const structuredMessages: Record<string, MessageId> = {
   'operation.queued': 'operation_queued',
   'operation.started': 'operation_started',
@@ -52,7 +64,6 @@ const structuredMessages: Record<string, MessageId> = {
   'operation.routes.stopping_connections': 'operation_routes_stopping_connections',
   'operation.routes.waiting_connections': 'operation_routes_waiting_connections',
   'operation.routes.restarting_connections': 'operation_routes_restarting_connections',
-  'operation.auth.stored_credentials': 'setup_saving_sign_in',
   'operation.auth.certificate_required': 'operation_auth_certificate_required',
   'operation.auth.credential_lookup_failed': 'operation_auth_credential_lookup_failed',
   'operation.auth.waiting': 'operation_auth_waiting',
@@ -123,6 +134,9 @@ export function formatMessage(
   code: string | null | undefined,
   arguments_: MessageArguments | null | undefined = {}
 ): string {
+  // A suppressed step has no wording on purpose; it must not fall through to the
+  // generic error text that an unknown code produces.
+  if (isSilentOperationStep(code)) return '';
   const id = code ? structuredMessages[code] : undefined;
   return id ? t(id, arguments_ ?? {}) : t('error_generic');
 }
