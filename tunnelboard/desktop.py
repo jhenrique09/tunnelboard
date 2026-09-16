@@ -252,6 +252,9 @@ class DesktopApplication:
         self.config_path = config_path or paths.config
         self.tray_only = tray_only
         self.dev_url = self._validate_dev_url(dev_url) if dev_url else None
+        # A persisted WebKit document can retain an earlier browser-only CSP.
+        # Give each development process a fresh HTTP cache key, not just a fragment.
+        self._dev_page_id = secrets.token_hex(12) if self.dev_url else None
         self.webview_loader = webview_loader
         self.application_factory = application_factory
         self.tray_factory = tray_factory
@@ -277,6 +280,7 @@ class DesktopApplication:
         self._dock_hidden = False
         self._frontend_load_confirmed = False
         self._frontend_load_recovery_attempted = False
+        self._frontend_readiness: dict[str, object] | None = None
         self._tray_status: TrayStatus = "standby"
         self._tray_connection_loading = False
         self._tray_operation_loading = False
@@ -288,7 +292,7 @@ class DesktopApplication:
     @property
     def url(self) -> str:
         if self.dev_url is not None:
-            return f"{self.dev_url}#{DESKTOP_FRAGMENT}"
+            return f"{self.dev_url}?tunnelboard_dev={self._dev_page_id}#{DESKTOP_FRAGMENT}"
         index = (self.paths.web / "index.html").resolve()
         if not index.is_file():
             raise TunnelBoardError(
@@ -527,11 +531,13 @@ class DesktopApplication:
     def _on_loaded(self) -> None:
         self._schedule_tray_start()
         if self.dev_url is not None:
-            self.delayed_task_runner(self._capture_frontend_readiness)
+            self.delayed_task_runner(
+                lambda: self._capture_frontend_readiness(remaining_attempts=20)
+            )
         if not self._frontend_load_confirmed:
             self.delayed_task_runner(self._check_frontend_load)
 
-    def _capture_frontend_readiness(self) -> None:
+    def _capture_frontend_readiness(self, *, remaining_attempts: int = 0) -> None:
         """Record only bridge readiness flags, never page content or session tokens."""
         if self.window is None or self._quitting:
             return
@@ -564,6 +570,8 @@ class DesktopApplication:
         except Exception as error:
             snapshot["probeError"] = type(error).__name__
         try:
+            if snapshot == self._frontend_readiness:
+                return
             self.paths.runtime.mkdir(parents=True, exist_ok=True, mode=0o700)
             with tempfile.NamedTemporaryFile(
                 mode="w", encoding="utf-8", dir=self.paths.runtime,
@@ -572,12 +580,19 @@ class DesktopApplication:
                 temporary = output.name
                 json.dump(snapshot, output)
             os.replace(output.name, self.paths.runtime / "desktop-frontend.json")
+            self._frontend_readiness = snapshot
             print(f"[desktop-dev] Frontend readiness: {snapshot}", file=sys.stderr, flush=True)
         except Exception:
             traceback.print_exc()
         finally:
             if temporary is not None:
                 Path(temporary).unlink(missing_ok=True)
+            if remaining_attempts > 0 and not (
+                snapshot.get("sessionReady") and snapshot.get("dragRegions")
+            ):
+                self.delayed_task_runner(
+                    lambda: self._capture_frontend_readiness(remaining_attempts=remaining_attempts - 1)
+                )
 
     def _check_frontend_load(self) -> None:
         window = self.window

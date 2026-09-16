@@ -17,14 +17,23 @@ export function desktopDevelopmentPolicy(): Plugin {
     name: 'tunnelboard-desktop-development-policy',
     apply: 'serve',
     configureServer(server) {
-      server.middlewares.use((_request, response, next) => {
+      server.middlewares.use((request, response, next) => {
+        if (request.headers.accept?.includes('text/html')) {
+          // SvelteKit's 304 response omits CSP. An unchanged HTML body would
+          // therefore reuse a cached browser policy even after it was corrected.
+          delete request.headers['if-none-match'];
+          delete request.headers['if-modified-since'];
+          response.setHeader('Cache-Control', 'no-store');
+        }
         const setHeader = response.setHeader.bind(response);
-        response.setHeader = (name, value) => setHeader(
-          name,
-          name.toLowerCase() === 'content-security-policy' && typeof value === 'string'
-            ? desktopScriptPolicy(value)
-            : value
-        );
+        response.setHeader = (name, value) => {
+          if (name.toLowerCase() === 'content-security-policy' && typeof value === 'string') {
+            // Persisting a document also persists the policy used to create its bridge.
+            setHeader('Cache-Control', 'no-store');
+            return setHeader(name, desktopScriptPolicy(value));
+          }
+          return setHeader(name, value);
+        };
         next();
       });
     }

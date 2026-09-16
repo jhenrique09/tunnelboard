@@ -11,6 +11,7 @@ from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
+from urllib.parse import parse_qs, urlparse
 
 from tunnelboard.app_paths import ApplicationPaths, RuntimeEnvironment
 from tunnelboard.desktop import (
@@ -366,6 +367,20 @@ class DesktopApplicationTestCase(unittest.TestCase):
         application.instance.activate_existing.assert_not_called()
         self.assertIsNone(webview.created)
 
+    def test_development_documents_have_a_fresh_cache_key_for_each_process(self):
+        first, _ = self.application(dev_url="http://127.0.0.1:5173/")
+        second, _ = self.application(dev_url="http://127.0.0.1:5173/")
+        first_url = urlparse(first.url)
+        second_url = urlparse(second.url)
+        self.assertEqual(first.url, first_url.geturl())
+        self.assertEqual(first_url.fragment, "tunnelboard_transport=pywebview")
+        self.assertEqual(first_url.netloc, "127.0.0.1:5173")
+        self.assertEqual(first_url.path, "/")
+        self.assertRegex(parse_qs(first_url.query)["tunnelboard_dev"][0], r"^[0-9a-f]{24}$")
+        self.assertNotEqual(first_url.query, second_url.query)
+        first.window = FakeWindow(first.url)
+        self.assertTrue(first._origin_allowed())
+
     def test_normal_launch_still_activates_an_existing_instance(self):
         application, webview = self.application()
         application.instance = Mock()
@@ -608,6 +623,29 @@ class DesktopApplicationTestCase(unittest.TestCase):
         snapshot = json.loads((self.paths.runtime / "desktop-frontend.json").read_text())
         self.assertEqual(snapshot["probeError"], "ValueError")
         self.assertNotIn("private diagnostic detail", str(snapshot))
+
+    def test_readiness_rechecks_until_hydration_finishes_with_a_bounded_budget(self):
+        for becomes_ready in (True, False):
+            with self.subTest(becomes_ready=becomes_ready):
+                application, _ = self.application(dev_url="http://127.0.0.1:5173/")
+                application.window = FakeWindow(application.url)
+                pending = []
+                application.delayed_task_runner = pending.append
+                starting = {"sessionReady": False, "dragRegions": 0}
+                final = {"sessionReady": becomes_ready, "dragRegions": int(becomes_ready)}
+                application.window.run_js = Mock(side_effect=[
+                    json.dumps(value) for value in (starting, starting, final)
+                ])
+                output = io.StringIO()
+                with redirect_stderr(output):
+                    application._capture_frontend_readiness(remaining_attempts=2)
+                    for _ in range(2):
+                        pending.pop(0)()
+                self.assertFalse(pending)
+                self.assertEqual(application.window.run_js.call_count, 3)
+                snapshot = json.loads((self.paths.runtime / "desktop-frontend.json").read_text())
+                self.assertEqual(snapshot["sessionReady"], becomes_ready)
+                self.assertEqual(output.getvalue().count("Frontend readiness:"), 2 if becomes_ready else 1)
 
     @unittest.skipUnless(shutil.which("node"), "Node.js is required for the native probe fixture")
     def test_readiness_probe_distinguishes_missing_api_from_blocked_dynamic_code(self):
