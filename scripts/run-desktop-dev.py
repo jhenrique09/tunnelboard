@@ -138,6 +138,13 @@ def vite_port_in_use(
 
 def main(arguments: list[str] | None = None) -> int:
     options = build_parser().parse_args(arguments)
+    print(f"[desktop-dev] Sources: {ROOT}", flush=True)
+    print(f"[desktop-dev] Python: {sys.executable}", flush=True)
+    print(f"[desktop-dev] Frontend: {VITE_URL} (live source reload)", flush=True)
+    print(
+        "[desktop-dev] Data: " + ("platform AppData" if options.app_data else "checkout"),
+        flush=True,
+    )
     prepare_development_native_resources(ROOT)
     if options.app_data:
         paths = ApplicationPaths.checkout_with_platform_data(checkout_root=ROOT)

@@ -240,6 +240,12 @@ and database:
 .venv/bin/python scripts/run-desktop-dev-app-data.py
 ```
 
+The desktop development launcher prints its source directory, Python interpreter,
+frontend URL and data mode at startup. Quit any existing application through its
+application or tray menu first; closing its window can leave it running. Desktop
+development refuses to reuse that existing instance, so a packaged or older window
+cannot silently replace the checkout session.
+
 These opt-in launchers never create or copy the platform configuration and fail if
 its `clients.json` is absent. Close the installed TunnelBoard application before
 using them so two application processes do not share mutable AppData concurrently.

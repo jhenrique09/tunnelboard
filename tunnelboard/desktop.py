@@ -311,6 +311,15 @@ class DesktopApplication:
         if os.name != "nt":
             self.paths.webview_storage.chmod(0o700)
         if not self.instance.acquire():
+            if self.dev_url is not None:
+                print(
+                    "Desktop development cannot start while another TunnelBoard "
+                    "instance uses the same data directory. Quit it from the "
+                    "application or tray menu, then restart the development launcher. "
+                    "Closing the window may only hide it in the tray.",
+                    file=sys.stderr,
+                )
+                return 1
             self.instance.activate_existing()
             return 0
         webview = self.webview_loader()

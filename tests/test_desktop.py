@@ -346,6 +346,31 @@ class DesktopApplicationTestCase(unittest.TestCase):
         self.assertTrue(webview.created[2]["text_select"])
         self.assertFalse(webview.started_options["debug"])
 
+    def test_development_refuses_to_reuse_an_existing_instance(self):
+        application, webview = self.application(dev_url="http://127.0.0.1:5173/")
+        application.instance = Mock()
+        application.instance.acquire.return_value = False
+        output = io.StringIO()
+
+        with redirect_stderr(output):
+            result = application.run()
+
+        self.assertEqual(result, 1)
+        self.assertIn("Quit it", output.getvalue())
+        self.assertIn("tray", output.getvalue())
+        application.instance.activate_existing.assert_not_called()
+        self.assertIsNone(webview.created)
+
+    def test_normal_launch_still_activates_an_existing_instance(self):
+        application, webview = self.application()
+        application.instance = Mock()
+        application.instance.acquire.return_value = False
+
+        self.assertEqual(application.run(), 0)
+
+        application.instance.activate_existing.assert_called_once_with()
+        self.assertIsNone(webview.created)
+
     def test_context_menu_is_installed_once_through_the_native_scheduler(self):
         application, _webview = self.application()
         scheduled = []
