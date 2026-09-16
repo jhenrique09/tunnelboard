@@ -70,6 +70,14 @@ line by line: what is dropped stays in the file as a comment.
   container resolver. Compose mounts that file from the private generated tree as
   the sole writable path outside the runtime `tmpfs`; the image root remains
   read-only.
+- `config`, `plugin`, `pkcs11-providers`, `providers`, `engine`, `iproute` and
+  `tls-crypt-v2-verify`: imports cannot include unreviewed configuration, load
+  libraries, or select executable helpers. These restrictions also apply to the
+  optional `--` prefix and `setenv opt` form. Profiles must keep their configuration
+  in the primary file and use the libraries and helpers supplied by the image.
+- `setenv` is restricted to `UV_` and `IV_` peer metadata. Other environment
+  variables could change the interpreter or library loading of the image-owned
+  DNS hook. `setenv-safe` retains OpenVPN's prefixed environment namespace.
 
 ## Profiles it will refuse
 

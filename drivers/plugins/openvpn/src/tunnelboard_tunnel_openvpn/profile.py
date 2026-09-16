@@ -78,6 +78,8 @@ SCRIPT_DIRECTIVES = frozenset(
         "client-disconnect",
         "learn-address",
         "tls-verify",
+        "tls-crypt-v2-verify",
+        "iproute",
         "auth-user-pass-verify",
         "auth-user-pass-optional",
         "script-security",
@@ -86,7 +88,13 @@ SCRIPT_DIRECTIVES = frozenset(
     }
 )
 
-DROPPED = PRIVILEGE_DIRECTIVES | CONTROL_DIRECTIVES | SCRIPT_DIRECTIVES
+# Includes bypass the reviewed profile, and libraries execute with the client's
+# capabilities even though they are mounted read-only. Neither belongs to an import.
+LOADER_DIRECTIVES = frozenset(
+    {"config", "plugin", "pkcs11-providers", "providers", "engine", "setenv"}
+)
+
+DROPPED = PRIVILEGE_DIRECTIVES | CONTROL_DIRECTIVES | SCRIPT_DIRECTIVES | LOADER_DIRECTIVES
 
 
 @dataclass(frozen=True)
@@ -112,7 +120,18 @@ def _directive(line: str) -> tuple[str, list[str]] | None:
         raise ProfileError(f"cannot parse the profile: {error}") from error
     if not parts:
         return None
-    return parts[0].lower(), parts
+    directive = parts[0].lower().removeprefix("--")
+    # OpenVPN accepts an optional -- prefix and the compatibility wrapper
+    # `setenv opt OPTION ...`; both must receive the same policy as OPTION.
+    if directive == "setenv" and len(parts) >= 3 and parts[1] == "opt":
+        parts = parts[2:]
+        directive = parts[0].lower().removeprefix("--")
+    # The image-owned DNS hook is Python. Imported interpreter or loader
+    # environment variables could make even that trusted helper load bundle code.
+    # Keep only the peer metadata namespace that OpenVPN sends to the gateway.
+    if directive == "setenv" and len(parts) >= 2 and parts[1].startswith(("UV_", "IV_")):
+        return "peer-metadata", parts
+    return directive, parts
 
 
 def _is_address(value: str) -> bool:

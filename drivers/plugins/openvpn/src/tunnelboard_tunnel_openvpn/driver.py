@@ -122,7 +122,7 @@ class OpenvpnPlugin(TunnelPlugin):
         except ProfileError as error:
             raise ValueError(str(error)) from error
         for warning in warnings:
-            self.context.log(warning.message_code)
+            self.context.log(warning.message)
         self._profile = text
 
     def _read_profile(self) -> str:

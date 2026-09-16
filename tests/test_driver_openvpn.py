@@ -14,10 +14,13 @@ from __future__ import annotations
 
 import base64
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import tunnelboard  # noqa: F401  installs the contract source path in a bare checkout
+from tunnelboard.clients import ClientFileStore, ClientImport
 
 for _source in ("drivers/agent/src", "drivers/plugins/openvpn/src"):
     _path = str(Path(__file__).resolve().parent.parent / _source)
@@ -112,6 +115,44 @@ class ProfileInspectionTest(unittest.TestCase):
 
 
 class RuntimeProfileTest(unittest.TestCase):
+    def test_imported_profiles_cannot_load_unreviewed_code_or_configuration(self):
+        directives = (
+            "config /tunnelboard/config/extra.conf",
+            "plugin /tunnelboard/config/SECURITY_TEST_SENTINEL.so",
+            "iproute /tunnelboard/config/SECURITY_TEST_SENTINEL",
+            "tls-crypt-v2-verify /tunnelboard/config/SECURITY_TEST_SENTINEL",
+            "pkcs11-providers /tunnelboard/config/SECURITY_TEST_SENTINEL.so",
+            "setenv PYTHONPATH /tunnelboard/config",
+        )
+        profile = "client\ndev tun\nremote 203.0.113.10 1194\n" + "\n".join(directives)
+        with tempfile.TemporaryDirectory() as temporary:
+            staged = ClientFileStore(Path(temporary)).stage(ClientImport(
+                name="customer-a", profile_filename="profile.ovpn",
+                profile=profile.encode(),
+                support_files=(("extra.conf", b"SECURITY_TEST_SENTINEL\n"),),
+            ))
+            normalized = (staged / "customer-a.ovpn").read_text()
+            rendered = rendered_profile(normalized)
+        active = {line.strip() for line in rendered.splitlines() if not line.lstrip().startswith("#")}
+        for directive in directives:
+            with self.subTest(directive=directive):
+                self.assertNotIn(directive, active)
+        self.assertIn("remote 203.0.113.10 1194", active)
+        self.assertIn("up /usr/local/bin/tunnelboard-dns-hook", active)
+
+    def test_peer_metadata_environment_remains_supported(self):
+        for name in ("UV_SECURITY_TEST_SENTINEL", "IV_SECURITY_TEST_SENTINEL"):
+            directive = f"setenv {name} value"
+            self.assertIn(directive, rendered_profile(ROUTED_PROFILE + directive + "\n").splitlines())
+
+    def test_option_prefix_cannot_bypass_driver_owned_directives(self):
+        for directive in ("up", "route-up", "config", "plugin", "management"):
+            for prefix in ("--", "setenv opt ", "--setenv opt "):
+                with self.subTest(directive=directive, prefix=prefix):
+                    option = f"{prefix}{directive} SECURITY_TEST_SENTINEL"
+                    rendered = rendered_profile(ROUTED_PROFILE + option + "\n")
+                    self.assertNotIn(option, rendered.splitlines())
+
     def rendered(self) -> str:
         return render_runtime_profile(
             ROUTED_PROFILE,
@@ -164,6 +205,15 @@ class RuntimeProfileTest(unittest.TestCase):
 
 
 class CredentialTest(unittest.IsolatedAsyncioTestCase):
+    async def test_prepare_accepts_a_profile_with_removed_imported_hooks(self):
+        driver = plugin()
+        logged = []
+        driver.context.log = logged.append
+        with patch.object(driver, "_read_profile", return_value=ROUTED_PROFILE):
+            await driver.prepare()
+        self.assertEqual(driver._profile, ROUTED_PROFILE)
+        self.assertTrue(any("not applied" in line for line in logged))
+
     def driver(self) -> OpenvpnPlugin:
         self.sent: list[str] = []
         driver = plugin()
