@@ -1,6 +1,7 @@
 import io
 import json
 import platform
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -607,6 +608,54 @@ class DesktopApplicationTestCase(unittest.TestCase):
         snapshot = json.loads((self.paths.runtime / "desktop-frontend.json").read_text())
         self.assertEqual(snapshot["probeError"], "ValueError")
         self.assertNotIn("private diagnostic detail", str(snapshot))
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is required for the native probe fixture")
+    def test_readiness_probe_distinguishes_missing_api_from_blocked_dynamic_code(self):
+        application, _webview = self.application(dev_url="http://127.0.0.1:5173/")
+        application.window = FakeWindow(application.url)
+        application.window.run_js = Mock(return_value="{}")
+        with redirect_stderr(io.StringIO()):
+            application._capture_frontend_readiness()
+        script = application.window.run_js.call_args.args[0]
+        fixture = """
+          const vm = require('node:vm');
+          const fs = require('node:fs');
+          const script = fs.readFileSync(0, 'utf8');
+          const results = [];
+          for (const strings of [true, false]) {
+            for (const ready of [true, false]) {
+              const window = {
+                pywebview: { _createApi() {}, api: ready ? { handshake() {}, invoke() {} } : {} },
+                webkit: { messageHandlers: { jsBridge: {} } },
+                crypto: { randomUUID() {} }
+              };
+              const context = {
+                window, URLSearchParams,
+                location: { hash: '#tunnelboard_transport=pywebview', search: '' },
+                document: { readyState: 'complete', querySelectorAll: () => [] }
+              };
+              results.push(JSON.parse(vm.runInNewContext(script, context, {
+                contextCodeGeneration: { strings }
+              })));
+            }
+          }
+          process.stdout.write(JSON.stringify(results));
+        """
+        result = subprocess.run(
+            [shutil.which("node"), "-e", fixture], input=script,
+            text=True, capture_output=True, check=True,
+        )
+        snapshots = json.loads(result.stdout)
+        for snapshot, (allowed, ready) in zip(
+            snapshots, ((True, True), (True, False), (False, True), (False, False)),
+            strict=True,
+        ):
+            self.assertEqual(snapshot["dynamicCodeAllowed"], allowed)
+            self.assertEqual(snapshot["dynamicCodeError"], None if allowed else "EvalError")
+            self.assertEqual(snapshot["apiMethodCount"], 2 if ready else 0)
+            self.assertEqual(snapshot["handshakePresent"], ready)
+            self.assertTrue(snapshot["nativeBridgePresent"])
+            self.assertTrue(snapshot["createApiPresent"])
 
     def test_close_hides_without_quitting_and_quit_does_not_stop_network(self):
         policies = []

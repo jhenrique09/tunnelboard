@@ -538,7 +538,17 @@ class DesktopApplication:
         snapshot: dict[str, object] = {"processId": os.getpid()}
         temporary: str | None = None
         try:
-            raw = self.window.run_js("""JSON.stringify({
+            raw = self.window.run_js("""(() => {
+              let dynamicCodeAllowed = false;
+              let dynamicCodeError = null;
+              try { dynamicCodeAllowed = new Function('return true')(); }
+              catch (error) { dynamicCodeError = error.name; }
+              return JSON.stringify({
+                dynamicCodeAllowed,
+                dynamicCodeError,
+                createApiPresent: typeof window.pywebview?._createApi === 'function',
+                apiMethodCount: Object.keys(window.pywebview?.api || {}).length,
+                nativeBridgePresent: Boolean(window.webkit?.messageHandlers?.jsBridge),
                 documentReady: document.readyState,
                 desktopRequested: location.hash.includes('tunnelboard_transport=pywebview') ||
                     new URLSearchParams(location.search).get('tunnelboard_transport') === 'pywebview',
@@ -548,7 +558,8 @@ class DesktopApplication:
                 sessionReady: Boolean(window.__TUNNELBOARD_DESKTOP__),
                 randomUUIDPresent: typeof window.crypto?.randomUUID === 'function',
                 dragRegions: document.querySelectorAll('.pywebview-drag-region').length
-            })""")
+              });
+            })()""")
             snapshot.update(json.loads(raw))
         except Exception as error:
             snapshot["probeError"] = type(error).__name__
