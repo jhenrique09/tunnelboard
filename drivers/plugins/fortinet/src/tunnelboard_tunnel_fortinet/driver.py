@@ -1,8 +1,8 @@
 """Fortinet SSL VPN through `openfortivpn`, the client that actually runs headless.
 
 The architecture document originally made the official FortiClient the primary
-Fortinet driver, for its vendor support guarantee. The `forticlient-gui` spike in the
-tunnelboard-docs repository withdrew that: its tunnel worker stops at `Get DBUS session bus
+Fortinet driver, for its vendor support guarantee. A retired `forticlient-gui` spike
+withdrew that: its tunnel worker stops at `Get DBUS session bus
 address` and then spins, allocating without bound, because the SSL-VPN worker in that
 build is coupled to a desktop session that a container does not have. The
 `openfortivpn` spike beside it then proved this client end to end against the same

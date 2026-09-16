@@ -21,10 +21,17 @@ TunnelBoard currently supports four versioned drivers:
 | `azure` | patched OpenVPN 2 | Entra OIDC | imported `azurevpnconfig.xml` |
 | `pangolin` | official Pangolin CLI | device authorization | HTTPS server origin |
 
-The architecture, implementation plans, and reviewed proofs of concept live in the
-companion `tunnelboard-docs` repository. The primary references are
-`TUNNEL_DRIVER_ARCHITECTURE.md`, `IMPLEMENTATION_PLAN.md`, and
-`FUTURE_FEATURES.md`.
+## Status
+
+TunnelBoard is pre-1.0 and has no published release yet. The application is used
+daily by its maintainer, the driver contract and routing model are settled, and the
+release workflow is in place, but versions, packaging details, and the configuration
+format can still change between commits. Build from source, or ask a maintainer for
+an unsigned continuous artifact, until the first tagged release exists.
+
+The detailed architecture records, the implementation plan, and the retired proofs
+of concept are kept in a private companion repository. Outside contributors cannot
+read them; [CONTRIBUTING.md](CONTRIBUTING.md) explains how to work around that.
 
 ## Security model
 
@@ -124,6 +131,31 @@ one matching official precompiled sing-box executable. Explicit setup verifies a
 installs both together; runtime download, compilation, `PATH` discovery, and adoption
 of a host sing-box installation are forbidden.
 
+## Install
+
+There is no published release yet, so there is nothing to download. Until the first
+tag exists, run TunnelBoard from a source checkout:
+
+```bash
+git clone https://github.com/jhenrique09/tunnelboard.git
+cd tunnelboard
+python3 -m venv .venv
+.venv/bin/python -m pip install -e '.[browser,desktop,dev]'
+npm --prefix web ci
+```
+
+Continue with [Quick start](#quick-start) below, or with
+[QUICK_START.md](QUICK_START.md) for the full platform walkthrough including driver
+image builds and the routing service.
+
+Installing TunnelBoard never installs or starts TunnelBoard Routing Service. That
+privileged service is always an explicit action you take from the application, and
+your operating system asks for authorization first.
+
+When releases begin, they will be published as GitHub Release assets: signed Windows
+Setup and MSI, signed Fedora RPM, Ubuntu DEB, and attested portable archives, for the
+platforms listed under [Desktop artifacts](#desktop-artifacts).
+
 ## Repository layout
 
 ```text
@@ -143,26 +175,7 @@ clients.example.json     versioned empty configuration template
 tunnelboard.py           standard-library-compatible source CLI
 ```
 
-## Continuous integration
-
-GitHub Actions and GitLab CI are independent, additive CI providers. GitHub keeps
-the native Windows, macOS, Linux, and release-signing workflows under
-`.github/workflows/`. GitLab.com uses `.gitlab-ci.yml` and `scripts/ci/` without
-calling, replacing, or generating those GitHub workflows.
-
-Every branch pipeline validates the Python application, Svelte SPA, and Go routing
-service and builds local driver-image archives on Linux runners. Native desktop and
-package jobs run only in manually started pipelines. GitHub manual runs cover the
-complete Linux, Windows, and macOS matrix or one selected native target. Automatic
-GitHub pushes build only AMD64 driver archives; manual builds produce only the
-driver architectures required by the selected targets. GitLab.com manual runs build
-unsigned DEB and RPM artifacts on its official amd64 and arm64 Linux runners. The GitLab jobs
-never publish driver images or install routing or VPN services on a persistent host;
-package installation checks run only inside disposable CI containers.
-Both providers cancel interruptible CI work from older commits on the same branch
-or merge request. GitHub manual CI runs are grouped by branch and selected platform,
-so different platform builds do not cancel each other or automatic push runs. GitHub
-release and signing workflows remain non-interruptible.
+## Data locations
 
 Mutable data belongs in the platform AppData root in packaged releases:
 
@@ -178,12 +191,11 @@ ignored runtime inputs. The local database is `data/tunnelboard.sqlite3`.
 Read [QUICK_START.md](QUICK_START.md) for complete platform prerequisites, host
 routing setup, desktop development, and packaging instructions.
 
-Create a virtual environment and install the required development groups:
+This assumes the checkout and virtual environment from [Install](#install). Add the
+`packaging` group as well if you intend to build desktop artifacts:
 
 ```bash
-python3 -m venv .venv
 .venv/bin/python -m pip install -e '.[browser,desktop,dev,packaging]'
-cd web && npm ci && cd ..
 ```
 
 Initialize the local configuration and validate generated artifacts without probing
@@ -346,6 +358,27 @@ development version (`dev`) from `web/package.json` and writes artifacts to `out
 at the repository root. Release automation passes the numbered release explicitly
 through `--version`; use that option or `--output-dir` to override the local defaults.
 
+## Continuous integration
+
+GitHub Actions and GitLab CI are independent, additive CI providers. GitHub keeps
+the native Windows, macOS, Linux, and release-signing workflows under
+`.github/workflows/`. GitLab.com uses `.gitlab-ci.yml` and `scripts/ci/` without
+calling, replacing, or generating those GitHub workflows.
+
+Every branch pipeline validates the Python application, Svelte SPA, and Go routing
+service and builds local driver-image archives on Linux runners. Native desktop and
+package jobs run only in manually started pipelines. GitHub manual runs cover the
+complete Linux, Windows, and macOS matrix or one selected native target. Automatic
+GitHub pushes build only AMD64 driver archives; manual builds produce only the
+driver architectures required by the selected targets. GitLab.com manual runs build
+unsigned DEB and RPM artifacts on its official amd64 and arm64 Linux runners. The GitLab jobs
+never publish driver images or install routing or VPN services on a persistent host;
+package installation checks run only inside disposable CI containers.
+Both providers cancel interruptible CI work from older commits on the same branch
+or merge request. GitHub manual CI runs are grouped by branch and selected platform,
+so different platform builds do not cancel each other or automatic push runs. GitHub
+release and signing workflows remain non-interruptible.
+
 ## Desktop artifacts
 
 The desktop dependency pins pywebview to upstream commit
@@ -405,6 +438,43 @@ continuous artifacts, or the SemVer release version, together with the developme
 release channel, short source commit, and native target. The same release identity is
 embedded in package metadata, including Windows executable properties, but is never
 written to mutable application configuration.
+
+## Contributing
+
+Issues and pull requests are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) first:
+it covers the development setup, the architecture invariants a change must preserve,
+the validation commands, and the rule that no real customer identifier, profile,
+certificate, or credential may ever enter a tracked file.
+
+Architecture changes, new drivers, driver-contract changes, routing-model changes,
+and packaging changes need an issue and a confirmed approach before code, because the
+normative design records are not public.
+
+Participation is governed by the [Code of Conduct](CODE_OF_CONDUCT.md).
+
+## Security
+
+TunnelBoard handles VPN credentials and installs a privileged routing service. Report
+vulnerabilities privately through GitHub, never in a public issue. See
+[SECURITY.md](SECURITY.md) for the process, the scope, and the invariants a report
+should measure the application against.
+
+## License
+
+TunnelBoard is free software licensed under the GNU General Public License, version 3
+or later. See [LICENSE](LICENSE).
+
+Third-party components keep their own licenses. Notices shipped with desktop
+artifacts are listed in
+[packaging/licenses/THIRD_PARTY_NOTICES.txt](packaging/licenses/THIRD_PARTY_NOTICES.txt),
+and each artifact carries a build manifest and SBOM with exact component versions.
+sing-box is distributed unmodified under GPL-3.0-or-later; OpenVPN, openfortivpn, and
+the other vendor clients stay inside their driver images under their own licenses.
+
+The TunnelBoard name, wordmark, and icon are project artwork covered by the same
+license for copying and modification, but the license grants no trademark rights: a
+fork must not present itself as the official product. See
+[packaging/icons/BRAND_ASSETS.md](packaging/icons/BRAND_ASSETS.md).
 
 ## Project identity
 

@@ -1,6 +1,14 @@
 # Agent Guidelines
 
 This file defines the working rules for automated contributors in this repository.
+Human contributors should read [CONTRIBUTING.md](CONTRIBUTING.md), which covers the
+same invariants and validation commands.
+
+Several rules below reference the private TunnelBoard documentation repository,
+which holds the architecture records, the implementation plan, and retired proofs
+of concept. It is not public. An outside contributor cannot satisfy a step that
+requires it; open an issue instead and a maintainer will summarise the relevant
+constraints.
 
 ## Language
 
@@ -11,7 +19,8 @@ This file defines the working rules for automated contributors in this repositor
 ## Current scope
 
 - Support tunnels through the versioned tunnel driver contract in
-  `TUNNEL_DRIVER_ARCHITECTURE.md` (in `tunnelboard-docs`). Registered drivers are `openvpn`,
+  `TUNNEL_DRIVER_ARCHITECTURE.md` (private docs repository). Registered drivers are
+  `openvpn`,
   `fortinet`, `azure`, and `pangolin`.
 - Run each tunnel in its own isolated container, with no native-runtime exception.
 - Expose one SOCKS5 endpoint per client on host loopback, served by the agent inside
@@ -29,7 +38,8 @@ This file defines the working rules for automated contributors in this repositor
   do not contain transport-specific behavior.
 
 Generic WireGuard profiles, remote administration, and dynamic route discovery are
-future work. Record ideas for them in `FUTURE_FEATURES.md` (in `tunnelboard-docs`); do not
+future work. Record ideas for them in `FUTURE_FEATURES.md` (private docs
+repository); do not
 add partial implementations. Pangolin is the reviewed exception: its official CLI
 owns the WireGuard transport behind the same isolated driver contract, kill switch,
 and loopback-only SOCKS5 boundary as every other registered driver.
@@ -39,8 +49,8 @@ it is retired on 31 August 2026 and never left public preview. The gateway proto
 stock OpenVPN with the Entra access token as the password, so `azure` builds
 released OpenVPN source with the control-channel buffer patched and no vendor code.
 
-The official FortiClient is **not** a container driver. `pocs/forticlient-gui/FINDINGS.md`
-in `tunnelboard-docs`
+The official FortiClient is **not** a container driver. A retired `forticlient-gui`
+spike
 mapped its daemon API completely and then withdrew it: the tunnel worker hangs at
 `Get DBUS session bus address` and allocates without bound, because that build is
 coupled to a desktop session. Do not reopen it as a container driver without new
@@ -110,7 +120,7 @@ evidence; it belongs to the future desktop shell, under its own review.
   (`example.com`, `example.net`, and `example.org`) in every tracked artifact.
 - Real customer identifiers may exist only in ignored local inputs and runtime data
   under `clients/`, `clients.json`, `generated/`, and `data/`. The separately
-  versioned `tunnelboard-docs` repository is exempt only when the project owner explicitly
+  versioned private docs repository is exempt only when the project owner explicitly
   chooses to record operational customer context there.
 - Before every commit, scan the complete staged content and proposed commit message
   for customer identifiers. Do not create the checkpoint while any such identifier
@@ -128,7 +138,7 @@ evidence; it belongs to the future desktop shell, under its own review.
 
 ## Implementation workflow
 
-1. Update `IMPLEMENTATION_PLAN.md`, in the `tunnelboard-docs` repository, when scope or
+1. Update `IMPLEMENTATION_PLAN.md`, in the private docs repository, when scope or
    acceptance criteria change.
 2. Make the smallest coherent change that preserves the architecture invariants.
 3. Run the narrowest relevant automated tests. For frontend-only changes, do not
@@ -181,5 +191,6 @@ explicit command from the operator.
 - Prefer official upstream documentation for version-sensitive behavior.
 - When changing a generated field, update the README, templates, tests, and example
   configuration together.
-- Keep future ideas in `FUTURE_FEATURES.md` (`tunnelboard-docs`), not in current acceptance
+- Keep future ideas in `FUTURE_FEATURES.md` (private docs repository), not in current
+  acceptance
   criteria.

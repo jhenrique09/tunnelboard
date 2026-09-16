@@ -3,13 +3,13 @@
 Fortinet SSL VPN, using `openfortivpn` built from a pinned source tag. This is the
 Fortinet driver TunnelBoard ships, and the reason is evidence rather than preference:
 
-- `pocs/forticlient-gui/FINDINGS.md` (in `tunnelboard-docs`) mapped the official FortiClient daemon's local
+- A retired `forticlient-gui` spike mapped the official FortiClient daemon's local
   REST and WebSocket API completely, and then **withdrew** it as a container driver.
   Its `vpn` tunnel worker stops at `Get DBUS session bus address` and spins,
   allocating without bound — 8 MB at spawn, 1.1 GB at eight seconds, still rising —
   with almost no syscalls. That build's SSL-VPN worker is coupled to a desktop
   session, and satisfying one assumption only reveals the next.
-- `pocs/openfortivpn/FINDINGS.md` (in `tunnelboard-docs`) then brought a SAML tunnel up against the same
+- An `openfortivpn` spike then brought a SAML tunnel up against the same
   gateway, with the sign-in in a browser on the host and no credentials in the image.
 
 The official client remains the better answer where a desktop actually exists, which

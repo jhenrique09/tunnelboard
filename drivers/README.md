@@ -1,7 +1,7 @@
 # Tunnel drivers
 
-Implementation of the seam described in `TUNNEL_DRIVER_ARCHITECTURE.md`, in the
-companion `tunnelboard-docs` repository. TunnelBoard
+Implementation of the seam described in the tunnel driver architecture record,
+which is kept in the maintainer's private documentation repository. TunnelBoard
 routes to a local SOCKS5 endpoint owned by a tunnel driver; it does not depend on the
 vendor process used to create that endpoint.
 
