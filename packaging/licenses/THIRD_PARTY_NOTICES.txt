@@ -1,3 +1,7 @@
+TunnelBoard itself is free software licensed under the GNU General Public License,
+version 3 or later. Its complete license text is distributed with every native
+package and is available in the LICENSE file of the source repository.
+
 TunnelBoard desktop distributions include third-party open-source components.
 
 The build manifest and SBOM shipped beside each artifact list the exact component

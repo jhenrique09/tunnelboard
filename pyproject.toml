@@ -6,8 +6,31 @@ build-backend = "setuptools.build_meta"
 name = "tunnelboard"
 version = "0.dev0"
 description = "Cross-platform desktop control center for multiple isolated VPN tunnels"
+readme = "README.md"
 requires-python = ">=3.10"
+license = "GPL-3.0-or-later"
+license-files = ["LICENSE"]
+keywords = ["vpn", "openvpn", "fortinet", "wireguard", "sing-box", "routing", "socks5"]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Environment :: X11 Applications :: GTK",
+  "Environment :: Win32 (MS Windows)",
+  "Environment :: MacOS X",
+  "Intended Audience :: System Administrators",
+  "Operating System :: MacOS :: MacOS X",
+  "Operating System :: Microsoft :: Windows",
+  "Operating System :: POSIX :: Linux",
+  "Programming Language :: Python :: 3",
+  "Topic :: Internet :: Proxy Servers",
+  "Topic :: System :: Networking",
+]
 dependencies = []
+
+[project.urls]
+Homepage = "https://tunnelboard.app"
+Source = "https://github.com/jhenrique09/tunnelboard"
+Issues = "https://github.com/jhenrique09/tunnelboard/issues"
+Security = "https://github.com/jhenrique09/tunnelboard/security/policy"
 
 [project.optional-dependencies]
 credentials = [

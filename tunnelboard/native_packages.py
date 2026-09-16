@@ -523,7 +523,7 @@ Name:           tunnelboard
 Version:        {rpm_package_version(version)}
 Release:        1%{{?dist}}
 Summary:        Multi-VPN desktop control center
-License:        LicenseRef-TunnelBoard-Proprietary
+License:        GPL-3.0-or-later
 URL:            {PRODUCT_ORIGIN}
 Source0:        {source_name}
 BuildArch:      {architecture}

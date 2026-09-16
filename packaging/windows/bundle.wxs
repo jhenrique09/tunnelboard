@@ -13,7 +13,7 @@
     <BootstrapperApplication>
       <bal:WixStandardBootstrapperApplication
           Theme="hyperlinkLicense"
-          LicenseUrl=""
+          LicenseUrl="https://www.gnu.org/licenses/gpl-3.0.html"
           LogoFile="$(LogoPath)" />
     </BootstrapperApplication>
 
