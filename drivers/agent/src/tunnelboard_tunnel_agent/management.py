@@ -217,6 +217,9 @@ class ManagementClient:
         driver is ready to answer for it; otherwise the first connection attempt
         races whatever the credential depends on.
         """
+        # A release alone leaves the hold flag set across ping-restarts.
+        # Disable future holds so native retries keep their own backoff.
+        await self.send("hold off")
         await self.send("hold release")
         self.released = True
 

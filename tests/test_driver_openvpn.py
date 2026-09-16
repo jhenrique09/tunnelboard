@@ -210,11 +210,25 @@ class CredentialTest(unittest.IsolatedAsyncioTestCase):
         driver._username = "operator"
         driver._password = "secret"
 
+        driver._management.state = "CONNECTED"
         self.assertTrue(await driver.recover())
 
         self.assertEqual(self.sent, ["signal SIGUSR1"])
         self.assertEqual(driver._username, "operator")
         self.assertEqual(driver._password, "secret")
+
+    async def test_recovery_does_not_interrupt_a_native_ping_restart(self):
+        driver = self.driver()
+        driver._process = type("RunningProcess", (), {"running": True})()
+        driver._username, driver._password = "operator", "secret"
+        await driver._management._handle(
+            ">STATE:1789500869,RECONNECTING,ping-restart,,,,,"
+        )
+        self.assertFalse(await driver.recover())
+        self.assertEqual(self.sent, [])
+        await driver._on_password("Need 'Auth' username/password")
+        self.assertIsNone(driver._challenge)
+        self.assertEqual(len(self.sent), 2)
 
     async def test_a_static_challenge_combines_the_password_and_the_code(self):
         driver = self.driver()

@@ -68,8 +68,10 @@ is the explicit retry.
 
 After an established tunnel disappears, the agent keeps the endpoint closed, gives
 the vendor's native reconnect loop a short grace period, and then requests one
-in-process recovery. OpenVPN receives a `SIGUSR1` connection restart through its
-management socket, preserving credentials held for renegotiation. A password-based
+in-process recovery. OpenVPN disables future management holds when its initial
+connection is released, allowing native ping-restarts to proceed with their own
+backoff and retained credentials. An explicit `SIGUSR1` is sent only if management
+still reports connected; a restart already in progress is left to OpenVPN. A password-based
 Fortinet connection restarts only `openfortivpn` with its in-memory credentials;
 interactive sign-ins are never replayed automatically.
 

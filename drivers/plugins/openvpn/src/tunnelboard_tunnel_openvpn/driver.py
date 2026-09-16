@@ -335,6 +335,10 @@ class OpenvpnPlugin(TunnelPlugin):
         management = self._management
         if management is None or self._process is None or not self._process.running:
             return False
+        if not management.connected:
+            # OpenVPN already owns this restart; another SIGUSR1 can be ignored
+            # or reset its progress. The agent still enforces its deadline.
+            return False
         await management.send("signal SIGUSR1")
         self.context.log("requested an OpenVPN SIGUSR1 connection restart")
         return True

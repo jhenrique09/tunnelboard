@@ -445,6 +445,18 @@ class ManagementProtocolTest(unittest.IsolatedAsyncioTestCase):
         await management._handle(">STATE:1699999999,CONNECTED,SUCCESS,10.0.0.2,,,,")
         self.assertTrue(management.connected)
 
+    async def test_initial_hold_is_kept_until_authorized_then_disabled_for_restarts(self):
+        management = self.client()
+        await management._handle(">HOLD:Waiting for hold release:0")
+        self.assertEqual(self.sent, [])
+        await management.release_hold()
+        self.assertEqual(self.sent, ["hold off", "hold release"])
+        self.assertTrue(management.released)
+        await management._handle(">STATE:1789500869,RECONNECTING,ping-restart,,,,,")
+        self.assertFalse(management.connected)
+        await management._handle(">STATE:1789500870,CONNECTED,SUCCESS,,,,,")
+        self.assertTrue(management.connected)
+
     async def test_a_credential_prompt_is_answered_with_both_parts(self):
         management = self.client()
         await management._handle(">PASSWORD:Need 'Auth' username/password")
