@@ -8,6 +8,16 @@
   let { children } = $props();
   initializeLocale();
   initializeTheme();
+
+  function restrictContextMenu(event: MouseEvent) {
+    const target = event.target;
+    if (!(target instanceof HTMLElement) ||
+        !(target.closest('input, textarea') || target.isContentEditable)) {
+      event.preventDefault();
+    }
+  }
 </script>
+
+<svelte:document oncontextmenu={restrictContextMenu} />
 
 {@render children()}
