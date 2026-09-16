@@ -373,7 +373,7 @@
   "route_edit_title": "Editar rota",
   "route_add_title": "Adicionar rota",
   "route_manage_title": "Rotas da conexão",
-  "route_manage_description": "Cada destino pertence a uma única conexão. Os que estão esperando ainda não recebem tráfego.",
+  "route_manage_description": "Cada destino deve pertencer a uma única conexão.",
   "route_form_description": "Escolha o destino e como o TunnelBoard deve encaminhá-lo. Nada muda antes de salvar.",
   "route_close": "Fechar diálogo de rotas",
   "route_type": "Tipo de rota",

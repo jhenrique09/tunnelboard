@@ -373,7 +373,7 @@
   "route_edit_title": "Edit route",
   "route_add_title": "Add route",
   "route_manage_title": "Connection routes",
-  "route_manage_description": "Each destination belongs to one connection. Pending destinations do not receive traffic yet.",
+  "route_manage_description": "Each destination must belong to a connection.",
   "route_form_description": "Choose the destination and how TunnelBoard should route it. Nothing changes until you save.",
   "route_close": "Close route dialog",
   "route_type": "Route type",
