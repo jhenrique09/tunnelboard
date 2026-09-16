@@ -447,9 +447,9 @@ Load command 9
         self.assertIn('os.environ.get("TUNNELBOARD_BUILD_WINDOWS_VERSION_FILE")', source)
         self.assertIn("version=str(windows_version_file)", source)
 
-    def test_native_workflow_matrix_covers_all_supported_architectures(self):
+    def test_release_workflow_matrix_covers_all_supported_architectures(self):
         root = Path(__file__).resolve().parent.parent
-        for name in ("desktop-ci.yml", "desktop-release.yml"):
+        for name in ("desktop-release.yml",):
             source = (root / ".github/workflows" / name).read_text(encoding="utf-8")
             for target in (
                 "windows-x86_64",
@@ -465,9 +465,9 @@ Load command 9
             self.assertIn("runner: windows-11-arm", source)
             self.assertIn("runner: macos-26-intel", source)
 
-    def test_arm_driver_images_use_the_native_linux_build_target(self):
+    def test_release_arm_driver_images_use_the_native_linux_build_target(self):
         root = Path(__file__).resolve().parent.parent
-        for name in ("desktop-ci.yml", "desktop-release.yml"):
+        for name in ("desktop-release.yml",):
             source = (root / ".github/workflows" / name).read_text(encoding="utf-8")
             with self.subTest(workflow=name):
                 self.assertIn(

@@ -153,12 +153,16 @@ calling, replacing, or generating those GitHub workflows.
 Every branch pipeline validates the Python application, Svelte SPA, and Go routing
 service and builds local driver-image archives on Linux runners. Native desktop and
 package jobs run only in manually started pipelines. GitHub manual runs cover the
-complete Linux, Windows, and macOS matrix; GitLab.com manual runs build unsigned DEB
-and RPM artifacts on its official amd64 and arm64 Linux runners. The GitLab jobs
+complete Linux, Windows, and macOS matrix or one selected native target. Automatic
+GitHub pushes build only AMD64 driver archives; manual builds produce only the
+driver architectures required by the selected targets. GitLab.com manual runs build
+unsigned DEB and RPM artifacts on its official amd64 and arm64 Linux runners. The GitLab jobs
 never publish driver images or install routing or VPN services on a persistent host;
 package installation checks run only inside disposable CI containers.
 Both providers cancel interruptible CI work from older commits on the same branch
-or merge request. GitHub release and signing workflows remain non-interruptible.
+or merge request. GitHub manual CI runs are grouped by branch and selected platform,
+so different platform builds do not cancel each other or automatic push runs. GitHub
+release and signing workflows remain non-interruptible.
 
 Mutable data belongs in the platform AppData root in packaged releases:
 
@@ -375,9 +379,19 @@ quitting the app and moving it to the Trash because Finder provides no applicati
 uninstall hook.
 
 Pull requests run validation checks without producing artifacts. Pushes to `main`
-and other branches run validation and build only the Linux-hosted driver archives.
-Unsigned desktop artifacts for every native target and format are built only by a
-manually started CI workflow. The manually started release workflow verifies
+and other branches run validation and build only the Linux AMD64 driver archives.
+Unsigned desktop artifacts are built only by a manually started CI workflow.
+In **Actions > Desktop CI > Run workflow**, choose a branch and the `platform`:
+`all` (the default), `linux-x86_64`, `linux-arm64`, `windows-x86_64`, `windows-arm64`,
+`macos-arm64`, or `macos-x86_64`. A single target builds only its required driver
+architecture; Linux targets include both DEB and RPM packages. Desktop artifacts
+remain available on the workflow run for seven days. For example, with GitHub CLI:
+
+```sh
+gh workflow run desktop-ci.yml --ref main -f platform=macos-arm64
+```
+
+The manually started release workflow verifies
 embedded driver archives by size, SHA-256, platform, reference, and
 loaded image ID, signs Windows payloads, MSI, Setup, and Fedora RPM packages, attests
 Linux TAR.GZ, DEB, and RPM artifacts, and publishes the verified matrix as durable

@@ -20,9 +20,23 @@ on:
       - ".gitlab-ci.yml"
       - ".github/workflows/desktop-*.yml"
   workflow_dispatch:
+    inputs:
+      platform:
+        description: Native desktop platform to build (Linux includes DEB and RPM)
+        required: true
+        default: all
+        type: choice
+        options:
+          - all
+          - linux-x86_64
+          - linux-arm64
+          - windows-x86_64
+          - windows-arm64
+          - macos-arm64
+          - macos-x86_64
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name }}-${{ inputs.platform || 'automatic' }}
   cancel-in-progress: true
 
 permissions:
@@ -35,6 +49,22 @@ env:
   WIX_VERSION: "7.0.0"
 
 jobs:
+  prepare:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-22.04
+    outputs:
+      drivers: ${{ steps.matrix.outputs.drivers }}
+      desktop: ${{ steps.matrix.outputs.desktop }}
+      rpm: ${{ steps.matrix.outputs.rpm }}
+      has_rpm: ${{ steps.matrix.outputs.has_rpm }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Select native build matrices
+        id: matrix
+        env:
+          CI_PLATFORM: ${{ inputs.platform }}
+        run: python3 scripts/ci/desktop-matrix.py
+
   validate:
     runs-on: ubuntu-22.04
     steps:
@@ -66,18 +96,10 @@ jobs:
 
   driver-images:
     if: github.event_name != 'pull_request'
+    needs: prepare
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - runner: ubuntu-22.04
-            host_target: linux-x86_64
-            artifact: driver-images-amd64
-            python_architecture: x64
-          - runner: ubuntu-24.04-arm
-            host_target: linux-arm64
-            artifact: driver-images-arm64
-            python_architecture: arm64
+      matrix: ${{ fromJSON(needs.prepare.outputs.drivers) }}
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -99,41 +121,10 @@ jobs:
 
   desktop-bundle:
     if: github.event_name == 'workflow_dispatch'
-    needs: [validate, driver-images]
+    needs: [prepare, validate, driver-images]
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - runner: ubuntu-22.04
-            image_artifact: driver-images-amd64
-            host_target: linux-x86_64
-            python_architecture: x64
-            node_architecture: x64
-          - runner: ubuntu-24.04-arm
-            image_artifact: driver-images-arm64
-            host_target: linux-arm64
-            python_architecture: arm64
-            node_architecture: arm64
-          - runner: windows-2025
-            image_artifact: driver-images-amd64
-            host_target: windows-x86_64
-            python_architecture: x64
-            node_architecture: x64
-          - runner: windows-11-arm
-            image_artifact: driver-images-arm64
-            host_target: windows-arm64
-            python_architecture: arm64
-            node_architecture: x64
-          - runner: macos-26
-            image_artifact: driver-images-arm64
-            host_target: macos-arm64
-            python_architecture: arm64
-            node_architecture: arm64
-          - runner: macos-26-intel
-            image_artifact: driver-images-amd64
-            host_target: macos-x86_64
-            python_architecture: x64
-            node_architecture: x64
+      matrix: ${{ fromJSON(needs.prepare.outputs.desktop) }}
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -223,18 +214,11 @@ jobs:
           retention-days: 7
 
   rpm-package:
-    if: github.event_name == 'workflow_dispatch'
-    needs: [validate, driver-images]
+    if: github.event_name == 'workflow_dispatch' && needs.prepare.outputs.has_rpm == 'true'
+    needs: [prepare, validate, driver-images]
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - runner: ubuntu-22.04
-            image_artifact: driver-images-amd64
-            host_target: linux-x86_64
-          - runner: ubuntu-24.04-arm
-            image_artifact: driver-images-arm64
-            host_target: linux-arm64
+      matrix: ${{ fromJSON(needs.prepare.outputs.rpm) }}
     runs-on: ${{ matrix.runner }}
     container: fedora:44
     steps:
