@@ -131,14 +131,25 @@ export function formatNumber(value: number): string {
   return new Intl.NumberFormat(getLocale()).format(value);
 }
 
+export type PluralMessages = {
+  /** Optional dedicated wording for an empty result. */
+  zero?: MessageId;
+  one: MessageId;
+  other: MessageId;
+};
+
 export function formatPlural(
   count: number,
-  one: MessageId,
-  other: MessageId,
+  messages: PluralMessages,
   arguments_: MessageArguments = {}
 ): string {
+  // Neither locale has a CLDR "zero" category, and pt-BR selects "one" for zero
+  // (its rule is i = 0..1). An empty result must be resolved before Intl.
+  if (count === 0 && messages.zero) {
+    return t(messages.zero, { ...arguments_, count });
+  }
   const category = new Intl.PluralRules(getLocale()).select(count);
-  return t(category === 'one' ? one : other, { ...arguments_, count });
+  return t(category === 'one' ? messages.one : messages.other, { ...arguments_, count });
 }
 
 export function formatDate(value: string | Date): string {

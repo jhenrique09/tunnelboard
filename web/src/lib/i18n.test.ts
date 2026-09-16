@@ -86,8 +86,10 @@ describe('localized presentation helpers', () => {
     expect(
       formatPlural(
         2,
-        'page_one_connection_restarted_notice',
-        'page_connections_restarted_notice',
+        {
+          one: 'page_one_connection_restarted_notice',
+          other: 'page_connections_restarted_notice'
+        },
         { summary: 'Rotas ativadas.' }
       )
     ).toContain('2 conexões VPN ativas foram reiniciadas');
@@ -96,11 +98,46 @@ describe('localized presentation helpers', () => {
     expect(
       formatPlural(
         1,
-        'page_one_connection_restarted_notice',
-        'page_connections_restarted_notice',
+        {
+          one: 'page_one_connection_restarted_notice',
+          other: 'page_connections_restarted_notice'
+        },
         { summary: 'Routes activated.' }
       )
     ).toContain('One active VPN connection was restarted');
+  });
+
+  it('selects the empty, singular, and plural import wording per locale', () => {
+    browserGlobals();
+    const importMessages = {
+      zero: 'transfer_import_complete_none',
+      one: 'transfer_import_complete_one',
+      other: 'transfer_import_complete'
+    } as const;
+
+    applyLocale('en');
+    expect(formatPlural(0, importMessages)).toBe('No connections were imported.');
+    expect(formatPlural(1, importMessages)).toBe('Imported one connection.');
+    expect(formatPlural(3, importMessages)).toBe('Imported 3 connections.');
+
+    // pt-BR puts zero in the CLDR "one" category, so the empty case must not
+    // fall through to the singular wording.
+    applyLocale('pt-BR');
+    expect(formatPlural(0, importMessages)).toBe('Nenhuma conexão foi importada.');
+    expect(formatPlural(1, importMessages)).toBe('Foi importada uma conexão.');
+    expect(formatPlural(3, importMessages)).toBe('Foram importadas 3 conexões.');
+  });
+
+  it('falls back to the plural category when no empty wording exists', () => {
+    browserGlobals();
+    applyLocale('en');
+
+    expect(
+      formatPlural(0, {
+        one: 'page_one_connection_restarted_notice',
+        other: 'page_connections_restarted_notice'
+      }, { summary: 'Routes activated.' })
+    ).toContain('0 active VPN connections were restarted');
   });
 
   it('formats connection uptime as a stable clock', () => {

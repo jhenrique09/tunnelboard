@@ -653,8 +653,10 @@
         notice = restarted > 0
           ? formatPlural(
               restarted,
-              'page_one_connection_restarted_notice',
-              'page_connections_restarted_notice',
+              {
+                one: 'page_one_connection_restarted_notice',
+                other: 'page_connections_restarted_notice'
+              },
               { summary: activation }
             )
           : activation;
@@ -743,8 +745,10 @@
           if (restarted > 0) {
             notice = formatPlural(
               restarted,
-              'page_one_connection_restarted_notice',
-              'page_connections_restarted_notice',
+              {
+                one: 'page_one_connection_restarted_notice',
+                other: 'page_connections_restarted_notice'
+              },
               { summary: notice }
             );
           }
@@ -866,11 +870,16 @@
     const completed = await waitForOperation(operation, t('transfer_import_failed'));
     if (completed) {
       noticeTitle = t('transfer_import_complete_title');
-      notice = t('transfer_import_complete', {
-        count: Array.isArray(completed.result?.connections)
+      notice = formatPlural(
+        Array.isArray(completed.result?.connections)
           ? completed.result.connections.length
-          : 0
-      });
+          : 0,
+        {
+          zero: 'transfer_import_complete_none',
+          one: 'transfer_import_complete_one',
+          other: 'transfer_import_complete'
+        }
+      );
     }
   }
 
