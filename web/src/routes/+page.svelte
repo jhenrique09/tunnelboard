@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { windowDragRegion } from '$lib/windowDragRegion';
   import { ChevronDown, ChevronRight, Download, Info, Network, Plus, RefreshCw, Route as RouteIcon, Settings, Upload, Wrench } from '@lucide/svelte';
   import { TunnelBoardClient } from '$lib/api/client';
   import type {
@@ -1086,13 +1087,14 @@
   <main id="dashboard">
     <div
       class="workspace-bar"
+      use:windowDragRegion={Boolean(windowControls)}
       class:desktop-window={Boolean(windowControls)}
       class:right-window-controls={Boolean(windowControls && windowControls.platform !== 'macos')}
     >
       {#if windowControls?.platform === 'macos'}
         <WindowControls platform={windowControls.platform} onaction={controlDesktopWindow} />
       {/if}
-      <div class="brand" class:pywebview-drag-region={Boolean(windowControls)}><img src="./favicon-32.png" alt="" /><span>{t('app_name')}</span></div>
+      <div class="brand"><img src="./favicon-32.png" alt="" /><span>{t('app_name')}</span></div>
       <div class="tabs" aria-label={t('page_workspace')} role="tablist">
         <button role="tab" aria-selected={activeTab === 'connections'} class:active={activeTab === 'connections'} onclick={() => (activeTab = 'connections')}>{t('page_connections')}</button>
         <button role="tab" aria-selected={activeTab === 'troubleshooting'} class:active={activeTab === 'troubleshooting'} onclick={() => (activeTab = 'troubleshooting')}>
@@ -1100,7 +1102,7 @@
           {#if attentionCount > 0}<span class="attention" aria-label={t('page_attention_count', { count: attentionCount })}>{attentionCount}</span>{/if}
         </button>
       </div>
-      <div class="window-drag-region" class:pywebview-drag-region={Boolean(windowControls)} aria-hidden="true"></div>
+      <div class="window-drag-region" aria-hidden="true"></div>
       <div class="workspace-actions">
         {#if activeTab === 'connections'}
           {#if hasPendingRoutes}
