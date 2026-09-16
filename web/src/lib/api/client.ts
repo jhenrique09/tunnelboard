@@ -50,18 +50,22 @@ function isApplicationTransport(
 class DefaultApplicationTransport implements ApplicationTransport {
   private selected: Promise<ApplicationTransport> | null = null;
 
+  private select(): Promise<ApplicationTransport> {
+    this.selected ??= resolveDesktopBootstrap()
+      .then((desktop) => desktop ? new PyWebViewTransport(desktop) : new HttpTransport())
+      .catch((error) => {
+        this.selected = null;
+        throw error;
+      });
+    return this.selected;
+  }
+
   request<T>(operation: OperationName, payload: OperationPayload = {}): Promise<T> {
-    this.selected ??= resolveDesktopBootstrap().then((desktop) =>
-      desktop ? new PyWebViewTransport(desktop) : new HttpTransport()
-    );
-    return this.selected.then((transport) => transport.request<T>(operation, payload));
+    return this.select().then((transport) => transport.request<T>(operation, payload));
   }
 
   saveFile(filename: string, content: string): Promise<boolean> {
-    this.selected ??= resolveDesktopBootstrap().then((desktop) =>
-      desktop ? new PyWebViewTransport(desktop) : new HttpTransport()
-    );
-    return this.selected.then((transport) => transport.saveFile(filename, content));
+    return this.select().then((transport) => transport.saveFile(filename, content));
   }
 }
 
