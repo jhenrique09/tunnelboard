@@ -2,6 +2,7 @@ import ctypes
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -10,6 +11,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from tunnelboard.app_paths import ApplicationPaths, RuntimeEnvironment
+from tunnelboard.core import build_sing_box_config, load_settings
 from tunnelboard.errors import ServiceSetupError, TunnelBoardError
 from tunnelboard.routing_service import (
     RoutingServiceClient,
@@ -23,6 +25,45 @@ from tunnelboard.routing_service import (
     service_target,
     verify_resources,
 )
+
+
+@unittest.skipUnless(shutil.which("go"), "Go is required for generator/service conformance")
+class GeneratedRoutingConfigurationTestCase(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.temporary = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.temporary.cleanup)
+        cls.root = Path(cls.temporary.name)
+        cls.binary = cls.root / ("routing-service.exe" if os.name == "nt" else "routing-service")
+        repository = Path(__file__).resolve().parent.parent
+        subprocess.run(
+            ["go", "build", "-o", str(cls.binary), "./cmd/tunnelboard-routing-service"],
+            cwd=repository / "routing-service", check=True, capture_output=True, timeout=120,
+        )
+        configuration = json.loads((repository / "clients.example.json").read_text())
+        configuration["clients"] = [{
+            "name": "customer-a", "index": 1, "driver": "openvpn",
+            "config": "customer-a.ovpn",
+            "routes": [
+                {"type": "domain", "value": "internal.example.org"},
+                {"type": "network", "value": "10.20.0.0/16"},
+            ],
+            "internal_dns": "10.20.0.53", "test_hosts": [], "databases": [],
+        }]
+        source = cls.root / "clients.json"
+        source.write_text(json.dumps(configuration), encoding="utf-8")
+        cls.settings = load_settings(source)
+
+    def test_generated_configurations_pass_the_native_validator(self):
+        for system in ("Darwin", "Linux", "Windows"):
+            with self.subTest(system=system):
+                document = build_sing_box_config(self.settings, system=system)
+                result = subprocess.run(
+                    [str(self.binary), "validate"], input=json.dumps(document),
+                    capture_output=True, text=True, timeout=10,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertTrue(json.loads(result.stdout)["valid"])
 
 
 class RoutingServiceClientTestCase(unittest.TestCase):
@@ -56,7 +97,7 @@ class RoutingServiceClientTestCase(unittest.TestCase):
             "routing_service": {
                 "name": "TunnelBoard Routing Service",
                 "filename": "tunnelboard-routing-service",
-                "version": "14",
+                "version": "15",
                 "target": "darwin/arm64",
                 "size": self.paths.routing_service.stat().st_size,
                 "sha256": hashlib.sha256(
@@ -106,7 +147,7 @@ class RoutingServiceClientTestCase(unittest.TestCase):
             "ping",
             return_value={
                 "service_protocol_version": 1,
-                "service_version": "13",
+                "service_version": "14",
                 "platform": "darwin",
             },
         ):
@@ -117,7 +158,7 @@ class RoutingServiceClientTestCase(unittest.TestCase):
             "ping",
             return_value={
                 "service_protocol_version": 1,
-                "service_version": "14",
+                "service_version": "15",
                 "platform": "darwin",
             },
         ):
@@ -295,7 +336,7 @@ class RoutingServiceClientTestCase(unittest.TestCase):
                 "target": "darwin/arm64",
                 "routing_service": {
                     "filename": "tunnelboard-routing-service",
-                    "version": "14",
+                    "version": "15",
                     "target": "darwin/arm64",
                     "size": paths.routing_service.stat().st_size,
                     "sha256": hashlib.sha256(paths.routing_service.read_bytes()).hexdigest(),

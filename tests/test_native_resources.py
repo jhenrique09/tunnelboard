@@ -49,7 +49,7 @@ class NativeDevelopmentResourcesTestCase(unittest.TestCase):
                     "routing_service": {
                         "name": "TunnelBoard Routing Service",
                         "filename": service_name,
-                        "version": "14",
+                        "version": "15",
                         "target": target_name,
                         "size": len(service),
                         "sha256": hashlib.sha256(service).hexdigest(),
@@ -93,7 +93,7 @@ class NativeDevelopmentResourcesTestCase(unittest.TestCase):
                     encoding="utf-8"
                 )
             )
-            self.assertEqual(catalogue["routing_service"]["version"], "14")
+            self.assertEqual(catalogue["routing_service"]["version"], "15")
             self.assertIn("development_source_sha256", catalogue)
 
 

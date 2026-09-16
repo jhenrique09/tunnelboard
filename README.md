@@ -88,7 +88,9 @@ the agent decodes SagerNet UoT v2 inside the isolated container. It publishes no
 relay port, accepts replies only from requested peers, bounds each session to 64
 destinations, and closes all TCP and UDP sessions on tunnel loss. Rebuild driver
 images and regenerate/apply routing configuration together when upgrading from a
-TCP-only agent. `block_quic` still controls the explicit UDP/443 drop policy.
+TCP-only agent. Routing Service version 15 or newer is required to accept the UoT
+configuration; update the service explicitly through the application before
+applying the new routes. `block_quic` still controls the explicit UDP/443 drop policy.
 Internal DNS is sent over TCP through the same client SOCKS5 outbound. Public
 gateway and authentication endpoints receive exact direct bootstrap rules so a
 wildcard route cannot capture the connection that must establish the tunnel.

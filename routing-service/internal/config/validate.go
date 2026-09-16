@@ -256,7 +256,7 @@ func validateOutbounds(value any) (map[string]bool, map[string]bool, error) {
 		case "direct":
 			err = keys(outbound, field, "type", "tag")
 		case "socks":
-			err = keys(outbound, field, "type", "tag", "server", "server_port", "version", "network")
+			err = keys(outbound, field, "type", "tag", "server", "server_port", "version", "network", "udp_over_tcp")
 			if err == nil && !loopback(outbound["server"]) {
 				err = invalid("privileged SOCKS outbounds must use loopback")
 			}
@@ -264,8 +264,8 @@ func validateOutbounds(value any) (map[string]bool, map[string]bool, error) {
 			if err == nil && (!ok || port < 1 || port > 65535) {
 				err = invalid("privileged SOCKS outbound port is invalid")
 			}
-			if err == nil && (outbound["version"] != "5" || outbound["network"] != "tcp") {
-				err = invalid("only TCP SOCKS5 outbounds are supported")
+			if err == nil {
+				err = validateSOCKSTransport(outbound)
 			}
 		default:
 			err = invalid("unsupported privileged outbound type")
@@ -286,6 +286,36 @@ func validateOutbounds(value any) (map[string]bool, map[string]bool, error) {
 		return nil, nil, invalid("the direct outbound is required")
 	}
 	return tags, socks, nil
+}
+
+// Both supported forms use the existing loopback TCP listener. Native SOCKS UDP
+// relays and arbitrary UoT options are outside the privileged configuration contract.
+func validateSOCKSTransport(outbound map[string]any) error {
+	if outbound["version"] != "5" {
+		return invalid("only SOCKS5 outbounds are supported")
+	}
+	raw, hasUoT := outbound["udp_over_tcp"]
+	if !hasUoT {
+		if outbound["network"] != "tcp" {
+			return invalid("SOCKS5 requires TCP or UDP-over-TCP v2")
+		}
+		return nil
+	}
+	if _, hasNetwork := outbound["network"]; hasNetwork {
+		return invalid("UDP-over-TCP outbounds must omit the network restriction")
+	}
+	uot, err := object(raw, "udp_over_tcp")
+	if err != nil {
+		return err
+	}
+	if err := keys(uot, "udp_over_tcp", "enabled", "version"); err != nil {
+		return err
+	}
+	version, validVersion := integer(uot["version"])
+	if uot["enabled"] != true || !validVersion || version != 2 {
+		return invalid("UDP-over-TCP must be enabled with version 2")
+	}
+	return nil
 }
 
 func validateDNS(value any, socks map[string]bool) (map[string]bool, []string, error) {

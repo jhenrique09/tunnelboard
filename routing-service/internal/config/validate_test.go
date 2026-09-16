@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -137,5 +138,45 @@ func TestResolverDomainsIncludeStandaloneLocalAliases(t *testing.T) {
 	}
 	if len(metadata.ResolverDomains) != 1 || metadata.ResolverDomains[0] != "database.internal" {
 		t.Fatalf("local alias did not enter resolver policy: %#v", metadata.ResolverDomains)
+	}
+}
+
+func TestSOCKSTransportValidation(t *testing.T) {
+	cases := []struct {
+		name     string
+		fields   string
+		accepted bool
+	}{
+		{"legacy-tcp", `"network":"tcp"`, true},
+		{"uot-v2", `"udp_over_tcp":{"enabled":true,"version":2}`, true},
+		{"native-udp", `"network":"udp"`, false},
+		{"implicit-native-udp", "", false},
+		{"uot-boolean", `"udp_over_tcp":true`, false},
+		{"uot-null", `"udp_over_tcp":null`, false},
+		{"uot-disabled", `"udp_over_tcp":{"enabled":false,"version":2}`, false},
+		{"uot-v1", `"udp_over_tcp":{"enabled":true,"version":1}`, false},
+		{"uot-version-missing", `"udp_over_tcp":{"enabled":true}`, false},
+		{"uot-version-string", `"udp_over_tcp":{"enabled":true,"version":"2"}`, false},
+		{"uot-unknown-option", `"udp_over_tcp":{"enabled":true,"version":2,"extra":true}`, false},
+		{"uot-network", `"network":"tcp","udp_over_tcp":{"enabled":true,"version":2}`, false},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			fields := ""
+			if test.fields != "" {
+				fields = "," + test.fields
+			}
+			raw := `[{"type":"direct","tag":"direct"},{"type":"socks","tag":"customer-a","server":"127.0.0.1","server_port":1081,"version":"5"` + fields + `}]`
+			decoder := json.NewDecoder(strings.NewReader(raw))
+			decoder.UseNumber()
+			var outbounds any
+			if err := decoder.Decode(&outbounds); err != nil {
+				t.Fatal(err)
+			}
+			_, _, err := validateOutbounds(outbounds)
+			if (err == nil) != test.accepted {
+				t.Fatalf("accepted=%v, error=%v", test.accepted, err)
+			}
+		})
 	}
 }
