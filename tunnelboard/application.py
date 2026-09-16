@@ -8,6 +8,7 @@ import json
 import re
 import sys
 import threading
+from dataclasses import replace
 from pathlib import Path
 from typing import Callable, Mapping
 
@@ -406,12 +407,22 @@ class TunnelBoardApplication:
                 self._desired_connections_initialized = True
             self._desired_connections.intersection_update(configured_names)
         for client in settings.clients:
+            automatic_password_pending = self._automatic_password_pending(
+                client, observations[client.name]
+            )
             state, transition = self.states.observe_with_transition(
                 client.name, observations[client.name],
-                notify_authentication=not self._automatic_password_pending(
-                    client, observations[client.name]
-                ),
+                notify_authentication=not automatic_password_pending,
             )
+            if automatic_password_pending and state.status == "auth_required":
+                # The driver is asking, but the host is answering from the vault and
+                # the operator has nothing to do. Reporting a sign-in here makes a
+                # restart look stuck for the second the lookup takes, which is what a
+                # route reapply shows on every connection with a stored password. The
+                # tunnel is still being established, so report that. A lookup that
+                # fails records the failure, which clears this predicate and lets the
+                # real sign-in through. The stored state keeps the driver's own status.
+                state = replace(state, status="connecting")
             current[client.name] = state
             state_document = state.to_dict()
             for internal_field in (

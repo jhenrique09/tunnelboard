@@ -135,6 +135,63 @@ class TunnelBoardApplicationTestCase(unittest.TestCase):
             application.observe_statuses(settings, observations)
         self.assertEqual(len(notifications), 1)
 
+    def test_stored_password_lookup_reports_connecting_instead_of_sign_in(self):
+        application = TunnelBoardApplication(self.config, operation_executor=self.executor)
+        client = SimpleNamespace(
+            name="customer-a", credential_ref="customer-a",
+            descriptor=SimpleNamespace(label="OpenVPN"),
+        )
+        settings = SimpleNamespace(clients=(client,))
+        observation = ContainerObservation(
+            "auth_required", None, False, None, 0,
+            challenge={"id": "pending-password", "method": "password"},
+        )
+        observations = {client.name: observation}
+
+        # Restarting a connection with a stored password must not flash a sign-in
+        # badge for the second the vault lookup takes.
+        current = application.observe_statuses(settings, observations)
+        self.assertEqual(current["customer-a"].status, "connecting")
+
+        with patch.object(application.auth, "lookup_failure", return_value="not_found"):
+            current = application.observe_statuses(settings, observations)
+        self.assertEqual(current["customer-a"].status, "auth_required")
+
+    def test_sign_in_is_reported_without_a_stored_password(self):
+        application = TunnelBoardApplication(self.config, operation_executor=self.executor)
+        client = SimpleNamespace(
+            name="customer-a", credential_ref=None,
+            descriptor=SimpleNamespace(label="OpenVPN"),
+        )
+        settings = SimpleNamespace(clients=(client,))
+        observations = {
+            client.name: ContainerObservation(
+                "auth_required", None, False, None, 0,
+                challenge={"id": "pending-password", "method": "password"},
+            )
+        }
+
+        current = application.observe_statuses(settings, observations)
+        self.assertEqual(current["customer-a"].status, "auth_required")
+
+    def test_interactive_method_is_reported_even_with_stored_credentials(self):
+        application = TunnelBoardApplication(self.config, operation_executor=self.executor)
+        client = SimpleNamespace(
+            name="customer-a", credential_ref="customer-a",
+            descriptor=SimpleNamespace(label="OpenVPN"),
+        )
+        settings = SimpleNamespace(clients=(client,))
+        observations = {
+            client.name: ContainerObservation(
+                "auth_required", None, False, None, 0,
+                challenge={"id": "pending-otp", "method": "otp"},
+            )
+        }
+
+        # A one-time code is never answered from the vault.
+        current = application.observe_statuses(settings, observations)
+        self.assertEqual(current["customer-a"].status, "auth_required")
+
     def test_observers_publish_in_inspection_order(self):
         application = TunnelBoardApplication(self.config, operation_executor=self.executor)
         settings = SimpleNamespace(clients=())
