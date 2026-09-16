@@ -443,6 +443,26 @@ class ManagementProtocolTest(unittest.IsolatedAsyncioTestCase):
     def test_a_value_cannot_escape_its_quoted_string(self):
         self.assertEqual(quote('a"b\\c'), '"a\\"b\\\\c"')
 
+    async def test_invalid_credential_fields_are_rejected_before_any_write(self):
+        for field in ("realm", "username", "password"):
+            for separator in ("\r", "\n", "\x00"):
+                with self.subTest(field=field, separator=repr(separator)):
+                    management = self.client()
+                    values = dict(realm="Auth", username="operator", password="value")
+                    values[field] = f"value{separator}SECURITY_TEST_SENTINEL"
+                    with self.assertRaises(ValueError) as caught:
+                        await management.answer(**values)
+                    self.assertEqual(self.sent, [])
+                    self.assertNotIn("SECURITY_TEST_SENTINEL", str(caught.exception))
+
+    async def test_valid_credential_special_characters_are_preserved(self):
+        management = self.client()
+        await management.answer("Auth", 'operator "name"', 'päss\\word with spaces')
+        self.assertEqual(self.sent, [
+            'username "Auth" "operator \\"name\\""',
+            'password "Auth" "päss\\\\word with spaces"',
+        ])
+
     async def test_state_notifications_set_the_state(self):
         management = self.client()
         await management._handle(">STATE:1699999999,CONNECTED,SUCCESS,10.0.0.2,,,,")

@@ -55,6 +55,8 @@ def quote(value: str) -> str:
     A token is opaque and a password is operator-controlled; neither may be allowed
     to end the quoted string early and have the remainder read as a command.
     """
+    if any(character in value for character in ("\r", "\n", "\x00")):
+        raise ValueError("management values must not contain CR, LF, or NUL")
     escaped = value.replace("\\", "\\\\").replace('"', '\\"')
     return f'"{escaped}"'
 
@@ -207,9 +209,13 @@ class ManagementClient:
     async def answer(self, realm: str, username: str | None, password: str) -> None:
         """Deliver one credential. Quoted, so no value can end the command early."""
         try:
+            # Validate the complete answer before sending even its first command.
+            quoted_realm = quote(realm)
+            quoted_password = quote(password)
+            quoted_username = quote(username) if username is not None else None
             if username is not None:
-                await self.send(f"username {quote(realm)} {quote(username)}")
-            await self.send(f"password {quote(realm)} {quote(password)}")
+                await self.send(f"username {quoted_realm} {quoted_username}")
+            await self.send(f"password {quoted_realm} {quoted_password}")
         finally:
             del username, password
 
@@ -283,4 +289,3 @@ class ManagementClient:
             return
         if line.startswith("ERROR:"):
             self._log(f"management: {redact_line(line)}")
-

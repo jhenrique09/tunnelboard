@@ -269,6 +269,19 @@ class CredentialTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("CRV1::state-1::999111", self.sent[-1])
         self.assertIn('"ana"', self.sent[-2])
 
+    async def test_gateway_username_cannot_inject_management_lines(self):
+        driver = self.driver()
+        encoded = base64.b64encode(b"operator\nSECURITY_TEST_SENTINEL\n").decode()
+        await self.reject(
+            driver, f"Verification Failed: 'Auth' ['CRV1:R:state-1:{encoded}:Code']"
+        )
+        await driver._on_password("Need 'Auth' username/password")
+        with self.assertRaises(ValueError):
+            await driver.submit_auth(
+                ChallengeResponse(driver._challenge.id, {"otp": "123456"})
+            )
+        self.assertEqual(self.sent, [])
+
     async def test_a_plain_rejection_is_a_failure_rather_than_a_retry_loop(self):
         driver = self.driver()
         state = await self.reject(driver, "Verification Failed: 'Auth'")
