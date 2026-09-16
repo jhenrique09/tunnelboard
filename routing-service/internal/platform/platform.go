@@ -11,10 +11,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tunnelboard/tunnelboard/routing-service/internal/buildinfo"
-	"github.com/tunnelboard/tunnelboard/routing-service/internal/install"
-	"github.com/tunnelboard/tunnelboard/routing-service/internal/protocol"
-	"github.com/tunnelboard/tunnelboard/routing-service/internal/service"
+	"github.com/jhenrique09/tunnelboard/routing-service/internal/buildinfo"
+	"github.com/jhenrique09/tunnelboard/routing-service/internal/install"
+	"github.com/jhenrique09/tunnelboard/routing-service/internal/protocol"
+	"github.com/jhenrique09/tunnelboard/routing-service/internal/service"
 )
 
 type Layout struct {

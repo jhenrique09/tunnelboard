@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tunnelboard/tunnelboard/routing-service/internal/buildinfo"
+	"github.com/jhenrique09/tunnelboard/routing-service/internal/buildinfo"
 )
 
 func TestServiceInstallationWaitsForTheAuthenticatedEndpointNotActiveRouting(t *testing.T) {

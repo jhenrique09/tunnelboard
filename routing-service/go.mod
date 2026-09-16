@@ -1,4 +1,4 @@
-module github.com/tunnelboard/tunnelboard/routing-service
+module github.com/jhenrique09/tunnelboard/routing-service
 
 go 1.24.0
 

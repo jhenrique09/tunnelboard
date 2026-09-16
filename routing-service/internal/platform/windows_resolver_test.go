@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	serviceconfig "github.com/tunnelboard/tunnelboard/routing-service/internal/config"
-	"github.com/tunnelboard/tunnelboard/routing-service/internal/service"
+	serviceconfig "github.com/jhenrique09/tunnelboard/routing-service/internal/config"
+	"github.com/jhenrique09/tunnelboard/routing-service/internal/service"
 )
 
 type fakeWindowsDNSRunner struct {

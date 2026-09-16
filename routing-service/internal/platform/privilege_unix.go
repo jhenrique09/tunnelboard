@@ -7,7 +7,7 @@ import (
 	"errors"
 	"os"
 
-	"github.com/tunnelboard/tunnelboard/routing-service/internal/service"
+	"github.com/jhenrique09/tunnelboard/routing-service/internal/service"
 )
 
 func requireRoot() error {

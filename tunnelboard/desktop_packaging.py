@@ -590,9 +590,9 @@ def prepare_native_routing_resources(
         (
             "-s",
             "-w",
-            f"-X github.com/tunnelboard/tunnelboard/routing-service/internal/buildinfo.Commit={commit}",
-            f"-X github.com/tunnelboard/tunnelboard/routing-service/internal/buildinfo.SingBoxVersion={sing_box_version}",
-            f"-X github.com/tunnelboard/tunnelboard/routing-service/internal/buildinfo.SingBoxSHA256={sing_box_sha256}",
+            f"-X github.com/jhenrique09/tunnelboard/routing-service/internal/buildinfo.Commit={commit}",
+            f"-X github.com/jhenrique09/tunnelboard/routing-service/internal/buildinfo.SingBoxVersion={sing_box_version}",
+            f"-X github.com/jhenrique09/tunnelboard/routing-service/internal/buildinfo.SingBoxSHA256={sing_box_sha256}",
         )
     )
     run_checked(

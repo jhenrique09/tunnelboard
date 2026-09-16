@@ -12,11 +12,11 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/tunnelboard/tunnelboard/routing-service/internal/buildinfo"
-	serviceconfig "github.com/tunnelboard/tunnelboard/routing-service/internal/config"
-	"github.com/tunnelboard/tunnelboard/routing-service/internal/platform"
-	"github.com/tunnelboard/tunnelboard/routing-service/internal/service"
-	"github.com/tunnelboard/tunnelboard/routing-service/internal/supervisor"
+	"github.com/jhenrique09/tunnelboard/routing-service/internal/buildinfo"
+	serviceconfig "github.com/jhenrique09/tunnelboard/routing-service/internal/config"
+	"github.com/jhenrique09/tunnelboard/routing-service/internal/platform"
+	"github.com/jhenrique09/tunnelboard/routing-service/internal/service"
+	"github.com/jhenrique09/tunnelboard/routing-service/internal/supervisor"
 )
 
 func main() {

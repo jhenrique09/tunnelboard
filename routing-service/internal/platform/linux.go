@@ -13,10 +13,10 @@ import (
 	"sync"
 	"time"
 
-	serviceconfig "github.com/tunnelboard/tunnelboard/routing-service/internal/config"
-	"github.com/tunnelboard/tunnelboard/routing-service/internal/install"
-	"github.com/tunnelboard/tunnelboard/routing-service/internal/protocol"
-	"github.com/tunnelboard/tunnelboard/routing-service/internal/state"
+	serviceconfig "github.com/jhenrique09/tunnelboard/routing-service/internal/config"
+	"github.com/jhenrique09/tunnelboard/routing-service/internal/install"
+	"github.com/jhenrique09/tunnelboard/routing-service/internal/protocol"
+	"github.com/jhenrique09/tunnelboard/routing-service/internal/state"
 )
 
 const (

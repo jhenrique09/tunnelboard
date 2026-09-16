@@ -13,8 +13,8 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/tunnelboard/tunnelboard/routing-service/internal/protocol"
-	"github.com/tunnelboard/tunnelboard/routing-service/internal/service"
+	"github.com/jhenrique09/tunnelboard/routing-service/internal/protocol"
+	"github.com/jhenrique09/tunnelboard/routing-service/internal/service"
 )
 
 func serveEndpoint(ctx context.Context, owner string, engine *service.Engine) error {
