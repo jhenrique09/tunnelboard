@@ -91,6 +91,7 @@
   let connectionActionPending = $state(false);
   let interruptedVpnOperations = $state<Record<string, boolean>>({});
   let failure = $state('');
+  let failureRetry = $state<(() => Promise<void>) | null>(null);
   let failureTitle = $state(t('error_generic'));
   let notice = $state('');
   let noticeTitle = $state(t('page_routes_activated'));
@@ -130,6 +131,18 @@
     danger?: boolean;
     action: () => void;
   } | null>(null);
+
+  function setFailure(message: string, retry: (() => Promise<void>) | null = null) {
+    // A failed operation must not inherit the recovery action of an earlier read.
+    failure = message;
+    failureRetry = retry;
+  }
+
+  function retryFailedRead() {
+    const retry = failureRetry;
+    setFailure('');
+    void retry?.();
+  }
 
   $effect(() => {
     if (!notice) return;
@@ -227,7 +240,7 @@
       return await client.windowAction(action);
     } catch (reason) {
       failureTitle = t('window_action_failed_title');
-      failure = userFacingError(reason, t('window_action_failed'));
+      setFailure(userFacingError(reason, t('window_action_failed')));
       return null;
     }
   }
@@ -341,7 +354,7 @@
       } catch (reason) {
         if (reportFailure) {
           failureTitle = t('page_settings_unavailable');
-          failure = userFacingError(reason, t('page_settings_load_failed'));
+          setFailure(userFacingError(reason, t('page_settings_load_failed')), openApplicationSettings);
         }
       } finally {
         loadingPreferences = false;
@@ -358,13 +371,13 @@
       settingsOpen = true;
     } else {
       failureTitle = t('page_settings_unavailable');
-      failure = t('page_settings_load_failed');
+      setFailure(t('page_settings_load_failed'), openApplicationSettings);
     }
   }
 
   async function load() {
     loading = true;
-    failure = '';
+    setFailure('');
     const preferencesRequest = refreshApplicationPreferences(false);
     try {
       const nextSystemInfo = await client.system();
@@ -388,7 +401,7 @@
       routeApplyStatus = nextRouteStatus;
     } catch (reason) {
       failureTitle = t('page_api_unavailable');
-      failure = userFacingError(reason, t('page_open_failed'));
+      setFailure(userFacingError(reason, t('page_open_failed')), load);
     } finally {
       await preferencesRequest;
       if (preferences) {
@@ -402,7 +415,7 @@
 
   async function saveApplicationPreferences(nextPreferences: ApplicationPreferences, nextTheme: ThemePreference) {
     savingPreferences = true;
-    failure = '';
+    setFailure('');
     try {
       const localeChanged = preferences?.locale !== nextPreferences.locale;
       preferences = await client.updateApplicationPreferences(nextPreferences);
@@ -418,7 +431,7 @@
       notice = t('page_settings_saved_description');
     } catch (reason) {
       failureTitle = t('page_settings_update_failed');
-      failure = userFacingError(reason, t('page_settings_save_failed'));
+      setFailure(userFacingError(reason, t('page_settings_save_failed')));
     } finally {
       savingPreferences = false;
     }
@@ -439,7 +452,7 @@
   async function performApplicationUninstallPreparation() {
     statusRefreshSuspended = true;
     savingPreferences = true;
-    failure = '';
+    setFailure('');
     settingsFailure = '';
     try {
       const completed = await waitForOperation(
@@ -456,7 +469,7 @@
         statusRefreshSuspended = false;
         return;
       }
-      failure = '';
+      setFailure('');
       settingsOpen = false;
       noticeTitle = t('settings_uninstall_ready_title');
       const platform = systemInfo?.window_controls.platform
@@ -470,7 +483,7 @@
       statusRefreshSuspended = false;
       activeOperation = null;
       failureTitle = t('settings_uninstall_failed');
-      failure = userFacingError(reason, t('settings_uninstall_failed'));
+      setFailure(userFacingError(reason, t('settings_uninstall_failed')));
       settingsFailure = failure;
     } finally {
       await refreshApplicationPreferences(false);
@@ -531,7 +544,7 @@
     } catch (reason) {
       if (!statusRefreshSuspended) {
         failureTitle = t('page_status_refresh_failed');
-        failure = userFacingError(reason, t('page_connection_refresh_failed'));
+        setFailure(userFacingError(reason, t('page_connection_refresh_failed')), () => refreshVpns(true));
       }
     } finally {
       refreshingVpns = false;
@@ -574,9 +587,10 @@
         failureTitle = t('page_sign_in_incomplete');
         // The driver's own reason when it has one — it knows whether the window
         // expired, the credential was refused, or the client stopped.
-        failure =
+        setFailure(
           (connection.error_code ? formatMessage(`driver.error.${connection.error_code}`) : null) ??
-          t('page_sign_in_stopped', { name: connection.name });
+          t('page_sign_in_stopped', { name: connection.name })
+        );
       }
     } else if (current.id !== visibleChallenge.id) {
       hiddenChallenge = null;
@@ -586,7 +600,7 @@
 
   async function check() {
     checking = true;
-    failure = '';
+    setFailure('');
     try {
       prerequisites = await client.checkPrerequisites();
       const vpnSnapshot = await client.vpnSnapshot();
@@ -594,7 +608,7 @@
       containerRuntime = vpnSnapshot.runtime;
     } catch (reason) {
       failureTitle = t('page_system_check_failed');
-      failure = userFacingError(reason, t('page_health_refresh_failed'));
+      setFailure(userFacingError(reason, t('page_health_refresh_failed')), check);
     } finally {
       checking = false;
     }
@@ -623,7 +637,7 @@
   }
 
   async function performRouteApply(force: boolean) {
-    failure = '';
+    setFailure('');
     notice = '';
     noticeTitle = t('page_routes_activated');
     try {
@@ -648,7 +662,7 @@
     } catch (reason) {
       activeOperation = null;
       failureTitle = t('page_route_activation_failed');
-      failure = userFacingError(reason, t('page_routes_apply_failed'));
+      setFailure(userFacingError(reason, t('page_routes_apply_failed')));
     } finally {
       try {
         prerequisites = await client.prerequisites();
@@ -700,7 +714,7 @@
     const updatedService = routingServiceUpdateRequired;
     let completed: OperationRecord | null = null;
     checking = true;
-    failure = '';
+    setFailure('');
     notice = '';
     try {
       completed = await waitForOperation(
@@ -712,14 +726,14 @@
     } catch (reason) {
       activeOperation = null;
       failureTitle = t('page_routing_setup_failed');
-      failure = userFacingError(reason, t('page_routing_setup_failed'));
+      setFailure(userFacingError(reason, t('page_routing_setup_failed')));
     } finally {
       try {
         const refreshedPrerequisites = await refreshRoutingState();
         const refreshedServiceState = serviceStateFrom(refreshedPrerequisites);
         if (failure && updatedService && refreshedServiceState !== 'outdated') {
           failureTitle = t('page_route_activation_failed');
-          failure = t('page_route_activation_failed');
+          setFailure(t('page_route_activation_failed'));
         } else if (completed && refreshedServiceState === 'running') {
           const restarted = Number(completed.result?.restarted_connections ?? 0);
           noticeTitle = updatedService ? t('page_service_updated') : t('page_routing_ready');
@@ -738,10 +752,10 @@
       } catch (reason) {
         if (!failure) {
           failureTitle = t('page_status_refresh_failed');
-          failure = userFacingError(
+          setFailure(userFacingError(
             reason,
             t('page_routing_refresh_failed')
-          );
+          ), () => refreshVpns(true));
         }
       }
       checking = false;
@@ -761,7 +775,7 @@
 
   async function performRoutingServiceStop() {
     checking = true;
-    failure = '';
+    setFailure('');
     try {
       await waitForOperation(
         await client.stopRoutingService(),
@@ -770,7 +784,7 @@
     } catch (reason) {
       activeOperation = null;
       failureTitle = t('page_routing_stop_failed');
-      failure = userFacingError(reason, t('page_routing_stop_failed'));
+      setFailure(userFacingError(reason, t('page_routing_stop_failed')));
     } finally {
       try {
         prerequisites = await client.prerequisites();
@@ -794,7 +808,7 @@
 
   async function performRoutingServiceUninstall() {
     checking = true;
-    failure = '';
+    setFailure('');
     try {
       await waitForOperation(
         await client.uninstallRoutingService(),
@@ -803,7 +817,7 @@
     } catch (reason) {
       activeOperation = null;
       failureTitle = t('page_service_remove_failed');
-      failure = userFacingError(reason, t('page_service_remove_failed'));
+      setFailure(userFacingError(reason, t('page_service_remove_failed')));
     } finally {
       try {
         prerequisites = await client.prerequisites();
@@ -892,7 +906,7 @@
           activeOperation.error_arguments
         );
         failureTitle = operationFailureTitle;
-        failure = operationError;
+        setFailure(operationError);
         activeOperation = null;
         await onfailure?.(operationError);
         return null;
@@ -928,7 +942,7 @@
           if (!interruptedVpnOperations[vpnName]) {
             const operationError = formatMessage(current.error_code, current.error_arguments);
             failureTitle = operationFailureTitle;
-            failure = operationError;
+            setFailure(operationError);
             await onfailure?.(operationError);
           }
           return;
@@ -968,7 +982,7 @@
   ) {
     if (connectionActionsBusy) return;
     connectionActionPending = true;
-    failure = '';
+    setFailure('');
     try {
       await waitForVpnOperation(
         vpn.id,
@@ -977,7 +991,7 @@
       );
     } catch (reason) {
       failureTitle = t(actionFailureTitles[action]);
-      failure = userFacingError(reason, t('page_container_action_failed'));
+      setFailure(userFacingError(reason, t('page_container_action_failed')));
     } finally {
       connectionActionPending = false;
     }
@@ -986,14 +1000,14 @@
   async function removeVpn(vpn: VpnSummary, confirmation: string) {
     if (connectionActionsBusy) return;
     connectionActionPending = true;
-    failure = '';
+    setFailure('');
     try {
       const operation = await client.removeVpn(vpn.id, confirmation);
       vpnToRemove = null;
       await waitForVpnOperation(vpn.id, operation, t('page_vpn_removal_failed'));
     } catch (reason) {
       failureTitle = t('page_vpn_removal_failed');
-      failure = userFacingError(reason, t('page_connection_remove_failed'));
+      setFailure(userFacingError(reason, t('page_connection_remove_failed')));
     } finally {
       connectionActionPending = false;
       try {
@@ -1001,7 +1015,7 @@
       } catch (reason) {
         if (!failure) {
           failureTitle = t('page_troubleshooting_refresh_failed');
-          failure = userFacingError(reason, t('page_troubleshooting_refresh_description'));
+          setFailure(userFacingError(reason, t('page_troubleshooting_refresh_description')), () => refreshVpns(true));
         }
       }
     }
@@ -1163,7 +1177,11 @@
       {#if displayedFailure}
         <div class="banner" role="alert">
           <div><strong>{failureTitle}</strong><p>{displayedFailure}</p></div>
-          <button class="button secondary" onclick={load}>{t('common_retry')}</button>
+          {#if failureRetry}
+            <button class="button secondary" onclick={retryFailedRead}>{t('common_retry')}</button>
+          {:else}
+            <button class="button secondary" onclick={() => setFailure('')}>{t('common_dismiss')}</button>
+          {/if}
         </div>
       {/if}
       {#if notice}

@@ -52,10 +52,9 @@
   let submitting = $state(false);
   let showLogs = $state(false);
   let reachedConnectionTest = false;
-  // The connection is written before its image is built, so once the operation
-  // leaves validation the profile is saved whatever happens next. Closing then has
-  // to refresh the list, and retrying is a start rather than another create.
-  let persisted = $state(false);
+  // Confirm persistence after failure before offering another start. An unknown
+  // result permits closing only, since recreating may also duplicate a saved entry.
+  let persisted = $state<boolean | null>(false);
   let active = true;
 
   const method = $derived<AuthMethod>(
@@ -169,7 +168,9 @@
       const nextOperation = await client.operation(id);
       if (!active) return;
       operation = nextOperation;
-      if (operation.step && operation.step !== 'validating') persisted = true;
+      if (operation.status === 'running' && operation.step && ![
+        'starting', 'validating', 'waiting_for_credential_store'
+      ].includes(operation.step)) persisted = true;
       // The pause in the middle. The record already carries it, so there is
       // nothing to subscribe to.
       const pending = operation.challenge ?? null;
@@ -183,6 +184,12 @@
         return;
       }
       if (operation.status === 'failed') {
+        persisted = null;
+        try {
+          persisted = (await client.vpns()).some((vpn) => vpn.id === name);
+        } catch {
+          // Keep recovery unavailable until the saved connection can be verified.
+        }
         error = operation.error_code
           ? formatMessage(operation.error_code, operation.error_arguments)
           : t('wizard_connection_failed');
@@ -404,9 +411,11 @@
         {#if persisted}
           <button class="button secondary" disabled={submitting} onclick={close}>{t('common_close')}</button>
           <button class="button" disabled={submitting} onclick={retry}>{t('common_retry')}</button>
-        {:else}
+        {:else if persisted === false}
           <button class="button secondary" disabled={submitting} onclick={close}>{t('common_cancel')}</button>
           <button class="button" disabled={submitting} onclick={returnToConfiguration}>{t('common_back')}</button>
+        {:else}
+          <button class="button secondary" disabled={submitting} onclick={close}>{t('common_close')}</button>
         {/if}
       {:else}
         <button class="button secondary" disabled={submitting && !persisted} onclick={close}>{t('common_close')}</button>
