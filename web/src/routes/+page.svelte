@@ -500,13 +500,18 @@
         refreshVpnsRequested = false;
         const previousRuntimeState = containerRuntime?.state ?? null;
         const previousVpns = vpns;
-        const [vpnSnapshot, nextRouteStatus] = await Promise.all([
+        const [vpnSnapshot, nextRouteStatus, nextHostTun] = await Promise.all([
           client.vpnSnapshot(),
-          client.routeApplyStatus()
+          client.routeApplyStatus(),
+          client.hostTunProvider()
         ]);
         vpns = vpnSnapshot.items;
         containerRuntime = vpnSnapshot.runtime;
         routeApplyStatus = nextRouteStatus;
+        const latestServiceState = nextHostTun.state === 'ready' ? 'running'
+          : nextHostTun.state === 'missing' ? 'not_configured' : nextHostTun.state;
+        const routingChanged = serviceStateFrom(prerequisites) !== latestServiceState;
+        hostTun = nextHostTun;
         const reconnected = reconnectedVpnNames(previousVpns, vpnSnapshot.items);
         if (reconnected.length > 0) {
           noticeTitle = t('page_reconnected_title');
@@ -515,7 +520,7 @@
             : t('page_reconnected_other', { count: reconnected.length });
         }
         if (
-          refreshTroubleshooting ||
+          refreshTroubleshooting || routingChanged ||
           shouldRefreshTroubleshooting(previousRuntimeState, vpnSnapshot.runtime.state)
         ) {
           prerequisites = await client.prerequisites();

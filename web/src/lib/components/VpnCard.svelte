@@ -155,7 +155,7 @@
 </article>
 
 <style>
-  article { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 1rem; min-height: 4.25rem; padding: 0.72rem 0.85rem; border-radius: 10px; background: transparent; }
+  article { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) 14rem; align-items: center; gap: 1rem; min-height: 4.25rem; padding: 0.72rem 0.85rem; border-radius: 10px; background: transparent; }
   article:hover { background: var(--sunk); }
   article.selected { background: var(--card); box-shadow: 0 0 0 1px var(--line); }
   article.runtime-unavailable { opacity: 0.58; }
@@ -187,6 +187,6 @@
   .menu .danger-item { color: var(--danger); }
   .menu button:not(.danger-item) + .danger-item { margin-top: 0.3rem; border-top: 1px solid var(--line); border-radius: 0 0 8px 8px; }
   .credential-warning { grid-column: 1 / -1; margin: 0; padding: 0.55rem 0.7rem; border-radius: 8px; color: var(--warn); background: var(--sunk); font-size: 0.76rem; line-height: 1.4; }
-  @media (max-width: 760px) { .selection { grid-template-columns: 1fr; gap: 0.35rem; } .state-copy { padding-left: 1rem; } }
+  @media (max-width: 760px) { article { grid-template-columns: minmax(0, 1fr) auto; } .selection { grid-template-columns: 1fr; gap: 0.35rem; } .state-copy { padding-left: 1rem; } }
   @media (max-width: 520px) { article { grid-template-columns: minmax(0, 1fr) auto; padding-inline: 0.65rem; } .primary-action { display: none; } .route-action { width: 1.9rem; padding: 0; } .route-action span { display: none; } .row-actions { align-self: start; } }
 </style>

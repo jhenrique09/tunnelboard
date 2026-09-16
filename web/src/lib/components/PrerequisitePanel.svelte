@@ -166,12 +166,6 @@
           <strong>{serviceUpdateCopy(installedServiceVersion, expectedServiceVersion)}</strong>
         </div>
       {/if}
-      {#if (serviceState === 'failed' || serviceState === 'stopped') && singBoxService?.details.last_error}
-        <div class="error-fact">
-          <small>{t('prerequisite_latest_error')}</small>
-          <strong>{String(singBoxService.details.last_error)}</strong>
-        </div>
-      {/if}
     </div>
 
     <div class="service-actions">
@@ -238,7 +232,6 @@
   .service-facts div { display: grid; gap: .22rem; }
   .service-facts small { margin: 0; color: var(--ink3); font-size: .7rem; }
   .service-facts strong { font-size: .78rem; font-weight: 500; line-height: 1.45; overflow-wrap: anywhere; }
-  .error-fact strong { color: var(--danger); font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
   .attention-fact strong { color: var(--warn); }
   .service-actions { display: grid; gap: .9rem; }
   .primary-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .55rem; }
