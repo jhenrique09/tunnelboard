@@ -248,8 +248,8 @@
   .warning-box, .key-warning { padding: 0.8rem; border: 1px solid color-mix(in srgb, var(--warn) 35%, transparent); border-radius: 10px; background: color-mix(in srgb, var(--warn) 7%, var(--card)); }
   .key-warning { display: grid; gap: 0.65rem; }
   .key-warning p { margin: 0; color: var(--ink2); font-size: 0.82rem; line-height: 1.5; }
-  .key-row { display: flex; align-items: stretch; gap: 0.55rem; }
-  output { min-width: 0; flex: 1; padding: 0.75rem; overflow-wrap: anywhere; border: 1px solid var(--line2); border-radius: 8px; background: var(--paper); font-family: ui-monospace, monospace; user-select: all; }
-  .copy-key { flex: 0 0 auto; align-self: stretch; }
-  @media (max-width: 520px) { .key-row, .secret-key-row { flex-direction: column; } .copy-key, .paste-key { justify-content: center; } }
+  .key-row { display: flex; align-items: flex-start; gap: 0.55rem; }
+  output { min-width: 0; min-height: 2.25rem; flex: 1; padding: 0.4375rem 0.65rem; overflow-wrap: anywhere; border: 1px solid var(--line2); border-radius: 8px; background: var(--paper); font-family: ui-monospace, monospace; font-size: 0.8125rem; line-height: 1.25rem; user-select: all; }
+  .copy-key { min-height: 2.25rem; flex: 0 0 auto; padding: 0.4375rem 0.75rem; font-size: 0.8125rem; line-height: 1.25rem; }
+  @media (max-width: 520px) { .key-row, .secret-key-row { flex-direction: column; } .key-row { align-items: stretch; } .copy-key, .paste-key { justify-content: center; } }
 </style>
