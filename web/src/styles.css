@@ -149,7 +149,7 @@ main {
   border-bottom: 1px solid var(--line);
   background: var(--card);
 }
-.workspace-bar.desktop-window { user-select: none; }
+.workspace-bar.desktop-window { cursor: default; -webkit-user-select: none; user-select: none; }
 .workspace-bar.right-window-controls { padding-right: 0; }
 .brand { display: flex; flex: 0 0 auto; align-items: center; gap: 0.625rem; color: var(--ink); font-size: 0.94rem; font-weight: 500; }
 .brand img { width: 1.25rem; height: 1.25rem; object-fit: contain; }
