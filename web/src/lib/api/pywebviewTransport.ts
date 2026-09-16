@@ -13,6 +13,7 @@ interface BridgeEnvelope<T> {
 }
 
 interface DesktopBridgeApi {
+  read_clipboard(token: string, correlation: string): Promise<BridgeEnvelope<{ text: string | null }>>;
   handshake(correlation: string): Promise<BridgeEnvelope<{ token: string }>>;
   open_external(token: string, correlation: string, url: string): Promise<BridgeEnvelope<{ opened: boolean }>>;
   save_connection_archive(token: string, correlation: string, filename: string, content: string): Promise<BridgeEnvelope<{ saved: boolean }>>;
@@ -57,6 +58,11 @@ function bytesToBase64(bytes: Uint8Array): string {
 
 export class PyWebViewTransport implements ApplicationTransport {
   constructor(private readonly desktop: DesktopBootstrap) {}
+
+  async readClipboardText(): Promise<string> {
+    const result = unwrap(await this.desktop.api.read_clipboard(this.desktop.token, correlation()));
+    return result.text ?? navigator.clipboard.readText();
+  }
 
   async request<T>(operation: OperationName, payload: OperationPayload = {}): Promise<T> {
     const prepared = { ...payload };

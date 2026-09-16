@@ -38,7 +38,7 @@ class DesktopBridge:
         return SimpleNamespace(**{
             name: getattr(self, name)
             for name in (
-                "handshake", "invoke", "open_external", "save_connection_archive",
+                "handshake", "invoke", "open_external", "save_connection_archive", "read_clipboard",
                 "upload_begin", "upload_chunk", "upload_cancel", "shell_open",
                 "shell_read", "shell_write", "shell_resize", "shell_close",
             )
@@ -55,6 +55,7 @@ class DesktopBridge:
         origin_checker: Callable[[], bool] | None = None,
         external_opener: Callable[[str], Any] = webbrowser.open,
         archive_saver: Callable[[str, str], bool] | None = None,
+        clipboard_reader: Callable[[], str | None] | None = None,
         window_action: Callable[[str], Mapping[str, object]] | None = None,
         window_platform: str | None = None,
     ) -> None:
@@ -68,6 +69,7 @@ class DesktopBridge:
         self.origin_checker = origin_checker or (lambda: True)
         self.external_opener = external_opener
         self.archive_saver = archive_saver
+        self._clipboard_reader = clipboard_reader
         self.window_action = window_action
         self.window_platform = window_platform
         self._operations: dict[str, Callable[[dict[str, Any]], Any]] = {
@@ -180,6 +182,12 @@ class DesktopBridge:
             return {"opened": True}
 
         return self._guarded(token, correlation_id, open_url)
+
+    def read_clipboard(self, token: object, correlation_id: object) -> dict[str, object]:
+        return self._guarded(
+            token, correlation_id,
+            lambda: {"text": self._clipboard_reader() if self._clipboard_reader else None},
+        )
 
     def save_connection_archive(
         self,

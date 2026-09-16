@@ -115,6 +115,10 @@ function withoutClient(payload: OperationPayload): OperationPayload {
 export class HttpTransport implements ApplicationTransport, LegacyTransport {
   private csrfToken: string | null = null;
 
+  readClipboardText(): Promise<string> {
+    return navigator.clipboard.readText();
+  }
+
   async request<T>(operation: OperationName, payload: OperationPayload = {}): Promise<T> {
     const request = httpRequest(operation, payload);
     const result = await this.send<T>(request.path, request.init);
@@ -146,6 +150,10 @@ export class HttpTransport implements ApplicationTransport, LegacyTransport {
 
 export class LegacyTransportAdapter implements ApplicationTransport {
   constructor(private readonly legacy: LegacyTransport) {}
+
+  readClipboardText(): Promise<string> {
+    return navigator.clipboard.readText();
+  }
 
   request<T>(operation: OperationName, payload: OperationPayload = {}): Promise<T> {
     const request = httpRequest(operation, payload);

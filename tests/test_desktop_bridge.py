@@ -10,6 +10,7 @@ import unittest
 from contextlib import redirect_stderr
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 from tunnelboard.desktop_bridge import DesktopBridge
 from tunnelboard.desktop_security import DesktopSession, DesktopUploadStore
@@ -100,6 +101,25 @@ class DesktopBridgeTestCase(unittest.TestCase):
         self.assertFalse(refused["ok"])
         self.assertNotIn("filesystem", str(refused))
 
+    def test_clipboard_read_requires_valid_session_and_origin(self):
+        reader = Mock(return_value="example-archive-key")
+        self.bridge._clipboard_reader = reader
+        with redirect_stderr(io.StringIO()):
+            invalid_session = self.bridge.read_clipboard("invalid-token", self.correlation)
+            self.bridge.origin_checker = lambda: False
+            invalid_origin = self.bridge.read_clipboard(self.session.token, self.correlation)
+        self.assertFalse(invalid_session["ok"])
+        self.assertFalse(invalid_origin["ok"])
+        reader.assert_not_called()
+        self.bridge.origin_checker = lambda: True
+        result = self.bridge.read_clipboard(self.session.token, self.correlation)
+        self.assertEqual(result["result"], {"text": "example-archive-key"})
+        reader.assert_called_once_with()
+
+    def test_clipboard_without_native_reader_defers_to_the_browser(self):
+        result = self.bridge.read_clipboard(self.session.token, self.correlation)
+        self.assertEqual(result["result"], {"text": None})
+
     @unittest.skipUnless(importlib.util.find_spec("webview"), "pywebview is optional")
     def test_native_api_generation_exposes_only_authenticated_entry_points(self):
         import threading
@@ -122,7 +142,7 @@ class DesktopBridgeTestCase(unittest.TestCase):
         declaration = scripts[1].split("JSON.parse('", 1)[1].split("')", 1)[0]
         functions = json.loads(declaration)
         self.assertEqual({item["func"] for item in functions}, {
-            "handshake", "invoke", "open_external", "save_connection_archive",
+            "handshake", "invoke", "open_external", "save_connection_archive", "read_clipboard",
             "upload_begin", "upload_chunk", "upload_cancel", "shell_open",
             "shell_read", "shell_write", "shell_resize", "shell_close",
         })

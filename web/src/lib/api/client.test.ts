@@ -67,6 +67,7 @@ describe('TunnelBoardClient', () => {
     const saves: Array<[string, string]> = [];
     let allowSave = true;
     const transport: ApplicationTransport = {
+      readClipboardText: async () => '',
       request: async <T>(_operation: OperationName, _payload?: OperationPayload) => archive as T,
       saveFile: async (filename, content) => {
         saves.push([filename, content]);

@@ -67,6 +67,10 @@ class DefaultApplicationTransport implements ApplicationTransport {
   saveFile(filename: string, content: string): Promise<boolean> {
     return this.select().then((transport) => transport.saveFile(filename, content));
   }
+
+  readClipboardText(): Promise<string> {
+    return this.select().then((transport) => transport.readClipboardText());
+  }
 }
 
 export class TunnelBoardClient {
@@ -91,6 +95,10 @@ export class TunnelBoardClient {
 
   system(): Promise<SystemInfo> {
     return this.request('system');
+  }
+
+  readClipboardText(): Promise<string> {
+    return this.transport.readClipboardText();
   }
 
   windowAction(action: DesktopWindowAction): Promise<DesktopWindowActionResult> {

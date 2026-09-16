@@ -43,6 +43,7 @@ export type OperationPayload = Record<string, unknown>;
 export interface ApplicationTransport {
   request<T>(operation: OperationName, payload?: OperationPayload): Promise<T>;
   saveFile(filename: string, content: string): Promise<boolean>;
+  readClipboardText(): Promise<string>;
 }
 
 /** Compatibility boundary for callers that supplied the original HTTP transport. */

@@ -18,6 +18,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 from .app_paths import ApplicationPaths, DEFAULT_PATHS
 from .application import CONNECTION_MONITOR_INTERVAL_SECONDS, TunnelBoardApplication
 from .desktop_bridge import DesktopBridge
+from .desktop_clipboard import read_desktop_clipboard
 from .desktop_logging import desktop_output
 from .errors import TunnelBoardError
 from .localization import effective_locale, localize, message, system_locale
@@ -340,6 +341,7 @@ class DesktopApplication:
                 self.application,
                 owner=secrets.token_urlsafe(24),
                 origin_checker=self._origin_allowed,
+                clipboard_reader=read_desktop_clipboard,
                 archive_saver=lambda filename, content: save_desktop_file(
                     self.window,
                     webview.FileDialog.SAVE,

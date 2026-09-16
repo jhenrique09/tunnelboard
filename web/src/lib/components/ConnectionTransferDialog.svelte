@@ -127,7 +127,7 @@
     error = '';
     invalidKey = false;
     try {
-      secretKey = (await navigator.clipboard.readText()).trim();
+      secretKey = (await client.readClipboardText()).trim();
     } catch {
       error = t('transfer_key_paste_failed');
     }

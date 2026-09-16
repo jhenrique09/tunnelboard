@@ -10,6 +10,34 @@ function envelope<T>(result: T) {
 }
 
 describe('PyWebViewTransport', () => {
+  it.each(['example-archive-key', ''])('reads native clipboard text without WebKit permission: %j', async (text) => {
+    const read = vi.fn(async () => envelope({ text }));
+    const browserRead = vi.fn(async () => { throw new Error('WebKit denied clipboard access'); });
+    vi.stubGlobal('navigator', { clipboard: { readText: browserRead } });
+    try {
+      const api = { read_clipboard: read } as unknown as DesktopBootstrap['api'];
+      const transport = new PyWebViewTransport({ token: 'session-token', api });
+      await expect(transport.readClipboardText()).resolves.toBe(text);
+      expect(read).toHaveBeenCalledWith('session-token', expect.any(String));
+      expect(browserRead).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('uses the browser clipboard when the desktop platform has no native reader', async () => {
+    const browserRead = vi.fn(async () => 'browser-text');
+    vi.stubGlobal('navigator', { clipboard: { readText: browserRead } });
+    try {
+      const api = { read_clipboard: async () => envelope({ text: null }) } as unknown as DesktopBootstrap['api'];
+      const transport = new PyWebViewTransport({ token: 'session-token', api });
+      await expect(transport.readClipboardText()).resolves.toBe('browser-text');
+      expect(browserRead).toHaveBeenCalledOnce();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('uploads files in bounded chunks before invoking an allowlisted operation', async () => {
     const calls: Array<{ name: string; arguments: unknown[] }> = [];
     const api = {
