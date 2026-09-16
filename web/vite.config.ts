@@ -1,9 +1,11 @@
 import { sveltekit } from '@sveltejs/kit/vite';
 import { defineConfig } from 'vitest/config';
 import { paraglideVitePlugin } from '@inlang/paraglide-js';
+import { desktopDevelopmentPolicy } from './desktopDevPolicy.ts';
 
 export default defineConfig(({ mode }) => ({
   plugins: [
+    ...(mode === 'desktop' ? [desktopDevelopmentPolicy()] : []),
     paraglideVitePlugin({
       project: './project.inlang',
       outdir: './src/lib/paraglide',
