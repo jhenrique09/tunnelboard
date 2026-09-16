@@ -325,6 +325,11 @@ through `--version`; use that option or `--output-dir` to override the local def
 
 ## Desktop artifacts
 
+The desktop dependency pins pywebview to upstream commit
+`2949408f0028511acc4cdd219d6cd4f08283d2d2` on `master`, including the macOS
+multi-monitor drag correction from [PR #1828](https://github.com/r0x0r/pywebview/pull/1828).
+The application retains its frameless window on all desktop platforms.
+
 Native packages use the TunnelBoard identity throughout:
 
 - application bundle: `TunnelBoard.app` on macOS;

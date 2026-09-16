@@ -66,8 +66,8 @@ desktop = [
   "zipp==4.1.0; python_version < '3.12'",
   "Pillow==12.3.0",
   "pystray==0.19.5",
-  "pywebview==6.2.1; sys_platform != 'linux'",
-  "pywebview[gtk]==6.2.1; sys_platform == 'linux'",
+  "pywebview @ git+https://github.com/r0x0r/pywebview.git@2949408f0028511acc4cdd219d6cd4f08283d2d2 ; sys_platform != 'linux'",
+  "pywebview[gtk] @ git+https://github.com/r0x0r/pywebview.git@2949408f0028511acc4cdd219d6cd4f08283d2d2 ; sys_platform == 'linux'",
   "ptyprocess==0.7.0; sys_platform != 'win32'",
   "pywinpty==3.0.5; sys_platform == 'win32'",
 ]
