@@ -1,0 +1,257 @@
+name: Desktop Build
+
+run-name: Internal build for ${{ inputs.platform }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: Platform to test internally (Linux includes DEB and RPM)
+        required: true
+        default: windows-x86_64
+        type: choice
+        options:
+          - linux-x86_64
+          - linux-arm64
+          - windows-x86_64
+          - windows-arm64
+          - macos-arm64
+          - macos-x86_64
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}-${{ inputs.platform }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CI_VERSION: 0.0.0-ci.${{ github.run_number }}
+  PYTHON_VERSION: "3.13"
+  NODE_VERSION: "24"
+  WIX_VERSION: "7.0.0"
+
+jobs:
+  prepare:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-22.04
+    outputs:
+      drivers: ${{ steps.matrix.outputs.drivers }}
+      desktop: ${{ steps.matrix.outputs.desktop }}
+      rpm: ${{ steps.matrix.outputs.rpm }}
+      has_rpm: ${{ steps.matrix.outputs.has_rpm }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Select native build matrices
+        id: matrix
+        env:
+          CI_PLATFORM: ${{ inputs.platform }}
+        run: python3 scripts/ci/desktop-matrix.py
+
+  validate:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: routing-service/go.mod
+          cache-dependency-path: routing-service/go.sum
+      - name: Install Linux GUI build dependencies
+        run: sudo apt-get update && sudo apt-get install --yes libgirepository1.0-dev libgtk-3-dev libwebkit2gtk-4.1-dev gir1.2-ayatanaappindicator3-0.1
+      - run: python -m pip install -e ".[browser,desktop,dev,packaging]"
+      - run: npm --prefix web ci
+      - run: python -m unittest discover -s tests -v
+      - run: python -m py_compile tunnelboard.py
+      - run: python tunnelboard.py gen --skip-host-checks
+      - run: npm --prefix web run check
+      - run: npm --prefix web test
+      - run: npm --prefix web run build
+      - run: go test -race ./...
+        working-directory: routing-service
+
+  driver-images:
+    if: github.event_name == 'workflow_dispatch'
+    needs: [prepare, validate]
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.prepare.outputs.drivers) }}
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          architecture: ${{ matrix.python_architecture }}
+      - run: python -m pip install -e .
+      - name: Verify native target
+        env:
+          EXPECTED_TARGET: ${{ matrix.host_target }}
+        run: python -c "import os; from tunnelboard.desktop_packaging import DesktopTarget; actual = DesktopTarget.detect().name; print(actual); assert actual == os.environ['EXPECTED_TARGET']"
+      - run: python scripts/build-driver-bundles.py --version "${{ env.CI_VERSION }}" --host-target "${{ matrix.host_target }}" --output-dir driver-images
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ${{ matrix.artifact }}
+          path: driver-images
+          retention-days: 3
+
+  desktop-bundle:
+    if: github.event_name == 'workflow_dispatch'
+    needs: [prepare, validate, driver-images]
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.prepare.outputs.desktop) }}
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          architecture: ${{ matrix.python_architecture }}
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          architecture: ${{ matrix.node_architecture }}
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: routing-service/go.mod
+          cache-dependency-path: routing-service/go.sum
+      - name: Install Linux GUI build dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install --yes appstream binutils desktop-file-utils dpkg-dev lintian patchelf libgirepository1.0-dev libgtk-3-dev libwebkit2gtk-4.1-dev gir1.2-ayatanaappindicator3-0.1 xauth xvfb
+      - name: Install pinned WiX Toolset
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          dotnet tool install --global wix --version $env:WIX_VERSION
+          wix eula accept wix7
+          wix extension add -g "WixToolset.BootstrapperApplications.wixext/$env:WIX_VERSION"
+          wix extension add -g "WixToolset.Util.wixext/$env:WIX_VERSION"
+      - name: Download official WebView2 Evergreen bootstrapper
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: Invoke-WebRequest 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile "$env:RUNNER_TEMP\MicrosoftEdgeWebview2Setup.exe"
+      - run: python -m pip install -e ".[desktop,packaging]"
+      - run: npm --prefix web ci
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: ${{ matrix.image_artifact }}
+          path: driver-images
+      - run: python -c "import platform; print(platform.system(), platform.machine())"
+      - run: go test ./...
+        working-directory: routing-service
+      - name: Build Linux desktop artifact
+        if: runner.os == 'Linux'
+        env:
+          NO_AT_BRIDGE: "1"
+        run: xvfb-run --auto-servernum python scripts/build-desktop.py --version "${{ env.CI_VERSION }}" --output-dir desktop-artifacts --driver-images-dir driver-images --native-package deb --unsigned
+      - name: Inspect DEB package
+        if: runner.os == 'Linux'
+        run: lintian --fail-on error desktop-artifacts/*.deb
+      - name: Install, diagnose, and remove DEB on disposable runner
+        if: runner.os == 'Linux'
+        env:
+          NO_AT_BRIDGE: "1"
+        run: |
+          sudo apt-get install --yes ./desktop-artifacts/*.deb
+          xvfb-run --auto-servernum /usr/bin/tunnelboard --diagnose --diagnostic-output /tmp/tunnelboard-installed-diagnostic.json
+          sudo apt-get remove --yes tunnelboard
+          test ! -e /usr/bin/tunnelboard
+      - name: Build Windows desktop artifacts
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: python scripts/build-desktop.py --version "${{ env.CI_VERSION }}" --output-dir desktop-artifacts --driver-images-dir driver-images --native-package msi --native-package setup --webview2-bootstrapper "$env:RUNNER_TEMP\MicrosoftEdgeWebview2Setup.exe" --unsigned
+      - name: Install, diagnose, and remove MSI on disposable runner
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $msi = (Resolve-Path 'desktop-artifacts/*.msi').Path
+          $install = Start-Process msiexec.exe -Wait -PassThru -ArgumentList @('/i', $msi, '/qn', '/norestart')
+          if ($install.ExitCode -ne 0) { throw "MSI install failed with $($install.ExitCode)" }
+          $diagnosticOutput = "$env:RUNNER_TEMP\tunnelboard-installed-diagnostic.json"
+          $diagnosticError = "$env:RUNNER_TEMP\tunnelboard-installed-diagnostic.stderr.txt"
+          $diagnostic = Start-Process "$env:ProgramFiles\TunnelBoard\Application\TunnelBoard.exe" -Wait -PassThru -NoNewWindow -RedirectStandardError $diagnosticError -ArgumentList @('--diagnose', '--diagnostic-output', $diagnosticOutput)
+          if ($diagnostic.ExitCode -ne 0) {
+            Get-Content -LiteralPath $diagnosticError -ErrorAction SilentlyContinue
+            throw "Installed application diagnostic failed with $($diagnostic.ExitCode)"
+          }
+          $remove = Start-Process msiexec.exe -Wait -PassThru -ArgumentList @('/x', $msi, '/qn', '/norestart')
+          if ($remove.ExitCode -ne 0) { throw "MSI removal failed with $($remove.ExitCode)" }
+          if (Test-Path "$env:ProgramFiles\TunnelBoard\Application") { throw 'MSI left its application directory behind' }
+      - name: Build macOS desktop artifact
+        if: runner.os == 'macOS'
+        run: python scripts/build-desktop.py --version "${{ env.CI_VERSION }}" --output-dir desktop-artifacts --driver-images-dir driver-images --unsigned
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: desktop-${{ matrix.host_target }}
+          path: desktop-artifacts
+          retention-days: 7
+
+  rpm-package:
+    if: github.event_name == 'workflow_dispatch' && needs.prepare.outputs.has_rpm == 'true'
+    needs: [prepare, validate, driver-images]
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.prepare.outputs.rpm) }}
+    runs-on: ${{ matrix.runner }}
+    container: fedora:44
+    steps:
+      - name: Install Fedora native package toolchain
+        run: dnf install --assumeyes appstream binutils desktop-file-utils gcc gcc-c++ git glibc-langpack-en gobject-introspection-devel gtk3-devel libayatana-appindicator-gtk3-devel patchelf python3-devel python3-pip rpm-build rpm-sign rpmlint tar gzip webkit2gtk4.1-devel xorg-x11-server-Xvfb
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Trust the mounted checkout in the Fedora container
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: routing-service/go.mod
+          cache-dependency-path: routing-service/go.sum
+      - run: python3 -m venv .venv
+      - run: .venv/bin/python -m pip install -e ".[desktop,packaging]"
+      - run: npm --prefix web ci
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: ${{ matrix.image_artifact }}
+          path: driver-images
+      - name: Verify native target
+        env:
+          EXPECTED_TARGET: ${{ matrix.host_target }}
+        run: .venv/bin/python -c "import os; from tunnelboard.desktop_packaging import DesktopTarget; actual = DesktopTarget.detect().name; print(actual); assert actual == os.environ['EXPECTED_TARGET']"
+      - name: Build Fedora RPM and portable TAR.GZ
+        env:
+          NO_AT_BRIDGE: "1"
+        run: xvfb-run --auto-servernum .venv/bin/python scripts/build-desktop.py --version "${{ env.CI_VERSION }}" --output-dir desktop-artifacts --driver-images-dir driver-images --native-package rpm --unsigned
+      - name: Validate RPM policy
+        env:
+          LANG: C.UTF-8
+          LC_ALL: C.UTF-8
+        run: .venv/bin/python scripts/check-rpm.py desktop-artifacts/*.rpm
+      - name: Install, diagnose, and remove RPM in Fedora
+        env:
+          NO_AT_BRIDGE: "1"
+        run: |
+          dnf install --assumeyes ./desktop-artifacts/*.rpm
+          xvfb-run --auto-servernum /usr/bin/tunnelboard --diagnose --diagnostic-output /tmp/tunnelboard-installed-diagnostic.json
+          dnf remove --assumeyes tunnelboard
+          test ! -e /usr/bin/tunnelboard
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: desktop-rpm-${{ matrix.host_target }}
+          path: |
+            desktop-artifacts/*.rpm
+            desktop-artifacts/*-rpm.package-manifest.json
+            desktop-artifacts/*-rpm.SHA256SUMS
+          retention-days: 7

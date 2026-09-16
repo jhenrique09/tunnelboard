@@ -161,10 +161,11 @@ State in the pull request which checks you ran and which you could not run, and 
 - Fill in the pull request template. Describe the behaviour before and after, the
   invariants your change touches, and the validation you ran.
 
-Pushes, pull requests, and manual CI runs perform validation without producing
-artifacts. Driver images and desktop packages are created only by the manually
-started Desktop Release workflow on GitHub. GitLab CI is an independent additive
-validation provider and is not required for a GitHub contribution.
+Pushes, pull requests, and manual Desktop CI runs perform validation without
+producing artifacts. Use the manual Desktop Build workflow to select one platform
+and download unsigned artifacts for internal testing without publishing a release.
+Desktop Release builds and publishes the complete release matrix. GitLab CI is an
+independent additive validation provider and is not required for a GitHub contribution.
 
 ## Reporting bugs and requesting features
 

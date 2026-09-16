@@ -368,8 +368,9 @@ calling, replacing, or generating those GitHub workflows.
 Branch, pull-request, merge-request, and manually started CI pipelines validate the
 Python application, Svelte SPA, and Go routing service without building driver images
 or uploading artifacts. The frontend production build remains a validation check.
-Driver archives and desktop packages are created only by the manually started
-Desktop Release workflow on GitHub, which covers the complete native release matrix.
+For internal testing, the manual Desktop Build workflow creates unsigned artifacts
+for one selected platform without creating a tag or release. Desktop Release builds
+the complete native release matrix and publishes it on GitHub.
 Both providers cancel interruptible CI work from older commits on the same branch
 or merge request. GitHub manual CI runs and automatic pushes use separate
 cancellation groups. Release and signing workflows remain non-interruptible.
@@ -407,8 +408,22 @@ quitting the app and moving it to the Trash because Finder provides no applicati
 uninstall hook.
 
 Pushes, pull requests, and manual Desktop CI runs perform validation only.
-To create driver archives and desktop artifacts, start **Actions > Desktop Release >
-Run workflow** from `main` with a release version. For example, with GitHub CLI:
+For internal testing on another machine, open **Actions > Desktop Build > Run
+workflow**, choose a branch and one platform: `windows-x86_64` (the default),
+`windows-arm64`, `macos-arm64`, `macos-x86_64`, `linux-x86_64`, or `linux-arm64`.
+Only the selected platform and its required driver architecture are built. Windows
+includes ZIP, MSI, and Setup; Linux includes TAR.GZ, DEB, and RPM; macOS includes DMG.
+These builds are unsigned and require no release signing secrets. Download the
+`desktop-<platform>` artifact from the completed run's **Artifacts** section; Linux
+RPMs are in `desktop-rpm-<platform>`. Artifacts are retained for seven days. No tag or
+GitHub Release is created. For example:
+
+```sh
+gh workflow run desktop-build.yml --ref main -f platform=windows-x86_64
+```
+
+To publish a release, start **Actions > Desktop Release > Run workflow** from `main`
+with a release version. For example:
 
 ```sh
 gh workflow run desktop-release.yml --ref main -f version=1.2.3
@@ -424,7 +439,7 @@ all gates pass, the workflow creates the annotated `v<version>` tag and an immut
 published release automatically. Existing published assets are never overwritten.
 
 **About TunnelBoard** shows `dev` for a source checkout, `0.0.0-ci.<run_number>` for
-local development builds using that version format, or the SemVer release version,
+internal Desktop Build artifacts, or the SemVer release version,
 together with the development or release channel, short source commit, and native
 target. The same release identity is embedded in package metadata, including Windows
 executable properties, but is never written to mutable application configuration.
