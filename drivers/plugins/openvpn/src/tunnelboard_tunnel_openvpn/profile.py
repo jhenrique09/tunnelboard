@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 José Henrique
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """Reading an imported `.ovpn`, and deriving the one this container actually runs.
 
 Two jobs, both pure text in and text out, so both are testable without a tunnel:

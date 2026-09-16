@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 José Henrique
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TunnelBoardClient } from './client';
 import { resolveDesktopBootstrap, type DesktopBootstrap } from './pywebviewTransport';

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 José Henrique
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 const TECHNICAL_MESSAGE_PATTERNS: readonly RegExp[] = [
   /\bpywebview\b/i,
   /\bdesktop[_ -]?bridge\b/i,

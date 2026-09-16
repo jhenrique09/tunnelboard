@@ -1,4 +1,7 @@
 <script lang="ts">
+  // SPDX-FileCopyrightText: 2026 José Henrique
+  // SPDX-License-Identifier: GPL-3.0-or-later
+
   import { onMount } from 'svelte';
   import { windowDragRegion } from '$lib/windowDragRegion';
   import { ChevronDown, ChevronRight, Download, Info, Network, Plus, RefreshCw, Route as RouteIcon, Settings, Upload, Wrench } from '@lucide/svelte';

@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 José Henrique
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """Security primitives shared by the pywebview desktop adapters."""
 
 from __future__ import annotations

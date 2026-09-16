@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 José Henrique
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """Read desktop clipboard text only for an explicit authenticated paste action."""
 
 from __future__ import annotations

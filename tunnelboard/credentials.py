@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 José Henrique
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """Operating-system credential vault boundary for durable VPN passwords.
 
 The optional ``keyring`` dependency is deliberately imported only by the concrete

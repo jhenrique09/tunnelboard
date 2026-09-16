@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 José Henrique
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """Building a driver image when the one that should be there is not.
 
 A driver image is never pulled, so a connection whose image is missing cannot start.

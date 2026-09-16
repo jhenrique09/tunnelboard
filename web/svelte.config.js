@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 José Henrique
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 import adapter from '@sveltejs/adapter-static';
 
 const desktopFrontend = process.env.TUNNELBOARD_FRONTEND_MODE === 'desktop';

@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 José Henrique
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """Native desktop target detection, resource preparation and artifact metadata."""
 
 from __future__ import annotations

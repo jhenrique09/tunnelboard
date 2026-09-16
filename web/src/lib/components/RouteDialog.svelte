@@ -1,4 +1,7 @@
 <script lang="ts">
+  // SPDX-FileCopyrightText: 2026 José Henrique
+  // SPDX-License-Identifier: GPL-3.0-or-later
+
   import { ApiError, TunnelBoardClient } from '$lib/api/client';
   import type { RouteConflict, RouteKind, RouteValue, VpnSummary } from '$lib/api/types';
   import { validateRouteOwnership } from '$lib/routeValidation';

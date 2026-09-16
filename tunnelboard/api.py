@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 José Henrique
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """Loopback-only FastAPI adapter for the TunnelBoard application facade."""
 
 from __future__ import annotations

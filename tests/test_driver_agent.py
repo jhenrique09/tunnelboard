@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 José Henrique
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """The in-container supervisor, exercised without a container.
 
 Everything here runs offline: no vendor client, no nftables, no VPN. What is under

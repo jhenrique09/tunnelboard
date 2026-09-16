@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 José Henrique
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """Interactive authentication, riding the operations model rather than a new one.
 
 An interactive login is a long operation with a pause in the middle, which

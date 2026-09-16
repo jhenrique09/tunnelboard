@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 José Henrique
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """Read the public bootstrap endpoints declared by tunnel configurations."""
 
 from __future__ import annotations

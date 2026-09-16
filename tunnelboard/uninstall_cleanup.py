@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 José Henrique
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """Remove runtime resources owned by TunnelBoard before package uninstall."""
 
 from __future__ import annotations

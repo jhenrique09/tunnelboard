@@ -1,4 +1,7 @@
 <script lang="ts">
+  // SPDX-FileCopyrightText: 2026 José Henrique
+  // SPDX-License-Identifier: GPL-3.0-or-later
+
   import { Copy, Minus, Square, X } from '@lucide/svelte';
   import type {
     DesktopWindowAction,

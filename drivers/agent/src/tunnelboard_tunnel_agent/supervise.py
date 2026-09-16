@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 José Henrique
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """Asynchronous supervision of the vendor process a plugin drives.
 
 Vendor binaries are invoked as argument arrays, never through a shell, and their

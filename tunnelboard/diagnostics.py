@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 José Henrique
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """Bounded diagnostic commands inside an identified TunnelBoard container."""
 
 from __future__ import annotations

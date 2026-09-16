@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 José Henrique
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """The in-container control plane: one root-owned Unix socket, never published.
 
 `status`, `health`, and the authentication subcommands are separate processes that

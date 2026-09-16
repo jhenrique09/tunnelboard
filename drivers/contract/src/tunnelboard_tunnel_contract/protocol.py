@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 José Henrique
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """The driver interface and the external command contract built on it.
 
 Callers must not branch on vendor process details. Everything a host needs is

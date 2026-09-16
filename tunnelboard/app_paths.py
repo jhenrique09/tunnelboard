@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 José Henrique
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """Resolve immutable application resources and mutable operator data."""
 
 from __future__ import annotations

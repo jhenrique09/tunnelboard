@@ -1,4 +1,7 @@
 <script lang="ts">
+  // SPDX-FileCopyrightText: 2026 José Henrique
+  // SPDX-License-Identifier: GPL-3.0-or-later
+
   import { Pencil, Route, TriangleAlert, X } from '@lucide/svelte';
   import type { VpnRouteOverlap, VpnSummary } from '$lib/api/types';
   import { formatNumber, t } from '$lib/i18n';

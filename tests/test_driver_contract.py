@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 José Henrique
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """The wire contract is the agreement between host and container images.
 
 These tests guard the two things a contract change can silently break: the JSON

@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 José Henrique
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """The Microsoft Entra ID half: acquire a token, then keep one.
 
 This is the interesting part of the driver, and the tunnel is not. The wire protocol

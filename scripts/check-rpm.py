@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 José Henrique
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """Run rpmlint while strictly reviewing Fedora-blocked false positives."""
 
 from __future__ import annotations

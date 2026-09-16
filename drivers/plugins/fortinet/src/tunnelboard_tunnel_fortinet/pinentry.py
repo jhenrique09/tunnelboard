@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 José Henrique
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """Private pinentry bridge used by openfortivpn inside the driver container.
 
 openfortivpn 1.23.1 has no password-on-stdin option. Its supported non-argv

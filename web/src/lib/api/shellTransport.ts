@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 José Henrique
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 import { ApiError } from './transport';
 import type { DesktopBootstrap } from './pywebviewTransport';
 

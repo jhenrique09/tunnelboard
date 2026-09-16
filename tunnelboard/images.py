@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 José Henrique
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """Deciding whether a driver image is the one this machine built.
 
 A tag is a label anyone can attach. `tunnelboard/openvpn:1` existing proves nothing:

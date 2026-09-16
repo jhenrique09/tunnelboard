@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 José Henrique
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """The in-container supervisor shared by every TunnelBoard driver image.
 
 Installed only inside driver images, never in the host environment. It owns

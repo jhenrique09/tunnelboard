@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 José Henrique
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """Sanitize vendor output before it can reach a log, an event, or the host.
 
 Vendor clients print credentials, cookies, and complete sign-in URLs into their

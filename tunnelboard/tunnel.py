@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 José Henrique
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """The host adapter: the one generic component that drives every tunnel driver.
 
 It is not vendor-specific and there is one of it. What it owns is host integration

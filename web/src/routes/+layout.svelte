@@ -1,4 +1,7 @@
 <script lang="ts">
+  // SPDX-FileCopyrightText: 2026 José Henrique
+  // SPDX-License-Identifier: GPL-3.0-or-later
+
   import '@fontsource-variable/dm-sans/wght.css';
   import '@fontsource-variable/dm-sans/wght-italic.css';
   import '../styles.css';

@@ -1,4 +1,7 @@
 <script lang="ts">
+  // SPDX-FileCopyrightText: 2026 José Henrique
+  // SPDX-License-Identifier: GPL-3.0-or-later
+
   import { Bug, FileText, MoreVertical, Pencil, Play, RotateCw, Route as RouteIcon, Square, Trash2 } from '@lucide/svelte';
   import type { VpnSummary } from '$lib/api/types';
   import {

@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 José Henrique
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """Apply DNS servers pushed by a tunnel inside its isolated container."""
 
 from __future__ import annotations

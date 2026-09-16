@@ -1,4 +1,7 @@
 <script lang="ts">
+  // SPDX-FileCopyrightText: 2026 José Henrique
+  // SPDX-License-Identifier: GPL-3.0-or-later
+
   import { Check, ClipboardPaste, Copy, Download, Upload, X } from '@lucide/svelte';
   import { untrack } from 'svelte';
   import { ApiError, type TunnelBoardClient } from '$lib/api/client';

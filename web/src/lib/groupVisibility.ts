@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 José Henrique
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 export type CollapsibleVpnGroup = 'attention' | 'running' | 'idle';
 
 export type VpnGroupVisibility = Record<CollapsibleVpnGroup, boolean>;

@@ -1,4 +1,7 @@
 <script lang="ts">
+  // SPDX-FileCopyrightText: 2026 José Henrique
+  // SPDX-License-Identifier: GPL-3.0-or-later
+
   import { onMount } from 'svelte';
   import { RefreshCw, X } from '@lucide/svelte';
   import type { TunnelBoardClient } from '$lib/api/client';

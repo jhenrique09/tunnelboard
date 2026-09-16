@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 José Henrique
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """The OpenVPN 2 plugin, without a gateway or a tunnel device.
 
 What is covered is everything the plugin decides on its own: which profiles it

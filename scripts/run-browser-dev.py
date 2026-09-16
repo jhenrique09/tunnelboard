@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 José Henrique
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """Run FastAPI reload and Vite HMR as one browser-development group."""
 
 from __future__ import annotations

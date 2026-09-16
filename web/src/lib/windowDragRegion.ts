@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 José Henrique
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 const INTERACTIVE_TARGETS =
   'button, a, input, textarea, select, details, summary, [role="button"], [role="tab"], [role="menu"], [contenteditable]:not([contenteditable="false"])';
 

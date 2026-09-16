@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 José Henrique
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """Transport-neutral facade for every TunnelBoard application use case."""
 
 from __future__ import annotations

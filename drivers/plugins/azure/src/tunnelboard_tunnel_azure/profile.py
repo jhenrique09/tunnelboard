@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 José Henrique
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """Turn an Azure VPN client profile into an OpenVPN profile that connects.
 
 Every value here was established against a live Entra-authenticated Azure P2S

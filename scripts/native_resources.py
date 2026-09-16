@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 José Henrique
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """Prepare verified native routing resources for source-checkout launchers."""
 
 from __future__ import annotations

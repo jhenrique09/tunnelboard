@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 José Henrique
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """The Fortinet plugin, without a gateway, a PPP device, or a browser.
 
 The interesting behaviour is what this driver refuses and how it decides it is

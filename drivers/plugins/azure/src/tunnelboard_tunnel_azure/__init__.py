@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 José Henrique
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """Azure point-to-site tunnel driver plugin, on a patched open-source OpenVPN.
 
 Installed only in the `azure` image. It carries no host code, no other

@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 José Henrique
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """Plugin discovery inside a driver image.
 
 Exactly one plugin is installed per image, so discovery exists to bind the image to

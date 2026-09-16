@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 José Henrique
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """The Azure plugin, without a gateway, a browser or a Microsoft tenant.
 
 What is covered is everything the driver decides on its own: the three profile

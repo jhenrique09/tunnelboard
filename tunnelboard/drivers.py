@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 José Henrique
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """The host-side driver registry.
 
 One record per tunnel kind, carrying its label, its profile requirement, the

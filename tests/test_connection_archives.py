@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 José Henrique
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 import unittest
 
 from tunnelboard.connection_archives import InvalidArchiveKeyError, decrypt_password

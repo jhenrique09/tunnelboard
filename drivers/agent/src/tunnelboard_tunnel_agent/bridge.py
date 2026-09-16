@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 José Henrique
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """A loopback bridge for vendor clients that bind their own callback to 127.0.0.1.
 
 Some clients run a short-lived HTTP listener for an interactive sign-in and bind it

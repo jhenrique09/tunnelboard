@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 José Henrique
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """OpenVPN 2, driven over its management interface.
 
 This driver replaced one built on OpenVPN 3 Linux, and the reason is architectural

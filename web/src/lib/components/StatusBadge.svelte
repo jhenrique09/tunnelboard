@@ -1,4 +1,7 @@
 <script lang="ts">
+  // SPDX-FileCopyrightText: 2026 José Henrique
+  // SPDX-License-Identifier: GPL-3.0-or-later
+
   import { t, type MessageId } from '$lib/i18n';
 
   const statusMessages: Record<string, MessageId> = {

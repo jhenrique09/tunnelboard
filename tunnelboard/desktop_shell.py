@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 José Henrique
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """Bounded terminal sessions owned by one desktop window."""
 
 from __future__ import annotations

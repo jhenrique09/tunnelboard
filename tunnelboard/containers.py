@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 José Henrique
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """Container lifecycle operations behind the selected runtime adapter."""
 
 from __future__ import annotations

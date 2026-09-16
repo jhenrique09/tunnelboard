@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 José Henrique
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """Pangolin private-resource access through the official CLI.
 
 The login process performs OAuth device authorization and stores its short-lived

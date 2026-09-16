@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 José Henrique
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 import { ApiError, type ApplicationTransport, type OperationName, type OperationPayload } from './transport';
 import { t } from '$lib/i18n';
 

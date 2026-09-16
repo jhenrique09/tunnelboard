@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 José Henrique
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """Fortinet SSL VPN through `openfortivpn`, the client that actually runs headless.
 
 The architecture document originally made the official FortiClient the primary

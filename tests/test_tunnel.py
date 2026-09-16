@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 José Henrique
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """The host adapter, the driver document it writes, and the Compose it renders."""
 
 from __future__ import annotations

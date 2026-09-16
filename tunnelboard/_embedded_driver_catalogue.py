@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 José Henrique
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """Build-time generated trust roots for bundled driver image archives.
 
 The source checkout intentionally contains no trusted release images. The desktop

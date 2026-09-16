@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 José Henrique
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """Host TUN provider backed by the cross-platform native routing service."""
 
 from __future__ import annotations

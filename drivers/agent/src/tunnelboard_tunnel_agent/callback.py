@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 José Henrique
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """Reviewed, offline browser pages for interactive sign-in callbacks."""
 
 from __future__ import annotations

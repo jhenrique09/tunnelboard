@@ -1,4 +1,7 @@
 <script lang="ts">
+  // SPDX-FileCopyrightText: 2026 José Henrique
+  // SPDX-License-Identifier: GPL-3.0-or-later
+
   import { ArrowLeftRight, ChevronRight } from '@lucide/svelte';
   import type { CheckResult, HostTunProvider, PrerequisiteReport, VpnRouteOverlap } from '$lib/api/types';
   import { serviceUpdateCopy } from '$lib/vpnTypes';

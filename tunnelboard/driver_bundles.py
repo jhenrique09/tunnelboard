@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 José Henrique
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """Build deterministic, locally transferred driver image release archives."""
 
 from __future__ import annotations

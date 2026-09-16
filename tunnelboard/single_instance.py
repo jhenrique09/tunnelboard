@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 José Henrique
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """Recoverable single-instance lock and file-based activation signal."""
 
 from __future__ import annotations

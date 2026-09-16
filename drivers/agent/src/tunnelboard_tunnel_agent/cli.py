@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 José Henrique
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """`tunnelboard-driver`: the versioned command surface the host adapter invokes.
 
 Every subcommand is called as an argument array through the container runtime

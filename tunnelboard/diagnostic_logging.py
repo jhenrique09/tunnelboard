@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 José Henrique
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """Redacted diagnostics shared by background work and desktop output."""
 
 from __future__ import annotations

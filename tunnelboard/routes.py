@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 José Henrique
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """Route normalization, conflict detection, and local ownership changes."""
 
 from __future__ import annotations

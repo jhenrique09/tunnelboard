@@ -1,4 +1,7 @@
 <script lang="ts">
+  // SPDX-FileCopyrightText: 2026 José Henrique
+  // SPDX-License-Identifier: GPL-3.0-or-later
+
   import { X } from '@lucide/svelte';
   import { TunnelBoardClient } from '$lib/api/client';
   import type { AuthChallenge } from '$lib/api/types';

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 José Henrique
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // Presentation for the drivers the backend reports in GET /api/v1/drivers.
 //
 // Everything renderable arrives as data, so a backend that gains a driver is usable

@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 José Henrique
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """Offline, deterministic localization for Python-owned presentation surfaces."""
 
 from __future__ import annotations

@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 José Henrique
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """The SOCKS5 endpoint every driver publishes, owned by the agent itself.
 
 This is the other half of the kill-switch invariant. Closing the listener the

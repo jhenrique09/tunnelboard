@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 José Henrique
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """A client for OpenVPN 2's management interface.
 
 Every plugin that drives an OpenVPN 2 process speaks to it through this, because it

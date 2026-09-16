@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 José Henrique
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """Versioned tunnel driver contract.
 
 The host application and every driver image import this package and nothing else

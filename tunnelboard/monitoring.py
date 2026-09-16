@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 José Henrique
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """Persistent VPN health transitions derived from safe container observations."""
 
 from __future__ import annotations

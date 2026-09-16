@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 José Henrique
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """Typed wire models shared by the host adapter and every driver agent.
 
 This module is the only code both sides import, so it stays free of I/O, of

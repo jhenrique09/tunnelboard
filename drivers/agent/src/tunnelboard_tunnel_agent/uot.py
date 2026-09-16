@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 José Henrique
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """SagerNet UDP-over-TCP v2 behind the agent's existing SOCKS5 listener.
 
 No UDP port is published. Every connected datagram socket belongs to the TCP

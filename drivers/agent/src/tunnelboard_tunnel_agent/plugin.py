@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 José Henrique
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """What a vendor plugin implements, and what the agent does for it.
 
 The split is deliberate. A plugin owns exactly one thing — translating a vendor

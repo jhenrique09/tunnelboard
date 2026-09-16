@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 José Henrique
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """The Pangolin plugin, without a server, browser, or WireGuard interface."""
 
 from __future__ import annotations

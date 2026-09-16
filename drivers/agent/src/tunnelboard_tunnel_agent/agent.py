@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 José Henrique
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """The container process supervisor that every driver image runs as its entrypoint.
 
 It owns the ordering that makes the kill-switch invariant true:

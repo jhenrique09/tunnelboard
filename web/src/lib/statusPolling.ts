@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 José Henrique
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 import type { ContainerRuntimeStatus } from './api/types';
 
 export const VPN_STATUS_POLL_INTERVAL_MS = 10_000;

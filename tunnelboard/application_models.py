@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 José Henrique
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """Transport-neutral input models for TunnelBoard application use cases."""
 
 from __future__ import annotations

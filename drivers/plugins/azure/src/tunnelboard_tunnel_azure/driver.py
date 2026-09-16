@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 José Henrique
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """Azure point-to-site with Microsoft Entra ID, on a patched open-source client.
 
 The spike in `pocs/azure-vpn` containerised Microsoft's own Linux client and proved

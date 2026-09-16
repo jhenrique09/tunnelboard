@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 José Henrique
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """Build-time retrieval and verification of the pinned official sing-box release."""
 
 from __future__ import annotations

@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 José Henrique
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """The transactional default-deny policy that makes the kill switch real.
 
 This is the half of the invariant that holds when detection is unavailable. It is

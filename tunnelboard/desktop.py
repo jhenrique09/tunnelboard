@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 José Henrique
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """pywebview desktop entry point with no HTTP application listener."""
 
 from __future__ import annotations

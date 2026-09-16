@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 José Henrique
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """Cross-platform management for the TunnelBoard Routing Service."""
 
 from __future__ import annotations

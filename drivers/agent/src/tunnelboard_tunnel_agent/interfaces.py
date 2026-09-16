@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 José Henrique
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 """Reading tunnel interface state from the container's own network namespace.
 
 Every plugin needs the same answer to the same question — is the tunnel interface
