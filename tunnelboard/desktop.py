@@ -84,6 +84,37 @@ def load_webview() -> Any:
     return webview
 
 
+def install_macos_context_menu(
+    *, system: str | None = None, webkit_host: Any = None, objc: Any = None
+) -> None:
+    """Preserve WebKit's native editing menu with pywebview debug disabled.
+
+    Call on the Cocoa thread after the backend has created its view. The pinned
+    pywebview backend otherwise removes every menu item in willOpenMenu:withEvent:.
+    This replaces only that suppression; WebKit still owns selection, clipboard
+    actions, localization and which commands apply to the clicked element.
+    """
+    if (system or platform.system()) != "Darwin":
+        return
+    if webkit_host is None:
+        from webview.platforms.cocoa import BrowserView
+
+        webkit_host = BrowserView.WebKitHost
+    if objc is None:
+        import objc
+
+    def preserve_menu(_view, _menu, _event):
+        return None
+
+    objc.classAddMethods(webkit_host, [
+        objc.selector(
+            preserve_menu,
+            selector=b"willOpenMenu:withEvent:",
+            signature=b"v@:@@",
+        )
+    ])
+
+
 def desktop_backend(system: str | None = None) -> str:
     selected = system or platform.system()
     try:
@@ -212,6 +243,7 @@ class DesktopApplication:
         macos_application_factory=configure_macos_application,
         macos_termination_handler=install_macos_termination_handler,
         macos_icon_setter=set_macos_application_icon,
+        macos_context_menu_installer=install_macos_context_menu,
         desktop_scheduler=schedule_desktop_callback,
         routing_start_runner=run_desktop_startup_task,
         delayed_task_runner=run_delayed_desktop_task,
@@ -227,6 +259,7 @@ class DesktopApplication:
         self.macos_application_factory = macos_application_factory
         self.macos_termination_handler = macos_termination_handler
         self.macos_icon_setter = macos_icon_setter
+        self.macos_context_menu_installer = macos_context_menu_installer
         self.desktop_scheduler = desktop_scheduler
         self.routing_start_runner = routing_start_runner
         self.delayed_task_runner = delayed_task_runner
@@ -240,6 +273,7 @@ class DesktopApplication:
         self._tray_start_lock = threading.Lock()
         self._tray_start_scheduled = False
         self._termination_handler_scheduled = False
+        self._context_menu_scheduled = False
         self._dock_hidden = False
         self._frontend_load_confirmed = False
         self._frontend_load_recovery_attempted = False
@@ -312,6 +346,7 @@ class DesktopApplication:
                 resizable=False,
                 frameless=True,
                 easy_drag=False,
+                text_select=True,
                 hidden=self.tray_only,
                 confirm_close=False,
                 background_color="#071017",
@@ -509,6 +544,9 @@ class DesktopApplication:
             traceback.print_exc()
 
     def _on_shown(self) -> None:
+        if not self._context_menu_scheduled:
+            self._context_menu_scheduled = True
+            self.desktop_scheduler(self.macos_context_menu_installer)
         self._schedule_termination_handler()
 
     def _schedule_termination_handler(self) -> None:

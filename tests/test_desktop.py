@@ -17,6 +17,7 @@ from tunnelboard.desktop import (
     desktop_window_platform,
     frozen_diagnostics,
     maximize_desktop_window,
+    install_macos_context_menu,
     save_desktop_file,
 )
 from tunnelboard.desktop_logging import desktop_output
@@ -304,6 +305,7 @@ class DesktopApplicationTestCase(unittest.TestCase):
                 policies.append(accessory) if policies is not None else None
             ) or macos_application,
             macos_termination_handler=install_termination_handler,
+            macos_context_menu_installer=lambda: None,
             macos_icon_setter=lambda application, path: (
                 dock_icons.append((application, path))
                 if dock_icons is not None
@@ -336,6 +338,46 @@ class DesktopApplicationTestCase(unittest.TestCase):
         self.assertFalse(webview.created[2]["resizable"])
         self.assertTrue(webview.created[2]["frameless"])
         self.assertFalse(webview.created[2]["easy_drag"])
+        self.assertTrue(webview.created[2]["text_select"])
+        self.assertFalse(webview.started_options["debug"])
+
+    def test_context_menu_is_installed_once_through_the_native_scheduler(self):
+        application, _webview = self.application()
+        scheduled = []
+        installed = []
+        application.desktop_scheduler = scheduled.append
+        application.macos_context_menu_installer = lambda: installed.append(True)
+        application._on_shown()
+        application._on_shown()
+        self.assertEqual(installed, [])
+        for callback in scheduled:
+            callback()
+        self.assertEqual(installed, [True])
+
+    def test_macos_context_menu_preserves_webkit_items(self):
+        native_host = object()
+        captured = []
+
+        def selector(callback, **options):
+            self.assertEqual(options["selector"], b"willOpenMenu:withEvent:")
+            self.assertEqual(options["signature"], b"v@:@@")
+            return callback
+
+        bridge = SimpleNamespace(
+            selector=selector,
+            classAddMethods=lambda host, methods: captured.append((host, methods)),
+        )
+        install_macos_context_menu(system="Darwin", webkit_host=native_host, objc=bridge)
+        self.assertIs(captured[0][0], native_host)
+        menu = Mock()
+        captured[0][1][0](object(), menu, object())
+        self.assertEqual(menu.mock_calls, [])
+
+    def test_other_platforms_do_not_install_a_cocoa_menu_hook(self):
+        bridge = Mock()
+        for system in ("Linux", "Windows"):
+            install_macos_context_menu(system=system, objc=bridge)
+        self.assertEqual(bridge.mock_calls, [])
 
     def test_desktop_window_platform_has_stable_frontend_names(self):
         self.assertEqual(desktop_window_platform("Darwin"), "macos")
