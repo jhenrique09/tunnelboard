@@ -183,9 +183,12 @@
           <fieldset>
             <legend>{t('transfer_select_connections')}</legend>
             {#each inspection.connections as item (item.name)}
-              <label class="choice"><input type="checkbox" checked={selected.includes(item.name)} onchange={(event) => toggle(item.name, event.currentTarget.checked)} /> <span>{item.name}{#if item.conflict}<small class="warning">{t('transfer_will_overwrite')}</small>{/if}</span></label>
+              <label class="choice"><input type="checkbox" checked={selected.includes(item.name)} onchange={(event) => toggle(item.name, event.currentTarget.checked)} /> <span>{item.name}</span></label>
             {/each}
           </fieldset>
+          {#if inspection.connections.some((item) => item.conflict && selected.includes(item.name))}
+            <p role="status">{t('transfer_will_overwrite')}</p>
+          {/if}
           {#if inspection.requires_key}
             <div class="secret-key-field">
               <label for="connection-archive-secret-key">{t('transfer_secret_key')}</label>
@@ -233,7 +236,6 @@
   .choice input { width: 1rem; min-height: 1rem; margin: 0.15rem 0 0; }
   .choice span { display: grid; gap: 0.2rem; }
   .choice small { color: var(--ink3); font-size: 0.74rem; font-weight: 400; }
-  .choice small.warning { color: var(--warn); }
   .credential { padding: 0.7rem; border-radius: 10px; background: var(--sunk); }
   .file-field, .secret-key-field, .body > label:not(.choice) { display: grid; gap: 0.4rem; color: var(--ink2); font-size: 0.8rem; }
   .file-field input { position: absolute; width: 1px; height: 1px; opacity: 0; }

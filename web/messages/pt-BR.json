@@ -28,7 +28,7 @@
   "transfer_json_file": "Arquivo JSON",
   "transfer_choose_json_file": "Escolher arquivo JSON",
   "transfer_no_file_selected": "Nenhum arquivo selecionado",
-  "transfer_will_overwrite": "A conexão existente e seu contêiner serão removidos e substituídos.",
+  "transfer_will_overwrite": "As conexões selecionadas que já existem serão substituídas junto com seus contêineres.",
   "transfer_secret_key": "Chave secreta",
   "transfer_key_title": "Salve esta chave secreta agora",
   "transfer_key_once": "Esta chave é exibida uma única vez e não é salva pelo TunnelBoard. Ela será necessária para restaurar as senhas criptografadas.",
