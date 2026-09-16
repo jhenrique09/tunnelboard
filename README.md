@@ -246,6 +246,12 @@ application or tray menu first; closing its window can leave it running. Desktop
 development refuses to reuse that existing instance, so a packaged or older window
 cannot silently replace the checkout session.
 
+Desktop development also prints frontend readiness flags and records them in
+`data/runtime/desktop-frontend.json` under the selected data root. The probe uses
+native JavaScript execution so it can report a missing bridge; it records no
+session token or page content. This helps distinguish an unavailable bridge from
+a loaded frontend whose application handshake has not completed.
+
 These opt-in launchers never create or copy the platform configuration and fail if
 its `clients.json` is absent. Close the installed TunnelBoard application before
 using them so two application processes do not share mutable AppData concurrently.

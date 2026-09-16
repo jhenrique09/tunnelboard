@@ -1,4 +1,5 @@
 import io
+import json
 import platform
 import subprocess
 import sys
@@ -99,6 +100,9 @@ class FakeWindow:
 
     def evaluate_js(self, _script):
         return self.page_title
+
+    def run_js(self, _script):
+        return json.dumps({"handshakePresent": True, "sessionReady": True})
 
     def load_url(self, url):
         self.loaded_urls.append(url)
@@ -576,6 +580,33 @@ class DesktopApplicationTestCase(unittest.TestCase):
         application._on_loaded()
 
         self.assertEqual(webview.window.loaded_urls, [application.url])
+
+    def test_development_readiness_probe_does_not_require_the_javascript_api(self):
+        application, _webview = self.application(dev_url="http://127.0.0.1:5173/")
+        application.window = FakeWindow(application.url)
+        application.window.evaluate_js = Mock(side_effect=AssertionError("bridge unavailable"))
+        application.window.run_js = Mock(return_value=json.dumps({
+            "handshakePresent": False, "sessionReady": False, "dragRegions": 0,
+        }))
+        with redirect_stderr(io.StringIO()):
+            application._capture_frontend_readiness()
+        path = self.paths.runtime / "desktop-frontend.json"
+        snapshot = json.loads(path.read_text())
+        self.assertFalse(snapshot["handshakePresent"])
+        self.assertEqual(snapshot["dragRegions"], 0)
+        application.window.evaluate_js.assert_not_called()
+        if platform.system() != "Windows":
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+
+    def test_development_readiness_records_a_probe_failure_without_its_details(self):
+        application, _webview = self.application(dev_url="http://127.0.0.1:5173/")
+        application.window = FakeWindow(application.url)
+        application.window.run_js = Mock(side_effect=ValueError("private diagnostic detail"))
+        with redirect_stderr(io.StringIO()):
+            application._capture_frontend_readiness()
+        snapshot = json.loads((self.paths.runtime / "desktop-frontend.json").read_text())
+        self.assertEqual(snapshot["probeError"], "ValueError")
+        self.assertNotIn("private diagnostic detail", str(snapshot))
 
     def test_close_hides_without_quitting_and_quit_does_not_stop_network(self):
         policies = []

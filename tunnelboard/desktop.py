@@ -526,8 +526,47 @@ class DesktopApplication:
 
     def _on_loaded(self) -> None:
         self._schedule_tray_start()
+        if self.dev_url is not None:
+            self.delayed_task_runner(self._capture_frontend_readiness)
         if not self._frontend_load_confirmed:
             self.delayed_task_runner(self._check_frontend_load)
+
+    def _capture_frontend_readiness(self) -> None:
+        """Record only bridge readiness flags, never page content or session tokens."""
+        if self.window is None or self._quitting:
+            return
+        snapshot: dict[str, object] = {"processId": os.getpid()}
+        temporary: str | None = None
+        try:
+            raw = self.window.run_js("""JSON.stringify({
+                documentReady: document.readyState,
+                desktopRequested: location.hash.includes('tunnelboard_transport=pywebview') ||
+                    new URLSearchParams(location.search).get('tunnelboard_transport') === 'pywebview',
+                bridgePresent: typeof window.pywebview === 'object',
+                handshakePresent: typeof window.pywebview?.api?.handshake === 'function',
+                invokePresent: typeof window.pywebview?.api?.invoke === 'function',
+                sessionReady: Boolean(window.__TUNNELBOARD_DESKTOP__),
+                randomUUIDPresent: typeof window.crypto?.randomUUID === 'function',
+                dragRegions: document.querySelectorAll('.pywebview-drag-region').length
+            })""")
+            snapshot.update(json.loads(raw))
+        except Exception as error:
+            snapshot["probeError"] = type(error).__name__
+        try:
+            self.paths.runtime.mkdir(parents=True, exist_ok=True, mode=0o700)
+            with tempfile.NamedTemporaryFile(
+                mode="w", encoding="utf-8", dir=self.paths.runtime,
+                prefix=".desktop-frontend-", delete=False,
+            ) as output:
+                temporary = output.name
+                json.dump(snapshot, output)
+            os.replace(output.name, self.paths.runtime / "desktop-frontend.json")
+            print(f"[desktop-dev] Frontend readiness: {snapshot}", file=sys.stderr, flush=True)
+        except Exception:
+            traceback.print_exc()
+        finally:
+            if temporary is not None:
+                Path(temporary).unlink(missing_ok=True)
 
     def _check_frontend_load(self) -> None:
         window = self.window
@@ -553,6 +592,8 @@ class DesktopApplication:
             traceback.print_exc()
 
     def _on_shown(self) -> None:
+        if self.dev_url is not None:
+            self.delayed_task_runner(self._capture_frontend_readiness)
         if not self._context_menu_scheduled:
             self._context_menu_scheduled = True
             self.desktop_scheduler(self.macos_context_menu_installer)
