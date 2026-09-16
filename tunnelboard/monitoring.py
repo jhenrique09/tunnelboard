@@ -48,6 +48,7 @@ class VpnStateStore:
         self.path.chmod(0o600)
         self._lock = threading.Lock()
         self._expected_reconnections: dict[str, bool] = {}
+        self._notified_authentication: dict[str, str] = {}
         self._pending_stopped_notifications: set[str] = set()
         with closing(self._connect()) as connection:
             with connection:
@@ -94,15 +95,17 @@ class VpnStateStore:
         return state
 
     def observe_with_transition(
-        self, client: str, observation: ContainerObservation
+        self, client: str, observation: ContainerObservation, *, notify_authentication: bool = True
     ) -> tuple[VpnState, VpnTransition | None]:
         """Persist one snapshot and report a deduplicated operator event."""
 
         with self._lock:
-            return self._observe_with_transition(client, observation)
+            return self._observe_with_transition(
+                client, observation, notify_authentication=notify_authentication
+            )
 
     def _observe_with_transition(
-        self, client: str, observation: ContainerObservation
+        self, client: str, observation: ContainerObservation, *, notify_authentication: bool = True
     ) -> tuple[VpnState, VpnTransition | None]:
         previous = self.get(client)
         reconnect_expected = self._expected_reconnections.get(client)
@@ -189,9 +192,15 @@ class VpnStateStore:
                     ),
                 )
         transition = None
-        if observation.status == "auth_required" and (
-            previous is None or previous.status != "auth_required"
+        challenge_id = str((observation.challenge or {}).get("id", ""))
+        if observation.status != "auth_required":
+            self._notified_authentication.pop(client, None)
+        if (
+            observation.status == "auth_required"
+            and notify_authentication
+            and self._notified_authentication.get(client) != challenge_id
         ):
+            self._notified_authentication[client] = challenge_id
             transition = VpnTransition("authentication_required")
         elif connected and reconnect_expected is True:
             self._expected_reconnections.pop(client, None)
@@ -271,6 +280,7 @@ class VpnStateStore:
     def delete(self, client: str) -> None:
         with self._lock:
             self._expected_reconnections.pop(client, None)
+            self._notified_authentication.pop(client, None)
             self._pending_stopped_notifications.discard(client)
             with closing(self._connect()) as connection:
                 with connection:

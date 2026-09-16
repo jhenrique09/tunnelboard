@@ -112,6 +112,65 @@ class TunnelBoardApplicationTestCase(unittest.TestCase):
         )
         self.assertEqual(updates[-1], {})
 
+    def test_password_notification_waits_for_lookup_failure(self):
+        notifications = []
+        application = TunnelBoardApplication(
+            self.config, operation_executor=self.executor,
+            notification_sink=lambda *args: notifications.append(args),
+        )
+        client = SimpleNamespace(
+            name="customer-a", credential_ref="customer-a",
+            descriptor=SimpleNamespace(label="OpenVPN"),
+        )
+        settings = SimpleNamespace(clients=(client,))
+        observation = ContainerObservation(
+            "auth_required", None, False, None, 0,
+            challenge={"id": "pending-password", "method": "password"},
+        )
+        observations = {client.name: observation}
+        application.observe_statuses(settings, observations)
+        self.assertEqual(notifications, [])
+        with patch.object(application.auth, "lookup_failure", return_value="not_found"):
+            application.observe_statuses(settings, observations)
+            application.observe_statuses(settings, observations)
+        self.assertEqual(len(notifications), 1)
+
+    def test_observers_publish_in_inspection_order(self):
+        application = TunnelBoardApplication(self.config, operation_executor=self.executor)
+        settings = SimpleNamespace(clients=())
+        first_entered = threading.Event()
+        release_first = threading.Event()
+        second_entered = threading.Event()
+        published = []
+
+        def inspect(_settings):
+            if threading.current_thread().name == "first-observer":
+                first_entered.set()
+                release_first.wait(2)
+                return "first", {}
+            second_entered.set()
+            return "second", {}
+
+        def publish(_settings, observations):
+            published.append(threading.current_thread().name)
+            return {}
+
+        with patch.object(application.containers, "inspect_all_with_runtime", side_effect=inspect), patch.object(
+            application, "observe_statuses", side_effect=publish
+        ):
+            first = threading.Thread(target=application._observe_connections, args=(settings,), name="first-observer")
+            second = threading.Thread(target=application._observe_connections, args=(settings,), name="second-observer")
+            first.start()
+            self.assertTrue(first_entered.wait(1))
+            second.start()
+            try:
+                self.assertFalse(second_entered.wait(0.05))
+            finally:
+                release_first.set()
+                first.join(2)
+                second.join(2)
+        self.assertEqual(published, ["first-observer", "second-observer"])
+
     def test_tray_activity_tracks_operations_and_pauses_for_sign_in(self):
         activity = []
         challenged = threading.Event()

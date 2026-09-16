@@ -292,6 +292,7 @@ class TunnelBoardApplication:
             reconnect_confirmation=self.states.confirm_expected_reconnections,
             reconnect_cancellation=self.states.cancel_expected_reconnection,
         )
+        self._observation_lock = threading.RLock()
         self._status_condition = threading.Condition()
         self._status_revision = 0
         self._status_signatures: dict[str, dict[str, object]] = {}
@@ -367,10 +368,19 @@ class TunnelBoardApplication:
 
     def poll_connections(self) -> None:
         settings = load_settings(self.config_path)
-        _runtime, observations = self.containers.inspect_all_with_runtime(settings)
-        self.observe_statuses(settings, observations)
+        self._observe_connections(settings)
+
+    def _observe_connections(self, settings):
+        # Monitoring and UI requests must publish in the order they inspect.
+        with self._observation_lock:
+            runtime, observations = self.containers.inspect_all_with_runtime(settings)
+            return runtime, observations, self.observe_statuses(settings, observations)
 
     def observe_statuses(self, settings, observations):
+        with self._observation_lock:
+            return self._observe_statuses(settings, observations)
+
+    def _observe_statuses(self, settings, observations):
         transition_messages = {
             "connected": "notification.connection.connected",
             "disconnected": "notification.connection.disconnected",
@@ -397,7 +407,10 @@ class TunnelBoardApplication:
             self._desired_connections.intersection_update(configured_names)
         for client in settings.clients:
             state, transition = self.states.observe_with_transition(
-                client.name, observations[client.name]
+                client.name, observations[client.name],
+                notify_authentication=not self._automatic_password_pending(
+                    client, observations[client.name]
+                ),
             )
             current[client.name] = state
             state_document = state.to_dict()
@@ -464,8 +477,16 @@ class TunnelBoardApplication:
                 continue
         return current
 
+    def _automatic_password_pending(self, client, observation) -> bool:
+        challenge = observation.challenge or {}
+        return bool(
+            challenge.get("method") == "password"
+            and getattr(client, "credential_ref", None) is not None
+            and self.auth.lookup_failure(client.name, str(challenge.get("id", ""))) is None
+        )
+
     def _set_connection_expected(self, client: str, expected: bool) -> None:
-        with self._desired_connections_lock:
+        with self._observation_lock, self._desired_connections_lock:
             if expected:
                 self._desired_connections.add(client)
             else:
@@ -618,9 +639,8 @@ class TunnelBoardApplication:
 
     def vpn_snapshot(self) -> dict[str, object]:
         settings = load_settings(self.config_path)
-        runtime, observations = self.containers.inspect_all_with_runtime(settings)
+        runtime, observations, current_states = self._observe_connections(settings)
         pending_clients = set(self.route_apply.pending_clients(self.config_path))
-        current_states = self.observe_statuses(settings, observations)
         items = []
         for client in settings.clients:
             state = current_states[client.name]
