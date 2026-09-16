@@ -5,7 +5,7 @@ moment tunnel state changes is faster than any reconciliation loop, and unlike t
 firewall it also drops connections that were *already* established, which the
 firewall alone would leave hanging.
 
-The server is deliberately small and dependency-free: TCP CONNECT only, no
+The server is deliberately small and dependency-free: TCP CONNECT with UDP-over-TCP v2, no
 authentication, bound inside the container where the policy in `firewall.py`
 already decides who may reach it.
 """
@@ -22,6 +22,7 @@ from typing import Callable
 from tunnelboard_tunnel_contract import CONTAINER_SOCKS_PORT
 
 from .redact import redact_line
+from . import uot
 
 
 SOCKS_VERSION = 5
@@ -169,6 +170,11 @@ class Socks5Proxy:
         if target is None:
             return
         host, port = target
+        if host == uot.MAGIC_ADDRESS:
+            writer.write(_reply(REPLY_SUCCEEDED))
+            await writer.drain()
+            await uot.relay(reader, writer)
+            return
 
         try:
             target_reader, target_writer = await asyncio.wait_for(

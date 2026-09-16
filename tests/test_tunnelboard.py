@@ -366,7 +366,8 @@ class TunnelBoardTestCase(unittest.TestCase):
         self.assertLess(domain_position, cidr_position)
         self.assertLess(cidr_position, private_position)
         socks = next(outbound for outbound in generated["outbounds"] if outbound["tag"] == "vpn-acme")
-        self.assertEqual(socks["network"], "tcp")
+        self.assertNotIn("network", socks)
+        self.assertEqual(socks["udp_over_tcp"], {"enabled": True, "version": 2})
 
     @unittest.skipUnless(shutil.which("docker"), "Docker CLI is not installed")
     def test_generated_compose_is_accepted_by_docker_compose(self):

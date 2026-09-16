@@ -59,6 +59,7 @@ from tunnelboard_tunnel_agent.socks import (  # noqa: E402
     Socks5Proxy,
     _reply_for,
 )
+from tunnelboard_tunnel_agent import uot  # noqa: E402
 from tunnelboard_tunnel_agent.dns_hook import activate, pushed_dns, restore  # noqa: E402
 from tunnelboard_tunnel_agent.supervise import SupervisedProcess  # noqa: E402
 from tunnelboard_tunnel_contract import (  # noqa: E402
@@ -537,6 +538,157 @@ class Socks5ProxyTest(unittest.IsolatedAsyncioTestCase):
         await writer.drain()
         self.assertEqual(await reader.readexactly(4), b"ping")
         writer.close()
+
+    async def udp_echo(self, *, ipv6=False):
+        loop = asyncio.get_running_loop()
+        datagram = socket.socket(socket.AF_INET6 if ipv6 else socket.AF_INET, socket.SOCK_DGRAM)
+        datagram.setblocking(False)
+        try:
+            datagram.bind(("::1" if ipv6 else "127.0.0.1", 0))
+        except OSError:
+            datagram.close()
+            self.skipTest("IPv6 loopback is unavailable")
+
+        async def echo():
+            while True:
+                data, peer = await loop.sock_recvfrom(datagram, 65535)
+                await loop.sock_sendto(datagram, data, peer)
+
+        task = asyncio.create_task(echo())
+
+        async def cleanup():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+            datagram.close()
+
+        self.addAsyncCleanup(cleanup)
+        return datagram.getsockname()[1]
+
+    async def uot_connect(self, destination, *, connected=True):
+        reader, writer = await _socks_connect(self.proxy.port, uot.MAGIC_ADDRESS, 0)
+        writer.write(bytes([int(connected)]) + destination)
+        await writer.drain()
+        self.addCleanup(writer.close)
+        return reader, writer
+
+    async def test_udp_connect_preserves_datagram_boundaries_and_empty_packets(self):
+        port = await self.udp_echo()
+        destination = b"\x01\x7f\x00\x00\x01" + port.to_bytes(2, "big")
+        reader, writer = await self.uot_connect(destination)
+        for data in (b"first", b"", b"second" * 200):
+            writer.write(len(data).to_bytes(2, "big") + data)
+            await writer.drain()
+            size = int.from_bytes(await asyncio.wait_for(reader.readexactly(2), 1), "big")
+            self.assertEqual(await asyncio.wait_for(reader.readexactly(size), 1), data)
+
+    async def test_udp_non_connect_supports_multiple_peers_and_domain_destinations(self):
+        reader, writer = await self.uot_connect(b"\x01" + b"\x00" * 6, connected=False)
+        for domain in (False, True):
+            port = await self.udp_echo()
+            address = b"\x02\x09localhost" if domain else b"\x00\x7f\x00\x00\x01"
+            # Keep this fixture independent of the host's localhost address ordering.
+            with patch.object(asyncio.get_running_loop(), "getaddrinfo", return_value=[
+                (socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP, "", ("127.0.0.1", port))
+            ]):
+                writer.write(address + port.to_bytes(2, "big") + b"\x00\x04ping")
+                await writer.drain()
+                header = await asyncio.wait_for(reader.readexactly(7), 1)
+                self.assertEqual(header, b"\x00\x7f\x00\x00\x01" + port.to_bytes(2, "big"))
+                self.assertEqual(await asyncio.wait_for(reader.readexactly(6), 1), b"\x00\x04ping")
+
+    async def test_udp_connect_supports_ipv6(self):
+        port = await self.udp_echo(ipv6=True)
+        reader, writer = await self.uot_connect(b"\x04" + socket.inet_pton(socket.AF_INET6, "::1") + port.to_bytes(2, "big"))
+        writer.write(b"\x00\x04ipv6")
+        await writer.drain()
+        self.assertEqual(await asyncio.wait_for(reader.readexactly(6), 1), b"\x00\x04ipv6")
+
+    async def test_tunnel_loss_closes_udp_sessions_and_their_sockets(self):
+        port = await self.udp_echo()
+        reader, writer = await self.uot_connect(b"\x01\x7f\x00\x00\x01" + port.to_bytes(2, "big"))
+        opened = []
+        original = socket.socket
+
+        def record(*args, **kwargs):
+            result = original(*args, **kwargs)
+            opened.append(result)
+            return result
+
+        with patch.object(uot.socket, "socket", side_effect=record):
+            writer.write(b"\x00\x04ping")
+            await writer.drain()
+            self.assertEqual(await asyncio.wait_for(reader.readexactly(6), 1), b"\x00\x04ping")
+        await self.proxy.stop()
+        self.assertEqual(await asyncio.wait_for(reader.read(), 1), b"")
+        self.assertTrue(opened)
+        self.assertTrue(all(sock.fileno() == -1 for sock in opened))
+        self.assertFalse(self.proxy._sessions)
+
+    async def test_malformed_udp_request_is_closed_without_resolving_it(self):
+        with patch.object(asyncio.get_running_loop(), "getaddrinfo") as resolve:
+            reader, writer = await self.uot_connect(b"\x09")
+            self.assertEqual(await asyncio.wait_for(reader.read(), 1), b"")
+            resolve.assert_not_called()
+
+    async def test_udp_destination_limit_closes_the_session(self):
+        reader, writer = await self.uot_connect(b"\x01" + b"\x00" * 6, connected=False)
+        with patch.object(uot, "MAX_DESTINATIONS", 0):
+            writer.write(b"\x00\x7f\x00\x00\x01\x00\x50\x00\x04ping")
+            await writer.drain()
+            self.assertEqual(await asyncio.wait_for(reader.read(), 1), b"")
+
+    async def test_pinned_sing_box_forwards_udp_through_the_agent(self):
+        from tunnelboard.app_paths import DEFAULT_PATHS
+
+        binary = DEFAULT_PATHS.bundled_sing_box
+        if not binary.is_file():
+            self.skipTest("checkout sing-box resources are not prepared")
+        loop = asyncio.get_running_loop()
+        echo_port = await self.udp_echo()
+        # A direct loopback UDP inbound exercises the real UoT encoder without TUN.
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+            probe.bind(("127.0.0.1", 0))
+            inbound_port = probe.getsockname()[1]
+        configuration = {
+            "log": {"disabled": True},
+            "inbounds": [{
+                "type": "direct", "listen": "127.0.0.1", "listen_port": inbound_port,
+                "network": "udp", "override_address": "127.0.0.1", "override_port": echo_port,
+            }],
+            "outbounds": [{
+                "type": "socks", "tag": "vpn-test", "server": "127.0.0.1",
+                "server_port": self.proxy.port, "version": "5",
+                "udp_over_tcp": {"enabled": True, "version": 2},
+            }],
+            "route": {"final": "vpn-test"},
+        }
+        with tempfile.TemporaryDirectory() as temporary:
+            config = Path(temporary) / "config.json"
+            config.write_text(json.dumps(configuration))
+            process = await asyncio.create_subprocess_exec(
+                str(binary), "run", "-c", str(config),
+                stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE,
+            )
+            datagram = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            datagram.setblocking(False)
+            try:
+                for _ in range(30):
+                    if process.returncode is not None:
+                        self.fail((await process.stderr.read()).decode())
+                    await loop.sock_sendto(datagram, b"udp-through-sing-box", ("127.0.0.1", inbound_port))
+                    try:
+                        data, _peer = await asyncio.wait_for(loop.sock_recvfrom(datagram, 1024), 0.1)
+                    except asyncio.TimeoutError:
+                        continue
+                    self.assertEqual(data, b"udp-through-sing-box")
+                    break
+                else:
+                    self.fail("sing-box did not relay the UDP datagram")
+            finally:
+                datagram.close()
+                if process.returncode is None:
+                    process.terminate()
+                await asyncio.wait_for(process.communicate(), 3)
 
     async def test_an_unreachable_target_is_answered_not_dropped(self):
         with self.assertRaises(ConnectionError):

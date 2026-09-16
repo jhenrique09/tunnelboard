@@ -82,7 +82,14 @@ sing-box 1.13.14 (native TUN, auto_route)
 ```
 
 Domain rules are evaluated before CIDRs, and direct/private fallback rules stay
-last. Internal DNS is sent over TCP through the same client SOCKS5 outbound. Public
+last. TCP connections and UDP datagrams use the same loopback SOCKS5 endpoint.
+Generated SOCKS outbounds enable `"udp_over_tcp": {"enabled": true, "version": 2}`;
+the agent decodes SagerNet UoT v2 inside the isolated container. It publishes no UDP
+relay port, accepts replies only from requested peers, bounds each session to 64
+destinations, and closes all TCP and UDP sessions on tunnel loss. Rebuild driver
+images and regenerate/apply routing configuration together when upgrading from a
+TCP-only agent. `block_quic` still controls the explicit UDP/443 drop policy.
+Internal DNS is sent over TCP through the same client SOCKS5 outbound. Public
 gateway and authentication endpoints receive exact direct bootstrap rules so a
 wildcard route cannot capture the connection that must establish the tunnel.
 

@@ -840,7 +840,7 @@ def build_sing_box_config(
                 "server": "127.0.0.1",
                 "server_port": client.socks_port,
                 "version": "5",
-                "network": "tcp",
+                "udp_over_tcp": {"enabled": True, "version": 2},
             }
         )
         if client.aliases:
