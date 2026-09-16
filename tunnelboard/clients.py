@@ -696,8 +696,8 @@ class ClientService:
         if imported.username:
             credential_reference = new_credential_reference()
             entry["credential_ref"] = credential_reference
-        if entry["config"] is None:
-            del entry["config"]
+        if entry.get("config") is None:
+            entry.pop("config", None)
         candidate = json.loads(json.dumps(original))
         candidate_clients = candidate["clients"]
         candidate_clients.append(entry)

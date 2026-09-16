@@ -829,11 +829,13 @@ class OnboardingApiTestCase(unittest.IsolatedAsyncioTestCase):
             },
         )
 
+        before_invalid_import = self.config.read_bytes()
+        before_invalid_calls = list(self.containers.calls)
         invalid = await self.client.post(
             "/api/v1/connections/import",
             data={
                 "connections": '["alpha"]',
-                "secret_key": "invalid",
+                "secret_key": "abcDEF123",
                 "restore_credentials": "true",
             },
             files={"archive": ("connections.json", archive, "application/json")},
@@ -841,6 +843,8 @@ class OnboardingApiTestCase(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(invalid.status_code, 400)
         self.assertEqual(invalid.json()["code"], "error.archive_key_invalid")
+        self.assertEqual(self.config.read_bytes(), before_invalid_import)
+        self.assertEqual(self.containers.calls, before_invalid_calls)
 
         imported = await self.client.post(
             "/api/v1/connections/import",
@@ -863,6 +867,59 @@ class OnboardingApiTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(operation.json()["result"]["overwritten"], ["alpha"])
         self.assertIn(("remove", "alpha"), self.containers.calls)
         self.assertIn("alpha", self.containers.purged)
+
+    async def test_archive_reimports_field_based_drivers_without_a_profile_config(self):
+        async def completed(response):
+            self.assertEqual(response.status_code, 202, response.text)
+            operation_id = response.json()["operation"]["id"]
+            for _ in range(100):
+                operation = await self.client.get(f"/api/v1/operations/{operation_id}")
+                if operation.json()["status"] in {"succeeded", "failed"}:
+                    break
+                await asyncio.sleep(0.01)
+            self.assertEqual(operation.json()["status"], "succeeded", operation.text)
+            return operation.json()["result"]
+
+        cases = (
+            ("fortinet", {"gateway": "vpn.example.com"}, "password"),
+            ("pangolin", {"endpoint": "https://vpn.example.org"}, "device"),
+        )
+        for driver, options, authentication in cases:
+            with self.subTest(driver=driver):
+                name = f"customer-{driver}"
+                await completed(await self.client.post(
+                    "/api/v1/vpns", headers=self.headers,
+                    data={
+                        "name": name, "driver": driver, "authentication": authentication,
+                        "driver_config": json.dumps(options),
+                        "username": "example-user" if driver == "fortinet" else "",
+                        "password": "example-password" if driver == "fortinet" else "",
+                    },
+                ))
+                exported = await self.client.post(
+                    "/api/v1/connections/export", headers=self.headers,
+                    json={"connections": [name], "include_credentials": True},
+                )
+                self.assertEqual(exported.status_code, 200)
+                archive = exported.json()["content"]
+                self.assertNotIn("config", json.loads(archive)["connections"][0]["configuration"])
+                key = exported.json()["secret_key"]
+                self.assertEqual(len(key), 43)
+                for restore in (True, False):
+                    result = await completed(await self.client.post(
+                        "/api/v1/connections/import", headers=self.headers,
+                        data={
+                            "connections": json.dumps([name]), "secret_key": key if restore else "",
+                            "restore_credentials": str(restore).lower(),
+                        },
+                        files={"archive": ("connections.json", archive, "application/json")},
+                    ))
+                    self.assertEqual(result["overwritten"], [name])
+                    entry = next(item for item in json.loads(self.config.read_text())["clients"] if item["name"] == name)
+                    self.assertNotIn("config", entry)
+                    self.assertEqual(entry["driver_config"], options)
+                    self.assertEqual("credential_ref" in entry, restore and driver == "fortinet")
+                self.assertIn(name, self.containers.purged)
 
     async def test_stopped_runtime_keeps_status_readable_and_rejects_onboarding(self):
         self.containers.runtime = RuntimeAvailability(
