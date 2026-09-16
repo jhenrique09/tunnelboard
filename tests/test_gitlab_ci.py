@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 import os
+import re
 import subprocess
 import unittest
 from pathlib import Path
@@ -30,49 +31,20 @@ class GitLabCiTestCase(unittest.TestCase):
         self.assertIn("validate:python:", source)
         self.assertIn("validate:web:", source)
         self.assertIn("validate:routing-service:", source)
-        self.assertIn('CI_VERSION: "0.0.0-ci.${CI_PIPELINE_IID}"', source)
         self.assertNotIn("github.", source.lower())
 
-    def test_gitlab_pipeline_uses_native_saas_linux_architectures(self):
+    def test_gitlab_runs_only_validation_without_artifacts(self):
         source = GITLAB_CI.read_text(encoding="utf-8")
-
-        self.assertIn("saas-linux-small-amd64", source)
-        self.assertIn("saas-linux-small-arm64", source)
-        for target in ("linux-x86_64", "linux-arm64"):
-            self.assertIn(f"driver-images:{target}:", source)
-            self.assertIn(f"HOST_TARGET: {target}", source)
-            self.assertIn(f"DRIVER_IMAGES_DIR: driver-images/{target}", source)
-            self.assertIn(f"package:deb:{target}:", source)
-            self.assertIn(f"package:rpm:{target}:", source)
-
-    def test_gitlab_branches_build_drivers_but_packages_are_manual(self):
-        source = GITLAB_CI.read_text(encoding="utf-8")
-        manual_package = source.split(".manual-package:", 1)[1].split(
-            "validate:python:", 1
-        )[0]
-        driver_jobs = source.split(".driver-images:", 1)[1].split(
-            "driver-images:linux-x86_64:", 1
-        )[0]
-
-        self.assertIn('$CI_PIPELINE_SOURCE == "web"', manual_package)
-        self.assertNotIn("$CI_DEFAULT_BRANCH", manual_package)
-        self.assertNotIn("$CI_COMMIT_TAG", manual_package)
-        self.assertTrue(manual_package.rstrip().endswith("- when: never"))
-        self.assertNotIn("extends: .manual-package", driver_jobs)
-        self.assertIn("extends: .manual-package", source)
-
-    def test_gitlab_driver_archives_remain_local_artifacts(self):
-        source = GITLAB_CI.read_text(encoding="utf-8")
-        scripts = "\n".join(
-            (ROOT / "scripts/ci" / name).read_text(encoding="utf-8")
-            for name in CI_SCRIPTS
-        )
-
-        self.assertIn('DOCKER_HOST: "tcp://docker:2375"', source)
-        self.assertIn('"--mtu=1400"', source)
-        self.assertNotIn("docker push", scripts)
-        self.assertNotIn("docker pull", scripts)
-        self.assertNotIn("install-routing-service", scripts)
+        jobs = re.findall(r"^(validate:[a-z-]+):$", source, re.MULTILINE)
+        self.assertEqual(set(jobs), {
+            "validate:python", "validate:web", "validate:routing-service",
+        })
+        self.assertIn("stages:\n  - validate\n", source)
+        self.assertNotIn("artifacts:", source)
+        self.assertNotIn("stage: drivers", source)
+        self.assertNotIn("stage: package", source)
+        self.assertNotIn("scripts/ci/build-", source)
+        self.assertNotIn("docker:", source)
 
     def test_gitlab_ci_scripts_are_executable_and_parse_as_bash(self):
         for name in CI_SCRIPTS:

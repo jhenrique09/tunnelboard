@@ -484,7 +484,7 @@ Load command 9
 
     def test_linux_workflow_jobs_install_pygobject_build_dependencies(self):
         root = Path(__file__).resolve().parent.parent
-        for name in ("desktop-ci.yml", "desktop-release.yml"):
+        for name in ("desktop-release.yml",):
             source = (root / ".github/workflows" / name).read_text(encoding="utf-8")
             with self.subTest(workflow=name):
                 self.assertGreaterEqual(source.count("libgirepository1.0-dev"), 2)
@@ -492,7 +492,7 @@ Load command 9
 
     def test_fedora_package_jobs_use_the_container_python_and_headers(self):
         root = Path(__file__).resolve().parent.parent
-        for name in ("desktop-ci.yml", "desktop-release.yml"):
+        for name in ("desktop-release.yml",):
             source = (root / ".github/workflows" / name).read_text(encoding="utf-8")
             rpm_job = source.split("container: fedora:44", 1)[1]
             with self.subTest(workflow=name):
@@ -512,7 +512,7 @@ Load command 9
 
     def test_fedora_package_jobs_install_git_before_checkout(self):
         root = Path(__file__).resolve().parent.parent
-        for name in ("desktop-ci.yml", "desktop-release.yml"):
+        for name in ("desktop-release.yml",):
             source = (root / ".github/workflows" / name).read_text(encoding="utf-8")
             rpm_job = source.split("container: fedora:44", 1)[1]
             with self.subTest(workflow=name):
@@ -527,7 +527,7 @@ Load command 9
 
     def test_windows_installed_diagnostic_reports_the_native_error(self):
         root = Path(__file__).resolve().parent.parent
-        for name in ("desktop-ci.yml", "desktop-release.yml"):
+        for name in ("desktop-release.yml",):
             source = (root / ".github/workflows" / name).read_text(encoding="utf-8")
             with self.subTest(workflow=name):
                 self.assertIn("tunnelboard-installed-diagnostic.stderr.txt", source)
@@ -536,7 +536,7 @@ Load command 9
 
     def test_windows_workflows_accept_the_pinned_wix_7_eula(self):
         root = Path(__file__).resolve().parent.parent
-        for name in ("desktop-ci.yml", "desktop-release.yml"):
+        for name in ("desktop-release.yml",):
             source = (root / ".github/workflows" / name).read_text(encoding="utf-8")
             with self.subTest(workflow=name):
                 self.assertIn('WIX_VERSION: "7.0.0"', source)
@@ -544,7 +544,7 @@ Load command 9
 
     def test_linux_frozen_diagnostics_run_in_a_virtual_display(self):
         root = Path(__file__).resolve().parent.parent
-        for name in ("desktop-ci.yml", "desktop-release.yml"):
+        for name in ("desktop-release.yml",):
             source = (root / ".github/workflows" / name).read_text(encoding="utf-8")
             with self.subTest(workflow=name):
                 self.assertIn("xauth xvfb", source)
@@ -558,24 +558,6 @@ Load command 9
                 )
                 self.assertIn("if: runner.os == 'macOS'", source)
                 self.assertIn("run: python scripts/build-desktop.py", source)
-
-    def test_branch_pushes_build_only_linux_driver_images_automatically(self):
-        root = Path(__file__).resolve().parent.parent
-        source = (root / ".github/workflows/desktop-ci.yml").read_text(encoding="utf-8")
-        driver_job = source.split("  driver-images:", 1)[1].split(
-            "  desktop-bundle:", 1
-        )[0]
-        desktop_job = source.split("  desktop-bundle:", 1)[1].split(
-            "  rpm-package:", 1
-        )[0]
-        rpm_job = source.split("  rpm-package:", 1)[1]
-
-        self.assertIn('push:\n    branches:\n      - "**"', source)
-        self.assertIn("if: github.event_name != 'pull_request'", driver_job)
-        self.assertIn("if: github.event_name == 'workflow_dispatch'", desktop_job)
-        self.assertIn("if: github.event_name == 'workflow_dispatch'", rpm_job)
-        self.assertIn("github.event.pull_request.number || github.ref", source)
-        self.assertIn("cancel-in-progress: true", source)
 
     def test_desktop_workflows_pin_official_actions_to_commits(self):
         root = Path(__file__).resolve().parent.parent
@@ -619,7 +601,7 @@ Load command 9
 
     def test_desktop_workflows_apply_the_reviewed_rpmlint_policy(self):
         root = Path(__file__).resolve().parent.parent
-        for name in ("desktop-ci.yml", "desktop-release.yml"):
+        for name in ("desktop-release.yml",):
             source = (root / ".github/workflows" / name).read_text(encoding="utf-8")
             with self.subTest(workflow=name):
                 self.assertIn(

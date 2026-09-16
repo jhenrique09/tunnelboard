@@ -161,10 +161,10 @@ State in the pull request which checks you ran and which you could not run, and 
 - Fill in the pull request template. Describe the behaviour before and after, the
   invariants your change touches, and the validation you ran.
 
-Pull requests run validation checks in GitHub Actions without producing artifacts.
-Unsigned desktop artifacts are built only by a manually started workflow, which a
-maintainer runs when a change needs native verification. GitLab CI is an independent
-additive provider and is not required for a GitHub contribution.
+Pushes, pull requests, and manual CI runs perform validation without producing
+artifacts. Driver images and desktop packages are created only by the manually
+started Desktop Release workflow on GitHub. GitLab CI is an independent additive
+validation provider and is not required for a GitHub contribution.
 
 ## Reporting bugs and requesting features
 

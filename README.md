@@ -365,19 +365,14 @@ the native Windows, macOS, Linux, and release-signing workflows under
 `.github/workflows/`. GitLab.com uses `.gitlab-ci.yml` and `scripts/ci/` without
 calling, replacing, or generating those GitHub workflows.
 
-Every branch pipeline validates the Python application, Svelte SPA, and Go routing
-service and builds local driver-image archives on Linux runners. Native desktop and
-package jobs run only in manually started pipelines. GitHub manual runs cover the
-complete Linux, Windows, and macOS matrix or one selected native target. Automatic
-GitHub pushes build only AMD64 driver archives; manual builds produce only the
-driver architectures required by the selected targets. GitLab.com manual runs build
-unsigned DEB and RPM artifacts on its official amd64 and arm64 Linux runners. The GitLab jobs
-never publish driver images or install routing or VPN services on a persistent host;
-package installation checks run only inside disposable CI containers.
+Branch, pull-request, merge-request, and manually started CI pipelines validate the
+Python application, Svelte SPA, and Go routing service without building driver images
+or uploading artifacts. The frontend production build remains a validation check.
+Driver archives and desktop packages are created only by the manually started
+Desktop Release workflow on GitHub, which covers the complete native release matrix.
 Both providers cancel interruptible CI work from older commits on the same branch
-or merge request. GitHub manual CI runs are grouped by branch and selected platform,
-so different platform builds do not cancel each other or automatic push runs. GitHub
-release and signing workflows remain non-interruptible.
+or merge request. GitHub manual CI runs and automatic pushes use separate
+cancellation groups. Release and signing workflows remain non-interruptible.
 
 ## Desktop artifacts
 
@@ -411,17 +406,12 @@ AppData, imported profiles, credentials, and the database. On macOS, use **Prepa
 quitting the app and moving it to the Trash because Finder provides no application
 uninstall hook.
 
-Pull requests run validation checks without producing artifacts. Pushes to `main`
-and other branches run validation and build only the Linux AMD64 driver archives.
-Unsigned desktop artifacts are built only by a manually started CI workflow.
-In **Actions > Desktop CI > Run workflow**, choose a branch and the `platform`:
-`all` (the default), `linux-x86_64`, `linux-arm64`, `windows-x86_64`, `windows-arm64`,
-`macos-arm64`, or `macos-x86_64`. A single target builds only its required driver
-architecture; Linux targets include both DEB and RPM packages. Desktop artifacts
-remain available on the workflow run for seven days. For example, with GitHub CLI:
+Pushes, pull requests, and manual Desktop CI runs perform validation only.
+To create driver archives and desktop artifacts, start **Actions > Desktop Release >
+Run workflow** from `main` with a release version. For example, with GitHub CLI:
 
 ```sh
-gh workflow run desktop-ci.yml --ref main -f platform=macos-arm64
+gh workflow run desktop-release.yml --ref main -f version=1.2.3
 ```
 
 The manually started release workflow verifies
@@ -434,10 +424,10 @@ all gates pass, the workflow creates the annotated `v<version>` tag and an immut
 published release automatically. Existing published assets are never overwritten.
 
 **About TunnelBoard** shows `dev` for a source checkout, `0.0.0-ci.<run_number>` for
-continuous artifacts, or the SemVer release version, together with the development or
-release channel, short source commit, and native target. The same release identity is
-embedded in package metadata, including Windows executable properties, but is never
-written to mutable application configuration.
+local development builds using that version format, or the SemVer release version,
+together with the development or release channel, short source commit, and native
+target. The same release identity is embedded in package metadata, including Windows
+executable properties, but is never written to mutable application configuration.
 
 ## Contributing
 
