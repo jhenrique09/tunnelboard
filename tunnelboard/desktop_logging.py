@@ -12,33 +12,11 @@ from typing import Callable, Iterator, TextIO
 
 from .app_paths import ApplicationPaths
 from .errors import TunnelBoardError
+from .diagnostic_logging import DiagnosticRedactor
 
 
 LOG_RETENTION_DAYS = 3
 LOG_NAME = re.compile(r"application-(\d{4}-\d{2}-\d{2})\.log\Z")
-SENSITIVE_NAME = (
-    r"password|passphrase|otp|access[_-]?token|refresh[_-]?token|token|"
-    r"client[_-]?secret|secret|authorization|cookie|set-cookie|private[_-]?key"
-)
-QUOTED_SECRET = re.compile(
-    rf"(?i)([\"']?(?:{SENSITIVE_NAME})[\"']?\s*[:=]\s*)([\"'])(.*?)(\2)"
-)
-PLAIN_SECRET = re.compile(
-    rf"(?i)(\b(?:{SENSITIVE_NAME})\b\s*[:=]\s*)([^\s,;\"']+)"
-)
-BEARER_SECRET = re.compile(r"(?i)(\bBearer\s+)[A-Za-z0-9._~+/=-]+")
-AUTHORIZATION_SECRET = re.compile(
-    r"(?i)(\bauthorization\s*:\s*)(?:Bearer|Basic)\s+[^\s,;]+"
-)
-URL_CREDENTIALS = re.compile(r"(://)[^/@\s:]+:[^/@\s]+@")
-PRIVATE_BLOCK_START = re.compile(
-    r"(?i)(-----BEGIN (?:[A-Z ]*PRIVATE KEY|CERTIFICATE)-----|"
-    r"<(?:key|ca|cert|pkcs12|tls-auth|tls-crypt|password|passphrase|token|secret)>)"
-)
-PRIVATE_BLOCK_END = re.compile(
-    r"(?i)(-----END (?:[A-Z ]*PRIVATE KEY|CERTIFICATE)-----|"
-    r"</(?:key|ca|cert|pkcs12|tls-auth|tls-crypt|password|passphrase|token|secret)>)"
-)
 
 
 def _private_directory(path: Path) -> None:
@@ -65,7 +43,7 @@ class RedactingDailyLog:
         self.today = today
         self._day: date | None = None
         self._stream: TextIO | None = None
-        self._private_block = False
+        self._redactor = DiagnosticRedactor()
         self._lock = threading.Lock()
 
     def writable(self) -> bool:
@@ -136,24 +114,7 @@ class RedactingDailyLog:
                 path.chmod(0o600)
 
     def _redact(self, value: str) -> str:
-        redacted: list[str] = []
-        for line in value.splitlines(keepends=True):
-            if self._private_block:
-                if PRIVATE_BLOCK_END.search(line):
-                    self._private_block = False
-                continue
-            if PRIVATE_BLOCK_START.search(line):
-                self._private_block = not bool(PRIVATE_BLOCK_END.search(line))
-                ending = "\n" if line.endswith(("\n", "\r")) else ""
-                redacted.append(f"[REDACTED SENSITIVE MATERIAL]{ending}")
-                continue
-            line = AUTHORIZATION_SECRET.sub(r"\1[REDACTED]", line)
-            line = BEARER_SECRET.sub(r"\1[REDACTED]", line)
-            line = URL_CREDENTIALS.sub(r"\1[REDACTED]@", line)
-            line = QUOTED_SECRET.sub(r"\1\2[REDACTED]\4", line)
-            line = PLAIN_SECRET.sub(r"\1[REDACTED]", line)
-            redacted.append(line)
-        return "".join(redacted)
+        return self._redactor.redact(value)
 
 
 @contextmanager

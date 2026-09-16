@@ -98,6 +98,24 @@ class DesktopBridgeTestCase(unittest.TestCase):
         self.assertFalse(refused["ok"])
         self.assertNotIn("filesystem", str(refused))
 
+    def test_expected_route_errors_are_logged_without_exposing_credentials(self):
+        detail = "route preflight failed; token=private-token-value"
+
+        def fail(*, force=False):
+            raise TunnelBoardError(detail)
+
+        self.application.apply_routes = fail
+        output = io.StringIO()
+        with redirect_stderr(output):
+            response = self.bridge.invoke(
+                self.session.token, self.correlation, "apply_routes", {}
+            )
+        self.assertFalse(response["ok"])
+        self.assertIn(self.correlation, output.getvalue())
+        self.assertIn("route preflight failed", output.getvalue())
+        self.assertNotIn("private-token-value", output.getvalue())
+        self.assertNotIn(detail, str(response))
+
     def test_window_actions_are_allowlisted_and_payloads_are_exact(self):
         accepted = self.bridge.invoke(
             self.session.token,

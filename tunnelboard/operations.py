@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Callable
 
 from .errors import TunnelBoardError
+from .diagnostic_logging import report_exception
 from .localization import Message, message
 
 
@@ -244,19 +245,23 @@ class OperationExecutor:
 
     def submit(self, kind: str, work: OperationWork) -> OperationRecord:
         operation = self.store.create(kind)
-        future = self._executor.submit(self._run, operation.id, work)
+        future = self._executor.submit(self._run, operation.id, kind, work)
         with self._lock:
             self._futures[operation.id] = future
         future.add_done_callback(lambda _future: self._forget(operation.id))
         return operation
 
-    def _run(self, operation_id: str, work: OperationWork) -> None:
+    def _run(self, operation_id: str, kind: str, work: OperationWork) -> None:
+        current_step = "queued"
+
         def update(
             step: str,
             message_code: str,
             message_arguments: dict[str, object] | None = None,
             challenge: dict[str, object] | None = None,
         ) -> None:
+            nonlocal current_step
+            current_step = step
             self.store.update(
                 operation_id,
                 status="running",
@@ -293,6 +298,10 @@ class OperationExecutor:
                 operator_message=message("operation.failed"),
                 operator_error=operator_error,
                 challenge=None,
+            )
+            report_exception(
+                error,
+                context=f"[operation {operation_id}] {kind} failed (last step: {current_step})",
             )
 
     def _forget(self, operation_id: str) -> None:

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import traceback
 import webbrowser
 from collections.abc import Callable, Mapping
 from typing import Any
@@ -25,6 +24,7 @@ from .desktop_security import (
     validate_correlation_id,
 )
 from .desktop_shell import DesktopShellManager
+from .diagnostic_logging import report_exception
 from .errors import RouteConflictError, TunnelBoardError
 from .runtime import ContainerRuntimeUnavailableError
 
@@ -148,6 +148,7 @@ class DesktopBridge:
                 "result": {"token": self._session.token},
             }
         except TunnelBoardError as error:
+            report_exception(error, context=f"[desktop request {correlation}] failed")
             return self._failure(
                 correlation,
                 400,
@@ -320,6 +321,7 @@ class DesktopBridge:
             )
 
         except TunnelBoardError as error:
+            report_exception(error, context=f"[desktop request {correlation}] failed")
             return self._failure(
                 correlation,
                 400,
@@ -342,8 +344,8 @@ class DesktopBridge:
                 422,
                 {"code": "error.validation", "arguments": {}},
             )
-        except Exception:
-            traceback.print_exc()
+        except Exception as error:
+            report_exception(error, context=f"[desktop request {correlation}] failed")
             return self._failure(
                 correlation,
                 500,

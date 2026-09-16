@@ -219,6 +219,11 @@ For HMR with checkout-local data, use the standard development launchers:
 .venv/bin/python scripts/run-desktop-dev.py
 ```
 
+Development operation failures include the operation ID, kind, last execution step and
+a redacted traceback in the launching terminal. The routing-service log dialog
+contains service output; failures in the application before the service accepts a
+configuration appear in the application diagnostics instead.
+
 Every source-checkout launcher first runs the shared native-resource preparation
 step. It compiles Routing Service v1 with Go and stages the checksum-verified pinned
 sing-box under the ignored `native/routing-service/` directory. The step is skipped

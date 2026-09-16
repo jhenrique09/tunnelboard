@@ -1,8 +1,11 @@
+import io
 import tempfile
 import time
 import unittest
+from contextlib import redirect_stderr
 from pathlib import Path
 
+from tunnelboard.errors import TunnelBoardError
 from tunnelboard.localization import message
 from tunnelboard.operations import OperationExecutor, OperationStore
 
@@ -24,6 +27,38 @@ class OperationTestCase(unittest.TestCase):
             executor.shutdown()
             self.assertEqual(record.status, "succeeded")
             self.assertEqual(record.result, {"ok": True})
+
+    def test_failed_operations_log_the_stage_and_redacted_cause(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            store = OperationStore(Path(temporary) / "operations.sqlite3")
+            executor = OperationExecutor(store, max_workers=1)
+            record = store.create("apply_routes")
+            detail = "invalid_config: unsupported field; password=private-value"
+
+            def work(update):
+                update("reloading_sing_box", "operation.routes.activating")
+                try:
+                    raise ValueError(detail)
+                except ValueError as cause:
+                    raise TunnelBoardError("route activation failed") from cause
+
+            output = io.StringIO()
+            try:
+                with redirect_stderr(output):
+                    executor._run(record.id, record.kind, work)
+            finally:
+                executor.shutdown()
+            diagnostic = output.getvalue()
+            self.assertIn(record.id, diagnostic)
+            self.assertIn("apply_routes failed (last step: reloading_sing_box)", diagnostic)
+            self.assertIn("invalid_config: unsupported field", diagnostic)
+            self.assertIn("route activation failed", diagnostic)
+            self.assertNotIn("private-value", diagnostic)
+            self.assertIn("[REDACTED]", diagnostic)
+            failed = store.get(record.id)
+            self.assertEqual(failed.status, "failed")
+            self.assertEqual(failed.error_code, "error.invalid_request")
+            self.assertNotIn("private-value", str(failed.to_dict()))
 
     def test_an_operation_a_departed_process_left_running_is_failed(self):
         # A record is advanced by a thread in the process that owns it, so one still
