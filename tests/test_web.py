@@ -106,7 +106,8 @@ class IntegratedWebServerTestCase(unittest.TestCase):
 
         self.assertIn("async function exportSelected() {\n    if (busy) return;", dialog)
         self.assertIn("if (busy || !archive) return;", dialog)
-        self.assertIn("navigator.clipboard.readText()", dialog)
+        self.assertIn("client.readClipboardText()", dialog)
+        self.assertNotIn("navigator.clipboard.readText()", dialog)
         self.assertIn("<ClipboardPaste size={15} /> {t('transfer_key_paste')}", dialog)
 
     def test_saved_profile_connections_expose_transactional_bundle_replacement(self):
