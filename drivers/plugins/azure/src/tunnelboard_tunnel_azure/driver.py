@@ -202,27 +202,25 @@ class AzurePlugin(TunnelPlugin):
             state = (query.get("state") or [""])[0]
             code = (query.get("code") or [""])[0]
             error = (query.get("error") or [""])[0]
-            if error:
-                # Entra reports a refusal on the redirect rather than to the token
-                # endpoint, so this is where a declined consent surfaces.
-                self._failure = (
-                    ErrorCode.CREDENTIALS_REJECTED,
-                    f"the sign-in was refused: {error}",
-                )
-            elif code and self._exchange.matches(state):
-                self._code = code
-                body = REDIRECT_BODY
-            elif code:
-                # A mismatched state is the one thing this listener must refuse: the
-                # code did not come from the request we started. The pending sign-in is
-                # left alone on purpose — an old link being opened must not be able to
-                # fail the one the operator is in the middle of.
+            if (code or error) and not self._exchange.matches(state):
+                # Both success and refusal callbacks belong to a specific exchange.
+                # Unsolicited errors must not cancel the operator's pending sign-in.
                 body = REDIRECT_STALE
                 self._stale_redirect = True
                 self.context.log(
                     "discarded a redirect from an earlier sign-in attempt; the link "
                     "that was opened is not the current one"
                 )
+            elif error:
+                # Entra reports a refusal on the redirect rather than to the token
+                # endpoint, so this is where a declined consent surfaces.
+                self._failure = (
+                    ErrorCode.CREDENTIALS_REJECTED,
+                    f"the sign-in was refused: {error}",
+                )
+            elif code:
+                self._code = code
+                body = REDIRECT_BODY
             else:
                 # Browsers may request auxiliary resources such as /favicon.ico after
                 # the callback page loads. These requests are expected and silent.

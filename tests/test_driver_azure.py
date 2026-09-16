@@ -622,10 +622,38 @@ class DriverTest(unittest.IsolatedAsyncioTestCase):
     async def test_a_refused_consent_is_reported_as_a_rejection(self):
         driver = plugin()
         await driver._on_redirect(
-            request_reader("GET /?error=access_denied HTTP/1.1"), RecordingWriter()
+            request_reader(
+                f"GET /?error=access_denied&state={driver._exchange.state} HTTP/1.1"
+            ), RecordingWriter()
         )
         self.assertIsNotNone(driver._failure)
         self.assertIn("refused", driver._failure[1])
+
+    async def test_unmatched_error_callbacks_cannot_cancel_pending_sign_in(self):
+        for state in ("", "&state=previous-attempt", "&state=%C3%A9"):
+            with self.subTest(state=state):
+                driver = plugin()
+                writer = RecordingWriter()
+                await driver._on_redirect(
+                    request_reader(f"GET /?error=access_denied{state} HTTP/1.1"), writer
+                )
+                self.assertIsNone(driver._failure)
+                self.assertIsNone(driver._code)
+                self.assertIn(b"new link", writer.written)
+                await driver._on_redirect(
+                    request_reader(
+                        f"GET /?code=valid-code&state={driver._exchange.state} HTTP/1.1"
+                    ), RecordingWriter()
+                )
+                self.assertEqual(driver._code, "valid-code")
+
+    async def test_non_ascii_state_is_rejected_without_interrupting_sign_in(self):
+        driver = plugin()
+        await driver._on_redirect(
+            request_reader("GET /?code=unused&state=%C3%A9 HTTP/1.1"), RecordingWriter()
+        )
+        self.assertIsNone(driver._failure)
+        self.assertIsNone(driver._code)
 
     async def test_only_the_credential_realm_is_answered(self):
         # The profile configures no private key passphrase and no proxy, so a prompt

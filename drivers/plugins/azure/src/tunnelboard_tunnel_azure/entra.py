@@ -90,7 +90,7 @@ class PkceExchange:
         return f"{authorize_endpoint}?{query}"
 
     def matches(self, state: str) -> bool:
-        return secrets.compare_digest(self.state, state)
+        return state.isascii() and secrets.compare_digest(self.state, state)
 
     def __repr__(self) -> str:  # pragma: no cover - defensive against log leaks
         return f"PkceExchange(state={self.state!r}, verifier=<redacted>)"
