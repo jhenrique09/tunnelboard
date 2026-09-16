@@ -100,7 +100,7 @@ jobs:
         with:
           name: ${{ matrix.artifact }}
           path: driver-images
-          retention-days: 3
+          retention-days: 1
 
   desktop-bundle:
     if: github.event_name == 'workflow_dispatch'
@@ -194,7 +194,7 @@ jobs:
         with:
           name: desktop-${{ matrix.host_target }}
           path: desktop-artifacts
-          retention-days: 7
+          retention-days: 1
 
   rpm-package:
     if: github.event_name == 'workflow_dispatch' && needs.prepare.outputs.has_rpm == 'true'
@@ -254,4 +254,4 @@ jobs:
             desktop-artifacts/*.rpm
             desktop-artifacts/*-rpm.package-manifest.json
             desktop-artifacts/*-rpm.SHA256SUMS
-          retention-days: 7
+          retention-days: 1

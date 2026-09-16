@@ -415,7 +415,7 @@ Only the selected platform and its required driver architecture are built. Windo
 includes ZIP, MSI, and Setup; Linux includes TAR.GZ, DEB, and RPM; macOS includes DMG.
 These builds are unsigned and require no release signing secrets. Download the
 `desktop-<platform>` artifact from the completed run's **Artifacts** section; Linux
-RPMs are in `desktop-rpm-<platform>`. Artifacts are retained for seven days. No tag or
+RPMs are in `desktop-rpm-<platform>`. Artifacts are retained for one day. No tag or
 GitHub Release is created. For example:
 
 ```sh

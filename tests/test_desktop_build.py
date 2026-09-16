@@ -112,7 +112,10 @@ class DesktopBuildTestCase(unittest.TestCase):
         self.assertNotIn("secrets.", source)
         self.assertNotIn("gh release", source)
         self.assertNotIn("git tag", source)
-        self.assertIn("retention-days: 7", source)
+        self.assertEqual(
+            [line.strip() for line in source.splitlines() if "retention-days:" in line],
+            ["retention-days: 1"] * 3,
+        )
         driver_job = source.split("  driver-images:\n", 1)[1].split("  desktop-bundle:\n", 1)[0]
         self.assertIn("needs: [prepare, validate]", driver_job)
         commands = [line for line in source.splitlines() if "scripts/build-desktop.py" in line]
