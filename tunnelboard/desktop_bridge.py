@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import webbrowser
 from collections.abc import Callable, Mapping
+from types import SimpleNamespace
 from typing import Any
 from urllib.parse import urlparse
 
@@ -31,6 +32,17 @@ from .runtime import ContainerRuntimeUnavailableError
 
 class DesktopBridge:
     """Expose only declared application and terminal operations to JavaScript."""
+
+    def javascript_api(self) -> SimpleNamespace:
+        """Keep pywebview introspection away from application and native objects."""
+        return SimpleNamespace(**{
+            name: getattr(self, name)
+            for name in (
+                "handshake", "invoke", "open_external", "save_connection_archive",
+                "upload_begin", "upload_chunk", "upload_cancel", "shell_open",
+                "shell_read", "shell_write", "shell_resize", "shell_close",
+            )
+        })
 
     def __init__(
         self,

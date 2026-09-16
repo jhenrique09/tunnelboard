@@ -1,5 +1,7 @@
 import base64
 import io
+import importlib.util
+import json
 import shutil
 import subprocess
 import sys
@@ -97,6 +99,37 @@ class DesktopBridgeTestCase(unittest.TestCase):
         self.assertEqual(failure["error"]["arguments"], {})
         self.assertFalse(refused["ok"])
         self.assertNotIn("filesystem", str(refused))
+
+    @unittest.skipUnless(importlib.util.find_spec("webview"), "pywebview is optional")
+    def test_native_api_generation_exposes_only_authenticated_entry_points(self):
+        import threading
+        from webview.event import Event
+        from webview.util import inject_pywebview
+
+        scripts = []
+        window = SimpleNamespace(
+            _js_api=self.bridge.javascript_api(), _functions={},
+            _expose_lock=threading.Lock(), run_js=scripts.append,
+            uid="test-window", js_api_endpoint="", state={}, text_select=True,
+            zoomable=False, draggable=False, easy_drag=False, frameless=True,
+        )
+        window.events = SimpleNamespace(**{
+            name: Event(window) for name in ("before_load", "_pywebviewready", "loaded")
+        })
+        inject_pywebview("cocoa", window)
+        self.assertTrue(window.events.loaded.wait(5))
+        self.assertEqual(len(scripts), 2)
+        declaration = scripts[1].split("JSON.parse('", 1)[1].split("')", 1)[0]
+        functions = json.loads(declaration)
+        self.assertEqual({item["func"] for item in functions}, {
+            "handshake", "invoke", "open_external", "save_connection_archive",
+            "upload_begin", "upload_chunk", "upload_cancel", "shell_open",
+            "shell_read", "shell_write", "shell_resize", "shell_close",
+        })
+        api = window._js_api
+        handshake = api.handshake(self.correlation)
+        response = api.invoke(handshake["result"]["token"], self.correlation, "system", {})
+        self.assertTrue(response["ok"])
 
     def test_expected_route_errors_are_logged_without_exposing_credentials(self):
         detail = "route preflight failed; token=private-token-value"

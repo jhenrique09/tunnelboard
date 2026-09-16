@@ -339,7 +339,7 @@ class DesktopApplication:
             self.window = webview.create_window(
                 "TunnelBoard",
                 self.url,
-                js_api=self.bridge,
+                js_api=self.bridge.javascript_api(),
                 width=1280,
                 height=820,
                 min_size=(900, 620),

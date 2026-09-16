@@ -323,6 +323,11 @@ class DesktopApplicationTestCase(unittest.TestCase):
         self.assertEqual(application.run(), 0)
 
         self.assertFalse(webview.created[2]["hidden"])
+        api = webview.created[2]["js_api"]
+        self.assertTrue(callable(api.handshake))
+        self.assertFalse(hasattr(api, "application"))
+        self.assertFalse(hasattr(api, "uploads"))
+        self.assertFalse(hasattr(api, "close"))
         self.assertIn("tunnelboard_transport=pywebview", webview.created[1])
         self.assertEqual(
             webview.started_options["icon"],
