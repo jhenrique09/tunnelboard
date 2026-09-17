@@ -2,7 +2,7 @@
   // SPDX-FileCopyrightText: 2026 José Henrique
   // SPDX-License-Identifier: GPL-3.0-or-later
 
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { RefreshCw, X } from '@lucide/svelte';
   import type { TunnelBoardClient } from '$lib/api/client';
   import type { NativeServiceLogs } from '$lib/api/types';
@@ -20,6 +20,7 @@
   let logs = $state<NativeServiceLogs | null>(null);
   let loading = $state(false);
   let error = $state('');
+  let outputElement: HTMLDivElement | undefined;
   let visibleOutput = $derived(
     logs ? [logs.last_error, logs.output].filter((entry) => Boolean(entry)).join('\n\n') : ''
   );
@@ -31,6 +32,10 @@
     error = '';
     try {
       logs = await client.serviceLogs();
+      await tick();
+      if (outputElement) {
+        outputElement.scrollTop = outputElement.scrollHeight;
+      }
     } catch (reason) {
       error = userFacingError(reason, t('logs_service_read_failed'));
     } finally {
@@ -74,7 +79,7 @@
       </button>
     </div>
 
-    <div class="output" aria-live="polite" aria-busy={loading}>
+    <div class="output" aria-live="polite" aria-busy={loading} bind:this={outputElement}>
       {#if error}
         <p class="error" role="alert">{error}</p>
       {:else if loading && !logs}
