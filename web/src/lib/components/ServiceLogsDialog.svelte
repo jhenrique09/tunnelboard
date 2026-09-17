@@ -65,8 +65,9 @@
     </header>
 
     {#if logs?.last_error}
-      <div class="failure-context" role="alert">
+      <div class="failure-context">
         <strong>{t('logs_service_latest_error')}</strong>
+        <small>{t('logs_service_error_context')}</small>
         <p>{logs.last_error}</p>
       </div>
     {/if}
@@ -105,6 +106,7 @@
   .toolbar { padding: 0.75rem 1.75rem; border-block: 1px solid var(--line); background: var(--sunk); }
   .failure-context { margin: 0 1.75rem 1rem; padding: 0.85rem 1rem; border-radius: 10px; background: color-mix(in srgb, var(--danger) 7%, transparent); }
   .failure-context strong { color: var(--danger); font-size: 0.8rem; }
+  .failure-context small { display: block; margin-top: 0.15rem; color: var(--ink3); font-size: 0.74rem; }
   .failure-context p { margin: 0.3rem 0 0; color: var(--ink2); font: 0.75rem/1.45 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; cursor: text; user-select: text; -webkit-user-select: text; }
   .toolbar span, footer small { color: var(--ink3); font-size: 0.76rem; }
   .toolbar .button { min-height: 2rem; padding: 0.35rem 0.65rem; }
