@@ -269,7 +269,6 @@
   "logs_scroll_bottom": "Ir para o final",
   "logs_connection_reading": "Lendo logs locais do Compose…",
   "logs_connection_empty": "Ainda não há logs do Compose para esta VPN.",
-  "logs_local_notice": "Os logs permanecem nesta máquina e são lidos somente enquanto este painel está aberto.",
   "logs_service_read_failed": "Não foi possível ler os logs do serviço de roteamento.",
   "logs_service_eyebrow": "Serviço de roteamento nativo",
   "logs_service_title": "Logs do serviço de roteamento",

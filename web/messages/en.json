@@ -269,7 +269,6 @@
   "logs_scroll_bottom": "Go to latest",
   "logs_connection_reading": "Reading local Compose logs…",
   "logs_connection_empty": "No Compose logs are available for this VPN yet.",
-  "logs_local_notice": "Logs stay on this machine and are read only while this panel is open.",
   "logs_service_read_failed": "Could not read routing service logs.",
   "logs_service_eyebrow": "Native routing service",
   "logs_service_title": "Routing service logs",

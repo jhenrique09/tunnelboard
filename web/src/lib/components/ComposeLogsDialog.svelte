@@ -59,7 +59,7 @@
 <svelte:window onkeydown={(event) => event.key === 'Escape' && onclose()} />
 
 <div class="scrim" role="presentation">
-  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="compose-logs-title">
+  <div class="dialog" class:with-failure={Boolean(reason)} role="dialog" aria-modal="true" aria-labelledby="compose-logs-title">
     <header>
       <div>
         <p class="eyebrow">{t('logs_compose_eyebrow')}</p>
@@ -97,34 +97,29 @@
         <pre>{logs?.output || t('logs_connection_empty')}</pre>
       {/if}
     </div>
-
-    <footer>
-      <small>{t('logs_local_notice')}</small>
-      <button class="button" onclick={onclose}>{t('common_close')}</button>
-    </footer>
   </div>
 </div>
 
 <style>
   .scrim { position: fixed; inset: 0; z-index: 45; display: grid; place-items: center; }
-  .dialog { display: grid; grid-template-rows: auto auto auto minmax(12rem, 1fr) auto; width: min(72rem, 100%); max-height: calc(100vh - 3.5rem); overflow: hidden; }
-  header, footer, .toolbar { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+  .dialog { display: grid; grid-template-rows: auto auto minmax(0, 1fr); width: min(72rem, 100%); height: calc(100vh - 3.5rem); overflow: hidden; }
+  .dialog.with-failure { grid-template-rows: auto auto auto minmax(0, 1fr); }
+  header, .toolbar { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
   .toolbar { padding: 0.75rem 1.75rem; border-block: 1px solid var(--line); background: var(--sunk); }
   .toolbar-actions { display: flex; align-items: center; gap: 0.5rem; }
   .failure-context { margin: 0 1.75rem 1rem; padding: 0.85rem 1rem; border-radius: 10px; background: color-mix(in srgb, var(--danger) 7%, transparent); }
   .failure-context strong { color: var(--danger); font-size: 0.8rem; }
   .failure-context p { margin: 0.3rem 0 0; color: var(--ink2); font-size: 0.78rem; line-height: 1.45; cursor: text; user-select: text; -webkit-user-select: text; }
-  .toolbar span, footer small { color: var(--ink3); font-size: 0.76rem; }
+  .toolbar span { color: var(--ink3); font-size: 0.76rem; }
   .toolbar .button { min-height: 2rem; padding: 0.35rem 0.65rem; }
-  .output { min-height: 12rem; overflow: auto; background: var(--terminal); }
+  .output { min-height: 0; overflow: auto; background: var(--terminal); }
   pre { min-width: max-content; margin: 0; padding: 1rem 1.2rem; color: #c7d0d8; font: 0.76rem/1.55 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; white-space: pre; tab-size: 2; cursor: text; user-select: text; -webkit-user-select: text; }
   .placeholder, .error { margin: 0; padding: 1.2rem; font-size: 0.78rem; }
   .placeholder { color: var(--muted); }
   .error { color: var(--coral); }
   @media (max-width: 640px) {
-    .dialog { max-height: calc(100vh - 1.5rem); }
+    .dialog { height: calc(100vh - 1.5rem); }
     .toolbar { align-items: flex-start; flex-direction: column; }
     .toolbar-actions { width: 100%; flex-wrap: wrap; }
-    footer { align-items: flex-start; flex-direction: column; }
   }
 </style>
