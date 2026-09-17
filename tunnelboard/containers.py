@@ -170,7 +170,9 @@ def parse_inspection(stdout: str) -> tuple[dict, str | None, object]:
     )
 
 
-def run_command(arguments: Sequence[str]) -> subprocess.CompletedProcess[str]:
+def run_command(
+    arguments: Sequence[str], *, timeout: float | None = None
+) -> subprocess.CompletedProcess[str]:
     try:
         return subprocess.run(
             list(arguments),
@@ -178,7 +180,15 @@ def run_command(arguments: Sequence[str]) -> subprocess.CompletedProcess[str]:
             text=True,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
+            timeout=timeout,
         )
+    except subprocess.TimeoutExpired:
+        detail = (
+            f"container runtime command timed out after {timeout:g} seconds"
+            if timeout is not None
+            else "container runtime command timed out"
+        )
+        return subprocess.CompletedProcess(arguments, 124, "", detail)
     except OSError as error:
         return subprocess.CompletedProcess(arguments, 127, "", str(error))
 

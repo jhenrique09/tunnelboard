@@ -13,6 +13,7 @@ from tunnelboard.containers import (
     ContainerService,
     DriverReportedFailure,
     localize_compose_log_timestamps,
+    run_command,
 )
 from tunnelboard.core import load_settings
 from tunnelboard.errors import TunnelBoardError
@@ -58,6 +59,23 @@ class RecordingRunner:
 
 
 class ContainerServiceTestCase(unittest.TestCase):
+    def test_bounded_runtime_command_reports_a_timeout(self):
+        expired = subprocess.TimeoutExpired(["docker", "stop"], 30)
+
+        with patch("tunnelboard.containers.subprocess.run", side_effect=expired) as runner:
+            result = run_command(["docker", "stop"], timeout=30)
+
+        self.assertEqual(result.returncode, 124)
+        self.assertEqual(result.stderr, "container runtime command timed out after 30 seconds")
+        runner.assert_called_once_with(
+            ["docker", "stop"],
+            check=False,
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=30,
+        )
+
     def make_settings(self, temporary):
         root = Path(temporary)
         config = {

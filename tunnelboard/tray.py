@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import argparse
+import functools
 import os
 import platform
 import plistlib
@@ -20,7 +21,7 @@ from typing import Any, Callable, Literal, Mapping
 from urllib.parse import urlparse
 
 from .app_paths import ApplicationPaths, DEFAULT_PATHS
-from .containers import ContainerService
+from .containers import ContainerService, run_command
 from .core import DEFAULT_CONFIG, ROOT, load_settings
 from .errors import TunnelBoardError
 from .host_tun import host_tun_provider
@@ -32,6 +33,7 @@ AUTOSTART_LABEL = "app.tunnelboard.tray"
 MACOS_LOGIN_PATH = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 EXIT_ANIMATION_INTERVAL_SECONDS = 0.24
 EXIT_ANIMATION_MINIMUM_SECONDS = 2.0
+EXIT_CLEANUP_COMMAND_TIMEOUT_SECONDS = 30.0
 TrayStatus = Literal["standby", "connected", "attention"]
 TRAY_STATUS_COLORS: dict[TrayStatus, tuple[int, int, int]] = {
     "standby": (134, 140, 148),
@@ -103,13 +105,30 @@ class LifecycleController:
         config_path: Path,
         *,
         settings_loader=load_settings,
-        container_service_factory=ContainerService,
+        container_service_factory=None,
         provider_factory=host_tun_provider,
+        diagnostic_sink: Callable[[str], None] | None = None,
     ) -> None:
         self.config_path = config_path
         self.settings_loader = settings_loader
         self.container_service_factory = container_service_factory
+        if self.container_service_factory is None:
+            self.container_service_factory = lambda: ContainerService(
+                runner=functools.partial(
+                    run_command,
+                    timeout=EXIT_CLEANUP_COMMAND_TIMEOUT_SECONDS,
+                )
+            )
         self.provider_factory = provider_factory
+        self.diagnostic_sink = diagnostic_sink or (
+            lambda detail: print(f"[tray cleanup] {detail}", file=sys.stderr, flush=True)
+        )
+
+    def _diagnose(self, detail: str) -> None:
+        try:
+            self.diagnostic_sink(detail)
+        except Exception:
+            pass
 
     @staticmethod
     def _raise_failures(failures: list[str]) -> None:
@@ -144,17 +163,31 @@ class LifecycleController:
     def stop_all(self) -> str:
         settings = self.settings_loader(self.config_path)
         containers = self.container_service_factory()
-        count, failures = self._stop_containers(settings, containers)
+        count = len(settings.clients)
+        failures: list[str] = []
+        self._diagnose(f"Stopping {count} configured VPN container(s).")
+        try:
+            containers.stop_named_many(settings, settings.clients)
+            self._diagnose("The VPN container stop command completed.")
+        except (OSError, TunnelBoardError) as error:
+            failures.append(f"container stop: {error}")
+            self._diagnose(f"The VPN container stop command failed: {error}")
         try:
             containers.wait_stopped(settings, settings.clients)
         except (OSError, TunnelBoardError) as error:
             failures.append(f"container verification: {error}")
+            self._diagnose(f"VPN container shutdown verification failed: {error}")
             self._raise_failures(failures)
+        self._diagnose("All configured VPN containers are stopped.")
         try:
+            self._diagnose("Stopping the native sing-box routing service.")
             self.provider_factory(settings).deactivate()
+            self._diagnose("The native sing-box routing service is stopped.")
         except (OSError, TunnelBoardError) as error:
             failures.append(f"sing-box: {error}")
+            self._diagnose(f"The native sing-box routing service did not stop: {error}")
         self._raise_failures(failures)
+        self._diagnose("Network cleanup completed.")
         return f"Stopped {count} configured VPN container(s) and sing-box."
 
 

@@ -46,6 +46,7 @@ class FakeContainers:
         self.failing = set(failing)
         self.running = {"alpha", "beta"}
         self.calls = []
+        self.stop_many_calls = []
         self.wait_calls = 0
 
     def stop(self, _settings, client):
@@ -59,6 +60,16 @@ class FakeContainers:
         remaining = sorted(client.name for client in clients if client.name in self.running)
         if remaining:
             raise TunnelBoardError(f"containers still running: {', '.join(remaining)}")
+
+    def stop_named_many(self, _settings, clients):
+        names = tuple(client.name for client in clients)
+        self.stop_many_calls.append(names)
+        failures = sorted(name for name in names if name in self.failing)
+        self.running.difference_update(name for name in names if name not in self.failing)
+        if failures:
+            raise TunnelBoardError(
+                f"container stop failed: {', '.join(failures)}"
+            )
 
 
 class FakeProvider:
@@ -117,6 +128,7 @@ class LifecycleControllerTestCase(unittest.TestCase):
             settings_loader=lambda _path: settings,
             container_service_factory=lambda: containers,
             provider_factory=lambda _settings: provider,
+            diagnostic_sink=lambda _detail: None,
         )
         return controller, containers, provider
 
@@ -142,11 +154,12 @@ class LifecycleControllerTestCase(unittest.TestCase):
 
         with self.assertRaisesRegex(
             TunnelBoardError,
-            "alpha: container stop failed; container verification: containers still running: alpha",
+            "container stop: container stop failed: alpha; container verification: containers still running: alpha",
         ):
             controller.stop_all()
 
-        self.assertEqual(containers.calls, ["alpha", "beta"])
+        self.assertEqual(containers.calls, [])
+        self.assertEqual(containers.stop_many_calls, [("alpha", "beta")])
         self.assertEqual(containers.wait_calls, 1)
         self.assertEqual(provider.calls, 0)
 
@@ -158,9 +171,32 @@ class LifecycleControllerTestCase(unittest.TestCase):
         with self.assertRaisesRegex(TunnelBoardError, "sing-box: service stop failed"):
             controller.stop_all()
 
-        self.assertEqual(containers.calls, ["alpha", "beta"])
+        self.assertEqual(containers.calls, [])
+        self.assertEqual(containers.stop_many_calls, [("alpha", "beta")])
         self.assertEqual(containers.wait_calls, 1)
         self.assertEqual(provider.calls, 1)
+
+    def test_stop_all_records_each_cleanup_stage(self):
+        diagnostics = []
+        controller, containers, provider = self.make_controller()
+        controller.diagnostic_sink = diagnostics.append
+
+        message = controller.stop_all()
+
+        self.assertEqual(containers.stop_many_calls, [("alpha", "beta")])
+        self.assertEqual(provider.calls, 1)
+        self.assertIn("2 configured VPN container", message)
+        self.assertEqual(
+            diagnostics,
+            [
+                "Stopping 2 configured VPN container(s).",
+                "The VPN container stop command completed.",
+                "All configured VPN containers are stopped.",
+                "Stopping the native sing-box routing service.",
+                "The native sing-box routing service is stopped.",
+                "Network cleanup completed.",
+            ],
+        )
 
 
 class AutostartManagerTestCase(unittest.TestCase):
