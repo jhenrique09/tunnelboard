@@ -229,16 +229,28 @@ try {
     exit 1
 }`
 
-func windowsDirectory(variable, fallback string) string {
-	if value := os.Getenv(variable); value != "" {
-		return value
+// windowsDirectory resolves one machine-wide root that privileged artefacts are
+// written to. It deliberately never reads the environment: the installer runs
+// elevated from an unprivileged caller, so an inherited %ProgramFiles% or
+// %ProgramData% would let that caller choose where a LocalSystem service
+// executable is installed from and which directory an uninstall deletes. The
+// known-folder API answers from machine state that only an administrator can
+// change; the system Windows directory supplies the volume if even that fails.
+func windowsDirectory(folderID *windows.KNOWNFOLDERID, name, fallback string) string {
+	if path, err := windows.KnownFolderPath(folderID, windows.KF_FLAG_DEFAULT); err == nil && filepath.IsAbs(path) {
+		return path
+	}
+	if systemRoot, err := windows.GetSystemWindowsDirectory(); err == nil {
+		if volume := filepath.VolumeName(systemRoot); volume != "" {
+			return filepath.Join(volume+`\`, name)
+		}
 	}
 	return fallback
 }
 
 func DefaultLayout() Layout {
-	programFiles := windowsDirectory("ProgramFiles", `C:\Program Files`)
-	programData := windowsDirectory("ProgramData", `C:\ProgramData`)
+	programFiles := windowsDirectory(windows.FOLDERID_ProgramFiles, "Program Files", `C:\Program Files`)
+	programData := windowsDirectory(windows.FOLDERID_ProgramData, "ProgramData", `C:\ProgramData`)
 	bin := filepath.Join(programFiles, "TunnelBoard", "RoutingService")
 	root := filepath.Join(programData, "TunnelBoard", "RoutingService")
 	logs := filepath.Join(programData, "TunnelBoard", "Logs")
