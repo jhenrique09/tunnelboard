@@ -262,5 +262,6 @@
   "callback.completed.title": "Acesso concluído",
   "callback.completed.body": "Volte ao TunnelBoard para continuar.",
   "callback.failed.title": "Não foi possível concluir o acesso",
-  "callback.failed.body": "Volte ao TunnelBoard e tente novamente."
+  "callback.failed.body": "Volte ao TunnelBoard e tente novamente.",
+  "error.route_review_stale": "As rotas salvas ou as conexões ativas mudaram. Revise as alterações atualizadas antes de aplicar."
 }

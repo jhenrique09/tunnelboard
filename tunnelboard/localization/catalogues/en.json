@@ -262,5 +262,6 @@
   "callback.completed.title": "Sign-in completed",
   "callback.completed.body": "Return to TunnelBoard to continue.",
   "callback.failed.title": "Sign-in could not be completed",
-  "callback.failed.body": "Return to TunnelBoard and try again."
+  "callback.failed.body": "Return to TunnelBoard and try again.",
+  "error.route_review_stale": "The saved routes or active connections changed. Review the updated changes before applying."
 }

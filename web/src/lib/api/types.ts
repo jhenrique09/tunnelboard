@@ -207,6 +207,59 @@ export interface RouteApplyStatus {
   route_changes_pending: boolean;
 }
 
+export interface RoutingHistoryRevision {
+  id: string;
+  created_at: string;
+  action: string;
+  action_reference: string | null;
+  connection_count: number;
+  route_count: number;
+  internal_dns_count: number;
+  service_count: number;
+  activation_state: 'pending' | 'activated' | 'failed' | 'partial' | 'unknown';
+  activated_at: string | null;
+}
+
+export interface RouteChangeSet {
+  previous_unknown: boolean;
+  added: Array<{ connection: string; route: RouteValue }>;
+  removed: Array<{ connection: string; route: RouteValue }>;
+  transfers: Array<{ route: RouteValue; from_connection: string; to_connection: string }>;
+  internal_dns_changes: Array<{ connection: string; before: string | null; after: string | null }>;
+  service_changes: Array<{ connection: string; before: unknown[]; after: unknown[] }>;
+}
+
+export interface RouteChangeReview {
+  saved_revision_id: string;
+  activated_revision_id: string | null;
+  saved_revision_unknown: boolean;
+  activated_revision_unknown: boolean;
+  changes: RouteChangeSet;
+  interruptions: Array<{
+    connection: string;
+    authentication: AuthMethod;
+    risk: 'automatic' | 'may_need_sign_in';
+  }>;
+  interruption_names: string[];
+  provider: HostTunProvider;
+  provider_ready: boolean;
+  drift: RouteApplyStatus;
+  recent_revisions: RoutingHistoryRevision[];
+}
+
+export interface RoutingHistoryPage {
+  items: RoutingHistoryRevision[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export interface RoutingRevisionDiff {
+  revision: RoutingHistoryRevision;
+  current_revision_id: string;
+  changes: RouteChangeSet;
+}
+
 export interface RouteConflict {
   code: 'error.route_conflict';
   requested: string;

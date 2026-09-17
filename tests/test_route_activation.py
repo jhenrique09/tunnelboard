@@ -142,6 +142,19 @@ class RouteActivationCoordinatorTestCase(unittest.TestCase):
         ):
             coordinator.apply(Path("clients.json"))
 
+    def test_restart_failure_records_partial_activation_when_history_is_available(self):
+        coordinator, _containers, _events = self.make_coordinator(start_error="beta")
+        outcomes = []
+
+        result = coordinator.apply(
+            Path("clients.json"),
+            activation_recorder=lambda state, outcome: outcomes.append((state, outcome)),
+        )
+
+        self.assertTrue(result["reconnection_partial"])
+        self.assertEqual(result["restart_failure_count"], 1)
+        self.assertEqual(outcomes, [("partial", {"stage": "reconnecting", "restart_failure_count": 1})])
+
     def test_reapply_tracks_only_connections_that_complete_the_restart(self):
         tracking = []
         coordinator, _containers, _events = self.make_coordinator(

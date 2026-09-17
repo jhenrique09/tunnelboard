@@ -60,6 +60,11 @@ class RecordingTransport implements Transport {
   }
 }
 
+const reviewedRoutes = {
+  saved_revision_id: 'revision-123',
+  interruption_names: []
+};
+
 describe('TunnelBoardClient', () => {
   it('saves exports through the selected transport and preserves cancellation', async () => {
     const archive = {
@@ -267,11 +272,17 @@ describe('TunnelBoardClient', () => {
   it('starts route activation as an explicit operation', async () => {
     const transport = new RecordingTransport();
     const client = new TunnelBoardClient(transport);
-    const operation = await client.applyRoutes();
+    const operation = await client.applyRoutes(reviewedRoutes);
     expect(operation.id).toBe('apply-1');
     expect(transport.calls[0]).toMatchObject({
       path: '/api/v1/routes/apply',
-      init: { method: 'POST' }
+      init: {
+        method: 'POST',
+        body: JSON.stringify({
+          expected_revision_id: 'revision-123',
+          acknowledged_connections: []
+        })
+      }
     });
   });
 
@@ -286,12 +297,49 @@ describe('TunnelBoardClient', () => {
   it('marks a full route reapply explicitly while using the same endpoint', async () => {
     const transport = new RecordingTransport();
     const client = new TunnelBoardClient(transport);
-    const operation = await client.applyRoutes(true);
+    const operation = await client.applyRoutes(reviewedRoutes, true);
     expect(operation.id).toBe('apply-1');
     expect(transport.calls[0]).toMatchObject({
       path: '/api/v1/routes/apply?force=true',
-      init: { method: 'POST' }
+      init: {
+        method: 'POST',
+        body: JSON.stringify({
+          expected_revision_id: 'revision-123',
+          acknowledged_connections: []
+        })
+      }
     });
+  });
+
+  it('applies exactly the reviewed revision and acknowledged interruption set', async () => {
+    const transport = new RecordingTransport();
+    const client = new TunnelBoardClient(transport);
+    const review = {
+      saved_revision_id: 'revision-123',
+      interruption_names: ['alpha', 'beta']
+    };
+
+    await client.applyRoutes(review);
+
+    expect(transport.calls[0]).toMatchObject({
+      path: '/api/v1/routes/apply',
+      init: {
+        method: 'POST',
+        body: JSON.stringify({
+          expected_revision_id: 'revision-123',
+          acknowledged_connections: ['alpha', 'beta']
+        })
+      }
+    });
+  });
+
+  it('bounds route history pagination in the typed HTTP operation', async () => {
+    const transport = new RecordingTransport();
+    const client = new TunnelBoardClient(transport);
+
+    await client.routingHistory(50, 100);
+
+    expect(transport.calls[0].path).toBe('/api/v1/routes/history?limit=50&offset=100');
   });
 
   it('keeps routing service setup separate from route activation', async () => {

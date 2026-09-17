@@ -230,7 +230,8 @@ class RouteService:
             parse_clients(clients)
             return document
 
-        self.repository.mutate(mutation)
+        action = "route_transferred" if transfer else "route_added"
+        self.repository.mutate(mutation, action=action)
         return requested
 
     def replace(
@@ -265,7 +266,8 @@ class RouteService:
             parse_clients(clients)
             return document
 
-        self.repository.mutate(mutation)
+        action = "route_transferred" if transfer else "route_edited"
+        self.repository.mutate(mutation, action=action)
         return requested
 
     def remove(self, target: str, kind: str, value: str) -> RouteValue:
@@ -280,7 +282,7 @@ class RouteService:
             parse_clients(clients)
             return document
 
-        self.repository.mutate(mutation)
+        self.repository.mutate(mutation, action="route_removed")
         return route
 
     @staticmethod

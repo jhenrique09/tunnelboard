@@ -51,6 +51,9 @@ class RouteActivationCoordinator:
         self,
         config_path: Path,
         update: Callable[..., None] = lambda *_args: None,
+        *,
+        precondition: Callable[[tuple[str, ...]], None] | None = None,
+        activation_recorder: Callable[[str, dict[str, object]], None] | None = None,
     ) -> dict[str, object]:
         settings = self.settings_loader(config_path)
         update("checking_connections", "operation.routes.checking_connections")
@@ -59,6 +62,8 @@ class RouteActivationCoordinator:
             for client in settings.clients
             if self.containers.is_running(settings, client)
         )
+        if precondition is not None:
+            precondition(tuple(client.name for client in active))
         stopped = list(active)
         self.reconnect_marker(tuple(client.name for client in active))
         if active:
@@ -79,6 +84,8 @@ class RouteActivationCoordinator:
                     tuple(client.name for client in active)
                 )
         except Exception as error:
+            if activation_recorder is not None:
+                activation_recorder("failed", {"stage": "stopping_connections"})
             for client in stopped:
                 self.reconnect_cancellation(client.name)
             restart_failures = self._restart(settings, stopped, update)
@@ -97,6 +104,8 @@ class RouteActivationCoordinator:
 
         restart_failures = self._restart(settings, stopped, update)
         if apply_error is not None:
+            if activation_recorder is not None:
+                activation_recorder("failed", {"stage": "route_activation"})
             if restart_failures:
                 raise TunnelBoardError(
                     f"route activation failed ({apply_error}); previously active "
@@ -105,6 +114,18 @@ class RouteActivationCoordinator:
                 ) from apply_error
             raise apply_error
         if restart_failures:
+            if activation_recorder is not None:
+                result = applied.to_dict() if applied is not None else {}
+                result.update({
+                    "restarted_connections": len(stopped) - len(restart_failures),
+                    "reconnection_partial": True,
+                    "restart_failure_count": len(restart_failures),
+                })
+                activation_recorder(
+                    "partial",
+                    {"stage": "reconnecting", "restart_failure_count": len(restart_failures)},
+                )
+                return result
             raise TunnelBoardError(
                 "routes were activated, but previously active connections could not "
                 f"all be restarted{self._failure_detail(restart_failures)}"
@@ -114,6 +135,9 @@ class RouteActivationCoordinator:
             raise TunnelBoardError("route activation returned no result")
         result = applied.to_dict()
         result["restarted_connections"] = len(stopped)
+        result["reconnection_partial"] = False
+        if activation_recorder is not None:
+            activation_recorder("activated", {"stage": "complete"})
         return result
 
     def _restart(

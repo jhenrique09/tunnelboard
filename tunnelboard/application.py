@@ -63,7 +63,10 @@ from .prerequisites import PrerequisiteReport, check_prerequisites
 from .preferences import PreferenceService
 from .route_activation import RouteActivationCoordinator
 from .route_apply import RouteApplyService
+from .route_review import RouteChangeReviewService
+from .routing_history import RoutingHistoryError, RoutingHistoryStore, UnavailableRoutingHistoryStore
 from .routes import RouteService, client_routes
+from .routing_service import routing_service_config_sha256
 from .runtime import (
     ContainerRuntimeUnavailableError,
     RuntimeUnavailableError,
@@ -219,6 +222,7 @@ class TunnelBoardApplication:
         operation_executor: OperationExecutor | None = None,
         state_store: VpnStateStore | None = None,
         route_apply_service: RouteApplyService | None = None,
+        routing_history_store: RoutingHistoryStore | None = None,
         image_builder=ensure_image,
         diagnostic_service: ContainerDiagnosticService | None = None,
         destination_diagnostic_service: DestinationDiagnosticService | None = None,
@@ -244,7 +248,19 @@ class TunnelBoardApplication:
         self.config_path = selected_config
         template = paths.config_template if resolved_config == paths.config.resolve() else None
         ensure_local_config(selected_config, template)
-        self.repository = ConfigRepository(selected_config)
+        try:
+            self.routing_history = routing_history_store or RoutingHistoryStore(paths.database)
+        except RoutingHistoryError as error:
+            self.routing_history = UnavailableRoutingHistoryStore(paths.database, error)
+        self.repository = ConfigRepository(selected_config, self.routing_history)
+        try:
+            baseline_existed = self.routing_history.latest() is not None
+            baseline = self.repository.initialize_history()
+            if baseline is not None and not baseline_existed:
+                self.routing_history.mark_unknown(baseline.id)
+        except RoutingHistoryError:
+            baseline_existed = True
+            baseline = None
         self.routes = RouteService(self.repository)
         self.route_apply = route_apply_service or RouteApplyService()
         if credential_store is None and client_service is not None:
@@ -255,6 +271,8 @@ class TunnelBoardApplication:
             ClientFileStore(paths.data_root),
             self.credential_store,
         )
+        if client_service is not None and hasattr(client_service, "repository"):
+            client_service.repository = self.repository
         self.connection_archives = ConnectionArchiveService(
             self.repository, self.clients.files.clients_root, self.credential_store
         )
@@ -327,6 +345,36 @@ class TunnelBoardApplication:
             reconnect_confirmation=self.states.confirm_expected_reconnections,
             reconnect_cancellation=self.states.cancel_expected_reconnection,
         )
+        self.route_review = RouteChangeReviewService(
+            self.repository,
+            self.routing_history,
+            active_connections=lambda clients: tuple(
+                client.name
+                for client in clients
+                if self.containers.is_running(load_settings(self.config_path), client)
+            ),
+            credential_store=self.credential_store,
+            provider_info=self.host_tun_provider_info,
+            route_status=lambda: self.route_apply.status(self.config_path).to_dict(),
+        )
+        if baseline is not None and not baseline_existed:
+            try:
+                route_status = self.route_apply.status(self.config_path)
+                settings = load_settings(self.config_path)
+                installed = json.loads(settings.install_path.read_text(encoding="utf-8"))
+                provider = self.host_tun_provider_info()
+                if (
+                    not route_status.pending
+                    and isinstance(installed, dict)
+                    and provider.get("ready") is True
+                    and provider.get("details", {}).get("config_sha256")
+                    == routing_service_config_sha256(installed)
+                ):
+                    self.routing_history.mark_activation(
+                        baseline.id, "activated", {"stage": "baseline_verified"}
+                    )
+            except Exception:
+                pass
         self._observation_lock = threading.RLock()
         self._status_condition = threading.Condition()
         self._status_revision = 0
@@ -630,7 +678,16 @@ class TunnelBoardApplication:
 
     def host_tun_provider_info(self) -> dict[str, object]:
         provider = self.host_tun_provider_factory(load_settings(self.config_path))
-        return provider.inspect().to_dict()
+        inspection = provider.inspect()
+        if hasattr(inspection, "to_dict"):
+            return inspection.to_dict()
+        state = str(getattr(inspection, "state", "failed"))
+        return {
+            "kind": str(getattr(provider, "kind", "unknown")),
+            "state": state,
+            "ready": state == "ready",
+            "details": dict(getattr(inspection, "details", {}) or {}),
+        }
 
     def reconcile_host_routing_at_startup(self) -> bool:
         """Start installed host routing after conditionally clearing stale routes."""
@@ -891,7 +948,8 @@ class TunnelBoardApplication:
                 if current is not None:
                     update("removing_container", "operation.container.removing")
                     self.containers.remove(current_settings, current, purge_state=True)
-                    _removed, removed_warnings = self.clients.remove(item.name)
+                    with self.repository.action("configuration_imported"):
+                        _removed, removed_warnings = self.clients.remove(item.name)
                     warnings.extend(removed_warnings)
                     self.states.delete(item.name)
                 update(
@@ -899,7 +957,8 @@ class TunnelBoardApplication:
                     "operation.connection.importing",
                     {"name": item.name},
                 )
-                _created, created_warnings = self.clients.create(item)
+                with self.repository.action("configuration_imported"):
+                    _created, created_warnings = self.clients.create(item)
                 warnings.extend(created_warnings)
                 self._set_connection_expected(item.name, False)
             return {
@@ -944,7 +1003,8 @@ class TunnelBoardApplication:
                     "waiting_for_credential_store",
                     "operation.credential_vault.waiting",
                 )
-            client, warnings = self.clients.create(imported)
+            with self.repository.action("connection_created"):
+                client, warnings = self.clients.create(imported)
             self._set_connection_expected(client.name, True)
             settings = load_settings(self.config_path)
             self.image_builder(settings, client, update)
@@ -1141,7 +1201,8 @@ class TunnelBoardApplication:
                     "waiting_for_credential_store",
                     "operation.credential_vault.waiting",
                 )
-            removed, warnings = self.clients.remove(client)
+            with self.repository.action("connection_removed"):
+                removed, warnings = self.clients.remove(client)
             self._set_connection_expected(client, False)
             self.states.delete(client)
             return {"client": removed.name, "warnings": warnings}
@@ -1155,9 +1216,10 @@ class TunnelBoardApplication:
             raise TunnelBoardError("stop the connection before editing its configuration")
         options = validated_driver_options(input_value.driver_config)
         self._validate_uploads(input_value.profile, input_value.support_files)
-        updated, warnings = self.clients.update(
-            client,
-            ClientUpdate(
+        with self.repository.action("connection_updated"):
+            updated, warnings = self.clients.update(
+                client,
+                ClientUpdate(
                 name=input_value.name or selected.name,
                 authentication=input_value.authentication,
                 driver_options=options,
@@ -1175,9 +1237,9 @@ class TunnelBoardApplication:
                 support_files=tuple(
                     (item.name, item.content) for item in input_value.support_files
                 ),
-            ),
-            before_commit=lambda _current: self.containers.remove(settings, selected),
-        )
+                ),
+                before_commit=lambda _current: self.containers.remove(settings, selected),
+            )
         self.states.delete(client)
         if updated.name != client:
             self.states.delete(updated.name)
@@ -1250,7 +1312,22 @@ class TunnelBoardApplication:
                 update("installing_service", "operation.service.installing")
                 provider.install()
             try:
-                return self.route_activation.apply(self.config_path, update)
+                with self.repository.locked():
+                    revision = self.repository.initialize_history()
+                    if revision is None:
+                        raise TunnelBoardError("routing history is unavailable")
+                    result = self.route_activation.apply(
+                        self.config_path,
+                        update,
+                        precondition=lambda active: self.route_review.validate_apply(
+                            revision.id, None, active_connections=active
+                        ),
+                        activation_recorder=lambda state, outcome: self.routing_history.mark_activation(
+                            revision.id, state, outcome
+                        ),
+                    )
+                    result["routing_revision_id"] = revision.id
+                    return result
             except Exception as error:
                 raise TunnelBoardError(
                     f"the routing service is ready, but routing activation failed: {error}"
@@ -1322,13 +1399,61 @@ class TunnelBoardApplication:
             "operation": self._submit_operation("prepare_uninstall", work).to_dict()
         }
 
-    def apply_routes(self, *, force: bool = False):
+    def route_change_review(self):
+        return self.route_review.review()
+
+    def routing_history_page(self, *, limit: int = 20, offset: int = 0):
+        return self.route_review.history_page(limit=limit, offset=offset)
+
+    def routing_revision_diff(self, revision_id: str):
+        return self.route_review.revision_diff(revision_id)
+
+    def restore_routing_revision_preview(self, revision_id: str):
+        return self.route_review.restore_preview(revision_id)
+
+    def restore_routing_revision(
+        self, revision_id: str, expected_current_revision_id: str
+    ):
+        return self.route_review.restore(revision_id, expected_current_revision_id)
+
+    def apply_routes(
+        self,
+        *,
+        force: bool = False,
+        expected_revision_id: str | None = None,
+        acknowledged_connections: tuple[str, ...] | None = None,
+    ):
         settings = load_settings(self.config_path)
         if settings.clients:
             self.require_container_runtime(settings)
 
+        if expected_revision_id is None or acknowledged_connections is None:
+            # Compatibility for direct application callers. Both public transports
+            # always send the review precondition explicitly.
+            saved = self.repository.initialize_history()
+            if saved is None:
+                raise TunnelBoardError("routing history is unavailable")
+            expected_revision_id = saved.id
+
+        reviewed_revision = expected_revision_id
+        reviewed_interruptions = acknowledged_connections
+
         def work(update):
-            return self.route_activation.apply(self.config_path, update)
+            with self.repository.locked():
+                result = self.route_activation.apply(
+                    self.config_path,
+                    update,
+                    precondition=lambda active: self.route_review.validate_apply(
+                        reviewed_revision,
+                        reviewed_interruptions,
+                        active_connections=active,
+                    ),
+                    activation_recorder=lambda state, outcome: self.routing_history.mark_activation(
+                        reviewed_revision, state, outcome
+                    ),
+                )
+                result["routing_revision_id"] = reviewed_revision
+                return result
 
         kind = "reapply_all_routes" if force else "apply_routes"
         return {

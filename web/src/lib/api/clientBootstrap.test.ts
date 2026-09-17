@@ -44,7 +44,9 @@ describe('desktop transport recovery', () => {
     } as unknown as DesktopBootstrap);
     const client = new TunnelBoardClient();
 
-    await expect(client.applyRoutes()).rejects.toThrow('Request failed');
+    await expect(client.applyRoutes({
+      saved_revision_id: 'revision-123', interruption_names: []
+    })).rejects.toThrow('Request failed');
     expect(invoke).toHaveBeenCalledOnce();
     await expect(client.system()).resolves.toEqual({ version: 'dev' });
     expect(resolve).toHaveBeenCalledOnce();

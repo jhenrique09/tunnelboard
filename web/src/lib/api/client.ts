@@ -20,6 +20,9 @@ import type {
   OperationRecord,
   RouteInput,
   RouteApplyStatus,
+  RouteChangeReview,
+  RoutingHistoryPage,
+  RoutingRevisionDiff,
   RouteValue,
   SystemInfo,
   VpnSnapshot,
@@ -164,9 +167,39 @@ export class TunnelBoardClient {
     return this.request('route_apply_status');
   }
 
-  async applyRoutes(force = false): Promise<OperationRecord> {
+  routeChangeReview(): Promise<RouteChangeReview> {
+    return this.request('route_change_review');
+  }
+
+  routingHistory(limit = 20, offset = 0): Promise<RoutingHistoryPage> {
+    return this.request('routing_history', { limit, offset });
+  }
+
+  routingRevisionDiff(revisionId: string): Promise<RoutingRevisionDiff> {
+    return this.request('routing_revision_diff', { revision_id: revisionId });
+  }
+
+  restoreRoutingRevisionPreview(revisionId: string): Promise<RoutingRevisionDiff> {
+    return this.request('restore_routing_revision_preview', { revision_id: revisionId });
+  }
+
+  restoreRoutingRevision(revisionId: string, expectedCurrentRevisionId: string): Promise<RouteChangeReview> {
+    return this.request('restore_routing_revision', {
+      revision_id: revisionId,
+      expected_current_revision_id: expectedCurrentRevisionId
+    });
+  }
+
+  async applyRoutes(
+    review: Pick<RouteChangeReview, 'saved_revision_id' | 'interruption_names'>,
+    force = false
+  ): Promise<OperationRecord> {
     return (
-      await this.request<{ operation: OperationRecord }>('apply_routes', { force })
+      await this.request<{ operation: OperationRecord }>('apply_routes', {
+        force,
+        expected_revision_id: review.saved_revision_id,
+        acknowledged_connections: review.interruption_names
+      })
     ).operation;
   }
 

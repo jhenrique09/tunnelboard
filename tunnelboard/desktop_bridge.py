@@ -29,7 +29,7 @@ from .desktop_security import (
 )
 from .desktop_shell import DesktopShellManager
 from .diagnostic_logging import report_exception
-from .errors import RouteConflictError, TunnelBoardError
+from .errors import RouteConflictError, RouteReviewStaleError, TunnelBoardError
 from .runtime import ContainerRuntimeUnavailableError
 
 
@@ -108,6 +108,11 @@ class DesktopBridge:
             "update_route": self._update_route,
             "remove_route": self._remove_route,
             "route_apply_status": lambda _payload: application.route_apply_status(),
+            "route_change_review": lambda _payload: application.route_change_review(),
+            "routing_history": self._routing_history,
+            "routing_revision_diff": self._routing_revision_diff,
+            "restore_routing_revision_preview": self._restore_routing_revision_preview,
+            "restore_routing_revision": self._restore_routing_revision,
             "apply_routes": self._apply_routes,
             "setup_routing_service": lambda _payload: application.setup_routing_service(),
             "stop_routing_service": lambda _payload: application.stop_routing_service(),
@@ -333,6 +338,8 @@ class DesktopBridge:
             self._validate_origin()
             return {"ok": True, "correlation_id": correlation, "result": operation()}
         except RouteConflictError as error:
+            return self._failure(correlation, 409, error.to_dict())
+        except RouteReviewStaleError as error:
             return self._failure(correlation, 409, error.to_dict())
         except ContainerRuntimeUnavailableError as error:
             return self._failure(
@@ -664,6 +671,43 @@ class DesktopBridge:
         )
 
     def _apply_routes(self, payload):
+        acknowledgements = payload.get("acknowledged_connections")
+        if (
+            not isinstance(acknowledgements, list)
+            or not all(isinstance(item, str) for item in acknowledgements)
+            or len(acknowledgements) > 256
+        ):
+            raise TunnelBoardError("acknowledged_connections is invalid")
         return self.application.apply_routes(
-            force=self._boolean(payload.get("force"), "force")
+            force=self._boolean(payload.get("force"), "force"),
+            expected_revision_id=self._string(
+                payload.get("expected_revision_id"), "expected_revision_id", 128
+            ),
+            acknowledged_connections=tuple(acknowledgements),
+        )
+
+    def _routing_history(self, payload):
+        return self.application.routing_history_page(
+            limit=self._integer(payload.get("limit"), "limit", 20, 1, 50),
+            offset=self._integer(payload.get("offset"), "offset", 0, 0, 10_000),
+        )
+
+    def _routing_revision_diff(self, payload):
+        return self.application.routing_revision_diff(
+            self._string(payload.get("revision_id"), "revision_id", 128)
+        )
+
+    def _restore_routing_revision_preview(self, payload):
+        return self.application.restore_routing_revision_preview(
+            self._string(payload.get("revision_id"), "revision_id", 128)
+        )
+
+    def _restore_routing_revision(self, payload):
+        return self.application.restore_routing_revision(
+            self._string(payload.get("revision_id"), "revision_id", 128),
+            self._string(
+                payload.get("expected_current_revision_id"),
+                "expected_current_revision_id",
+                128,
+            ),
         )

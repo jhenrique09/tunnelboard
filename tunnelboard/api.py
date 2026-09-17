@@ -27,7 +27,7 @@ from .containers import DEFAULT_LOG_TAIL, MAX_LOG_TAIL, ContainerService
 from .core import DEFAULT_CONFIG
 from .diagnostics import ContainerDiagnosticService
 from .destination_diagnostics import DestinationDiagnosticService
-from .errors import RouteConflictError, TunnelBoardError
+from .errors import RouteConflictError, RouteReviewStaleError, TunnelBoardError
 from .monitoring import VpnStateStore
 from .operations import OperationExecutor
 from .prerequisites import check_prerequisites
@@ -110,6 +110,17 @@ class ApplicationPreferencesRequest(BaseModel):
     show_in_tray: bool
     start_at_login: bool
     locale: Literal["system", "en", "pt-BR"]
+
+
+class ApplyRoutesRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_revision_id: str = Field(min_length=1, max_length=128)
+    acknowledged_connections: list[str] = Field(default_factory=list, max_length=256)
+
+
+class RestoreRoutingRevisionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_current_revision_id: str = Field(min_length=1, max_length=128)
 
 
 def _host_name(host_header: str) -> str | None:
@@ -282,6 +293,10 @@ def create_app(
             status_code=409,
             content={**error.to_dict(), "code": "error.route_conflict", "arguments": {}},
         )
+
+    @app.exception_handler(RouteReviewStaleError)
+    async def stale_route_review_handler(_request: Request, error: RouteReviewStaleError):
+        return JSONResponse(status_code=409, content=error.to_dict())
 
     @app.exception_handler(ContainerRuntimeUnavailableError)
     async def runtime_unavailable_handler(_request: Request, error: ContainerRuntimeUnavailableError):
@@ -526,6 +541,28 @@ def create_app(
     def route_apply_status():
         return domain.route_apply_status()
 
+    @app.get(f"/api/{API_VERSION}/routes/review")
+    def route_change_review():
+        return domain.route_change_review()
+
+    @app.get(f"/api/{API_VERSION}/routes/history")
+    def routing_history(limit: int = Query(default=20, ge=1, le=50), offset: int = Query(default=0, ge=0, le=10_000)):
+        return domain.routing_history_page(limit=limit, offset=offset)
+
+    @app.get(f"/api/{API_VERSION}/routes/history/{{revision_id}}/diff")
+    def routing_revision_diff(revision_id: str):
+        return domain.routing_revision_diff(revision_id)
+
+    @app.get(f"/api/{API_VERSION}/routes/history/{{revision_id}}/restore-preview")
+    def restore_routing_revision_preview(revision_id: str):
+        return domain.restore_routing_revision_preview(revision_id)
+
+    @app.post(f"/api/{API_VERSION}/routes/history/{{revision_id}}/restore")
+    def restore_routing_revision(revision_id: str, payload: RestoreRoutingRevisionRequest):
+        return domain.restore_routing_revision(
+            revision_id, payload.expected_current_revision_id
+        )
+
     @app.get(f"/api/{API_VERSION}/routing-service/logs")
     def routing_service_logs(tail: int = Query(default=DEFAULT_SERVICE_LOG_TAIL, ge=1, le=MAX_SERVICE_LOG_TAIL)):
         return domain.routing_service_logs(tail)
@@ -547,8 +584,15 @@ def create_app(
         return domain.prepare_uninstall()
 
     @app.post(f"/api/{API_VERSION}/routes/apply", status_code=status.HTTP_202_ACCEPTED)
-    def apply_routes(force: bool = Query(default=False)):
-        return domain.apply_routes(force=force)
+    def apply_routes(
+        payload: ApplyRoutesRequest,
+        force: bool = Query(default=False),
+    ):
+        return domain.apply_routes(
+            force=force,
+            expected_revision_id=payload.expected_revision_id,
+            acknowledged_connections=tuple(payload.acknowledged_connections),
+        )
 
     @app.get(f"/api/{API_VERSION}/operations/{{operation_id}}")
     def get_operation(operation_id: str):

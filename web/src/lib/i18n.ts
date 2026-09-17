@@ -87,6 +87,7 @@ const structuredMessages: Record<string, MessageId> = {
   'error.invalid_origin': 'error_invalid_origin',
   'error.invalid_csrf': 'error_invalid_csrf',
   'error.route_conflict': 'error_route_conflict',
+  'error.route_review_stale': 'error_route_review_stale',
   'error.container_inspection_failed': 'error_container_inspection_failed',
   'prerequisite.runtime.unavailable': 'error_runtime_unavailable',
   'driver.unavailable': 'driver_unavailable',

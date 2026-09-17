@@ -163,6 +163,18 @@ class ApiTestCase(unittest.IsolatedAsyncioTestCase):
         self.executor.shutdown()
         self.temporary.cleanup()
 
+    async def reviewed_route_apply(self, *, force=False):
+        review = (await self.client.get("/api/v1/routes/review")).json()
+        self.containers.calls.clear()
+        return await self.client.post(
+            f"/api/v1/routes/apply{'?force=true' if force else ''}",
+            headers=self.mutable_headers,
+            json={
+                "expected_revision_id": review["saved_revision_id"],
+                "acknowledged_connections": review["interruption_names"],
+            },
+        )
+
     async def test_system_is_local_and_returns_security_headers(self):
         response = await self.client.get("/api/v1/system")
         self.assertEqual(response.status_code, 200)
@@ -525,9 +537,7 @@ class ApiTestCase(unittest.IsolatedAsyncioTestCase):
         listed = await self.client.get("/api/v1/vpns")
         self.assertTrue(listed.json()["items"][0]["routes_pending_apply"])
 
-        response = await self.client.post(
-            "/api/v1/routes/apply", headers=self.mutable_headers
-        )
+        response = await self.reviewed_route_apply()
         self.assertEqual(response.status_code, 202)
         operation_id = response.json()["operation"]["id"]
         for _ in range(100):
@@ -539,10 +549,41 @@ class ApiTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(operation.json()["result"]["pending"])
         self.assertEqual(self.route_apply.calls, [self.config])
 
-    async def test_all_routes_can_be_forced_through_the_same_apply_service(self):
-        response = await self.client.post(
-            "/api/v1/routes/apply?force=true", headers=self.mutable_headers
+    async def test_route_review_history_and_stale_apply_are_transport_safe(self):
+        review = await self.client.get("/api/v1/routes/review")
+        history = await self.client.get("/api/v1/routes/history", params={"limit": 50, "offset": 0})
+        invalid_page = await self.client.get("/api/v1/routes/history", params={"limit": 51})
+        missing_review = await self.client.post(
+            "/api/v1/routes/apply", headers=self.mutable_headers
         )
+
+        self.assertEqual(review.status_code, 200)
+        self.assertTrue(review.json()["saved_revision_id"])
+        self.assertLessEqual(len(history.json()["items"]), 50)
+        self.assertEqual(invalid_page.status_code, 422)
+        self.assertEqual(missing_review.status_code, 422)
+
+        self.containers.calls.clear()
+        stale = await self.client.post(
+            "/api/v1/routes/apply",
+            headers=self.mutable_headers,
+            json={
+                "expected_revision_id": "stale-revision",
+                "acknowledged_connections": [],
+            },
+        )
+        operation_id = stale.json()["operation"]["id"]
+        for _ in range(100):
+            operation = await self.client.get(f"/api/v1/operations/{operation_id}")
+            if operation.json()["status"] in {"succeeded", "failed"}:
+                break
+            await asyncio.sleep(0.01)
+        self.assertEqual(operation.json()["status"], "failed")
+        self.assertEqual(operation.json()["error_code"], "error.route_review_stale")
+        self.assertNotIn("stop_many", [call[0] for call in self.containers.calls])
+
+    async def test_all_routes_can_be_forced_through_the_same_apply_service(self):
+        response = await self.reviewed_route_apply(force=True)
         self.assertEqual(response.status_code, 202)
         self.assertEqual(response.json()["operation"]["kind"], "reapply_all_routes")
         operation_id = response.json()["operation"]["id"]
@@ -558,9 +599,7 @@ class ApiTestCase(unittest.IsolatedAsyncioTestCase):
         self.containers.running = True
         self.containers.calls.clear()
 
-        response = await self.client.post(
-            "/api/v1/routes/apply", headers=self.mutable_headers
-        )
+        response = await self.reviewed_route_apply()
         operation_id = response.json()["operation"]["id"]
         for _ in range(100):
             operation = await self.client.get(f"/api/v1/operations/{operation_id}")
@@ -588,9 +627,7 @@ class ApiTestCase(unittest.IsolatedAsyncioTestCase):
         await self.client.get("/api/v1/vpns")
         self.notifications.clear()
 
-        response = await self.client.post(
-            "/api/v1/routes/apply", headers=self.mutable_headers
-        )
+        response = await self.reviewed_route_apply()
         operation_id = response.json()["operation"]["id"]
         for _ in range(100):
             operation = await self.client.get(f"/api/v1/operations/{operation_id}")
@@ -609,9 +646,7 @@ class ApiTestCase(unittest.IsolatedAsyncioTestCase):
             "stopped", "docker", "test-runtime", "test runtime is stopped", "Start it"
         )
 
-        response = await self.client.post(
-            "/api/v1/routes/apply", headers=self.mutable_headers
-        )
+        response = await self.reviewed_route_apply()
 
         self.assertEqual(response.status_code, 503)
         self.assertEqual(response.json()["code"], "prerequisite.runtime.unavailable")

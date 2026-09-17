@@ -54,6 +54,12 @@ class StubApplication:
             "size": len(input_value.profile.content) if input_value.profile else 0,
         }
 
+    def route_change_review(self):
+        return {"saved_revision_id": "revision-123"}
+
+    def routing_history_page(self, *, limit, offset):
+        return {"items": [], "total": 0, "limit": limit, "offset": offset}
+
     def open_shell(self, _client):
         raise AssertionError("not used")
 
@@ -173,20 +179,47 @@ class DesktopBridgeTestCase(unittest.TestCase):
     def test_expected_route_errors_are_logged_without_exposing_credentials(self):
         detail = "route preflight failed; token=private-token-value"
 
-        def fail(*, force=False):
+        def fail(**_arguments):
             raise TunnelBoardError(detail)
 
         self.application.apply_routes = fail
         output = io.StringIO()
         with redirect_stderr(output):
             response = self.bridge.invoke(
-                self.session.token, self.correlation, "apply_routes", {}
+                self.session.token,
+                self.correlation,
+                "apply_routes",
+                {
+                    "force": False,
+                    "expected_revision_id": "revision-123",
+                    "acknowledged_connections": [],
+                },
             )
         self.assertFalse(response["ok"])
         self.assertIn(self.correlation, output.getvalue())
         self.assertIn("route preflight failed", output.getvalue())
         self.assertNotIn("private-token-value", output.getvalue())
         self.assertNotIn(detail, str(response))
+
+    def test_route_review_and_bounded_history_use_typed_bridge_operations(self):
+        review = self.bridge.invoke(
+            self.session.token, self.correlation, "route_change_review", {}
+        )
+        history = self.bridge.invoke(
+            self.session.token,
+            self.correlation,
+            "routing_history",
+            {"limit": 50, "offset": 100},
+        )
+        invalid = self.bridge.invoke(
+            self.session.token,
+            self.correlation,
+            "routing_history",
+            {"limit": 51, "offset": 0},
+        )
+        self.assertEqual(review["result"]["saved_revision_id"], "revision-123")
+        self.assertEqual(history["result"], {"items": [], "total": 0, "limit": 50, "offset": 100})
+        self.assertFalse(invalid["ok"])
 
     def test_window_actions_are_allowlisted_and_payloads_are_exact(self):
         accepted = self.bridge.invoke(

@@ -38,3 +38,16 @@ class RouteConflictError(TunnelBoardError):
             "owner": self.owner,
             "existing": self.existing,
         }
+
+
+class RouteReviewStaleError(TunnelBoardError):
+    """The reviewed revision or active interruption set changed before apply."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "route review is stale",
+            operator_message=Message("error.route_review_stale", {}),
+        )
+
+    def to_dict(self) -> dict[str, object]:
+        return {"code": "error.route_review_stale", "arguments": {}}

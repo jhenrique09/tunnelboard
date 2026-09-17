@@ -90,7 +90,15 @@ export function httpRequest(
       return { path: `/api/v1/vpns/${client}/routes?${params}`, init: { method: 'DELETE' } };
     }
     case 'route_apply_status': return { path: '/api/v1/routes/apply-status' };
-    case 'apply_routes': return { path: `/api/v1/routes/apply${payload.force ? '?force=true' : ''}`, init: { method: 'POST' } };
+    case 'route_change_review': return { path: '/api/v1/routes/review' };
+    case 'routing_history': return { path: `/api/v1/routes/history?limit=${encodeURIComponent(String(payload.limit ?? 20))}&offset=${encodeURIComponent(String(payload.offset ?? 0))}` };
+    case 'routing_revision_diff': return { path: `/api/v1/routes/history/${encodeURIComponent(String(payload.revision_id))}/diff` };
+    case 'restore_routing_revision_preview': return { path: `/api/v1/routes/history/${encodeURIComponent(String(payload.revision_id))}/restore-preview` };
+    case 'restore_routing_revision': return { path: `/api/v1/routes/history/${encodeURIComponent(String(payload.revision_id))}/restore`, init: json('POST', { expected_current_revision_id: payload.expected_current_revision_id }) };
+    case 'apply_routes': return {
+      path: `/api/v1/routes/apply${payload.force ? '?force=true' : ''}`,
+      init: json('POST', { expected_revision_id: payload.expected_revision_id, acknowledged_connections: payload.acknowledged_connections ?? [] })
+    };
     case 'setup_routing_service': return { path: '/api/v1/routing-service/setup', init: { method: 'POST' } };
     case 'stop_routing_service': return { path: '/api/v1/routing-service/stop', init: { method: 'POST' } };
     case 'uninstall_routing_service': return { path: '/api/v1/routing-service/uninstall', init: { method: 'POST' } };

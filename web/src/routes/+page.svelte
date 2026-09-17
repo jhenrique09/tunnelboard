@@ -19,6 +19,7 @@
     OperationRecord,
     PrerequisiteReport,
     RouteApplyStatus,
+    RouteChangeReview,
     VpnRouteOverlap,
     VpnSummary,
     SystemInfo
@@ -36,6 +37,8 @@
   import ConnectionWizard from '$lib/components/ConnectionWizard.svelte';
   import RouteDialog from '$lib/components/RouteDialog.svelte';
   import RouteOverlapDialog from '$lib/components/RouteOverlapDialog.svelte';
+  import RouteChangeReviewDialog from '$lib/components/RouteChangeReviewDialog.svelte';
+  import RoutingHistoryDialog from '$lib/components/RoutingHistoryDialog.svelte';
   import RemoveVpnDialog from '$lib/components/RemoveVpnDialog.svelte';
   import ServiceLogsDialog from '$lib/components/ServiceLogsDialog.svelte';
   import VpnCard from '$lib/components/VpnCard.svelte';
@@ -73,6 +76,9 @@
   let routeCandidate = $state<{ kind: 'domain' | 'ip' | 'network'; value: string } | null>(null);
   let focusedVpnId = $state('');
   let routeOverlapDialogOpen = $state(false);
+  let routeReview = $state<RouteChangeReview | null>(null);
+  let routeReviewForce = $state(false);
+  let routingHistoryOpen = $state(false);
   let returnToRouteOverlaps = $state(false);
   let vpnToRemove = $state<VpnSummary | null>(null);
   let vpnToConfigure = $state<VpnSummary | null>(null);
@@ -669,33 +675,38 @@
     action?.();
   }
 
-  function applyRoutes(force = false) {
-    confirmAction({
-      eyebrow: t('page_host_routing'),
-      title: force ? t('page_reapply_title') : t('page_apply_title'),
-      message: force
-        ? t('page_reapply_description')
-        : t('page_apply_description'),
-      confirmLabel: force ? t('page_reapply_action') : t('page_apply_action'),
-      action: () => void performRouteApply(force)
-    });
+  async function applyRoutes(force = false) {
+    setFailure('');
+    try {
+      routeReview = await client.routeChangeReview();
+      routeReviewForce = force;
+    } catch (reason) {
+      failureTitle = t('page_route_activation_failed');
+      setFailure(userFacingError(reason, t('route_review_load_failed')));
+    }
   }
 
-  async function performRouteApply(force: boolean) {
+  async function performRouteApply(force: boolean, review: RouteChangeReview) {
+    routeReview = null;
     setFailure('');
     notice = '';
     noticeTitle = t('page_routes_activated');
     try {
       const completed = await waitForOperation(
-        await client.applyRoutes(force),
+        await client.applyRoutes(review, force),
         t('page_route_activation_failed')
       );
       if (completed) {
         const restarted = Number(completed.result?.restarted_connections ?? 0);
+        const partial = completed.result?.reconnection_partial === true;
         const activation = force
           ? t('page_routes_reapplied')
           : t('page_routes_applied');
-        notice = restarted > 0
+        notice = partial
+          ? t('page_routes_applied_reconnection_partial', {
+              count: Number(completed.result?.restart_failure_count ?? 0)
+            })
+          : restarted > 0
           ? formatPlural(
               restarted,
               {
@@ -705,11 +716,20 @@
               { summary: activation }
             )
           : activation;
+      } else {
+        routeReview = await client.routeChangeReview();
+        routeReviewForce = force;
       }
     } catch (reason) {
       activeOperation = null;
       failureTitle = t('page_route_activation_failed');
       setFailure(userFacingError(reason, t('page_routes_apply_failed')));
+      try {
+        routeReview = await client.routeChangeReview();
+        routeReviewForce = force;
+      } catch {
+        // The regular status refresh remains available when review also fails.
+      }
     } finally {
       try {
         prerequisites = await client.prerequisites();
@@ -717,6 +737,12 @@
         // Preserve the activation result; the next explicit check can retry diagnostics.
       }
     }
+  }
+
+  async function routingRevisionRestored() {
+    routingHistoryOpen = false;
+    routeApplyStatus = await client.routeApplyStatus();
+    await applyRoutes(false);
   }
 
   function setupSingBoxService() {
@@ -1226,6 +1252,7 @@
               title={!singBoxServiceReady ? t('page_routing_must_run_reapply') : undefined}
               onclick={() => { applicationMenuOpen = false; void applyRoutes(true); }}
             ><span class="menu-label"><RefreshCw size={15} /> {t('page_reapply_action')}</span></button>
+            <button onclick={() => { applicationMenuOpen = false; routingHistoryOpen = true; }}><span class="menu-label"><RouteIcon size={15} /> {t('route_history_title')}</span></button>
             <button
               onclick={() => { applicationMenuOpen = false; activeTab = 'troubleshooting'; }}
             ><span class="menu-label"><Wrench size={15} /> {t('page_routing_setup_action')}</span></button>
@@ -1433,6 +1460,25 @@
     </div>
   </main>
 </div>
+
+{#if routeReview}
+  <RouteChangeReviewDialog
+    review={routeReview}
+    force={routeReviewForce}
+    busy={connectionActionsBusy}
+    onclose={() => (routeReview = null)}
+    onconfirm={() => performRouteApply(routeReviewForce, routeReview!)}
+    onhistory={() => { routeReview = null; routingHistoryOpen = true; }}
+  />
+{/if}
+
+{#if routingHistoryOpen}
+  <RoutingHistoryDialog
+    {client}
+    onclose={() => (routingHistoryOpen = false)}
+    onrestored={routingRevisionRestored}
+  />
+{/if}
 
 {#if selectedVpn}
   <RouteDialog
