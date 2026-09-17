@@ -61,6 +61,22 @@ class VpnStateStoreTestCase(unittest.TestCase):
             self.assertEqual(auth.kind, "authentication_required")
             self.assertIsNone(auth_duplicate)
 
+    def test_restart_counter_reports_a_reconnect_missed_between_observations(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            store = VpnStateStore(Path(temporary) / "state.sqlite3")
+            connected = ContainerObservation("connected", "healthy", True, None, 0)
+            recovered = ContainerObservation("connected", "healthy", True, None, 1)
+
+            first, _initial = store.observe_with_transition("customer-a", connected)
+            current, transition = store.observe_with_transition("customer-a", recovered)
+            duplicate, repeated = store.observe_with_transition("customer-a", recovered)
+
+            self.assertEqual(transition.kind, "reconnected")
+            self.assertNotEqual(current.connected_since, first.connected_since)
+            self.assertEqual(current.last_disconnected_at, current.connected_since)
+            self.assertEqual(duplicate.connected_since, current.connected_since)
+            self.assertIsNone(repeated)
+
     def test_a_stopped_connection_starts_normally_instead_of_reconnecting(self):
         with tempfile.TemporaryDirectory() as temporary:
             store = VpnStateStore(Path(temporary) / "state.sqlite3")

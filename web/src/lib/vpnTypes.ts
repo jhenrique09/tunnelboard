@@ -88,8 +88,10 @@ export function reconnectedVpnNames(
       if (isReconnecting(prior)) return true;
       return (
         prior.status === 'connected' &&
-        vpn.restart_count > prior.restart_count &&
-        vpn.connected_since !== prior.connected_since
+        (
+          vpn.restart_count > prior.restart_count ||
+          vpn.connected_since !== prior.connected_since
+        )
       );
     })
     .map((vpn) => vpn.name);

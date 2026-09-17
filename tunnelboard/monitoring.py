@@ -115,13 +115,21 @@ class VpnStateStore:
         now = datetime.now(UTC).isoformat()
         connected = observation.status == "connected"
         was_connected = previous is not None and previous.status == "connected"
+        reconnected_between_observations = bool(
+            connected
+            and was_connected
+            and previous is not None
+            and observation.restart_count > previous.restart_count
+        )
         connected_since = (
-            previous.connected_since if connected and was_connected else now if connected else None
+            previous.connected_since
+            if connected and was_connected and not reconnected_between_observations
+            else now if connected else None
         )
         last_healthy = now if connected else previous.last_healthy_at if previous else None
         last_disconnected = (
             now
-            if not connected and was_connected
+            if (not connected and was_connected) or reconnected_between_observations
             else previous.last_disconnected_at if previous else None
         )
         failures = 0 if connected else (previous.consecutive_failures + 1 if previous else 1)
@@ -208,6 +216,8 @@ class VpnStateStore:
         elif connected and reconnect_expected is True:
             self._expected_reconnections.pop(client, None)
             self._pending_stopped_notifications.discard(client)
+            transition = VpnTransition("reconnected")
+        elif reconnected_between_observations:
             transition = VpnTransition("reconnected")
         elif connected and not was_connected:
             self._pending_stopped_notifications.discard(client)

@@ -73,18 +73,31 @@ describe('driver-owned reconnection presentation', () => {
     expect(reconnectedVpnNames([connected], [connected])).toEqual([]);
   });
 
-  it('detects a recovery completed between two UI snapshots without duplicating it', () => {
+  it('detects a restart counter change completed between two UI snapshots', () => {
     const before = vpn('connected', {
       restart_count: 0,
       connected_since: '2026-08-24T13:20:00Z'
     });
     const after = vpn('connected', {
       restart_count: 1,
-      connected_since: '2026-08-24T13:30:00Z'
+      connected_since: '2026-08-24T13:20:00Z'
     });
 
     expect(reconnectedVpnNames([before], [after])).toEqual(['alpha']);
     expect(reconnectedVpnNames([after], [after])).toEqual([]);
+  });
+
+  it('detects a new connection time when the intermediate state was not rendered', () => {
+    const before = vpn('connected', {
+      restart_count: 0,
+      connected_since: '2026-08-24T13:20:00Z'
+    });
+    const after = vpn('connected', {
+      restart_count: 0,
+      connected_since: '2026-08-24T13:30:00Z'
+    });
+
+    expect(reconnectedVpnNames([before], [after])).toEqual(['alpha']);
   });
 
   it('does not call an ordinary first connection a reconnection', () => {

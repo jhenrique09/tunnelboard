@@ -138,6 +138,39 @@ class TunnelBoardApplicationTestCase(unittest.TestCase):
             application.observe_statuses(settings, observations)
         self.assertEqual(len(notifications), 1)
 
+    def test_restart_counter_emits_reconnected_notification(self):
+        notifications = []
+        preferences = SimpleNamespace(
+            read=lambda: ApplicationPreferences(locale="en")
+        )
+        application = TunnelBoardApplication(
+            self.config,
+            operation_executor=self.executor,
+            notification_sink=lambda *args: notifications.append(args),
+            preference_service=preferences,
+        )
+        client = SimpleNamespace(
+            name="customer-a",
+            credential_ref=None,
+            descriptor=SimpleNamespace(label="OpenVPN"),
+        )
+        settings = SimpleNamespace(clients=(client,))
+
+        application.observe_statuses(
+            settings,
+            {client.name: ContainerObservation("connected", "healthy", True, None, 0)},
+        )
+        notifications.clear()
+        application.observe_statuses(
+            settings,
+            {client.name: ContainerObservation("connected", "healthy", True, None, 1)},
+        )
+
+        self.assertEqual(
+            notifications,
+            [("customer-a · OpenVPN", "Reconnected successfully", None)],
+        )
+
     def test_stored_password_lookup_reports_connecting_instead_of_sign_in(self):
         application = TunnelBoardApplication(self.config, operation_executor=self.executor)
         client = SimpleNamespace(
