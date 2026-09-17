@@ -81,6 +81,9 @@ export function httpRequest(
     case 'favorite_service_action': return { path: `/api/v1/vpns/${client}/services/${encodeURIComponent(String(payload.service_id))}/action` };
     case 'preview_legacy_service_conversion': return { path: `/api/v1/vpns/${client}/services/legacy-conversion` };
     case 'convert_legacy_services': return { path: `/api/v1/vpns/${client}/services/legacy-conversion`, init: { method: 'POST' } };
+    case 'preview_first_resource': return { path: `/api/v1/vpns/${client}/resource-setup/preview`, init: json('POST', withoutClient(payload)) };
+    case 'save_first_resource': return { path: `/api/v1/vpns/${client}/resource-setup`, init: json('POST', withoutClient(payload)) };
+    case 'test_first_resource': return { path: `/api/v1/vpns/${client}/resource-setup/test`, init: json('POST', { destination: payload.destination, port: payload.port }) };
     case 'service_logs': return { path: `/api/v1/routing-service/logs?tail=${encodeURIComponent(String(payload.tail ?? 500))}` };
     case 'create_vpn': return { path: '/api/v1/vpns', init: { method: 'POST', body: form(payload, false) } };
     case 'update_vpn': return { path: `/api/v1/vpns/${client}/configuration`, init: { method: 'PUT', body: form(payload, true) } };

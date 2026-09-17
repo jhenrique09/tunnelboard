@@ -508,6 +508,52 @@ class ApiTestCase(unittest.IsolatedAsyncioTestCase):
             routes, [{"kind": "network", "value": "198.51.100.0/32"}]
         )
 
+    async def test_resource_setup_preview_and_atomic_save_share_the_http_contract(self):
+        payload = {
+            "route": {"kind": "domain", "value": "App.Example.com"},
+            "destination": "app.example.com",
+            "destination_port": 443,
+            "internal_dns": "192.0.2.53",
+            "service": {
+                "name": "Operations portal",
+                "protocol": "https",
+                "host": "app.example.com",
+                "port": 443,
+                "path": "/status",
+                "action": "open",
+                "probe_interval_seconds": None,
+                "routing_pending": False,
+            },
+        }
+        preview = await self.client.post(
+            "/api/v1/vpns/beta/resource-setup/preview",
+            json=payload,
+            headers=self.mutable_headers,
+        )
+        saved = await self.client.post(
+            "/api/v1/vpns/beta/resource-setup",
+            json=payload,
+            headers=self.mutable_headers,
+        )
+        invalid = await self.client.post(
+            "/api/v1/vpns/beta/resource-setup/preview",
+            json={**payload, "repository": True},
+            headers=self.mutable_headers,
+        )
+
+        self.assertEqual(preview.status_code, 200)
+        self.assertEqual(preview.json()["routes"], [{"kind": "domain", "value": "app.example.com"}])
+        self.assertEqual(saved.status_code, 200)
+        self.assertTrue(saved.json()["activation_pending"])
+        document = json.loads(self.config.read_text(encoding="utf-8"))
+        beta = document["clients"][1]
+        self.assertEqual(beta["internal_dns"], "192.0.2.53")
+        self.assertEqual(beta["routes"], [{"type": "domain", "value": "app.example.com"}])
+        self.assertEqual(beta["resource_setup"]["destination"]["port"], 443)
+        self.assertEqual(beta["services"][0]["name"], "Operations portal")
+        self.assertTrue(saved.json()["service"]["routing_complete"])
+        self.assertEqual(invalid.status_code, 422)
+
     async def test_explicit_transfer_and_remove_are_persisted(self):
         transfer = await self.client.post(
             "/api/v1/vpns/beta/routes",

@@ -24,6 +24,10 @@ import type {
   RouteInput,
   RouteApplyStatus,
   RouteChangeReview,
+  ResourceSetupPreview,
+  ResourceSetupRequest,
+  ResourceSetupSaveResult,
+  ResourceTestResult,
   RoutingHistoryPage,
   RoutingRevisionDiff,
   RouteValue,
@@ -328,6 +332,18 @@ export class TunnelBoardClient {
 
   convertLegacyServices(client: string): Promise<{ items: FavoriteService[] }> {
     return this.request('convert_legacy_services', { client });
+  }
+
+  previewFirstResource(client: string, input: ResourceSetupRequest): Promise<ResourceSetupPreview> {
+    return this.request('preview_first_resource', { client, ...input });
+  }
+
+  saveFirstResource(client: string, input: ResourceSetupRequest): Promise<ResourceSetupSaveResult> {
+    return this.request('save_first_resource', { client, ...input });
+  }
+
+  testFirstResource(client: string, destination: string, port: number): Promise<ResourceTestResult> {
+    return this.request('test_first_resource', { client, destination, port });
   }
 
   async openShell(client: string): Promise<ShellConnection> {

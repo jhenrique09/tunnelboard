@@ -15,6 +15,7 @@ from .application import TunnelBoardApplication
 from .application_models import (
     CreateVpnInput,
     FavoriteServiceInput,
+    FirstResourceSetupInput,
     ImportConnectionsInput,
     RouteEditInput,
     RouteInput,
@@ -113,6 +114,9 @@ class DesktopBridge:
             "favorite_service_action": self._favorite_service_action,
             "preview_legacy_service_conversion": self._preview_legacy_service_conversion,
             "convert_legacy_services": self._convert_legacy_services,
+            "preview_first_resource": self._preview_first_resource,
+            "save_first_resource": self._save_first_resource,
+            "test_first_resource": self._test_first_resource,
             "service_logs": self._service_logs,
             "create_vpn": self._create_vpn,
             "update_vpn": self._update_vpn,
@@ -792,6 +796,61 @@ class DesktopBridge:
             end=self._string(payload["end"], "end", 45) if payload.get("end") is not None else None,
             alias=self._string(payload["alias"], "alias", 253) if payload.get("alias") is not None else None,
             transfer=self._boolean(payload.get("transfer"), "transfer"),
+        )
+
+    def _first_resource(self, payload: dict[str, Any]) -> tuple[str, FirstResourceSetupInput]:
+        allowed = {
+            "client", "route", "destination", "destination_port", "internal_dns", "service"
+        }
+        if set(payload) - allowed:
+            raise TunnelBoardError("resource setup contains unsupported fields")
+        route_value = payload.get("route")
+        if not isinstance(route_value, dict):
+            raise TunnelBoardError("resource setup route is required")
+        destination = payload.get("destination")
+        internal_dns = payload.get("internal_dns")
+        service = payload.get("service")
+        if destination is not None and not isinstance(destination, str):
+            raise TunnelBoardError("destination must be text")
+        if internal_dns is not None and not isinstance(internal_dns, str):
+            raise TunnelBoardError("internal_dns must be text")
+        if service is not None and not isinstance(service, dict):
+            raise TunnelBoardError("service must be an object")
+        if service is not None and set(service) - {
+            "name", "protocol", "host", "port", "path", "action",
+            "probe_interval_seconds", "routing_pending",
+        }:
+            raise TunnelBoardError("service payload is invalid")
+        port = payload.get("destination_port")
+        return (
+            self._string(payload.get("client"), "client", 63),
+            FirstResourceSetupInput(
+                route=self._route(route_value),
+                destination=destination,
+                destination_port=(
+                    self._integer(port, "destination_port", 0, 1, 65535)
+                    if port is not None else None
+                ),
+                internal_dns=internal_dns,
+                service=self._service_input(service) if service is not None else None,
+            ),
+        )
+
+    def _preview_first_resource(self, payload):
+        client, request = self._first_resource(payload)
+        return self.application.preview_first_resource(client, request)
+
+    def _save_first_resource(self, payload):
+        client, request = self._first_resource(payload)
+        return self.application.save_first_resource(client, request)
+
+    def _test_first_resource(self, payload):
+        if set(payload) != {"client", "destination", "port"}:
+            raise TunnelBoardError("resource setup test fields are invalid")
+        return self.application.test_first_resource(
+            self._string(payload.get("client"), "client", 63),
+            self._string(payload.get("destination"), "destination", 2048),
+            self._integer(payload.get("port"), "port", 0, 1, 65535),
         )
 
     def _add_route(self, payload):

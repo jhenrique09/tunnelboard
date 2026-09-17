@@ -19,6 +19,7 @@
     ondebug,
     onconfigure,
     onorganize,
+    onsetup,
     onremove,
     onservicesave,
     onserviceremove,
@@ -37,6 +38,7 @@
     ondebug: (vpn: VpnSummary) => void;
     onconfigure: (vpn: VpnSummary) => void;
     onorganize: (vpn: VpnSummary) => void;
+    onsetup: (vpn: VpnSummary) => void;
     onremove: (vpn: VpnSummary) => void;
     onservicesave: (vpn: VpnSummary, service: FavoriteService | null, value: FavoriteServiceInput) => void;
     onserviceremove: (vpn: VpnSummary, service: FavoriteService) => void;
@@ -101,6 +103,10 @@
     <div><dt>{t('card_uptime')}</dt><dd>{uptime(vpn.connected_since)}</dd></div>
     <div><dt>{t('card_disconnects')}</dt><dd>{formatNumber(vpn.restart_count)}</dd></div>
   </dl>
+
+  {#if vpn.resource_setup.state !== 'verified'}
+    <button class="setup-action" disabled={busy} onclick={() => onsetup(vpn)}>{t('resource_setup_finish')}</button>
+  {/if}
 
   <div class="routes-heading">
     <h3>{t('card_routes')}</h3>
@@ -183,6 +189,7 @@
   .facts div { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; }
   dt { color: var(--ink3); font-size: 0.8rem; }
   dd { margin: 0; color: var(--ink); font-family: "Google Sans Code", ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.8rem; font-variant-numeric: tabular-nums; text-align: right; }
+  .setup-action { margin-top: 1.25rem; padding: .65rem .8rem; border: 1px solid var(--line2); border-radius: 8px; color: var(--acc); background: var(--sunk); text-align: left; }
   .routes-heading { display: flex; align-items: baseline; justify-content: space-between; margin-top: 1.65rem; }
   .routes-heading h3 { font-size: 0.94rem; }
   .routes-heading button, .footer-actions button { padding: 0; border: 0; color: var(--acc); background: transparent; font-size: 0.8rem; }

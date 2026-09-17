@@ -105,6 +105,7 @@
   let logReason = $state('');
   let showServiceLogs = $state(false);
   let showWizard = $state(false);
+  let resourceSetupVpn = $state<VpnSummary | null>(null);
   let transferMode = $state<'export' | 'import' | null>(null);
   let drivers = $state<DriverInfo[]>([]);
   let hostTun = $state<HostTunProvider | null>(null);
@@ -1171,8 +1172,7 @@
     applyRoutes(!hasPendingRoutes);
   }
 
-  async function vpnCreated() {
-    showWizard = false;
+  async function vpnCreated(_name: string) {
     await load();
   }
 
@@ -1671,6 +1671,7 @@
                                 onaction={runAction}
                                 onconfigure={(item) => (vpnToConfigure = item)}
                                 onorganize={(item) => (vpnToOrganize = item)}
+                                onsetup={(item) => (resourceSetupVpn = item)}
                                 onfavorite={toggleFavorite}
                                 onremove={(item) => (vpnToRemove = item)}
                                 onsignin={(item) => { hiddenChallenge = null; presentChallenge(item.challenge); }}
@@ -1711,6 +1712,7 @@
                                 onaction={runAction}
                                 onconfigure={(item) => (vpnToConfigure = item)}
                                 onorganize={(item) => (vpnToOrganize = item)}
+                                onsetup={(item) => (resourceSetupVpn = item)}
                                 onfavorite={toggleFavorite}
                                 onremove={(item) => (vpnToRemove = item)}
                                 onsignin={(item) => { hiddenChallenge = null; presentChallenge(item.challenge); }}
@@ -1736,6 +1738,7 @@
                   ondebug={openDiagnostics}
                   onconfigure={(item) => (vpnToConfigure = item)}
                   onorganize={(item) => (vpnToOrganize = item)}
+                  onsetup={(item) => (resourceSetupVpn = item)}
                   onremove={(item) => (vpnToRemove = item)}
                   onservicesave={saveFavoriteService}
                   onserviceremove={removeFavoriteService}
@@ -1957,8 +1960,14 @@
   @media (max-width: 640px) { .connection-list { padding: 1.25rem 0.85rem; } .overview-actions { flex-wrap: wrap; } .overview-actions small { width: 100%; } }
 </style>
 
-{#if showWizard}
-  <ConnectionWizard {client} {drivers} onclose={() => (showWizard = false)} oncreated={vpnCreated} />
+{#if showWizard || resourceSetupVpn}
+  <ConnectionWizard
+    {client}
+    {drivers}
+    resumeVpn={resourceSetupVpn}
+    onclose={() => { showWizard = false; resourceSetupVpn = null; }}
+    oncreated={vpnCreated}
+  />
 {/if}
 
 {#if transferMode}

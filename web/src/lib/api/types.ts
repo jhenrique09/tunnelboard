@@ -321,6 +321,17 @@ export interface VpnSummary {
     test_hosts: string[];
     databases: Array<{ name: string; type: string; host: string; port: number }>;
   };
+  resource_setup: {
+    state: ResourceSetupState;
+    destination: DestinationSpec | null;
+    last_test: {
+      revision_id: string;
+      destination: DestinationSpec;
+      outcome: DestinationDiagnosticOutcome;
+      tested_at: string;
+    } | null;
+    last_test_current: boolean;
+  };
 }
 
 export type FavoriteServiceProtocol = 'http' | 'https' | 'ssh' | 'tcp';
@@ -461,6 +472,55 @@ export interface RouteInput {
   end?: string;
   alias?: string;
   transfer?: boolean;
+}
+
+export type ResourceSetupState =
+  | 'needs_destination'
+  | 'routes_pending'
+  | 'ready_to_test'
+  | 'verified'
+  | 'configured_unverified';
+
+export interface ResourceSetupRequest {
+  route: RouteInput;
+  destination?: string | null;
+  destination_port?: number | null;
+  internal_dns?: string | null;
+  service?: FavoriteServiceInput | null;
+}
+
+export interface ResourceSetupPreview {
+  client: string;
+  routes: RouteValue[];
+  conflicts: Array<{ code: string; requested: string; owner: string; existing: string }>;
+  local_overlaps: Array<{ route: string; local_network: string }>;
+  destination: DestinationSpec | null;
+  internal_dns: string | null;
+  changed_fields: string[];
+  testable: boolean;
+}
+
+export interface ResourceSetupSaveResult {
+  client: string;
+  revision_id: string;
+  added: Array<{ connection: string; route: RouteValue }>;
+  removed: Array<{ connection: string; route: RouteValue }>;
+  transfers: Array<{ route: RouteValue; from_connection: string; to_connection: string }>;
+  destination: DestinationSpec | null;
+  internal_dns: string | null;
+  service: FavoriteService | null;
+  activation_pending: boolean;
+}
+
+export interface ResourceTestResult {
+  diagnosis: DestinationDiagnosis;
+  verification: {
+    revision_id: string;
+    destination: DestinationSpec;
+    outcome: DestinationDiagnosticOutcome;
+    tested_at: string;
+  } | null;
+  current_revision: boolean;
 }
 
 export type CredentialUpdate = 'keep' | 'replace' | 'remove';

@@ -540,6 +540,8 @@ def parse_clients(items: list[Any]) -> tuple[Client, ...]:
                 )
             group_names[folded_group] = group
 
+        validate_resource_setup(item.get("resource_setup"), label)
+
         index = item.get("index")
         if not isinstance(index, int) or isinstance(index, bool) or not 1 <= index <= 64000:
             raise TunnelBoardError(f"{label}.index must be an integer between 1 and 64000")
@@ -841,6 +843,67 @@ def is_ip_address(value: str) -> bool:
         return True
     except ValueError:
         return False
+
+
+def validate_resource_setup(value: object, label: str) -> None:
+    """Validate durable first-resource metadata without treating it as a wizard cursor."""
+    if value is None:
+        return
+    setup = require_object(value, f"{label}.resource_setup")
+    if set(setup) != {"destination"}:
+        raise TunnelBoardError(f"{label}.resource_setup must contain only destination")
+    destination = require_object(
+        setup.get("destination"), f"{label}.resource_setup.destination"
+    )
+    expected = {"input_kind", "host", "port", "scheme", "display_target"}
+    if set(destination) != expected:
+        raise TunnelBoardError(f"{label}.resource_setup.destination fields are invalid")
+    kind = destination.get("input_kind")
+    if kind not in {"domain", "ip", "url"}:
+        raise TunnelBoardError(f"{label}.resource_setup.destination.input_kind is invalid")
+    host = require_string(
+        destination.get("host"), f"{label}.resource_setup.destination.host"
+    )
+    try:
+        normalized_host = str(ipaddress.ip_address(host))
+    except ValueError:
+        normalized_host = normalized_domain(
+            host, f"{label}.resource_setup.destination.host"
+        )
+    if normalized_host != host:
+        raise TunnelBoardError(
+            f"{label}.resource_setup.destination.host must be normalized"
+        )
+    if kind == "ip" and not is_ip_address(host):
+        raise TunnelBoardError(
+            f"{label}.resource_setup.destination.host must be an IP address"
+        )
+    if kind == "domain" and is_ip_address(host):
+        raise TunnelBoardError(
+            f"{label}.resource_setup.destination.host must be a domain"
+        )
+    port = destination.get("port")
+    if port is not None and (
+        not isinstance(port, int) or isinstance(port, bool) or not 1 <= port <= 65_535
+    ):
+        raise TunnelBoardError(
+            f"{label}.resource_setup.destination.port must be null or between 1 and 65535"
+        )
+    scheme = destination.get("scheme")
+    if (kind == "url" and scheme not in {"http", "https"}) or (
+        kind != "url" and scheme is not None
+    ):
+        raise TunnelBoardError(f"{label}.resource_setup.destination.scheme is invalid")
+    display = require_string(
+        destination.get("display_target"),
+        f"{label}.resource_setup.destination.display_target",
+    )
+    if len(display.encode("utf-8")) > 2_048 or any(
+        ord(character) < 32 or ord(character) == 127 for character in display
+    ):
+        raise TunnelBoardError(
+            f"{label}.resource_setup.destination.display_target is invalid"
+        )
 
 
 def validate_domain_overlap(clients: Sequence[Client]) -> None:

@@ -18,7 +18,7 @@ from typing import Callable, Mapping
 from tunnelboard_tunnel_contract import Challenge, ContractError, Observation
 
 from .app_paths import ApplicationPaths, DEFAULT_PATHS, RuntimeEnvironment
-from .application_models import CreateVpnInput, FavoriteServiceInput, ImportConnectionsInput, RouteEditInput, RouteInput, UpdateVpnInput, UploadedFile
+from .application_models import CreateVpnInput, FavoriteServiceInput, FirstResourceSetupInput, ImportConnectionsInput, RouteEditInput, RouteInput, UpdateVpnInput, UploadedFile
 from .auth import AuthCoordinator, challenge_view
 from .build import ensure_image, image_trust
 from .clients import (
@@ -52,6 +52,7 @@ from .diagnostics import ContainerDiagnosticService
 from .destination_diagnostics import (
     DestinationDiagnosticService,
     default_destination_diagnostic_service,
+    parse_destination,
 )
 from .drivers import catalogue, driver_for, resolve_driver_kind
 from .drivers import trust as driver_trust
@@ -69,6 +70,12 @@ from .preferences import PreferenceService
 from .route_activation import RouteActivationCoordinator
 from .route_apply import RouteApplyService
 from .route_review import RouteChangeReviewService
+from .resource_setup import (
+    FirstResourceSetupService,
+    ResourceVerificationStore,
+    derive_resource_setup_state,
+    setup_metadata,
+)
 from .routing_history import RoutingHistoryError, RoutingHistoryStore, UnavailableRoutingHistoryStore
 from .routes import RouteService, client_routes
 from .service_probes import ServiceProbeScheduler, ServiceProbeStateStore, default_service_probe_service
@@ -232,6 +239,8 @@ class TunnelBoardApplication:
         image_builder=ensure_image,
         diagnostic_service: ContainerDiagnosticService | None = None,
         destination_diagnostic_service: DestinationDiagnosticService | None = None,
+        first_resource_setup_service: FirstResourceSetupService | None = None,
+        resource_verification_store: ResourceVerificationStore | None = None,
         notification_sink: NotificationSink | None = None,
         status_sink: StatusSink | None = None,
         activity_sink: ActivitySink | None = None,
@@ -383,6 +392,15 @@ class TunnelBoardApplication:
             credential_store=self.credential_store,
             provider_info=self.host_tun_provider_info,
             route_status=lambda: self.route_apply.status(self.config_path).to_dict(),
+        )
+        self.first_resource_setup = first_resource_setup_service or FirstResourceSetupService(
+            self.repository,
+            self.routing_history,
+            pending=lambda: self.route_apply.status(self.config_path).pending,
+            favorite_services=self.favorite_services,
+        )
+        self.resource_verifications = (
+            resource_verification_store or ResourceVerificationStore(paths.database)
         )
         if baseline is not None and not baseline_existed:
             try:
@@ -795,9 +813,26 @@ class TunnelBoardApplication:
         settings = load_settings(self.config_path)
         runtime, observations, current_states = self._observe_connections(settings)
         pending_clients = set(self.route_apply.pending_clients(self.config_path))
+        document = self.repository.read()
+        current_revision = self.repository.initialize_history()
         items = []
         for client in settings.clients:
             state = current_states[client.name]
+            has_services = bool(client.services)
+            metadata = setup_metadata(document, client.name)
+            destination = metadata.get("destination") if metadata else None
+            if destination is None and client.services:
+                service = client.services[0]
+                destination = parse_destination(service.host, service.port).to_dict()
+            last_test = self.resource_verifications.latest(client.name)
+            setup_state, test_is_current = derive_resource_setup_state(
+                route_count=len(client.routes),
+                has_services=has_services,
+                routes_pending=client.name in pending_clients,
+                destination=destination,
+                last_test=last_test,
+                current_revision_id=current_revision.id if current_revision else None,
+            )
             items.append(
                 {
                     "id": client.name,
@@ -849,6 +884,12 @@ class TunnelBoardApplication:
                             }
                             for database in client.databases
                         ],
+                    },
+                    "resource_setup": {
+                        "state": setup_state,
+                        "destination": destination,
+                        "last_test": last_test,
+                        "last_test_current": test_is_current,
                     },
                 }
             )
@@ -973,6 +1014,44 @@ class TunnelBoardApplication:
         finally:
             with self._destination_diagnostic_lock:
                 self._destination_diagnostic_cancellations.pop(client, None)
+
+    def preview_first_resource(
+        self, client: str, request: FirstResourceSetupInput
+    ) -> dict[str, object]:
+        self.selected_client(client)
+        return self.first_resource_setup.preview(client, request)
+
+    def save_first_resource(
+        self, client: str, request: FirstResourceSetupInput
+    ) -> dict[str, object]:
+        self.selected_client(client)
+        result = self.first_resource_setup.save(client, request)
+        if request.service is not None:
+            self.service_probe_scheduler.refresh()
+        return result
+
+    def test_first_resource(
+        self, client: str, destination: str, port: int
+    ) -> dict[str, object]:
+        before = self.repository.initialize_history()
+        if before is None:
+            raise TunnelBoardError("routing history is unavailable")
+        diagnosis = self.diagnose_destination(client, destination, port)
+        after = self.repository.initialize_history()
+        current = after is not None and before.id == after.id
+        verification = None
+        if current:
+            verification = self.resource_verifications.record(
+                client,
+                before.id,
+                diagnosis.get("destination", {}),
+                str(diagnosis.get("outcome", "inconclusive")),
+            )
+        return {
+            "diagnosis": diagnosis,
+            "verification": verification,
+            "current_revision": current,
+        }
 
     def cancel_destination_diagnostic(self, client: str) -> dict[str, bool]:
         self.selected_client(client)

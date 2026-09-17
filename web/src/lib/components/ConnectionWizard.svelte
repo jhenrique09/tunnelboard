@@ -4,7 +4,7 @@
 
   import { onDestroy } from 'svelte';
   import { TunnelBoardClient } from '$lib/api/client';
-  import type { AuthChallenge, AuthMethod, DriverInfo, OperationRecord } from '$lib/api/types';
+  import type { AuthChallenge, AuthMethod, DriverInfo, OperationRecord, VpnSummary } from '$lib/api/types';
   import { userFacingError } from '$lib/userError';
   import { formatList, formatMessage, formatNumber, t } from '$lib/i18n';
   import {
@@ -17,17 +17,20 @@
   } from '$lib/vpnTypes';
   import AuthChallengeDialog from './AuthChallengeDialog.svelte';
   import ComposeLogsDialog from './ComposeLogsDialog.svelte';
+  import ResourceSetupDialog from './ResourceSetupDialog.svelte';
 
   let {
     client,
     drivers = [],
     onclose,
-    oncreated
+    oncreated,
+    resumeVpn = null
   }: {
     client: TunnelBoardClient;
     drivers?: DriverInfo[];
     onclose: () => void;
-    oncreated: () => void;
+    oncreated: (name: string) => void | Promise<void>;
+    resumeVpn?: VpnSummary | null;
   } = $props();
 
   let step = $state(1);
@@ -59,6 +62,14 @@
   // result permits closing only, since recreating may also duplicate a saved entry.
   let persisted = $state<boolean | null>(false);
   let active = true;
+  let resourceVpn = $state<VpnSummary | null>(null);
+  let resumeInitialized = false;
+  $effect(() => {
+    if (!resumeInitialized) {
+      resourceVpn = resumeVpn;
+      resumeInitialized = true;
+    }
+  });
 
   const method = $derived<AuthMethod>(
     methods.includes(authentication as AuthMethod)
@@ -156,10 +167,10 @@
     supportFiles = Array.from(input.files ?? []);
   }
 
-  function close() {
+  async function close() {
     password = '';
-    if (persisted) oncreated();
-    else onclose();
+    if (persisted) await oncreated(name);
+    onclose();
   }
 
   function driverConfig(): Record<string, string | number> {
@@ -189,7 +200,8 @@
       if (operation.status === 'succeeded') {
         password = '';
         challenge = null;
-        oncreated();
+        await oncreated(name);
+        resourceVpn = (await client.vpns()).find((item) => item.id === name) ?? null;
         return;
       }
       if (operation.status === 'failed') {
@@ -262,6 +274,12 @@
   }
 </script>
 
+{#if resourceVpn}
+  <ResourceSetupDialog vpn={resourceVpn} {client} {onclose} onchanged={async () => {
+    await oncreated(resourceVpn!.id);
+    resourceVpn = (await client.vpns()).find((item) => item.id === resourceVpn!.id) ?? resourceVpn;
+  }} />
+{:else}
 <div class="scrim" role="presentation">
   <div class="wizard" role="dialog" aria-modal="true" aria-labelledby="wizard-title">
     <div class="progress" aria-hidden="true"><span style:width={`${step * 25}%`}></span></div>
@@ -432,6 +450,7 @@
     </footer>
   </div>
 </div>
+{/if}
 
 {#if challenge}
   <AuthChallengeDialog

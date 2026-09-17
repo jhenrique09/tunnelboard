@@ -28,6 +28,7 @@ class StubApplication:
         self.status_after = None
         self.destination_diagnostic = None
         self.destination_cancelled = None
+        self.resource_setup_calls = []
 
     def system_info(self, *, transport):
         return {"transport": transport, "api_version": "v1"}
@@ -76,6 +77,18 @@ class StubApplication:
     def cancel_destination_diagnostic(self, client):
         self.destination_cancelled = client
         return {"cancelled": True}
+
+    def preview_first_resource(self, client, request):
+        self.resource_setup_calls.append(("preview", client, request))
+        return {"client": client, "routes": [{"kind": request.route.kind, "value": request.route.value}]}
+
+    def save_first_resource(self, client, request):
+        self.resource_setup_calls.append(("save", client, request))
+        return {"client": client, "activation_pending": True}
+
+    def test_first_resource(self, client, destination, port):
+        self.resource_setup_calls.append(("test", client, destination, port))
+        return {"current_revision": True}
 
 
 class DesktopBridgeTestCase(unittest.TestCase):
@@ -290,6 +303,53 @@ class DesktopBridgeTestCase(unittest.TestCase):
         self.assertTrue(cancelled["result"]["cancelled"])
         self.assertEqual(self.application.destination_cancelled, "customer-a")
         self.assertFalse(refused["ok"])
+
+    def test_resource_setup_operations_are_allowlisted_and_reject_extra_fields(self):
+        payload = {
+            "client": "customer-a",
+            "route": {"kind": "domain", "value": "app.example.com", "transfer": False},
+            "destination": "app.example.com",
+            "destination_port": 443,
+            "internal_dns": "192.0.2.53",
+            "service": {
+                "name": "Operations portal",
+                "protocol": "https",
+                "host": "app.example.com",
+                "port": 443,
+                "path": "/status",
+                "action": "open",
+                "probe_interval_seconds": None,
+                "routing_pending": False,
+            },
+        }
+        preview = self.bridge.invoke(
+            self.session.token, self.correlation, "preview_first_resource", payload
+        )
+        saved = self.bridge.invoke(
+            self.session.token, self.correlation, "save_first_resource", payload
+        )
+        tested = self.bridge.invoke(
+            self.session.token,
+            self.correlation,
+            "test_first_resource",
+            {"client": "customer-a", "destination": "app.example.com", "port": 443},
+        )
+        refused = self.bridge.invoke(
+            self.session.token,
+            self.correlation,
+            "preview_first_resource",
+            {**payload, "repository": "exposed"},
+        )
+
+        self.assertTrue(preview["ok"])
+        self.assertTrue(saved["result"]["activation_pending"])
+        self.assertTrue(tested["result"]["current_revision"])
+        self.assertFalse(refused["ok"])
+        self.assertEqual(
+            self.application.resource_setup_calls[0][2].service.name,
+            "Operations portal",
+        )
+        self.assertEqual([item[0] for item in self.application.resource_setup_calls], ["preview", "save", "test"])
 
     def test_unexpected_desktop_failure_is_generic_to_the_ui_and_keeps_a_stack_trace(self):
         self.bridge._operations["system"] = lambda _payload: (_ for _ in ()).throw(

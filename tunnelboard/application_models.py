@@ -91,3 +91,12 @@ class FavoriteServiceInput:
             "probe_interval_seconds": self.probe_interval_seconds,
             "routing_pending": self.routing_pending,
         }
+
+
+@dataclass(frozen=True)
+class FirstResourceSetupInput:
+    route: RouteInput
+    destination: str | None = None
+    destination_port: int | None = None
+    internal_dns: str | None = None
+    service: FavoriteServiceInput | None = None

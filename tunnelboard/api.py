@@ -21,7 +21,7 @@ from starlette.staticfiles import StaticFiles
 
 from .app_paths import ApplicationPaths, DEFAULT_PATHS
 from .application import API_VERSION, TunnelBoardApplication, validated_driver_options
-from .application_models import CreateVpnInput, FavoriteServiceInput, ImportConnectionsInput, RouteEditInput, RouteInput, UpdateVpnInput, UploadedFile
+from .application_models import CreateVpnInput, FavoriteServiceInput, FirstResourceSetupInput, ImportConnectionsInput, RouteEditInput, RouteInput, UpdateVpnInput, UploadedFile
 from .clients import MAX_BUNDLE_BYTES, MAX_PROFILE_BYTES, MAX_SUPPORT_FILES
 from .containers import DEFAULT_LOG_TAIL, MAX_LOG_TAIL, ContainerService
 from .core import DEFAULT_CONFIG
@@ -125,6 +125,28 @@ class FavoriteServiceRequest(BaseModel):
 class FavoriteServiceOrderRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     service_ids: list[str] = Field(max_length=256)
+
+
+class FirstResourceSetupRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    route: RouteRequest
+    destination: str | None = Field(default=None, max_length=2048)
+    destination_port: int | None = Field(default=None, ge=1, le=65535)
+    internal_dns: str | None = Field(default=None, max_length=45)
+    service: FavoriteServiceRequest | None = None
+
+    def to_input(self) -> FirstResourceSetupInput:
+        return FirstResourceSetupInput(
+            route=RouteInput(**self.route.model_dump()),
+            destination=self.destination,
+            destination_port=self.destination_port,
+            internal_dns=self.internal_dns,
+            service=(
+                FavoriteServiceInput(**self.service.model_dump())
+                if self.service is not None
+                else None
+            ),
+        )
 
 
 class ApplicationPreferencesRequest(BaseModel):
@@ -511,6 +533,25 @@ def create_app(
     @app.delete(f"/api/{API_VERSION}/vpns/{{client}}/destination-diagnostics")
     def cancel_destination_diagnostic(client: str):
         return domain.cancel_destination_diagnostic(client)
+
+    @app.post(f"/api/{API_VERSION}/vpns/{{client}}/resource-setup/preview")
+    def preview_first_resource(client: str, payload: FirstResourceSetupRequest):
+        return domain.preview_first_resource(client, payload.to_input())
+
+    @app.post(f"/api/{API_VERSION}/vpns/{{client}}/resource-setup")
+    def save_first_resource(client: str, payload: FirstResourceSetupRequest):
+        return domain.save_first_resource(client, payload.to_input())
+
+    @app.post(f"/api/{API_VERSION}/vpns/{{client}}/resource-setup/test")
+    async def test_first_resource(client: str, payload: DestinationDiagnosticRequest):
+        if payload.port is None:
+            raise TunnelBoardError("resource setup tests require a port")
+        return await asyncio.to_thread(
+            domain.test_first_resource,
+            client,
+            payload.destination,
+            payload.port,
+        )
 
     @app.websocket(f"/api/{API_VERSION}/vpns/{{client}}/shell")
     async def container_shell(websocket: WebSocket, client: str):
