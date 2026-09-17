@@ -172,13 +172,15 @@ class LifecycleController:
         except (OSError, TunnelBoardError) as error:
             failures.append(f"container stop: {error}")
             self._diagnose(f"The VPN container stop command failed: {error}")
+        containers_stopped = True
         try:
             containers.wait_stopped(settings, settings.clients)
         except (OSError, TunnelBoardError) as error:
+            containers_stopped = False
             failures.append(f"container verification: {error}")
             self._diagnose(f"VPN container shutdown verification failed: {error}")
-            self._raise_failures(failures)
-        self._diagnose("All configured VPN containers are stopped.")
+        if containers_stopped:
+            self._diagnose("All configured VPN containers are stopped.")
         try:
             self._diagnose("Stopping the native sing-box routing service.")
             self.provider_factory(settings).deactivate()

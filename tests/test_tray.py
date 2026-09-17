@@ -149,7 +149,7 @@ class LifecycleControllerTestCase(unittest.TestCase):
         self.assertEqual(containers.calls, [])
         self.assertEqual(provider.calls, 1)
 
-    def test_stop_all_keeps_routes_while_a_container_is_running(self):
+    def test_stop_all_stops_routing_even_while_a_container_is_running(self):
         controller, containers, provider = self.make_controller(failing=("alpha",))
 
         with self.assertRaisesRegex(
@@ -161,7 +161,7 @@ class LifecycleControllerTestCase(unittest.TestCase):
         self.assertEqual(containers.calls, [])
         self.assertEqual(containers.stop_many_calls, [("alpha", "beta")])
         self.assertEqual(containers.wait_calls, 1)
-        self.assertEqual(provider.calls, 0)
+        self.assertEqual(provider.calls, 1)
 
     def test_stop_all_reports_routing_failure_after_every_container_is_down(self):
         controller, containers, provider = self.make_controller(
