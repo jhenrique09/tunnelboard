@@ -266,6 +266,7 @@
   "logs_connection_tail": "Last {count} lines per service · tunnel + socks",
   "logs_reading": "Reading…",
   "logs_refresh": "Refresh",
+  "logs_scroll_bottom": "Go to latest",
   "logs_connection_reading": "Reading local Compose logs…",
   "logs_connection_empty": "No Compose logs are available for this VPN yet.",
   "logs_local_notice": "Logs stay on this machine and are read only while this panel is open.",

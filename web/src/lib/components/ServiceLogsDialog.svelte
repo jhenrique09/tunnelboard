@@ -3,7 +3,7 @@
   // SPDX-License-Identifier: GPL-3.0-or-later
 
   import { onMount, tick } from 'svelte';
-  import { RefreshCw, X } from '@lucide/svelte';
+  import { ArrowDownToLine, RefreshCw, X } from '@lucide/svelte';
   import type { TunnelBoardClient } from '$lib/api/client';
   import type { NativeServiceLogs } from '$lib/api/types';
   import { userFacingError } from '$lib/userError';
@@ -28,16 +28,25 @@
   });
   const MINIMUM_REFRESH_DURATION_MS = 1_000;
 
+  async function scrollToBottom() {
+    await tick();
+    await new Promise<void>((resolve) => {
+      window.requestAnimationFrame(() => {
+        window.requestAnimationFrame(() => {
+          if (outputElement) outputElement.scrollTop = outputElement.scrollHeight;
+          resolve();
+        });
+      });
+    });
+  }
+
   async function refresh() {
     const startedAt = Date.now();
     loading = true;
     error = '';
     try {
       logs = await client.serviceLogs();
-      await tick();
-      if (outputElement) {
-        outputElement.scrollTop = outputElement.scrollHeight;
-      }
+      void scrollToBottom();
     } catch (reason) {
       error = userFacingError(reason, t('logs_service_read_failed'));
     } finally {
@@ -68,10 +77,16 @@
 
     <div class="toolbar">
       <span>{t('logs_service_tail', { count: formatNumber(logs?.tail ?? 500) })}</span>
-      <button class="button secondary" disabled={loading} aria-busy={loading} onclick={refresh}>
-        <span class="refresh-icon" class:spinning={loading}><RefreshCw size={14} /></span>
-        {loading ? t('logs_reading') : t('logs_refresh')}
-      </button>
+      <div class="toolbar-actions">
+        <button class="button secondary" disabled={!logs} onclick={() => void scrollToBottom()}>
+          <ArrowDownToLine size={14} />
+          {t('logs_scroll_bottom')}
+        </button>
+        <button class="button secondary" disabled={loading} aria-busy={loading} onclick={refresh}>
+          <span class="refresh-icon" class:spinning={loading}><RefreshCw size={14} /></span>
+          {loading ? t('logs_reading') : t('logs_refresh')}
+        </button>
+      </div>
     </div>
 
     <div class="output" aria-live="polite" aria-busy={loading} bind:this={outputElement}>
@@ -98,6 +113,7 @@
   .dialog { display: grid; grid-template-rows: auto auto minmax(12rem, 1fr) auto; width: min(72rem, 100%); max-height: calc(100vh - 3.5rem); overflow: hidden; }
   header, footer, .toolbar { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
   .toolbar { padding: 0.75rem 1.75rem; border-block: 1px solid var(--line); background: var(--sunk); }
+  .toolbar-actions { display: flex; align-items: center; gap: 0.5rem; }
   .toolbar span, footer small { color: var(--ink3); font-size: 0.76rem; }
   .toolbar .button { min-height: 2rem; padding: 0.35rem 0.65rem; }
   .refresh-icon { display: inline-flex; }
@@ -110,6 +126,8 @@
   @media (prefers-reduced-motion: reduce) { .refresh-icon.spinning { animation: none; } }
   @media (max-width: 640px) {
     .dialog { max-height: calc(100vh - 1.5rem); }
+    .toolbar { align-items: flex-start; flex-direction: column; }
+    .toolbar-actions { width: 100%; flex-wrap: wrap; }
     footer { align-items: flex-start; flex-direction: column; }
   }
 </style>

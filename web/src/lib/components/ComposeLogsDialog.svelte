@@ -2,8 +2,8 @@
   // SPDX-FileCopyrightText: 2026 José Henrique
   // SPDX-License-Identifier: GPL-3.0-or-later
 
-  import { onMount } from 'svelte';
-  import { X } from '@lucide/svelte';
+  import { onMount, tick } from 'svelte';
+  import { ArrowDownToLine, X } from '@lucide/svelte';
   import type { TunnelBoardClient } from '$lib/api/client';
   import type { ComposeLogs } from '$lib/api/types';
   import { userFacingError } from '$lib/userError';
@@ -24,12 +24,26 @@
   let logs = $state<ComposeLogs | null>(null);
   let loading = $state(false);
   let error = $state('');
+  let outputElement: HTMLDivElement | undefined;
+
+  async function scrollToBottom() {
+    await tick();
+    await new Promise<void>((resolve) => {
+      window.requestAnimationFrame(() => {
+        window.requestAnimationFrame(() => {
+          if (outputElement) outputElement.scrollTop = outputElement.scrollHeight;
+          resolve();
+        });
+      });
+    });
+  }
 
   async function refresh() {
     loading = true;
     error = '';
     try {
       logs = await client.logs(vpnName);
+      void scrollToBottom();
     } catch (reason) {
       error = userFacingError(reason, t('logs_connection_read_failed'));
     } finally {
@@ -63,12 +77,18 @@
 
     <div class="toolbar">
       <span>{t('logs_connection_tail', { count: formatNumber(logs?.tail ?? 500) })}</span>
-      <button class="button secondary" disabled={loading} onclick={refresh}>
-        {loading ? t('logs_reading') : t('logs_refresh')}
-      </button>
+      <div class="toolbar-actions">
+        <button class="button secondary" disabled={!logs} onclick={() => void scrollToBottom()}>
+          <ArrowDownToLine size={14} />
+          {t('logs_scroll_bottom')}
+        </button>
+        <button class="button secondary" disabled={loading} onclick={refresh}>
+          {loading ? t('logs_reading') : t('logs_refresh')}
+        </button>
+      </div>
     </div>
 
-    <div class="output" aria-live="polite" aria-busy={loading}>
+    <div class="output" aria-live="polite" aria-busy={loading} bind:this={outputElement}>
       {#if error}
         <p class="error" role="alert">{error}</p>
       {:else if loading && !logs}
@@ -90,6 +110,7 @@
   .dialog { display: grid; grid-template-rows: auto auto auto minmax(12rem, 1fr) auto; width: min(72rem, 100%); max-height: calc(100vh - 3.5rem); overflow: hidden; }
   header, footer, .toolbar { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
   .toolbar { padding: 0.75rem 1.75rem; border-block: 1px solid var(--line); background: var(--sunk); }
+  .toolbar-actions { display: flex; align-items: center; gap: 0.5rem; }
   .failure-context { margin: 0 1.75rem 1rem; padding: 0.85rem 1rem; border-radius: 10px; background: color-mix(in srgb, var(--danger) 7%, transparent); }
   .failure-context strong { color: var(--danger); font-size: 0.8rem; }
   .failure-context p { margin: 0.3rem 0 0; color: var(--ink2); font-size: 0.78rem; line-height: 1.45; cursor: text; user-select: text; -webkit-user-select: text; }
@@ -102,6 +123,8 @@
   .error { color: var(--coral); }
   @media (max-width: 640px) {
     .dialog { max-height: calc(100vh - 1.5rem); }
+    .toolbar { align-items: flex-start; flex-direction: column; }
+    .toolbar-actions { width: 100%; flex-wrap: wrap; }
     footer { align-items: flex-start; flex-direction: column; }
   }
 </style>
