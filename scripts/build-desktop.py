@@ -76,6 +76,7 @@ def main(arguments: list[str] | None = None) -> int:
             unsigned=options.unsigned,
             native_package_formats=options.native_package,
             webview2_bootstrapper=options.webview2_bootstrapper,
+            replace_existing=options.unsigned and options.driver_images_dir is None,
         )
     except (OSError, TunnelBoardError) as error:
         print(f"Error: {error}", file=sys.stderr)

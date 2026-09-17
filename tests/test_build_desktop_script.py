@@ -42,6 +42,7 @@ class BuildDesktopScriptTestCase(unittest.TestCase):
             unsigned=True,
             native_package_formats=[],
             webview2_bootstrapper=None,
+            replace_existing=True,
         )
 
     def test_explicit_version_and_output_directory_override_defaults(self):
@@ -64,6 +65,7 @@ class BuildDesktopScriptTestCase(unittest.TestCase):
         self.assertEqual(result, 0)
         self.assertEqual(build.call_args.kwargs["version"], "2.3.4")
         self.assertEqual(build.call_args.kwargs["output_directory"], output)
+        self.assertFalse(build.call_args.kwargs["replace_existing"])
 
     def test_native_package_options_are_forwarded(self):
         bootstrapper = ROOT / "webview2.exe"
@@ -87,6 +89,21 @@ class BuildDesktopScriptTestCase(unittest.TestCase):
         self.assertEqual(result, 0)
         self.assertEqual(build.call_args.kwargs["native_package_formats"], ["msi", "setup"])
         self.assertEqual(build.call_args.kwargs["webview2_bootstrapper"], bootstrapper)
+        self.assertTrue(build.call_args.kwargs["replace_existing"])
+
+    def test_unsigned_build_with_supplied_driver_images_preserves_release_files(self):
+        driver_images = ROOT / "driver-images"
+        with patch.object(
+            BUILD_DESKTOP,
+            "build_desktop_release",
+            return_value=ROOT / "out/manifest.json",
+        ) as build, redirect_stdout(io.StringIO()):
+            result = BUILD_DESKTOP.main(
+                ["--unsigned", "--driver-images-dir", str(driver_images)]
+            )
+
+        self.assertEqual(result, 0)
+        self.assertFalse(build.call_args.kwargs["replace_existing"])
 
     def test_frontend_version_rejects_a_missing_version(self):
         with tempfile.TemporaryDirectory() as directory:

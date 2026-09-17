@@ -1456,6 +1456,31 @@ def notarize_artifact(
     return True
 
 
+def publish_desktop_deliverables(
+    sources: Sequence[Path],
+    output_directory: Path,
+    *,
+    replace_existing: bool,
+) -> None:
+    """Publish staged desktop files, optionally replacing local build output."""
+    destinations = [output_directory / source.name for source in sources]
+    if not replace_existing:
+        occupied = next(
+            (
+                destination
+                for destination in destinations
+                if destination.exists() or destination.is_symlink()
+            ),
+            None,
+        )
+        if occupied is not None:
+            raise TunnelBoardError(
+                f"refusing to replace an existing release file: {occupied.name}"
+            )
+    for source, destination in zip(sources, destinations, strict=True):
+        os.replace(source, destination)
+
+
 def build_desktop_release(
     *,
     root: Path,
@@ -1466,6 +1491,7 @@ def build_desktop_release(
     target: DesktopTarget | None = None,
     native_package_formats: Sequence[str] = (),
     webview2_bootstrapper: Path | None = None,
+    replace_existing: bool = False,
 ) -> Path:
     """Build, smoke-test, package and verify one native desktop release."""
     selected_target = target or DesktopTarget.detect()
@@ -1485,7 +1511,7 @@ def build_desktop_release(
     output.mkdir(parents=True, exist_ok=True)
     artifact_name = f"tunnelboard-{version}-{selected_target.name}{selected_target.extension}"
     final_artifact = output / artifact_name
-    if final_artifact.exists():
+    if not replace_existing and (final_artifact.exists() or final_artifact.is_symlink()):
         raise TunnelBoardError(f"refusing to replace an existing desktop artifact: {artifact_name}")
     commit = source_commit(checkout)
     npm = shutil.which("npm.cmd" if selected_target.system == "Windows" else "npm")
@@ -1826,19 +1852,13 @@ def build_desktop_release(
             *native_package_manifests,
             *native_package_checksums,
         )
-        deliverables = [
-            *(output / sidecar.name for sidecar in sidecars),
-            *(output / result.artifact.name for result in native_results),
-        ]
-        occupied = next((path for path in deliverables if path.exists()), None)
-        if occupied is not None:
-            raise TunnelBoardError(
-                f"refusing to replace an existing release file: {occupied.name}"
-            )
-        for sidecar in sidecars:
-            shutil.copy2(sidecar, output / sidecar.name)
-        for result in native_results:
-            destination = output / result.artifact.name
-            shutil.copy2(result.artifact, destination)
-        os.replace(staged_artifact, final_artifact)
+        publish_desktop_deliverables(
+            (
+                *sidecars,
+                *(result.artifact for result in native_results),
+                staged_artifact,
+            ),
+            output,
+            replace_existing=replace_existing,
+        )
     return output / f"tunnelboard-{version}-{selected_target.name}.build-manifest.json"

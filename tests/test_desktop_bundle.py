@@ -28,6 +28,7 @@ from tunnelboard.desktop_packaging import (
     notarize_artifact,
     package_directory,
     prepare_native_routing_resources,
+    publish_desktop_deliverables,
     read_driver_manifest,
     remove_linux_bundle_rpaths,
     sbom_document,
@@ -619,6 +620,41 @@ class DesktopBundleTestCase(unittest.TestCase):
 
     def tearDown(self):
         self.temporary.cleanup()
+
+    def test_local_unsigned_publication_replaces_existing_files(self):
+        staging = self.root / "staging"
+        output = self.root / "output"
+        staging.mkdir()
+        output.mkdir()
+        sources = [staging / "artifact.zip", staging / "build-manifest.json"]
+        for source in sources:
+            source.write_text(f"new {source.name}", encoding="utf-8")
+            (output / source.name).write_text(f"old {source.name}", encoding="utf-8")
+
+        publish_desktop_deliverables(sources, output, replace_existing=True)
+
+        for source in sources:
+            self.assertFalse(source.exists())
+            self.assertEqual(
+                (output / source.name).read_text(encoding="utf-8"),
+                f"new {source.name}",
+            )
+
+    def test_release_publication_refuses_existing_files(self):
+        staging = self.root / "staging"
+        output = self.root / "output"
+        staging.mkdir()
+        output.mkdir()
+        source = staging / "artifact.zip"
+        source.write_text("new artifact", encoding="utf-8")
+        destination = output / source.name
+        destination.write_text("existing artifact", encoding="utf-8")
+
+        with self.assertRaisesRegex(TunnelBoardError, "refusing to replace"):
+            publish_desktop_deliverables([source], output, replace_existing=False)
+
+        self.assertEqual(destination.read_text(encoding="utf-8"), "existing artifact")
+        self.assertTrue(source.exists())
 
     def driver_input(self):
         directory = self.root / "downloaded-images"

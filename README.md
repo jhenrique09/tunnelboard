@@ -359,7 +359,8 @@ create a TUN interface.
 
 The default command is `python scripts/build-desktop.py --unsigned`. It reads the
 development version (`dev`) from `web/package.json` and writes artifacts to `out/`
-at the repository root. Release automation passes the numbered release explicitly
+at the repository root. Repeated local unsigned builds replace matching artifacts
+from the previous run. Release automation passes the numbered release explicitly
 through `--version`; use that option or `--output-dir` to override the local defaults.
 
 ## Continuous integration
