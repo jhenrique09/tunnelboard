@@ -14,7 +14,9 @@ runs natively in TUN mode and directs selected destinations to the correct conne
 Generated Compose configuration passes the detected host timezone to every driver,
 and every driver image includes the timezone database. Process timestamps therefore
 use the host timezone. The leading RFC 3339 timestamp shown by `docker compose logs
---timestamps` is added by Docker itself and remains in UTC with a `Z` suffix.
+--timestamps` is added by Docker itself and remains in UTC with a `Z` suffix in raw
+terminal output. TunnelBoard converts that prefix to the host timezone in its log
+dialog.
 
 TunnelBoard currently supports four versioned drivers:
 

@@ -6,10 +6,12 @@
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import threading
 import time
 from dataclasses import dataclass
+from datetime import datetime, tzinfo
 from pathlib import Path
 from typing import Callable, Mapping, Sequence
 
@@ -52,6 +54,13 @@ SOCKS_PROBE_CACHE_TTL = 10.0
 # How many consecutive inspections may fail before a container is called gone. One
 # failure can be a busy daemon; several in a row is an absent container.
 MISSING_TOLERANCE = 3
+COMPOSE_LOG_TIMESTAMP_RE = re.compile(
+    r"^(?P<prefix>.*?\|\s*)"
+    r"(?P<date>\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})"
+    r"(?P<fraction>\.\d+)?"
+    r"(?P<offset>Z|[+-]\d{2}:\d{2})"
+    r"(?P<suffix>(?:\s.*)?)$"
+)
 
 
 class DriverReportedFailure(TunnelBoardError):
@@ -63,6 +72,35 @@ class DriverReportedFailure(TunnelBoardError):
             operator_message(observation)
             or "the tunnel driver failed before becoming ready"
         )
+
+
+def localize_compose_log_timestamps(
+    output: str,
+    local_timezone: tzinfo | None = None,
+) -> str:
+    """Render runtime-owned RFC 3339 log prefixes in the host timezone."""
+
+    def localize(line: str) -> str:
+        match = COMPOSE_LOG_TIMESTAMP_RE.fullmatch(line)
+        if match is None:
+            return line
+        offset = "+00:00" if match["offset"] == "Z" else match["offset"]
+        try:
+            timestamp = datetime.fromisoformat(match["date"] + offset)
+        except ValueError:
+            return line
+        localized = timestamp.astimezone(local_timezone)
+        numeric_offset = localized.strftime("%z")
+        rendered_offset = f"{numeric_offset[:3]}:{numeric_offset[3:]}"
+        return (
+            match["prefix"]
+            + localized.strftime("%Y-%m-%dT%H:%M:%S")
+            + (match["fraction"] or "")
+            + rendered_offset
+            + match["suffix"]
+        )
+
+    return "\n".join(localize(line) for line in output.split("\n"))
 
 
 @dataclass(frozen=True)
@@ -498,7 +536,7 @@ class ContainerService:
                 (result.stderr or result.stdout or "container log read failed").strip()
             )
         parts = [part.rstrip() for part in (result.stdout, result.stderr) if part.strip()]
-        output = "\n".join(parts)
+        output = localize_compose_log_timestamps("\n".join(parts))
         if len(output) > MAX_LOG_CHARACTERS:
             output = (
                 "[Earlier Compose log output omitted by TunnelBoard]\n"

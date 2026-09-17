@@ -5,10 +5,15 @@ import json
 import subprocess
 import tempfile
 import unittest
+from datetime import timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
 
-from tunnelboard.containers import ContainerService, DriverReportedFailure
+from tunnelboard.containers import (
+    ContainerService,
+    DriverReportedFailure,
+    localize_compose_log_timestamps,
+)
 from tunnelboard.core import load_settings
 from tunnelboard.errors import TunnelBoardError
 from tunnelboard.images import record_store
@@ -91,6 +96,21 @@ class ContainerServiceTestCase(unittest.TestCase):
         (compose.parent / "config").mkdir()
         settings = load_settings(path)
         return settings, settings.clients[0]
+
+    def test_compose_log_timestamps_are_rendered_in_the_host_timezone(self):
+        output = localize_compose_log_timestamps(
+            "tunnelboard-alpha | "
+            "2026-09-17T19:12:23.120524710Z [driver] connected\n"
+            "untimestamped diagnostic",
+            timezone(timedelta(hours=-3)),
+        )
+
+        self.assertEqual(
+            output,
+            "tunnelboard-alpha | "
+            "2026-09-17T16:12:23.120524710-03:00 [driver] connected\n"
+            "untimestamped diagnostic",
+        )
 
     def test_start_uses_runtime_compose_command(self):
         with tempfile.TemporaryDirectory() as temporary:
