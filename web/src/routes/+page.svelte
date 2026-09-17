@@ -17,6 +17,8 @@
     DriverInfo,
     DestinationDiagnosis,
     DestinationDiagnosticAction,
+    FavoriteService,
+    FavoriteServiceInput,
     HostTunProvider,
     OperationRecord,
     PrerequisiteReport,
@@ -98,6 +100,7 @@
   let collapsedOrganizationGroups = $state<Record<string, boolean>>({});
   let debugSessionVpn = $state<VpnSummary | null>(null);
   let diagnosticsOpen = $state(false);
+  let diagnosticPrefill = $state<{ destination: string; port: number } | null>(null);
   let logVpnName = $state('');
   let logReason = $state('');
   let showServiceLogs = $state(false);
@@ -359,6 +362,12 @@
     }
     return count;
   });
+  const unavailableServiceCount = $derived(
+    vpns.reduce(
+      (count, vpn) => count + vpn.services.filter((service) => service.probe?.status === 'unavailable' && !service.probe.stale).length,
+      0
+    )
+  );
 
   const actionFailureTitles: Record<'start' | 'stop' | 'restart' | 'remove-container', MessageId> = {
     start: 'page_start_failed',
@@ -391,7 +400,85 @@
 
   function openDiagnostics(vpn: VpnSummary) {
     debugSessionVpn = vpn;
+    diagnosticPrefill = null;
     diagnosticsOpen = true;
+  }
+
+  async function saveFavoriteService(vpn: VpnSummary, service: FavoriteService | null, value: FavoriteServiceInput) {
+    try {
+      if (service) await client.editFavoriteService(vpn.id, service.id, value);
+      else await client.addFavoriteService(vpn.id, value);
+      await refreshVpns();
+    } catch (reason) {
+      setFailure(userFacingError(reason, t('services_save_failed')));
+    }
+  }
+
+  async function removeFavoriteService(vpn: VpnSummary, service: FavoriteService) {
+    try {
+      await client.removeFavoriteService(vpn.id, service.id);
+      await refreshVpns();
+    } catch (reason) {
+      setFailure(userFacingError(reason, t('services_remove_failed')));
+    }
+  }
+
+  async function testFavoriteService(vpn: VpnSummary, service: FavoriteService) {
+    try {
+      const operation = await client.testFavoriteService(vpn.id, service.id);
+      await waitForVpnOperation(vpn.id, operation, t('services_test_failed'));
+    } catch (reason) {
+      setFailure(userFacingError(reason, t('services_test_failed')));
+    }
+  }
+
+  async function runFavoriteServiceAction(vpn: VpnSummary, service: FavoriteService) {
+    try {
+      const result = await client.favoriteServiceAction(vpn.id, service.id);
+      if (result.action === 'copy') {
+        await navigator.clipboard.writeText(result.value);
+        noticeTitle = t('services_copy');
+        notice = t('services_copied');
+      } else if (!(await openExternalUrl(result.value))) {
+        window.open(result.value, '_blank', 'noopener,noreferrer');
+      }
+    } catch (reason) {
+      setFailure(userFacingError(reason, t('services_action_failed')));
+    }
+  }
+
+  function diagnoseFavoriteService(vpn: VpnSummary, service: FavoriteService) {
+    debugSessionVpn = vpn;
+    diagnosticPrefill = { destination: service.host, port: service.port };
+    diagnosticsOpen = true;
+  }
+
+  async function convertLegacyServices(vpn: VpnSummary) {
+    try {
+      const preview = await client.previewLegacyServiceConversion(vpn.id) as {
+        services?: unknown[]; legacy_dns_checks?: unknown[]; routing_changes?: boolean;
+      };
+      const serviceCount = preview.services?.length ?? 0;
+      const dnsCount = preview.legacy_dns_checks?.length ?? 0;
+      confirmAction({
+        title: t('services_convert_legacy'),
+        message: t('services_convert_confirm', {
+          services: serviceCount, dns: dnsCount,
+          routing: preview.routing_changes ? t('common_yes') : t('common_no')
+        }),
+        confirmLabel: t('services_convert_legacy'),
+        action: () => void (async () => {
+          try {
+            await client.convertLegacyServices(vpn.id);
+            await refreshVpns(true);
+          } catch (reason) {
+            setFailure(userFacingError(reason, t('services_convert_failed')));
+          }
+        })()
+      });
+    } catch (reason) {
+      setFailure(userFacingError(reason, t('services_convert_failed')));
+    }
   }
 
   function openRoutes(vpn: VpnSummary, candidate: typeof routeCandidate = null) {
@@ -1384,7 +1471,7 @@
       {/if}
       <div class="brand"><img src="./favicon-32.png" alt="" /><span>{t('app_name')}</span></div>
       <div class="tabs" aria-label={t('page_workspace')} role="tablist">
-        <button role="tab" aria-selected={activeTab === 'connections'} class:active={activeTab === 'connections'} onclick={() => (activeTab = 'connections')}>{t('page_connections')}</button>
+        <button role="tab" aria-selected={activeTab === 'connections'} class:active={activeTab === 'connections'} onclick={() => (activeTab = 'connections')}>{t('page_connections')}{#if unavailableServiceCount > 0}<span class="attention" aria-label={t('services_unavailable_count', { count: unavailableServiceCount })}>{unavailableServiceCount}</span>{/if}</button>
         <button role="tab" aria-selected={activeTab === 'troubleshooting'} class:active={activeTab === 'troubleshooting'} onclick={() => (activeTab = 'troubleshooting')}>
           {t('page_troubleshooting')}
           {#if attentionCount > 0}<span class="attention" aria-label={t('page_attention_count', { count: attentionCount })}>{attentionCount}</span>{/if}
@@ -1650,6 +1737,12 @@
                   onconfigure={(item) => (vpnToConfigure = item)}
                   onorganize={(item) => (vpnToOrganize = item)}
                   onremove={(item) => (vpnToRemove = item)}
+                  onservicesave={saveFavoriteService}
+                  onserviceremove={removeFavoriteService}
+                  onservicetest={testFavoriteService}
+                  onserviceaction={runFavoriteServiceAction}
+                  onservicediagnose={diagnoseFavoriteService}
+                  onlegacyconvert={convertLegacyServices}
                   onclose={() => (focusedVpnId = '')}
                 />
               {/if}
@@ -1732,6 +1825,8 @@
       vpn={debugSessionVpn}
       {client}
       open={diagnosticsOpen}
+      initialDestination={diagnosticPrefill?.destination ?? ''}
+      initialPort={diagnosticPrefill?.port ?? null}
       onclose={() => (diagnosticsOpen = false)}
       onaction={handleDiagnosticAction}
     />

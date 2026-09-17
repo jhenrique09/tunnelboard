@@ -687,6 +687,7 @@ class ClientService:
             "internal_dns": None,
             "test_hosts": [],
             "databases": [],
+            "services": [],
         }
         if imported.configuration is not None:
             entry = json.loads(json.dumps(dict(imported.configuration)))
@@ -696,6 +697,9 @@ class ClientService:
             entry["authentication"] = authentication.value
             entry["driver_config"] = dict(imported.driver_options)
             entry.pop("credential_ref", None)
+            from .favorite_services import regenerate_imported_service_ids
+
+            entry = regenerate_imported_service_ids(entry, parse_clients(clients))
             imported_group = entry.get("group")
             if imported_group is not None:
                 normalized_group = normalize_group_name(imported_group)

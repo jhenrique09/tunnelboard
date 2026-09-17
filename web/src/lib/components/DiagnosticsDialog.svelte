@@ -26,10 +26,12 @@
     outcomeMessages
   } from '$lib/guidedDiagnostics';
 
-  let { vpn, client, open, onclose, onaction }: {
+  let { vpn, client, open, initialDestination = '', initialPort = null, onclose, onaction }: {
     vpn: VpnSummary;
     client: TunnelBoardClient;
     open: boolean;
+    initialDestination?: string;
+    initialPort?: number | null;
     onclose: () => void;
     onaction?: (action: DestinationDiagnosticAction, result: DestinationDiagnosis) => void;
   } = $props();
@@ -51,6 +53,11 @@
   let terminalElement = $state<HTMLDivElement>();
   let terminal: Terminal | null = null;
   let fitAddon: FitAddon | null = null;
+  $effect(() => {
+    if (!open) return;
+    destination = initialDestination;
+    destinationPort = initialPort === null ? '' : String(initialPort);
+  });
   let resizeObserver: ResizeObserver | null = null;
   const toolLabels: Record<DiagnosticTool | 'shell', MessageId> = {
     shell: 'diagnostics_shell', ping: 'diagnostics_ping',

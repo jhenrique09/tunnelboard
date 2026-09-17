@@ -13,6 +13,7 @@ import json
 import os
 import platform
 import re
+import secrets
 import shlex
 import shutil
 import socket
@@ -80,6 +81,10 @@ DEFAULT_CONTAINER_RESOLV_CONF = (
 DRIVER_MOUNT_PREFIX = "/tunnelboard/config"
 CLIENT_NAME_RE = re.compile(r"^[a-z][a-z0-9-]{0,62}$")
 CERTIFICATE_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+SERVICE_ID_RE = re.compile(r"^svc_[A-Za-z0-9_-]{16,64}$")
+SERVICE_PROTOCOLS = frozenset({"http", "https", "ssh", "tcp"})
+SERVICE_ACTIONS = frozenset({"open", "copy"})
+SERVICE_PROBE_INTERVALS = frozenset({60, 300, 900, 1800})
 IMAGE_RE = re.compile(r"^[a-z0-9][a-z0-9./_-]*:[A-Za-z0-9][A-Za-z0-9_.-]*$")
 TIMEZONE_NAME_RE = re.compile(
     r"^[A-Za-z0-9][A-Za-z0-9._+-]*(?:/[A-Za-z0-9][A-Za-z0-9._+-]*)*$"
@@ -112,6 +117,24 @@ class DatabaseTarget:
 
 
 @dataclass(frozen=True)
+class FavoriteService:
+    id: str
+    name: str
+    protocol: str
+    host: str
+    port: int
+    path: str | None
+    action: str
+    probe_interval_seconds: int | None
+    routing_pending: bool = False
+
+    @property
+    def address(self) -> str:
+        rendered_host = f"[{self.host}]" if ":" in self.host else self.host
+        return f"{rendered_host}:{self.port}"
+
+
+@dataclass(frozen=True)
 class LocalAlias:
     name: str
     address: ipaddress.IPv4Address | ipaddress.IPv6Address
@@ -139,6 +162,7 @@ class Client:
     routes: tuple[ConfiguredRoute, ...]
     test_hosts: tuple[str, ...]
     databases: tuple[DatabaseTarget, ...]
+    services: tuple[FavoriteService, ...] = ()
     credential_ref: str | None = None
     authentication: AuthMethod = AuthMethod.PASSWORD
     driver_options: Mapping[str, Any] = field(default_factory=dict)
@@ -200,6 +224,98 @@ def normalized_domain(value: Any, label: str) -> str:
     if not DOMAIN_RE.fullmatch(domain):
         raise TunnelBoardError(f"{label} is not a valid domain: {value!r}")
     return domain
+
+
+def normalized_service_host(value: Any, label: str) -> str:
+    raw = require_string(value, label)
+    if any(ord(character) < 32 or ord(character) == 127 for character in raw):
+        raise TunnelBoardError(f"{label} contains control characters")
+    if any(character in raw for character in "@/?#"):
+        raise TunnelBoardError(f"{label} must contain only a domain or IP address")
+    try:
+        return str(ipaddress.ip_address(raw))
+    except ValueError:
+        return normalized_domain(raw, label)
+
+
+def new_service_id() -> str:
+    return f"svc_{secrets.token_urlsafe(18)}"
+
+
+def parse_favorite_service(value: Any, label: str) -> FavoriteService:
+    item = require_object(value, label)
+    unsupported = set(item) - {
+        "id", "name", "protocol", "host", "port", "path", "action",
+        "probe_interval_seconds", "routing_pending",
+    }
+    if unsupported:
+        raise TunnelBoardError(
+            f"{label} contains unsupported fields: " + ", ".join(sorted(unsupported))
+        )
+    identifier = require_string(item.get("id"), f"{label}.id")
+    if SERVICE_ID_RE.fullmatch(identifier) is None:
+        raise TunnelBoardError(f"{label}.id must be an opaque svc_ identifier")
+    name = require_string(item.get("name"), f"{label}.name")
+    if len(name) > 80 or any(ord(character) < 32 or ord(character) == 127 for character in name):
+        raise TunnelBoardError(f"{label}.name must contain between 1 and 80 safe characters")
+    protocol = require_string(item.get("protocol"), f"{label}.protocol").lower()
+    if protocol not in SERVICE_PROTOCOLS:
+        raise TunnelBoardError(f"{label}.protocol must be http, https, ssh, or tcp")
+    host = normalized_service_host(item.get("host"), f"{label}.host")
+    port = item.get("port")
+    if not isinstance(port, int) or isinstance(port, bool) or not 1 <= port <= 65_535:
+        raise TunnelBoardError(f"{label}.port must be between 1 and 65535")
+    path_value = item.get("path")
+    path: str | None = None
+    if path_value is not None and path_value != "":
+        if protocol not in {"http", "https"} or not isinstance(path_value, str):
+            raise TunnelBoardError(f"{label}.path is supported only for HTTP services")
+        path = path_value.strip()
+        if (
+            not path.startswith("/")
+            or len(path) > 2_048
+            or "?" in path
+            or "#" in path
+            or any(ord(character) < 32 or ord(character) == 127 for character in path)
+        ):
+            raise TunnelBoardError(
+                f"{label}.path must be an absolute path without a query or fragment"
+            )
+    action = require_string(item.get("action"), f"{label}.action").lower()
+    if action not in SERVICE_ACTIONS or (action == "open" and protocol not in {"http", "https"}):
+        raise TunnelBoardError(f"{label}.action is invalid for {protocol}")
+    interval = item.get("probe_interval_seconds")
+    if interval is not None and (
+        not isinstance(interval, int)
+        or isinstance(interval, bool)
+        or interval not in SERVICE_PROBE_INTERVALS
+    ):
+        raise TunnelBoardError(
+            f"{label}.probe_interval_seconds must be null, 60, 300, 900, or 1800"
+        )
+    routing_pending = item.get("routing_pending", False)
+    if not isinstance(routing_pending, bool):
+        raise TunnelBoardError(f"{label}.routing_pending must be true or false")
+    return FavoriteService(
+        identifier, name, protocol, host, port, path, action, interval, routing_pending
+    )
+
+
+def service_route_is_covered(
+    host: str,
+    domains: Sequence[str],
+    subnets: Sequence[ipaddress.IPv4Network | ipaddress.IPv6Network],
+) -> bool:
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return any(
+            host.endswith(f".{pattern[2:]}")
+            if pattern.startswith("*.")
+            else host == pattern
+            for pattern in domains
+        )
+    return any(address.version == subnet.version and address in subnet for subnet in subnets)
 
 
 def normalized_domain_pattern(value: Any, label: str) -> str:
@@ -381,6 +497,7 @@ def parse_clients(items: list[Any]) -> tuple[Client, ...]:
     indices: set[int] = set()
     ports: set[int] = set()
     domain_owners: dict[str, str] = {}
+    service_ids: set[str] = set()
     credential_references: set[str] = set()
     group_names: dict[str, str] = {}
 
@@ -646,6 +763,26 @@ def parse_clients(items: list[Any]) -> tuple[Client, ...]:
         if len(test_hosts) != len(set(test_hosts)):
             raise TunnelBoardError(f"{label}.test_hosts contains duplicates")
 
+        service_items = require_list(item.get("services", []), f"{label}.services")
+        services: list[FavoriteService] = []
+        service_names: set[str] = set()
+        for offset, raw_service in enumerate(service_items):
+            service_label = f"{label}.services[{offset}]"
+            service = parse_favorite_service(raw_service, service_label)
+            folded_name = service.name.casefold()
+            if folded_name in service_names:
+                raise TunnelBoardError(f"{label}.services contains duplicate service names")
+            if service.id in service_ids:
+                raise TunnelBoardError(f"service identifier {service.id} is duplicated")
+            covered = service_route_is_covered(service.host, domains, subnets)
+            if not covered and not service.routing_pending:
+                raise TunnelBoardError(
+                    f"{service_label}.routing_pending must be true when its host is not routed"
+                )
+            service_names.add(folded_name)
+            service_ids.add(service.id)
+            services.append(service)
+
         for database in databases:
             if not is_ip_address(database.host):
                 continue
@@ -670,6 +807,7 @@ def parse_clients(items: list[Any]) -> tuple[Client, ...]:
                 routes=tuple(configured_routes),
                 test_hosts=test_hosts,
                 databases=tuple(databases),
+                services=tuple(services),
                 credential_ref=credential_ref,
                 favorite=favorite,
                 group=group,
@@ -777,6 +915,11 @@ def client_routing_domains(client: Client) -> tuple[str, ...]:
             ipaddress.ip_address(database.host)
         except ValueError:
             domains.add(database.host)
+    for service in getattr(client, "services", ()):
+        if is_ip_address(service.host):
+            continue
+        if service_route_is_covered(service.host, client.domains, client.subnets):
+            domains.add(service.host)
     return tuple(sorted(domains))
 
 
@@ -2219,6 +2362,23 @@ def command_test(settings: Settings, name: str) -> None:
                 failures.append(f"{database.name} TCP {address}:{database.port}: {error}")
         if not connected and not addresses:
             failures.append(f"{database.name}: no address available for TCP test")
+    for service in client.services:
+        try:
+            started = time.monotonic()
+            with socks5_connect(client.socks_port, service.host, service.port):
+                elapsed_ms = (time.monotonic() - started) * 1000
+            print(
+                _cli_text(
+                    "cli.test_tcp",
+                    target=service.name,
+                    address=service.host,
+                    port=service.port,
+                    name=client.name,
+                    milliseconds=round(elapsed_ms),
+                )
+            )
+        except (OSError, TunnelBoardError):
+            failures.append(f"{service.id}: service TCP test failed")
     if failures:
         raise TunnelBoardError("connectivity test failed:\n- " + "\n- ".join(failures))
     print(_cli_text("cli.tests_passed", name=client.name))

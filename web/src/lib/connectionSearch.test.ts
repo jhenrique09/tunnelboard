@@ -14,7 +14,8 @@ function vpn(overrides: Partial<VpnSummary> = {}): VpnSummary {
     container_started_at: null, connected_since: null, last_healthy_at: null,
     last_disconnected_at: null, consecutive_failures: 0, restart_count: 0,
     operator_error_code: null, operator_error_arguments: null, updated_at: '',
-    routes: [], routes_pending_apply: false, favorite: false, group: null, ...overrides
+    routes: [], routes_pending_apply: false, favorite: false, group: null,
+    services: [], legacy_checks: { test_hosts: [], databases: [] }, ...overrides
   };
 }
 

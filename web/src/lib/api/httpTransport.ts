@@ -71,6 +71,16 @@ export function httpRequest(
     case 'diagnostic': return { path: `/api/v1/vpns/${client}/diagnostics`, init: json('POST', { tool: payload.tool, target: payload.target }) };
     case 'destination_diagnostic': return { path: `/api/v1/vpns/${client}/destination-diagnostics`, init: json('POST', { destination: payload.destination, port: payload.port ?? null }) };
     case 'cancel_destination_diagnostic': return { path: `/api/v1/vpns/${client}/destination-diagnostics`, init: { method: 'DELETE' } };
+    case 'preview_favorite_service': return { path: `/api/v1/vpns/${client}/services/preview`, init: json('POST', withoutClient(payload)) };
+    case 'add_favorite_service': return { path: `/api/v1/vpns/${client}/services`, init: json('POST', withoutClient(payload)) };
+    case 'edit_favorite_service': return { path: `/api/v1/vpns/${client}/services/${encodeURIComponent(String(payload.service_id))}`, init: json('PUT', withoutServiceReference(payload)) };
+    case 'reorder_favorite_services': return { path: `/api/v1/vpns/${client}/services/order`, init: json('PUT', { service_ids: payload.service_ids }) };
+    case 'remove_favorite_service': return { path: `/api/v1/vpns/${client}/services/${encodeURIComponent(String(payload.service_id))}`, init: { method: 'DELETE' } };
+    case 'test_favorite_service': return { path: `/api/v1/vpns/${client}/services/${encodeURIComponent(String(payload.service_id))}/test`, init: { method: 'POST' } };
+    case 'cancel_favorite_service_test': return { path: `/api/v1/vpns/${client}/services/${encodeURIComponent(String(payload.service_id))}/test`, init: { method: 'DELETE' } };
+    case 'favorite_service_action': return { path: `/api/v1/vpns/${client}/services/${encodeURIComponent(String(payload.service_id))}/action` };
+    case 'preview_legacy_service_conversion': return { path: `/api/v1/vpns/${client}/services/legacy-conversion` };
+    case 'convert_legacy_services': return { path: `/api/v1/vpns/${client}/services/legacy-conversion`, init: { method: 'POST' } };
     case 'service_logs': return { path: `/api/v1/routing-service/logs?tail=${encodeURIComponent(String(payload.tail ?? 500))}` };
     case 'create_vpn': return { path: '/api/v1/vpns', init: { method: 'POST', body: form(payload, false) } };
     case 'update_vpn': return { path: `/api/v1/vpns/${client}/configuration`, init: { method: 'PUT', body: form(payload, true) } };
@@ -128,6 +138,11 @@ export async function saveBrowserFile(filename: string, content: string): Promis
 
 function withoutClient(payload: OperationPayload): OperationPayload {
   const { client: _client, ...body } = payload;
+  return body;
+}
+
+function withoutServiceReference(payload: OperationPayload): OperationPayload {
+  const { client: _client, service_id: _service, ...body } = payload;
   return body;
 }
 

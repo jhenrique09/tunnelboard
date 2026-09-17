@@ -343,6 +343,11 @@ class DesktopApplication:
                 activity_sink=self._update_tray_activity,
                 preference_sink=self._preferences_changed,
             )
+            background_starter = getattr(
+                self.application, "start_background_services", None
+            )
+            if background_starter is not None:
+                background_starter()
             organization_sink_setter = getattr(
                 self.application, "set_organization_sink", None
             )

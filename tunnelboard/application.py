@@ -18,7 +18,7 @@ from typing import Callable, Mapping
 from tunnelboard_tunnel_contract import Challenge, ContractError, Observation
 
 from .app_paths import ApplicationPaths, DEFAULT_PATHS, RuntimeEnvironment
-from .application_models import CreateVpnInput, ImportConnectionsInput, RouteEditInput, RouteInput, UpdateVpnInput, UploadedFile
+from .application_models import CreateVpnInput, FavoriteServiceInput, ImportConnectionsInput, RouteEditInput, RouteInput, UpdateVpnInput, UploadedFile
 from .auth import AuthCoordinator, challenge_view
 from .build import ensure_image, image_trust
 from .clients import (
@@ -45,6 +45,7 @@ from .core import (
     load_settings,
     normalize_group_name,
     parse_clients,
+    service_route_is_covered,
     sing_box_service_state,
 )
 from .diagnostics import ContainerDiagnosticService
@@ -55,6 +56,7 @@ from .destination_diagnostics import (
 from .drivers import catalogue, driver_for, resolve_driver_kind
 from .drivers import trust as driver_trust
 from .errors import TunnelBoardError
+from .favorite_services import FavoriteServiceService, service_copy_value, service_to_dict, service_url
 from .host_tun import host_tun_provider
 from .images import record_store
 from .localization import effective_locale, localize, message
@@ -69,6 +71,7 @@ from .route_apply import RouteApplyService
 from .route_review import RouteChangeReviewService
 from .routing_history import RoutingHistoryError, RoutingHistoryStore, UnavailableRoutingHistoryStore
 from .routes import RouteService, client_routes
+from .service_probes import ServiceProbeScheduler, ServiceProbeStateStore, default_service_probe_service
 from .routing_service import routing_service_config_sha256
 from .runtime import (
     ContainerRuntimeUnavailableError,
@@ -237,6 +240,9 @@ class TunnelBoardApplication:
         preference_sink: PreferenceSink | None = None,
         credential_store: CredentialStore | None = None,
         host_tun_provider_factory=host_tun_provider,
+        favorite_service_service: FavoriteServiceService | None = None,
+        service_probe_service=None,
+        service_probe_scheduler: ServiceProbeScheduler | None = None,
     ) -> None:
         selected_config = Path(config_path or (paths or DEFAULT_PATHS).config)
         resolved_config = selected_config.resolve()
@@ -266,6 +272,9 @@ class TunnelBoardApplication:
             baseline = None
         self.organization = ConnectionOrganizationService(self.repository)
         self.routes = RouteService(self.repository)
+        self.favorite_services = favorite_service_service or FavoriteServiceService(
+            self.repository
+        )
         self.route_apply = route_apply_service or RouteApplyService()
         if credential_store is None and client_service is not None:
             credential_store = client_service.credentials
@@ -331,6 +340,20 @@ class TunnelBoardApplication:
         )
         self._destination_diagnostic_lock = threading.Lock()
         self._destination_diagnostic_cancellations: dict[str, threading.Event] = {}
+        self.service_probe_state = ServiceProbeStateStore(paths.database)
+        self.service_probes = service_probe_service or default_service_probe_service(
+            self.containers,
+            self.host_tun_provider_factory,
+            self.service_probe_state,
+            self._current_route_revision,
+        )
+        self._service_probe_lock = threading.Lock()
+        self._service_probe_cancellations: dict[tuple[str, str], threading.Event] = {}
+        self.service_probe_scheduler = service_probe_scheduler or ServiceProbeScheduler(
+            self._configured_recurring_service_probes,
+            self._run_scheduled_service_probe,
+        )
+        self._background_services_started = False
         executable = Path(sys.executable) if bool(getattr(sys, "frozen", False)) else None
         self.preferences = preference_service or PreferenceService(
             paths.preferences,
@@ -398,6 +421,12 @@ class TunnelBoardApplication:
     def set_organization_sink(self, sink: Callable[[], None] | None) -> None:
         self.organization_sink = sink
 
+    def start_background_services(self) -> None:
+        if self._background_services_started:
+            return
+        self._background_services_started = True
+        self.service_probe_scheduler.start()
+
     def _organization_changed(self) -> None:
         if self.organization_sink is not None:
             try:
@@ -409,6 +438,8 @@ class TunnelBoardApplication:
         if self._shutdown:
             return
         self._shutdown = True
+        if self._background_services_started:
+            self.service_probe_scheduler.stop()
         with self._status_condition:
             self._status_condition.notify_all()
         if self.owns_executor:
@@ -803,6 +834,22 @@ class TunnelBoardApplication:
                     "routes_pending_apply": client.name in pending_clients,
                     "favorite": client.favorite,
                     "group": client.group,
+                    "services": [
+                        self._service_summary(client, service)
+                        for service in client.services
+                    ],
+                    "legacy_checks": {
+                        "test_hosts": list(client.test_hosts),
+                        "databases": [
+                            {
+                                "name": database.name,
+                                "type": database.kind,
+                                "host": database.host,
+                                "port": database.port,
+                            }
+                            for database in client.databases
+                        ],
+                    },
                 }
             )
         return {
@@ -934,6 +981,128 @@ class TunnelBoardApplication:
             if cancellation is not None:
                 cancellation.set()
         return {"cancelled": cancellation is not None}
+
+    def _current_route_revision(self) -> str:
+        try:
+            latest = self.routing_history.latest()
+        except Exception:
+            return "unknown"
+        return latest.id if latest is not None else "unknown"
+
+    def _service_summary(self, client: Client, service) -> dict[str, object]:
+        complete = service_route_is_covered(service.host, client.domains, client.subnets)
+        probe = self.service_probe_state.get(client.name, service.id)
+        probe_value = probe.to_dict() if probe is not None else None
+        if probe_value is not None:
+            probe_value["stale"] = probe.route_revision != self._current_route_revision()
+        return service_to_dict(service, routing_complete=complete, probe=probe_value)
+
+    def _service(self, client_name: str, service_id: str):
+        settings, client = self.selected_client(client_name)
+        service = next((item for item in client.services if item.id == service_id), None)
+        if service is None:
+            raise TunnelBoardError(f"unknown service: {service_id}")
+        return settings, client, service
+
+    def preview_favorite_service(self, client: str, input_value: FavoriteServiceInput):
+        return self.favorite_services.preview(client, input_value.to_dict()).to_dict()
+
+    def add_favorite_service(self, client: str, input_value: FavoriteServiceInput):
+        service = self.favorite_services.add(client, input_value.to_dict())
+        self.service_probe_scheduler.refresh()
+        _settings, owner = self.selected_client(client)
+        return self._service_summary(owner, service)
+
+    def edit_favorite_service(
+        self, client: str, service_id: str, input_value: FavoriteServiceInput
+    ):
+        _settings, _owner, previous = self._service(client, service_id)
+        service = self.favorite_services.edit(client, service_id, input_value.to_dict())
+        if (previous.host, previous.port) != (service.host, service.port):
+            self.service_probe_state.delete_service(client, service_id)
+        self.service_probe_scheduler.refresh()
+        _settings, owner = self.selected_client(client)
+        return self._service_summary(owner, service)
+
+    def reorder_favorite_services(self, client: str, service_ids: tuple[str, ...]):
+        services = self.favorite_services.reorder(client, service_ids)
+        _settings, owner = self.selected_client(client)
+        return {"items": [self._service_summary(owner, item) for item in services]}
+
+    def remove_favorite_service(self, client: str, service_id: str):
+        removed = self.favorite_services.remove(client, service_id)
+        self.service_probe_state.delete_service(client, service_id)
+        self.service_probe_scheduler.refresh()
+        return {"id": removed.id, "removed": True}
+
+    def preview_legacy_service_conversion(self, client: str):
+        return self.favorite_services.legacy_conversion_preview(client)
+
+    def convert_legacy_services(self, client: str):
+        created = self.favorite_services.convert_legacy(client)
+        self.service_probe_scheduler.refresh()
+        _settings, owner = self.selected_client(client)
+        return {"items": [self._service_summary(owner, item) for item in created]}
+
+    def favorite_service_action(self, client: str, service_id: str):
+        _settings, owner, service = self._service(client, service_id)
+        if service.action == "open":
+            if not service_route_is_covered(service.host, owner.domains, owner.subnets):
+                raise TunnelBoardError(
+                    "the service route must be configured before opening it"
+                )
+            return {"action": "open", "value": service_url(service)}
+        return {"action": "copy", "value": service_copy_value(service)}
+
+    def test_favorite_service(self, client: str, service_id: str):
+        settings, owner, service = self._service(client, service_id)
+        key = (client, service_id)
+        with self._service_probe_lock:
+            if key in self._service_probe_cancellations:
+                raise TunnelBoardError("a service probe is already running")
+            cancelled = threading.Event()
+            self._service_probe_cancellations[key] = cancelled
+
+        def work(update):
+            try:
+                update("probing_service", "operation.service.probing")
+                return self.service_probes.probe(
+                    settings, owner, service, cancelled=cancelled
+                ).to_dict()
+            finally:
+                with self._service_probe_lock:
+                    self._service_probe_cancellations.pop(key, None)
+
+        try:
+            operation = self._submit_operation("test_service", work)
+        except Exception:
+            with self._service_probe_lock:
+                self._service_probe_cancellations.pop(key, None)
+            raise
+        return {"operation": operation.to_dict()}
+
+    def cancel_favorite_service_test(self, client: str, service_id: str):
+        self._service(client, service_id)
+        with self._service_probe_lock:
+            cancellation = self._service_probe_cancellations.get((client, service_id))
+            if cancellation is not None:
+                cancellation.set()
+        return {"cancelled": cancellation is not None}
+
+    def _configured_recurring_service_probes(self):
+        settings = load_settings(self.config_path)
+        return tuple(
+            (client.name, service.id, service.probe_interval_seconds)
+            for client in settings.clients
+            for service in client.services
+            if service.probe_interval_seconds is not None
+        )
+
+    def _run_scheduled_service_probe(
+        self, client: str, service_id: str, cancelled: threading.Event
+    ):
+        settings, owner, service = self._service(client, service_id)
+        return self.service_probes.probe(settings, owner, service, cancelled=cancelled)
 
     def open_shell(self, client: str):
         settings, selected = self.selected_client(client)
@@ -1313,6 +1482,8 @@ class TunnelBoardApplication:
             self._organization_changed()
             self._set_connection_expected(client, False)
             self.states.delete(client)
+            self.service_probe_state.delete_connection(client)
+            self.service_probe_scheduler.refresh()
             return {"client": removed.name, "warnings": warnings}
 
         return {"operation": self._submit_operation("remove_vpn", work).to_dict()}
@@ -1351,6 +1522,8 @@ class TunnelBoardApplication:
         self.states.delete(client)
         if updated.name != client:
             self.states.delete(updated.name)
+            self.service_probe_state.rename_connection(client, updated.name)
+        self.service_probe_scheduler.refresh()
         self._organization_changed()
         return {
             "previous_client": client,

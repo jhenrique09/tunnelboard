@@ -21,7 +21,7 @@ from starlette.staticfiles import StaticFiles
 
 from .app_paths import ApplicationPaths, DEFAULT_PATHS
 from .application import API_VERSION, TunnelBoardApplication, validated_driver_options
-from .application_models import CreateVpnInput, ImportConnectionsInput, RouteEditInput, RouteInput, UpdateVpnInput, UploadedFile
+from .application_models import CreateVpnInput, FavoriteServiceInput, ImportConnectionsInput, RouteEditInput, RouteInput, UpdateVpnInput, UploadedFile
 from .clients import MAX_BUNDLE_BYTES, MAX_PROFILE_BYTES, MAX_SUPPORT_FILES
 from .containers import DEFAULT_LOG_TAIL, MAX_LOG_TAIL, ContainerService
 from .core import DEFAULT_CONFIG
@@ -108,6 +108,23 @@ class DestinationDiagnosticRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     destination: str = Field(min_length=1, max_length=2048)
     port: int | None = Field(default=None, ge=1, le=65535)
+
+
+class FavoriteServiceRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=1, max_length=80)
+    protocol: Literal["http", "https", "ssh", "tcp"]
+    host: str = Field(min_length=1, max_length=253)
+    port: int = Field(ge=1, le=65535)
+    path: str | None = Field(default=None, max_length=2048)
+    action: Literal["open", "copy"]
+    probe_interval_seconds: Literal[60, 300, 900, 1800] | None = None
+    routing_pending: bool = False
+
+
+class FavoriteServiceOrderRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    service_ids: list[str] = Field(max_length=256)
 
 
 class ApplicationPreferencesRequest(BaseModel):
@@ -277,6 +294,7 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
+        domain.start_background_services()
         if domain.abandoned_operations:
             print(f"{domain.abandoned_operations} operation(s) left running by a previous process were marked as interrupted")
         monitor = asyncio.create_task(domain.monitor_connections()) if notification_sink is not None or status_sink is not None else None
@@ -599,6 +617,54 @@ def create_app(
     @app.delete(f"/api/{API_VERSION}/vpns/{{client}}/routes")
     def remove_route(client: str, kind: Literal["domain", "ip", "network"] = Query(), value: str = Query(min_length=1, max_length=253)):
         return domain.remove_route(client, kind, value)
+
+    @app.post(f"/api/{API_VERSION}/vpns/{{client}}/services/preview")
+    def preview_favorite_service(client: str, payload: FavoriteServiceRequest):
+        return domain.preview_favorite_service(
+            client, FavoriteServiceInput(**payload.model_dump())
+        )
+
+    @app.post(f"/api/{API_VERSION}/vpns/{{client}}/services")
+    def add_favorite_service(client: str, payload: FavoriteServiceRequest):
+        return domain.add_favorite_service(
+            client, FavoriteServiceInput(**payload.model_dump())
+        )
+
+    @app.put(f"/api/{API_VERSION}/vpns/{{client}}/services/order")
+    def reorder_favorite_services(client: str, payload: FavoriteServiceOrderRequest):
+        return domain.reorder_favorite_services(client, tuple(payload.service_ids))
+
+    @app.put(f"/api/{API_VERSION}/vpns/{{client}}/services/{{service_id}}")
+    def edit_favorite_service(
+        client: str, service_id: str, payload: FavoriteServiceRequest
+    ):
+        return domain.edit_favorite_service(
+            client, service_id, FavoriteServiceInput(**payload.model_dump())
+        )
+
+    @app.delete(f"/api/{API_VERSION}/vpns/{{client}}/services/{{service_id}}")
+    def remove_favorite_service(client: str, service_id: str):
+        return domain.remove_favorite_service(client, service_id)
+
+    @app.post(f"/api/{API_VERSION}/vpns/{{client}}/services/{{service_id}}/test", status_code=status.HTTP_202_ACCEPTED)
+    def test_favorite_service(client: str, service_id: str):
+        return domain.test_favorite_service(client, service_id)
+
+    @app.delete(f"/api/{API_VERSION}/vpns/{{client}}/services/{{service_id}}/test")
+    def cancel_favorite_service_test(client: str, service_id: str):
+        return domain.cancel_favorite_service_test(client, service_id)
+
+    @app.get(f"/api/{API_VERSION}/vpns/{{client}}/services/{{service_id}}/action")
+    def favorite_service_action(client: str, service_id: str):
+        return domain.favorite_service_action(client, service_id)
+
+    @app.get(f"/api/{API_VERSION}/vpns/{{client}}/services/legacy-conversion")
+    def preview_legacy_service_conversion(client: str):
+        return domain.preview_legacy_service_conversion(client)
+
+    @app.post(f"/api/{API_VERSION}/vpns/{{client}}/services/legacy-conversion")
+    def convert_legacy_services(client: str):
+        return domain.convert_legacy_services(client)
 
     @app.get(f"/api/{API_VERSION}/routes/apply-status")
     def route_apply_status():

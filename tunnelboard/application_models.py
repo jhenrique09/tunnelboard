@@ -67,3 +67,27 @@ class RouteInput:
 class RouteEditInput(RouteInput):
     original_kind: RouteKind = "domain"
     original_value: str = ""
+
+
+@dataclass(frozen=True)
+class FavoriteServiceInput:
+    name: str
+    protocol: str
+    host: str
+    port: int
+    path: str | None
+    action: str
+    probe_interval_seconds: int | None = None
+    routing_pending: bool = False
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "name": self.name,
+            "protocol": self.protocol,
+            "host": self.host,
+            "port": self.port,
+            "path": self.path,
+            "action": self.action,
+            "probe_interval_seconds": self.probe_interval_seconds,
+            "routing_pending": self.routing_pending,
+        }

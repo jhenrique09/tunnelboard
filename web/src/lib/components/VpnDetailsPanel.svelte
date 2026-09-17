@@ -3,9 +3,11 @@
   // SPDX-License-Identifier: GPL-3.0-or-later
 
   import { X } from '@lucide/svelte';
-  import type { VpnSummary } from '$lib/api/types';
+  import type { FavoriteService, FavoriteServiceInput, VpnSummary } from '$lib/api/types';
   import { authPrompt, healthLabel, isReconnecting, pendingOperatorSignIn } from '$lib/vpnTypes';
-  import { formatClockDuration, formatMessage, formatNumber, t, type MessageId } from '$lib/i18n';
+  import { formatClockDuration, formatMessage, formatNumber, formatTime, t, type MessageId } from '$lib/i18n';
+  import FavoriteServiceDialog from './FavoriteServiceDialog.svelte';
+  import { canUseServiceAction, serviceAvailabilityMessage } from '$lib/favoriteServices';
 
   let {
     vpn,
@@ -18,6 +20,12 @@
     onconfigure,
     onorganize,
     onremove,
+    onservicesave,
+    onserviceremove,
+    onservicetest,
+    onserviceaction,
+    onservicediagnose,
+    onlegacyconvert,
     onclose
   }: {
     vpn: VpnSummary;
@@ -30,8 +38,15 @@
     onconfigure: (vpn: VpnSummary) => void;
     onorganize: (vpn: VpnSummary) => void;
     onremove: (vpn: VpnSummary) => void;
+    onservicesave: (vpn: VpnSummary, service: FavoriteService | null, value: FavoriteServiceInput) => void;
+    onserviceremove: (vpn: VpnSummary, service: FavoriteService) => void;
+    onservicetest: (vpn: VpnSummary, service: FavoriteService) => void;
+    onserviceaction: (vpn: VpnSummary, service: FavoriteService) => void;
+    onservicediagnose: (vpn: VpnSummary, service: FavoriteService) => void;
+    onlegacyconvert: (vpn: VpnSummary) => void;
     onclose: () => void;
   } = $props();
+  let serviceEditor = $state<FavoriteService | null | undefined>(undefined);
 
   const statusMessages: Record<string, MessageId> = {
     connected: 'status_connected', connecting: 'status_connecting', auth_required: 'status_auth_required',
@@ -58,6 +73,10 @@
     if (kind === 'domain') return t('route_domain');
     if (kind === 'ip') return t('route_ip');
     return t('route_network');
+  }
+
+  function availability(service: FavoriteService): string {
+    return t(serviceAvailabilityMessage(service));
   }
 </script>
 
@@ -108,6 +127,33 @@
     </div>
   {/if}
 
+  <div class="routes-heading services-heading">
+    <h3>{t('services_title')}</h3>
+    <button disabled={busy} onclick={() => (serviceEditor = null)}>{t('services_add')}</button>
+  </div>
+  {#if vpn.services.length}
+    <div class="service-list">
+      {#each vpn.services as service (service.id)}
+        <article>
+          <div class="service-title"><strong>{service.name}</strong><code>{service.address}</code></div>
+          <div class="service-state" class:connected={service.probe?.status === 'available' && !service.probe.stale} class:pending={!service.routing_complete}>{availability(service)}{#if service.probe} · {formatTime(service.probe.completed_at)} · {service.probe.elapsed_ms} ms{/if}</div>
+          <div class="service-actions">
+            <button disabled={busy || !service.routing_complete} onclick={() => onservicetest(vpn, service)}>{t('services_test')}</button>
+            <button disabled={busy || !canUseServiceAction(service)} onclick={() => onserviceaction(vpn, service)}>{service.action === 'open' ? t('services_open') : t('services_copy')}</button>
+            <button disabled={busy} onclick={() => (serviceEditor = service)}>{t('common_edit')}</button>
+            <button disabled={busy} onclick={() => onserviceremove(vpn, service)}>{t('common_remove')}</button>
+            {#if service.probe?.status === 'unavailable'}<button disabled={busy} onclick={() => onservicediagnose(vpn, service)}>{t('services_diagnose')}</button>{/if}
+          </div>
+        </article>
+      {/each}
+    </div>
+  {:else}
+    <p class="empty-routes">{t('services_empty')}</p>
+  {/if}
+  {#if vpn.legacy_checks.test_hosts.length || vpn.legacy_checks.databases.length}
+    <p class="legacy-checks">{t('services_legacy_checks', { count: vpn.legacy_checks.test_hosts.length + vpn.legacy_checks.databases.length })} <button disabled={busy} onclick={() => onlegacyconvert(vpn)}>{t('services_convert_legacy')}</button></p>
+  {/if}
+
   <div class="spacer"></div>
   <div class="footer-actions">
     <button disabled={busy} onclick={() => onorganize(vpn)}>{t('organization_edit')}</button>
@@ -118,6 +164,10 @@
     <button class="danger" disabled={!runtimeAvailable || busy} onclick={() => onremove(vpn)}>{t('card_remove_short')}</button>
   </div>
 </aside>
+
+{#if serviceEditor !== undefined}
+  <FavoriteServiceDialog service={serviceEditor} {busy} onclose={() => (serviceEditor = undefined)} onsave={(value) => { onservicesave(vpn, serviceEditor ?? null, value); serviceEditor = undefined; }} />
+{/if}
 
 <style>
   aside { display: flex; width: 24.5rem; flex: 0 0 auto; flex-direction: column; padding: 1.625rem 1.5rem 1.5rem; border-left: 1px solid var(--line); background: var(--card); }
@@ -146,6 +196,17 @@
   .pending-note { margin-top: 1.15rem; padding-top: 1.1rem; border-top: 1px solid var(--line); }
   .pending-note strong { color: var(--warn); font-size: 0.84rem; font-weight: 500; }
   .pending-note p { margin: 0.4rem 0 0; color: var(--ink2); font-size: 0.78rem; line-height: 1.5; }
+  .services-heading { margin-top: 1.35rem; padding-top: 1.15rem; border-top: 1px solid var(--line); }
+  .service-list { display: grid; gap: .65rem; margin-top: .8rem; }
+  .service-list article { padding: .7rem; border: 1px solid var(--line); border-radius: .55rem; }
+  .service-title { display: flex; justify-content: space-between; gap: .6rem; }
+  .service-title strong { overflow: hidden; font-size: .82rem; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+  .service-state, .legacy-checks { margin-top: .35rem; color: var(--ink3); font-size: .72rem; }
+  .service-state.connected { color: var(--ok); }
+  .service-state.pending { color: var(--warn); }
+  .service-actions { display: flex; flex-wrap: wrap; gap: .65rem; margin-top: .55rem; }
+  .service-actions button { padding: 0; border: 0; color: var(--acc); background: transparent; font-size: .73rem; }
+  .legacy-checks button { padding: 0; border: 0; color: var(--acc); background: transparent; font-size: inherit; }
   .spacer { min-height: 1.25rem; flex: 1; }
   .footer-actions { display: flex; align-items: center; gap: 1rem; padding-top: 1.1rem; border-top: 1px solid var(--line); }
   .footer-actions span { flex: 1; }

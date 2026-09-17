@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import json
 import sqlite3
 import uuid
@@ -87,18 +88,9 @@ def source_sha256_bytes(value: bytes) -> str:
 def canonical_snapshot(document: dict[str, object]) -> tuple[dict[str, Any], ...]:
     """Return deterministic routing state while excluding all secret-bearing fields."""
     parsed = parse_clients(document.get("clients", []))
-    raw_clients = document.get("clients")
-    if not isinstance(raw_clients, list):
-        raise TunnelBoardError("clients must be a JSON array")
-    raw_by_identity = {
-        (entry.get("name"), entry.get("index")): entry
-        for entry in raw_clients
-        if isinstance(entry, dict) and entry.get("enabled", True) is True
-    }
     snapshot: list[dict[str, Any]] = []
     for client in parsed:
-        raw = raw_by_identity.get((client.name, client.index), {})
-        services = _routing_services(raw.get("services"))
+        services = [asdict(service) for service in client.services]
         snapshot.append(
             {
                 "name": client.name,
@@ -118,34 +110,6 @@ def canonical_snapshot(document: dict[str, object]) -> tuple[dict[str, Any], ...
     return tuple(snapshot)
 
 
-def _routing_services(value: object) -> list[dict[str, Any]]:
-    """Keep only service fields that can contribute destinations to routing."""
-    if not isinstance(value, list):
-        return []
-    result: list[dict[str, Any]] = []
-    for item in value:
-        if not isinstance(item, dict):
-            continue
-        routed: dict[str, Any] = {}
-        if isinstance(item.get("name"), str):
-            routed["name"] = item["name"]
-        if isinstance(item.get("domains"), list):
-            routed["domains"] = [value for value in item["domains"] if isinstance(value, str)]
-        if isinstance(item.get("routes"), list):
-            routed["routes"] = [
-                {
-                    key: route[key]
-                    for key in ("kind", "type", "value", "alias")
-                    if key in route and isinstance(route[key], str)
-                }
-                for route in item["routes"]
-                if isinstance(route, dict)
-            ]
-        if routed:
-            result.append(routed)
-    return result
-
-
 def encode_snapshot(snapshot: Iterable[dict[str, Any]]) -> str:
     encoded = json.dumps(list(snapshot), ensure_ascii=False, separators=(",", ":"), sort_keys=True)
     if len(encoded.encode("utf-8")) > MAX_SNAPSHOT_BYTES:
@@ -154,7 +118,43 @@ def encode_snapshot(snapshot: Iterable[dict[str, Any]]) -> str:
 
 
 def routing_sha256(snapshot: Iterable[dict[str, Any]]) -> str:
-    return hashlib.sha256(encode_snapshot(snapshot).encode("utf-8")).hexdigest()
+    projected = []
+    for client in snapshot:
+        routes = client.get("routes", [])
+        domains = {
+            route.get("value")
+            for route in routes
+            if isinstance(route, dict) and route.get("kind") == "domain"
+        }
+        routed_services = []
+        for service in client.get("services", []):
+            if not isinstance(service, dict):
+                continue
+            host = service.get("host")
+            identifier = service.get("id")
+            if not isinstance(host, str) or not isinstance(identifier, str):
+                continue
+            try:
+                ipaddress.ip_address(host)
+            except ValueError:
+                covered = any(
+                    host.endswith(f".{pattern[2:]}")
+                    if isinstance(pattern, str) and pattern.startswith("*.")
+                    else host == pattern
+                    for pattern in domains
+                )
+                if covered and host not in domains:
+                    routed_services.append({"id": identifier, "host": host})
+        projected.append(
+            {
+                "name": client.get("name"),
+                "index": client.get("index"),
+                "routes": routes,
+                "internal_dns": client.get("internal_dns"),
+                "services": routed_services,
+            }
+        )
+    return hashlib.sha256(encode_snapshot(projected).encode("utf-8")).hexdigest()
 
 
 class RoutingHistoryStore:
@@ -237,7 +237,7 @@ class RoutingHistoryStore:
                         action_reference,
                         snapshot_json,
                         source_sha256,
-                        hashlib.sha256(snapshot_json.encode("utf-8")).hexdigest(),
+                        routing_sha256(snapshot),
                         previous["id"] if previous else None,
                         previous_source_sha256,
                     ),

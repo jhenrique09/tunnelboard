@@ -14,6 +14,7 @@ from urllib.parse import urlparse
 from .application import TunnelBoardApplication
 from .application_models import (
     CreateVpnInput,
+    FavoriteServiceInput,
     ImportConnectionsInput,
     RouteEditInput,
     RouteInput,
@@ -102,6 +103,16 @@ class DesktopBridge:
             "diagnostic": self._diagnostic,
             "destination_diagnostic": self._destination_diagnostic,
             "cancel_destination_diagnostic": self._cancel_destination_diagnostic,
+            "preview_favorite_service": self._preview_favorite_service,
+            "add_favorite_service": self._add_favorite_service,
+            "edit_favorite_service": self._edit_favorite_service,
+            "reorder_favorite_services": self._reorder_favorite_services,
+            "remove_favorite_service": self._remove_favorite_service,
+            "test_favorite_service": self._test_favorite_service,
+            "cancel_favorite_service_test": self._cancel_favorite_service_test,
+            "favorite_service_action": self._favorite_service_action,
+            "preview_legacy_service_conversion": self._preview_legacy_service_conversion,
+            "convert_legacy_services": self._convert_legacy_services,
             "service_logs": self._service_logs,
             "create_vpn": self._create_vpn,
             "update_vpn": self._update_vpn,
@@ -517,6 +528,97 @@ class DesktopBridge:
         if set(payload) != {"client"}:
             raise TunnelBoardError("destination diagnostic cancellation payload is invalid")
         return self.application.cancel_destination_diagnostic(
+            self._string(payload.get("client"), "client", 63)
+        )
+
+    def _service_input(self, payload):
+        allowed = {
+            "client", "service_id", "name", "protocol", "host", "port", "path",
+            "action", "probe_interval_seconds", "routing_pending",
+        }
+        if set(payload) - allowed:
+            raise TunnelBoardError("service payload is invalid")
+        protocol = payload.get("protocol")
+        action = payload.get("action")
+        interval = payload.get("probe_interval_seconds")
+        if protocol not in {"http", "https", "ssh", "tcp"}:
+            raise TunnelBoardError("service protocol is invalid")
+        if action not in {"open", "copy"}:
+            raise TunnelBoardError("service action is invalid")
+        if interval is not None and interval not in {60, 300, 900, 1800}:
+            raise TunnelBoardError("service probe interval is invalid")
+        path = payload.get("path")
+        return FavoriteServiceInput(
+            self._string(payload.get("name"), "name", 80),
+            protocol,
+            self._string(payload.get("host"), "host", 253),
+            self._integer(payload.get("port"), "port", 0, 1, 65_535),
+            None if path is None else self._string(path, "path", 2048, empty=True),
+            action,
+            interval,
+            self._boolean(payload.get("routing_pending"), "routing_pending"),
+        )
+
+    def _preview_favorite_service(self, payload):
+        return self.application.preview_favorite_service(
+            self._string(payload.get("client"), "client", 63),
+            self._service_input(payload),
+        )
+
+    def _add_favorite_service(self, payload):
+        return self.application.add_favorite_service(
+            self._string(payload.get("client"), "client", 63),
+            self._service_input(payload),
+        )
+
+    def _edit_favorite_service(self, payload):
+        return self.application.edit_favorite_service(
+            self._string(payload.get("client"), "client", 63),
+            self._string(payload.get("service_id"), "service_id", 68),
+            self._service_input(payload),
+        )
+
+    def _reorder_favorite_services(self, payload):
+        if set(payload) != {"client", "service_ids"} or not isinstance(payload.get("service_ids"), list):
+            raise TunnelBoardError("service order payload is invalid")
+        service_ids = tuple(
+            self._string(item, "service_id", 68) for item in payload["service_ids"]
+        )
+        return self.application.reorder_favorite_services(
+            self._string(payload.get("client"), "client", 63), service_ids
+        )
+
+    def _service_reference(self, payload):
+        if set(payload) != {"client", "service_id"}:
+            raise TunnelBoardError("service reference payload is invalid")
+        return (
+            self._string(payload.get("client"), "client", 63),
+            self._string(payload.get("service_id"), "service_id", 68),
+        )
+
+    def _remove_favorite_service(self, payload):
+        return self.application.remove_favorite_service(*self._service_reference(payload))
+
+    def _test_favorite_service(self, payload):
+        return self.application.test_favorite_service(*self._service_reference(payload))
+
+    def _cancel_favorite_service_test(self, payload):
+        return self.application.cancel_favorite_service_test(*self._service_reference(payload))
+
+    def _favorite_service_action(self, payload):
+        return self.application.favorite_service_action(*self._service_reference(payload))
+
+    def _preview_legacy_service_conversion(self, payload):
+        if set(payload) != {"client"}:
+            raise TunnelBoardError("legacy conversion payload is invalid")
+        return self.application.preview_legacy_service_conversion(
+            self._string(payload.get("client"), "client", 63)
+        )
+
+    def _convert_legacy_services(self, payload):
+        if set(payload) != {"client"}:
+            raise TunnelBoardError("legacy conversion payload is invalid")
+        return self.application.convert_legacy_services(
             self._string(payload.get("client"), "client", 63)
         )
 

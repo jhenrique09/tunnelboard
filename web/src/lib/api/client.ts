@@ -13,6 +13,8 @@ import type {
   DiagnosticResult,
   DiagnosticTool,
   DestinationDiagnosis,
+  FavoriteService,
+  FavoriteServiceInput,
   DesktopWindowAction,
   DesktopWindowActionResult,
   HostTunProvider,
@@ -284,6 +286,48 @@ export class TunnelBoardClient {
 
   cancelDestinationDiagnostic(client: string): Promise<{ cancelled: boolean }> {
     return this.request('cancel_destination_diagnostic', { client });
+  }
+
+  previewFavoriteService(client: string, input: FavoriteServiceInput): Promise<FavoriteService> {
+    return this.request('preview_favorite_service', { client, ...input });
+  }
+
+  addFavoriteService(client: string, input: FavoriteServiceInput): Promise<FavoriteService> {
+    return this.request('add_favorite_service', { client, ...input });
+  }
+
+  editFavoriteService(client: string, serviceId: string, input: FavoriteServiceInput): Promise<FavoriteService> {
+    return this.request('edit_favorite_service', { client, service_id: serviceId, ...input });
+  }
+
+  reorderFavoriteServices(client: string, serviceIds: string[]): Promise<{ items: FavoriteService[] }> {
+    return this.request('reorder_favorite_services', { client, service_ids: serviceIds });
+  }
+
+  removeFavoriteService(client: string, serviceId: string): Promise<{ id: string; removed: boolean }> {
+    return this.request('remove_favorite_service', { client, service_id: serviceId });
+  }
+
+  async testFavoriteService(client: string, serviceId: string): Promise<OperationRecord> {
+    return (await this.request<{ operation: OperationRecord }>('test_favorite_service', {
+      client, service_id: serviceId
+    })).operation;
+  }
+
+  cancelFavoriteServiceTest(client: string, serviceId: string): Promise<{ cancelled: boolean }> {
+    return this.request('cancel_favorite_service_test', { client, service_id: serviceId });
+  }
+
+  favoriteServiceAction(client: string, serviceId: string): Promise<{ action: 'open' | 'copy'; value: string }> {
+    return this.request('favorite_service_action', { client, service_id: serviceId });
+  }
+
+  previewLegacyServiceConversion(client: string): Promise<Record<string, unknown>> {
+    return this.request('preview_legacy_service_conversion', { client });
+  }
+
+  convertLegacyServices(client: string): Promise<{ items: FavoriteService[] }> {
+    return this.request('convert_legacy_services', { client });
   }
 
   async openShell(client: string): Promise<ShellConnection> {

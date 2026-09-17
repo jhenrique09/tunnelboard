@@ -316,6 +316,45 @@ export interface VpnSummary {
   routes_pending_apply: boolean;
   favorite: boolean;
   group: string | null;
+  services: FavoriteService[];
+  legacy_checks: {
+    test_hosts: string[];
+    databases: Array<{ name: string; type: string; host: string; port: number }>;
+  };
+}
+
+export type FavoriteServiceProtocol = 'http' | 'https' | 'ssh' | 'tcp';
+export type FavoriteServiceAction = 'open' | 'copy';
+export type ServiceAvailability = 'available' | 'unavailable' | 'blocked' | 'not_tested';
+
+export interface ServiceProbeResult {
+  status: ServiceAvailability;
+  category: string | null;
+  started_at: string;
+  completed_at: string;
+  elapsed_ms: number;
+  route_revision: string;
+  expected_outbound_observed: boolean | null;
+  stale: boolean;
+}
+
+export interface FavoriteServiceInput {
+  name: string;
+  protocol: FavoriteServiceProtocol;
+  host: string;
+  port: number;
+  path: string | null;
+  action: FavoriteServiceAction;
+  probe_interval_seconds: 60 | 300 | 900 | 1800 | null;
+  routing_pending: boolean;
+}
+
+export interface FavoriteService extends FavoriteServiceInput {
+  id: string;
+  address: string;
+  routing_complete: boolean;
+  url: string | null;
+  probe: ServiceProbeResult | null;
 }
 
 export interface VpnSnapshot {

@@ -282,5 +282,6 @@
   "tray.status.degraded": "Degradada",
   "tray.status.failed": "Falhou",
   "tray.status.stopped": "Parada",
-  "tray.status.unknown": "Desconhecida"
+  "tray.status.unknown": "Desconhecida",
+  "operation.service.probing": "Testando a disponibilidade do serviço favorito"
 }
