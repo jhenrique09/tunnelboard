@@ -54,7 +54,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
 RUN apt-get update \
  && apt-get install --yes --no-install-recommends \
       bash ca-certificates curl dnsutils iproute2 iputils-ping netcat-openbsd \
-      nftables python3 tini traceroute wget \
+      nftables python3 tini traceroute tzdata wget \
  && rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*.deb
 
 COPY --from=builder /usr/local/bin/pangolin /usr/local/bin/pangolin

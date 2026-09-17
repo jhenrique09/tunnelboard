@@ -11,6 +11,10 @@ Each connection runs in its own isolated Compose project and container. The driv
 agent inside that container owns the VPN process, mandatory kill switch, and SOCKS5
 endpoint. Only that endpoint is published, on host loopback. A pinned sing-box process
 runs natively in TUN mode and directs selected destinations to the correct connection.
+Generated Compose configuration passes the detected host timezone to every driver,
+and every driver image includes the timezone database. Process timestamps therefore
+use the host timezone. The leading RFC 3339 timestamp shown by `docker compose logs
+--timestamps` is added by Docker itself and remains in UTC with a `Z` suffix.
 
 TunnelBoard currently supports four versioned drivers:
 

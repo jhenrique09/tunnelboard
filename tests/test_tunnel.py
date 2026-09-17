@@ -9,12 +9,14 @@ import json
 import subprocess
 import tempfile
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from tunnelboard.core import (
     Client,
     bootstrap_domains,
     build_driver_config,
+    host_timezone,
     load_settings,
     parse_clients,
     render_driver_compose,
@@ -534,6 +536,39 @@ class AzureEndpointTest(unittest.TestCase):
         )
 
 
+class HostTimezoneTest(unittest.TestCase):
+    def test_an_iana_name_is_recovered_from_the_localtime_link(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        zone = root / "zoneinfo" / "Etc" / "UTC"
+        zone.parent.mkdir(parents=True)
+        zone.touch()
+        localtime = root / "localtime"
+        localtime.symlink_to(zone)
+
+        self.assertEqual(
+            host_timezone(
+                environment={},
+                localtime_path=localtime,
+                timezone_path=root / "missing-timezone",
+            ),
+            "Etc/UTC",
+        )
+
+    def test_a_fixed_offset_is_used_when_no_timezone_name_is_available(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        current = datetime(2026, 1, 1, tzinfo=timezone(timedelta(hours=-3)))
+
+        self.assertEqual(
+            host_timezone(
+                environment={},
+                localtime_path=root / "missing-localtime",
+                timezone_path=root / "missing-timezone",
+                current=current,
+            ),
+            "<UTC-0300>3",
+        )
+
+
 class ComposeRenderingTest(unittest.TestCase):
     def client(self, **overrides) -> Client:
         base = {
@@ -550,6 +585,10 @@ class ComposeRenderingTest(unittest.TestCase):
         rendered = render_driver_compose(self.client())
         self.assertIn('"127.0.0.1:1083:1080/tcp"', rendered)
         self.assertNotIn("0.0.0.0", rendered)
+
+    def test_the_host_timezone_is_passed_to_the_driver(self):
+        rendered = render_driver_compose(self.client(), timezone_name="Etc/UTC")
+        self.assertIn('TZ: "Etc/UTC"', rendered)
 
     def test_every_capability_is_dropped_before_any_is_added(self):
         rendered = render_driver_compose(self.client())

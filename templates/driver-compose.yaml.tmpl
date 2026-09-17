@@ -5,6 +5,8 @@ services:
     image: $driver_image
     container_name: tunnelboard-$client_name
     hostname: $container_hostname
+    environment:
+      TZ: $timezone
     # Everything dropped, then only what this driver's README documents as needed.
     cap_drop:
       - ALL

@@ -106,6 +106,7 @@ RUN set -eu; \
       python3 \
       tini \
       traceroute \
+      tzdata \
       wget; \
     rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*.deb
 

@@ -23,6 +23,7 @@ import sys
 import tempfile
 import time
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path, PurePosixPath
 from string import Template
 from typing import Any, Callable, Mapping, Sequence
@@ -72,6 +73,9 @@ DRIVER_MOUNT_PREFIX = "/tunnelboard/config"
 CLIENT_NAME_RE = re.compile(r"^[a-z][a-z0-9-]{0,62}$")
 CERTIFICATE_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 IMAGE_RE = re.compile(r"^[a-z0-9][a-z0-9./_-]*:[A-Za-z0-9][A-Za-z0-9_.-]*$")
+TIMEZONE_NAME_RE = re.compile(
+    r"^[A-Za-z0-9][A-Za-z0-9._+-]*(?:/[A-Za-z0-9][A-Za-z0-9._+-]*)*$"
+)
 DOMAIN_RE = re.compile(
     r"^(?=.{1,253}\.?$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+"
     r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.?$"
@@ -1157,7 +1161,84 @@ def driver_state_volume_name(client: Client) -> str | None:
     return f"tunnelboard-{client.descriptor.kind}-{client.index}-state"
 
 
-def render_driver_compose(client: Client) -> str:
+def _timezone_name(value: str | None) -> str | None:
+    """Return a safe IANA-style timezone name suitable for Compose."""
+    if value is None:
+        return None
+    candidate = value.strip().removeprefix(":")
+    if (
+        not candidate
+        or len(candidate) > 255
+        or not TIMEZONE_NAME_RE.fullmatch(candidate)
+    ):
+        return None
+    if any(part in {".", ".."} for part in candidate.split("/")):
+        return None
+    return candidate
+
+
+def _fixed_offset_timezone(current: datetime) -> str:
+    """Represent the current host offset as a portable POSIX TZ value."""
+    offset = current.utcoffset()
+    seconds = int(offset.total_seconds()) if offset is not None else 0
+    if seconds == 0:
+        return "UTC"
+
+    absolute = abs(seconds)
+    hours, remainder = divmod(absolute, 3600)
+    minutes, _ = divmod(remainder, 60)
+    display_sign = "+" if seconds > 0 else "-"
+    display = f"UTC{display_sign}{hours:02d}{minutes:02d}"
+
+    # POSIX TZ offsets express how much must be added to local time to obtain UTC,
+    # so their sign is the inverse of datetime's UTC offset.
+    posix_seconds = -seconds
+    posix_sign = "-" if posix_seconds < 0 else ""
+    posix_absolute = abs(posix_seconds)
+    posix_hours, remainder = divmod(posix_absolute, 3600)
+    posix_minutes, posix_remainder = divmod(remainder, 60)
+    posix_offset = f"{posix_sign}{posix_hours}"
+    if posix_minutes or posix_remainder:
+        posix_offset += f":{posix_minutes:02d}"
+    if posix_remainder:
+        posix_offset += f":{posix_remainder:02d}"
+    return f"<{display}>{posix_offset}"
+
+
+def host_timezone(
+    *,
+    environment: Mapping[str, str] | None = None,
+    localtime_path: Path = Path("/etc/localtime"),
+    timezone_path: Path = Path("/etc/timezone"),
+    current: datetime | None = None,
+) -> str:
+    """Detect the host timezone without adding a non-standard-library dependency."""
+    env = os.environ if environment is None else environment
+    configured = _timezone_name(env.get("TZ"))
+    if configured is not None:
+        return configured
+
+    try:
+        resolved = localtime_path.resolve(strict=True)
+    except OSError:
+        resolved = None
+    if resolved is not None and "zoneinfo" in resolved.parts:
+        zoneinfo_index = len(resolved.parts) - 1 - resolved.parts[::-1].index("zoneinfo")
+        configured = _timezone_name("/".join(resolved.parts[zoneinfo_index + 1 :]))
+        if configured is not None:
+            return configured
+
+    try:
+        configured = _timezone_name(timezone_path.read_text(encoding="utf-8"))
+    except OSError:
+        configured = None
+    if configured is not None:
+        return configured
+
+    return _fixed_offset_timezone(current or datetime.now().astimezone())
+
+
+def render_driver_compose(client: Client, timezone_name: str | None = None) -> str:
     descriptor = client.descriptor
     capability_block = "\n".join(
         f"      - {capability}" for capability in descriptor.capabilities_added
@@ -1191,6 +1272,7 @@ def render_driver_compose(client: Client) -> str:
         client_name=client.name,
         container_hostname=f"tunnelboard-{client.name}",
         driver_image=local_image_reference(descriptor.kind),
+        timezone=json.dumps(timezone_name or host_timezone()),
         socks_port=str(client.socks_port),
         capability_block=capability_block,
         device_block="\n".join(blocks),

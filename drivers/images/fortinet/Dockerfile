@@ -103,6 +103,7 @@ RUN apt-get update \
       python3 \
       tini \
       traceroute \
+      tzdata \
       wget \
  && rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*.deb
 

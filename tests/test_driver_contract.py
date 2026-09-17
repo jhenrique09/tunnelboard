@@ -320,6 +320,7 @@ class DependencyDirectionTest(unittest.TestCase):
                 "iputils-ping",
                 "netcat-openbsd",
                 "traceroute",
+                "tzdata",
                 "wget",
             ):
                 with self.subTest(image=dockerfile.parent.name, package=package):
