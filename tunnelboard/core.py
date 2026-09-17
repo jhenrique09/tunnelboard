@@ -20,6 +20,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import unicodedata
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path, PurePosixPath
@@ -141,6 +142,8 @@ class Client:
     credential_ref: str | None = None
     authentication: AuthMethod = AuthMethod.PASSWORD
     driver_options: Mapping[str, Any] = field(default_factory=dict)
+    favorite: bool = False
+    group: str | None = None
 
     @property
     def socks_port(self) -> int:
@@ -379,6 +382,7 @@ def parse_clients(items: list[Any]) -> tuple[Client, ...]:
     ports: set[int] = set()
     domain_owners: dict[str, str] = {}
     credential_references: set[str] = set()
+    group_names: dict[str, str] = {}
 
     for position, raw_item in enumerate(items):
         label = f"clients[{position}]"
@@ -404,6 +408,20 @@ def parse_clients(items: list[Any]) -> tuple[Client, ...]:
         if name in names:
             raise TunnelBoardError(f"duplicate client name: {name}")
         names.add(name)
+
+        favorite = item.get("favorite", False)
+        if not isinstance(favorite, bool):
+            raise TunnelBoardError(f"{label}.favorite must be true or false")
+        raw_group = item.get("group")
+        group = normalize_group_name(raw_group, f"{label}.group") if raw_group is not None else None
+        if group is not None:
+            folded_group = group.casefold()
+            existing_group = group_names.get(folded_group)
+            if existing_group is not None and existing_group != group:
+                raise TunnelBoardError(
+                    f"group names differ only by case: {existing_group!r} and {group!r}"
+                )
+            group_names[folded_group] = group
 
         index = item.get("index")
         if not isinstance(index, int) or isinstance(index, bool) or not 1 <= index <= 64000:
@@ -653,6 +671,8 @@ def parse_clients(items: list[Any]) -> tuple[Client, ...]:
                 test_hosts=test_hosts,
                 databases=tuple(databases),
                 credential_ref=credential_ref,
+                favorite=favorite,
+                group=group,
             )
         )
 
@@ -660,6 +680,21 @@ def parse_clients(items: list[Any]) -> tuple[Client, ...]:
     validate_alias_overlap(clients)
     validate_cidr_overlap(clients)
     return tuple(sorted(clients, key=lambda client: client.index))
+
+
+def normalize_group_name(value: object, label: str = "group") -> str:
+    if not isinstance(value, str):
+        raise TunnelBoardError(f"{label} must be a string")
+    normalized = unicodedata.normalize("NFC", value.strip())
+    if not normalized:
+        raise TunnelBoardError(f"{label} must not be empty")
+    if len(normalized) > 64:
+        raise TunnelBoardError(f"{label} must contain at most 64 characters")
+    if "/" in normalized or "\\" in normalized:
+        raise TunnelBoardError(f"{label} must not contain path separators")
+    if any(unicodedata.category(character) == "Cc" for character in normalized):
+        raise TunnelBoardError(f"{label} must not contain control characters")
+    return normalized
 
 
 def is_ip_address(value: str) -> bool:

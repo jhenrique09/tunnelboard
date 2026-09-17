@@ -16,6 +16,7 @@
     onlogs,
     ondebug,
     onconfigure,
+    onorganize,
     onremove,
     onclose
   }: {
@@ -27,6 +28,7 @@
     onlogs: (vpn: VpnSummary) => void;
     ondebug: (vpn: VpnSummary) => void;
     onconfigure: (vpn: VpnSummary) => void;
+    onorganize: (vpn: VpnSummary) => void;
     onremove: (vpn: VpnSummary) => void;
     onclose: () => void;
   } = $props();
@@ -73,6 +75,8 @@
   {/if}
 
   <dl class="facts">
+    <div><dt>{t('organization_favorite')}</dt><dd>{vpn.favorite ? t('common_yes') : t('common_no')}</dd></div>
+    <div><dt>{t('organization_group')}</dt><dd>{vpn.group ?? t('organization_ungrouped')}</dd></div>
     <div><dt>{t('card_local_endpoint')}</dt><dd>127.0.0.1:{vpn.socks_port}</dd></div>
     <div><dt>{t('card_health')}</dt><dd class:connected={vpn.health === 'healthy'}>{healthLabel(vpn.health)}</dd></div>
     <div><dt>{t('card_uptime')}</dt><dd>{uptime(vpn.connected_since)}</dd></div>
@@ -106,6 +110,7 @@
 
   <div class="spacer"></div>
   <div class="footer-actions">
+    <button disabled={busy} onclick={() => onorganize(vpn)}>{t('organization_edit')}</button>
     <button disabled={!runtimeAvailable || busy} onclick={() => onlogs(vpn)}>{t('card_view_logs')}</button>
     <button disabled={!runtimeAvailable || busy || !vpn.container_running} onclick={() => ondebug(vpn)}>{t('card_debug')}</button>
     <button disabled={!runtimeAvailable || busy || vpn.status !== 'stopped'} onclick={() => onconfigure(vpn)}>{t('card_open_settings')}</button>

@@ -4,11 +4,13 @@
 
   import { onMount } from 'svelte';
   import { windowDragRegion } from '$lib/windowDragRegion';
-  import { ChevronDown, ChevronRight, Download, Info, Network, Plus, RefreshCw, Route as RouteIcon, Settings, Upload, Wrench } from '@lucide/svelte';
+  import { ChevronDown, ChevronRight, Download, Info, Network, Plus, RefreshCw, Route as RouteIcon, Search, Settings, Upload, Wrench, X } from '@lucide/svelte';
   import { TunnelBoardClient } from '$lib/api/client';
   import type {
     AuthChallenge,
     ApplicationPreferences,
+    ConnectionGroup,
+    ConnectionGroupOperationResult,
     ContainerRuntimeStatus,
     DesktopWindowAction,
     DesktopWindowActionResult,
@@ -31,6 +33,9 @@
   import ComposeLogsDialog from '$lib/components/ComposeLogsDialog.svelte';
   import ConfirmationDialog from '$lib/components/ConfirmationDialog.svelte';
   import ConnectionSettingsDialog from '$lib/components/ConnectionSettingsDialog.svelte';
+  import ConnectionOrganizationDialog from '$lib/components/ConnectionOrganizationDialog.svelte';
+  import ConnectionGroupManager from '$lib/components/ConnectionGroupManager.svelte';
+  import ConnectionGroupResultDialog from '$lib/components/ConnectionGroupResultDialog.svelte';
   import ConnectionTransferDialog from '$lib/components/ConnectionTransferDialog.svelte';
   import GatewayCertificateDialog from '$lib/components/GatewayCertificateDialog.svelte';
   import DiagnosticsDialog from '$lib/components/DiagnosticsDialog.svelte';
@@ -64,6 +69,7 @@
   } from '$lib/groupVisibility';
   import { closeDropdownMenusOutside } from '$lib/dropdownMenus';
   import { newestOperation, pendingOperation } from '$lib/operationProgress';
+  import { organizedConnections, searchConnections, type StatusFilter } from '$lib/connectionSearch';
 
   const INFORMATION_BANNER_TIMEOUT_MS = 5_000;
   const VPN_GROUP_VISIBILITY_KEY = 'TUNNELBOARD_VPN_GROUP_VISIBILITY';
@@ -82,6 +88,14 @@
   let returnToRouteOverlaps = $state(false);
   let vpnToRemove = $state<VpnSummary | null>(null);
   let vpnToConfigure = $state<VpnSummary | null>(null);
+  let vpnToOrganize = $state<VpnSummary | null>(null);
+  let groupManagerOpen = $state(false);
+  let groupActionResult = $state<ConnectionGroupOperationResult | null>(null);
+  let organizationRevision = $state('');
+  let organizationBusy = $state(false);
+  let searchQuery = $state('');
+  let statusFilter = $state<StatusFilter>('all');
+  let collapsedOrganizationGroups = $state<Record<string, boolean>>({});
   let debugSessionVpn = $state<VpnSummary | null>(null);
   let diagnosticsOpen = $state(false);
   let logVpnName = $state('');
@@ -231,6 +245,23 @@
     { key: 'running' as const, label: 'page_running_section' as const, items: runningVpns },
     { key: 'idle' as const, label: 'page_idle_section' as const, items: idleVpns }
   ]);
+  const attentionIds = $derived(new Set(attentionVpns.map((vpn) => vpn.id)));
+  const runningIds = $derived(new Set(runningVpns.map((vpn) => vpn.id)));
+  const organizationGroups = $derived.by(() => {
+    const counts = new Map<string, number>();
+    for (const vpn of vpns) if (vpn.group) counts.set(vpn.group, (counts.get(vpn.group) ?? 0) + 1);
+    return [...counts].map(([name, count]) => ({ name, count } as ConnectionGroup))
+      .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
+  });
+  const organizedVpnGroups = $derived(
+    organizedConnections(vpns, statusFilter, attentionIds, runningIds)
+  );
+  const searchMatches = $derived(searchConnections(
+    organizedVpnGroups.flatMap((group) => group.items).filter(
+      (vpn, index, items) => items.findIndex((candidate) => candidate.id === vpn.id) === index
+    ),
+    searchQuery
+  ));
   const latestVpnUpdate = $derived.by(() => {
     const timestamps = vpns.map((vpn) => new Date(vpn.updated_at).getTime()).filter(Number.isFinite);
     return timestamps.length ? new Date(Math.max(...timestamps)) : null;
@@ -335,6 +366,12 @@
     restart: 'page_restart_failed',
     'remove-container': 'page_container_removal_failed'
   } as const;
+  const statusFilters: Array<{ key: StatusFilter; label: MessageId }> = [
+    { key: 'all', label: 'organization_filter_all' },
+    { key: 'attention', label: 'organization_filter_attention' },
+    { key: 'active', label: 'organization_filter_active' },
+    { key: 'idle', label: 'organization_filter_idle' }
+  ];
 
   function presentChallenge(pending: AuthChallenge | null) {
     if (!pending) {
@@ -443,6 +480,7 @@
       ]);
       prerequisites = nextPrerequisites;
       vpns = vpnSnapshot.items;
+      organizationRevision = vpnSnapshot.organization_revision;
       containerRuntime = vpnSnapshot.runtime;
       drivers = nextDrivers;
       hostTun = nextHostTun;
@@ -550,6 +588,116 @@
     );
   }
 
+  function toggleOrganizationGroup(group: string) {
+    collapsedOrganizationGroups = {
+      ...collapsedOrganizationGroups,
+      [group]: !collapsedOrganizationGroups[group]
+    };
+    localStorage.setItem('TUNNELBOARD_ORGANIZATION_COLLAPSE', JSON.stringify(collapsedOrganizationGroups));
+  }
+
+  async function saveOrganization(vpn: VpnSummary, favorite: boolean, group: string | null) {
+    organizationBusy = true;
+    setFailure('');
+    try {
+      let result = await client.setFavorite(vpn.id, favorite, organizationRevision);
+      organizationRevision = result.revision;
+      result = await client.assignGroup(vpn.id, group, organizationRevision);
+      organizationRevision = result.revision;
+      vpnToOrganize = null;
+      await refreshVpns();
+    } catch (reason) {
+      failureTitle = t('organization_update_failed');
+      setFailure(userFacingError(reason, t('organization_update_failed')));
+      await refreshVpns();
+    } finally {
+      organizationBusy = false;
+    }
+  }
+
+  async function toggleFavorite(vpn: VpnSummary) {
+    organizationBusy = true;
+    try {
+      const result = await client.setFavorite(vpn.id, !vpn.favorite, organizationRevision);
+      organizationRevision = result.revision;
+      await refreshVpns();
+    } catch (reason) {
+      failureTitle = t('organization_update_failed');
+      setFailure(userFacingError(reason, t('organization_update_failed')));
+    } finally {
+      organizationBusy = false;
+    }
+  }
+
+  async function renameGroup(group: string, replacement: string) {
+    organizationBusy = true;
+    try {
+      const result = await client.renameGroup(group, replacement.trim(), organizationRevision);
+      organizationRevision = result.revision;
+      await refreshVpns();
+    } catch (reason) {
+      failureTitle = t('organization_update_failed');
+      setFailure(userFacingError(reason, t('organization_update_failed')));
+    } finally { organizationBusy = false; }
+  }
+
+  function clearGroup(group: string) {
+    const count = organizationGroups.find((item) => item.name === group)?.count ?? 0;
+    confirmAction({
+      eyebrow: t('organization_eyebrow'),
+      title: t('organization_clear_group'),
+      message: t('organization_clear_confirm', { count }),
+      confirmLabel: t('organization_clear_group'),
+      danger: true,
+      action: () => void performClearGroup(group)
+    });
+  }
+
+  async function performClearGroup(group: string) {
+    organizationBusy = true;
+    try {
+      const result = await client.removeGroup(group, organizationRevision);
+      organizationRevision = result.revision;
+      await refreshVpns();
+    } catch (reason) {
+      failureTitle = t('organization_update_failed');
+      setFailure(userFacingError(reason, t('organization_update_failed')));
+    } finally { organizationBusy = false; }
+  }
+
+  async function runGroupAction(group: string, action: 'start' | 'stop' | 'restart') {
+    if (connectionActionsBusy) return;
+    try {
+      const completed = await waitForOperation(
+        await client.groupLifecycle(group, action),
+        t('organization_group_action_failed')
+      );
+      const result = parseGroupOperationResult(completed?.result ?? null);
+      if (result) groupActionResult = result;
+      if (result?.partial_failure) {
+        failureTitle = t('organization_group_action_partial');
+        setFailure(t('organization_group_action_partial'));
+      }
+    } catch (reason) {
+      failureTitle = t('organization_group_action_failed');
+      setFailure(userFacingError(reason, t('organization_group_action_failed')));
+    }
+  }
+
+  function parseGroupOperationResult(
+    value: Record<string, unknown> | null
+  ): ConnectionGroupOperationResult | null {
+    if (!value || !['start', 'stop', 'restart'].includes(String(value.action))) return null;
+    if (!Array.isArray(value.outcomes) || typeof value.counts !== 'object' || value.counts === null) return null;
+    const statuses = new Set(['succeeded', 'failed', 'skipped', 'authentication_cancelled']);
+    if (!value.outcomes.every((outcome) =>
+      typeof outcome === 'object' && outcome !== null
+      && typeof (outcome as Record<string, unknown>).connection === 'string'
+      && statuses.has(String((outcome as Record<string, unknown>).status))
+    )) return null;
+    return value as unknown as ConnectionGroupOperationResult;
+  }
+
   async function refreshVpns(refreshTroubleshooting = false) {
     if (statusRefreshSuspended) return;
     if (refreshingVpns) {
@@ -571,6 +719,7 @@
         // event can arrive before the next scheduled operation poll.
         await refreshOperationProgress();
         vpns = vpnSnapshot.items;
+        organizationRevision = vpnSnapshot.organization_revision;
         containerRuntime = vpnSnapshot.runtime;
         routeApplyStatus = nextRouteStatus;
         const latestServiceState = nextHostTun.state === 'ready' ? 'running'
@@ -611,6 +760,7 @@
     ]);
     prerequisites = nextPrerequisites;
     vpns = vpnSnapshot.items;
+    organizationRevision = vpnSnapshot.organization_revision;
     containerRuntime = vpnSnapshot.runtime;
     hostTun = nextHostTun;
     routeApplyStatus = nextRouteStatus;
@@ -656,6 +806,7 @@
       prerequisites = await client.checkPrerequisites();
       const vpnSnapshot = await client.vpnSnapshot();
       vpns = vpnSnapshot.items;
+      organizationRevision = vpnSnapshot.organization_revision;
       containerRuntime = vpnSnapshot.runtime;
     } catch (reason) {
       failureTitle = t('page_system_check_failed');
@@ -1134,9 +1285,27 @@
     vpnGroupVisibility = parseVpnGroupVisibility(
       localStorage.getItem(VPN_GROUP_VISIBILITY_KEY)
     );
+    try {
+      const stored = JSON.parse(localStorage.getItem('TUNNELBOARD_ORGANIZATION_COLLAPSE') ?? '{}');
+      if (stored && typeof stored === 'object' && !Array.isArray(stored)) {
+        collapsedOrganizationGroups = Object.fromEntries(
+          Object.entries(stored).filter((entry): entry is [string, boolean] => typeof entry[1] === 'boolean')
+        );
+      }
+    } catch {
+      collapsedOrganizationGroups = {};
+    }
     void load();
     document.addEventListener('click', openDesktopLink);
     document.addEventListener('click', closeDropdownMenus);
+    const openTrayConnection = (event: Event) => {
+      const name = (event as CustomEvent<unknown>).detail;
+      if (typeof name === 'string') {
+        activeTab = 'connections';
+        focusedVpnId = name;
+      }
+    };
+    window.addEventListener('tunnelboard:open-connection', openTrayConnection);
     let disposed = false;
     let uptimeTimer: number | null = null;
     const syncUptimeClock = () => {
@@ -1190,6 +1359,7 @@
       document.removeEventListener('visibilitychange', refreshWhenVisible);
       document.removeEventListener('click', openDesktopLink);
       document.removeEventListener('click', closeDropdownMenus);
+      window.removeEventListener('tunnelboard:open-connection', openTrayConnection);
     };
   });
 </script>
@@ -1376,35 +1546,85 @@
                   {/if}
                 </div>
 
+                <div class="organization-toolbar">
+                  <label class="search-field">
+                    <Search size={15} />
+                    <span class="sr-only">{t('organization_search')}</span>
+                    <input bind:value={searchQuery} placeholder={t('organization_search_placeholder')} />
+                    {#if searchQuery}<button aria-label={t('organization_clear_search')} onclick={() => (searchQuery = '')}><X size={14} /></button>{/if}
+                  </label>
+                  <div class="status-filters" aria-label={t('organization_status_filter')}>
+                    {#each statusFilters as filter}
+                      <button class:active={statusFilter === filter.key} aria-pressed={statusFilter === filter.key} onclick={() => (statusFilter = filter.key)}>{t(filter.label)}</button>
+                    {/each}
+                  </div>
+                  <button class="manage-groups" onclick={() => (groupManagerOpen = true)}>{t('organization_manage_groups')}</button>
+                </div>
+
                 <div class="groups">
-                  {#each vpnGroups as group (group.label)}
-                    {#if group.items.length}
-                      <section class="connection-group" aria-labelledby={`group-${group.label}`}>
-                        <h2 id={`group-${group.label}`}>
-                          <button
-                            aria-expanded={vpnGroupVisibility[group.key]}
-                            aria-controls={`rows-${group.label}`}
-                            onclick={() => toggleVpnGroup(group.key)}
-                          >
-                            {#if vpnGroupVisibility[group.key]}<ChevronDown size={14} />{:else}<ChevronRight size={14} />{/if}
-                            {t(group.label)} ({group.items.length})
-                          </button>
-                        </h2>
-                        {#if vpnGroupVisibility[group.key]}
-                          <div class="rows" id={`rows-${group.label}`}>
-                            {#each group.items as vpn (vpn.id)}
+                  {#if searchQuery.trim()}
+                    <p class="result-count" aria-live="polite">{t('organization_result_count', { count: searchMatches.length })}</p>
+                    {#if searchMatches.length}
+                      <section class="connection-group search-results" aria-labelledby="search-results-heading">
+                        <h2 id="search-results-heading">{t('organization_search_results')}</h2>
+                        <div class="rows">
+                          {#each searchMatches as match (match.vpn.id)}
+                            <div class="search-result">
+                              {#if match.matchedBy}<small>{t('organization_matched_by', { value: match.matchedBy })}</small>{/if}
                               <VpnCard
-                                {vpn}
+                                vpn={match.vpn}
                                 now={uptimeNow}
-                                selected={focusedVpn?.id === vpn.id}
+                                selected={focusedVpn?.id === match.vpn.id}
                                 runtimeAvailable={containerRuntimeReady}
-                                busy={connectionActionsBusy}
+                                busy={connectionActionsBusy || organizationBusy}
                                 onselect={(item) => (focusedVpnId = item.id)}
                                 onroutes={openRoutes}
                                 onlogs={(item) => { logVpnName = item.id; logReason = ''; }}
                                 ondebug={openDiagnostics}
                                 onaction={runAction}
                                 onconfigure={(item) => (vpnToConfigure = item)}
+                                onorganize={(item) => (vpnToOrganize = item)}
+                                onfavorite={toggleFavorite}
+                                onremove={(item) => (vpnToRemove = item)}
+                                onsignin={(item) => { hiddenChallenge = null; presentChallenge(item.challenge); }}
+                              />
+                            </div>
+                          {/each}
+                        </div>
+                      </section>
+                    {:else}<p class="empty-search">{t('organization_no_results')}</p>{/if}
+                  {:else}
+                  {#each organizedVpnGroups as group (group.key)}
+                    {#if group.items.length}
+                      <section class="connection-group" aria-labelledby={`group-${group.key}`}>
+                        <h2 id={`group-${group.key}`}>
+                          <button
+                            aria-expanded={!collapsedOrganizationGroups[group.key]}
+                            aria-controls={`rows-${group.key}`}
+                            onclick={() => toggleOrganizationGroup(group.key)}
+                          >
+                            {#if !collapsedOrganizationGroups[group.key]}<ChevronDown size={14} />{:else}<ChevronRight size={14} />{/if}
+                            {group.key === 'favorites' ? t('organization_favorites') : group.key === 'ungrouped' ? t('organization_ungrouped') : group.label} ({group.items.length})
+                          </button>
+                          {#if group.key.startsWith('group:')}<span class="group-actions"><button disabled={connectionActionsBusy} onclick={() => runGroupAction(group.label, 'start')}>{t('card_start')}</button><button disabled={connectionActionsBusy} onclick={() => runGroupAction(group.label, 'stop')}>{t('card_stop')}</button><button disabled={connectionActionsBusy} onclick={() => runGroupAction(group.label, 'restart')}>{t('card_restart')}</button></span>{/if}
+                        </h2>
+                        {#if !collapsedOrganizationGroups[group.key]}
+                          <div class="rows" id={`rows-${group.key}`}>
+                            {#each group.items as vpn (vpn.id)}
+                              <VpnCard
+                                {vpn}
+                                now={uptimeNow}
+                                selected={focusedVpn?.id === vpn.id}
+                                runtimeAvailable={containerRuntimeReady}
+                                busy={connectionActionsBusy || organizationBusy}
+                                onselect={(item) => (focusedVpnId = item.id)}
+                                onroutes={openRoutes}
+                                onlogs={(item) => { logVpnName = item.id; logReason = ''; }}
+                                ondebug={openDiagnostics}
+                                onaction={runAction}
+                                onconfigure={(item) => (vpnToConfigure = item)}
+                                onorganize={(item) => (vpnToOrganize = item)}
+                                onfavorite={toggleFavorite}
                                 onremove={(item) => (vpnToRemove = item)}
                                 onsignin={(item) => { hiddenChallenge = null; presentChallenge(item.challenge); }}
                               />
@@ -1414,6 +1634,7 @@
                       </section>
                     {/if}
                   {/each}
+                  {/if}
                 </div>
               </section>
 
@@ -1427,6 +1648,7 @@
                   onlogs={(item) => { logVpnName = item.id; logReason = ''; }}
                   ondebug={openDiagnostics}
                   onconfigure={(item) => (vpnToConfigure = item)}
+                  onorganize={(item) => (vpnToOrganize = item)}
                   onremove={(item) => (vpnToRemove = item)}
                   onclose={() => (focusedVpnId = '')}
                 />
@@ -1525,6 +1747,34 @@
   />
 {/if}
 
+{#if vpnToOrganize}
+  <ConnectionOrganizationDialog
+    vpn={vpnToOrganize}
+    groups={organizationGroups.map((group) => group.name)}
+    busy={organizationBusy}
+    onclose={() => (vpnToOrganize = null)}
+    onsave={(favorite, group) => vpnToOrganize && saveOrganization(vpnToOrganize, favorite, group)}
+  />
+{/if}
+
+{#if groupManagerOpen}
+  <ConnectionGroupManager
+    groups={organizationGroups}
+    busy={organizationBusy || connectionActionsBusy}
+    onclose={() => (groupManagerOpen = false)}
+    onrename={renameGroup}
+    onremove={clearGroup}
+    onaction={runGroupAction}
+  />
+{/if}
+
+{#if groupActionResult}
+  <ConnectionGroupResultDialog
+    result={groupActionResult}
+    onclose={() => (groupActionResult = null)}
+  />
+{/if}
+
 {#if vpnToConfigure}
   {@const configurationDriver = drivers.find((driver) => driver.kind === vpnToConfigure?.driver)}
   {#if configurationDriver}
@@ -1566,6 +1816,20 @@
   .banner.success strong { color: var(--ok); }
   .connections-workspace { display: flex; min-height: calc(100vh - 3.75rem); align-items: stretch; }
   .connection-list { min-width: 0; flex: 1; padding: 1.625rem 1.625rem 1.875rem; }
+  .organization-toolbar { display: flex; align-items: center; gap: .65rem; margin: 1rem 0; flex-wrap: wrap; }
+  .search-field { display: flex; min-width: 15rem; flex: 1; align-items: center; gap: .45rem; padding: .45rem .6rem; border: 1px solid var(--line2); border-radius: 9px; color: var(--ink3); background: var(--sunk); }
+  .search-field input { min-width: 0; flex: 1; border: 0; outline: 0; color: var(--ink); background: transparent; }
+  .search-field button { display: grid; padding: .1rem; border: 0; place-items: center; color: var(--ink3); background: transparent; }
+  .status-filters { display: flex; gap: .25rem; padding: .2rem; border-radius: 9px; background: var(--sunk); }
+  .status-filters button, .manage-groups, .group-actions button { padding: .38rem .58rem; border: 0; border-radius: 7px; color: var(--ink2); background: transparent; font-size: .76rem; }
+  .status-filters button.active { color: var(--ink); background: var(--card); box-shadow: 0 0 0 1px var(--line); }
+  .manage-groups { border: 1px solid var(--line2); }
+  .connection-group h2 { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }
+  .group-actions { display: flex; gap: .2rem; }
+  .group-actions button { border: 1px solid var(--line); }
+  .result-count, .empty-search { color: var(--ink3); font-size: .8rem; }
+  .search-result > small { display: block; margin: .15rem .85rem 0; color: var(--acc); font-size: .72rem; }
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   .overview > p { max-width: 42rem; margin: 0; color: var(--ink); font-size: 1.18rem; line-height: 1.75rem; letter-spacing: -0.01em; text-wrap: pretty; }
   .overview > p span.warning { color: var(--warn); }
   .overview-actions { display: flex; align-items: center; gap: 0.85rem; margin-top: 0.75rem; }

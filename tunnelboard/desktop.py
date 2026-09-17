@@ -23,6 +23,7 @@ from .application import CONNECTION_MONITOR_INTERVAL_SECONDS, TunnelBoardApplica
 from .desktop_bridge import DesktopBridge
 from .desktop_clipboard import read_desktop_clipboard
 from .desktop_logging import desktop_output
+from .core import load_settings
 from .errors import TunnelBoardError
 from .localization import effective_locale, localize, message, system_locale
 from .single_instance import SingleInstance
@@ -31,6 +32,7 @@ from .tray import (
     DesktopTrayController,
     LifecycleController,
     TrayStatus,
+    TrayConnectionMenuItem,
     application_icon_path,
     configure_macos_application,
     install_macos_termination_handler,
@@ -288,6 +290,7 @@ class DesktopApplication:
         self._tray_status: TrayStatus = "standby"
         self._tray_connection_loading = False
         self._tray_operation_loading = False
+        self._tray_states: dict[str, object] = {}
         self._window_maximized = False
         self._window_geometry: tuple[int, int, int, int] | None = None
         self._approved_origin: tuple[str, str, int | None] | None = None
@@ -340,6 +343,11 @@ class DesktopApplication:
                 activity_sink=self._update_tray_activity,
                 preference_sink=self._preferences_changed,
             )
+            organization_sink_setter = getattr(
+                self.application, "set_organization_sink", None
+            )
+            if organization_sink_setter is not None:
+                organization_sink_setter(self._update_tray_organization)
             self.bridge = DesktopBridge(
                 self.application,
                 owner=secrets.token_urlsafe(24),
@@ -697,6 +705,7 @@ class DesktopApplication:
             self._tray_status,
             loading=self._tray_connection_loading or self._tray_operation_loading,
         )
+        self._refresh_tray_presentation()
 
     def _preferences_changed(self, preferences: dict[str, object]) -> None:
         show_in_tray = preferences["show_in_tray"] is True
@@ -712,12 +721,18 @@ class DesktopApplication:
     def _update_tray_status(self, states: Mapping[str, object]) -> None:
         status = tray_status(states)
         loading = tray_is_connecting(states)
+        snapshot = dict(states)
         self.desktop_scheduler(
-            lambda: self._apply_tray_status(status, connection_loading=loading)
+            lambda: self._apply_tray_status(
+                status, connection_loading=loading, states=snapshot
+            )
         )
 
     def _update_tray_activity(self, active: bool) -> None:
         self.desktop_scheduler(lambda: self._apply_tray_activity(active))
+
+    def _update_tray_organization(self) -> None:
+        self.desktop_scheduler(self._refresh_tray_presentation)
 
     def _apply_tray_activity(self, active: bool) -> None:
         self._tray_operation_loading = active
@@ -728,9 +743,12 @@ class DesktopApplication:
         status: TrayStatus,
         *,
         connection_loading: bool = False,
+        states: Mapping[str, object] | None = None,
     ) -> None:
         self._tray_status = status
         self._tray_connection_loading = connection_loading
+        if states is not None:
+            self._tray_states = dict(states)
         self._refresh_tray_presentation()
 
     def _refresh_tray_presentation(self) -> None:
@@ -741,6 +759,53 @@ class DesktopApplication:
                     self._tray_connection_loading or self._tray_operation_loading
                 ),
             )
+            if self.application is not None and self.config_path.is_file():
+                settings = load_settings(self.config_path)
+                menu_items = []
+                for client in settings.clients:
+                    state = self._tray_states.get(client.name)
+                    connection_status = str(getattr(state, "status", "stopped"))
+                    running = connection_status not in {"stopped", "failed", "unknown"}
+                    menu_items.append(TrayConnectionMenuItem(
+                        client.name,
+                        connection_status,
+                        client.favorite,
+                        client.group,
+                        ("stop", "restart") if running else ("start",),
+                        connection_status in {"auth_required", "untrusted"},
+                    ))
+                self.tray.set_connections(
+                    tuple(menu_items),
+                    on_action=self._run_tray_connection_action,
+                    on_open_details=self._open_tray_connection,
+                )
+
+    def _run_tray_connection_action(self, target: str, action: str) -> None:
+        if self.application is None:
+            return
+        try:
+            if target.startswith("group:"):
+                self.application.group_lifecycle(target[6:], action)
+                if action in {"start", "restart"}:
+                    self.open_window()
+            else:
+                self.application.lifecycle(target, action)
+                if action in {"start", "restart"}:
+                    self._open_tray_connection(target)
+        except (OSError, TunnelBoardError) as error:
+            if self.tray is not None:
+                self.tray.notify(self._text("app.name"), str(error))
+
+    def _open_tray_connection(self, connection: str) -> None:
+        self.open_window()
+        if self.window is not None:
+            try:
+                self.window.evaluate_js(
+                    "window.dispatchEvent(new CustomEvent('tunnelboard:open-connection', "
+                    f"{{detail: {json.dumps(connection)}}}))"
+                )
+            except Exception:
+                pass
 
     def _apply_desktop_preferences(
         self,

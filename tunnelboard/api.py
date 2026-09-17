@@ -27,7 +27,12 @@ from .containers import DEFAULT_LOG_TAIL, MAX_LOG_TAIL, ContainerService
 from .core import DEFAULT_CONFIG
 from .diagnostics import ContainerDiagnosticService
 from .destination_diagnostics import DestinationDiagnosticService
-from .errors import RouteConflictError, RouteReviewStaleError, TunnelBoardError
+from .errors import (
+    OrganizationConflictError,
+    RouteConflictError,
+    RouteReviewStaleError,
+    TunnelBoardError,
+)
 from .monitoring import VpnStateStore
 from .operations import OperationExecutor
 from .prerequisites import check_prerequisites
@@ -121,6 +126,29 @@ class ApplyRoutesRequest(BaseModel):
 class RestoreRoutingRevisionRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     expected_current_revision_id: str = Field(min_length=1, max_length=128)
+
+
+class FavoriteRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    favorite: bool
+    revision: str | None = Field(default=None, max_length=64)
+
+
+class GroupAssignmentRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    group: str | None = Field(default=None, max_length=64)
+    revision: str | None = Field(default=None, max_length=64)
+
+
+class GroupRenameRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=1, max_length=64)
+    revision: str = Field(min_length=1, max_length=64)
+
+
+class OrganizationRevisionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    revision: str = Field(min_length=1, max_length=64)
 
 
 def _host_name(host_header: str) -> str | None:
@@ -298,6 +326,12 @@ def create_app(
     async def stale_route_review_handler(_request: Request, error: RouteReviewStaleError):
         return JSONResponse(status_code=409, content=error.to_dict())
 
+    @app.exception_handler(OrganizationConflictError)
+    async def organization_conflict_handler(
+        _request: Request, error: OrganizationConflictError
+    ):
+        return JSONResponse(status_code=409, content=error.to_dict())
+
     @app.exception_handler(ContainerRuntimeUnavailableError)
     async def runtime_unavailable_handler(_request: Request, error: ContainerRuntimeUnavailableError):
         return JSONResponse(
@@ -367,6 +401,35 @@ def create_app(
     @app.get(f"/api/{API_VERSION}/vpns")
     def list_vpns():
         return domain.vpn_snapshot()
+
+    @app.get(f"/api/{API_VERSION}/connection-organization")
+    def connection_organization():
+        return domain.organization_snapshot()
+
+    @app.put(f"/api/{API_VERSION}/vpns/{{client}}/favorite")
+    def set_connection_favorite(client: str, payload: FavoriteRequest):
+        return domain.set_connection_favorite(client, payload.favorite, payload.revision)
+
+    @app.put(f"/api/{API_VERSION}/vpns/{{client}}/group")
+    def assign_connection_group(client: str, payload: GroupAssignmentRequest):
+        return domain.assign_connection_group(client, payload.group, payload.revision)
+
+    @app.put(f"/api/{API_VERSION}/connection-groups/{{group}}")
+    def rename_connection_group(group: str, payload: GroupRenameRequest):
+        return domain.rename_connection_group(group, payload.name, payload.revision)
+
+    @app.delete(f"/api/{API_VERSION}/connection-groups/{{group}}")
+    def remove_connection_group(group: str, payload: OrganizationRevisionRequest):
+        return domain.remove_connection_group(group, payload.revision)
+
+    @app.post(
+        f"/api/{API_VERSION}/connection-groups/{{group}}/{{action}}",
+        status_code=status.HTTP_202_ACCEPTED,
+    )
+    def connection_group_lifecycle(
+        group: str, action: Literal["start", "stop", "restart"]
+    ):
+        return domain.group_lifecycle(group, action)
 
     @app.post(f"/api/{API_VERSION}/connections/export")
     def export_connections(payload: ExportConnectionsRequest):

@@ -16,6 +16,7 @@ import sys
 import threading
 import time
 import webbrowser
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Literal, Mapping
 from urllib.parse import urlparse
@@ -35,6 +36,16 @@ EXIT_ANIMATION_INTERVAL_SECONDS = 0.24
 EXIT_ANIMATION_MINIMUM_SECONDS = 2.0
 EXIT_CLEANUP_COMMAND_TIMEOUT_SECONDS = 30.0
 TrayStatus = Literal["standby", "connected", "attention"]
+
+
+@dataclass(frozen=True)
+class TrayConnectionMenuItem:
+    name: str
+    status: str
+    favorite: bool = False
+    group: str | None = None
+    actions: tuple[str, ...] = ()
+    needs_sign_in: bool = False
 TRAY_STATUS_COLORS: dict[TrayStatus, tuple[int, int, int]] = {
     "standby": (134, 140, 148),
     "connected": (47, 173, 107),
@@ -1058,6 +1069,105 @@ class TrayPresentationController:
         self._busy_lock = threading.Lock()
         self._connection_status: TrayStatus = "standby"
         self._loading = False
+        self._connections: tuple[TrayConnectionMenuItem, ...] = ()
+        self._connection_action: Callable[[str, str], None] | None = None
+        self._open_details: Callable[[str], None] | None = None
+
+    def set_connections(
+        self,
+        connections: tuple[TrayConnectionMenuItem, ...],
+        *,
+        on_action: Callable[[str, str], None],
+        on_open_details: Callable[[str], None],
+    ) -> None:
+        if (
+            connections == self._connections
+            and on_action is self._connection_action
+            and on_open_details is self._open_details
+        ):
+            return
+        self._connections = connections
+        self._connection_action = on_action
+        self._open_details = on_open_details
+        if self.icon is not None:
+            self.lifecycle_adapter.schedule(self._rebuild_menu)
+
+    def _rebuild_menu(self) -> None:
+        if self.icon is None:
+            return
+        self.create_menu()
+        self.icon.menu = self.menu
+        update_menu = getattr(self.icon, "update_menu", None)
+        if update_menu is not None:
+            update_menu()
+
+    def _schedule_open_details(self, name: str) -> None:
+        if self._open_details is not None:
+            self.lifecycle_adapter.schedule(lambda: self._open_details and self._open_details(name))
+
+    def _schedule_connection_action(self, target: str, action: str) -> None:
+        if self._connection_action is not None:
+            self.lifecycle_adapter.schedule(
+                lambda: self._connection_action and self._connection_action(target, action)
+            )
+
+    def _connection_menu(self, pystray: Any, item: TrayConnectionMenuItem) -> Any:
+        entries = [
+            pystray.MenuItem(
+                f"{item.name} · {self.text('tray.status.' + item.status)}",
+                lambda *_args, name=item.name: self._schedule_open_details(name),
+            )
+        ]
+        for action in item.actions:
+            entries.append(
+                pystray.MenuItem(
+                    self.text(f"tray.action.{action}"),
+                    lambda *_args, name=item.name, selected=action: self._schedule_connection_action(
+                        name, selected
+                    ),
+                    enabled=self.is_idle,
+                )
+            )
+        if item.needs_sign_in:
+            entries.append(
+                pystray.MenuItem(
+                    self.text("tray.open_sign_in"),
+                    lambda *_args, name=item.name: self._schedule_open_details(name),
+                )
+            )
+        return pystray.Menu(*entries)
+
+    def _organization_menu_entries(self, pystray: Any) -> list[Any]:
+        entries: list[Any] = []
+        favorites = [item for item in self._connections if item.favorite]
+        if favorites:
+            entries.append(pystray.MenuItem(
+                self.text("tray.favorites"),
+                pystray.Menu(*(pystray.MenuItem(item.name, self._connection_menu(pystray, item)) for item in favorites)),
+            ))
+        groups: dict[str, list[TrayConnectionMenuItem]] = {}
+        for item in self._connections:
+            if item.group:
+                groups.setdefault(item.group, []).append(item)
+        for name in sorted(groups, key=str.casefold):
+            members = groups[name]
+            submenu = [pystray.MenuItem(item.name, self._connection_menu(pystray, item)) for item in members]
+            for action in ("start", "stop"):
+                submenu.append(pystray.MenuItem(
+                    self.text(f"tray.group.{action}"),
+                    lambda *_args, group=name, selected=action: self._schedule_connection_action(
+                        f"group:{group}", selected
+                    ),
+                    enabled=self.is_idle,
+                ))
+            entries.append(pystray.MenuItem(name, pystray.Menu(*submenu)))
+        ungrouped = [item for item in self._connections if not item.group]
+        if ungrouped:
+            entries.append(pystray.MenuItem(
+                self.text("tray.ungrouped"),
+                pystray.Menu(*(pystray.MenuItem(item.name, self._connection_menu(pystray, item)) for item in ungrouped)),
+            ))
+        return entries
 
     def text(self, code: str) -> str:
         return localize(message(code), effective_locale(self.locale_preference))
@@ -1109,6 +1219,8 @@ class TrayPresentationController:
                 lambda *_args: self.lifecycle_adapter.open(),
                 default=True,
             ),
+            *self._organization_menu_entries(pystray),
+            *( [pystray.Menu.SEPARATOR] if self._connections else [] ),
             pystray.MenuItem(
                 self.text("tray.start_at_login"),
                 self.toggle_autostart,
@@ -1368,6 +1480,17 @@ class DesktopTrayController:
 
     def set_status(self, status: TrayStatus, *, loading: bool = False) -> None:
         self.presentation.set_status(status, loading=loading)
+
+    def set_connections(
+        self,
+        connections: tuple[TrayConnectionMenuItem, ...],
+        *,
+        on_action: Callable[[str, str], None],
+        on_open_details: Callable[[str], None],
+    ) -> None:
+        self.presentation.set_connections(
+            connections, on_action=on_action, on_open_details=on_open_details
+        )
 
     def _idle(self, item: Any = None) -> bool:
         return self.presentation.is_idle(item)

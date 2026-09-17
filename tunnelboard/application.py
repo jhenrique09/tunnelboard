@@ -43,6 +43,7 @@ from .core import (
     Client,
     ensure_local_config,
     load_settings,
+    normalize_group_name,
     parse_clients,
     sing_box_service_state,
 )
@@ -59,6 +60,8 @@ from .images import record_store
 from .localization import effective_locale, localize, message
 from .monitoring import VpnState, VpnStateStore
 from .operations import OperationExecutor, OperationStore
+from .organization import ConnectionOrganizationService
+from .group_operations import ConnectionGroupCoordinator
 from .prerequisites import PrerequisiteReport, check_prerequisites
 from .preferences import PreferenceService
 from .route_activation import RouteActivationCoordinator
@@ -261,6 +264,7 @@ class TunnelBoardApplication:
         except RoutingHistoryError:
             baseline_existed = True
             baseline = None
+        self.organization = ConnectionOrganizationService(self.repository)
         self.routes = RouteService(self.repository)
         self.route_apply = route_apply_service or RouteApplyService()
         if credential_store is None and client_service is not None:
@@ -375,6 +379,12 @@ class TunnelBoardApplication:
                     )
             except Exception:
                 pass
+        self.group_operations = ConnectionGroupCoordinator(
+            start=self._start_group_member,
+            stop=self._stop_group_member,
+            restart=self._restart_group_member,
+            cleanup=lambda settings, client: self.containers.stop(settings, client),
+        )
         self._observation_lock = threading.RLock()
         self._status_condition = threading.Condition()
         self._status_revision = 0
@@ -383,6 +393,17 @@ class TunnelBoardApplication:
         self._desired_connections_initialized = False
         self._desired_connections_lock = threading.Lock()
         self._shutdown = False
+        self.organization_sink: Callable[[], None] | None = None
+
+    def set_organization_sink(self, sink: Callable[[], None] | None) -> None:
+        self.organization_sink = sink
+
+    def _organization_changed(self) -> None:
+        if self.organization_sink is not None:
+            try:
+                self.organization_sink()
+            except Exception:
+                pass
 
     def shutdown(self) -> None:
         if self._shutdown:
@@ -780,9 +801,82 @@ class TunnelBoardApplication:
                     ),
                     "routes": [route.to_dict() for route in client_routes(client)],
                     "routes_pending_apply": client.name in pending_clients,
+                    "favorite": client.favorite,
+                    "group": client.group,
                 }
             )
-        return {"runtime": runtime.to_dict(), "items": items}
+        return {
+            "runtime": runtime.to_dict(),
+            "items": items,
+            "organization_revision": self.organization.snapshot()["revision"],
+        }
+
+    def organization_snapshot(self) -> dict[str, object]:
+        return self.organization.snapshot()
+
+    def set_connection_favorite(
+        self, client: str, favorite: bool, revision: str | None = None
+    ) -> dict[str, object]:
+        result = self.organization.set_favorite(client, favorite, revision)
+        self._organization_changed()
+        return result
+
+    def assign_connection_group(
+        self, client: str, group: str | None, revision: str | None = None
+    ) -> dict[str, object]:
+        result = self.organization.assign_group(client, group, revision)
+        self._organization_changed()
+        return result
+
+    def rename_connection_group(
+        self, group: str, replacement: str, revision: str
+    ) -> dict[str, object]:
+        result = self.organization.rename_group(group, replacement, revision)
+        self._organization_changed()
+        return result
+
+    def remove_connection_group(
+        self, group: str, revision: str
+    ) -> dict[str, object]:
+        result = self.organization.remove_group(group, revision)
+        self._organization_changed()
+        return result
+
+    def group_lifecycle(self, group: str, action: str) -> dict[str, object]:
+        if action not in {"start", "stop", "restart"}:
+            raise TunnelBoardError(f"unknown group lifecycle action: {action}")
+        settings = load_settings(self.config_path)
+        members = tuple(
+            client for client in settings.clients
+            if client.group is not None and client.group.casefold() == group.strip().casefold()
+        )
+        if not members:
+            raise TunnelBoardError("unknown or empty group")
+        self.require_container_runtime(settings)
+
+        def work(update):
+            return self.group_operations.run(settings, members, action, update)
+
+        return {
+            "operation": self._submit_operation(
+                f"group_{action}", work, tray_activity=True
+            ).to_dict()
+        }
+
+    def _start_group_member(self, settings, client, update) -> None:
+        self._set_connection_expected(client.name, True)
+        self._start_existing_connection(settings, client, update)
+
+    def _stop_group_member(self, settings, client) -> None:
+        self.containers.stop(settings, client)
+        self._set_connection_expected(client.name, False)
+
+    def _restart_group_member(self, settings, client, update) -> None:
+        self._set_connection_expected(client.name, True)
+        self.image_builder(settings, client, update)
+        self.containers.restart(settings, client)
+        self.auth.await_authentication(settings, client, update)
+        self._wait_ready_or_stop(settings, client, update)
 
     def selected_client(self, client_name: str):
         settings = load_settings(self.config_path)
@@ -918,11 +1012,22 @@ class TunnelBoardApplication:
                 isinstance(entry, dict) and entry.get("name") in selected_names
             )
         ]
+        canonical_groups = {
+            client.group.casefold(): client.group
+            for client in parse_clients(candidate["clients"])
+            if client.group is not None
+        }
         for item in imported:
             entry = json.loads(json.dumps(dict(item.configuration or {})))
             entry["name"] = item.name
             entry["index"] = next_client_index(candidate)
             entry.pop("credential_ref", None)
+            imported_group = entry.get("group")
+            if imported_group is not None:
+                normalized_group = normalize_group_name(imported_group)
+                entry["group"] = canonical_groups.setdefault(
+                    normalized_group.casefold(), normalized_group
+                )
             candidate["clients"].append(entry)
         parse_clients(candidate["clients"])
         # Validate every profile bundle before removing any existing connection.
@@ -961,6 +1066,7 @@ class TunnelBoardApplication:
                     _created, created_warnings = self.clients.create(item)
                 warnings.extend(created_warnings)
                 self._set_connection_expected(item.name, False)
+                self._organization_changed()
             return {
                 "connections": list(selected_names),
                 "overwritten": list(conflicts),
@@ -1005,6 +1111,7 @@ class TunnelBoardApplication:
                 )
             with self.repository.action("connection_created"):
                 client, warnings = self.clients.create(imported)
+            self._organization_changed()
             self._set_connection_expected(client.name, True)
             settings = load_settings(self.config_path)
             self.image_builder(settings, client, update)
@@ -1203,6 +1310,7 @@ class TunnelBoardApplication:
                 )
             with self.repository.action("connection_removed"):
                 removed, warnings = self.clients.remove(client)
+            self._organization_changed()
             self._set_connection_expected(client, False)
             self.states.delete(client)
             return {"client": removed.name, "warnings": warnings}
@@ -1243,6 +1351,7 @@ class TunnelBoardApplication:
         self.states.delete(client)
         if updated.name != client:
             self.states.delete(updated.name)
+        self._organization_changed()
         return {
             "previous_client": client,
             "client": updated.name,

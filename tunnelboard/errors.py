@@ -51,3 +51,17 @@ class RouteReviewStaleError(TunnelBoardError):
 
     def to_dict(self) -> dict[str, object]:
         return {"code": "error.route_review_stale", "arguments": {}}
+
+
+class OrganizationConflictError(TunnelBoardError):
+    """An organization write used an obsolete optimistic revision."""
+
+    def __init__(self, revision: str) -> None:
+        super().__init__("connection organization changed before this update")
+        self.revision = revision
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "code": "error.organization_conflict",
+            "arguments": {"revision": self.revision},
+        }

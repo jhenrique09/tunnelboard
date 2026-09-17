@@ -287,7 +287,10 @@ is never overwritten during initialization.
 The top-level configuration selects the pinned sing-box settings and the container
 runtime. Each client has a stable name and index, a registered driver, a supported
 authentication method, driver-specific non-secret configuration, and an ordered
-`routes` list. Route entries persist an explicit type:
+`routes` list. The optional `favorite` boolean and `group` string organize the local
+dashboard and connection archive without changing routing or tunnel behavior. Group
+names are normalized, limited to 64 characters, and compared without case. Route
+entries persist an explicit type:
 
 ```json
 {"type": "domain", "value": "internal.customer-a.example"}

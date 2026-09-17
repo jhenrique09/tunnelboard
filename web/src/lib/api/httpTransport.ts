@@ -60,6 +60,12 @@ export function httpRequest(
     case 'prerequisites': return { path: '/api/v1/prerequisites' };
     case 'check_prerequisites': return { path: '/api/v1/prerequisites/check', init: json('POST', payload) };
     case 'vpn_snapshot': return { path: '/api/v1/vpns' };
+    case 'organization_snapshot': return { path: '/api/v1/connection-organization' };
+    case 'set_connection_favorite': return { path: `/api/v1/vpns/${client}/favorite`, init: json('PUT', { favorite: payload.favorite, revision: payload.revision }) };
+    case 'assign_connection_group': return { path: `/api/v1/vpns/${client}/group`, init: json('PUT', { group: payload.group, revision: payload.revision }) };
+    case 'rename_connection_group': return { path: `/api/v1/connection-groups/${encodeURIComponent(String(payload.group))}`, init: json('PUT', { name: payload.name, revision: payload.revision }) };
+    case 'remove_connection_group': return { path: `/api/v1/connection-groups/${encodeURIComponent(String(payload.group))}`, init: json('DELETE', { revision: payload.revision }) };
+    case 'group_lifecycle': return { path: `/api/v1/connection-groups/${encodeURIComponent(String(payload.group))}/${encodeURIComponent(String(payload.action))}`, init: { method: 'POST' } };
     case 'wait_vpn_status': return { path: `/api/v1/vpns/events?after=${encodeURIComponent(String(payload.after ?? 0))}` };
     case 'compose_logs': return { path: `/api/v1/vpns/${client}/logs?tail=${encodeURIComponent(String(payload.tail ?? 500))}` };
     case 'diagnostic': return { path: `/api/v1/vpns/${client}/diagnostics`, init: json('POST', { tool: payload.tool, target: payload.target }) };

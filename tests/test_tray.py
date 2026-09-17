@@ -26,6 +26,7 @@ from tunnelboard.tray import (
     TrayApplication,
     TrayExitAnimation,
     TrayPresentationController,
+    TrayConnectionMenuItem,
     application_icon_path,
     configure_macos_accessory_application,
     configure_macos_application,
@@ -493,6 +494,60 @@ class DesktopTrayControllerTestCase(unittest.TestCase):
         )
         self.assertEqual(labels[-2:], ["Stop all connections and quit", "Quit"])
         self.assertNotIn("Stop", labels)
+
+    def test_connection_menu_groups_favorites_and_current_actions(self):
+        labels = []
+
+        class Menu:
+            SEPARATOR = object()
+
+            def __init__(self, *items):
+                self.items = items
+
+        class Icon:
+            def __init__(self, *_args, **_kwargs):
+                pass
+
+            def run_detached(self):
+                pass
+
+        def menu_item(label, action, **_kwargs):
+            labels.append(label)
+            return SimpleNamespace(label=label, action=action)
+
+        backend = SimpleNamespace(Menu=Menu, MenuItem=menu_item, Icon=Icon)
+        tray = DesktopTrayController(
+            on_open=lambda: None,
+            on_quit=lambda: None,
+            lifecycle=SimpleNamespace(),
+            autostart=SimpleNamespace(enabled=lambda: False),
+            locale_preference="en",
+        )
+        tray.set_connections(
+            (
+                TrayConnectionMenuItem(
+                    "customer-a", "connected", True, "Development", ("stop", "restart")
+                ),
+                TrayConnectionMenuItem(
+                    "customer-b", "auth_required", False, "Development", ("stop",), True
+                ),
+                TrayConnectionMenuItem("customer-c", "stopped", False, None, ("start",)),
+            ),
+            on_action=lambda *_args: None,
+            on_open_details=lambda _name: None,
+        )
+        image = Image.new("RGBA", (64, 64), (255, 255, 255, 255))
+        with patch("tunnelboard.tray.load_tray_backend", return_value=backend), patch(
+            "tunnelboard.tray.tray_icon", return_value=image
+        ):
+            tray.start()
+
+        self.assertIn("Favorites", labels)
+        self.assertIn("Development", labels)
+        self.assertIn("Ungrouped", labels)
+        self.assertIn("Stop", labels)
+        self.assertIn("Restart", labels)
+        self.assertIn("Open sign-in", labels)
 
     def test_quit_animates_immediately_and_waits_at_least_two_seconds(self):
         calls = []

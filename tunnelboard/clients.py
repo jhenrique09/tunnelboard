@@ -21,6 +21,7 @@ from .core import (
     generate,
     load_settings,
     normalize_openvpn_profile,
+    normalize_group_name,
     parse_clients,
 )
 from .drivers import DriverDescriptor, driver_for, parse_authentication, resolve_driver_kind
@@ -695,6 +696,17 @@ class ClientService:
             entry["authentication"] = authentication.value
             entry["driver_config"] = dict(imported.driver_options)
             entry.pop("credential_ref", None)
+            imported_group = entry.get("group")
+            if imported_group is not None:
+                normalized_group = normalize_group_name(imported_group)
+                existing_groups = {
+                    client.group.casefold(): client.group
+                    for client in parse_clients(clients)
+                    if client.group is not None
+                }
+                entry["group"] = existing_groups.get(
+                    normalized_group.casefold(), normalized_group
+                )
         credential_reference: str | None = None
         if imported.username:
             credential_reference = new_credential_reference()

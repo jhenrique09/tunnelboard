@@ -7,6 +7,7 @@ import type {
   ComposeLogs,
   ConnectionArchiveExport,
   ConnectionArchiveInspection,
+  ConnectionOrganization,
   CredentialUpdate,
   DriverInfo,
   DiagnosticResult,
@@ -229,6 +230,32 @@ export class TunnelBoardClient {
 
   vpnSnapshot(): Promise<VpnSnapshot> {
     return this.request('vpn_snapshot');
+  }
+
+  organization(): Promise<ConnectionOrganization> {
+    return this.request('organization_snapshot');
+  }
+
+  setFavorite(client: string, favorite: boolean, revision?: string): Promise<ConnectionOrganization> {
+    return this.request('set_connection_favorite', { client, favorite, revision });
+  }
+
+  assignGroup(client: string, group: string | null, revision?: string): Promise<ConnectionOrganization> {
+    return this.request('assign_connection_group', { client, group, revision });
+  }
+
+  renameGroup(group: string, name: string, revision: string): Promise<ConnectionOrganization> {
+    return this.request('rename_connection_group', { group, name, revision });
+  }
+
+  removeGroup(group: string, revision: string): Promise<ConnectionOrganization> {
+    return this.request('remove_connection_group', { group, revision });
+  }
+
+  async groupLifecycle(group: string, action: 'start' | 'stop' | 'restart'): Promise<OperationRecord> {
+    return (
+      await this.request<{ operation: OperationRecord }>('group_lifecycle', { group, action })
+    ).operation;
   }
 
   waitForVpnStatus(after: number): Promise<VpnStatusEvent> {

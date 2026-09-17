@@ -314,11 +314,29 @@ export interface VpnSummary {
   updated_at: string;
   routes: RouteValue[];
   routes_pending_apply: boolean;
+  favorite: boolean;
+  group: string | null;
 }
 
 export interface VpnSnapshot {
   runtime: ContainerRuntimeStatus;
   items: VpnSummary[];
+  organization_revision: string;
+}
+
+export interface ConnectionGroup {
+  name: string;
+  count: number;
+}
+
+export interface ConnectionOrganization {
+  revision: string;
+  groups: ConnectionGroup[];
+  connection?: {
+    name: string;
+    favorite: boolean;
+    group: string | null;
+  };
 }
 
 export interface VpnStatusEvent {
@@ -414,6 +432,21 @@ export interface ApiErrorBody {
   owner?: string;
   existing?: string;
   requested?: string;
+}
+
+export type ConnectionGroupOutcomeStatus =
+  | 'succeeded'
+  | 'failed'
+  | 'skipped'
+  | 'authentication_cancelled';
+
+export interface ConnectionGroupOperationResult {
+  action: 'start' | 'stop' | 'restart';
+  outcomes: Array<{ connection: string; status: ConnectionGroupOutcomeStatus }>;
+  counts: Record<ConnectionGroupOutcomeStatus, number>;
+  total: number;
+  truncated: number;
+  partial_failure: boolean;
 }
 
 export interface OperationRecord {

@@ -29,7 +29,12 @@ from .desktop_security import (
 )
 from .desktop_shell import DesktopShellManager
 from .diagnostic_logging import report_exception
-from .errors import RouteConflictError, RouteReviewStaleError, TunnelBoardError
+from .errors import (
+    OrganizationConflictError,
+    RouteConflictError,
+    RouteReviewStaleError,
+    TunnelBoardError,
+)
 from .runtime import ContainerRuntimeUnavailableError
 
 
@@ -86,6 +91,12 @@ class DesktopBridge:
             "prerequisites": lambda _payload: application.prerequisites(),
             "check_prerequisites": self._check_prerequisites,
             "vpn_snapshot": lambda _payload: application.vpn_snapshot(),
+            "organization_snapshot": lambda _payload: application.organization_snapshot(),
+            "set_connection_favorite": self._set_connection_favorite,
+            "assign_connection_group": self._assign_connection_group,
+            "rename_connection_group": self._rename_connection_group,
+            "remove_connection_group": self._remove_connection_group,
+            "group_lifecycle": self._group_lifecycle,
             "wait_vpn_status": self._wait_vpn_status,
             "compose_logs": self._compose_logs,
             "diagnostic": self._diagnostic,
@@ -341,6 +352,8 @@ class DesktopBridge:
             return self._failure(correlation, 409, error.to_dict())
         except RouteReviewStaleError as error:
             return self._failure(correlation, 409, error.to_dict())
+        except OrganizationConflictError as error:
+            return self._failure(correlation, 409, error.to_dict())
         except ContainerRuntimeUnavailableError as error:
             return self._failure(
                 correlation,
@@ -562,6 +575,45 @@ class DesktopBridge:
         return self.application.lifecycle(
             self._string(payload.get("client"), "client", 63),
             self._string(action, "action", 32),
+        )
+
+    def _revision(self, value: object, *, optional: bool = False) -> str | None:
+        if value is None and optional:
+            return None
+        return self._string(value, "revision", 64)
+
+    def _set_connection_favorite(self, payload):
+        return self.application.set_connection_favorite(
+            self._string(payload.get("client"), "client", 63),
+            self._boolean(payload.get("favorite"), "favorite"),
+            self._revision(payload.get("revision"), optional=True),
+        )
+
+    def _assign_connection_group(self, payload):
+        group = payload.get("group")
+        return self.application.assign_connection_group(
+            self._string(payload.get("client"), "client", 63),
+            None if group is None else self._string(group, "group", 64),
+            self._revision(payload.get("revision"), optional=True),
+        )
+
+    def _rename_connection_group(self, payload):
+        return self.application.rename_connection_group(
+            self._string(payload.get("group"), "group", 64),
+            self._string(payload.get("name"), "name", 64),
+            self._revision(payload.get("revision")) or "",
+        )
+
+    def _remove_connection_group(self, payload):
+        return self.application.remove_connection_group(
+            self._string(payload.get("group"), "group", 64),
+            self._revision(payload.get("revision")) or "",
+        )
+
+    def _group_lifecycle(self, payload):
+        action = self._string(payload.get("action"), "action", 16)
+        return self.application.group_lifecycle(
+            self._string(payload.get("group"), "group", 64), action
         )
 
     def _remove_vpn(self, payload):

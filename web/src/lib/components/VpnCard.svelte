@@ -2,7 +2,7 @@
   // SPDX-FileCopyrightText: 2026 José Henrique
   // SPDX-License-Identifier: GPL-3.0-or-later
 
-  import { Bug, FileText, MoreVertical, Pencil, Play, RotateCw, Route as RouteIcon, Square, Trash2 } from '@lucide/svelte';
+  import { Bug, FileText, FolderPen, MoreVertical, Pencil, Play, RotateCw, Route as RouteIcon, Square, Star, Trash2 } from '@lucide/svelte';
   import type { VpnSummary } from '$lib/api/types';
   import {
     authPrompt,
@@ -33,6 +33,8 @@
     ondebug,
     onaction,
     onconfigure,
+    onorganize,
+    onfavorite,
     onremove,
     onsignin
   }: {
@@ -47,6 +49,8 @@
     ondebug: (vpn: VpnSummary) => void;
     onaction: (vpn: VpnSummary, action: 'start' | 'stop' | 'restart' | 'remove-container') => void;
     onconfigure: (vpn: VpnSummary) => void;
+    onorganize: (vpn: VpnSummary) => void;
+    onfavorite: (vpn: VpnSummary) => void;
     onremove: (vpn: VpnSummary) => void;
     onsignin: (vpn: VpnSummary) => void;
   } = $props();
@@ -113,8 +117,8 @@
     <span class="identity">
       <span class:connected={vpn.status === 'connected'} class:connecting={vpn.status === 'connecting'} class:reconnecting={isReconnecting(vpn)} class="state-dot"></span>
       <span class="identity-copy">
-        <strong>{vpn.name}</strong>
-        <small>{vpn.driver_label}</small>
+        <strong>{vpn.name}{#if vpn.favorite}<Star class="favorite-star" size={12} fill="currentColor" />{/if}</strong>
+        <small>{vpn.group ? `${vpn.group} · ${vpn.driver_label}` : vpn.driver_label}</small>
       </span>
     </span>
     <span class="state-copy">
@@ -147,6 +151,8 @@
     <details class="settings-menu" class:menu-above={menuAbove} ontoggle={placeMenu}>
       <summary aria-label={t('card_settings_for', { name: vpn.name })} title={t('card_settings')}><MoreVertical size={16} /></summary>
       <div class="menu" role="menu">
+        <button role="menuitem" disabled={busy} onclick={(event) => { closeMenu(event); onfavorite(vpn); }}><Star size={15} fill={vpn.favorite ? 'currentColor' : 'none'} /> {vpn.favorite ? t('organization_unfavorite') : t('organization_favorite')}</button>
+        <button role="menuitem" disabled={busy} onclick={(event) => { closeMenu(event); onorganize(vpn); }}><FolderPen size={15} /> {t('organization_edit')}</button>
         <button role="menuitem" disabled={!runtimeAvailable || busy || vpn.status !== 'stopped'} title={vpn.status !== 'stopped' ? t('card_stop_before_edit') : undefined} onclick={(event) => { closeMenu(event); onconfigure(vpn); }}><Pencil size={15} /> {t('card_edit')}</button>
         <button role="menuitem" disabled={!runtimeAvailable || busy} onclick={(event) => { closeMenu(event); onlogs(vpn); }}><FileText size={15} /> {t('card_view_logs')}</button>
         <button role="menuitem" disabled={!runtimeAvailable || busy || !isContainerRunning(vpn)} title={!isContainerRunning(vpn) ? t('card_debug_running_only') : undefined} onclick={(event) => { closeMenu(event); ondebug(vpn); }}><Bug size={15} /> {t('card_debug')}</button>
@@ -172,7 +178,8 @@
   .state-dot.connecting { background: var(--acc); animation: pulse 1.6s ease-in-out infinite; }
   .state-dot.reconnecting { background: var(--warn); animation: pulse 1.2s ease-in-out infinite; }
   .identity-copy, .state-copy { display: flex; min-width: 0; flex-direction: column; gap: 0.2rem; }
-  .identity-copy strong { overflow: hidden; font-size: 0.94rem; font-weight: 500; letter-spacing: -0.005em; text-overflow: ellipsis; white-space: nowrap; }
+  .identity-copy strong { display: flex; overflow: hidden; align-items: center; gap: .35rem; font-size: 0.94rem; font-weight: 500; letter-spacing: -0.005em; text-overflow: ellipsis; white-space: nowrap; }
+  :global(.favorite-star) { flex: 0 0 auto; color: var(--warn); }
   .identity-copy small, .state-copy small { overflow: hidden; color: var(--ink3); font-size: 0.78rem; font-weight: 400; text-overflow: ellipsis; white-space: nowrap; }
   .state-copy strong { color: var(--ink2); font-size: 0.82rem; font-weight: 400; line-height: 1.4; overflow-wrap: anywhere; }
   .state-copy strong.connected { color: var(--ok); }
