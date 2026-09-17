@@ -11,6 +11,7 @@ import type {
   DriverInfo,
   DiagnosticResult,
   DiagnosticTool,
+  DestinationDiagnosis,
   DesktopWindowAction,
   DesktopWindowActionResult,
   HostTunProvider,
@@ -211,6 +212,18 @@ export class TunnelBoardClient {
 
   diagnostic(client: string, tool: DiagnosticTool, target: string): Promise<DiagnosticResult> {
     return this.request('diagnostic', { client, tool, target });
+  }
+
+  diagnoseDestination(
+    client: string,
+    destination: string,
+    port: number | null = null
+  ): Promise<DestinationDiagnosis> {
+    return this.request('destination_diagnostic', { client, destination, port });
+  }
+
+  cancelDestinationDiagnostic(client: string): Promise<{ cancelled: boolean }> {
+    return this.request('cancel_destination_diagnostic', { client });
   }
 
   async openShell(client: string): Promise<ShellConnection> {

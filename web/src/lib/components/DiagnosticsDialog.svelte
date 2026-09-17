@@ -9,26 +9,46 @@
   import '@xterm/xterm/css/xterm.css';
   import type { TunnelBoardClient } from '$lib/api/client';
   import type { ShellConnection } from '$lib/api/shellTransport';
-  import type { DiagnosticResult, DiagnosticTool, VpnSummary } from '$lib/api/types';
+  import type {
+    DestinationDiagnosis,
+    DestinationDiagnosticAction,
+    DiagnosticResult,
+    DiagnosticTool,
+    VpnSummary
+  } from '$lib/api/types';
   import { userFacingError } from '$lib/userError';
-  import { formatNumber, t, type MessageId } from '$lib/i18n';
+  import { formatMessage, formatNumber, t, type MessageId } from '$lib/i18n';
+  import {
+    actionMessages,
+    evidenceMessages,
+    guidedKeyboardAction,
+    needsSeparatePort,
+    outcomeMessages
+  } from '$lib/guidedDiagnostics';
 
-  let { vpn, client, open, onclose }: {
+  let { vpn, client, open, onclose, onaction }: {
     vpn: VpnSummary;
     client: TunnelBoardClient;
     open: boolean;
     onclose: () => void;
+    onaction?: (action: DestinationDiagnosticAction, result: DestinationDiagnosis) => void;
   } = $props();
 
+  let view = $state<'guided' | 'advanced'>('guided');
   let tool = $state<DiagnosticTool | 'shell'>('shell');
   let target = $state('');
+  let destination = $state('');
+  let destinationPort = $state('');
+  let guidedResult = $state<DestinationDiagnosis | null>(null);
+  let guidedError = $state('');
+  let guidedRunning = $state(false);
   let running = $state(false);
   let result = $state<DiagnosticResult | null>(null);
   let error = $state('');
   let shellState = $state<'connecting' | 'open' | 'closed' | 'failed'>('connecting');
   let shell: ShellConnection | null = null;
   let shellConnectionPending = false;
-  let terminalElement: HTMLDivElement;
+  let terminalElement = $state<HTMLDivElement>();
   let terminal: Terminal | null = null;
   let fitAddon: FitAddon | null = null;
   let resizeObserver: ResizeObserver | null = null;
@@ -36,6 +56,18 @@
     shell: 'diagnostics_shell', ping: 'diagnostics_ping',
     traceroute: 'diagnostics_traceroute', curl: 'diagnostics_curl'
   };
+  const guidedProgress: MessageId[] = [
+    'diagnostics_progress_input',
+    'diagnostics_progress_ownership',
+    'diagnostics_progress_installed',
+    'diagnostics_progress_provider',
+    'diagnostics_progress_connection',
+    'diagnostics_progress_container_dns',
+    'diagnostics_progress_container_tcp',
+    'diagnostics_progress_host_dns',
+    'diagnostics_progress_host_tcp',
+    'diagnostics_progress_observed'
+  ];
 
   function writeTerminal(value: string | Uint8Array) {
     terminal?.write(value);
@@ -99,48 +131,8 @@
     }
   }
 
-  async function runDiagnostic() {
-    if (tool === 'shell' || !target.trim()) return;
-    running = true;
-    result = null;
-    error = '';
-    try {
-      result = await client.diagnostic(vpn.id, tool, target);
-    } catch (reason) {
-      error = userFacingError(reason, t('diagnostics_command_failed'));
-    } finally {
-      running = false;
-    }
-  }
-
-  function downloadResponse() {
-    if (!result?.download_base64) return;
-    const bytes = Uint8Array.from(atob(result.download_base64), (character) => character.charCodeAt(0));
-    const blob = new Blob([bytes], { type: result.content_type ?? 'application/octet-stream' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = result.download_name ?? 'response.bin';
-    link.click();
-    URL.revokeObjectURL(url);
-  }
-
-  function close() {
-    onclose();
-  }
-
-  $effect(() => {
-    if (!open) return;
-    requestAnimationFrame(() => {
-      fitAddon?.fit();
-      terminal?.focus();
-      if (terminal && !shell) {
-        void connectShell();
-      }
-    });
-  });
-
-  onMount(() => {
+  function initializeTerminal() {
+    if (terminal || !terminalElement) return;
     terminal = new Terminal({
       cursorBlink: true,
       cursorStyle: 'block',
@@ -161,40 +153,211 @@
     terminal.open(terminalElement);
     terminal.attachCustomKeyEventHandler(handleTerminalKey);
     fitAddon.fit();
-    const input = terminal.onData((data) => {
+    terminal.onData((data) => {
       shell?.write(new TextEncoder().encode(data));
     });
-    const resized = terminal.onResize(sendTerminalSize);
+    terminal.onResize(sendTerminalSize);
     resizeObserver = new ResizeObserver(() => {
-      if (open && tool === 'shell') fitAddon?.fit();
+      if (open && view === 'advanced' && tool === 'shell') fitAddon?.fit();
     });
     resizeObserver.observe(terminalElement);
-    void connectShell();
+  }
+
+  async function runDiagnostic() {
+    if (tool === 'shell' || !target.trim()) return;
+    running = true;
+    result = null;
+    error = '';
+    try {
+      result = await client.diagnostic(vpn.id, tool, target);
+    } catch (reason) {
+      error = userFacingError(reason, t('diagnostics_command_failed'));
+    } finally {
+      running = false;
+    }
+  }
+
+  async function runGuidedDiagnostic() {
+    if (!destination.trim() || guidedRunning) return;
+    guidedRunning = true;
+    guidedResult = null;
+    guidedError = '';
+    const parsedPort = needsSeparatePort(destination) && destinationPort.trim()
+      ? Number(destinationPort)
+      : null;
+    try {
+      guidedResult = await client.diagnoseDestination(vpn.id, destination, parsedPort);
+    } catch (reason) {
+      guidedError = userFacingError(reason, t('diagnostics_guided_failed'));
+    } finally {
+      guidedRunning = false;
+    }
+  }
+
+  async function cancelGuidedDiagnostic() {
+    if (!guidedRunning) return;
+    try {
+      await client.cancelDestinationDiagnostic(vpn.id);
+      guidedError = t('diagnostics_cancelled');
+    } catch (reason) {
+      guidedError = userFacingError(reason, t('diagnostics_guided_failed'));
+    }
+  }
+
+  function performGuidedAction(action: DestinationDiagnosticAction) {
+    if (action.kind === 'retry') {
+      void runGuidedDiagnostic();
+      return;
+    }
+    if (action.kind === 'open_advanced_diagnostics') {
+      view = 'advanced';
+      requestAnimationFrame(() => {
+        initializeTerminal();
+        if (tool === 'shell') void connectShell();
+      });
+      return;
+    }
+    if (guidedResult) onaction?.(action, guidedResult);
+  }
+
+  function downloadResponse() {
+    if (!result?.download_base64) return;
+    const bytes = Uint8Array.from(atob(result.download_base64), (character) => character.charCodeAt(0));
+    const blob = new Blob([bytes], { type: result.content_type ?? 'application/octet-stream' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = result.download_name ?? 'response.bin';
+    link.click();
+    URL.revokeObjectURL(url);
+  }
+
+  function close() {
+    if (guidedRunning) void client.cancelDestinationDiagnostic(vpn.id);
+    onclose();
+  }
+
+  $effect(() => {
+    if (!open) return;
+    requestAnimationFrame(() => {
+      if (view === 'advanced') initializeTerminal();
+      fitAddon?.fit();
+      terminal?.focus();
+      if (view === 'advanced' && tool === 'shell' && !shell) {
+        void connectShell();
+      }
+    });
+  });
+
+  onMount(() => {
     return () => {
       shell?.close();
       resizeObserver?.disconnect();
-      input.dispose();
-      resized.dispose();
       terminal?.dispose();
     };
   });
 </script>
 
-<svelte:window onkeydown={(event) => open && event.key === 'Escape' && close()} />
+<svelte:window onkeydown={(event) => {
+  if (!open) return;
+  const action = view === 'guided'
+    ? guidedKeyboardAction(event, Boolean(destination.trim()) && !guidedRunning)
+    : event.key === 'Escape' ? 'close' : null;
+  if (action === 'close') close();
+  if (action === 'run') void runGuidedDiagnostic();
+}} />
 
 <div class="scrim" class:hidden={!open} role="presentation">
   <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="diagnostics-title">
     <header>
-      <div><p class="eyebrow">{t('diagnostics_eyebrow')}</p><h2 id="diagnostics-title">{t('diagnostics_title', { name: vpn.name })}</h2></div>
+      <div><p class="eyebrow">{view === 'guided' ? t('diagnostics_guided') : t('diagnostics_eyebrow')}</p><h2 id="diagnostics-title">{t('diagnostics_title', { name: vpn.name })}</h2></div>
       <button class="icon-button" aria-label={t('diagnostics_close')} onclick={close}><X size={16} /></button>
     </header>
 
     <nav aria-label={t('diagnostics_tool')}>
-      {#each ['shell', 'ping', 'traceroute', 'curl'] as entry}
-        <button class:active={tool === entry} onclick={() => selectTool(entry as typeof tool)}>{t(toolLabels[entry as typeof tool])}</button>
-      {/each}
+      <button class:active={view === 'guided'} onclick={() => (view = 'guided')}>{t('diagnostics_guided')}</button>
+      <button class:active={view === 'advanced'} onclick={() => {
+        view = 'advanced';
+        requestAnimationFrame(() => {
+          initializeTerminal();
+          if (tool === 'shell') void connectShell();
+        });
+      }}>{t('diagnostics_advanced')}</button>
     </nav>
 
+    {#if view === 'guided'}
+      <div class="guided">
+        <section class="guided-form">
+          <p>{t('diagnostics_guided_description')}</p>
+          <div class="guided-fields">
+            <label>
+              <span>{t('diagnostics_destination')}</span>
+              <input bind:value={destination} placeholder="service.example.com" autocomplete="off" />
+            </label>
+            {#if needsSeparatePort(destination)}
+              <label class="port-field">
+                <span>{t('diagnostics_port')}</span>
+                <input bind:value={destinationPort} inputmode="numeric" placeholder={t('diagnostics_port_optional')} />
+              </label>
+            {/if}
+            {#if guidedRunning}
+              <button class="button secondary" onclick={cancelGuidedDiagnostic}>{t('diagnostics_cancel')}</button>
+            {:else}
+              <button class="button" disabled={!destination.trim()} onclick={runGuidedDiagnostic}>{t('diagnostics_start')}</button>
+            {/if}
+          </div>
+        </section>
+        <section class="guided-result" aria-live="polite" aria-busy={guidedRunning}>
+          {#if guidedError}<p class="error" role="alert">{guidedError}</p>{/if}
+          {#if guidedRunning}
+            <p class="placeholder">{t('diagnostics_running')}</p>
+            <ol class="stages pending-stages">
+              {#each guidedProgress as message}
+                <li class="stage stage-not_run">
+                  <span class="stage-marker" aria-hidden="true"></span>
+                  <p>{t(message)}</p>
+                </li>
+              {/each}
+            </ol>
+          {:else if guidedResult}
+            <div class:reachable={guidedResult.outcome === 'reachable'} class="outcome outcome-{guidedResult.outcome}">
+              <strong>{t(outcomeMessages[guidedResult.outcome])}</strong>
+              <span>{guidedResult.destination.display_target}</span>
+            </div>
+            <ol class="stages">
+              {#each guidedResult.stages as stage}
+                <li class="stage stage-{stage.status}">
+                  <span class="stage-marker" aria-hidden="true"></span>
+                  <div>
+                    <p>{formatMessage(stage.message_code, stage.message_arguments)}</p>
+                    <details>
+                      <summary>{t('diagnostics_evidence')}</summary>
+                      <div class="stage-evidence">
+                        <span>{t(evidenceMessages[stage.evidence])}</span>
+                        {#if stage.elapsed_ms !== null}<span>{t('diagnostics_duration', { count: stage.elapsed_ms })}</span>{/if}
+                      </div>
+                    </details>
+                  </div>
+                </li>
+              {/each}
+            </ol>
+            {#if guidedResult.primary_action}
+              <button class="button primary-action" onclick={() => performGuidedAction(guidedResult!.primary_action!)}>
+                {t(actionMessages[guidedResult.primary_action.kind])}
+              </button>
+            {/if}
+          {:else if !guidedError}
+            <p class="placeholder">{t('diagnostics_guided_description')}</p>
+          {/if}
+        </section>
+      </div>
+    {:else}
+    <div class="advanced">
+      <div class="tool-tabs" role="tablist" aria-label={t('diagnostics_tool')}>
+        {#each ['shell', 'ping', 'traceroute', 'curl'] as entry}
+          <button class:active={tool === entry} onclick={() => selectTool(entry as typeof tool)}>{t(toolLabels[entry as typeof tool])}</button>
+        {/each}
+      </div>
     <section class="shell" class:hidden={tool !== 'shell'}>
       <div
         class="terminal"
@@ -240,6 +403,8 @@
         </section>
       </div>
     {/if}
+    </div>
+    {/if}
   </div>
 </div>
 
@@ -254,6 +419,30 @@
   nav button { padding: 0.45rem 0.75rem; border: 0; border-radius: 8px; color: var(--ink2); background: transparent; font-size: 0.82rem; }
   nav button:hover { color: var(--ink); background: var(--sunk); }
   nav button.active { color: var(--acc); background: var(--acc-soft); }
+  .advanced { display: grid; grid-template-rows: auto minmax(0, 1fr); min-width: 0; min-height: 0; }
+  .tool-tabs { display: flex; gap: 0.25rem; padding: 0.6rem 1.75rem; border-bottom: 1px solid var(--line); }
+  .tool-tabs button { padding: 0.4rem 0.7rem; border: 0; border-radius: 8px; color: var(--ink2); background: transparent; }
+  .tool-tabs button.active { color: var(--acc); background: var(--acc-soft); }
+  .guided { min-height: 0; overflow: auto; }
+  .guided-form { padding: 1rem 1.75rem; border-bottom: 1px solid var(--line); }
+  .guided-form > p { margin: 0 0 0.85rem; color: var(--ink2); }
+  .guided-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(10rem, 0.35fr) auto; align-items: end; gap: 0.8rem; }
+  .guided-fields label { min-width: 0; }
+  .guided-result { padding: 1rem 1.75rem 1.5rem; }
+  .outcome { display: flex; justify-content: space-between; gap: 1rem; padding: 0.9rem 1rem; border: 1px solid var(--line); border-radius: 10px; background: var(--sunk); }
+  .outcome span { color: var(--ink3); overflow-wrap: anywhere; }
+  .outcome-reachable { border-color: color-mix(in srgb, var(--acc) 55%, var(--line)); }
+  .outcome-unreachable { border-color: color-mix(in srgb, var(--danger) 55%, var(--line)); }
+  .stages { display: grid; gap: 0.65rem; margin: 1rem 0; padding: 0; list-style: none; }
+  .stage { display: grid; grid-template-columns: 0.7rem minmax(0, 1fr); gap: 0.75rem; align-items: start; }
+  .stage-marker { width: 0.62rem; height: 0.62rem; margin-top: 0.36rem; border-radius: 50%; background: var(--ink3); }
+  .stage-passed .stage-marker { background: var(--acc); }
+  .stage-failed .stage-marker { background: var(--danger); }
+  .stage-warning .stage-marker { background: var(--warn); }
+  .stage p { margin: 0; }
+  .stage details { margin-top: 0.25rem; color: var(--ink3); font-size: 0.75rem; }
+  .stage-evidence { display: flex; gap: 0.65rem; padding-top: 0.25rem; }
+  .primary-action { margin-left: 1.45rem; }
   .shell, .result { min-width: 0; min-height: 0; }
   .shell { position: relative; overflow: hidden; background: var(--terminal); }
   .shell.hidden { display: none; }
@@ -272,5 +461,5 @@
   .download, .placeholder, .error { margin: 0; padding: 1rem; }
   .download p, .placeholder { color: var(--ink3); }
   .error { color: var(--danger); }
-  @media (max-width: 640px) { .dialog { height: calc(100vh - 1.5rem); } .command { align-items: stretch; flex-direction: column; } }
+  @media (max-width: 640px) { .dialog { height: calc(100vh - 1.5rem); } .command { align-items: stretch; flex-direction: column; } .guided-fields { grid-template-columns: 1fr; } .outcome { flex-direction: column; } }
 </style>

@@ -26,6 +26,7 @@ from .clients import MAX_BUNDLE_BYTES, MAX_PROFILE_BYTES, MAX_SUPPORT_FILES
 from .containers import DEFAULT_LOG_TAIL, MAX_LOG_TAIL, ContainerService
 from .core import DEFAULT_CONFIG
 from .diagnostics import ContainerDiagnosticService
+from .destination_diagnostics import DestinationDiagnosticService
 from .errors import RouteConflictError, TunnelBoardError
 from .monitoring import VpnStateStore
 from .operations import OperationExecutor
@@ -96,6 +97,12 @@ class DiagnosticRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     tool: Literal["ping", "traceroute", "curl"]
     target: str = Field(min_length=1, max_length=2048)
+
+
+class DestinationDiagnosticRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    destination: str = Field(min_length=1, max_length=2048)
+    port: int | None = Field(default=None, ge=1, le=65535)
 
 
 class ApplicationPreferencesRequest(BaseModel):
@@ -199,6 +206,7 @@ def create_app(
     route_apply_service: RouteApplyService | None = None,
     image_builder=None,
     diagnostic_service: ContainerDiagnosticService | None = None,
+    destination_diagnostic_service: DestinationDiagnosticService | None = None,
     notification_sink=None,
     status_sink=None,
     activity_sink=None,
@@ -215,6 +223,7 @@ def create_app(
         "state_store": state_store,
         "route_apply_service": route_apply_service,
         "diagnostic_service": diagnostic_service,
+        "destination_diagnostic_service": destination_diagnostic_service,
         "notification_sink": notification_sink,
         "status_sink": status_sink,
         "activity_sink": activity_sink,
@@ -393,6 +402,19 @@ def create_app(
     @app.post(f"/api/{API_VERSION}/vpns/{{client}}/diagnostics")
     def run_diagnostic(client: str, payload: DiagnosticRequest):
         return domain.run_diagnostic(client, payload.tool, payload.target)
+
+    @app.post(f"/api/{API_VERSION}/vpns/{{client}}/destination-diagnostics")
+    async def diagnose_destination(client: str, payload: DestinationDiagnosticRequest):
+        return await asyncio.to_thread(
+            domain.diagnose_destination,
+            client,
+            payload.destination,
+            payload.port,
+        )
+
+    @app.delete(f"/api/{API_VERSION}/vpns/{{client}}/destination-diagnostics")
+    def cancel_destination_diagnostic(client: str):
+        return domain.cancel_destination_diagnostic(client)
 
     @app.websocket(f"/api/{API_VERSION}/vpns/{{client}}/shell")
     async def container_shell(websocket: WebSocket, client: str):

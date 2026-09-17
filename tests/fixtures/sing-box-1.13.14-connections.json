@@ -1,0 +1,15 @@
+{
+  "connections": [
+    {
+      "id": "new-connection",
+      "start": "2026-09-17T12:00:01Z",
+      "metadata": {
+        "host": "service.example.com",
+        "destinationIP": "192.0.2.10",
+        "destinationPort": "443",
+        "processPath": "/usr/bin/example-client"
+      },
+      "chains": ["vpn-customer-a"]
+    }
+  ]
+}

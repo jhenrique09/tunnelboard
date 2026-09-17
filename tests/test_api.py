@@ -170,6 +170,59 @@ class ApiTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.headers["x-frame-options"], "DENY")
         self.assertEqual(response.headers["cache-control"], "no-store")
 
+    async def test_destination_diagnostic_runs_off_loop_and_enforces_strict_payload(self):
+        calls = []
+
+        class Result:
+            def to_dict(self):
+                return {
+                    "destination": {
+                        "input_kind": "domain", "host": "service.example.com",
+                        "port": 443, "scheme": None,
+                        "display_target": "service.example.com",
+                    },
+                    "selected_client": "alpha", "owner_client": "alpha",
+                    "outcome": "reachable", "stages": [], "primary_action": None,
+                }
+
+        class Service:
+            def diagnose(self, settings, selected, destination, port, *, cancelled):
+                calls.append((selected.name, destination, port, cancelled.is_set()))
+                return Result()
+
+        self.app.state.application.destination_diagnostics = Service()
+        response = await self.client.post(
+            "/api/v1/vpns/alpha/destination-diagnostics",
+            headers=self.mutable_headers,
+            json={"destination": "service.example.com", "port": 443},
+        )
+        invalid = await self.client.post(
+            "/api/v1/vpns/alpha/destination-diagnostics",
+            headers=self.mutable_headers,
+            json={"destination": "service.example.com", "port": 443, "runtime": "docker"},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["outcome"], "reachable")
+        self.assertEqual(calls, [("alpha", "service.example.com", 443, False)])
+        self.assertEqual(invalid.status_code, 422)
+
+    async def test_destination_diagnostic_can_be_cancelled_without_runtime_access(self):
+        application = self.app.state.application
+        cancellation = threading.Event()
+        with application._destination_diagnostic_lock:
+            application._destination_diagnostic_cancellations["alpha"] = cancellation
+        response = await self.client.delete(
+            "/api/v1/vpns/alpha/destination-diagnostics",
+            headers=self.mutable_headers,
+        )
+        with application._destination_diagnostic_lock:
+            application._destination_diagnostic_cancellations.pop("alpha", None)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"cancelled": True})
+        self.assertTrue(cancellation.is_set())
+
     async def test_application_preferences_are_read_and_updated_explicitly(self):
         current = await self.client.get("/api/v1/preferences")
         updated = await self.client.put(

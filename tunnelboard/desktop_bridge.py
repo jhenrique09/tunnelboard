@@ -89,6 +89,8 @@ class DesktopBridge:
             "wait_vpn_status": self._wait_vpn_status,
             "compose_logs": self._compose_logs,
             "diagnostic": self._diagnostic,
+            "destination_diagnostic": self._destination_diagnostic,
+            "cancel_destination_diagnostic": self._cancel_destination_diagnostic,
             "service_logs": self._service_logs,
             "create_vpn": self._create_vpn,
             "update_vpn": self._update_vpn,
@@ -475,6 +477,27 @@ class DesktopBridge:
             self._string(payload.get("client"), "client", 63),
             tool,
             self._string(payload.get("target"), "target", 2048),
+        )
+
+    def _destination_diagnostic(self, payload):
+        if set(payload) - {"client", "destination", "port"} or not {
+            "client", "destination"
+        }.issubset(payload):
+            raise TunnelBoardError("destination diagnostic payload is invalid")
+        port = payload.get("port")
+        return self.application.diagnose_destination(
+            self._string(payload.get("client"), "client", 63),
+            self._string(payload.get("destination"), "destination", 2048),
+            None
+            if port is None
+            else self._integer(port, "port", 0, 1, 65_535),
+        )
+
+    def _cancel_destination_diagnostic(self, payload):
+        if set(payload) != {"client"}:
+            raise TunnelBoardError("destination diagnostic cancellation payload is invalid")
+        return self.application.cancel_destination_diagnostic(
+            self._string(payload.get("client"), "client", 63)
         )
 
     def _service_logs(self, payload):

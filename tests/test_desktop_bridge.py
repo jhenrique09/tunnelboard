@@ -26,6 +26,8 @@ class StubApplication:
         self.created = None
         self.preference_update = None
         self.status_after = None
+        self.destination_diagnostic = None
+        self.destination_cancelled = None
 
     def system_info(self, *, transport):
         return {"transport": transport, "api_version": "v1"}
@@ -54,6 +56,20 @@ class StubApplication:
 
     def open_shell(self, _client):
         raise AssertionError("not used")
+
+    def diagnose_destination(self, client, destination, port=None):
+        self.destination_diagnostic = (client, destination, port)
+        return {
+            "selected_client": client,
+            "destination": {"display_target": destination, "port": port},
+            "outcome": "inconclusive",
+            "stages": [],
+            "primary_action": None,
+        }
+
+    def cancel_destination_diagnostic(self, client):
+        self.destination_cancelled = client
+        return {"cancelled": True}
 
 
 class DesktopBridgeTestCase(unittest.TestCase):
@@ -214,6 +230,32 @@ class DesktopBridgeTestCase(unittest.TestCase):
 
         self.assertEqual(accepted["result"], {"revision": 8})
         self.assertEqual(self.application.status_after, 7)
+        self.assertFalse(refused["ok"])
+
+    def test_destination_diagnostic_and_cancellation_are_allowlisted_and_strict(self):
+        accepted = self.bridge.invoke(
+            self.session.token,
+            self.correlation,
+            "destination_diagnostic",
+            {"client": "customer-a", "destination": "service.example.com", "port": 443},
+        )
+        cancelled = self.bridge.invoke(
+            self.session.token,
+            self.correlation,
+            "cancel_destination_diagnostic",
+            {"client": "customer-a"},
+        )
+        refused = self.bridge.invoke(
+            self.session.token,
+            self.correlation,
+            "destination_diagnostic",
+            {"client": "customer-a", "destination": "service.example.com", "port": 443, "runtime": "docker"},
+        )
+
+        self.assertTrue(accepted["ok"])
+        self.assertEqual(self.application.destination_diagnostic, ("customer-a", "service.example.com", 443))
+        self.assertTrue(cancelled["result"]["cancelled"])
+        self.assertEqual(self.application.destination_cancelled, "customer-a")
         self.assertFalse(refused["ok"])
 
     def test_unexpected_desktop_failure_is_generic_to_the_ui_and_keeps_a_stack_trace(self):

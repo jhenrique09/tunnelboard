@@ -47,6 +47,10 @@ from .core import (
     sing_box_service_state,
 )
 from .diagnostics import ContainerDiagnosticService
+from .destination_diagnostics import (
+    DestinationDiagnosticService,
+    default_destination_diagnostic_service,
+)
 from .drivers import catalogue, driver_for, resolve_driver_kind
 from .drivers import trust as driver_trust
 from .errors import TunnelBoardError
@@ -217,6 +221,7 @@ class TunnelBoardApplication:
         route_apply_service: RouteApplyService | None = None,
         image_builder=ensure_image,
         diagnostic_service: ContainerDiagnosticService | None = None,
+        destination_diagnostic_service: DestinationDiagnosticService | None = None,
         notification_sink: NotificationSink | None = None,
         status_sink: StatusSink | None = None,
         activity_sink: ActivitySink | None = None,
@@ -296,6 +301,14 @@ class TunnelBoardApplication:
             if host_tun_provider_factory is host_tun_provider
             else host_tun_provider_factory
         )
+        self.destination_diagnostics = (
+            destination_diagnostic_service
+            or default_destination_diagnostic_service(
+                self.containers, self.host_tun_provider_factory
+            )
+        )
+        self._destination_diagnostic_lock = threading.Lock()
+        self._destination_diagnostic_cancellations: dict[str, threading.Event] = {}
         executable = Path(sys.executable) if bool(getattr(sys, "frozen", False)) else None
         self.preferences = preference_service or PreferenceService(
             paths.preferences,
@@ -743,6 +756,33 @@ class TunnelBoardApplication:
         settings, selected = self.selected_client(client)
         self.require_container_runtime(settings)
         return self.diagnostics.run(settings, selected, tool, target).to_dict()
+
+    def diagnose_destination(
+        self, client: str, destination: str, port: int | None = None
+    ) -> dict[str, object]:
+        settings, selected = self.selected_client(client)
+        with self._destination_diagnostic_lock:
+            if client in self._destination_diagnostic_cancellations:
+                raise TunnelBoardError(
+                    "a destination diagnostic is already running for this connection"
+                )
+            cancelled = threading.Event()
+            self._destination_diagnostic_cancellations[client] = cancelled
+        try:
+            return self.destination_diagnostics.diagnose(
+                settings, selected, destination, port, cancelled=cancelled
+            ).to_dict()
+        finally:
+            with self._destination_diagnostic_lock:
+                self._destination_diagnostic_cancellations.pop(client, None)
+
+    def cancel_destination_diagnostic(self, client: str) -> dict[str, bool]:
+        self.selected_client(client)
+        with self._destination_diagnostic_lock:
+            cancellation = self._destination_diagnostic_cancellations.get(client)
+            if cancellation is not None:
+                cancellation.set()
+        return {"cancelled": cancellation is not None}
 
     def open_shell(self, client: str):
         settings, selected = self.selected_client(client)

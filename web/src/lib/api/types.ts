@@ -293,6 +293,52 @@ export interface DiagnosticResult {
   download_base64: string | null;
 }
 
+export type DestinationInputKind = 'domain' | 'ip' | 'url';
+export type DestinationDiagnosticOutcome = 'reachable' | 'degraded' | 'unreachable' | 'inconclusive';
+export type DestinationStageStatus = 'passed' | 'failed' | 'blocked' | 'warning' | 'not_run';
+export type DestinationEvidence = 'configured' | 'installed' | 'observed';
+export type DestinationDiagnosticActionKind =
+  | 'open_route_editor'
+  | 'apply_routes'
+  | 'open_connection'
+  | 'open_routing_setup'
+  | 'retry'
+  | 'open_advanced_diagnostics';
+
+export interface DestinationSpec {
+  input_kind: DestinationInputKind;
+  host: string;
+  port: number | null;
+  scheme: 'http' | 'https' | null;
+  display_target: string;
+}
+
+export interface DestinationDiagnosticAction {
+  kind: DestinationDiagnosticActionKind;
+  client?: string;
+  route_kind?: RouteKind;
+  route_value?: string;
+}
+
+export interface DestinationDiagnosticStage {
+  id: string;
+  status: DestinationStageStatus;
+  message_code: string;
+  message_arguments: Record<string, string | number | boolean>;
+  evidence: DestinationEvidence;
+  next_action: DestinationDiagnosticAction | null;
+  elapsed_ms: number | null;
+}
+
+export interface DestinationDiagnosis {
+  destination: DestinationSpec;
+  selected_client: string;
+  owner_client: string | null;
+  outcome: DestinationDiagnosticOutcome;
+  stages: DestinationDiagnosticStage[];
+  primary_action: DestinationDiagnosticAction | null;
+}
+
 export interface NativeServiceLogs {
   tail: number;
   output: string;

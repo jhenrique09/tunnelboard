@@ -13,11 +13,9 @@ import json
 import os
 import platform
 import re
-import secrets
 import shlex
 import shutil
 import socket
-import struct
 import subprocess
 import sys
 import tempfile
@@ -47,6 +45,15 @@ from .credentials import REFERENCE_RE
 from .endpoints import configured_endpoint, profile_gateways
 from .host_tun import host_tun_provider
 from .localization import localize, message, system_locale
+from .network_probes import (
+    decode_dns_name,
+    dns_query_via_socks_endpoint,
+    encode_dns_query,
+    parse_dns_response,
+    recv_exact,
+    socks5_connect,
+    socks5_reachable,
+)
 from .runtime import RuntimeAdapter, default_runner, resolve_runtime
 from .services import native_service_manager, uninstall_native_service
 from .app_paths import DEFAULT_PATHS
@@ -2086,170 +2093,12 @@ def command_shell(settings: Settings, name: str) -> None:
     run_process(arguments)
 
 
-def recv_exact(stream: socket.socket, length: int) -> bytes:
-    chunks = bytearray()
-    while len(chunks) < length:
-        chunk = stream.recv(length - len(chunks))
-        if not chunk:
-            raise TunnelBoardError("connection closed before the expected response arrived")
-        chunks.extend(chunk)
-    return bytes(chunks)
-
-
-def socks5_connect(
-    proxy_port: int,
-    target_host: str,
-    target_port: int,
-    timeout: float = 5.0,
-    *,
-    proxy_host: str = "127.0.0.1",
-) -> socket.socket:
-    try:
-        stream = socket.create_connection((proxy_host, proxy_port), timeout=timeout)
-        stream.settimeout(timeout)
-        stream.sendall(b"\x05\x01\x00")
-        if recv_exact(stream, 2) != b"\x05\x00":
-            raise TunnelBoardError("SOCKS5 proxy rejected unauthenticated access")
-        try:
-            address = ipaddress.ip_address(target_host)
-        except ValueError:
-            encoded = target_host.encode("idna")
-            if len(encoded) > 255:
-                raise TunnelBoardError(f"SOCKS5 target hostname is too long: {target_host}")
-            destination = b"\x03" + bytes([len(encoded)]) + encoded
-        else:
-            destination = (b"\x01" if address.version == 4 else b"\x04") + address.packed
-        stream.sendall(b"\x05\x01\x00" + destination + struct.pack("!H", target_port))
-        header = recv_exact(stream, 4)
-        if header[0] != 5 or header[1] != 0:
-            raise TunnelBoardError(f"SOCKS5 connection failed with reply code {header[1]}")
-        address_type = header[3]
-        if address_type == 1:
-            recv_exact(stream, 4)
-        elif address_type == 4:
-            recv_exact(stream, 16)
-        elif address_type == 3:
-            recv_exact(stream, recv_exact(stream, 1)[0])
-        else:
-            raise TunnelBoardError(f"SOCKS5 proxy returned invalid address type {address_type}")
-        recv_exact(stream, 2)
-        return stream
-    except Exception:
-        if "stream" in locals():
-            stream.close()
-        raise
-
-
-def socks5_reachable(host: str, port: int, timeout: float = 1.0) -> bool:
-    """Whether the endpoint is accepting and answering as a SOCKS5 proxy.
-
-    The greeting and nothing more, because that is the claim this probe is used to
-    make: the endpoint is open. Whether anything is reachable *through* it is a
-    different claim, and the driver already makes it — its health conjunction probes
-    an in-tunnel target from inside the container.
-
-    Until now this asked the proxy to open a connection to 127.0.0.1:8000 inside the
-    container, which was Gluetun's HTTP control server. Nothing has listened there
-    since the driver images replaced Gluetun, so a healthy endpoint reported itself
-    unreachable and no start could ever complete.
-    """
-    stream: socket.socket | None = None
-    try:
-        stream = socket.create_connection((host, port), timeout=timeout)
-        stream.settimeout(timeout)
-        stream.sendall(b"\x05\x01\x00")
-        return recv_exact(stream, 2) == b"\x05\x00"
-    except (OSError, TunnelBoardError):
-        return False
-    finally:
-        if stream is not None:
-            stream.close()
-
-
-def encode_dns_query(name: str, query_type: int) -> tuple[int, bytes]:
-    transaction_id = secrets.randbelow(65536)
-    labels = name.rstrip(".").encode("idna").split(b".")
-    question = b"".join(bytes([len(label)]) + label for label in labels) + b"\x00"
-    message = struct.pack("!HHHHHH", transaction_id, 0x0100, 1, 0, 0, 0)
-    message += question + struct.pack("!HH", query_type, 1)
-    return transaction_id, message
-
-
-def decode_dns_name(message: bytes, offset: int, depth: int = 0) -> tuple[str, int]:
-    if depth > 20:
-        raise TunnelBoardError("DNS compression pointer loop")
-    labels: list[str] = []
-    original_end: int | None = None
-    while True:
-        if offset >= len(message):
-            raise TunnelBoardError("truncated DNS name")
-        length = message[offset]
-        if length == 0:
-            offset += 1
-            break
-        if length & 0xC0 == 0xC0:
-            if offset + 1 >= len(message):
-                raise TunnelBoardError("truncated DNS compression pointer")
-            pointer = ((length & 0x3F) << 8) | message[offset + 1]
-            if original_end is None:
-                original_end = offset + 2
-            suffix, _ = decode_dns_name(message, pointer, depth + 1)
-            labels.append(suffix)
-            offset += 2
-            break
-        offset += 1
-        if offset + length > len(message):
-            raise TunnelBoardError("truncated DNS label")
-        labels.append(message[offset : offset + length].decode("idna"))
-        offset += length
-    return ".".join(part for part in labels if part), original_end or offset
-
-
-def parse_dns_response(message: bytes, expected_id: int) -> tuple[list[str], list[str]]:
-    if len(message) < 12:
-        raise TunnelBoardError("truncated DNS response")
-    transaction_id, flags, questions, answers, _, _ = struct.unpack("!HHHHHH", message[:12])
-    if transaction_id != expected_id:
-        raise TunnelBoardError("DNS response transaction ID mismatch")
-    response_code = flags & 0xF
-    if response_code != 0:
-        raise TunnelBoardError(f"DNS server returned response code {response_code}")
-    offset = 12
-    for _ in range(questions):
-        _, offset = decode_dns_name(message, offset)
-        offset += 4
-    addresses: list[str] = []
-    aliases: list[str] = []
-    for _ in range(answers):
-        _, offset = decode_dns_name(message, offset)
-        if offset + 10 > len(message):
-            raise TunnelBoardError("truncated DNS answer")
-        record_type, record_class, _, data_length = struct.unpack("!HHIH", message[offset : offset + 10])
-        offset += 10
-        data_offset = offset
-        data = message[offset : offset + data_length]
-        offset += data_length
-        if record_class != 1:
-            continue
-        if record_type == 1 and len(data) == 4:
-            addresses.append(str(ipaddress.IPv4Address(data)))
-        elif record_type == 28 and len(data) == 16:
-            addresses.append(str(ipaddress.IPv6Address(data)))
-        elif record_type == 5:
-            alias, _ = decode_dns_name(message, data_offset)
-            aliases.append(alias)
-    return addresses, aliases
-
-
 def dns_query_via_socks(client: Client, hostname: str, query_type: int) -> tuple[list[str], list[str]]:
     if not client.internal_dns:
         raise TunnelBoardError(f"client {client.name} has no internal DNS server")
-    transaction_id, query = encode_dns_query(hostname, query_type)
-    with socks5_connect(client.socks_port, client.internal_dns, 53) as stream:
-        stream.sendall(struct.pack("!H", len(query)) + query)
-        response_length = struct.unpack("!H", recv_exact(stream, 2))[0]
-        response = recv_exact(stream, response_length)
-    return parse_dns_response(response, transaction_id)
+    return dns_query_via_socks_endpoint(
+        client.socks_port, client.internal_dns, hostname, query_type
+    )
 
 
 def command_test(settings: Settings, name: str) -> None:

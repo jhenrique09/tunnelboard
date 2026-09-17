@@ -63,6 +63,8 @@ export function httpRequest(
     case 'wait_vpn_status': return { path: `/api/v1/vpns/events?after=${encodeURIComponent(String(payload.after ?? 0))}` };
     case 'compose_logs': return { path: `/api/v1/vpns/${client}/logs?tail=${encodeURIComponent(String(payload.tail ?? 500))}` };
     case 'diagnostic': return { path: `/api/v1/vpns/${client}/diagnostics`, init: json('POST', { tool: payload.tool, target: payload.target }) };
+    case 'destination_diagnostic': return { path: `/api/v1/vpns/${client}/destination-diagnostics`, init: json('POST', { destination: payload.destination, port: payload.port ?? null }) };
+    case 'cancel_destination_diagnostic': return { path: `/api/v1/vpns/${client}/destination-diagnostics`, init: { method: 'DELETE' } };
     case 'service_logs': return { path: `/api/v1/routing-service/logs?tail=${encodeURIComponent(String(payload.tail ?? 500))}` };
     case 'create_vpn': return { path: '/api/v1/vpns', init: { method: 'POST', body: form(payload, false) } };
     case 'update_vpn': return { path: `/api/v1/vpns/${client}/configuration`, init: { method: 'PUT', body: form(payload, true) } };

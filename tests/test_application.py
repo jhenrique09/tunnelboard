@@ -17,6 +17,7 @@ from tunnelboard.app_paths import ApplicationPaths, RuntimeEnvironment
 from tunnelboard.application import TunnelBoardApplication
 from tunnelboard.application_models import CreateVpnInput, UpdateVpnInput, UploadedFile
 from tunnelboard.containers import ContainerObservation
+from tunnelboard.errors import TunnelBoardError
 from tunnelboard.operations import OperationExecutor, OperationStore
 from tunnelboard.prerequisites import CheckResult, PrerequisiteReport
 from tunnelboard.preferences import ApplicationPreferences
@@ -71,6 +72,45 @@ class TunnelBoardApplicationTestCase(unittest.TestCase):
         self.assertNotIn("private-user", rendered)
         self.assertNotIn("private-password", rendered)
         self.assertNotIn("private profile", rendered)
+
+    def test_only_one_guided_diagnostic_runs_per_connection(self):
+        entered = threading.Event()
+        release = threading.Event()
+
+        class Result:
+            def to_dict(self): return {"outcome": "inconclusive"}
+
+        class Service:
+            def diagnose(self, *_args, **_kwargs):
+                entered.set()
+                release.wait(1)
+                return Result()
+
+        application = TunnelBoardApplication(
+            self.config,
+            operation_executor=self.executor,
+            destination_diagnostic_service=Service(),
+        )
+        selected = SimpleNamespace(name="customer-a")
+        application.selected_client = lambda _name: (SimpleNamespace(), selected)
+        first = threading.Thread(
+            target=application.diagnose_destination,
+            args=("customer-a", "service.example.com", 443),
+        )
+        first.start()
+        self.assertTrue(entered.wait(1))
+        try:
+            with self.assertRaisesRegex(TunnelBoardError, "already running"):
+                application.diagnose_destination(
+                    "customer-a", "service.example.com", 443
+                )
+            self.assertEqual(
+                application.cancel_destination_diagnostic("customer-a"),
+                {"cancelled": True},
+            )
+        finally:
+            release.set()
+            first.join(1)
 
     def test_connection_snapshots_reach_the_status_sink(self):
         updates = []

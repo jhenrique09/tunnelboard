@@ -106,6 +106,23 @@ describe('TunnelBoardClient', () => {
     expect(transport.calls[0].path).toBe('/api/v1/vpns/events?after=3');
   });
 
+  it('keeps guided diagnostics and cancellation behind the typed transport', async () => {
+    const transport = new RecordingTransport();
+    const client = new TunnelBoardClient(transport);
+
+    await client.diagnoseDestination('client one', 'service.example.com', 443);
+    await client.cancelDestinationDiagnostic('client one');
+
+    expect(transport.calls[0]).toMatchObject({
+      path: '/api/v1/vpns/client%20one/destination-diagnostics',
+      init: { method: 'POST', body: JSON.stringify({ destination: 'service.example.com', port: 443 }) }
+    });
+    expect(transport.calls[1]).toMatchObject({
+      path: '/api/v1/vpns/client%20one/destination-diagnostics',
+      init: { method: 'DELETE' }
+    });
+  });
+
   it('keeps route mutations behind the transport abstraction', async () => {
     const transport = new RecordingTransport();
     const client = new TunnelBoardClient(transport);

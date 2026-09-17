@@ -13,6 +13,8 @@
     DesktopWindowAction,
     DesktopWindowActionResult,
     DriverInfo,
+    DestinationDiagnosis,
+    DestinationDiagnosticAction,
     HostTunProvider,
     OperationRecord,
     PrerequisiteReport,
@@ -68,6 +70,7 @@
   let containerRuntime = $state<ContainerRuntimeStatus | null>(null);
   let routeApplyStatus = $state<RouteApplyStatus | null>(null);
   let selectedVpn = $state<VpnSummary | null>(null);
+  let routeCandidate = $state<{ kind: 'domain' | 'ip' | 'network'; value: string } | null>(null);
   let focusedVpnId = $state('');
   let routeOverlapDialogOpen = $state(false);
   let returnToRouteOverlaps = $state(false);
@@ -348,9 +351,27 @@
     diagnosticsOpen = true;
   }
 
-  function openRoutes(vpn: VpnSummary) {
+  function openRoutes(vpn: VpnSummary, candidate: typeof routeCandidate = null) {
     returnToRouteOverlaps = false;
+    routeCandidate = candidate;
     selectedVpn = vpn;
+  }
+
+  function handleDiagnosticAction(
+    action: DestinationDiagnosticAction,
+    _result: DestinationDiagnosis
+  ) {
+    const target = vpns.find((item) => item.id === (action.client ?? debugSessionVpn?.id));
+    diagnosticsOpen = false;
+    if (action.kind === 'open_route_editor' && target && action.route_kind && action.route_value) {
+      openRoutes(target, { kind: action.route_kind, value: action.route_value });
+    } else if (action.kind === 'apply_routes') {
+      applyRoutes();
+    } else if (action.kind === 'open_connection' && target) {
+      focusedVpnId = target.id;
+    } else if (action.kind === 'open_routing_setup') {
+      setupSingBoxService();
+    }
   }
 
   function clearFocusedVpnOutside(event: MouseEvent) {
@@ -874,6 +895,7 @@
 
   function closeRouteDialog() {
     selectedVpn = null;
+    routeCandidate = null;
     if (returnToRouteOverlaps) {
       returnToRouteOverlaps = false;
       routeOverlapDialogOpen = true;
@@ -1418,6 +1440,7 @@
     {vpns}
     {localNetworks}
     {client}
+    initialRoute={routeCandidate}
     onclose={closeRouteDialog}
     onsaved={routeSaved}
   />
@@ -1442,6 +1465,7 @@
       {client}
       open={diagnosticsOpen}
       onclose={() => (diagnosticsOpen = false)}
+      onaction={handleDiagnosticAction}
     />
   {/key}
 {/if}

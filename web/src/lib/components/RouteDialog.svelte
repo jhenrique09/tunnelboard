@@ -2,6 +2,7 @@
   // SPDX-FileCopyrightText: 2026 José Henrique
   // SPDX-License-Identifier: GPL-3.0-or-later
 
+  import { onMount } from 'svelte';
   import { ApiError, TunnelBoardClient } from '$lib/api/client';
   import type { RouteConflict, RouteKind, RouteValue, VpnSummary } from '$lib/api/types';
   import { validateRouteOwnership } from '$lib/routeValidation';
@@ -15,7 +16,8 @@
     localNetworks,
     client,
     onclose,
-    onsaved
+    onsaved,
+    initialRoute = null
   }: {
     vpn: VpnSummary;
     vpns: VpnSummary[];
@@ -23,6 +25,7 @@
     client: TunnelBoardClient;
     onclose: () => void;
     onsaved: () => void | Promise<void>;
+    initialRoute?: { kind: RouteKind; value: string } | null;
   } = $props();
 
   let formVisible = $state(false);
@@ -50,16 +53,20 @@
     resetFeedback();
   }
 
-  function addRoute() {
+  function addRoute(seed: { kind: RouteKind; value: string } | null = null) {
     original = null;
-    kind = 'domain';
+    kind = seed?.kind ?? 'domain';
     domainMatch = 'exact';
-    value = '';
+    value = seed?.value ?? '';
     end = '';
     alias = '';
     resetFeedback();
     formVisible = true;
   }
+
+  onMount(() => {
+    if (initialRoute) addRoute(initialRoute);
+  });
 
   function editRoute(route: RouteValue) {
     original = route;
@@ -263,7 +270,7 @@
         {#if error}<p class="error" role="alert">{error}</p>{/if}
       </div>
       <footer class="list-footer">
-        <button class="button secondary add-route" disabled={busy} onclick={addRoute}>{t('route_add')}</button>
+        <button class="button secondary add-route" disabled={busy} onclick={() => addRoute()}>{t('route_add')}</button>
         <span></span>
         <button class="button" onclick={onclose}>{t('common_close')}</button>
       </footer>

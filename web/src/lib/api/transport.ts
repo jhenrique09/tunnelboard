@@ -18,6 +18,8 @@ export type OperationName =
   | 'wait_vpn_status'
   | 'compose_logs'
   | 'diagnostic'
+  | 'destination_diagnostic'
+  | 'cancel_destination_diagnostic'
   | 'service_logs'
   | 'create_vpn'
   | 'update_vpn'
