@@ -987,8 +987,12 @@ func (serviceRuntime *scmService) Execute(_ []string, requests <-chan svc.Change
 	// connected this process to SCM; resolver work before svc.Run triggers error 1053.
 	changes <- svc.Status{State: svc.StartPending, WaitHint: 30000}
 	ctx, cancel := context.WithCancel(context.Background())
+	// Every exit from this method releases the context, including the one where the
+	// endpoint goroutine finishes on its own. The stop branch still cancels
+	// explicitly, because there it is the signal that ends that goroutine rather
+	// than cleanup after it.
+	defer cancel()
 	if err := serviceRuntime.engine.Initialize(ctx); err != nil {
-		cancel()
 		return windowsServiceExit(err, 1001)
 	}
 	done := make(chan error, 1)
