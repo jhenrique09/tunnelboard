@@ -273,8 +273,6 @@
   "logs_service_eyebrow": "Native routing service",
   "logs_service_title": "Routing service logs",
   "logs_service_close": "Close routing service logs",
-  "logs_service_latest_error": "Error found in the loaded logs",
-  "logs_service_error_context": "This entry may be historical and does not necessarily indicate a current failure.",
   "logs_service_tail": "Last {count} lines",
   "logs_service_reading": "Reading local routing service logs…",
   "logs_service_empty": "No routing service output is available.",

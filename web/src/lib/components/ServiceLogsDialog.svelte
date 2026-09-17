@@ -21,9 +21,11 @@
   let loading = $state(false);
   let error = $state('');
   let outputElement: HTMLDivElement | undefined;
-  let visibleOutput = $derived(
-    logs ? [logs.last_error, logs.output].filter((entry) => Boolean(entry)).join('\n\n') : ''
-  );
+  let visibleOutput = $derived.by(() => {
+    if (!logs) return '';
+    if (!logs.last_error || logs.output.includes(logs.last_error)) return logs.output;
+    return [logs.output, logs.last_error].filter(Boolean).join('\n');
+  });
   const MINIMUM_REFRESH_DURATION_MS = 1_000;
 
   async function refresh() {
@@ -64,14 +66,6 @@
       <button class="icon-button" aria-label={t('logs_service_close')} onclick={onclose}><X size={16} /></button>
     </header>
 
-    {#if logs?.last_error}
-      <div class="failure-context">
-        <strong>{t('logs_service_latest_error')}</strong>
-        <small>{t('logs_service_error_context')}</small>
-        <p>{logs.last_error}</p>
-      </div>
-    {/if}
-
     <div class="toolbar">
       <span>{t('logs_service_tail', { count: formatNumber(logs?.tail ?? 500) })}</span>
       <button class="button secondary" disabled={loading} aria-busy={loading} onclick={refresh}>
@@ -101,13 +95,9 @@
 
 <style>
   .scrim { position: fixed; inset: 0; z-index: 45; display: grid; place-items: center; }
-  .dialog { display: grid; grid-template-rows: auto auto auto minmax(12rem, 1fr) auto; width: min(72rem, 100%); max-height: calc(100vh - 3.5rem); overflow: hidden; }
+  .dialog { display: grid; grid-template-rows: auto auto minmax(12rem, 1fr) auto; width: min(72rem, 100%); max-height: calc(100vh - 3.5rem); overflow: hidden; }
   header, footer, .toolbar { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
   .toolbar { padding: 0.75rem 1.75rem; border-block: 1px solid var(--line); background: var(--sunk); }
-  .failure-context { margin: 0 1.75rem 1rem; padding: 0.85rem 1rem; border-radius: 10px; background: color-mix(in srgb, var(--danger) 7%, transparent); }
-  .failure-context strong { color: var(--danger); font-size: 0.8rem; }
-  .failure-context small { display: block; margin-top: 0.15rem; color: var(--ink3); font-size: 0.74rem; }
-  .failure-context p { margin: 0.3rem 0 0; color: var(--ink2); font: 0.75rem/1.45 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; cursor: text; user-select: text; -webkit-user-select: text; }
   .toolbar span, footer small { color: var(--ink3); font-size: 0.76rem; }
   .toolbar .button { min-height: 2rem; padding: 0.35rem 0.65rem; }
   .refresh-icon { display: inline-flex; }
