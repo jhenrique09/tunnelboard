@@ -5,6 +5,7 @@ import ctypes
 import hashlib
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -17,11 +18,16 @@ from tunnelboard.app_paths import ApplicationPaths, RuntimeEnvironment
 from tunnelboard.core import build_sing_box_config, load_settings
 from tunnelboard.errors import ServiceSetupError, TunnelBoardError
 from tunnelboard.routing_service import (
+    MACOS_INSTALL_SCRIPT,
     RoutingServiceClient,
     _WindowsPipeConnection,
+    _install_sources,
+    _macos_signing_requirement,
     _open_windows_pipe,
+    _posix_trusted_origin,
     _stage_file,
     _windows_owner_identity,
+    _windows_trusted_chain,
     install_routing_service,
     installation_marker_path,
     service_endpoint,
@@ -417,8 +423,348 @@ class RoutingServiceClientTestCase(unittest.TestCase):
         self.assertEqual(calls[0][:2], ["/usr/bin/osascript", "-e"])
         self.assertEqual(staged["service"], b"routing-service")
         self.assertEqual(staged["sing_box"], b"sing-box")
+        # The elevated command carries both payloads, the signing requirement
+        # (which a checkout cannot supply) in place of the second copy of the
+        # executable path it used to repeat, and the digests the desktop read
+        # out of its own bundle.
+        self.assertEqual(len(calls[0]), 12)
+        self.assertEqual(
+            calls[0][6:],
+            [
+                "501",
+                "0",
+                "install",
+                "",
+                hashlib.sha256(b"routing-service").hexdigest(),
+                hashlib.sha256(b"sing-box").hexdigest(),
+            ],
+        )
         marker = json.loads(installation_marker_path(self.settings).read_text())
         self.assertEqual(marker["service_protocol_version"], 1)
+
+    def test_trusted_origin_requires_root_ownership_along_the_whole_chain(self):
+        self.assertTrue(_posix_trusted_origin(Path("/usr/bin/env")))
+
+        staged = self.root / "tunnelboard-routing-service"
+        staged.write_bytes(b"routing-service")
+        self.assertFalse(_posix_trusted_origin(staged))
+
+        # A root-owned leaf below an operator-owned ancestor is still reachable:
+        # the ancestor can be used to unlink it and put another file in place.
+        metadata = os.stat_result(
+            (0o100500, 0, 0, 1, 0, 0, 7, 0, 0, 0)
+        )
+        with patch.object(
+            Path,
+            "lstat",
+            autospec=True,
+            side_effect=lambda candidate: (
+                metadata if candidate == staged else os.lstat(candidate)
+            ),
+        ):
+            self.assertFalse(_posix_trusted_origin(staged))
+
+        # /var/tmp is root owned but world writable, which the walk must reject.
+        self.assertFalse(_posix_trusted_origin(Path("/var/tmp")))
+
+        escape = self.root / "escape"
+        escape.symlink_to(staged)
+        self.assertFalse(_posix_trusted_origin(escape))
+        self.assertFalse(_posix_trusted_origin(self.root / "missing"))
+
+    def test_windows_trusted_chain_walks_up_to_the_program_files_root(self):
+        root = Path(r"C:/Program Files")
+        service = root / "TunnelBoard/Application/tunnelboard-routing-service.exe"
+        privileged = {
+            root: "S-1-5-32-544",
+            root / "TunnelBoard": "S-1-5-32-544",
+            root / "TunnelBoard/Application": "S-1-5-18",
+            service: "S-1-5-18",
+        }
+        self.assertTrue(
+            _windows_trusted_chain(service, root, lambda path: privileged[path])
+        )
+
+        operator = dict(privileged)
+        operator[service] = "S-1-5-21-1-2-3-1001"
+        self.assertFalse(
+            _windows_trusted_chain(service, root, lambda path: operator[path])
+        )
+
+        rewritable_ancestor = dict(privileged)
+        rewritable_ancestor[root / "TunnelBoard"] = "S-1-5-21-1-2-3-1001"
+        self.assertFalse(
+            _windows_trusted_chain(
+                service, root, lambda path: rewritable_ancestor[path]
+            )
+        )
+
+        self.assertFalse(
+            _windows_trusted_chain(
+                Path(r"C:/Users/operator/AppData/Local/Temp/tunnelboard-routing-service.exe"),
+                root,
+                lambda path: "S-1-5-18",
+            )
+        )
+        self.assertFalse(
+            _windows_trusted_chain(service, root, lambda path: None)
+        )
+
+    def test_trusted_resources_reach_the_installer_without_being_staged(self):
+        with (
+            patch("tunnelboard.app_paths.platform.system", return_value="Darwin"),
+            patch(
+                "tunnelboard.routing_service._trusted_origin", return_value=True
+            ),
+            patch(
+                "tunnelboard.routing_service.tempfile.TemporaryDirectory"
+            ) as staging,
+        ):
+            self.write_resources()
+            with _install_sources(self.paths, "Darwin") as (
+                service,
+                sing_box,
+                catalogue,
+                trusted,
+            ):
+                self.assertTrue(trusted)
+                self.assertEqual(service, self.paths.routing_service)
+                self.assertEqual(sing_box, self.paths.bundled_sing_box)
+                self.assertEqual(catalogue, self.paths.routing_service_catalogue)
+        staging.assert_not_called()
+
+    def test_untrusted_resources_are_still_staged_before_elevation(self):
+        with patch("tunnelboard.app_paths.platform.system", return_value="Darwin"):
+            self.write_resources()
+            with _install_sources(self.paths, "Darwin") as (
+                service,
+                sing_box,
+                catalogue,
+                trusted,
+            ):
+                self.assertFalse(trusted)
+                self.assertNotEqual(service.parent, self.paths.routing_service.parent)
+                self.assertEqual(service.parent, sing_box.parent)
+                self.assertEqual(service.parent, catalogue.parent)
+                self.assertEqual(service.read_bytes(), b"routing-service")
+                self.assertEqual(sing_box.read_bytes(), b"sing-box")
+                staging = service.parent
+                self.assertEqual(staging.stat().st_mode & 0o777, 0o700)
+            self.assertFalse(staging.exists())
+
+    def test_one_untrusted_resource_forces_every_resource_to_be_staged(self):
+        with patch("tunnelboard.app_paths.platform.system", return_value="Darwin"):
+            self.write_resources()
+            catalogue_path = self.paths.routing_service_catalogue
+            with (
+                patch(
+                    "tunnelboard.routing_service._trusted_origin",
+                    side_effect=lambda path, system: path != catalogue_path,
+                ),
+                _install_sources(self.paths, "Darwin") as (service, _, _, trusted),
+            ):
+                self.assertFalse(trusted)
+                self.assertNotEqual(service, self.paths.routing_service)
+
+    def test_macos_requirement_pins_the_bundle_team_and_tolerates_ad_hoc_builds(self):
+        bundled = ApplicationPaths(
+            RuntimeEnvironment.BUNDLED, self.root, self.root / "data"
+        )
+        signed = subprocess.CompletedProcess(
+            [], 0, "", "Identifier=app.tunnelboard.desktop\nTeamIdentifier=AB12CD34EF\n"
+        )
+        self.assertEqual(
+            _macos_signing_requirement(bundled, lambda _arguments: signed),
+            'anchor apple generic and certificate leaf[subject.OU] = "AB12CD34EF"',
+        )
+
+        for output in (
+            "TeamIdentifier=not set\n",
+            "TeamIdentifier=\n",
+            'TeamIdentifier=" or 1=1 --\n',
+            "Identifier=app.tunnelboard.desktop\n",
+        ):
+            with self.subTest(output=output):
+                result = subprocess.CompletedProcess([], 0, "", output)
+                self.assertEqual(
+                    _macos_signing_requirement(bundled, lambda _arguments: result),
+                    "",
+                )
+
+        unavailable = subprocess.CompletedProcess([], 1, "", "")
+        self.assertEqual(
+            _macos_signing_requirement(bundled, lambda _arguments: unavailable), ""
+        )
+        # A checkout runs under an interpreter signed by somebody else entirely,
+        # whose team must never become the requirement.
+        self.assertEqual(
+            _macos_signing_requirement(self.paths, lambda _arguments: signed), ""
+        )
+
+    @unittest.skipUnless(shutil.which("osascript"), "osascript is required")
+    def test_macos_installer_script_copies_and_verifies_before_it_executes(self):
+        probe = MACOS_INSTALL_SCRIPT.replace(
+            "do shell script commandText with administrator privileges",
+            "return commandText",
+        )
+        requirement = 'anchor apple generic and certificate leaf[subject.OU] = "AB12CD34EF"'
+        rendered = subprocess.run(
+            [
+                "/usr/bin/osascript",
+                "-e",
+                probe,
+                "/private/tmp/stage dir/tunnelboard-routing-service",
+                "/private/tmp/stage dir/sing-box",
+                "/private/tmp/stage dir/routing-service.manifest.json",
+                "501",
+                "0",
+                "install",
+                requirement,
+                "a" * 64,
+                "b" * 64,
+            ],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        self.assertEqual(rendered.returncode, 0, rendered.stderr)
+        command = rendered.stdout
+        self.assertEqual(
+            subprocess.run(["/bin/sh", "-n"], input=command, text=True).returncode, 0
+        )
+
+        lines = [line for line in command.splitlines() if line.strip()]
+        work = "/var/root/tunnelboard-install.XXXXXXXX"
+        self.assertIn(f"work=$(/usr/bin/mktemp -d {work})", lines)
+        # The operator owns the staging directory, so nothing there may be
+        # verified or executed: every later line must address the root-owned copy.
+        copies = [index for index, line in enumerate(lines) if line.startswith("/bin/cp ")]
+        digests = [
+            index for index, line in enumerate(lines) if "/usr/bin/shasum " in line
+        ]
+        verifications = [
+            index for index, line in enumerate(lines) if line.startswith("/usr/bin/codesign ")
+        ]
+        self.assertEqual(len(copies), 3)
+        self.assertEqual(len(digests), 2)
+        self.assertEqual(len(verifications), 2)
+        self.assertLess(max(copies), min(digests))
+        self.assertLess(max(digests), min(verifications))
+        for index, digest in zip(digests, ("a" * 64, "b" * 64)):
+            self.assertIn(f"'{digest}'", lines[index])
+        for index in digests + verifications + [len(lines) - 1]:
+            self.assertIn('"$work/', lines[index])
+            self.assertNotIn("stage dir", lines[index])
+        self.assertIn(f"-R={shlex.quote(requirement)}", lines[verifications[0]])
+        self.assertTrue(lines[-1].startswith('"$work/tunnelboard-routing-service" install '))
+        self.assertIn("trap '/bin/rm -rf \"$work\"' EXIT", lines)
+
+        unsigned = subprocess.run(
+            [
+                "/usr/bin/osascript",
+                "-e",
+                probe,
+                "/private/tmp/stage/tunnelboard-routing-service",
+                "/private/tmp/stage/sing-box",
+                "/private/tmp/stage/routing-service.manifest.json",
+                "501",
+                "0",
+                "uninstall",
+                "",
+                "a" * 64,
+                "b" * 64,
+            ],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        self.assertEqual(unsigned.returncode, 0, unsigned.stderr)
+        self.assertNotIn("codesign", unsigned.stdout)
+        self.assertTrue(
+            unsigned.stdout.splitlines()[-1].startswith(
+                '"$work/tunnelboard-routing-service" uninstall '
+            )
+        )
+
+    @unittest.skipUnless(shutil.which("osascript"), "osascript is required")
+    def test_a_payload_swapped_after_staging_never_reaches_execution(self):
+        """Run the elevated command for real against a substituted payload.
+
+        This is the race the whole design exists for: ``do shell script`` asks
+        for the password before it runs anything, so an attacker holding the
+        operator's uid has the entire authentication dialog in which to replace
+        the staged file. Only the digests, which come from the bundle rather
+        than from the staging directory, decide whether that file runs.
+        """
+        stage = self.root / "stage"
+        stage.mkdir()
+        elevated = self.root / "elevated"
+        elevated.mkdir()
+        service = stage / "tunnelboard-routing-service"
+        sing_box = stage / "sing-box"
+        catalogue = stage / "routing-service.manifest.json"
+        marker = elevated / "executed"
+        service.write_text(
+            f"#!/bin/sh\necho ran > {marker}\n", encoding="utf-8"
+        )
+        service.chmod(0o700)
+        sing_box.write_bytes(b"sing-box")
+        catalogue.write_text("{}", encoding="utf-8")
+
+        def digest(path):
+            return hashlib.sha256(path.read_bytes()).hexdigest()
+
+        probe = MACOS_INSTALL_SCRIPT.replace(
+            "do shell script commandText with administrator privileges",
+            "return commandText",
+        )
+        rendered = subprocess.run(
+            [
+                "/usr/bin/osascript",
+                "-e",
+                probe,
+                str(service),
+                str(sing_box),
+                str(catalogue),
+                "501",
+                "0",
+                "uninstall",
+                "",
+                digest(service),
+                digest(sing_box),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        self.assertEqual(rendered.returncode, 0, rendered.stderr)
+        # /var/root belongs to root and this test does not; the substitution is
+        # what is under test, not the privilege, so the work root is redirected.
+        command = rendered.stdout.replace("/var/root/", f"{elevated}/")
+
+        def run():
+            return subprocess.run(
+                ["/bin/sh"], input=command, capture_output=True, text=True, timeout=30
+            )
+
+        genuine = run()
+        self.assertEqual(genuine.returncode, 0, genuine.stderr)
+        self.assertTrue(marker.exists())
+        marker.unlink()
+
+        pwned = elevated / "pwned"
+        service.write_text(
+            f"#!/bin/sh\necho ran > {pwned}\n", encoding="utf-8"
+        )
+        service.chmod(0o700)
+        substituted = run()
+        self.assertEqual(substituted.returncode, 70)
+        self.assertIn("does not match the application bundle", substituted.stderr)
+        self.assertFalse(pwned.exists())
+        self.assertFalse(marker.exists())
+        # The work directory is removed on the refusal path too, not only on
+        # the one where the installer gets to run.
+        self.assertEqual(list(elevated.iterdir()), [])
 
     def test_native_installer_failure_reports_its_exit_code(self):
         with (

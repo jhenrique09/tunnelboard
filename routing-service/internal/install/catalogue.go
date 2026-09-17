@@ -76,7 +76,7 @@ func Verify(path string, expected Resource) error {
 		return fmt.Errorf("%s catalogue digest is invalid", expected.Name)
 	}
 	info, err := os.Lstat(path)
-	if err != nil || !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 || info.Size() != expected.Size || info.Mode().Perm()&0o022 != 0 {
+	if err != nil || !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 || info.Size() != expected.Size || writableBeyondItsOwner(info.Mode()) {
 		return fmt.Errorf("%s staged resource is unsafe", expected.Name)
 	}
 	file, err := os.Open(path)

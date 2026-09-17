@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import hashlib
 import json
@@ -14,10 +15,11 @@ import socket
 import stat
 import struct
 import subprocess
+import sys
 import tempfile
 import time
 from pathlib import Path
-from typing import Any, Callable, Mapping, Protocol, Sequence
+from typing import Any, Callable, Iterator, Mapping, Protocol, Sequence
 
 from .app_paths import ApplicationPaths, DEFAULT_PATHS
 from .errors import ServiceSetupError, TunnelBoardError
@@ -28,20 +30,59 @@ SERVICE_VERSION = "15"
 MAX_MESSAGE_BYTES = 2 * 1024 * 1024
 MAX_EXECUTABLE_BYTES = 256 * 1024 * 1024
 INSTALL_STAGING_ROOT = Path("/private/tmp") if platform.system() == "Darwin" else None
-MACOS_INSTALL_SCRIPT = """
+MACOS_TEAM_IDENTIFIER_CHARACTERS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")
+HEX_DIGEST_CHARACTERS = frozenset("0123456789abcdef")
+# The elevated command copies its three inputs into a directory only root can
+# reach before it runs any of them. The staging directory belongs to the
+# operator, who can unlink and recreate files in it at any moment, so verifying
+# or executing in place would leave a window that spans the whole authentication
+# dialog; a root-owned copy cannot be swapped once it exists.
+#
+# The copies are then held to the digests the desktop read out of its own bundle
+# and, when the bundle carries a Developer ID signature, to its team as well. The
+# two answer different questions: the digests say the payload is the one that
+# shipped, which is what closes the substitution race and needs no signature; the
+# requirement says it was signed by us, which survives a bundle that shipped
+# something else. Both take the bundle as authoritative, which the threat model
+# already does.
+MACOS_INSTALL_SCRIPT = r"""
 on run argv
-    if (count of argv) is not 7 then error "invalid TunnelBoard routing-service installer arguments"
+    if (count of argv) is not 9 then error "invalid TunnelBoard routing-service installer arguments"
     set servicePath to item 1 of argv
     set singBoxPath to item 2 of argv
     set cataloguePath to item 3 of argv
     set ownerIdentity to item 4 of argv
     set ownerSession to item 5 of argv
     set operationName to item 6 of argv
-    set executablePath to item 7 of argv
+    set signingRequirement to item 7 of argv
+    set serviceDigest to item 8 of argv
+    set singBoxDigest to item 9 of argv
+    set workService to "\"$work/tunnelboard-routing-service\""
+    set workSingBox to "\"$work/sing-box\""
+    set workCatalogue to "\"$work/routing-service.manifest.json\""
+    set commandText to "set -e" & linefeed
+    set commandText to commandText & "umask 077" & linefeed
+    set commandText to commandText & "work=$(/usr/bin/mktemp -d /var/root/tunnelboard-install.XXXXXXXX)" & linefeed
+    set commandText to commandText & "trap '/bin/rm -rf \"$work\"' EXIT" & linefeed
+    set commandText to commandText & "/bin/cp " & quoted form of servicePath & " " & workService & linefeed
+    set commandText to commandText & "/bin/cp " & quoted form of singBoxPath & " " & workSingBox & linefeed
+    set commandText to commandText & "/bin/cp " & quoted form of cataloguePath & " " & workCatalogue & linefeed
+    set commandText to commandText & "/bin/chmod 0500 " & workService & " " & workSingBox & linefeed
+    set commandText to commandText & "/bin/chmod 0400 " & workCatalogue & linefeed
+    set digestPrefix to "[ \"$(/usr/bin/shasum -a 256 "
+    set digestMiddle to " | /usr/bin/cut -c1-64)\" = "
+    set digestSuffix to " ] || { echo 'tunnelboard: an installer payload does not match the application bundle' >&2; exit 70; }"
+    set commandText to commandText & digestPrefix & workService & digestMiddle & quoted form of serviceDigest & digestSuffix & linefeed
+    set commandText to commandText & digestPrefix & workSingBox & digestMiddle & quoted form of singBoxDigest & digestSuffix & linefeed
+    if signingRequirement is not "" then
+        set verifyCommand to "/usr/bin/codesign --verify --strict -R=" & quoted form of signingRequirement & " "
+        set commandText to commandText & verifyCommand & workService & linefeed
+        set commandText to commandText & verifyCommand & workSingBox & linefeed
+    end if
     if operationName is "install" then
-        set commandText to quoted form of executablePath & " install --owner " & quoted form of ownerIdentity & " --owner-session " & quoted form of ownerSession & " --source-service " & quoted form of servicePath & " --source-sing-box " & quoted form of singBoxPath & " --catalogue " & quoted form of cataloguePath
+        set commandText to commandText & workService & " install --owner " & quoted form of ownerIdentity & " --owner-session " & quoted form of ownerSession & " --source-service " & workService & " --source-sing-box " & workSingBox & " --catalogue " & workCatalogue
     else
-        set commandText to quoted form of executablePath & " uninstall --owner " & quoted form of ownerIdentity
+        set commandText to commandText & workService & " uninstall --owner " & quoted form of ownerIdentity
     end if
     do shell script commandText with administrator privileges
 end run
@@ -516,6 +557,266 @@ def _stage_file(source: Path, destination: Path, label: str) -> None:
         os.close(source_descriptor)
 
 
+def _trusted_origin(path: Path, system: str) -> bool:
+    """Report whether only a privileged account can choose what ``path`` holds.
+
+    The installer hands one of these paths to ``osascript``, ``pkexec`` or the
+    ``runas`` verb and an administrator authorises it. Nothing an unprivileged
+    process can rewrite may reach that point, and a location is only as trusted
+    as the weakest directory on the way to it, so the whole chain is inspected.
+    """
+    if system == "Windows":
+        return _windows_trusted_origin(path)
+    return _posix_trusted_origin(path)
+
+
+def _posix_trusted_origin(path: Path) -> bool:
+    try:
+        resolved = path.resolve(strict=True)
+    except OSError:
+        return False
+    current = resolved
+    while True:
+        try:
+            metadata = current.lstat()
+        except OSError:
+            return False
+        if metadata.st_uid != 0 or metadata.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
+            return False
+        parent = current.parent
+        if parent == current:
+            return True
+        current = parent
+
+
+# Windows has no uid to compare against, so the equivalent of "root owns it" is
+# ownership by one of the principals an unprivileged operator cannot assume.
+WINDOWS_PRIVILEGED_OWNERS = frozenset(
+    {
+        "S-1-5-18",
+        "S-1-5-32-544",
+        "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464",
+    }
+)
+
+
+def _windows_trusted_origin(path: Path) -> bool:
+    try:
+        root = _windows_program_files()
+        resolved = path.resolve(strict=True)
+    except (OSError, TunnelBoardError):
+        return False
+    return _windows_trusted_chain(resolved, root, _windows_path_owner)
+
+
+def _windows_trusted_chain(
+    resolved: Path, root: Path, owner: Callable[[Path], str | None]
+) -> bool:
+    """Walk ``resolved`` up to ``root`` requiring a privileged owner throughout.
+
+    Containment stops at the program files root rather than at the volume root
+    because the directories above it are machine state an administrator already
+    controls, and because the root itself is what an installer had to be
+    privileged to write into.
+    """
+    if not resolved.is_relative_to(root):
+        return False
+    current = resolved
+    while True:
+        if owner(current) not in WINDOWS_PRIVILEGED_OWNERS:
+            return False
+        if current == root:
+            return True
+        current = current.parent
+
+
+def _windows_program_files() -> Path:
+    """Resolve the native program files root from the known-folder API.
+
+    The environment is deliberately not consulted: the desktop process inherits
+    it from whoever started it, and a caller who can set ``%ProgramFiles%``
+    could otherwise nominate its own directory as a trusted origin.
+    """
+    from ctypes import wintypes
+
+    class Guid(ctypes.Structure):
+        _fields_ = [
+            ("data1", wintypes.DWORD),
+            ("data2", wintypes.WORD),
+            ("data3", wintypes.WORD),
+            ("data4", ctypes.c_ubyte * 8),
+        ]
+
+    shell32 = ctypes.WinDLL("shell32", use_last_error=True)
+    ole32 = ctypes.WinDLL("ole32", use_last_error=True)
+    shell32.SHGetKnownFolderPath.argtypes = (
+        ctypes.POINTER(Guid),
+        wintypes.DWORD,
+        wintypes.HANDLE,
+        ctypes.POINTER(ctypes.c_wchar_p),
+    )
+    shell32.SHGetKnownFolderPath.restype = ctypes.c_long
+    ole32.CoTaskMemFree.argtypes = (ctypes.c_void_p,)
+    ole32.CoTaskMemFree.restype = None
+    # FOLDERID_ProgramFiles {905E63B6-C1BF-494E-B29C-65B732D3D21A}
+    folder = Guid(
+        0x905E63B6,
+        0xC1BF,
+        0x494E,
+        (ctypes.c_ubyte * 8)(0xB2, 0x9C, 0x65, 0xB7, 0x32, 0xD3, 0xD2, 0x1A),
+    )
+    buffer = ctypes.c_wchar_p()
+    if shell32.SHGetKnownFolderPath(
+        ctypes.byref(folder), 0, None, ctypes.byref(buffer)
+    ):
+        raise TunnelBoardError("the Windows program files directory is unavailable")
+    try:
+        value = buffer.value
+    finally:
+        ole32.CoTaskMemFree(buffer)
+    if not value:
+        raise TunnelBoardError("the Windows program files directory is unavailable")
+    return Path(value).resolve()
+
+
+def _windows_path_owner(path: Path) -> str | None:
+    from ctypes import wintypes
+
+    se_file_object = 1
+    owner_security_information = 0x00000001
+
+    advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    advapi32.GetNamedSecurityInfoW.argtypes = (
+        wintypes.LPCWSTR,
+        ctypes.c_int,
+        wintypes.DWORD,
+        ctypes.POINTER(wintypes.LPVOID),
+        ctypes.POINTER(wintypes.LPVOID),
+        ctypes.POINTER(wintypes.LPVOID),
+        ctypes.POINTER(wintypes.LPVOID),
+        ctypes.POINTER(wintypes.LPVOID),
+    )
+    advapi32.GetNamedSecurityInfoW.restype = wintypes.DWORD
+    advapi32.ConvertSidToStringSidW.argtypes = (
+        wintypes.LPVOID,
+        ctypes.POINTER(wintypes.LPWSTR),
+    )
+    advapi32.ConvertSidToStringSidW.restype = wintypes.BOOL
+    kernel32.LocalFree.argtypes = (wintypes.HLOCAL,)
+    kernel32.LocalFree.restype = wintypes.HLOCAL
+    owner = wintypes.LPVOID()
+    descriptor = wintypes.LPVOID()
+    if advapi32.GetNamedSecurityInfoW(
+        str(path),
+        se_file_object,
+        owner_security_information,
+        ctypes.byref(owner),
+        None,
+        None,
+        None,
+        ctypes.byref(descriptor),
+    ):
+        return None
+    try:
+        sid_text = wintypes.LPWSTR()
+        if not advapi32.ConvertSidToStringSidW(owner, ctypes.byref(sid_text)):
+            return None
+        try:
+            return sid_text.value
+        finally:
+            kernel32.LocalFree(sid_text)
+    finally:
+        kernel32.LocalFree(descriptor)
+
+
+@contextlib.contextmanager
+def _install_sources(
+    paths: ApplicationPaths, system: str
+) -> Iterator[tuple[Path, Path, Path, bool]]:
+    """Yield the three installer inputs and whether they came from a trusted origin.
+
+    Where the packaged resources already sit somewhere only root can write, the
+    staging copy is the only thing that puts an operator-writable file on the
+    elevated command line, so it is skipped and the packaged files are handed
+    over directly. Otherwise staging is kept: portable layouts depend on it, and
+    on macOS it also keeps a root process from reading out of ``~/Downloads`` or
+    ``~/Desktop``, which trips the privacy prompts.
+    """
+    bundled = (
+        paths.routing_service,
+        paths.bundled_sing_box,
+        paths.routing_service_catalogue,
+    )
+    if all(_trusted_origin(source, system) for source in bundled):
+        yield (*bundled, True)
+        return
+    with tempfile.TemporaryDirectory(
+        prefix="tunnelboard-routing-service-",
+        dir=INSTALL_STAGING_ROOT,
+    ) as temporary:
+        staging = Path(temporary)
+        staging.chmod(0o700)
+        suffix = ".exe" if system == "Windows" else ""
+        staged_service = staging / f"tunnelboard-routing-service{suffix}"
+        staged_sing_box = staging / f"sing-box{suffix}"
+        staged_catalogue = staging / "routing-service.manifest.json"
+        _stage_file(paths.routing_service, staged_service, "routing service")
+        _stage_file(paths.bundled_sing_box, staged_sing_box, "sing-box")
+        _stage_file(
+            paths.routing_service_catalogue,
+            staged_catalogue,
+            "resource catalogue",
+        )
+        yield staged_service, staged_sing_box, staged_catalogue, False
+
+
+def _macos_signing_requirement(paths: ApplicationPaths, runner: Runner) -> str:
+    """Return the code requirement the elevated installer must hold its inputs to.
+
+    The team identifier is read from the running application bundle, which the
+    threat model already treats as authoritative: an attacker who can rewrite
+    that bundle has won before the installer starts, and on macOS has also
+    broken its Developer ID signature. Development builds are ad-hoc signed and
+    report no team, so they yield no requirement and rely on the root-owned copy
+    alone.
+    """
+    if not paths.bundled:
+        return ""
+    result = runner(["/usr/bin/codesign", "-d", "--verbose=4", sys.executable])
+    if result.returncode != 0:
+        return ""
+    reported = (result.stderr or "").splitlines() + (result.stdout or "").splitlines()
+    team = ""
+    for line in reported:
+        name, separator, value = line.partition("=")
+        if separator and name.strip() == "TeamIdentifier":
+            team = value.strip()
+            break
+    if len(team) != 10 or not set(team) <= MACOS_TEAM_IDENTIFIER_CHARACTERS:
+        return ""
+    return f'anchor apple generic and certificate leaf[subject.OU] = "{team}"'
+
+
+def _payload_digest(entry: Mapping[str, Any], label: str) -> str:
+    """Return a catalogue digest that is safe to put on an elevated command line.
+
+    ``verify_resources`` has already compared this value against the bundled
+    file, so reaching a malformed one here means the catalogue is not what it
+    was read as. Refusing is the only safe answer: a digest that does not
+    constrain anything would silently turn the check in the elevated command
+    into a no-op.
+    """
+    digest = entry.get("sha256")
+    if (
+        not isinstance(digest, str)
+        or len(digest) != 64
+        or not set(digest) <= HEX_DIGEST_CHARACTERS
+    ):
+        raise TunnelBoardError(f"the {label} catalogue digest is unusable")
+    return digest
+
+
 def _owner_identity(system: str) -> tuple[str, int]:
     if system != "Windows":
         return str(os.getuid()), 0
@@ -607,36 +908,43 @@ def _windows_owner_identity() -> tuple[str, int]:
 
 def _run_elevated(
     system: str,
-    executable: Path,
     arguments: list[str],
     runner: Runner,
     *,
-    staged_service: Path,
-    staged_sing_box: Path,
-    staged_catalogue: Path,
+    service: Path,
+    sing_box: Path,
+    catalogue: Path,
     owner: str,
     session: int,
+    requirement: str,
+    service_digest: str,
+    sing_box_digest: str,
 ) -> subprocess.CompletedProcess[str]:
     if system == "Darwin":
         operation = arguments[0]
+        # The AppleScript rebuilds the command line around its own root-owned
+        # copies, so it is handed the inputs rather than the assembled
+        # arguments; only the operation name carries over.
         return runner(
             [
                 "/usr/bin/osascript",
                 "-e",
                 MACOS_INSTALL_SCRIPT,
-                str(staged_service),
-                str(staged_sing_box),
-                str(staged_catalogue),
+                str(service),
+                str(sing_box),
+                str(catalogue),
                 owner,
                 str(session),
                 operation,
-                str(executable),
+                requirement,
+                service_digest,
+                sing_box_digest,
             ]
         )
     if system == "Linux":
-        return runner(["/usr/bin/pkexec", str(executable), *arguments])
+        return runner(["/usr/bin/pkexec", str(service), *arguments])
     if system == "Windows":
-        return _windows_runas(executable, arguments)
+        return _windows_runas(service, arguments)
     raise TunnelBoardError(f"unsupported routing-service platform: {system}")
 
 
@@ -737,23 +1045,17 @@ def install_routing_service(
             service_version=str(catalogue["routing_service"]["version"]),
         )
         return client
-    with tempfile.TemporaryDirectory(
-        prefix="tunnelboard-routing-service-",
-        dir=INSTALL_STAGING_ROOT,
-    ) as temporary:
-        staging = Path(temporary)
-        staging.chmod(0o700)
-        suffix = ".exe" if selected_system == "Windows" else ""
-        staged_service = staging / f"tunnelboard-routing-service{suffix}"
-        staged_sing_box = staging / f"sing-box{suffix}"
-        staged_catalogue = staging / "routing-service.manifest.json"
-        _stage_file(selected_paths.routing_service, staged_service, "routing service")
-        _stage_file(selected_paths.bundled_sing_box, staged_sing_box, "sing-box")
-        _stage_file(
-            selected_paths.routing_service_catalogue,
-            staged_catalogue,
-            "resource catalogue",
-        )
+    requirement = (
+        _macos_signing_requirement(selected_paths, runner)
+        if selected_system == "Darwin"
+        else ""
+    )
+    with _install_sources(selected_paths, selected_system) as (
+        source_service,
+        source_sing_box,
+        source_catalogue,
+        _trusted,
+    ):
         arguments = [
             "install",
             "--owner",
@@ -761,22 +1063,24 @@ def install_routing_service(
             "--owner-session",
             str(session),
             "--source-service",
-            str(staged_service),
+            str(source_service),
             "--source-sing-box",
-            str(staged_sing_box),
+            str(source_sing_box),
             "--catalogue",
-            str(staged_catalogue),
+            str(source_catalogue),
         ]
         result = _run_elevated(
             selected_system,
-            staged_service,
             arguments,
             runner,
-            staged_service=staged_service,
-            staged_sing_box=staged_sing_box,
-            staged_catalogue=staged_catalogue,
+            service=source_service,
+            sing_box=source_sing_box,
+            catalogue=source_catalogue,
             owner=owner,
             session=session,
+            requirement=requirement,
+            service_digest=_payload_digest(catalogue["routing_service"], "routing service"),
+            sing_box_digest=_payload_digest(catalogue["sing_box"], "sing-box"),
         )
     if result.returncode != 0:
         detail = (
@@ -810,7 +1114,7 @@ def uninstall_routing_service(
 ) -> None:
     selected_paths = paths or DEFAULT_PATHS
     selected_system = system or platform.system()
-    verify_resources(selected_paths)
+    catalogue = verify_resources(selected_paths)
     owner, session = _owner_identity(selected_system)
     try:
         RoutingServiceClient(
@@ -818,30 +1122,30 @@ def uninstall_routing_service(
         ).stop()
     except TunnelBoardError:
         pass
-    with tempfile.TemporaryDirectory(
-        prefix="tunnelboard-routing-service-",
-        dir=INSTALL_STAGING_ROOT,
-    ) as temporary:
-        staging = Path(temporary)
-        staging.chmod(0o700)
-        suffix = ".exe" if selected_system == "Windows" else ""
-        staged_service = staging / f"tunnelboard-routing-service{suffix}"
-        staged_sing_box = staging / f"sing-box{suffix}"
-        staged_catalogue = staging / "routing-service.manifest.json"
-        _stage_file(selected_paths.routing_service, staged_service, "routing service")
-        _stage_file(selected_paths.bundled_sing_box, staged_sing_box, "sing-box")
-        _stage_file(selected_paths.routing_service_catalogue, staged_catalogue, "resource catalogue")
+    requirement = (
+        _macos_signing_requirement(selected_paths, runner)
+        if selected_system == "Darwin"
+        else ""
+    )
+    with _install_sources(selected_paths, selected_system) as (
+        source_service,
+        source_sing_box,
+        source_catalogue,
+        _trusted,
+    ):
         arguments = ["uninstall", "--owner", owner]
         result = _run_elevated(
             selected_system,
-            staged_service,
             arguments,
             runner,
-            staged_service=staged_service,
-            staged_sing_box=staged_sing_box,
-            staged_catalogue=staged_catalogue,
+            service=source_service,
+            sing_box=source_sing_box,
+            catalogue=source_catalogue,
             owner=owner,
             session=session,
+            requirement=requirement,
+            service_digest=_payload_digest(catalogue["routing_service"], "routing service"),
+            sing_box_digest=_payload_digest(catalogue["sing_box"], "sing-box"),
         )
     if result.returncode != 0:
         detail = (result.stderr or result.stdout or "authorization was cancelled").strip()

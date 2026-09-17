@@ -64,6 +64,13 @@ func ValidateInstallOptions(options InstallOptions) (install.Catalogue, error) {
 	if options.Owner == "" {
 		return install.Catalogue{}, errors.New("installation owner is required")
 	}
+	// Digest verification alone cannot answer this: the catalogue arrives from
+	// the same directory as the files it describes, so a caller who can rewrite
+	// one can rewrite all three consistently. Where the sources are supposed to
+	// be out of an unprivileged caller's reach, check that they actually are.
+	if err := install.RequireTrustedSource(options.CataloguePath, options.SourceService, options.SourceSingBox); err != nil {
+		return install.Catalogue{}, err
+	}
 	catalogue, err := install.ReadCatalogue(options.CataloguePath)
 	if err != nil {
 		return install.Catalogue{}, err
