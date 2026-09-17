@@ -6,6 +6,7 @@
   import type { VpnSummary } from '$lib/api/types';
   import {
     authPrompt,
+    canRecreate,
     canRemoveContainer,
     canRestart,
     canStart,
@@ -125,6 +126,8 @@
   <div class="row-actions">
     {#if operatorChallenge}
       <button class="primary-action" disabled={busy} onclick={() => onsignin(vpn)}>{operatorChallenge.gateway_certificate_sha256 ? t('card_review_certificate') : t('sign_in_action')}</button>
+    {:else if canRecreate(vpn)}
+      <button class="primary-action" disabled={!runtimeAvailable || busy} onclick={() => onaction(vpn, 'restart')}><RotateCw size={14} /> {t('card_recreate')}</button>
     {:else if canStop(vpn)}
       <button class="primary-action" disabled={!runtimeAvailable || busy} onclick={() => onaction(vpn, 'stop')}><Square size={13} /> {vpn.status === 'connecting' ? t('common_cancel') : t('card_stop')}</button>
     {:else if canStart(vpn)}

@@ -14,6 +14,7 @@ import type {
 } from './api/types';
 import {
   authPrompt,
+  canRecreate,
   canRemoveContainer,
   canRestart,
   canStart,
@@ -295,6 +296,13 @@ describe('running container actions', () => {
     expect(canRestart(vpn(true, 'foreign_project'))).toBe(false);
   });
 
+  it('offers recreation only for a container left on an older TunnelBoard image', () => {
+    expect(canRecreate(vpn(true, 'foreign_image'))).toBe(true);
+    expect(canRecreate(vpn(false, 'foreign_image'))).toBe(true);
+    expect(canRecreate(vpn(true, 'ours'))).toBe(false);
+    expect(canRecreate(vpn(true, 'foreign_project'))).toBe(false);
+  });
+
   it('keeps debug restricted to a running container verified as ours', () => {
     expect(isContainerRunning(vpn(true))).toBe(true);
     expect(isContainerRunning(vpn(false))).toBe(false);
@@ -319,15 +327,15 @@ describe('identityWarning', () => {
   const vpn = (container_identity: ContainerIdentity) =>
     ({ container_identity }) as VpnSummary;
 
-  it('tells the operator to restart a container left on an older image', () => {
-    // The everyday case: rebuilding a driver leaves the running container behind.
-    expect(identityWarning(vpn('foreign_image'))).toContain('Restart');
+  it('tells the operator to recreate a container left on an older image', () => {
+    // The everyday case: rebuilding a driver leaves the existing container behind.
+    expect(identityWarning(vpn('foreign_image'))).toContain('Recreate');
   });
 
   it('does not offer to recreate a container TunnelBoard never created', () => {
     const warning = identityWarning(vpn('foreign_project')) ?? '';
     expect(warning).toContain('did not create it');
-    expect(warning).not.toContain('Restart');
+    expect(warning).not.toContain('Recreate');
   });
 
   it('says nothing about a container that is ours or absent', () => {

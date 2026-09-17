@@ -106,6 +106,10 @@ export function canRestart(vpn: VpnSummary): boolean {
   );
 }
 
+export function canRecreate(vpn: VpnSummary): boolean {
+  return vpn.container_identity === 'foreign_image';
+}
+
 export function canStart(vpn: VpnSummary): boolean {
   return vpn.status !== 'untrusted' && !RUNNING_STATUSES.has(vpn.status);
 }
