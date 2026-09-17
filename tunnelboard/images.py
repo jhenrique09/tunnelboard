@@ -33,7 +33,7 @@ import subprocess
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Callable, Sequence
+from typing import Callable, Mapping, Sequence
 
 from .errors import TunnelBoardError
 from .runtime import RuntimeAdapter
@@ -232,6 +232,29 @@ def record_store(project_root: Path) -> ImageRecordStore:
     return ImageRecordStore(project_root / "data" / RECORD_NAME)
 
 
+def expected_image_id(
+    kind: str,
+    store: ImageRecordStore,
+    release_image_ids: Mapping[str, str] | None = None,
+) -> str | None:
+    """Return the image ID this application installation requires.
+
+    A packaged release carries its own immutable image IDs, so those are
+    authoritative even before an explicit start imports the new archive. A source
+    checkout has no release catalogue and continues to trust the last local build
+    recorded on this machine.
+    """
+    if release_image_ids is not None:
+        selected = release_image_ids.get(kind)
+        return (
+            selected
+            if isinstance(selected, str) and IMAGE_ID_RE.fullmatch(selected)
+            else None
+        )
+    selected, _built_at = store.recorded(kind)
+    return selected
+
+
 def inspect_image_id(
     runtime: RuntimeAdapter, runner: Runner, reference: str
 ) -> str | None:
@@ -325,7 +348,8 @@ class ContainerIdentity:
     The same reasoning as the image, one level up. A container name is not a
     credential: anything that can reach the daemon can create `tunnelboard-<client>`.
     What settles it is the image the container is actually running, which is the
-    ID we recorded building, plus the Compose project that owns it.
+    ID required by this packaged release or recorded local build, plus the Compose
+    project that owns it.
 
     This matters most for `exec`. The host answers an authentication challenge by
     piping the operator's credential into `docker exec tunnelboard-<client>`; doing that
@@ -350,7 +374,10 @@ class ContainerIdentity:
         # sent a credential — is the same for every one of these states, so it is
         # stated once where it is shown rather than repeated into every reason.
         if self.state == "foreign_image":
-            return f"{self.name} is running an image TunnelBoard did not build"
+            return (
+                f"{self.name} is not using the driver image required by this "
+                "TunnelBoard installation"
+            )
         if self.state == "foreign_project":
             return f"{self.name} was not created by TunnelBoard"
         return f"{self.name} could not be identified"
@@ -360,12 +387,12 @@ def identify_container(
     name: str,
     labels: object,
     container_image_id: str | None,
-    trusted_image_id: str | None,
+    expected_image_id: str | None,
 ) -> ContainerIdentity:
     """Decide whether a running container may be trusted with this client."""
     if container_image_id is None:
         return ContainerIdentity(name, "missing")
-    if trusted_image_id is None or container_image_id != trusted_image_id:
+    if expected_image_id is None or container_image_id != expected_image_id:
         return ContainerIdentity(name, "foreign_image", container_image_id)
     owned = isinstance(labels, dict) and any(
         labels.get(label) == name for label in COMPOSE_PROJECT_LABELS

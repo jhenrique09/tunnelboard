@@ -52,7 +52,7 @@ from .endpoints import (
     profile_gateways,
 )
 from .errors import TunnelBoardError
-from .images import identify_container, record_store
+from .images import expected_image_id, identify_container, record_store
 from .runtime import RuntimeAdapter, resolve_runtime
 
 
@@ -210,9 +210,13 @@ class TunnelAdapter:
         self,
         runner: Runner = run_command,
         runtime_resolver: Callable[[str], RuntimeAdapter] = resolve_runtime,
+        release_image_ids: Mapping[str, str] | None = None,
     ) -> None:
         self.runner = runner
         self.runtime_resolver = runtime_resolver
+        self.release_image_ids = (
+            dict(release_image_ids) if release_image_ids is not None else None
+        )
 
     def _identify(
         self, settings: Settings, client: Client, runtime: RuntimeAdapter
@@ -232,11 +236,15 @@ class TunnelAdapter:
             document = json.loads(result.stdout)
         except json.JSONDecodeError:
             return identify_container(name, None, None, None)
-        trusted, _ = record_store(settings.source.parent).recorded(client.driver)
+        expected = expected_image_id(
+            client.driver,
+            record_store(settings.source.parent),
+            self.release_image_ids,
+        )
         image = document.get("image") if isinstance(document, dict) else None
         labels = document.get("labels") if isinstance(document, dict) else None
         return identify_container(
-            name, labels, image if isinstance(image, str) and image else None, trusted
+            name, labels, image if isinstance(image, str) and image else None, expected
         )
 
     def _exec(

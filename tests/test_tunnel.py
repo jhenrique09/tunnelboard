@@ -691,7 +691,8 @@ class TunnelAdapterTest(unittest.TestCase):
         return StubSettings(root)
 
     def adapter(self, returncode: int = 0, stdout: str = "", stderr: str = "",
-                *, image: str = TRUSTED_IMAGE, project: str = "tunnelboard-customer-a"):
+                *, image: str = TRUSTED_IMAGE, project: str = "tunnelboard-customer-a",
+                release_image_ids=None):
         self.calls: list[dict] = []
         inspection = json.dumps(
             {
@@ -707,7 +708,11 @@ class TunnelAdapterTest(unittest.TestCase):
                 return subprocess.CompletedProcess(arguments, 0, inspection, "")
             return subprocess.CompletedProcess(arguments, returncode, stdout, stderr)
 
-        return TunnelAdapter(runner=runner, runtime_resolver=FakeRuntimeResolver())
+        return TunnelAdapter(
+            runner=runner,
+            runtime_resolver=FakeRuntimeResolver(),
+            release_image_ids=release_image_ids,
+        )
 
     def client(self) -> Client:
         return parse_clients(
@@ -790,7 +795,19 @@ class TunnelAdapterTest(unittest.TestCase):
         adapter = self.adapter(image="sha256:" + "f" * 64)
         status = adapter.status(self.settings(), self.client())
         self.assertFalse(status.reachable)
-        self.assertIn("an image TunnelBoard did not build", status.error)
+        self.assertIn("driver image required", status.error)
+        self.assertFalse([call for call in self.calls if "exec" in call["arguments"]])
+
+    def test_a_previous_release_image_is_never_spoken_to(self):
+        current_release_image = "sha256:" + "b" * 64
+        adapter = self.adapter(
+            release_image_ids={"fortinet": current_release_image}
+        )
+
+        status = adapter.status(self.settings(), self.client())
+
+        self.assertFalse(status.reachable)
+        self.assertIn("driver image required", status.error)
         self.assertFalse([call for call in self.calls if "exec" in call["arguments"]])
 
     def test_an_answer_is_never_piped_into_an_unidentified_container(self):

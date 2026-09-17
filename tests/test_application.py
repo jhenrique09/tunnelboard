@@ -370,6 +370,23 @@ class TunnelBoardApplicationTestCase(unittest.TestCase):
         self.assertEqual(info["build_target"], "linux-x86_64")
         self.assertEqual(info["package_format"], "portable")
 
+    def test_bundled_facade_applies_current_release_image_ids_to_inspection(self):
+        expected = "sha256:" + "b" * 64
+        paths = ApplicationPaths(RuntimeEnvironment.BUNDLED, self.root, self.root)
+
+        with patch(
+            "tunnelboard.embedded_images.parse_catalogue",
+            return_value={"openvpn": SimpleNamespace(image_id=expected)},
+        ):
+            application = TunnelBoardApplication(
+                self.config,
+                paths=paths,
+                operation_executor=self.executor,
+            )
+
+        self.assertEqual(application.containers.release_image_ids, {"openvpn": expected})
+        self.assertEqual(application.tunnels.release_image_ids, {"openvpn": expected})
+
     def test_bundled_facade_reports_verified_native_package_format(self):
         commit = "0123456789abcdef0123456789abcdef01234567"
         (self.root / "build-info.json").write_text(

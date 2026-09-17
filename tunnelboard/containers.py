@@ -11,7 +11,7 @@ import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Sequence
+from typing import Callable, Mapping, Sequence
 
 from tunnelboard_tunnel_contract import Observation, TunnelState
 
@@ -23,7 +23,13 @@ from .core import (
     write_client_compose,
 )
 from .errors import TunnelBoardError
-from .images import ContainerIdentity, identify_container, record_store, verify
+from .images import (
+    ContainerIdentity,
+    expected_image_id,
+    identify_container,
+    record_store,
+    verify,
+)
 from .runtime import (
     RuntimeAdapter,
     RuntimeAvailability,
@@ -149,12 +155,19 @@ class ContainerService:
         ] = prepare_runtime_configuration,
         clock: Callable[[], float] = time.monotonic,
         tunnel_adapter: TunnelAdapter | None = None,
+        release_image_ids: Mapping[str, str] | None = None,
     ) -> None:
         self.runner = runner
         self.runtime_resolver = runtime_resolver
         self.profile_preparer = profile_preparer
         self.clock = clock
-        self.tunnels = tunnel_adapter or TunnelAdapter(runtime_resolver=runtime_resolver)
+        self.release_image_ids = (
+            dict(release_image_ids) if release_image_ids is not None else None
+        )
+        self.tunnels = tunnel_adapter or TunnelAdapter(
+            runtime_resolver=runtime_resolver,
+            release_image_ids=self.release_image_ids,
+        )
         self._socks_probe_cache: dict[tuple[str, int], tuple[float, bool]] = {}
         self._socks_probe_lock = threading.Lock()
 
@@ -339,8 +352,12 @@ class ContainerService:
         if result.returncode != 0:
             return ContainerIdentity(name, "missing")
         _state, image_id, labels = parse_inspection(result.stdout)
-        trusted, _ = record_store(settings.source.parent).recorded(client.driver)
-        return identify_container(name, labels, image_id, trusted)
+        expected = expected_image_id(
+            client.driver,
+            record_store(settings.source.parent),
+            self.release_image_ids,
+        )
+        return identify_container(name, labels, image_id, expected)
 
     def is_running(self, settings: Settings, client: Client) -> bool:
         runtime = self.runtime_resolver(settings.container_runtime)
@@ -511,8 +528,12 @@ class ContainerService:
                 "unknown", None, False, None, 0, "runtime returned invalid state",
                 driver=client.driver,
             )
-        trusted, _ = record_store(settings.source.parent).recorded(client.driver)
-        identity = identify_container(name, labels, image_id, trusted)
+        expected = expected_image_id(
+            client.driver,
+            record_store(settings.source.parent),
+            self.release_image_ids,
+        )
+        identity = identify_container(name, labels, image_id, expected)
         if not identity.ours:
             # Something is answering to this name that TunnelBoard did not start. Report
             # it rather than reading its health, and never exec into it.

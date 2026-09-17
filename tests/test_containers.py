@@ -585,7 +585,28 @@ class ContainerServiceTestCase(unittest.TestCase):
             self.assertEqual(observation.status, "untrusted")
             self.assertEqual(observation.identity, "foreign_image")
             self.assertTrue(observation.container_running)
-            self.assertIn("an image TunnelBoard did not build", observation.error)
+            self.assertIn("driver image required", observation.error)
+
+    def test_a_previous_release_image_is_detected_on_the_first_inspection(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            settings, client = self.make_settings(temporary)
+            record_store(Path(temporary)).record(client.driver, TRUSTED_IMAGE)
+            current_release_image = "sha256:" + "b" * 64
+            state = inspection({"Status": "running", "Running": True})
+            runner = RecordingRunner([subprocess.CompletedProcess([], 0, state, "")])
+            runtime = RuntimeAdapter("docker", "docker", "docker-engine")
+            service = ContainerService(
+                runner,
+                lambda _preference: runtime,
+                release_image_ids={client.driver: current_release_image},
+            )
+
+            observation = service.inspect(settings, client)
+
+            self.assertEqual(observation.status, "untrusted")
+            self.assertEqual(observation.identity, "foreign_image")
+            self.assertTrue(observation.container_running)
+            self.assertEqual(len(runner.calls), 1)
 
     def test_a_container_outside_the_compose_project_is_not_ours_either(self):
         with tempfile.TemporaryDirectory() as temporary:

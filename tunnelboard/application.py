@@ -78,6 +78,22 @@ DEVELOPMENT_BUILD_CHANNEL = "development"
 CONNECTION_MONITOR_INTERVAL_SECONDS = 3.0
 MAX_DRIVER_OPTIONS = 24
 NotificationSink = Callable[[str, str, str | None], None]
+
+
+def _release_image_ids(paths: ApplicationPaths) -> dict[str, str] | None:
+    """Load the immutable driver IDs required by a packaged application."""
+    if not paths.bundled:
+        return None
+    from .embedded_images import parse_catalogue
+
+    try:
+        return {kind: entry.image_id for kind, entry in parse_catalogue().items()}
+    except TunnelBoardError:
+        # An invalid packaged trust root must never fall back to an older local
+        # record. An empty authoritative map makes every container fail closed.
+        return {}
+
+
 StatusSink = Callable[[Mapping[str, ContainerObservation]], None]
 ActivitySink = Callable[[bool], None]
 PreferenceSink = Callable[[dict[str, bool | str]], None]
@@ -246,7 +262,9 @@ class TunnelBoardApplication:
             if prerequisite_checker is check_prerequisites
             else prerequisite_checker
         )
-        self.containers = container_service or ContainerService()
+        self.containers = container_service or ContainerService(
+            release_image_ids=_release_image_ids(paths)
+        )
         self.diagnostics = diagnostic_service or ContainerDiagnosticService(
             self.containers
         )
