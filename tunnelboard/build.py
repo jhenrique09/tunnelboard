@@ -93,7 +93,9 @@ def image_trust(
                 record
                 and record.get("image_id") == entry.image_id
                 and record.get("origin") == "bundled_release"
-                and record.get("release_version") == entry.release_version
+                # The desktop version identifies the app, not the image. An
+                # app-only release can legitimately carry the exact same verified
+                # archive and image content as its predecessor.
                 and record.get("archive_sha256") == entry.archive_sha256
             )
             state = (

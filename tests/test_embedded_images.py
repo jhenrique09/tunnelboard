@@ -19,7 +19,7 @@ from tunnelboard.embedded_images import (
     verify_archive,
 )
 from tunnelboard.errors import TunnelBoardError
-from tunnelboard.images import ImageRecordStore
+from tunnelboard.images import ImageRecordStore, record_store
 from tunnelboard.runtime import RuntimeAdapter
 from tunnelboard_tunnel_contract import CONTRACT_VERSION
 
@@ -172,6 +172,31 @@ class EmbeddedImagesTestCase(unittest.TestCase):
         self.assertFalse(trust.trusted)
         self.assertEqual(trust.state, "replaced")
         self.assertTrue(trust.needs_import)
+
+    def test_app_version_change_keeps_the_same_bundled_image_trusted(self):
+        record_store(self.data).record(
+            "openvpn",
+            IMAGE_ID,
+            origin="bundled_release",
+            release_version="1.2.2",
+            archive_sha256=hashlib.sha256(self.archive_content).hexdigest(),
+        )
+        settings = SimpleNamespace(source=self.data / "clients.json")
+        _commands, runner = self.runner()
+
+        with patch("tunnelboard.build.settings_runtime", return_value=self.runtime), patch(
+            "tunnelboard.embedded_images.CATALOGUE", self.catalogue
+        ):
+            trust = image_trust(
+                settings,
+                DRIVERS_BY_KIND["openvpn"],
+                runner,
+                paths=self.paths,
+            )
+
+        self.assertTrue(trust.trusted)
+        self.assertEqual(trust.image_id, IMAGE_ID)
+        self.assertEqual(trust.release_version, "1.2.3")
 
     def test_archive_is_refused_before_runtime_load_when_hash_changes(self):
         self.archive.write_bytes(b"tampered docker archive")
