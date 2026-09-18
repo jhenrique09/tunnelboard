@@ -2,7 +2,7 @@
   // SPDX-FileCopyrightText: 2026 José Henrique
   // SPDX-License-Identifier: GPL-3.0-or-later
 
-  import { X } from '@lucide/svelte';
+  import { Bug, FolderPen, ScrollText, Settings, Trash2, X } from '@lucide/svelte';
   import type { FavoriteService, FavoriteServiceInput, VpnSummary } from '$lib/api/types';
   import { authPrompt, healthLabel, isReconnecting, pendingOperatorSignIn } from '$lib/vpnTypes';
   import { formatClockDuration, formatMessage, formatNumber, formatTime, t, type MessageId } from '$lib/i18n';
@@ -163,13 +163,16 @@
   {/if}
 
   <div class="spacer"></div>
-  <div class="footer-actions">
-    <button disabled={busy} onclick={() => onorganize(vpn)}>{t('organization_edit')}</button>
-    <button disabled={!runtimeAvailable || busy} onclick={() => onlogs(vpn)}>{t('card_view_logs')}</button>
-    <button disabled={!runtimeAvailable || busy || !vpn.container_running} onclick={() => ondebug(vpn)}>{t('card_debug')}</button>
-    <button disabled={!runtimeAvailable || busy || vpn.status !== 'stopped'} onclick={() => onconfigure(vpn)}>{t('card_open_settings')}</button>
-    <span></span>
-    <button class="danger" disabled={!runtimeAvailable || busy} onclick={() => onremove(vpn)}>{t('card_remove_short')}</button>
+  <div class="footer-actions" role="group" aria-label={t('card_connection_actions')}>
+    <div class="action-grid">
+      <button disabled={busy} onclick={() => onorganize(vpn)}><FolderPen size={15} /><span>{t('organization_edit')}</span></button>
+      <button disabled={!runtimeAvailable || busy || vpn.status !== 'stopped'} title={vpn.status !== 'stopped' ? t('card_stop_before_edit') : undefined} onclick={() => onconfigure(vpn)}><Settings size={15} /><span>{t('card_open_settings')}</span></button>
+      <button disabled={!runtimeAvailable || busy} onclick={() => onlogs(vpn)}><ScrollText size={15} /><span>{t('card_view_logs')}</span></button>
+      <button disabled={!runtimeAvailable || busy || !vpn.container_running} title={!vpn.container_running ? t('card_debug_running_only') : undefined} onclick={() => ondebug(vpn)}><Bug size={15} /><span>{t('card_debug_short')}</span></button>
+    </div>
+    <div class="danger-zone">
+      <button class="danger" disabled={!runtimeAvailable || busy} onclick={() => onremove(vpn)}><Trash2 size={14} /><span>{t('card_remove_short')}</span></button>
+    </div>
   </div>
 </aside>
 
@@ -194,8 +197,8 @@
   .setup-action { margin-top: 1.25rem; padding: .65rem .8rem; border: 1px solid var(--line2); border-radius: 8px; color: var(--acc); background: var(--sunk); text-align: left; }
   .routes-heading { display: flex; align-items: baseline; justify-content: space-between; margin-top: 1.65rem; }
   .routes-heading h3 { font-size: 0.94rem; }
-  .routes-heading button, .footer-actions button { padding: 0; border: 0; color: var(--acc); background: transparent; font-size: 0.8rem; }
-  .routes-heading button:hover:not(:disabled), .footer-actions button:hover:not(:disabled) { color: var(--ink); }
+  .routes-heading button { padding: 0; border: 0; color: var(--acc); background: transparent; font-size: 0.8rem; }
+  .routes-heading button:hover:not(:disabled) { color: var(--ink); }
   .route-list { display: flex; flex-direction: column; gap: 0.7rem; margin-top: 0.8rem; }
   .route-list div { display: flex; min-width: 0; align-items: baseline; justify-content: space-between; gap: 0.85rem; }
   code { overflow: hidden; color: var(--ink); font-family: "Google Sans Code", ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.8rem; text-overflow: ellipsis; white-space: nowrap; }
@@ -217,10 +220,14 @@
   .service-actions button { padding: 0; border: 0; color: var(--acc); background: transparent; font-size: .73rem; }
   .legacy-checks button { padding: 0; border: 0; color: var(--acc); background: transparent; font-size: inherit; }
   .spacer { min-height: 1.25rem; flex: 1; }
-  .footer-actions { display: flex; align-items: center; gap: 1rem; padding-top: 1.1rem; border-top: 1px solid var(--line); }
-  .footer-actions span { flex: 1; }
-  .footer-actions button { color: var(--ink2); }
-  .footer-actions button.danger { color: var(--danger); }
+  .footer-actions { display: grid; gap: .7rem; padding-top: 1rem; border-top: 1px solid var(--line); }
+  .action-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .45rem; }
+  .action-grid button, .danger-zone button { display: flex; min-width: 0; min-height: 2.35rem; align-items: center; gap: .5rem; padding: .5rem .65rem; border: 1px solid var(--line); border-radius: 8px; color: var(--ink2); background: var(--sunk); font-size: .76rem; text-align: left; }
+  .action-grid button span, .danger-zone button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .action-grid button:hover:not(:disabled) { color: var(--ink); border-color: var(--line2); background: color-mix(in srgb, var(--sunk) 70%, var(--card)); }
+  .danger-zone { display: flex; justify-content: flex-end; padding-top: .15rem; }
+  .danger-zone button { min-height: 2rem; padding: .35rem .55rem; border-color: transparent; color: var(--danger); background: transparent; }
+  .danger-zone button:hover:not(:disabled) { border-color: color-mix(in srgb, var(--danger) 35%, transparent); background: color-mix(in srgb, var(--danger) 7%, transparent); }
   @media (max-width: 980px) { aside { width: 100%; border-top: 1px solid var(--line); border-left: 0; } }
-  @media (max-width: 520px) { aside { padding-inline: 1rem; } .facts div { align-items: flex-start; flex-direction: column; gap: 0.2rem; } dd { text-align: left; } .footer-actions { flex-wrap: wrap; } .footer-actions span { display: none; } }
+  @media (max-width: 520px) { aside { padding-inline: 1rem; } .facts div { align-items: flex-start; flex-direction: column; gap: 0.2rem; } dd { text-align: left; } }
 </style>
