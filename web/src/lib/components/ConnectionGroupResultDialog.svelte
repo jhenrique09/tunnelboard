@@ -17,7 +17,7 @@
 
 <svelte:window onkeydown={(event) => event.key === 'Escape' && onclose()} />
 
-<div class="backdrop" role="presentation" onclick={(event) => event.target === event.currentTarget && onclose()}>
+<div class="backdrop" role="presentation">
   <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="group-result-title" tabindex="-1">
     <header>
       <div><p>{t('organization_eyebrow')}</p><h2 id="group-result-title">{t('organization_group_result_title')}</h2></div>
