@@ -2,7 +2,7 @@
   // SPDX-FileCopyrightText: 2026 José Henrique
   // SPDX-License-Identifier: GPL-3.0-or-later
 
-  import { Bug, FileText, FolderPlus, MoreVertical, Pencil, Play, RotateCw, Route as RouteIcon, Square, Star, Trash2, Wrench } from '@lucide/svelte';
+  import { FileText, FolderPlus, MoreVertical, Pencil, Play, RotateCw, Route as RouteIcon, Square, Star, Stethoscope, Trash2, Wrench } from '@lucide/svelte';
   import type { VpnSummary } from '$lib/api/types';
   import {
     authPrompt,
@@ -159,7 +159,7 @@
         <button role="menuitem" disabled={busy} onclick={(event) => { closeMenu(event); onorganize(vpn); }}><FolderPlus size={15} /> {t('organization_group_action')}</button>
         <button role="menuitem" disabled={!runtimeAvailable || busy || vpn.status !== 'stopped'} title={vpn.status !== 'stopped' ? t('card_stop_before_edit') : undefined} onclick={(event) => { closeMenu(event); onconfigure(vpn); }}><Pencil size={15} /> {t('card_edit')}</button>
         <button role="menuitem" disabled={!runtimeAvailable || busy} onclick={(event) => { closeMenu(event); onlogs(vpn); }}><FileText size={15} /> {t('card_view_logs')}</button>
-        <button role="menuitem" disabled={!runtimeAvailable || busy || !isContainerRunning(vpn)} title={!isContainerRunning(vpn) ? t('card_debug_running_only') : undefined} onclick={(event) => { closeMenu(event); ondebug(vpn); }}><Bug size={15} /> {t('card_debug')}</button>
+        <button role="menuitem" disabled={!runtimeAvailable || busy || !isContainerRunning(vpn)} title={!isContainerRunning(vpn) ? t('card_debug_running_only') : undefined} onclick={(event) => { closeMenu(event); ondebug(vpn); }}><Stethoscope size={15} /> {t('card_debug')}</button>
         <button role="menuitem" disabled={!runtimeAvailable || busy || !canRestart(vpn)} title={!canRestart(vpn) ? t('card_restart_running_only') : undefined} onclick={(event) => { closeMenu(event); onaction(vpn, 'restart'); }}><RotateCw size={15} /> {t('card_restart')}</button>
         <button class="danger-item" role="menuitem" disabled={!runtimeAvailable || busy || !canRemoveContainer(vpn)} onclick={(event) => { closeMenu(event); onaction(vpn, 'remove-container'); }}><Trash2 size={15} /> {t('card_delete_container')}</button>
         <button class="danger-item" role="menuitem" disabled={!runtimeAvailable || busy} onclick={(event) => { closeMenu(event); onremove(vpn); }}><Trash2 size={15} /> {t('card_remove_connection')}</button>
