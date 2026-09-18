@@ -851,7 +851,7 @@
   "services_add": "Add service",
   "services_add_title": "Add favorite service",
   "services_edit_title": "Edit favorite service",
-  "services_dialog_description": "Save a frequently used destination. Web services provide both Open and Copy actions.",
+  "services_dialog_description": "Save a frequently used destination.",
   "services_name": "Name",
   "services_protocol": "Protocol",
   "services_host": "Host",

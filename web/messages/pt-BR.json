@@ -851,7 +851,7 @@
   "services_add": "Adicionar serviço",
   "services_add_title": "Adicionar serviço favorito",
   "services_edit_title": "Editar serviço favorito",
-  "services_dialog_description": "Salve um destino usado com frequência. Serviços web oferecem as ações Abrir e Copiar.",
+  "services_dialog_description": "Salve um destino usado com frequência.",
   "services_name": "Nome",
   "services_protocol": "Protocolo",
   "services_host": "Host",
