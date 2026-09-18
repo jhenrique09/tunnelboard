@@ -4,7 +4,7 @@
 
   import { onMount } from 'svelte';
   import { windowDragRegion } from '$lib/windowDragRegion';
-  import { ChevronDown, ChevronRight, Download, Info, Network, Play, Plus, RefreshCw, RotateCw, Route as RouteIcon, Search, Settings, Square, Upload, Wrench, X } from '@lucide/svelte';
+  import { ChevronDown, ChevronRight, Download, FolderCog, Info, Network, Play, Plus, RefreshCw, RotateCw, Route as RouteIcon, Search, Settings, Square, Upload, Wrench, X } from '@lucide/svelte';
   import { TunnelBoardClient } from '$lib/api/client';
   import type {
     AuthChallenge,
@@ -1652,7 +1652,7 @@
                         <button class:active={statusFilter === filter.key} aria-pressed={statusFilter === filter.key} onclick={() => (statusFilter = filter.key)}>{t(filter.label)}</button>
                       {/each}
                     </div>
-                    <button class="manage-groups" onclick={() => (groupManagerOpen = true)}>{t('organization_manage_groups')}</button>
+                    <button class="manage-groups" aria-haspopup="dialog" onclick={() => (groupManagerOpen = true)}><FolderCog size={14} /> <span>{t('organization_manage_groups')}</span></button>
                   </div>
                 </div>
 
@@ -1938,9 +1938,11 @@
   .search-field button { display: grid; padding: .1rem; border: 0; place-items: center; color: var(--ink3); background: transparent; }
   .organization-toolbar-actions { display: flex; min-width: 0; flex: 0 1 auto; align-items: center; justify-content: flex-end; gap: .65rem; }
   .status-filters { display: flex; flex: 0 0 auto; gap: .25rem; padding: .2rem; border-radius: 9px; background: var(--sunk); }
-  .status-filters button, .manage-groups { padding: .38rem .58rem; border: 0; border-radius: 7px; color: var(--ink2); background: transparent; font-size: .76rem; }
+  .status-filters button { padding: .38rem .58rem; border: 0; border-radius: 7px; color: var(--ink2); background: transparent; font-size: .76rem; }
   .status-filters button.active { color: var(--ink); background: var(--card); box-shadow: 0 0 0 1px var(--line); }
-  .manage-groups { flex: 0 0 auto; border: 1px solid var(--line2); }
+  .manage-groups { display: inline-flex; min-height: 2.25rem; flex: 0 0 auto; align-items: center; gap: .45rem; padding: .4rem .7rem; border: 1px solid var(--line2); border-radius: 9px; color: var(--ink); background: var(--card); font-size: .76rem; font-weight: 500; white-space: nowrap; box-shadow: 0 1px 0 color-mix(in srgb, var(--ink) 5%, transparent); transition: border-color .15s ease, color .15s ease, background .15s ease; }
+  .manage-groups:hover { border-color: color-mix(in srgb, var(--acc) 55%, var(--line2)); color: var(--acc); background: var(--acc-soft); }
+  .manage-groups:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
   .connection-group h2 { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }
   .group-actions { display: inline-flex; flex: 0 0 auto; align-items: center; gap: .3rem; padding: .2rem; border: 1px solid var(--line); border-radius: 9px; background: var(--sunk); }
   .connection-group > h2 .group-actions button { display: inline-flex; min-width: 2.1rem; min-height: 1.75rem; align-items: center; justify-content: center; gap: .25rem; margin: 0; padding: .25rem .38rem; border: 0; border-radius: 6px; color: var(--ink2); background: transparent; font-size: .7rem; font-weight: 500; white-space: nowrap; }
