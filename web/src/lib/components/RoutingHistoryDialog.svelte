@@ -3,7 +3,7 @@
   // SPDX-License-Identifier: GPL-3.0-or-later
 
   import { onMount } from 'svelte';
-  import { X } from '@lucide/svelte';
+  import { Check, Info, X } from '@lucide/svelte';
   import type { TunnelBoardClient } from '$lib/api/client';
   import type { RoutingHistoryRevision, RoutingRevisionDiff } from '$lib/api/types';
   import { t } from '$lib/i18n';
@@ -18,24 +18,33 @@
   let selected = $state<RoutingRevisionDiff | null>(null);
   let loading = $state(true);
   let busy = $state(false);
-  let confirmed = $state(false);
   let failure = $state('');
+  const changeCount = $derived(selected
+    ? selected.changes.added.length
+      + selected.changes.removed.length
+      + selected.changes.transfers.length
+      + selected.changes.internal_dns_changes.length
+      + selected.changes.service_changes.length
+    : 0);
 
   onMount(async () => {
-    try { items = (await client.routingHistory()).items; }
+    try {
+      items = (await client.routingHistory()).items;
+      if (items[0]) await preview(items[0].id);
+    }
     catch (reason) { failure = userFacingError(reason, t('route_history_load_failed')); }
     finally { loading = false; }
   });
 
   async function preview(id: string) {
-    failure = ''; confirmed = false; busy = true;
+    failure = ''; selected = null; busy = true;
     try { selected = await client.restoreRoutingRevisionPreview(id); }
     catch (reason) { failure = userFacingError(reason, t('route_history_preview_failed')); }
     finally { busy = false; }
   }
 
   async function restore() {
-    if (!selected || !confirmed) return;
+    if (!selected || changeCount === 0) return;
     failure = ''; busy = true;
     try {
       await client.restoreRoutingRevision(selected.revision.id, selected.current_revision_id);
@@ -49,43 +58,75 @@
 
 <div class="scrim" role="presentation">
   <div class="dialog history-dialog" role="dialog" aria-modal="true" aria-labelledby="route-history-title">
-    <header><div><p class="eyebrow">{t('route_history_eyebrow')}</p><h2 id="route-history-title">{t('route_history_title')}</h2></div><button class="icon-button" aria-label={t('confirmation_close')} disabled={busy} onclick={onclose}><X size={16} /></button></header>
+    <header><div><h2 id="route-history-title">{t('route_history_title')}</h2><p>{t('route_history_description')}</p></div><button class="icon-button" aria-label={t('confirmation_close')} disabled={busy} onclick={onclose}><X size={16} /></button></header>
     <div class="body">
       {#if failure}<p class="failure" role="alert">{failure}</p>{/if}
       {#if loading}<p role="status">{t('route_history_loading')}</p>{/if}
-      <div class="revisions" aria-label={t('route_history_revisions_label')}>
-        {#each items as item}
-          <button class:selected={selected?.revision.id === item.id} onclick={() => preview(item.id)} disabled={busy}>
-            <span><strong>{t(`route_history_action_${item.action}` as never)}</strong><small>{new Date(item.created_at).toLocaleString()}</small></span>
-            <span>{item.route_count} · {t(`route_history_state_${item.activation_state}` as never)}</span>
-          </button>
-        {/each}
-      </div>
-      {#if selected}
-        <section class="preview" aria-labelledby="restore-preview-title">
-          <h3 id="restore-preview-title">{t('route_history_restore_preview')}</h3>
-          <p>{t('route_history_restore_counts', { added: selected.changes.added.length, removed: selected.changes.removed.length, transfers: selected.changes.transfers.length })}</p>
-          <label><input type="checkbox" bind:checked={confirmed} /> <span>{t('route_history_restore_acknowledge')}</span></label>
-        </section>
+      {#if !loading && items.length === 0}<div class="empty"><p>{t('route_history_empty')}</p></div>{/if}
+      {#if items.length}
+        <div class="history-content">
+          <div class="revisions" aria-label={t('route_history_revisions_label')}>
+            {#each items as item}
+              <button class:selected={selected?.revision.id === item.id} aria-pressed={selected?.revision.id === item.id} onclick={() => preview(item.id)} disabled={busy}>
+                <span class="selection" aria-hidden="true">{#if selected?.revision.id === item.id}<Check size={12} strokeWidth={2.5} />{/if}</span>
+                <span class="revision-copy"><strong>{t(`route_history_action_${item.action}` as never)}</strong><small>{new Date(item.created_at).toLocaleString()}</small></span>
+                <span class="revision-meta"><span>{t('route_history_route_count', { count: item.route_count })}</span><small>{t(`route_history_state_${item.activation_state}` as never)}</small></span>
+              </button>
+            {/each}
+          </div>
+          <section class="preview" aria-labelledby="restore-preview-title" aria-live="polite">
+            <h3 id="restore-preview-title">{t('route_history_restore_preview')}</h3>
+            {#if selected}
+              {#if changeCount > 0}
+                <div class="change-summary">
+                  <div><strong>{selected.changes.added.length}</strong><span>{t('route_review_added')}</span></div>
+                  <div><strong>{selected.changes.removed.length}</strong><span>{t('route_review_removed')}</span></div>
+                  <div><strong>{selected.changes.transfers.length}</strong><span>{t('route_review_transfers')}</span></div>
+                  <div><strong>{selected.changes.internal_dns_changes.length}</strong><span>{t('route_review_dns')}</span></div>
+                  <div><strong>{selected.changes.service_changes.length}</strong><span>{t('route_review_services')}</span></div>
+                </div>
+              {:else}
+                <p class="no-changes">{t('route_history_no_changes')}</p>
+              {/if}
+              <div class="pending-note"><Info size={16} /><p>{t('route_history_restore_acknowledge')}</p></div>
+            {:else}<p class="selection-help">{t('route_history_select_revision')}</p>{/if}
+          </section>
+        </div>
       {/if}
     </div>
-    <footer><button class="button secondary" disabled={busy} onclick={onclose}>{t('common_cancel')}</button><button class="button" disabled={!selected || !confirmed || busy} onclick={restore}>{t('route_history_restore_action')}</button></footer>
+    <footer><button class="button secondary" disabled={busy} onclick={onclose}>{t('common_cancel')}</button><button class="button" disabled={!selected || changeCount === 0 || busy} onclick={restore}>{t('route_history_restore_action')}</button></footer>
   </div>
 </div>
 
 <style>
   .scrim { position: fixed; inset: 0; z-index: 90; display: grid; place-items: center; padding: 1rem; background: rgba(24, 26, 29, 0.42); backdrop-filter: blur(4px); }
-  .history-dialog { width: min(48rem, 100%); max-height: min(50rem, calc(100vh - 2rem)); display: flex; flex-direction: column; }
+  .history-dialog { display: flex; width: min(50rem, 100%); max-height: min(50rem, calc(100vh - 2rem)); flex-direction: column; }
   header, footer { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; }
-  footer { justify-content: flex-end; margin-top: 1rem; }
-  .body { overflow: auto; display: grid; gap: 0.85rem; }
+  header { align-items: flex-start; }
+  header p { margin: .35rem 0 0; color: var(--ink2); font-size: .82rem; line-height: 1.45; }
+  footer { justify-content: flex-end; }
+  .body { display: grid; min-height: 16rem; gap: 0.85rem; overflow: auto; }
+  .history-content { display: grid; grid-template-columns: minmax(17rem, 1.1fr) minmax(16rem, .9fr); align-items: start; gap: 1rem; }
   .revisions { display: grid; gap: 0.45rem; }
-  .revisions button { display: flex; justify-content: space-between; gap: 1rem; padding: 0.75rem; border: 1px solid var(--line); border-radius: 9px; color: var(--ink2); background: var(--paper); text-align: left; }
+  .revisions button { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: .7rem; padding: 0.75rem; border: 1px solid var(--line); border-radius: 9px; color: var(--ink2); background: var(--paper); text-align: left; }
+  .revisions button:hover:not(:disabled) { border-color: var(--line2); background: var(--sunk); }
   .revisions button.selected { border-color: var(--acc); background: var(--acc-soft); }
-  .revisions span:first-child { display: grid; gap: 0.25rem; }
-  small { color: var(--ink3); }
-  .preview { padding: 0.85rem; border: 1px solid var(--line); border-radius: 10px; }
-  .preview p, .failure { color: var(--ink2); font-size: 0.84rem; }
-  label { display: flex; gap: 0.55rem; color: var(--ink2); font-size: 0.84rem; }
-  label input { width: 1rem; min-height: 1rem; }
+  .selection { display: grid; width: 1.15rem; height: 1.15rem; place-items: center; border: 1px solid var(--line2); border-radius: 50%; color: var(--on-acc); }
+  .selected .selection { border-color: var(--acc); background: var(--acc); }
+  .revision-copy, .revision-meta { display: grid; min-width: 0; gap: 0.25rem; }
+  .revision-copy strong { overflow: hidden; color: var(--ink); font-size: .82rem; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+  .revision-meta { justify-items: end; font-size: .74rem; white-space: nowrap; }
+  small { color: var(--ink3); font-size: .72rem; }
+  .preview { min-height: 12rem; padding: 1rem; border: 1px solid var(--line); border-radius: 10px; background: color-mix(in srgb, var(--sunk) 50%, transparent); }
+  .preview h3 { font-size: .92rem; }
+  .change-summary { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; margin-top: .85rem; }
+  .change-summary div { display: grid; gap: .2rem; padding: .65rem; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); }
+  .change-summary strong { color: var(--ink); font-size: 1rem; font-weight: 500; }
+  .change-summary span { color: var(--ink3); font-size: .7rem; line-height: 1.3; }
+  .pending-note { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .55rem; margin-top: .85rem; padding: .7rem; border-radius: 8px; color: var(--acc); background: var(--acc-soft); }
+  .pending-note p, .no-changes, .selection-help, .failure, .empty p { margin: 0; color: var(--ink2); font-size: 0.8rem; line-height: 1.45; }
+  .no-changes { margin-top: .85rem; }
+  .selection-help { margin-top: .7rem; }
+  .empty { display: grid; min-height: 12rem; place-items: center; text-align: center; }
+  @media (max-width: 700px) { .history-content { grid-template-columns: 1fr; } .revision-meta { white-space: normal; } }
 </style>
