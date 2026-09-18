@@ -73,6 +73,33 @@ class TunnelBoardApplicationTestCase(unittest.TestCase):
         self.assertNotIn("private-password", rendered)
         self.assertNotIn("private profile", rendered)
 
+    def test_favorite_web_service_exposes_open_and_copy_actions(self):
+        application = TunnelBoardApplication(
+            self.config,
+            operation_executor=self.executor,
+        )
+        owner = SimpleNamespace(domains=("portal.example.com",), subnets=())
+        service = SimpleNamespace(
+            action="copy",
+            protocol="https",
+            host="portal.example.com",
+            port=443,
+            path="/admin",
+            address="portal.example.com:443",
+        )
+        application._service = lambda *_args: (SimpleNamespace(), owner, service)
+
+        self.assertEqual(
+            application.favorite_service_action("customer-a", "svc_one", "open"),
+            {"action": "open", "value": "https://portal.example.com/admin"},
+        )
+        self.assertEqual(
+            application.favorite_service_action("customer-a", "svc_one", "copy"),
+            {"action": "copy", "value": "https://portal.example.com/admin"},
+        )
+        with self.assertRaisesRegex(TunnelBoardError, "action is invalid"):
+            application.favorite_service_action("customer-a", "svc_one", "run")
+
     def test_only_one_guided_diagnostic_runs_per_connection(self):
         entered = threading.Event()
         release = threading.Event()

@@ -11,8 +11,12 @@ export function serviceAvailabilityMessage(service: FavoriteService): MessageId 
   return `services_${service.probe.status}` as MessageId;
 }
 
-export function canUseServiceAction(service: FavoriteService): boolean {
-  return service.action === 'copy' || (service.action === 'open' && service.routing_complete && Boolean(service.url));
+export function canOpenService(service: FavoriteService): boolean {
+  return service.routing_complete && Boolean(service.url);
+}
+
+export function canCopyService(service: FavoriteService): boolean {
+  return Boolean(service.address);
 }
 
 export function recurringProbeEnabled(service: FavoriteService): boolean {

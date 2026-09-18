@@ -696,8 +696,10 @@ def create_app(
         return domain.cancel_favorite_service_test(client, service_id)
 
     @app.get(f"/api/{API_VERSION}/vpns/{{client}}/services/{{service_id}}/action")
-    def favorite_service_action(client: str, service_id: str):
-        return domain.favorite_service_action(client, service_id)
+    def favorite_service_action(
+        client: str, service_id: str, action: Literal["open", "copy"] | None = None
+    ):
+        return domain.favorite_service_action(client, service_id, action)
 
     @app.get(f"/api/{API_VERSION}/vpns/{{client}}/services/legacy-conversion")
     def preview_legacy_service_conversion(client: str):

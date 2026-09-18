@@ -33,9 +33,9 @@ class FakeApplication:
         self.calls.append(("add", client, value))
         return {"id": "svc_abcdefghijklmnop", **value.to_dict()}
 
-    def favorite_service_action(self, client, service_id):
-        self.calls.append(("action", client, service_id))
-        return {"action": "copy", "value": "portal.example.com:443"}
+    def favorite_service_action(self, client, service_id, action=None):
+        self.calls.append(("action", client, service_id, action))
+        return {"action": action or "copy", "value": "portal.example.com:443"}
 
 
 class FavoriteServicesTransportTestCase(unittest.TestCase):
@@ -72,8 +72,14 @@ class FavoriteServicesTransportTestCase(unittest.TestCase):
                     "Origin": "http://127.0.0.1:8844",
                 },
             )
+            action_response = client.get(
+                "/api/v1/vpns/customer-a/services/svc_abcdefghijklmnop/action",
+                params={"action": "open"},
+            )
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["name"], "Portal")
+        self.assertEqual(action_response.status_code, 200)
+        self.assertEqual(action_response.json()["action"], "open")
 
         session = DesktopSession(token="desktop-token")
         bridge = DesktopBridge(
@@ -89,9 +95,11 @@ class FavoriteServicesTransportTestCase(unittest.TestCase):
             {"client": "customer-a", **payload},
         )
         self.assertTrue(result["ok"])
-        self.assertEqual([call[0] for call in self.application.calls], ["add", "add"])
+        self.assertEqual(
+            [call[0] for call in self.application.calls], ["add", "action", "add"]
+        )
 
-    def test_service_action_exposes_no_generic_opener(self):
+    def test_service_action_exposes_only_typed_open_or_copy_actions(self):
         session = DesktopSession(token="desktop-token")
         bridge = DesktopBridge(
             self.application,
@@ -103,12 +111,28 @@ class FavoriteServicesTransportTestCase(unittest.TestCase):
             "desktop-token",
             "request_12345678",
             "favorite_service_action",
-            {"client": "customer-a", "service_id": "svc_abcdefghijklmnop"},
+            {
+                "client": "customer-a",
+                "service_id": "svc_abcdefghijklmnop",
+                "action": "copy",
+            },
         )
         self.assertEqual(
             result["result"],
             {"action": "copy", "value": "portal.example.com:443"},
         )
+
+        refused = bridge.invoke(
+            "desktop-token",
+            "request_12345679",
+            "favorite_service_action",
+            {
+                "client": "customer-a",
+                "service_id": "svc_abcdefghijklmnop",
+                "action": "run",
+            },
+        )
+        self.assertFalse(refused["ok"])
 
 
 if __name__ == "__main__":

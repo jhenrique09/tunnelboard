@@ -433,9 +433,9 @@
     }
   }
 
-  async function runFavoriteServiceAction(vpn: VpnSummary, service: FavoriteService) {
+  async function runFavoriteServiceAction(vpn: VpnSummary, service: FavoriteService, action: 'open' | 'copy') {
     try {
-      const result = await client.favoriteServiceAction(vpn.id, service.id);
+      const result = await client.favoriteServiceAction(vpn.id, service.id, action);
       if (result.action === 'copy') {
         await navigator.clipboard.writeText(result.value);
         noticeTitle = t('services_copy');
@@ -1914,7 +1914,7 @@
   .banner.success strong { color: var(--ok); }
   .connections-workspace { display: flex; min-height: calc(100vh - 3.75rem); align-items: stretch; }
   .connection-list { min-width: 0; flex: 1; padding: 1.625rem 1.625rem 1.875rem; }
-  .organization-toolbar { display: flex; align-items: center; gap: .65rem; margin: 1rem 0; }
+  .organization-toolbar { display: flex; align-items: center; justify-content: center; gap: .65rem; margin: 1rem 0; }
   .search-field { display: flex; min-width: 15rem; min-height: 2.25rem; flex: 0 1 36rem; align-items: center; gap: .45rem; padding: .3rem .6rem; border: 1px solid var(--line2); border-radius: 9px; color: var(--ink3); background: var(--sunk); }
   .search-field input { min-width: 0; min-height: 1.6rem; flex: 1; padding: 0; border: 0; outline: 0; color: var(--ink); background: transparent; }
   .search-field button { display: grid; padding: .1rem; border: 0; place-items: center; color: var(--ink3); background: transparent; }

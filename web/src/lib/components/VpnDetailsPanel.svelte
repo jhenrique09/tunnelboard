@@ -7,7 +7,7 @@
   import { authPrompt, healthLabel, isReconnecting, pendingOperatorSignIn } from '$lib/vpnTypes';
   import { formatClockDuration, formatMessage, formatNumber, formatTime, t, type MessageId } from '$lib/i18n';
   import FavoriteServiceDialog from './FavoriteServiceDialog.svelte';
-  import { canUseServiceAction, serviceAvailabilityMessage } from '$lib/favoriteServices';
+  import { canCopyService, canOpenService, serviceAvailabilityMessage } from '$lib/favoriteServices';
   import { needsResourceSetup } from '$lib/resourceSetup';
 
   let {
@@ -44,7 +44,7 @@
     onservicesave: (vpn: VpnSummary, service: FavoriteService | null, value: FavoriteServiceInput) => void;
     onserviceremove: (vpn: VpnSummary, service: FavoriteService) => void;
     onservicetest: (vpn: VpnSummary, service: FavoriteService) => void;
-    onserviceaction: (vpn: VpnSummary, service: FavoriteService) => void;
+    onserviceaction: (vpn: VpnSummary, service: FavoriteService, action: 'open' | 'copy') => void;
     onservicediagnose: (vpn: VpnSummary, service: FavoriteService) => void;
     onlegacyconvert: (vpn: VpnSummary) => void;
     onclose: () => void;
@@ -146,7 +146,8 @@
           <div class="service-state" class:connected={service.probe?.status === 'available' && !service.probe.stale} class:pending={!service.routing_complete}>{availability(service)}{#if service.probe} · {formatTime(service.probe.completed_at)} · {service.probe.elapsed_ms} ms{/if}</div>
           <div class="service-actions">
             <button disabled={busy || !service.routing_complete} onclick={() => onservicetest(vpn, service)}>{t('services_test')}</button>
-            <button disabled={busy || !canUseServiceAction(service)} onclick={() => onserviceaction(vpn, service)}>{service.action === 'open' ? t('services_open') : t('services_copy')}</button>
+            {#if service.protocol === 'http' || service.protocol === 'https'}<button disabled={busy || !canOpenService(service)} onclick={() => onserviceaction(vpn, service, 'open')}>{t('services_open')}</button>{/if}
+            <button disabled={busy || !canCopyService(service)} onclick={() => onserviceaction(vpn, service, 'copy')}>{t('services_copy')}</button>
             <button disabled={busy} onclick={() => (serviceEditor = service)}>{t('common_edit')}</button>
             <button disabled={busy} onclick={() => onserviceremove(vpn, service)}>{t('common_remove')}</button>
             {#if service.probe?.status === 'unavailable'}<button disabled={busy} onclick={() => onservicediagnose(vpn, service)}>{t('services_diagnose')}</button>{/if}

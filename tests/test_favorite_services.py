@@ -79,7 +79,9 @@ class FavoriteServiceSchemaTestCase(unittest.TestCase):
     def test_validates_typed_fields_and_constructs_safe_values(self):
         parsed = parse_favorite_service(service(), "service")
         self.assertEqual(service_url(parsed), "https://portal.example.com/admin")
-        self.assertEqual(service_copy_value(parsed), "portal.example.com:443")
+        self.assertEqual(service_copy_value(parsed), "https://portal.example.com/admin")
+        copy_web = parse_favorite_service(service(action="copy"), "service")
+        self.assertEqual(service_url(copy_web), "https://portal.example.com/admin")
         ipv6 = parse_favorite_service(
             service(protocol="ssh", host="2001:db8::10", port=22, path=None, action="copy"),
             "service",

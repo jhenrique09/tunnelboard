@@ -78,7 +78,7 @@ export function httpRequest(
     case 'remove_favorite_service': return { path: `/api/v1/vpns/${client}/services/${encodeURIComponent(String(payload.service_id))}`, init: { method: 'DELETE' } };
     case 'test_favorite_service': return { path: `/api/v1/vpns/${client}/services/${encodeURIComponent(String(payload.service_id))}/test`, init: { method: 'POST' } };
     case 'cancel_favorite_service_test': return { path: `/api/v1/vpns/${client}/services/${encodeURIComponent(String(payload.service_id))}/test`, init: { method: 'DELETE' } };
-    case 'favorite_service_action': return { path: `/api/v1/vpns/${client}/services/${encodeURIComponent(String(payload.service_id))}/action` };
+    case 'favorite_service_action': return { path: `/api/v1/vpns/${client}/services/${encodeURIComponent(String(payload.service_id))}/action?action=${encodeURIComponent(String(payload.action))}` };
     case 'preview_legacy_service_conversion': return { path: `/api/v1/vpns/${client}/services/legacy-conversion` };
     case 'convert_legacy_services': return { path: `/api/v1/vpns/${client}/services/legacy-conversion`, init: { method: 'POST' } };
     case 'preview_first_resource': return { path: `/api/v1/vpns/${client}/resource-setup/preview`, init: json('POST', withoutClient(payload)) };

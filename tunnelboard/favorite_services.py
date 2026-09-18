@@ -42,14 +42,14 @@ def service_to_dict(
         **asdict(service),
         "address": service.address,
         "routing_complete": routing_complete,
-        "url": service_url(service) if service.action == "open" else None,
+        "url": service_url(service) if service.protocol in {"http", "https"} else None,
         "probe": dict(probe) if probe is not None else None,
     }
 
 
 def service_url(service: FavoriteService) -> str:
-    if service.protocol not in {"http", "https"} or service.action != "open":
-        raise TunnelBoardError("only an HTTP or HTTPS open service has a URL")
+    if service.protocol not in {"http", "https"}:
+        raise TunnelBoardError("only an HTTP or HTTPS service has a URL")
     host = f"[{service.host}]" if ":" in service.host else service.host
     default_port = 80 if service.protocol == "http" else 443
     authority = host if service.port == default_port else f"{host}:{service.port}"
@@ -58,6 +58,8 @@ def service_url(service: FavoriteService) -> str:
 
 
 def service_copy_value(service: FavoriteService) -> str:
+    if service.protocol in {"http", "https"}:
+        return service_url(service)
     return service.address
 
 

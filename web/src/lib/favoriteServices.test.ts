@@ -4,7 +4,8 @@
 import { describe, expect, it } from 'vitest';
 import type { FavoriteService } from '$lib/api/types';
 import {
-  canUseServiceAction,
+  canCopyService,
+  canOpenService,
   diagnosticServiceTarget,
   recurringProbeEnabled,
   serviceAvailabilityMessage
@@ -30,10 +31,11 @@ describe('favorite services', () => {
     } }))).toBe('services_result_stale');
   });
 
-  it('allows copy explicitly and opens only a routed constructed URL', () => {
-    expect(canUseServiceAction(service({ routing_complete: false }))).toBe(false);
-    expect(canUseServiceAction(service({ action: 'copy', url: null, routing_complete: false }))).toBe(true);
-    expect(canUseServiceAction(service())).toBe(true);
+  it('always exposes copy and opens only a routed constructed URL', () => {
+    expect(canOpenService(service({ routing_complete: false }))).toBe(false);
+    expect(canOpenService(service({ url: null }))).toBe(false);
+    expect(canOpenService(service())).toBe(true);
+    expect(canCopyService(service({ action: 'copy', url: null, routing_complete: false }))).toBe(true);
   });
 
   it('exposes recurring consent and a typed diagnostics handoff', () => {

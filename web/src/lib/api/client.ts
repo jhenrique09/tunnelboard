@@ -322,8 +322,8 @@ export class TunnelBoardClient {
     return this.request('cancel_favorite_service_test', { client, service_id: serviceId });
   }
 
-  favoriteServiceAction(client: string, serviceId: string): Promise<{ action: 'open' | 'copy'; value: string }> {
-    return this.request('favorite_service_action', { client, service_id: serviceId });
+  favoriteServiceAction(client: string, serviceId: string, action: 'open' | 'copy'): Promise<{ action: 'open' | 'copy'; value: string }> {
+    return this.request('favorite_service_action', { client, service_id: serviceId, action });
   }
 
   previewLegacyServiceConversion(client: string): Promise<Record<string, unknown>> {

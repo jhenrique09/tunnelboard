@@ -610,7 +610,19 @@ class DesktopBridge:
         return self.application.cancel_favorite_service_test(*self._service_reference(payload))
 
     def _favorite_service_action(self, payload):
-        return self.application.favorite_service_action(*self._service_reference(payload))
+        if set(payload) not in (
+            {"client", "service_id"},
+            {"client", "service_id", "action"},
+        ):
+            raise TunnelBoardError("service action payload is invalid")
+        action = payload.get("action")
+        if action is not None and action not in {"open", "copy"}:
+            raise TunnelBoardError("service action is invalid")
+        return self.application.favorite_service_action(
+            self._string(payload.get("client"), "client", 63),
+            self._string(payload.get("service_id"), "service_id", 68),
+            action,
+        )
 
     def _preview_legacy_service_conversion(self, payload):
         if set(payload) != {"client"}:

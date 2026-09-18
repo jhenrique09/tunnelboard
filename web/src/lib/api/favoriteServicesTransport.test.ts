@@ -9,7 +9,7 @@ describe('favorite service HTTP transport', () => {
     expect(httpRequest('add_favorite_service', { client: 'customer-a' }).path).toBe('/api/v1/vpns/customer-a/services');
     expect(httpRequest('edit_favorite_service', { client: 'customer-a', service_id: 'svc_one' }).path).toBe('/api/v1/vpns/customer-a/services/svc_one');
     expect(httpRequest('test_favorite_service', { client: 'customer-a', service_id: 'svc_one' }).path).toBe('/api/v1/vpns/customer-a/services/svc_one/test');
-    expect(httpRequest('favorite_service_action', { client: 'customer-a', service_id: 'svc_one' }).path).toBe('/api/v1/vpns/customer-a/services/svc_one/action');
+    expect(httpRequest('favorite_service_action', { client: 'customer-a', service_id: 'svc_one', action: 'copy' }).path).toBe('/api/v1/vpns/customer-a/services/svc_one/action?action=copy');
     expect(httpRequest('convert_legacy_services', { client: 'customer-a' }).path).toBe('/api/v1/vpns/customer-a/services/legacy-conversion');
   });
 });

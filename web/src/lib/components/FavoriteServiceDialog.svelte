@@ -17,7 +17,6 @@
   let host = $state('');
   let port = $state(443);
   let path = $state('/');
-  let action = $state<FavoriteServiceInput['action']>('open');
   let recurring = $state(false);
   let interval = $state<60 | 300 | 900 | 1800>(300);
   let routingPending = $state(false);
@@ -27,7 +26,6 @@
     host = service?.host ?? '';
     port = service?.port ?? 443;
     path = service?.path ?? '/';
-    action = service?.action ?? 'open';
     recurring = service?.probe_interval_seconds !== null && service?.probe_interval_seconds !== undefined;
     interval = service?.probe_interval_seconds ?? 300;
     routingPending = service?.routing_pending ?? false;
@@ -40,7 +38,6 @@
     if (next === 'ssh') port = 22;
     if (next === 'tcp') port = 1;
     if (next === 'ssh' || next === 'tcp') {
-      action = 'copy';
       path = '';
     }
   }
@@ -50,7 +47,8 @@
     onsave({
       name: name.trim(), protocol, host: host.trim(), port,
       path: protocol === 'http' || protocol === 'https' ? path.trim() || '/' : null,
-      action, probe_interval_seconds: recurring ? interval : null,
+      action: protocol === 'http' || protocol === 'https' ? 'open' : 'copy',
+      probe_interval_seconds: recurring ? interval : null,
       routing_pending: routingPending
     });
   }
@@ -71,7 +69,6 @@
         <label class="field">{t('services_host')}<input required maxlength="253" autocomplete="off" bind:value={host} disabled={busy} /></label>
         {#if protocol === 'http' || protocol === 'https'}
           <label class="field">{t('services_path')}<input maxlength="2048" bind:value={path} disabled={busy} /></label>
-          <label class="field">{t('services_action')}<select bind:value={action} disabled={busy}><option value="open">{t('services_open')}</option><option value="copy">{t('services_copy')}</option></select><small>{t(action === 'open' ? 'services_action_open_help' : 'services_action_copy_help')}</small></label>
         {/if}
         <div class="choices">
           <label class="check"><input type="checkbox" bind:checked={routingPending} disabled={busy} /><span><strong>{t('services_route_later')}</strong><small>{t('services_route_later_help')}</small></span></label>
@@ -92,7 +89,6 @@
   header p { margin: .35rem 0 0; color: var(--ink2); font-size: .82rem; line-height: 1.45; }
   .body { display: grid; max-height: calc(100vh - 13rem); gap: 1rem; overflow-y: auto; }
   .field { display: grid; gap: .4rem; color: var(--ink2); font-size: .8rem; }
-  .field small { line-height: 1.4; }
   .pair > label { flex: 1; }
   .choices { display: grid; gap: .55rem; }
   .check { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: .7rem; padding: .75rem .8rem; border: 1px solid var(--line); border-radius: 10px; background: var(--sunk); cursor: pointer; }

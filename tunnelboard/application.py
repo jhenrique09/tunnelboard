@@ -1123,15 +1123,20 @@ class TunnelBoardApplication:
         _settings, owner = self.selected_client(client)
         return {"items": [self._service_summary(owner, item) for item in created]}
 
-    def favorite_service_action(self, client: str, service_id: str):
+    def favorite_service_action(
+        self, client: str, service_id: str, action: str | None = None
+    ):
         _settings, owner, service = self._service(client, service_id)
-        if service.action == "open":
+        selected_action = action or service.action
+        if selected_action == "open":
             if not service_route_is_covered(service.host, owner.domains, owner.subnets):
                 raise TunnelBoardError(
                     "the service route must be configured before opening it"
                 )
             return {"action": "open", "value": service_url(service)}
-        return {"action": "copy", "value": service_copy_value(service)}
+        if selected_action == "copy":
+            return {"action": "copy", "value": service_copy_value(service)}
+        raise TunnelBoardError("service action is invalid")
 
     def test_favorite_service(self, client: str, service_id: str):
         settings, owner, service = self._service(client, service_id)
