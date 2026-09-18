@@ -1640,12 +1640,14 @@
                     <input bind:value={searchQuery} placeholder={t('organization_search_placeholder')} />
                     {#if searchQuery}<button aria-label={t('organization_clear_search')} onclick={() => (searchQuery = '')}><X size={14} /></button>{/if}
                   </label>
-                  <div class="status-filters" aria-label={t('organization_status_filter')}>
-                    {#each statusFilters as filter}
-                      <button class:active={statusFilter === filter.key} aria-pressed={statusFilter === filter.key} onclick={() => (statusFilter = filter.key)}>{t(filter.label)}</button>
-                    {/each}
+                  <div class="organization-toolbar-actions">
+                    <div class="status-filters" aria-label={t('organization_status_filter')}>
+                      {#each statusFilters as filter}
+                        <button class:active={statusFilter === filter.key} aria-pressed={statusFilter === filter.key} onclick={() => (statusFilter = filter.key)}>{t(filter.label)}</button>
+                      {/each}
+                    </div>
+                    <button class="manage-groups" onclick={() => (groupManagerOpen = true)}>{t('organization_manage_groups')}</button>
                   </div>
-                  <button class="manage-groups" onclick={() => (groupManagerOpen = true)}>{t('organization_manage_groups')}</button>
                 </div>
 
                 <div class="groups">
@@ -1921,10 +1923,11 @@
   .banner.success strong { color: var(--ok); }
   .connections-workspace { display: flex; min-height: calc(100vh - 3.75rem); align-items: stretch; }
   .connection-list { min-width: 0; flex: 1; padding: 1.625rem 1.625rem 1.875rem; }
-  .organization-toolbar { display: flex; align-items: center; justify-content: center; gap: .65rem; margin: 1rem 0; }
-  .search-field { display: flex; min-width: 15rem; min-height: 2.25rem; flex: 0 1 36rem; align-items: center; gap: .45rem; padding: .3rem .6rem; border: 1px solid var(--line2); border-radius: 9px; color: var(--ink3); background: var(--sunk); }
+  .organization-toolbar { display: grid; grid-template-columns: minmax(0, 7fr) minmax(21rem, 3fr); align-items: center; gap: .65rem; margin: 1rem 0; }
+  .search-field { display: flex; width: 100%; min-width: 0; min-height: 2.25rem; align-items: center; gap: .45rem; padding: .3rem .6rem; border: 1px solid var(--line2); border-radius: 9px; color: var(--ink3); background: var(--sunk); }
   .search-field input { min-width: 0; min-height: 1.6rem; flex: 1; padding: 0; border: 0; outline: 0; color: var(--ink); background: transparent; }
   .search-field button { display: grid; padding: .1rem; border: 0; place-items: center; color: var(--ink3); background: transparent; }
+  .organization-toolbar-actions { display: flex; min-width: 0; align-items: center; justify-content: flex-end; gap: .65rem; }
   .status-filters { display: flex; flex: 0 0 auto; gap: .25rem; padding: .2rem; border-radius: 9px; background: var(--sunk); }
   .status-filters button, .manage-groups { padding: .38rem .58rem; border: 0; border-radius: 7px; color: var(--ink2); background: transparent; font-size: .76rem; }
   .status-filters button.active { color: var(--ink); background: var(--card); box-shadow: 0 0 0 1px var(--line); }
@@ -1967,7 +1970,7 @@
   @media (prefers-reduced-motion: reduce) { .operation-banner > span { animation: none; } }
   @media (max-width: 980px) { .connections-workspace { flex-direction: column; } }
   @media (max-width: 700px) { .connection-group > h2 { align-items: flex-start; flex-wrap: wrap; } .group-actions { margin-left: 1rem; } }
-  @media (max-width: 820px) { .organization-toolbar { flex-wrap: wrap; } .search-field { flex-basis: 100%; max-width: none; } }
+  @media (max-width: 820px) { .organization-toolbar { grid-template-columns: 1fr; } .organization-toolbar-actions { justify-content: flex-start; flex-wrap: wrap; } }
   @media (max-width: 640px) { .connection-list { padding: 1.25rem 0.85rem; } .overview-actions { flex-wrap: wrap; } .overview-actions small { width: 100%; } .status-filters { max-width: 100%; overflow-x: auto; } }
 </style>
 
