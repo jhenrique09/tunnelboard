@@ -5,7 +5,7 @@
   import { onMount } from 'svelte';
   import { Terminal } from '@xterm/xterm';
   import { FitAddon } from '@xterm/addon-fit';
-  import { X } from '@lucide/svelte';
+  import { ChevronDown, X } from '@lucide/svelte';
   import '@xterm/xterm/css/xterm.css';
   import type { TunnelBoardClient } from '$lib/api/client';
   import type { ShellConnection } from '$lib/api/shellTransport';
@@ -20,10 +20,12 @@
   import { formatMessage, formatNumber, t, type MessageId } from '$lib/i18n';
   import {
     actionMessages,
+    diagnosticDuration,
     evidenceMessages,
     guidedKeyboardAction,
     needsSeparatePort,
-    outcomeMessages
+    outcomeMessages,
+    showsDiagnosticEvidence
   } from '$lib/guidedDiagnostics';
 
   let { vpn, client, open, initialDestination = '', initialPort = null, onclose, onaction }: {
@@ -328,22 +330,27 @@
             </ol>
           {:else if guidedResult}
             <div class:reachable={guidedResult.outcome === 'reachable'} class="outcome outcome-{guidedResult.outcome}">
-              <strong>{t(outcomeMessages[guidedResult.outcome])}</strong>
-              <span>{guidedResult.destination.display_target}</span>
+              <div><small>{t('diagnostics_result')}</small><strong>{t(outcomeMessages[guidedResult.outcome])}</strong></div>
+              <code>{guidedResult.destination.display_target}</code>
             </div>
             <ol class="stages">
               {#each guidedResult.stages as stage}
                 <li class="stage stage-{stage.status}">
                   <span class="stage-marker" aria-hidden="true"></span>
-                  <div>
+                  <div class="stage-card">
                     <p>{formatMessage(stage.message_code, stage.message_arguments)}</p>
-                    <details>
-                      <summary>{t('diagnostics_evidence')}</summary>
-                      <div class="stage-evidence">
-                        <span>{t(evidenceMessages[stage.evidence])}</span>
-                        {#if stage.elapsed_ms !== null}<span>{t('diagnostics_duration', { count: stage.elapsed_ms })}</span>{/if}
-                      </div>
-                    </details>
+                    {#if showsDiagnosticEvidence(stage)}
+                      {@const duration = diagnosticDuration(stage.elapsed_ms)}
+                      <details open={stage.status === 'failed' || stage.status === 'warning'}>
+                        <summary><span>{t('diagnostics_evidence')}</span><ChevronDown size={14} aria-hidden="true" /></summary>
+                        <div class="stage-evidence">
+                          <div><small>{t('diagnostics_evidence_source')}</small><strong>{t(evidenceMessages[stage.evidence])}</strong></div>
+                          {#if duration !== null}
+                            <div><small>{t('diagnostics_duration_label')}</small><strong>{duration === 'under_one' ? t('diagnostics_duration_under_one') : t('diagnostics_duration', { count: duration })}</strong></div>
+                          {/if}
+                        </div>
+                      </details>
+                    {/if}
                   </div>
                 </li>
               {/each}
@@ -418,7 +425,7 @@
 <style>
   .scrim { position: fixed; inset: 0; z-index: 48; display: grid; place-items: center; }
   .scrim.hidden { display: none; }
-  .dialog { display: grid; grid-template-rows: auto auto minmax(0, 1fr); width: min(72rem, 100%); height: min(48rem, calc(100vh - 3.5rem)); min-width: 0; min-height: 0; overflow: hidden; }
+  .dialog { display: grid; grid-template-rows: auto auto minmax(0, 1fr); width: min(68rem, 100%); height: min(48rem, calc(100vh - 3.5rem)); min-width: 0; min-height: 0; overflow: hidden; }
   header { display: flex; align-items: center; justify-content: space-between; }
   h2, h3 { margin: 0; }
   h3 { padding: 0.75rem 1rem 0.35rem; color: var(--ink3); font-size: 0.75rem; font-weight: 500; }
@@ -431,24 +438,38 @@
   .tool-tabs button { padding: 0.4rem 0.7rem; border: 0; border-radius: 8px; color: var(--ink2); background: transparent; }
   .tool-tabs button.active { color: var(--acc); background: var(--acc-soft); }
   .guided { min-height: 0; overflow: auto; }
-  .guided-form { padding: 1rem 1.75rem; border-bottom: 1px solid var(--line); }
+  .guided-form { padding: 1.1rem 1.75rem 1.25rem; border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--sunk) 45%, var(--card)); }
   .guided-form > p { margin: 0 0 0.85rem; color: var(--ink2); }
   .guided-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(10rem, 0.35fr) auto; align-items: end; gap: 0.8rem; }
   .guided-fields label { min-width: 0; }
-  .guided-result { padding: 1rem 1.75rem 1.5rem; }
-  .outcome { display: flex; justify-content: space-between; gap: 1rem; padding: 0.9rem 1rem; border: 1px solid var(--line); border-radius: 10px; background: var(--sunk); }
-  .outcome span { color: var(--ink3); overflow-wrap: anywhere; }
+  .guided-result { max-width: 62rem; margin: 0 auto; padding: 1.25rem 1.75rem 1.75rem; }
+  .outcome { display: flex; align-items: center; justify-content: space-between; gap: 1.25rem; padding: 1rem 1.1rem; border: 1px solid var(--line); border-radius: 12px; background: var(--sunk); }
+  .outcome div { display: grid; gap: .2rem; }
+  .outcome small { color: var(--ink3); font-size: .7rem; font-weight: 500; letter-spacing: .04em; text-transform: uppercase; }
+  .outcome strong { line-height: 1.4; }
+  .outcome code { max-width: 45%; overflow-wrap: anywhere; color: var(--ink2); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .78rem; text-align: right; }
   .outcome-reachable { border-color: color-mix(in srgb, var(--acc) 55%, var(--line)); }
   .outcome-unreachable { border-color: color-mix(in srgb, var(--danger) 55%, var(--line)); }
-  .stages { display: grid; gap: 0.65rem; margin: 1rem 0; padding: 0; list-style: none; }
-  .stage { display: grid; grid-template-columns: 0.7rem minmax(0, 1fr); gap: 0.75rem; align-items: start; }
-  .stage-marker { width: 0.62rem; height: 0.62rem; margin-top: 0.36rem; border-radius: 50%; background: var(--ink3); }
+  .stages { display: grid; gap: 0.55rem; margin: 1rem 0; padding: 0; list-style: none; }
+  .stage { display: grid; grid-template-columns: 0.7rem minmax(0, 1fr); gap: 0.7rem; align-items: start; }
+  .stage-marker { width: 0.62rem; height: 0.62rem; margin-top: .9rem; border: 2px solid var(--card); border-radius: 50%; background: var(--ink3); box-shadow: 0 0 0 1px var(--line2); }
   .stage-passed .stage-marker { background: var(--acc); }
   .stage-failed .stage-marker { background: var(--danger); }
   .stage-warning .stage-marker { background: var(--warn); }
-  .stage p { margin: 0; }
-  .stage details { margin-top: 0.25rem; color: var(--ink3); font-size: 0.75rem; }
-  .stage-evidence { display: flex; gap: 0.65rem; padding-top: 0.25rem; }
+  .stage-card { overflow: hidden; border: 1px solid var(--line); border-radius: 10px; background: color-mix(in srgb, var(--sunk) 55%, var(--card)); }
+  .stage-failed .stage-card { border-color: color-mix(in srgb, var(--danger) 35%, var(--line)); }
+  .stage-warning .stage-card { border-color: color-mix(in srgb, var(--warn) 35%, var(--line)); }
+  .stage p { margin: 0; padding: .7rem .8rem; line-height: 1.45; }
+  .stage details { border-top: 1px solid var(--line); color: var(--ink3); font-size: 0.75rem; }
+  .stage summary { display: flex; align-items: center; justify-content: space-between; padding: .45rem .7rem; cursor: pointer; list-style: none; }
+  .stage summary::-webkit-details-marker { display: none; }
+  .stage summary:hover { color: var(--ink2); background: var(--card); }
+  .stage summary :global(svg) { transition: transform .16s ease; }
+  .stage details[open] summary :global(svg) { transform: rotate(180deg); }
+  .stage-evidence { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .55rem; padding: .15rem .7rem .7rem; }
+  .stage-evidence div { display: grid; gap: .15rem; padding: .55rem .65rem; border-radius: 8px; background: var(--card); }
+  .stage-evidence small { color: var(--ink3); font-size: .67rem; }
+  .stage-evidence strong { color: var(--ink2); font-size: .75rem; font-weight: 500; }
   .primary-action { margin-left: 1.45rem; }
   .shell, .result { min-width: 0; min-height: 0; }
   .shell { position: relative; overflow: hidden; background: var(--terminal); }
@@ -468,5 +489,5 @@
   .download, .placeholder, .error { margin: 0; padding: 1rem; }
   .download p, .placeholder { color: var(--ink3); }
   .error { color: var(--danger); }
-  @media (max-width: 640px) { .dialog { height: calc(100vh - 1.5rem); } .command { align-items: stretch; flex-direction: column; } .guided-fields { grid-template-columns: 1fr; } .outcome { flex-direction: column; } }
+  @media (max-width: 640px) { .dialog { height: calc(100vh - 1.5rem); } .command { align-items: stretch; flex-direction: column; } .guided-fields { grid-template-columns: 1fr; } .outcome { align-items: flex-start; flex-direction: column; } .outcome code { max-width: 100%; text-align: left; } .stage-evidence { grid-template-columns: 1fr; } }
 </style>

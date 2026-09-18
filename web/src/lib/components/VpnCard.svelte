@@ -115,7 +115,15 @@
   }
 </script>
 
-<article data-vpn-card class:selected class:runtime-unavailable={!runtimeAvailable}>
+<article
+  data-vpn-card
+  class:selected
+  class:runtime-unavailable={!runtimeAvailable}
+  oncontextmenu={(event) => {
+    event.preventDefault();
+    onselect(vpn);
+  }}
+>
   <button class="selection" aria-pressed={selected} onclick={() => onselect(vpn)}>
     <span class="identity">
       <span class:connected={vpn.status === 'connected'} class:connecting={vpn.status === 'connecting'} class:reconnecting={isReconnecting(vpn)} class="state-dot"></span>

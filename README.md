@@ -50,10 +50,10 @@ read them; [CONTRIBUTING.md](CONTRIBUTING.md) explains how to work around that.
 - Passwords are stored only in the current user's native credential vault. There is
   no plaintext or file-backed fallback.
 - The application menu can export selected connections as a portable JSON archive
-  containing their settings and managed profile bundle. Credentials are optional:
-  usernames remain readable, while passwords are encrypted independently with
-  AES-256-GCM under a random 256-bit key that is shown once after export and is never
-  written by TunnelBoard.
+  containing their routes, organization metadata, saved services, remaining settings,
+  and managed profile bundle. Credentials are optional: usernames remain readable,
+  while passwords are encrypted independently with AES-256-GCM under a random 256-bit
+  key that is shown once after export and is never written by TunnelBoard.
 - Import validates the complete archive before showing its connections. The operator
   selects which entries to restore and is warned about name conflicts. A conflicting
   connection and its isolated container are removed before replacement. An invalid

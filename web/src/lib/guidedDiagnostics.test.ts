@@ -5,11 +5,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { applyLocale, formatMessage, t } from './i18n';
 import {
   actionMessages,
+  diagnosticDuration,
   evidenceMessages,
   guidedKeyboardAction,
   needsSeparatePort,
-  outcomeMessages
+  outcomeMessages,
+  showsDiagnosticEvidence
 } from './guidedDiagnostics';
+import type { DestinationDiagnosticStage } from './api/types';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -41,12 +44,12 @@ describe('guided destination diagnostics presentation contract', () => {
     });
     applyLocale('en');
     expect(formatMessage('diagnostics.stage.ownership.vpn', { client: 'customer-a' }))
-      .toBe('The saved route selects customer-a.');
+      .toBe('The saved route selects connection “customer-a”.');
     expect(t(outcomeMessages.inconclusive)).toBe('The path could not be fully verified');
 
     applyLocale('pt-BR');
     expect(formatMessage('diagnostics.stage.ownership.vpn', { client: 'customer-a' }))
-      .toBe('A rota salva seleciona customer-a.');
+      .toBe('A rota salva seleciona a conexão “customer-a”.');
     expect(t(outcomeMessages.inconclusive)).toBe('Não foi possível verificar todo o caminho');
     applyLocale('en');
   });
@@ -55,5 +58,20 @@ describe('guided destination diagnostics presentation contract', () => {
     expect(guidedKeyboardAction({ key: 'Enter', shiftKey: false }, true)).toBe('run');
     expect(guidedKeyboardAction({ key: 'Enter', shiftKey: true }, true)).toBeNull();
     expect(guidedKeyboardAction({ key: 'Escape', shiftKey: false }, false)).toBe('close');
+  });
+
+  it('omits invented evidence for input parsing and avoids a misleading zero duration', () => {
+    const inputStage: DestinationDiagnosticStage = {
+      id: 'input',
+      status: 'passed',
+      message_code: 'diagnostics.stage.input.valid',
+      message_arguments: {},
+      evidence: 'configured',
+      next_action: null,
+      elapsed_ms: 0
+    };
+    expect(showsDiagnosticEvidence(inputStage)).toBe(false);
+    expect(diagnosticDuration(inputStage.elapsed_ms)).toBe('under_one');
+    expect(diagnosticDuration(null)).toBeNull();
   });
 });

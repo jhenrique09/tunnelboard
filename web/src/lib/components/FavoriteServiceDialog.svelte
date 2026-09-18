@@ -74,7 +74,7 @@
           <label class="check"><input type="checkbox" bind:checked={routingPending} disabled={busy} /><span><strong>{t('services_route_later')}</strong><small>{t('services_route_later_help')}</small></span></label>
           <label class="check"><input type="checkbox" bind:checked={recurring} disabled={busy} /><span><strong>{t('services_recurring')}</strong><small>{t('services_recurring_help')}</small></span></label>
         </div>
-        {#if recurring}<label class="field">{t('services_frequency')}<select bind:value={interval} disabled={busy}><option value={60}>{t('services_every_minute')}</option><option value={300}>{t('services_every_five_minutes')}</option><option value={900}>{t('services_every_fifteen_minutes')}</option><option value={1800}>{t('services_every_thirty_minutes')}</option></select></label>{/if}
+        {#if recurring}<label class="field frequency">{t('services_frequency')}<select bind:value={interval} disabled={busy}><option value={60}>{t('services_every_minute')}</option><option value={300}>{t('services_every_five_minutes')}</option><option value={900}>{t('services_every_fifteen_minutes')}</option><option value={1800}>{t('services_every_thirty_minutes')}</option></select><small>{t('services_frequency_help')}</small></label>{/if}
       </div>
       <footer><button class="button secondary" type="button" disabled={busy} onclick={onclose}>{t('common_cancel')}</button><button class="button" type="submit" disabled={busy}>{service ? t('services_save_changes') : t('services_add_action')}</button></footer>
     </form>
@@ -96,6 +96,9 @@
   .check span { display: grid; gap: .2rem; }
   .check strong { color: var(--ink); font-size: .8rem; font-weight: 500; }
   .check small { color: var(--ink3); font-size: .74rem; line-height: 1.4; }
+  .frequency { padding: .8rem; border: 1px solid var(--line); border-radius: 10px; background: var(--sunk); }
+  .frequency select { background-color: var(--card); }
+  .frequency small { line-height: 1.4; }
   footer { justify-content: flex-end; }
   @media (max-width: 520px) { .pair { flex-direction: column; gap: 0; } }
 </style>

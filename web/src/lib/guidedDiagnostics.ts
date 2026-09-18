@@ -4,7 +4,8 @@
 import type {
   DestinationDiagnosticAction,
   DestinationDiagnosticOutcome,
-  DestinationEvidence
+  DestinationEvidence,
+  DestinationDiagnosticStage
 } from '$lib/api/types';
 import type { MessageId } from '$lib/i18n';
 
@@ -41,4 +42,13 @@ export function guidedKeyboardAction(
   if (event.key === 'Escape') return 'close';
   if (event.key === 'Enter' && !event.shiftKey && canRun) return 'run';
   return null;
+}
+
+export function showsDiagnosticEvidence(stage: DestinationDiagnosticStage): boolean {
+  return stage.id !== 'input';
+}
+
+export function diagnosticDuration(elapsedMs: number | null): number | 'under_one' | null {
+  if (elapsedMs === null) return null;
+  return elapsedMs === 0 ? 'under_one' : elapsedMs;
 }

@@ -2,6 +2,7 @@
   import { Star, X } from '@lucide/svelte';
   import { t } from '$lib/i18n';
   import type { VpnSummary } from '$lib/api/types';
+  import { canonicalGroupName, normalizeGroupName } from '$lib/connectionGroups';
 
   let { vpn, groups, busy = false, onclose, onsave }: {
     vpn: VpnSummary;
@@ -12,14 +13,35 @@
   } = $props();
   let favorite = $state(false);
   let group = $state('');
+  let newGroup = $state('');
+  const selectedSavedGroup = $derived(
+    groups.find((item) => canonicalGroupName(group, groups) === item) ?? ''
+  );
   $effect(() => {
     favorite = vpn.favorite;
     group = vpn.group ?? '';
+    newGroup = '';
   });
 
   function submit(event: SubmitEvent) {
     event.preventDefault();
-    onsave(favorite, group.trim() || null);
+    onsave(favorite, canonicalGroupName(group, groups) || null);
+  }
+
+  function selectGroup(name: string, checked: boolean) {
+    group = checked ? name : '';
+    newGroup = '';
+  }
+
+  function updateNewGroup(value: string) {
+    newGroup = value;
+    group = value;
+  }
+
+  function finishNewGroup() {
+    const canonical = canonicalGroupName(newGroup, groups);
+    group = canonical;
+    newGroup = groups.includes(canonical) ? '' : canonical;
   }
 </script>
 
@@ -41,12 +63,29 @@
           <span class="favorite-icon" aria-hidden="true"><Star size={16} strokeWidth={1.8} /></span>
           <span class="choice-copy"><strong>{t('organization_favorite')}</strong><small>{t('organization_favorite_help')}</small></span>
         </label>
-        <label class="field" for="connection-group">
-          <span>{t('organization_group')}</span>
-          <input id="connection-group" list="connection-groups" maxlength="64" bind:value={group} disabled={busy} />
-          <small>{t('organization_group_help')}</small>
-        </label>
-        <datalist id="connection-groups">{#each groups as item}<option value={item}></option>{/each}</datalist>
+        <fieldset class="group-picker">
+          <legend>{t('organization_group')}</legend>
+          <p>{t('organization_group_help')}</p>
+          <div class="saved-groups">
+            <label class:checked={!normalizeGroupName(group)}>
+              <input type="checkbox" checked={!normalizeGroupName(group)} disabled={busy} onchange={(event) => selectGroup('', event.currentTarget.checked)} />
+              <span>{t('organization_ungrouped')}</span>
+            </label>
+            {#each groups as item (item)}
+              <label class:checked={selectedSavedGroup === item}>
+                <input type="checkbox" checked={selectedSavedGroup === item} disabled={busy} onchange={(event) => selectGroup(item, event.currentTarget.checked)} />
+                <span>{item}</span>
+              </label>
+            {/each}
+          </div>
+          <label class="new-group" for="connection-group">
+            <span>{t('organization_new_group')}</span>
+            <input id="connection-group" maxlength="64" value={newGroup} disabled={busy} placeholder={t('organization_new_group_placeholder')} oninput={(event) => updateNewGroup(event.currentTarget.value)} onblur={finishNewGroup} />
+          </label>
+          {#if normalizeGroupName(newGroup) && selectedSavedGroup}
+            <small class="canonical-note">{t('organization_existing_group_reused', { group: selectedSavedGroup })}</small>
+          {/if}
+        </fieldset>
       </div>
       <footer>
         <button class="button secondary" type="button" disabled={busy} onclick={onclose}>{t('common_cancel')}</button>
@@ -68,6 +107,16 @@
   .choice-copy { display: grid; gap: .2rem; }
   .choice-copy strong { color: var(--ink); font-size: .84rem; font-weight: 500; }
   .choice-copy small { line-height: 1.4; }
-  .field { display: grid; gap: .45rem; }
+  .group-picker { display: grid; gap: .75rem; margin: 0; padding: 0; border: 0; }
+  .group-picker legend { margin-bottom: .25rem; color: var(--ink2); font-size: .81rem; }
+  .group-picker > p { margin: -.4rem 0 0; color: var(--ink3); font-size: .75rem; line-height: 1.45; }
+  .saved-groups { display: grid; max-height: 10.5rem; gap: .35rem; padding: .45rem; overflow-y: auto; border: 1px solid var(--line); border-radius: 10px; background: var(--sunk); }
+  .saved-groups label { display: flex; min-height: 2.25rem; align-items: center; gap: .65rem; padding: .45rem .6rem; border-radius: 8px; color: var(--ink2); cursor: pointer; }
+  .saved-groups label:hover, .saved-groups label.checked { color: var(--ink); background: var(--card); }
+  .saved-groups label.checked { box-shadow: 0 0 0 1px var(--line); }
+  .saved-groups input { width: 1rem; height: 1rem; min-height: 0; margin: 0; padding: 0; accent-color: var(--acc); }
+  .saved-groups span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .new-group { display: grid; gap: .4rem; }
+  .canonical-note { color: var(--acc) !important; }
   footer { display: flex; align-items: center; justify-content: flex-end; gap: .6rem; }
 </style>
