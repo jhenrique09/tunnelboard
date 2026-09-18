@@ -827,6 +827,7 @@
   "organization_no_groups_help": "Assign a group from a connection's Organize action. Groups with no members disappear automatically.",
   "organization_update_failed": "Connection organization could not be updated.",
   "organization_group_action_failed": "The group action could not be completed.",
+  "organization_group_actions": "Actions for group {group}",
   "organization_group_action_partial": "The group action finished with one or more connection failures.",
   "organization_group_result_title": "Group action results",
   "organization_group_result_summary": "{succeeded} succeeded, {failed} failed, {cancelled} sign-ins cancelled, {skipped} skipped.",

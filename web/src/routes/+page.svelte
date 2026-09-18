@@ -4,7 +4,7 @@
 
   import { onMount } from 'svelte';
   import { windowDragRegion } from '$lib/windowDragRegion';
-  import { ChevronDown, ChevronRight, Download, Info, Network, Plus, RefreshCw, Route as RouteIcon, Search, Settings, Upload, Wrench, X } from '@lucide/svelte';
+  import { ChevronDown, ChevronRight, Download, Info, Network, Play, Plus, RefreshCw, RotateCw, Route as RouteIcon, Search, Settings, Square, Upload, Wrench, X } from '@lucide/svelte';
   import { TunnelBoardClient } from '$lib/api/client';
   import type {
     AuthChallenge,
@@ -1687,6 +1687,7 @@
                       <section class="connection-group" aria-labelledby={`group-${group.key}`}>
                         <h2 id={`group-${group.key}`}>
                           <button
+                            class="group-toggle"
                             aria-expanded={!collapsedOrganizationGroups[group.key]}
                             aria-controls={`rows-${group.key}`}
                             onclick={() => toggleOrganizationGroup(group.key)}
@@ -1694,7 +1695,13 @@
                             {#if !collapsedOrganizationGroups[group.key]}<ChevronDown size={14} />{:else}<ChevronRight size={14} />{/if}
                             {group.key === 'favorites' ? t('organization_favorites') : group.key === 'ungrouped' ? t('organization_ungrouped') : group.label} ({group.items.length})
                           </button>
-                          {#if group.key.startsWith('group:')}<span class="group-actions"><button disabled={connectionActionsBusy} onclick={() => runGroupAction(group.label, 'start')}>{t('card_start')}</button><button disabled={connectionActionsBusy} onclick={() => runGroupAction(group.label, 'stop')}>{t('card_stop')}</button><button disabled={connectionActionsBusy} onclick={() => runGroupAction(group.label, 'restart')}>{t('card_restart')}</button></span>{/if}
+                          {#if group.key.startsWith('group:')}
+                            <span class="group-actions" role="group" aria-label={t('organization_group_actions', { group: group.label })}>
+                              <button disabled={!containerRuntimeReady || connectionActionsBusy} onclick={() => runGroupAction(group.label, 'start')}><Play size={12} /><span>{t('card_start')}</span></button>
+                              <button disabled={!containerRuntimeReady || connectionActionsBusy} onclick={() => runGroupAction(group.label, 'stop')}><Square size={11} /><span>{t('card_stop')}</span></button>
+                              <button disabled={!containerRuntimeReady || connectionActionsBusy} onclick={() => runGroupAction(group.label, 'restart')}><RotateCw size={12} /><span>{t('card_restart')}</span></button>
+                            </span>
+                          {/if}
                         </h2>
                         {#if !collapsedOrganizationGroups[group.key]}
                           <div class="rows" id={`rows-${group.key}`}>
@@ -1919,12 +1926,14 @@
   .search-field input { min-width: 0; min-height: 1.6rem; flex: 1; padding: 0; border: 0; outline: 0; color: var(--ink); background: transparent; }
   .search-field button { display: grid; padding: .1rem; border: 0; place-items: center; color: var(--ink3); background: transparent; }
   .status-filters { display: flex; flex: 0 0 auto; gap: .25rem; padding: .2rem; border-radius: 9px; background: var(--sunk); }
-  .status-filters button, .manage-groups, .group-actions button { padding: .38rem .58rem; border: 0; border-radius: 7px; color: var(--ink2); background: transparent; font-size: .76rem; }
+  .status-filters button, .manage-groups { padding: .38rem .58rem; border: 0; border-radius: 7px; color: var(--ink2); background: transparent; font-size: .76rem; }
   .status-filters button.active { color: var(--ink); background: var(--card); box-shadow: 0 0 0 1px var(--line); }
   .manage-groups { flex: 0 0 auto; border: 1px solid var(--line2); }
   .connection-group h2 { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }
-  .group-actions { display: flex; gap: .2rem; }
-  .group-actions button { border: 1px solid var(--line); }
+  .group-actions { display: inline-flex; flex: 0 0 auto; align-items: center; gap: .15rem; padding: .2rem; border: 1px solid var(--line); border-radius: 9px; background: var(--sunk); }
+  .connection-group > h2 .group-actions button { display: inline-flex; min-height: 1.8rem; align-items: center; gap: .35rem; margin: 0; padding: .3rem .5rem; border: 0; border-radius: 6px; color: var(--ink2); background: transparent; font-size: .72rem; font-weight: 500; white-space: nowrap; }
+  .connection-group > h2 .group-actions button:hover:not(:disabled) { color: var(--ink); background: var(--card); }
+  .connection-group > h2 .group-actions button:focus-visible { outline: 2px solid var(--acc); outline-offset: 1px; }
   .result-count, .empty-search { color: var(--ink3); font-size: .8rem; }
   .search-result > small { display: block; margin: .15rem .85rem 0; color: var(--acc); font-size: .72rem; }
   .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
@@ -1940,9 +1949,9 @@
   .groups { margin-top: 1.55rem; }
   .connection-group + .connection-group { margin-top: 1.45rem; }
   .connection-group > h2 { margin: 0 0 0.5rem; color: var(--ink3); font-size: 0.78rem; font-weight: 500; letter-spacing: 0; }
-  .connection-group > h2 button { display: inline-flex; align-items: center; gap: 0.2rem; margin-left: -0.2rem; padding: 0.1rem 0.2rem; border: 0; border-radius: 5px; color: inherit; background: transparent; font: inherit; }
-  .connection-group > h2 button:hover { color: var(--ink); background: var(--sunk); }
-  .connection-group > h2 button:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
+  .connection-group > h2 > .group-toggle { display: inline-flex; min-width: 0; align-items: center; gap: 0.2rem; margin-left: -0.2rem; padding: 0.1rem 0.2rem; overflow: hidden; border: 0; border-radius: 5px; color: inherit; background: transparent; font: inherit; text-overflow: ellipsis; white-space: nowrap; }
+  .connection-group > h2 > .group-toggle:hover { color: var(--ink); background: var(--sunk); }
+  .connection-group > h2 > .group-toggle:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
   .rows { display: flex; flex-direction: column; gap: 2px; }
   .application-menu { position: relative; }
   .application-menu summary { display: grid; width: 2rem; height: 2rem; place-items: center; border: 0; border-radius: 8px; color: var(--ink); background: transparent; cursor: pointer; list-style: none; }
@@ -1957,6 +1966,7 @@
   .menu-separator { height: 1px; margin: 0.3rem 0; background: var(--line); }
   @media (prefers-reduced-motion: reduce) { .operation-banner > span { animation: none; } }
   @media (max-width: 980px) { .connections-workspace { flex-direction: column; } }
+  @media (max-width: 700px) { .connection-group > h2 { align-items: flex-start; flex-wrap: wrap; } .group-actions { margin-left: 1rem; } }
   @media (max-width: 820px) { .organization-toolbar { flex-wrap: wrap; } .search-field { flex-basis: 100%; max-width: none; } }
   @media (max-width: 640px) { .connection-list { padding: 1.25rem 0.85rem; } .overview-actions { flex-wrap: wrap; } .overview-actions small { width: 100%; } .status-filters { max-width: 100%; overflow-x: auto; } }
 </style>

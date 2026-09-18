@@ -827,6 +827,7 @@
   "organization_no_groups_help": "Atribua um grupo pela ação Organizar de uma conexão. Grupos sem integrantes desaparecem automaticamente.",
   "organization_update_failed": "Não foi possível atualizar a organização das conexões.",
   "organization_group_action_failed": "Não foi possível concluir a ação do grupo.",
+  "organization_group_actions": "Ações do grupo {group}",
   "organization_group_action_partial": "A ação do grupo terminou com falha em uma ou mais conexões.",
   "organization_group_result_title": "Resultados da ação do grupo",
   "organization_group_result_summary": "{succeeded} concluídas, {failed} falharam, {cancelled} autenticações canceladas, {skipped} ignoradas.",
