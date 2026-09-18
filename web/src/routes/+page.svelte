@@ -59,7 +59,7 @@
   } from '$lib/statusPolling';
   import { openExternalUrl } from '$lib/api/pywebviewTransport';
   import { userFacingError } from '$lib/userError';
-  import { hostRoutingGuidance, identityWarning, pendingOperatorSignIn, reconnectedVpnNames } from '$lib/vpnTypes';
+  import { canRestart, canStart, canStop, hostRoutingGuidance, identityWarning, pendingOperatorSignIn, reconnectedVpnNames } from '$lib/vpnTypes';
   import { applyLocale, formatMessage, formatPlural, formatTime, t, type MessageId } from '$lib/i18n';
   import { applyThemePreference, initializeTheme, themePreference, type ThemePreference } from '$lib/theme';
   import {
@@ -1686,6 +1686,9 @@
                   {:else}
                   {#each organizedVpnGroups as group (group.key)}
                     {#if group.items.length}
+                      {@const startableCount = group.items.filter(canStart).length}
+                      {@const stoppableCount = group.items.filter(canStop).length}
+                      {@const restartableCount = group.items.filter(canRestart).length}
                       <section class="connection-group" aria-labelledby={`group-${group.key}`}>
                         <h2 id={`group-${group.key}`}>
                           <button
@@ -1697,11 +1700,17 @@
                             {#if !collapsedOrganizationGroups[group.key]}<ChevronDown size={14} />{:else}<ChevronRight size={14} />{/if}
                             {group.key === 'favorites' ? t('organization_favorites') : group.key === 'ungrouped' ? t('organization_ungrouped') : group.label} ({group.items.length})
                           </button>
-                          {#if group.key.startsWith('group:')}
+                          {#if group.key.startsWith('group:') && (startableCount || stoppableCount || restartableCount)}
                             <span class="group-actions" role="group" aria-label={t('organization_group_actions', { group: group.label })}>
-                              <button disabled={!containerRuntimeReady || connectionActionsBusy} onclick={() => runGroupAction(group.label, 'start')}><Play size={12} /><span>{t('card_start')}</span></button>
-                              <button disabled={!containerRuntimeReady || connectionActionsBusy} onclick={() => runGroupAction(group.label, 'stop')}><Square size={11} /><span>{t('card_stop')}</span></button>
-                              <button disabled={!containerRuntimeReady || connectionActionsBusy} onclick={() => runGroupAction(group.label, 'restart')}><RotateCw size={12} /><span>{t('card_restart')}</span></button>
+                              {#if startableCount}
+                                <button class="start" aria-label={t('organization_group_start_available', { group: group.label, count: startableCount })} title={t('organization_group_start_available', { group: group.label, count: startableCount })} disabled={!containerRuntimeReady || connectionActionsBusy} onclick={() => runGroupAction(group.label, 'start')}><Play size={13} /><span>{t('card_start')}</span><small>{startableCount}</small></button>
+                              {/if}
+                              {#if stoppableCount}
+                                <button aria-label={t('organization_group_stop_available', { group: group.label, count: stoppableCount })} title={t('organization_group_stop_available', { group: group.label, count: stoppableCount })} disabled={!containerRuntimeReady || connectionActionsBusy} onclick={() => runGroupAction(group.label, 'stop')}><Square size={12} /><span>{t('card_stop')}</span><small>{stoppableCount}</small></button>
+                              {/if}
+                              {#if restartableCount}
+                                <button aria-label={t('organization_group_restart_available', { group: group.label, count: restartableCount })} title={t('organization_group_restart_available', { group: group.label, count: restartableCount })} disabled={!containerRuntimeReady || connectionActionsBusy} onclick={() => runGroupAction(group.label, 'restart')}><RotateCw size={13} /><span>{t('card_restart')}</span><small>{restartableCount}</small></button>
+                              {/if}
                             </span>
                           {/if}
                         </h2>
@@ -1933,10 +1942,13 @@
   .status-filters button.active { color: var(--ink); background: var(--card); box-shadow: 0 0 0 1px var(--line); }
   .manage-groups { flex: 0 0 auto; border: 1px solid var(--line2); }
   .connection-group h2 { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }
-  .group-actions { display: inline-flex; flex: 0 0 auto; align-items: center; gap: .15rem; padding: .2rem; border: 1px solid var(--line); border-radius: 9px; background: var(--sunk); }
-  .connection-group > h2 .group-actions button { display: inline-flex; min-height: 1.8rem; align-items: center; gap: .35rem; margin: 0; padding: .3rem .5rem; border: 0; border-radius: 6px; color: var(--ink2); background: transparent; font-size: .72rem; font-weight: 500; white-space: nowrap; }
-  .connection-group > h2 .group-actions button:hover:not(:disabled) { color: var(--ink); background: var(--card); }
-  .connection-group > h2 .group-actions button:focus-visible { outline: 2px solid var(--acc); outline-offset: 1px; }
+  .group-actions { display: inline-flex; flex: 0 0 auto; align-items: center; gap: .4rem; }
+  .connection-group > h2 .group-actions button { display: inline-flex; min-height: 2rem; align-items: center; gap: .4rem; margin: 0; padding: .35rem .55rem; border: 1px solid var(--line); border-radius: 8px; color: var(--ink2); background: var(--paper); font-size: .74rem; font-weight: 500; white-space: nowrap; }
+  .connection-group > h2 .group-actions button.start { border-color: color-mix(in srgb, var(--acc) 32%, var(--line)); color: var(--acc); background: var(--acc-soft); }
+  .connection-group > h2 .group-actions button:hover:not(:disabled) { border-color: var(--line2); color: var(--ink); background: var(--sunk); }
+  .connection-group > h2 .group-actions button:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
+  .connection-group > h2 .group-actions button:disabled { opacity: .45; }
+  .connection-group > h2 .group-actions small { display: inline-grid; min-width: 1.1rem; height: 1.1rem; padding: 0 .25rem; place-items: center; border-radius: 999px; color: var(--ink3); background: var(--sunk); font-size: .65rem; line-height: 1; }
   .result-count, .empty-search { color: var(--ink3); font-size: .8rem; }
   .search-result > small { display: block; margin: .15rem .85rem 0; color: var(--acc); font-size: .72rem; }
   .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
