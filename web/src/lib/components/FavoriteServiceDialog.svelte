@@ -66,10 +66,12 @@
           <label class="field">{t('services_protocol')}<select value={protocol} onchange={(event) => changeProtocol(event.currentTarget.value as FavoriteServiceInput['protocol'])} disabled={busy}><option value="https">HTTPS</option><option value="http">HTTP</option><option value="ssh">SSH</option><option value="tcp">TCP</option></select></label>
           <label class="field">{t('services_port')}<input required type="number" min="1" max="65535" bind:value={port} disabled={busy} /></label>
         </div>
-        <label class="field">{t('services_host')}<input required maxlength="253" autocomplete="off" bind:value={host} disabled={busy} /></label>
-        {#if protocol === 'http' || protocol === 'https'}
-          <label class="field">{t('services_path')}<input maxlength="2048" bind:value={path} disabled={busy} /></label>
-        {/if}
+        <div class="pair address">
+          <label class="field">{t('services_host')}<input required maxlength="253" autocomplete="off" bind:value={host} disabled={busy} /></label>
+          {#if protocol === 'http' || protocol === 'https'}
+            <label class="field">{t('services_path')}<input maxlength="2048" bind:value={path} disabled={busy} /></label>
+          {/if}
+        </div>
         <div class="choices">
           <label class="check"><input type="checkbox" bind:checked={routingPending} disabled={busy} /><span><strong>{t('services_route_later')}</strong><small>{t('services_route_later_help')}</small></span></label>
           <label class="check"><input type="checkbox" bind:checked={recurring} disabled={busy} /><span><strong>{t('services_recurring')}</strong><small>{t('services_recurring_help')}</small></span></label>
@@ -87,9 +89,10 @@
   header, footer, .pair { display: flex; gap: .8rem; }
   header { align-items: flex-start; justify-content: space-between; }
   header p { margin: .35rem 0 0; color: var(--ink2); font-size: .82rem; line-height: 1.45; }
-  .body { display: grid; max-height: calc(100vh - 13rem); gap: 1rem; overflow-y: auto; }
+  .body { display: grid; max-height: calc(100vh - 13rem); gap: .75rem; overflow-y: auto; }
   .field { display: grid; gap: .4rem; color: var(--ink2); font-size: .8rem; }
   .pair > label { flex: 1; }
+  .address > label:first-child { flex: 1.5; }
   .choices { display: grid; gap: .55rem; }
   .check { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: .7rem; padding: .75rem .8rem; border: 1px solid var(--line); border-radius: 10px; background: var(--sunk); cursor: pointer; }
   .check input { width: 1rem; height: 1rem; min-height: 0; margin: .15rem 0 0; padding: 0; accent-color: var(--acc); }
@@ -100,5 +103,5 @@
   .frequency select { background-color: var(--card); }
   .frequency small { line-height: 1.4; }
   footer { justify-content: flex-end; }
-  @media (max-width: 520px) { .pair { flex-direction: column; gap: 0; } }
+  @media (max-width: 520px) { .pair { flex-direction: column; gap: .75rem; } }
 </style>
