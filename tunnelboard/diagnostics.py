@@ -9,9 +9,11 @@ import base64
 import os
 import re
 import subprocess
+import sys
+from contextlib import nullcontext
 from dataclasses import asdict, dataclass
 from pathlib import PurePosixPath
-from typing import Callable, Protocol, Sequence
+from typing import Callable, ContextManager, Protocol, Sequence
 from urllib.parse import urlparse
 
 from .containers import ContainerService
@@ -87,12 +89,23 @@ class WindowsTerminalProcess:
         self.process.close(force=True)
 
 
+def _without_debugger_subprocess_patch() -> ContextManager[None]:
+    """Keep an external container shell outside debugger child-process tracing."""
+    for module_name in ("pydevd", "debugpy._vendored.pydevd"):
+        debugger = sys.modules.get(module_name)
+        suppress_patch = getattr(debugger, "skip_subprocess_arg_patch", None)
+        if callable(suppress_patch):
+            return suppress_patch()
+    return nullcontext()
+
+
 def spawn_terminal(
     arguments: Sequence[str], rows: int, columns: int
 ) -> TerminalProcess:
-    if os.name == "nt":
-        return WindowsTerminalProcess(arguments, rows, columns)
-    return PosixTerminalProcess(arguments, rows, columns)
+    with _without_debugger_subprocess_patch():
+        if os.name == "nt":
+            return WindowsTerminalProcess(arguments, rows, columns)
+        return PosixTerminalProcess(arguments, rows, columns)
 
 
 def run_binary(

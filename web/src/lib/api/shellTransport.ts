@@ -29,9 +29,17 @@ export class ShellWebSocketTransport implements ShellTransport {
     socket.binaryType = 'arraybuffer';
     let dataCallback = (_data: Uint8Array) => {};
     let closeCallback = () => {};
+    let hasDataCallback = false;
+    const buffered: Uint8Array[] = [];
     socket.onmessage = (event) => {
-      if (event.data instanceof ArrayBuffer) dataCallback(new Uint8Array(event.data));
-      else if (typeof event.data === 'string') dataCallback(new TextEncoder().encode(event.data));
+      const data = event.data instanceof ArrayBuffer
+        ? new Uint8Array(event.data)
+        : typeof event.data === 'string'
+          ? new TextEncoder().encode(event.data)
+          : null;
+      if (!data) return;
+      if (!hasDataCallback) buffered.push(data);
+      else dataCallback(data);
     };
     socket.onclose = () => closeCallback();
     await new Promise<void>((resolve, reject) => {
@@ -39,7 +47,11 @@ export class ShellWebSocketTransport implements ShellTransport {
       socket.onerror = () => reject(new Error(t('diagnostics_shell_failed')));
     });
     return {
-      onData: (callback) => { dataCallback = callback; },
+      onData: (callback) => {
+        dataCallback = callback;
+        hasDataCallback = true;
+        for (const data of buffered.splice(0)) callback(data);
+      },
       onClose: (callback) => { closeCallback = callback; },
       write: (data) => {
         if (socket.readyState !== WebSocket.OPEN) return;

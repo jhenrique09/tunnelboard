@@ -79,8 +79,10 @@ class IntegratedWebServerTestCase(unittest.TestCase):
         self.assertIn("shell?.write(Uint8Array.of(3))", diagnostics)
         self.assertIn("shellConnectionPending", diagnostics)
         self.assertIn("if (shell !== nextShell) return", diagnostics)
+        self.assertIn("terminal.refresh(0, terminal.rows - 1)", diagnostics)
         self.assertIn("class ShellWebSocketTransport", shell_transport)
         self.assertIn("class ShellBridgeTransport", shell_transport)
+        self.assertIn("for (const data of buffered.splice(0)) callback(data)", shell_transport)
         self.assertIn("ws: true", vite_config)
 
     def test_application_dialogs_do_not_use_browser_confirm_or_backdrop_close(self):
@@ -166,6 +168,8 @@ class IntegratedWebServerTestCase(unittest.TestCase):
         self.assertNotIn("critical-actions", card)
         self.assertNotIn("Leak protection", card)
         self.assertNotIn("Tunnel <b", card)
+        page = (root / "web/src/routes/+page.svelte").read_text(encoding="utf-8")
+        self.assertIn(":has(:global(.settings-menu[open]))", page)
 
     def test_clicking_outside_a_connection_card_clears_its_details(self):
         root = Path(__file__).resolve().parent.parent

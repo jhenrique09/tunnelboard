@@ -2,7 +2,7 @@
   // SPDX-FileCopyrightText: 2026 José Henrique
   // SPDX-License-Identifier: GPL-3.0-or-later
 
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { Terminal } from '@xterm/xterm';
   import { FitAddon } from '@xterm/addon-fit';
   import { ChevronDown, X } from '@lucide/svelte';
@@ -79,7 +79,11 @@
   ];
 
   function writeTerminal(value: string | Uint8Array) {
-    terminal?.write(value);
+    terminal?.write(value, () => {
+      if (open && view === 'advanced' && tool === 'shell' && terminal) {
+        terminal.refresh(0, terminal.rows - 1);
+      }
+    });
   }
 
   function handleTerminalKey(event: KeyboardEvent): boolean {
@@ -132,12 +136,6 @@
     tool = next;
     result = null;
     error = '';
-    if (next === 'shell') {
-      requestAnimationFrame(() => {
-        fitAddon?.fit();
-        terminal?.focus();
-      });
-    }
   }
 
   function initializeTerminal() {
@@ -170,6 +168,18 @@
       if (open && view === 'advanced' && tool === 'shell') fitAddon?.fit();
     });
     resizeObserver.observe(terminalElement);
+  }
+
+  async function activateTerminal(connect: boolean) {
+    await tick();
+    initializeTerminal();
+    requestAnimationFrame(() => {
+      fitAddon?.fit();
+      if (terminal) terminal.refresh(0, terminal.rows - 1);
+      terminal?.focus();
+      sendTerminalSize();
+      if (connect && !shell) void connectShell();
+    });
   }
 
   async function runDiagnostic() {
@@ -220,10 +230,6 @@
     }
     if (action.kind === 'open_advanced_diagnostics') {
       view = 'advanced';
-      requestAnimationFrame(() => {
-        initializeTerminal();
-        if (tool === 'shell') void connectShell();
-      });
       return;
     }
     if (guidedResult) onaction?.(action, guidedResult);
@@ -247,15 +253,8 @@
   }
 
   $effect(() => {
-    if (!open) return;
-    requestAnimationFrame(() => {
-      if (view === 'advanced') initializeTerminal();
-      fitAddon?.fit();
-      terminal?.focus();
-      if (view === 'advanced' && tool === 'shell' && !shell) {
-        void connectShell();
-      }
-    });
+    if (!open || view !== 'advanced') return;
+    void activateTerminal(tool === 'shell');
   });
 
   onMount(() => {
@@ -285,13 +284,7 @@
 
     <nav aria-label={t('diagnostics_tool')}>
       <button class:active={view === 'guided'} onclick={() => (view = 'guided')}>{t('diagnostics_guided')}</button>
-      <button class:active={view === 'advanced'} onclick={() => {
-        view = 'advanced';
-        requestAnimationFrame(() => {
-          initializeTerminal();
-          if (tool === 'shell') void connectShell();
-        });
-      }}>{t('diagnostics_advanced')}</button>
+      <button class:active={view === 'advanced'} onclick={() => (view = 'advanced')}>{t('diagnostics_advanced')}</button>
     </nav>
 
     {#if view === 'guided'}

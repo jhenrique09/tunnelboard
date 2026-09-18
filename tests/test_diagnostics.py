@@ -3,10 +3,13 @@
 
 import base64
 import subprocess
+import sys
 import unittest
+from contextlib import contextmanager
 from types import SimpleNamespace
+from unittest.mock import patch
 
-from tunnelboard.diagnostics import ContainerDiagnosticService
+from tunnelboard.diagnostics import ContainerDiagnosticService, spawn_terminal
 from tunnelboard.errors import TunnelBoardError
 from tunnelboard.runtime import RuntimeAdapter
 
@@ -139,6 +142,34 @@ class DiagnosticServiceTestCase(unittest.TestCase):
                 "-l",
             ],
         )
+
+    def test_terminal_spawn_is_not_intercepted_as_a_debugger_child_process(self):
+        events = []
+
+        @contextmanager
+        def skip_subprocess_arg_patch():
+            events.append("suspend")
+            try:
+                yield
+            finally:
+                events.append("resume")
+
+        terminal = object()
+        debugger = SimpleNamespace(
+            skip_subprocess_arg_patch=skip_subprocess_arg_patch
+        )
+        with (
+            patch.dict(sys.modules, {"pydevd": debugger}),
+            patch("tunnelboard.diagnostics.os.name", "posix"),
+            patch(
+                "tunnelboard.diagnostics.PosixTerminalProcess",
+                side_effect=lambda *_arguments: events.append("spawn") or terminal,
+            ),
+        ):
+            result = spawn_terminal(["docker", "exec"], 24, 80)
+
+        self.assertIs(result, terminal)
+        self.assertEqual(events, ["suspend", "spawn", "resume"])
 
 
 if __name__ == "__main__":

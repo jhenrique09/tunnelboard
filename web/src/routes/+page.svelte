@@ -1960,6 +1960,7 @@
   .manage-groups:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
   .connection-group h2 { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }
   .connection-group.card-group { overflow: hidden; border: 1px solid var(--line); border-radius: 12px; background: color-mix(in srgb, var(--card) 55%, transparent); }
+  .connection-group.card-group:has(:global(.settings-menu[open])) { position: relative; z-index: 10; overflow: visible; }
   .connection-group.card-group > h2 { margin: 0; padding: .55rem .65rem; background: var(--sunk); }
   .connection-group.card-group > h2.open { border-bottom: 1px solid var(--line); }
   .connection-group.card-group > .rows { padding: .25rem; }
