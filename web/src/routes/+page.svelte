@@ -1708,8 +1708,8 @@
                       {@const startableCount = group.items.filter(canStart).length}
                       {@const stoppableCount = group.items.filter(canStop).length}
                       {@const restartableCount = group.items.filter(canRestart).length}
-                      <section class="connection-group" aria-labelledby={`group-${group.key}`}>
-                        <h2 id={`group-${group.key}`}>
+                      <section class="connection-group" class:managed-group={group.key.startsWith('group:')} aria-labelledby={`group-${group.key}`}>
+                        <h2 id={`group-${group.key}`} class:open={!collapsedOrganizationGroups[group.key]}>
                           <button
                             class="group-toggle"
                             aria-expanded={!collapsedOrganizationGroups[group.key]}
@@ -1958,14 +1958,17 @@
   .manage-groups:hover { border-color: color-mix(in srgb, var(--acc) 55%, var(--line2)); color: var(--acc); background: var(--acc-soft); }
   .manage-groups:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
   .connection-group h2 { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }
-  .group-actions { display: inline-flex; flex: 0 0 auto; align-items: center; gap: .3rem; padding: .2rem; border: 1px solid var(--line); border-radius: 9px; background: var(--sunk); }
-  .connection-group > h2 .group-actions button { display: inline-flex; min-width: 2.1rem; min-height: 1.75rem; align-items: center; justify-content: center; gap: .25rem; margin: 0; padding: .25rem .38rem; border: 0; border-radius: 6px; color: var(--ink2); background: transparent; font-size: .7rem; font-weight: 500; white-space: nowrap; }
-  .connection-group > h2 .group-actions button > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .connection-group.managed-group { overflow: hidden; border: 1px solid var(--line); border-radius: 12px; background: color-mix(in srgb, var(--card) 55%, transparent); }
+  .connection-group.managed-group > h2 { margin: 0; padding: .55rem .65rem; background: var(--sunk); }
+  .connection-group.managed-group > h2.open { border-bottom: 1px solid var(--line); }
+  .connection-group.managed-group > .rows { padding: .25rem; }
+  .group-actions { display: inline-flex; flex: 0 0 auto; align-items: center; gap: .35rem; }
+  .connection-group > h2 .group-actions button { display: inline-flex; min-width: 2.1rem; min-height: 1.9rem; align-items: center; justify-content: center; gap: .3rem; margin: 0; padding: .3rem .5rem; border: 1px solid var(--line2); border-radius: 7px; color: var(--ink2); background: var(--card); font-size: .7rem; font-weight: 500; white-space: nowrap; }
   .connection-group > h2 .group-actions button.start { color: var(--acc); background: var(--acc-soft); }
-  .connection-group > h2 .group-actions button:hover:not(:disabled) { border-color: var(--line2); color: var(--ink); background: var(--sunk); }
+  .connection-group > h2 .group-actions button:hover:not(:disabled) { border-color: var(--ink3); color: var(--ink); background: var(--card); }
   .connection-group > h2 .group-actions button:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
   .connection-group > h2 .group-actions button:disabled { opacity: .45; }
-  .connection-group > h2 .group-actions small { display: inline-grid; min-width: 1rem; height: 1rem; padding: 0 .2rem; place-items: center; border-radius: 999px; color: var(--ink3); background: var(--card); font-size: .62rem; line-height: 1; }
+  .connection-group > h2 .group-actions small { display: inline-grid; min-width: 1rem; height: 1rem; padding: 0 .2rem; place-items: center; border-radius: 999px; color: var(--ink3); background: var(--sunk); font-size: .62rem; line-height: 1; }
   .result-count, .empty-search { color: var(--ink3); font-size: .8rem; }
   .search-result > small { display: block; margin: .15rem .85rem 0; color: var(--acc); font-size: .72rem; }
   .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
@@ -1998,7 +2001,7 @@
   .menu-separator { height: 1px; margin: 0.3rem 0; background: var(--line); }
   @media (prefers-reduced-motion: reduce) { .operation-banner > span { animation: none; } }
   @media (max-width: 980px) { .connections-workspace { flex-direction: column; } }
-  @media (max-width: 700px) { .connection-group > h2 { align-items: flex-start; flex-wrap: wrap; } .group-actions { margin-left: 1rem; } }
+  @media (max-width: 700px) { .connection-group > h2 { align-items: flex-start; flex-wrap: wrap; } .group-actions { margin-left: 1rem; } .connection-group > h2 .group-actions button > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; } }
   @media (max-width: 820px) { .organization-toolbar-actions { flex: 1 1 100%; justify-content: flex-start; flex-wrap: wrap; } }
   @media (max-width: 640px) { .connection-list { padding: 1.25rem 0.85rem; } .overview-actions { flex-wrap: wrap; } .overview-actions small { width: 100%; } .status-filters { max-width: 100%; overflow-x: auto; } }
 </style>
