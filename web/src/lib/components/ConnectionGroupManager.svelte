@@ -56,9 +56,11 @@
                   <button class="icon-action danger" aria-label={t('organization_clear_group')} title={t('organization_clear_group')} disabled={busy} onclick={() => onremove(group.name)}><Trash2 size={14} /></button>
                 </div>
                 {#if expanded === group.name}
-                  <fieldset class="member-picker" id={`members-${encodeURIComponent(group.name)}`}>
-                    <legend>{t('organization_group_members', { group: group.name })}</legend>
-                    <p>{t('organization_group_members_help')}</p>
+                  <section class="member-picker" id={`members-${encodeURIComponent(group.name)}`} aria-labelledby={`members-title-${encodeURIComponent(group.name)}`}>
+                    <div class="member-heading">
+                      <strong id={`members-title-${encodeURIComponent(group.name)}`}>{t('organization_group_members', { group: group.name })}</strong>
+                      <p>{t('organization_group_members_help')}</p>
+                    </div>
                     <div class="member-options">
                       {#each sortedConnections as connection (connection.id)}
                         {@const selected = groupNamesEqual(connection.group ?? '', group.name)}
@@ -68,7 +70,7 @@
                         </label>
                       {/each}
                     </div>
-                  </fieldset>
+                  </section>
                 {/if}
               {/if}
             </li>
@@ -97,10 +99,11 @@
   .icon-action { width: 1.9rem; padding: 0; }
   .compact-action:hover:not(:disabled), .icon-action:hover:not(:disabled) { color: var(--ink); border-color: var(--ink3); }
   .icon-action.danger { color: var(--danger); }
-  .member-picker { display: grid; grid-column: 1 / -1; gap: .35rem; margin: 0; padding: .7rem; border: 1px solid var(--line); border-radius: 9px; background: var(--sunk); }
-  .member-picker legend { padding: 0 .25rem; color: var(--ink2); font-size: .78rem; font-weight: 500; }
-  .member-picker > p { margin: 0 0 .25rem; color: var(--ink3); font-size: .73rem; line-height: 1.4; }
-  .member-options { display: grid; max-height: 12rem; gap: .25rem; overflow-y: auto; }
+  .member-picker { display: grid; grid-column: 1 / -1; gap: .6rem; margin: 0; padding: .7rem; border: 1px solid var(--line); border-radius: 9px; background: var(--sunk); }
+  .member-heading { display: grid; gap: .25rem; }
+  .member-heading strong { color: var(--ink2); font-size: .78rem; font-weight: 500; }
+  .member-heading p { margin: 0; color: var(--ink3); font-size: .73rem; line-height: 1.4; }
+  .member-options { display: grid; max-height: min(14rem, 38vh); gap: .25rem; padding-bottom: .15rem; overflow-y: auto; }
   .member-options label { display: flex; min-height: 2.35rem; align-items: center; gap: .65rem; padding: .4rem .55rem; border-radius: 7px; color: var(--ink2); cursor: pointer; }
   .member-options label:hover, .member-options label.checked { color: var(--ink); background: var(--card); }
   .member-options input { width: 1rem; height: 1rem; min-height: 0; margin: 0; padding: 0; accent-color: var(--acc); }
