@@ -180,6 +180,7 @@
 
 <style>
   article { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) 14rem; align-items: center; gap: 1rem; min-height: 4.25rem; padding: 0.72rem 0.85rem; border-radius: 10px; background: transparent; }
+  article:hover { background: var(--sunk); }
   article.selected { background: var(--card); box-shadow: 0 0 0 1px var(--line); }
   article.runtime-unavailable { opacity: 0.58; }
   .selection { display: grid; min-width: 0; grid-template-columns: minmax(0, 1fr) minmax(16rem, 24rem); align-items: center; gap: 1rem; padding: 0; border: 0; color: var(--ink); background: transparent; text-align: left; }
