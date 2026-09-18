@@ -18,6 +18,7 @@
     pendingOperatorSignIn
   } from '$lib/vpnTypes';
   import { shouldOpenDropdownAbove } from '$lib/dropdownMenus';
+  import { needsResourceSetup } from '$lib/resourceSetup';
   import { formatMessage, formatRelativeDuration, t, type MessageId } from '$lib/i18n';
   import { tick } from 'svelte';
 
@@ -119,7 +120,7 @@
     <span class="identity">
       <span class:connected={vpn.status === 'connected'} class:connecting={vpn.status === 'connecting'} class:reconnecting={isReconnecting(vpn)} class="state-dot"></span>
       <span class="identity-copy">
-        <strong>{vpn.name}{#if vpn.favorite}<Star class="favorite-star" size={12} fill="currentColor" />{/if}</strong>
+        <strong>{vpn.name}{#if vpn.favorite}<span class="favorite-mark" title={t('organization_favorite')}><Star size={11} strokeWidth={2} /></span>{/if}</strong>
         <small>{vpn.group ? `${vpn.group} · ${vpn.driver_label}` : vpn.driver_label}</small>
       </span>
     </span>
@@ -153,7 +154,7 @@
     <details class="settings-menu" class:menu-above={menuAbove} ontoggle={placeMenu}>
       <summary aria-label={t('card_settings_for', { name: vpn.name })} title={t('card_settings')}><MoreVertical size={16} /></summary>
       <div class="menu" role="menu">
-        {#if vpn.resource_setup.state !== 'verified'}<button role="menuitem" disabled={busy} onclick={(event) => { closeMenu(event); onsetup(vpn); }}><Wrench size={15} /> {t('resource_setup_finish')}</button>{/if}
+        {#if needsResourceSetup(vpn.resource_setup.state)}<button role="menuitem" disabled={busy} onclick={(event) => { closeMenu(event); onsetup(vpn); }}><Wrench size={15} /> {t('resource_setup_finish')}</button>{/if}
         <button role="menuitem" disabled={busy} onclick={(event) => { closeMenu(event); onfavorite(vpn); }}><Star size={15} fill={vpn.favorite ? 'currentColor' : 'none'} /> {vpn.favorite ? t('organization_unfavorite') : t('organization_favorite')}</button>
         <button role="menuitem" disabled={busy} onclick={(event) => { closeMenu(event); onorganize(vpn); }}><FolderPen size={15} /> {t('organization_edit')}</button>
         <button role="menuitem" disabled={!runtimeAvailable || busy || vpn.status !== 'stopped'} title={vpn.status !== 'stopped' ? t('card_stop_before_edit') : undefined} onclick={(event) => { closeMenu(event); onconfigure(vpn); }}><Pencil size={15} /> {t('card_edit')}</button>
@@ -182,7 +183,7 @@
   .state-dot.reconnecting { background: var(--warn); animation: pulse 1.2s ease-in-out infinite; }
   .identity-copy, .state-copy { display: flex; min-width: 0; flex-direction: column; gap: 0.2rem; }
   .identity-copy strong { display: flex; overflow: hidden; align-items: center; gap: .35rem; font-size: 0.94rem; font-weight: 500; letter-spacing: -0.005em; text-overflow: ellipsis; white-space: nowrap; }
-  :global(.favorite-star) { flex: 0 0 auto; color: var(--warn); }
+  .favorite-mark { display: inline-grid; width: 1.2rem; height: 1.2rem; flex: 0 0 auto; place-items: center; border: 1px solid color-mix(in srgb, var(--acc) 36%, var(--line)); border-radius: 50%; color: var(--acc); background: var(--acc-soft); }
   .identity-copy small, .state-copy small { overflow: hidden; color: var(--ink3); font-size: 0.78rem; font-weight: 400; text-overflow: ellipsis; white-space: nowrap; }
   .state-copy strong { color: var(--ink2); font-size: 0.82rem; font-weight: 400; line-height: 1.4; overflow-wrap: anywhere; }
   .state-copy strong.connected { color: var(--ok); }

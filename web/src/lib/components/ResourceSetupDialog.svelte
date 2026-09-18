@@ -166,6 +166,7 @@
   }
 
   function title(): string {
+    if (step === 5 && !canTest) return t('resource_setup_routing_ready_title');
     return t(step === 1 ? 'resource_setup_destination_title'
       : step === 2 ? 'resource_setup_dns_title'
       : step === 3 ? 'resource_setup_preview_title'
@@ -176,6 +177,7 @@
   function remainingWork(): string {
     if (step < 4) return t('resource_setup_exit_destination');
     if (step === 4) return t('resource_setup_exit_routes_pending');
+    if (!canTest) return t('resource_setup_exit_routing_ready');
     if (result?.diagnosis.outcome === 'reachable') return t('resource_setup_exit_complete');
     return t('resource_setup_exit_unverified');
   }
@@ -196,7 +198,7 @@
     <header>
       <p class="step-label">{t('wizard_step_of', { step, total: 5 })}</p>
       <h2 id="resource-setup-title" tabindex="-1">{title()}</h2>
-      <p>{t(`resource_setup_step_${step}_description` as Parameters<typeof t>[0], { client: vpn.name })}</p>
+      <p>{t(step === 5 && !canTest ? 'resource_setup_routing_ready_description' : `resource_setup_step_${step}_description` as Parameters<typeof t>[0], { client: vpn.name })}</p>
     </header>
     <section>
       {#if step === 1}
@@ -266,13 +268,13 @@
           <p><strong>{t('resource_setup_test_target')}</strong><span>{savedDestination?.display_target ?? t('resource_setup_routing_only')}</span></p>
         </div>
         {#if result}<div class:success={result.diagnosis.outcome === 'reachable'} class="test-result" role="status"><strong>{t(`resource_setup_outcome_${result.diagnosis.outcome}` as Parameters<typeof t>[0])}</strong><ul>{#each result.diagnosis.stages as stage}<li>{formatMessage(stage.message_code, stage.message_arguments)}</li>{/each}</ul></div>{/if}
-        {#if !canTest}<p class="hint">{t('resource_setup_no_test_port')}</p>{/if}
+        {#if !canTest}<div class="routing-ready" role="status"><strong>{t('resource_setup_routing_ready_status')}</strong><p>{t('resource_setup_no_test_port')}</p></div>{/if}
       {/if}
       {#if error}<p class="error" role="alert">{error}</p>{/if}
     </section>
     <footer>
       <small class="remaining" role="status">{remainingWork()}</small>
-      <button class="button secondary" disabled={busy} onclick={onclose}>{step === 5 ? t('common_close') : t('resource_setup_finish_later')}</button>
+      <button class="button" class:secondary={step !== 5 || canTest} disabled={busy} onclick={onclose}>{step === 5 ? (canTest ? t('common_close') : t('resource_setup_complete')) : t('resource_setup_finish_later')}</button>
       {#if step === 1}<button class="button" disabled={busy || (choice === 'service' ? (!serviceName.trim() || !serviceHost.trim() || !servicePort || !serviceRouteChecked || !serviceRouteValue.trim()) : (!value.trim() || (choice === 'range' && !end.trim())))} onclick={() => (step = 2)}>{t('common_continue')}</button>
       {:else if step === 2}<button class="button secondary" disabled={busy} onclick={() => (step = 1)}>{t('common_back')}</button><button class="button" disabled={busy} onclick={previewSetup}>{t('resource_setup_preview')}</button>
       {:else if step === 3}<button class="button" disabled={busy || !canSaveResource(preview?.conflicts.length ?? 0, transfer)} onclick={saveSetup}>{t('resource_setup_save')}</button>
@@ -289,9 +291,12 @@
   header { padding: 1.5rem 1.75rem 0; } header p { color: var(--ink2); font-size: .84rem; line-height: 1.5; } .step-label { margin: 0; color: var(--ink3); font-size: .78rem; }
   h2 { margin: .4rem 0 0; font-size: 1.5rem; font-weight: 500; } h2:focus { outline: none; }
   section { display: grid; max-height: calc(100vh - 14rem); min-height: 14rem; gap: 1rem; padding: 1.25rem 1.75rem; overflow-y: auto; }
-  label { display: grid; gap: .45rem; color: var(--ink2); font-size: .82rem; } label span, small, .hint { color: var(--ink3); font-size: .76rem; }
+  label { display: grid; gap: .45rem; color: var(--ink2); font-size: .82rem; } label span, small { color: var(--ink3); font-size: .76rem; }
   .summary { display: grid; gap: .7rem; } .summary p { display: flex; justify-content: space-between; gap: 1rem; margin: 0; } .summary strong { color: var(--ink3); font-size: .8rem; font-weight: 400; } .summary span, code { overflow-wrap: anywhere; text-align: right; }
   .warning, .test-result { padding: .85rem; border: 1px solid color-mix(in srgb, var(--warn) 50%, var(--line)); border-radius: 10px; color: var(--ink2); font-size: .82rem; } .test-result.success { border-color: color-mix(in srgb, var(--ok) 50%, var(--line)); }
+  .routing-ready { padding: .85rem; border: 1px solid color-mix(in srgb, var(--ok) 45%, var(--line)); border-radius: 10px; background: color-mix(in srgb, var(--ok) 6%, transparent); }
+  .routing-ready strong { color: var(--ok); font-size: .82rem; font-weight: 500; }
+  .routing-ready p { margin: .35rem 0 0; color: var(--ink2); font-size: .78rem; line-height: 1.45; }
   .route-proposal { display: grid; gap: .8rem; padding: .85rem; border: 1px solid var(--line); border-radius: 10px; }
   .text-action { justify-self: start; padding: 0; border: 0; color: var(--acc); background: transparent; }
   ul { margin: .5rem 0 0; padding-left: 1.2rem; line-height: 1.5; } .check { display: flex; grid-template-columns: auto 1fr; align-items: start; margin-top: .75rem; }

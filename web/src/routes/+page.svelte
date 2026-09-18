@@ -1914,14 +1914,14 @@
   .banner.success strong { color: var(--ok); }
   .connections-workspace { display: flex; min-height: calc(100vh - 3.75rem); align-items: stretch; }
   .connection-list { min-width: 0; flex: 1; padding: 1.625rem 1.625rem 1.875rem; }
-  .organization-toolbar { display: flex; align-items: center; gap: .65rem; margin: 1rem 0; flex-wrap: wrap; }
-  .search-field { display: flex; min-width: 15rem; flex: 1; align-items: center; gap: .45rem; padding: .45rem .6rem; border: 1px solid var(--line2); border-radius: 9px; color: var(--ink3); background: var(--sunk); }
-  .search-field input { min-width: 0; flex: 1; border: 0; outline: 0; color: var(--ink); background: transparent; }
+  .organization-toolbar { display: flex; align-items: center; gap: .65rem; margin: 1rem 0; }
+  .search-field { display: flex; min-width: 15rem; min-height: 2.25rem; flex: 0 1 36rem; align-items: center; gap: .45rem; padding: .3rem .6rem; border: 1px solid var(--line2); border-radius: 9px; color: var(--ink3); background: var(--sunk); }
+  .search-field input { min-width: 0; min-height: 1.6rem; flex: 1; padding: 0; border: 0; outline: 0; color: var(--ink); background: transparent; }
   .search-field button { display: grid; padding: .1rem; border: 0; place-items: center; color: var(--ink3); background: transparent; }
-  .status-filters { display: flex; gap: .25rem; padding: .2rem; border-radius: 9px; background: var(--sunk); }
+  .status-filters { display: flex; flex: 0 0 auto; gap: .25rem; padding: .2rem; border-radius: 9px; background: var(--sunk); }
   .status-filters button, .manage-groups, .group-actions button { padding: .38rem .58rem; border: 0; border-radius: 7px; color: var(--ink2); background: transparent; font-size: .76rem; }
   .status-filters button.active { color: var(--ink); background: var(--card); box-shadow: 0 0 0 1px var(--line); }
-  .manage-groups { border: 1px solid var(--line2); }
+  .manage-groups { flex: 0 0 auto; border: 1px solid var(--line2); }
   .connection-group h2 { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }
   .group-actions { display: flex; gap: .2rem; }
   .group-actions button { border: 1px solid var(--line); }
@@ -1957,7 +1957,8 @@
   .menu-separator { height: 1px; margin: 0.3rem 0; background: var(--line); }
   @media (prefers-reduced-motion: reduce) { .operation-banner > span { animation: none; } }
   @media (max-width: 980px) { .connections-workspace { flex-direction: column; } }
-  @media (max-width: 640px) { .connection-list { padding: 1.25rem 0.85rem; } .overview-actions { flex-wrap: wrap; } .overview-actions small { width: 100%; } }
+  @media (max-width: 820px) { .organization-toolbar { flex-wrap: wrap; } .search-field { flex-basis: 100%; max-width: none; } }
+  @media (max-width: 640px) { .connection-list { padding: 1.25rem 0.85rem; } .overview-actions { flex-wrap: wrap; } .overview-actions small { width: 100%; } .status-filters { max-width: 100%; overflow-x: auto; } }
 </style>
 
 {#if showWizard || resourceSetupVpn}

@@ -79,7 +79,7 @@ export function organizedConnections(
     (filter === 'idle' && !attention.has(vpn.id) && !active.has(vpn.id))
   );
   const groups = new Map<string, VpnSummary[]>();
-  for (const vpn of visible.filter((item) => item.group)) {
+  for (const vpn of visible.filter((item) => item.group && !item.favorite)) {
     const name = vpn.group as string;
     const canonical = [...groups.keys()].find((key) => key.localeCompare(name, undefined, { sensitivity: 'base' }) === 0) ?? name;
     groups.set(canonical, [...(groups.get(canonical) ?? []), vpn]);
@@ -90,7 +90,7 @@ export function organizedConnections(
   for (const name of [...groups.keys()].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }))) {
     result.push({ key: `group:${encodeURIComponent(normalized(name))}`, label: name, items: groups.get(name) ?? [], favorite: false });
   }
-  const ungrouped = visible.filter((vpn) => !vpn.group);
+  const ungrouped = visible.filter((vpn) => !vpn.group && !vpn.favorite);
   if (ungrouped.length) result.push({ key: 'ungrouped', label: 'Ungrouped', items: ungrouped, favorite: false });
   return result;
 }

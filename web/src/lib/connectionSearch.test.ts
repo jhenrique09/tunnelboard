@@ -67,8 +67,11 @@ describe('connection search', () => {
       vpn({ id: 'three', name: 'three' })
     ];
     expect(organizedConnections(items, 'all', new Set(), new Set()).map((group) => group.key)).toEqual([
-      'favorites', 'group:development', 'group:support', 'ungrouped'
+      'favorites', 'group:development', 'ungrouped'
     ]);
+    const visibleIds = organizedConnections(items, 'all', new Set(), new Set())
+      .flatMap((group) => group.items.map((item) => item.id));
+    expect(visibleIds).toEqual(['one', 'two', 'three']);
     expect(organizedConnections(items, 'attention', new Set(['two']), new Set()).flatMap((group) => group.items).map((item) => item.id)).toEqual(['two']);
   });
 });

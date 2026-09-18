@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { RouteChangeReview } from './api/types';
-import { canApplyResource, canSaveResource, initialResourceSetupStep, resourceSetupRequest } from './resourceSetup';
+import { canApplyResource, canSaveResource, initialResourceSetupStep, needsResourceSetup, resourceSetupRequest } from './resourceSetup';
 import { httpRequest } from './api/httpTransport';
 
 const destination = {
@@ -18,6 +18,11 @@ describe('first resource setup state', () => {
     expect(initialResourceSetupStep('ready_to_test', destination)).toBe(5);
     expect(initialResourceSetupStep('configured_unverified', null)).toBe(5);
     expect(initialResourceSetupStep('verified', destination)).toBe(5);
+    expect(needsResourceSetup('needs_destination')).toBe(true);
+    expect(needsResourceSetup('routes_pending')).toBe(true);
+    expect(needsResourceSetup('ready_to_test')).toBe(true);
+    expect(needsResourceSetup('configured_unverified')).toBe(false);
+    expect(needsResourceSetup('verified')).toBe(false);
   });
 
   it('keeps a named service and its proposed route explicit', () => {

@@ -8,6 +8,7 @@
   import { formatClockDuration, formatMessage, formatNumber, formatTime, t, type MessageId } from '$lib/i18n';
   import FavoriteServiceDialog from './FavoriteServiceDialog.svelte';
   import { canUseServiceAction, serviceAvailabilityMessage } from '$lib/favoriteServices';
+  import { needsResourceSetup } from '$lib/resourceSetup';
 
   let {
     vpn,
@@ -104,7 +105,7 @@
     <div><dt>{t('card_disconnects')}</dt><dd>{formatNumber(vpn.restart_count)}</dd></div>
   </dl>
 
-  {#if vpn.resource_setup.state !== 'verified'}
+  {#if needsResourceSetup(vpn.resource_setup.state)}
     <button class="setup-action" disabled={busy} onclick={() => onsetup(vpn)}>{t('resource_setup_finish')}</button>
   {/if}
 

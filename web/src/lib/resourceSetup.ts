@@ -14,6 +14,10 @@ export function initialResourceSetupStep(
   return 5;
 }
 
+export function needsResourceSetup(state: ResourceSetupState): boolean {
+  return state === 'needs_destination' || state === 'routes_pending' || state === 'ready_to_test';
+}
+
 export function resourceSetupRequest(input: {
   choice: ResourceDestinationChoice;
   value: string;

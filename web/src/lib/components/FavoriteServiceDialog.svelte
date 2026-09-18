@@ -56,41 +56,50 @@
   }
 </script>
 
-<div class="backdrop" role="presentation">
+<svelte:window onkeydown={(event) => event.key === 'Escape' && !busy && onclose()} />
+
+<div class="scrim" role="presentation">
   <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="service-dialog-title" tabindex="-1">
-  <form onsubmit={submit}>
-    <header><div><p>{t('services_eyebrow')}</p><h2 id="service-dialog-title">{service ? t('services_edit_title') : t('services_add_title')}</h2></div><button class="icon-button" type="button" aria-label={t('common_close')} onclick={onclose}><X size={17} /></button></header>
-    <label>{t('services_name')}<input required maxlength="80" bind:value={name} disabled={busy} /></label>
-    <div class="pair">
-      <label>{t('services_protocol')}<select value={protocol} onchange={(event) => changeProtocol(event.currentTarget.value as FavoriteServiceInput['protocol'])} disabled={busy}><option value="https">HTTPS</option><option value="http">HTTP</option><option value="ssh">SSH</option><option value="tcp">TCP</option></select></label>
-      <label>{t('services_port')}<input required type="number" min="1" max="65535" bind:value={port} disabled={busy} /></label>
-    </div>
-    <label>{t('services_host')}<input required maxlength="253" autocomplete="off" bind:value={host} disabled={busy} /></label>
-    {#if protocol === 'http' || protocol === 'https'}
-      <label>{t('services_path')}<input maxlength="2048" bind:value={path} disabled={busy} /></label>
-      <label>{t('services_action')}<select bind:value={action} disabled={busy}><option value="open">{t('services_open')}</option><option value="copy">{t('services_copy')}</option></select></label>
-    {/if}
-    <label class="check"><input type="checkbox" bind:checked={routingPending} disabled={busy} /> <span>{t('services_route_later')}</span></label>
-    <label class="check"><input type="checkbox" bind:checked={recurring} disabled={busy} /> <span>{t('services_recurring')}</span></label>
-    {#if recurring}<label>{t('services_frequency')}<select bind:value={interval} disabled={busy}><option value={60}>{t('services_every_minute')}</option><option value={300}>{t('services_every_five_minutes')}</option><option value={900}>{t('services_every_fifteen_minutes')}</option><option value={1800}>{t('services_every_thirty_minutes')}</option></select></label>{/if}
-    <footer><button type="button" disabled={busy} onclick={onclose}>{t('common_cancel')}</button><button class="primary" type="submit" disabled={busy}>{t('common_save_settings')}</button></footer>
-  </form>
+    <header><div><h2 id="service-dialog-title">{service ? t('services_edit_title') : t('services_add_title')}</h2><p>{t('services_dialog_description')}</p></div><button class="icon-button" type="button" aria-label={t('common_close')} disabled={busy} onclick={onclose}><X size={17} /></button></header>
+    <form onsubmit={submit}>
+      <div class="body">
+        <label class="field">{t('services_name')}<input required maxlength="80" bind:value={name} disabled={busy} /></label>
+        <div class="pair">
+          <label class="field">{t('services_protocol')}<select value={protocol} onchange={(event) => changeProtocol(event.currentTarget.value as FavoriteServiceInput['protocol'])} disabled={busy}><option value="https">HTTPS</option><option value="http">HTTP</option><option value="ssh">SSH</option><option value="tcp">TCP</option></select></label>
+          <label class="field">{t('services_port')}<input required type="number" min="1" max="65535" bind:value={port} disabled={busy} /></label>
+        </div>
+        <label class="field">{t('services_host')}<input required maxlength="253" autocomplete="off" bind:value={host} disabled={busy} /></label>
+        {#if protocol === 'http' || protocol === 'https'}
+          <label class="field">{t('services_path')}<input maxlength="2048" bind:value={path} disabled={busy} /></label>
+          <label class="field">{t('services_action')}<select bind:value={action} disabled={busy}><option value="open">{t('services_open')}</option><option value="copy">{t('services_copy')}</option></select><small>{t(action === 'open' ? 'services_action_open_help' : 'services_action_copy_help')}</small></label>
+        {/if}
+        <div class="choices">
+          <label class="check"><input type="checkbox" bind:checked={routingPending} disabled={busy} /><span><strong>{t('services_route_later')}</strong><small>{t('services_route_later_help')}</small></span></label>
+          <label class="check"><input type="checkbox" bind:checked={recurring} disabled={busy} /><span><strong>{t('services_recurring')}</strong><small>{t('services_recurring_help')}</small></span></label>
+        </div>
+        {#if recurring}<label class="field">{t('services_frequency')}<select bind:value={interval} disabled={busy}><option value={60}>{t('services_every_minute')}</option><option value={300}>{t('services_every_five_minutes')}</option><option value={900}>{t('services_every_fifteen_minutes')}</option><option value={1800}>{t('services_every_thirty_minutes')}</option></select></label>{/if}
+      </div>
+      <footer><button class="button secondary" type="button" disabled={busy} onclick={onclose}>{t('common_cancel')}</button><button class="button" type="submit" disabled={busy}>{service ? t('services_save_changes') : t('services_add_action')}</button></footer>
+    </form>
   </div>
 </div>
 
 <style>
-  .backdrop { position: fixed; z-index: 80; inset: 0; display: grid; place-items: center; padding: 1rem; background: rgb(0 0 0 / .58); }
-  .dialog { width: min(31rem, 100%); max-height: calc(100vh - 2rem); overflow: auto; padding: 1.35rem; border: 1px solid var(--line); border-radius: .9rem; background: var(--card); box-shadow: 0 1.5rem 5rem rgb(0 0 0 / .45); }
+  .scrim { position: fixed; z-index: 80; inset: 0; display: grid; place-items: center; }
+  .dialog { width: min(36rem, 100%); max-height: calc(100vh - 2rem); overflow: hidden; }
   header, footer, .pair { display: flex; gap: .8rem; }
-  header { align-items: start; justify-content: space-between; margin-bottom: 1rem; }
-  header p { margin: 0 0 .25rem; color: var(--acc); font-size: .72rem; text-transform: uppercase; }
-  h2 { font-size: 1.15rem; }
-  label { display: grid; gap: .35rem; margin-top: .8rem; color: var(--ink2); font-size: .8rem; }
-  input, select { width: 100%; min-height: 2.35rem; padding: .45rem .6rem; border: 1px solid var(--line); border-radius: .45rem; color: var(--ink); background: var(--surface); }
+  header { align-items: flex-start; justify-content: space-between; }
+  header p { margin: .35rem 0 0; color: var(--ink2); font-size: .82rem; line-height: 1.45; }
+  .body { display: grid; max-height: calc(100vh - 13rem); gap: 1rem; overflow-y: auto; }
+  .field { display: grid; gap: .4rem; color: var(--ink2); font-size: .8rem; }
+  .field small { line-height: 1.4; }
   .pair > label { flex: 1; }
-  .check { display: flex; grid-template-columns: auto 1fr; align-items: center; }
-  .check input { width: auto; min-height: auto; }
-  footer { justify-content: flex-end; margin-top: 1.3rem; }
-  footer button { padding: .55rem .85rem; }
+  .choices { display: grid; gap: .55rem; }
+  .check { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: .7rem; padding: .75rem .8rem; border: 1px solid var(--line); border-radius: 10px; background: var(--sunk); cursor: pointer; }
+  .check input { width: 1rem; height: 1rem; min-height: 0; margin: .15rem 0 0; padding: 0; accent-color: var(--acc); }
+  .check span { display: grid; gap: .2rem; }
+  .check strong { color: var(--ink); font-size: .8rem; font-weight: 500; }
+  .check small { color: var(--ink3); font-size: .74rem; line-height: 1.4; }
+  footer { justify-content: flex-end; }
   @media (max-width: 520px) { .pair { flex-direction: column; gap: 0; } }
 </style>

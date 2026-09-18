@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { X } from '@lucide/svelte';
+  import { Pencil, Play, RotateCw, Square, Trash2, X } from '@lucide/svelte';
   import { t } from '$lib/i18n';
   import type { ConnectionGroup } from '$lib/api/types';
 
@@ -17,46 +17,58 @@
 
 <svelte:window onkeydown={(event) => event.key === 'Escape' && onclose()} />
 
-<div class="backdrop" role="presentation" onclick={(event) => event.target === event.currentTarget && onclose()}>
+<div class="scrim" role="presentation">
   <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="group-manager-title" tabindex="-1">
-    <header><div><p>{t('organization_eyebrow')}</p><h2 id="group-manager-title">{t('organization_manage_groups')}</h2></div><button aria-label={t('common_close')} onclick={onclose}><X size={16} /></button></header>
-    {#if groups.length}
-      <ul>
-        {#each groups as group (group.name)}
-          <li>
-            {#if editing === group.name}
-              <label for={`rename-${encodeURIComponent(group.name)}`}>{t('organization_rename_group')}</label>
-              <div class="rename"><input id={`rename-${encodeURIComponent(group.name)}`} maxlength="64" bind:value={replacement} /><button disabled={busy || !replacement.trim()} onclick={() => onrename(group.name, replacement)}>{t('common_save_settings')}</button></div>
-            {:else}
-              <div><strong>{group.name}</strong><small>{t('organization_member_count', { count: group.count })}</small></div>
-              <div class="actions">
-                <button disabled={busy} onclick={() => onaction(group.name, 'start')}>{t('card_start')}</button>
-                <button disabled={busy} onclick={() => onaction(group.name, 'stop')}>{t('card_stop')}</button>
-                <button disabled={busy} onclick={() => onaction(group.name, 'restart')}>{t('card_restart')}</button>
-                <button disabled={busy} onclick={() => { editing = group.name; replacement = group.name; }}>{t('common_edit')}</button>
-                <button class="danger" disabled={busy} onclick={() => onremove(group.name)}>{t('organization_clear_group')}</button>
-              </div>
-            {/if}
-          </li>
-        {/each}
-      </ul>
-    {:else}<p class="empty">{t('organization_no_groups')}</p>{/if}
+    <header><div><h2 id="group-manager-title">{t('organization_manage_groups')}</h2><p>{t('organization_manage_groups_help')}</p></div><button class="icon-button" aria-label={t('common_close')} disabled={busy} onclick={onclose}><X size={16} /></button></header>
+    <div class="body">
+      {#if groups.length}
+        <ul>
+          {#each groups as group (group.name)}
+            <li>
+              {#if editing === group.name}
+                <div class="rename-copy"><strong>{group.name}</strong><small>{t('organization_member_count', { count: group.count })}</small></div>
+                <label class="rename-field" for={`rename-${encodeURIComponent(group.name)}`}><span>{t('organization_rename_group')}</span><input id={`rename-${encodeURIComponent(group.name)}`} maxlength="64" bind:value={replacement} /></label>
+                <div class="rename-actions"><button class="button secondary compact" disabled={busy} onclick={() => { editing = ''; replacement = ''; }}>{t('common_cancel')}</button><button class="button compact" disabled={busy || !replacement.trim()} onclick={() => onrename(group.name, replacement)}>{t('organization_save')}</button></div>
+              {:else}
+                <div class="group-copy"><strong>{group.name}</strong><small>{t('organization_member_count', { count: group.count })}</small></div>
+                <div class="actions">
+                  <button class="compact-action" disabled={busy} onclick={() => onaction(group.name, 'start')}><Play size={13} /> {t('card_start')}</button>
+                  <button class="compact-action" disabled={busy} onclick={() => onaction(group.name, 'stop')}><Square size={12} /> {t('card_stop')}</button>
+                  <button class="compact-action" disabled={busy} onclick={() => onaction(group.name, 'restart')}><RotateCw size={13} /> {t('card_restart')}</button>
+                  <button class="icon-action" aria-label={t('organization_rename_group')} title={t('organization_rename_group')} disabled={busy} onclick={() => { editing = group.name; replacement = group.name; }}><Pencil size={14} /></button>
+                  <button class="icon-action danger" aria-label={t('organization_clear_group')} title={t('organization_clear_group')} disabled={busy} onclick={() => onremove(group.name)}><Trash2 size={14} /></button>
+                </div>
+              {/if}
+            </li>
+          {/each}
+        </ul>
+      {:else}<div class="empty"><p>{t('organization_no_groups')}</p><small>{t('organization_no_groups_help')}</small></div>{/if}
+    </div>
+    <footer><button class="button secondary" disabled={busy} onclick={onclose}>{t('common_close')}</button></footer>
   </div>
 </div>
 
 <style>
-  .backdrop { position: fixed; z-index: 100; inset: 0; display: grid; place-items: center; padding: 1rem; background: rgba(0,0,0,.48); }
-  .dialog { width: min(46rem, 100%); max-height: min(80vh, 42rem); overflow: auto; padding: 1.5rem; border: 1px solid var(--line); border-radius: 14px; background: var(--card); }
-  header, li, .actions, .rename { display: flex; align-items: center; gap: .55rem; }
-  header { justify-content: space-between; }
-  header p { margin: 0; color: var(--ink3); font-size: .74rem; text-transform: uppercase; }
-  h2 { margin: .2rem 0 1rem; font-size: 1.25rem; }
-  ul { display: grid; gap: .6rem; padding: 0; list-style: none; }
-  li { justify-content: space-between; padding: .8rem; border: 1px solid var(--line); border-radius: 10px; }
-  li > div:first-child { display: grid; gap: .2rem; }
-  small, .empty, label { color: var(--ink3); font-size: .78rem; }
-  button { padding: .4rem .6rem; border: 1px solid var(--line2); border-radius: 7px; color: var(--ink2); background: transparent; }
-  button.danger { color: var(--danger); }
-  input { min-width: 14rem; padding: .5rem; border: 1px solid var(--line2); border-radius: 7px; color: var(--ink); background: var(--sunk); }
-  @media (max-width: 700px) { li { align-items: stretch; flex-direction: column; } .actions { flex-wrap: wrap; } }
+  .scrim { position: fixed; z-index: 100; inset: 0; display: grid; place-items: center; }
+  .dialog { width: min(38rem, 100%); max-height: min(82vh, 42rem); overflow: hidden; }
+  header { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; }
+  header p { margin: .35rem 0 0; color: var(--ink2); font-size: .82rem; line-height: 1.45; }
+  .body { max-height: 29rem; overflow-y: auto; }
+  ul { display: grid; gap: .6rem; margin: 0; padding: 0; list-style: none; }
+  li { display: grid; grid-template-columns: minmax(8rem, 1fr) auto; align-items: center; gap: .8rem; padding: .8rem; border: 1px solid var(--line); border-radius: 10px; }
+  .group-copy, .rename-copy { display: grid; min-width: 0; gap: .2rem; }
+  .group-copy strong, .rename-copy strong { overflow: hidden; color: var(--ink); font-size: .84rem; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+  small { color: var(--ink3); font-size: .75rem; line-height: 1.4; }
+  .actions, .rename-actions { display: flex; align-items: center; justify-content: flex-end; gap: .3rem; }
+  .compact-action, .icon-action { display: inline-flex; min-height: 1.9rem; align-items: center; justify-content: center; gap: .35rem; padding: 0 .55rem; border: 1px solid var(--line); border-radius: 8px; color: var(--ink2); background: transparent; font-size: .75rem; }
+  .icon-action { width: 1.9rem; padding: 0; }
+  .compact-action:hover:not(:disabled), .icon-action:hover:not(:disabled) { color: var(--ink); border-color: var(--ink3); }
+  .icon-action.danger { color: var(--danger); }
+  .rename-field { display: grid; gap: .35rem; }
+  .rename-field span { color: var(--ink2); font-size: .78rem; }
+  .compact { min-height: 2rem; padding: .4rem .7rem; font-size: .78rem; }
+  .empty { display: grid; min-height: 7rem; place-items: center; align-content: center; gap: .35rem; text-align: center; }
+  .empty p { margin: 0; color: var(--ink2); font-size: .86rem; }
+  footer { display: flex; justify-content: flex-end; }
+  @media (max-width: 700px) { li { grid-template-columns: 1fr; } .actions, .rename-actions { justify-content: flex-start; flex-wrap: wrap; } }
 </style>
