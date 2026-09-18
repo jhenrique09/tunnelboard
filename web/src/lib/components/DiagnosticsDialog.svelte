@@ -297,11 +297,16 @@
     {#if view === 'guided'}
       <div class="guided">
         <section class="guided-form">
-          <p>{t('diagnostics_guided_description')}</p>
+          <p class="guided-intro" id="guided-description">{t('diagnostics_guided_description')}</p>
           <div class="guided-fields">
             <label>
               <span>{t('diagnostics_destination')}</span>
-              <input bind:value={destination} placeholder="service.example.com" autocomplete="off" />
+              <input
+                bind:value={destination}
+                placeholder="service.example.com"
+                autocomplete="off"
+                aria-describedby="guided-description"
+              />
             </label>
             {#if needsSeparatePort(destination)}
               <label class="port-field">
@@ -360,8 +365,6 @@
                 {t(actionMessages[guidedResult.primary_action.kind])}
               </button>
             {/if}
-          {:else if !guidedError}
-            <p class="placeholder">{t('diagnostics_guided_description')}</p>
           {/if}
         </section>
       </div>
@@ -438,8 +441,8 @@
   .tool-tabs button { padding: 0.4rem 0.7rem; border: 0; border-radius: 8px; color: var(--ink2); background: transparent; }
   .tool-tabs button.active { color: var(--acc); background: var(--acc-soft); }
   .guided { min-height: 0; overflow: auto; }
-  .guided-form { padding: 1.1rem 1.75rem 1.25rem; border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--sunk) 45%, var(--card)); }
-  .guided-form > p { margin: 0 0 0.85rem; color: var(--ink2); }
+  .guided-form { padding: 1.25rem 1.75rem 1.35rem; border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--sunk) 45%, var(--card)); }
+  .guided-intro { max-width: 42rem; margin: 0 0 1rem; color: var(--ink3); font-size: 0.82rem; line-height: 1.5; text-wrap: pretty; }
   .guided-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(10rem, 0.35fr) auto; align-items: end; gap: 0.8rem; }
   .guided-fields label { min-width: 0; }
   .guided-result { max-width: 62rem; margin: 0 auto; padding: 1.25rem 1.75rem 1.75rem; }

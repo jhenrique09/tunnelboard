@@ -649,7 +649,7 @@
   "diagnostics_empty": "Command output will appear in this section.",
   "diagnostics_guided": "Guided check",
   "diagnostics_advanced": "Advanced tools",
-  "diagnostics_guided_description": "Enter a destination. TunnelBoard will check its route, VPN connection, and access from this computer.",
+  "diagnostics_guided_description": "Enter a destination to check its route, VPN connection, and access from this computer.",
   "diagnostics_destination": "Domain, IP address, or HTTP(S) URL",
   "diagnostics_port": "TCP port",
   "diagnostics_port_optional": "Optional for a domain or IP address",
