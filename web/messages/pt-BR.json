@@ -649,7 +649,7 @@
   "diagnostics_empty": "O resultado do comando será exibido nesta seção.",
   "diagnostics_guided": "Verificação guiada",
   "diagnostics_advanced": "Ferramentas avançadas",
-  "diagnostics_guided_description": "Verifique, em ordem, a rota salva, o roteamento instalado, o contêiner VPN e o caminho do host.",
+  "diagnostics_guided_description": "Informe um destino. O TunnelBoard verificará a rota, a conexão VPN e o acesso por este computador.",
   "diagnostics_destination": "Domínio, endereço IP ou URL HTTP(S)",
   "diagnostics_port": "Porta TCP",
   "diagnostics_port_optional": "Opcional para domínio ou endereço IP",
