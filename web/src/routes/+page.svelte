@@ -1656,11 +1656,11 @@
                   <label class="search-field">
                     <Search size={15} />
                     <span class="sr-only">{t('organization_search')}</span>
-                    <input bind:value={searchQuery} placeholder={t('organization_search_placeholder')} />
+                    <input bind:value={searchQuery} type="search" placeholder={t('organization_search_placeholder')} />
                     {#if searchQuery}<button aria-label={t('organization_clear_search')} onclick={() => (searchQuery = '')}><X size={14} /></button>{/if}
                   </label>
                   <div class="organization-toolbar-actions">
-                    <div class="status-filters" aria-label={t('organization_status_filter')}>
+                    <div class="status-filters" role="group" aria-label={t('organization_status_filter')}>
                       {#each statusFilters as filter}
                         <button class:active={statusFilter === filter.key} aria-pressed={statusFilter === filter.key} onclick={() => (statusFilter = filter.key)}>{t(filter.label)}</button>
                       {/each}
@@ -1712,7 +1712,6 @@
                         class="connection-group card-group"
                         class:favorite-group={group.key === 'favorites'}
                         class:ungrouped={group.key === 'ungrouped'}
-                        class:collapsed={collapsedOrganizationGroups[group.key]}
                         aria-labelledby={`group-${group.key}`}
                       >
                         <h2 class:open={!collapsedOrganizationGroups[group.key]}>
@@ -1963,23 +1962,26 @@
   .banner.success strong { color: var(--ok); }
   .connections-workspace { display: flex; min-height: calc(100vh - 3.75rem); align-items: stretch; }
   .connection-list { min-width: 0; flex: 1; padding: 1.625rem 1.625rem 1.875rem; }
-  .organization-toolbar { display: grid; grid-template-columns: minmax(18rem, 1fr) auto; align-items: stretch; gap: .55rem; margin: 1rem 0 1.25rem; padding: .4rem; border: 1px solid var(--line); border-radius: 12px; background: color-mix(in srgb, var(--card) 72%, transparent); }
-  .search-field { display: flex; width: 100%; min-width: 0; min-height: 2.4rem; align-items: center; gap: .5rem; padding: .3rem .65rem; border: 0; border-radius: 8px; color: var(--ink3); background: var(--sunk); transition: box-shadow .15s ease, background .15s ease; }
-  .search-field:focus-within { background: var(--card); box-shadow: 0 0 0 2px var(--acc-soft); }
-  .search-field input { min-width: 0; min-height: 1.6rem; flex: 1; padding: 0; border: 0; outline: 0; color: var(--ink); background: transparent; }
-  .search-field button { display: grid; padding: .1rem; border: 0; place-items: center; color: var(--ink3); background: transparent; }
-  .organization-toolbar-actions { display: flex; min-width: 0; align-items: stretch; justify-content: flex-end; gap: .55rem; }
-  .status-filters { display: flex; min-height: 2.4rem; flex: 0 0 auto; align-items: center; gap: .2rem; padding: .2rem; border-radius: 8px; background: var(--sunk); }
-  .status-filters button { min-height: 2rem; padding: .35rem .62rem; border: 0; border-radius: 6px; color: var(--ink2); background: transparent; font-size: .76rem; transition: color .15s ease, background .15s ease, box-shadow .15s ease; }
-  .status-filters button:hover:not(.active) { color: var(--ink); background: color-mix(in srgb, var(--card) 55%, transparent); }
-  .status-filters button.active { color: var(--ink); background: var(--card); box-shadow: 0 0 0 1px var(--line); }
-  .manage-groups { display: inline-flex; min-height: 2.4rem; flex: 0 0 auto; align-items: center; gap: .45rem; padding: .4rem .75rem; border: 0; border-radius: 8px; color: var(--ink); background: var(--sunk); font-size: .76rem; font-weight: 500; white-space: nowrap; transition: color .15s ease, background .15s ease; }
-  .manage-groups:hover { color: var(--acc); background: var(--acc-soft); }
+  .organization-toolbar { display: grid; grid-template-columns: minmax(18rem, 1fr) auto; align-items: stretch; gap: .65rem; min-height: 3.45rem; margin: 1rem 0 1.25rem; padding: .42rem; border: 1px solid var(--line); border-radius: 14px; background: var(--sunk); box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 4%, transparent); }
+  .search-field { display: flex; width: 100%; min-width: 0; min-height: 2.55rem; align-items: center; gap: .55rem; padding: .3rem .42rem .3rem .72rem; border: 1px solid var(--line); border-radius: 10px; color: var(--ink3); background: var(--card); transition: border-color .15s ease, box-shadow .15s ease, color .15s ease; }
+  .search-field:focus-within { border-color: color-mix(in srgb, var(--acc) 58%, var(--line)); color: var(--acc); box-shadow: 0 0 0 3px var(--acc-soft); }
+  .search-field input { min-width: 0; min-height: 1.7rem; flex: 1; padding: 0; border: 0; outline: 0; color: var(--ink); background: transparent; box-shadow: none; }
+  .search-field input::-webkit-search-cancel-button { display: none; }
+  .search-field input::placeholder { color: var(--ink3); opacity: .9; }
+  .search-field button { display: grid; width: 1.75rem; height: 1.75rem; flex: 0 0 auto; padding: 0; border: 0; border-radius: 7px; place-items: center; color: var(--ink3); background: transparent; transition: color .15s ease, background .15s ease; }
+  .search-field button:hover { color: var(--ink); background: var(--sunk); }
+  .search-field button:focus-visible { outline: 2px solid var(--acc); outline-offset: 1px; }
+  .organization-toolbar-actions { display: flex; min-width: 0; align-items: stretch; justify-content: flex-end; gap: .65rem; }
+  .status-filters { display: flex; min-height: 2.55rem; flex: 0 0 auto; align-items: center; gap: .18rem; padding: .22rem; border: 1px solid var(--line); border-radius: 10px; background: var(--card); }
+  .status-filters button { min-width: 3.55rem; min-height: 2rem; padding: .35rem .66rem; border: 0; border-radius: 7px; color: var(--ink2); background: transparent; font-size: .76rem; font-weight: 500; transition: color .15s ease, background .15s ease, box-shadow .15s ease; }
+  .status-filters button:hover:not(.active) { color: var(--ink); background: var(--sunk); }
+  .status-filters button.active { color: var(--acc); background: var(--acc-soft); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--acc) 18%, transparent); }
+  .status-filters button:focus-visible { outline: 2px solid var(--acc); outline-offset: 1px; }
+  .manage-groups { display: inline-flex; min-height: 2.55rem; flex: 0 0 auto; align-items: center; justify-content: center; gap: .48rem; padding: .4rem .82rem; border: 1px solid var(--line); border-radius: 10px; color: var(--ink2); background: var(--card); font-size: .76rem; font-weight: 500; white-space: nowrap; transition: border-color .15s ease, color .15s ease, background .15s ease, box-shadow .15s ease; }
+  .manage-groups:hover { border-color: color-mix(in srgb, var(--acc) 38%, var(--line)); color: var(--acc); background: var(--acc-soft); }
   .manage-groups:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
   .connection-group h2 { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: .75rem; }
-  .connection-group.card-group { overflow: hidden; border: 1px solid var(--line); border-radius: 14px; background: color-mix(in srgb, var(--card) 78%, transparent); box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 5%, transparent); transition: border-color .15s ease, box-shadow .15s ease, transform .15s ease; }
-  .connection-group.card-group:hover { border-color: var(--line2); box-shadow: 0 4px 14px color-mix(in srgb, var(--ink) 7%, transparent); }
-  .connection-group.card-group.collapsed:hover { transform: translateY(-1px); }
+  .connection-group.card-group { overflow: hidden; border: 1px solid var(--line); border-radius: 14px; background: color-mix(in srgb, var(--card) 78%, transparent); box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 5%, transparent); }
   .connection-group.card-group:has(:global(.settings-menu[open])) { position: relative; z-index: 10; overflow: visible; }
   .connection-group.card-group > h2 { margin: 0; padding: .42rem; background: color-mix(in srgb, var(--sunk) 72%, transparent); }
   .connection-group.card-group > h2.open { border-bottom: 1px solid var(--line); }
@@ -2007,10 +2009,8 @@
   .connection-group + .connection-group { margin-top: .8rem; }
   .connection-group > h2 { margin: 0 0 0.5rem; color: var(--ink3); font-size: 0.78rem; font-weight: 500; letter-spacing: 0; }
   .connection-group > h2 > .group-toggle { display: flex; width: 100%; min-width: 0; min-height: 2.2rem; align-items: center; gap: .5rem; margin: 0; padding: .28rem .42rem; overflow: hidden; border: 0; border-radius: 9px; color: var(--ink); background: transparent; font: inherit; text-align: left; white-space: nowrap; cursor: pointer; }
-  .connection-group > h2 > .group-toggle:hover { background: color-mix(in srgb, var(--card) 72%, transparent); }
   .connection-group > h2 > .group-toggle:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
-  .group-chevron { display: grid; flex: 0 0 auto; place-items: center; color: var(--ink3); transition: color .15s ease; }
-  .group-toggle:hover .group-chevron { color: var(--ink); }
+  .group-chevron { display: grid; flex: 0 0 auto; place-items: center; color: var(--ink3); }
   .group-icon { display: grid; width: 1.85rem; height: 1.85rem; flex: 0 0 auto; place-items: center; border-radius: 8px; color: var(--acc); background: var(--acc-soft); }
   .group-icon :global(svg) { fill-opacity: .16; }
   .favorite-group .group-icon { color: var(--warn); background: color-mix(in srgb, var(--warn) 11%, transparent); }
@@ -2033,8 +2033,9 @@
   @media (max-width: 980px) { .connections-workspace { flex-direction: column; } }
   @media (max-width: 700px) { .connection-group > h2 { grid-template-columns: minmax(0, 1fr); gap: .25rem; } .group-actions { width: 100%; padding: .3rem .42rem 0; border-top: 1px solid var(--line); border-left: 0; } .connection-group > h2 .group-actions button { flex: 1; } }
   @media (max-width: 480px) { .connection-group > h2 .group-actions button > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; } }
-  @media (max-width: 820px) { .organization-toolbar { grid-template-columns: minmax(0, 1fr); } .organization-toolbar-actions { width: 100%; flex-wrap: wrap; justify-content: space-between; } }
+  @media (max-width: 820px) { .organization-toolbar { grid-template-columns: minmax(0, 1fr); } .organization-toolbar-actions { width: 100%; justify-content: space-between; } .status-filters { flex: 1; } .status-filters button { min-width: 0; flex: 1; } }
   @media (max-width: 640px) { .connection-list { padding: 1.25rem 0.85rem; } .overview-actions { flex-wrap: wrap; } .overview-actions small { width: 100%; } .status-filters { max-width: 100%; overflow-x: auto; } }
+  @media (max-width: 520px) { .organization-toolbar-actions { display: grid; grid-template-columns: minmax(0, 1fr); } .manage-groups { width: 100%; } }
 </style>
 
 {#if showWizard || resourceSetupVpn}
