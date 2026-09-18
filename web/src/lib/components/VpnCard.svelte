@@ -2,7 +2,7 @@
   // SPDX-FileCopyrightText: 2026 José Henrique
   // SPDX-License-Identifier: GPL-3.0-or-later
 
-  import { Bug, FileText, FolderPen, MoreVertical, Pencil, Play, RotateCw, Route as RouteIcon, Square, Star, Trash2, Wrench } from '@lucide/svelte';
+  import { Bug, FileText, FolderPlus, MoreVertical, Pencil, Play, RotateCw, Route as RouteIcon, Square, Star, Trash2, Wrench } from '@lucide/svelte';
   import type { VpnSummary } from '$lib/api/types';
   import {
     authPrompt,
@@ -156,7 +156,7 @@
       <div class="menu" role="menu">
         {#if needsResourceSetup(vpn.resource_setup.state)}<button role="menuitem" disabled={busy} onclick={(event) => { closeMenu(event); onsetup(vpn); }}><Wrench size={15} /> {t('resource_setup_finish')}</button>{/if}
         <button role="menuitem" disabled={busy} onclick={(event) => { closeMenu(event); onfavorite(vpn); }}><Star size={15} fill={vpn.favorite ? 'currentColor' : 'none'} /> {vpn.favorite ? t('organization_unfavorite') : t('organization_favorite')}</button>
-        <button role="menuitem" disabled={busy} onclick={(event) => { closeMenu(event); onorganize(vpn); }}><FolderPen size={15} /> {t('organization_edit')}</button>
+        <button role="menuitem" disabled={busy} onclick={(event) => { closeMenu(event); onorganize(vpn); }}><FolderPlus size={15} /> {t('organization_group_action')}</button>
         <button role="menuitem" disabled={!runtimeAvailable || busy || vpn.status !== 'stopped'} title={vpn.status !== 'stopped' ? t('card_stop_before_edit') : undefined} onclick={(event) => { closeMenu(event); onconfigure(vpn); }}><Pencil size={15} /> {t('card_edit')}</button>
         <button role="menuitem" disabled={!runtimeAvailable || busy} onclick={(event) => { closeMenu(event); onlogs(vpn); }}><FileText size={15} /> {t('card_view_logs')}</button>
         <button role="menuitem" disabled={!runtimeAvailable || busy || !isContainerRunning(vpn)} title={!isContainerRunning(vpn) ? t('card_debug_running_only') : undefined} onclick={(event) => { closeMenu(event); ondebug(vpn); }}><Bug size={15} /> {t('card_debug')}</button>

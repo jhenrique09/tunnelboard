@@ -804,6 +804,7 @@
   "organization_group": "Working group",
   "organization_group_help": "Choose an existing group or type a new name. Leave blank for no group.",
   "organization_edit": "Organize connection",
+  "organization_group_action": "Assign group",
   "organization_dialog_description": "Choose where {name} appears in the connection list.",
   "organization_save": "Save",
   "organization_search": "Search connections",

@@ -804,6 +804,7 @@
   "organization_group": "Grupo de trabalho",
   "organization_group_help": "Escolha um grupo existente ou digite um novo nome. Deixe em branco para não usar grupo.",
   "organization_edit": "Organizar conexão",
+  "organization_group_action": "Agrupar",
   "organization_dialog_description": "Escolha onde {name} aparece na lista de conexões.",
   "organization_save": "Salvar",
   "organization_search": "Pesquisar conexões",

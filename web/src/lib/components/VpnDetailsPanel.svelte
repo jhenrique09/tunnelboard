@@ -2,7 +2,7 @@
   // SPDX-FileCopyrightText: 2026 José Henrique
   // SPDX-License-Identifier: GPL-3.0-or-later
 
-  import { Bug, FolderPen, ScrollText, Settings, Trash2, X } from '@lucide/svelte';
+  import { Bug, FolderPlus, ScrollText, Settings, Trash2, X } from '@lucide/svelte';
   import type { FavoriteService, FavoriteServiceInput, VpnSummary } from '$lib/api/types';
   import { authPrompt, healthLabel, isReconnecting, pendingOperatorSignIn } from '$lib/vpnTypes';
   import { formatClockDuration, formatMessage, formatNumber, formatTime, t, type MessageId } from '$lib/i18n';
@@ -165,7 +165,7 @@
   <div class="spacer"></div>
   <div class="footer-actions" role="group" aria-label={t('card_connection_actions')}>
     <div class="action-grid">
-      <button disabled={busy} onclick={() => onorganize(vpn)}><FolderPen size={15} /><span>{t('organization_edit')}</span></button>
+      <button disabled={busy} onclick={() => onorganize(vpn)}><FolderPlus size={15} /><span>{t('organization_group_action')}</span></button>
       <button disabled={!runtimeAvailable || busy || vpn.status !== 'stopped'} title={vpn.status !== 'stopped' ? t('card_stop_before_edit') : undefined} onclick={() => onconfigure(vpn)}><Settings size={15} /><span>{t('card_open_settings')}</span></button>
       <button disabled={!runtimeAvailable || busy} onclick={() => onlogs(vpn)}><ScrollText size={15} /><span>{t('card_view_logs')}</span></button>
       <button disabled={!runtimeAvailable || busy || !vpn.container_running} title={!vpn.container_running ? t('card_debug_running_only') : undefined} onclick={() => ondebug(vpn)}><Bug size={15} /><span>{t('card_debug_short')}</span></button>
