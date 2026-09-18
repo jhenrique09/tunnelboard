@@ -4,7 +4,7 @@
 
   import { onMount } from 'svelte';
   import { windowDragRegion } from '$lib/windowDragRegion';
-  import { ChevronDown, ChevronRight, Download, FolderCog, Info, Network, Play, Plus, RefreshCw, RotateCw, Route as RouteIcon, Search, Settings, Square, Upload, Wrench, X } from '@lucide/svelte';
+  import { ChevronDown, ChevronRight, Download, Folder, FolderCog, Info, Inbox, Network, Play, Plus, RefreshCw, RotateCw, Route as RouteIcon, Search, Settings, Square, Star, Upload, Wrench, X } from '@lucide/svelte';
   import { TunnelBoardClient } from '$lib/api/client';
   import type {
     AuthChallenge,
@@ -1708,16 +1708,34 @@
                       {@const startableCount = group.items.filter(canStart).length}
                       {@const stoppableCount = group.items.filter(canStop).length}
                       {@const restartableCount = group.items.filter(canRestart).length}
-                      <section class="connection-group" class:card-group={group.key.startsWith('group:') || group.key === 'ungrouped'} aria-labelledby={`group-${group.key}`}>
-                        <h2 id={`group-${group.key}`} class:open={!collapsedOrganizationGroups[group.key]}>
+                      <section
+                        class="connection-group card-group"
+                        class:favorite-group={group.key === 'favorites'}
+                        class:ungrouped={group.key === 'ungrouped'}
+                        class:collapsed={collapsedOrganizationGroups[group.key]}
+                        aria-labelledby={`group-${group.key}`}
+                      >
+                        <h2 class:open={!collapsedOrganizationGroups[group.key]}>
                           <button
                             class="group-toggle"
                             aria-expanded={!collapsedOrganizationGroups[group.key]}
                             aria-controls={`rows-${group.key}`}
                             onclick={() => toggleOrganizationGroup(group.key)}
                           >
-                            {#if !collapsedOrganizationGroups[group.key]}<ChevronDown size={14} />{:else}<ChevronRight size={14} />{/if}
-                            {group.key === 'favorites' ? t('organization_favorites') : group.key === 'ungrouped' ? t('organization_ungrouped') : group.label} ({group.items.length})
+                            <span class="group-chevron" aria-hidden="true">
+                              {#if !collapsedOrganizationGroups[group.key]}<ChevronDown size={15} />{:else}<ChevronRight size={15} />{/if}
+                            </span>
+                            <span class="group-icon" aria-hidden="true">
+                              {#if group.key === 'favorites'}
+                                <Star size={15} fill="currentColor" />
+                              {:else if group.key === 'ungrouped'}
+                                <Inbox size={15} />
+                              {:else}
+                                <Folder size={15} fill="currentColor" />
+                              {/if}
+                            </span>
+                            <span class="group-name" id={`group-${group.key}`}>{group.key === 'favorites' ? t('organization_favorites') : group.key === 'ungrouped' ? t('organization_ungrouped') : group.label}</span>
+                            <span class="group-count">{group.items.length}</span>
                           </button>
                           {#if group.key.startsWith('group:') && (startableCount || stoppableCount || restartableCount)}
                             <span class="group-actions" role="group" aria-label={t('organization_group_actions', { group: group.label })}>
@@ -1958,19 +1976,21 @@
   .manage-groups { display: inline-flex; min-height: 2.4rem; flex: 0 0 auto; align-items: center; gap: .45rem; padding: .4rem .75rem; border: 0; border-radius: 8px; color: var(--ink); background: var(--sunk); font-size: .76rem; font-weight: 500; white-space: nowrap; transition: color .15s ease, background .15s ease; }
   .manage-groups:hover { color: var(--acc); background: var(--acc-soft); }
   .manage-groups:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
-  .connection-group h2 { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }
-  .connection-group.card-group { overflow: hidden; border: 1px solid var(--line); border-radius: 12px; background: color-mix(in srgb, var(--card) 55%, transparent); }
+  .connection-group h2 { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: .75rem; }
+  .connection-group.card-group { overflow: hidden; border: 1px solid var(--line); border-radius: 14px; background: color-mix(in srgb, var(--card) 78%, transparent); box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 5%, transparent); transition: border-color .15s ease, box-shadow .15s ease, transform .15s ease; }
+  .connection-group.card-group:hover { border-color: var(--line2); box-shadow: 0 4px 14px color-mix(in srgb, var(--ink) 7%, transparent); }
+  .connection-group.card-group.collapsed:hover { transform: translateY(-1px); }
   .connection-group.card-group:has(:global(.settings-menu[open])) { position: relative; z-index: 10; overflow: visible; }
-  .connection-group.card-group > h2 { margin: 0; padding: .55rem .65rem; background: var(--sunk); }
+  .connection-group.card-group > h2 { margin: 0; padding: .42rem; background: color-mix(in srgb, var(--sunk) 72%, transparent); }
   .connection-group.card-group > h2.open { border-bottom: 1px solid var(--line); }
-  .connection-group.card-group > .rows { padding: .25rem; }
-  .group-actions { display: inline-flex; flex: 0 0 auto; align-items: center; gap: .35rem; }
-  .connection-group > h2 .group-actions button { display: inline-flex; min-width: 2.1rem; min-height: 1.9rem; align-items: center; justify-content: center; gap: .3rem; margin: 0; padding: .3rem .5rem; border: 1px solid var(--line2); border-radius: 7px; color: var(--ink2); background: var(--card); font-size: .7rem; font-weight: 500; white-space: nowrap; }
+  .connection-group.card-group > .rows { padding: .35rem .42rem .42rem; }
+  .group-actions { display: inline-flex; flex: 0 0 auto; align-items: center; gap: .28rem; padding-left: .42rem; border-left: 1px solid var(--line); }
+  .connection-group > h2 .group-actions button { display: inline-flex; min-width: 2.1rem; min-height: 2rem; align-items: center; justify-content: center; gap: .35rem; margin: 0; padding: .32rem .55rem; border: 1px solid transparent; border-radius: 8px; color: var(--ink2); background: transparent; font-size: .72rem; font-weight: 500; white-space: nowrap; transition: border-color .15s ease, color .15s ease, background .15s ease; }
   .connection-group > h2 .group-actions button.start { color: var(--acc); background: var(--acc-soft); }
-  .connection-group > h2 .group-actions button:hover:not(:disabled) { border-color: var(--ink3); color: var(--ink); background: var(--card); }
+  .connection-group > h2 .group-actions button:hover:not(:disabled) { border-color: var(--line2); color: var(--ink); background: var(--card); }
   .connection-group > h2 .group-actions button:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
   .connection-group > h2 .group-actions button:disabled { opacity: .45; }
-  .connection-group > h2 .group-actions small { display: inline-grid; min-width: 1rem; height: 1rem; padding: 0 .2rem; place-items: center; border-radius: 999px; color: var(--ink3); background: var(--sunk); font-size: .62rem; line-height: 1; }
+  .connection-group > h2 .group-actions small { display: inline-grid; min-width: 1rem; height: 1rem; padding: 0 .2rem; place-items: center; border-radius: 999px; color: var(--ink3); background: color-mix(in srgb, var(--ink) 8%, transparent); font-size: .62rem; line-height: 1; }
   .result-count, .empty-search { color: var(--ink3); font-size: .8rem; }
   .search-result > small { display: block; margin: .15rem .85rem 0; color: var(--acc); font-size: .72rem; }
   .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
@@ -1983,12 +2003,20 @@
   .route-guidance button:hover { color: var(--ink); }
   .route-guidance { display: flex; align-items: center; gap: 0.5rem; margin-top: 0.65rem; color: var(--warn); font-size: 0.76rem; }
   .route-guidance button { color: var(--acc); }
-  .groups { margin-top: 1.55rem; }
-  .connection-group + .connection-group { margin-top: 1.45rem; }
+  .groups { margin-top: 1.3rem; }
+  .connection-group + .connection-group { margin-top: .8rem; }
   .connection-group > h2 { margin: 0 0 0.5rem; color: var(--ink3); font-size: 0.78rem; font-weight: 500; letter-spacing: 0; }
-  .connection-group > h2 > .group-toggle { display: inline-flex; min-width: 0; align-items: center; gap: 0.2rem; margin-left: -0.2rem; padding: 0.1rem 0.2rem; overflow: hidden; border: 0; border-radius: 5px; color: inherit; background: transparent; font: inherit; text-overflow: ellipsis; white-space: nowrap; }
-  .connection-group > h2 > .group-toggle:hover { color: var(--ink); background: var(--sunk); }
+  .connection-group > h2 > .group-toggle { display: flex; width: 100%; min-width: 0; min-height: 2.2rem; align-items: center; gap: .5rem; margin: 0; padding: .28rem .42rem; overflow: hidden; border: 0; border-radius: 9px; color: var(--ink); background: transparent; font: inherit; text-align: left; white-space: nowrap; cursor: pointer; }
+  .connection-group > h2 > .group-toggle:hover { background: color-mix(in srgb, var(--card) 72%, transparent); }
   .connection-group > h2 > .group-toggle:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
+  .group-chevron { display: grid; flex: 0 0 auto; place-items: center; color: var(--ink3); transition: color .15s ease; }
+  .group-toggle:hover .group-chevron { color: var(--ink); }
+  .group-icon { display: grid; width: 1.85rem; height: 1.85rem; flex: 0 0 auto; place-items: center; border-radius: 8px; color: var(--acc); background: var(--acc-soft); }
+  .group-icon :global(svg) { fill-opacity: .16; }
+  .favorite-group .group-icon { color: var(--warn); background: color-mix(in srgb, var(--warn) 11%, transparent); }
+  .ungrouped .group-icon { color: var(--ink3); background: color-mix(in srgb, var(--ink) 7%, transparent); }
+  .group-name { min-width: 0; overflow: hidden; font-size: .84rem; font-weight: 600; letter-spacing: -.005em; text-overflow: ellipsis; }
+  .group-count { display: inline-grid; min-width: 1.45rem; height: 1.35rem; padding: 0 .38rem; place-items: center; border: 1px solid var(--line); border-radius: 999px; color: var(--ink2); background: var(--card); font-size: .68rem; font-weight: 600; }
   .rows { display: flex; flex-direction: column; gap: 2px; }
   .application-menu { position: relative; }
   .application-menu summary { display: grid; width: 2rem; height: 2rem; place-items: center; border: 0; border-radius: 8px; color: var(--ink); background: transparent; cursor: pointer; list-style: none; }
@@ -2003,7 +2031,8 @@
   .menu-separator { height: 1px; margin: 0.3rem 0; background: var(--line); }
   @media (prefers-reduced-motion: reduce) { .operation-banner > span { animation: none; } }
   @media (max-width: 980px) { .connections-workspace { flex-direction: column; } }
-  @media (max-width: 700px) { .connection-group > h2 { align-items: flex-start; flex-wrap: wrap; } .group-actions { margin-left: 1rem; } .connection-group > h2 .group-actions button > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; } }
+  @media (max-width: 700px) { .connection-group > h2 { grid-template-columns: minmax(0, 1fr); gap: .25rem; } .group-actions { width: 100%; padding: .3rem .42rem 0; border-top: 1px solid var(--line); border-left: 0; } .connection-group > h2 .group-actions button { flex: 1; } }
+  @media (max-width: 480px) { .connection-group > h2 .group-actions button > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; } }
   @media (max-width: 820px) { .organization-toolbar { grid-template-columns: minmax(0, 1fr); } .organization-toolbar-actions { width: 100%; flex-wrap: wrap; justify-content: space-between; } }
   @media (max-width: 640px) { .connection-list { padding: 1.25rem 0.85rem; } .overview-actions { flex-wrap: wrap; } .overview-actions small { width: 100%; } .status-filters { max-width: 100%; overflow-x: auto; } }
 </style>
