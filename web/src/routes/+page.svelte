@@ -1708,7 +1708,7 @@
                       {@const startableCount = group.items.filter(canStart).length}
                       {@const stoppableCount = group.items.filter(canStop).length}
                       {@const restartableCount = group.items.filter(canRestart).length}
-                      <section class="connection-group" class:managed-group={group.key.startsWith('group:')} aria-labelledby={`group-${group.key}`}>
+                      <section class="connection-group" class:card-group={group.key.startsWith('group:') || group.key === 'ungrouped'} aria-labelledby={`group-${group.key}`}>
                         <h2 id={`group-${group.key}`} class:open={!collapsedOrganizationGroups[group.key]}>
                           <button
                             class="group-toggle"
@@ -1958,10 +1958,10 @@
   .manage-groups:hover { border-color: color-mix(in srgb, var(--acc) 55%, var(--line2)); color: var(--acc); background: var(--acc-soft); }
   .manage-groups:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
   .connection-group h2 { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }
-  .connection-group.managed-group { overflow: hidden; border: 1px solid var(--line); border-radius: 12px; background: color-mix(in srgb, var(--card) 55%, transparent); }
-  .connection-group.managed-group > h2 { margin: 0; padding: .55rem .65rem; background: var(--sunk); }
-  .connection-group.managed-group > h2.open { border-bottom: 1px solid var(--line); }
-  .connection-group.managed-group > .rows { padding: .25rem; }
+  .connection-group.card-group { overflow: hidden; border: 1px solid var(--line); border-radius: 12px; background: color-mix(in srgb, var(--card) 55%, transparent); }
+  .connection-group.card-group > h2 { margin: 0; padding: .55rem .65rem; background: var(--sunk); }
+  .connection-group.card-group > h2.open { border-bottom: 1px solid var(--line); }
+  .connection-group.card-group > .rows { padding: .25rem; }
   .group-actions { display: inline-flex; flex: 0 0 auto; align-items: center; gap: .35rem; }
   .connection-group > h2 .group-actions button { display: inline-flex; min-width: 2.1rem; min-height: 1.9rem; align-items: center; justify-content: center; gap: .3rem; margin: 0; padding: .3rem .5rem; border: 1px solid var(--line2); border-radius: 7px; color: var(--ink2); background: var(--card); font-size: .7rem; font-weight: 500; white-space: nowrap; }
   .connection-group > h2 .group-actions button.start { color: var(--acc); background: var(--acc-soft); }
