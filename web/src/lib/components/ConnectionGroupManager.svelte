@@ -36,7 +36,7 @@
             <li class:editing={editing === group.name}>
               {#if editing === group.name}
                 <div class="rename-copy"><strong>{group.name}</strong><small>{t('organization_member_count', { count: group.count })}</small></div>
-                <label class="rename-field" for={`rename-${encodeURIComponent(group.name)}`}><span>{t('organization_rename_group')}</span><input id={`rename-${encodeURIComponent(group.name)}`} maxlength="64" bind:value={replacement} onblur={() => (replacement = normalizeGroupName(replacement))} /></label>
+                <div class="rename-field"><input aria-label={t('organization_rename_group')} id={`rename-${encodeURIComponent(group.name)}`} maxlength="64" bind:value={replacement} onblur={() => (replacement = normalizeGroupName(replacement))} /></div>
                 {#if renameDuplicate}<small class="rename-error">{t('organization_group_duplicate')}</small>{/if}
                 <div class="rename-actions"><button class="button secondary compact" disabled={busy} onclick={() => { editing = ''; replacement = ''; }}>{t('common_cancel')}</button><button class="button compact" disabled={busy || !normalizeGroupName(replacement) || renameDuplicate || renameUnchanged} onclick={() => onrename(group.name, normalizeGroupName(replacement))}>{t('organization_save')}</button></div>
               {:else}
@@ -75,8 +75,7 @@
   .icon-action { width: 1.9rem; padding: 0; }
   .compact-action:hover:not(:disabled), .icon-action:hover:not(:disabled) { color: var(--ink); border-color: var(--ink3); }
   .icon-action.danger { color: var(--danger); }
-  .rename-field { display: grid; gap: .35rem; }
-  .rename-field span { color: var(--ink2); font-size: .78rem; }
+  .rename-field { display: grid; }
   .rename-error { grid-column: 2 / -1; color: var(--danger); }
   .compact { min-height: 2rem; padding: .4rem .7rem; font-size: .78rem; }
   .empty { display: grid; min-height: 7rem; place-items: center; align-content: center; gap: .35rem; text-align: center; }
