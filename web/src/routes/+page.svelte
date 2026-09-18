@@ -727,6 +727,19 @@
     } finally { organizationBusy = false; }
   }
 
+  async function updateGroupMembership(connection: string, group: string | null) {
+    organizationBusy = true;
+    try {
+      const result = await client.assignGroup(connection, group, organizationRevision);
+      organizationRevision = result.revision;
+      await refreshVpns();
+    } catch (reason) {
+      failureTitle = t('organization_update_failed');
+      setFailure(userFacingError(reason, t('organization_update_failed')));
+      await refreshVpns();
+    } finally { organizationBusy = false; }
+  }
+
   function clearGroup(group: string) {
     const count = organizationGroups.find((item) => item.name === group)?.count ?? 0;
     confirmAction({
@@ -1882,11 +1895,12 @@
 {#if groupManagerOpen}
   <ConnectionGroupManager
     groups={organizationGroups}
-    busy={organizationBusy || connectionActionsBusy}
+    connections={vpns}
+    busy={organizationBusy || connectionActionsBusy || Boolean(confirmation)}
     onclose={() => (groupManagerOpen = false)}
     onrename={renameGroup}
     onremove={clearGroup}
-    onaction={runGroupAction}
+    onmembership={updateGroupMembership}
   />
 {/if}
 

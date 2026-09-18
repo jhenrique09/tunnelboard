@@ -1,19 +1,28 @@
 <script lang="ts">
-  import { Pencil, Play, RotateCw, Square, Trash2, X } from '@lucide/svelte';
+  import { ChevronDown, ChevronRight, Pencil, Trash2, X } from '@lucide/svelte';
   import { t } from '$lib/i18n';
-  import type { ConnectionGroup } from '$lib/api/types';
+  import type { ConnectionGroup, VpnSummary } from '$lib/api/types';
   import { duplicatesExistingGroup, groupNamesEqual, normalizeGroupName } from '$lib/connectionGroups';
 
-  let { groups, busy = false, onclose, onrename, onremove, onaction }: {
+  let { groups, connections, busy = false, onclose, onrename, onremove, onmembership }: {
     groups: ConnectionGroup[];
+    connections: VpnSummary[];
     busy?: boolean;
     onclose: () => void;
     onrename: (group: string, replacement: string) => void;
     onremove: (group: string) => void;
-    onaction: (group: string, action: 'start' | 'stop' | 'restart') => void;
+    onmembership: (connection: string, group: string | null) => void;
   } = $props();
   let editing = $state('');
   let replacement = $state('');
+  let expanded = $state('');
+  const sortedConnections = $derived(
+    [...connections].sort((left, right) => left.name.localeCompare(
+      right.name,
+      undefined,
+      { sensitivity: 'base' }
+    ))
+  );
   const renameDuplicate = $derived(duplicatesExistingGroup(
     replacement,
     groups.map((group) => group.name),
@@ -24,7 +33,7 @@
   );
 </script>
 
-<svelte:window onkeydown={(event) => event.key === 'Escape' && onclose()} />
+<svelte:window onkeydown={(event) => event.key === 'Escape' && !busy && onclose()} />
 
 <div class="scrim" role="presentation">
   <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="group-manager-title" tabindex="-1">
@@ -42,12 +51,25 @@
               {:else}
                 <div class="group-copy"><strong>{group.name}</strong><small>{t('organization_member_count', { count: group.count })}</small></div>
                 <div class="actions">
-                  <button class="compact-action" disabled={busy} onclick={() => onaction(group.name, 'start')}><Play size={13} /> {t('card_start')}</button>
-                  <button class="compact-action" disabled={busy} onclick={() => onaction(group.name, 'stop')}><Square size={12} /> {t('card_stop')}</button>
-                  <button class="compact-action" disabled={busy} onclick={() => onaction(group.name, 'restart')}><RotateCw size={13} /> {t('card_restart')}</button>
-                  <button class="icon-action" aria-label={t('organization_rename_group')} title={t('organization_rename_group')} disabled={busy} onclick={() => { editing = group.name; replacement = group.name; }}><Pencil size={14} /></button>
+                  <button class="compact-action" aria-expanded={expanded === group.name} aria-controls={`members-${encodeURIComponent(group.name)}`} disabled={busy} onclick={() => (expanded = expanded === group.name ? '' : group.name)}>{#if expanded === group.name}<ChevronDown size={13} />{:else}<ChevronRight size={13} />{/if} {t('organization_select_members')}</button>
+                  <button class="icon-action" aria-label={t('organization_rename_group')} title={t('organization_rename_group')} disabled={busy} onclick={() => { expanded = ''; editing = group.name; replacement = group.name; }}><Pencil size={14} /></button>
                   <button class="icon-action danger" aria-label={t('organization_clear_group')} title={t('organization_clear_group')} disabled={busy} onclick={() => onremove(group.name)}><Trash2 size={14} /></button>
                 </div>
+                {#if expanded === group.name}
+                  <fieldset class="member-picker" id={`members-${encodeURIComponent(group.name)}`}>
+                    <legend>{t('organization_group_members', { group: group.name })}</legend>
+                    <p>{t('organization_group_members_help')}</p>
+                    <div class="member-options">
+                      {#each sortedConnections as connection (connection.id)}
+                        {@const selected = groupNamesEqual(connection.group ?? '', group.name)}
+                        <label class:checked={selected}>
+                          <input type="checkbox" checked={selected} disabled={busy} onchange={(event) => onmembership(connection.id, event.currentTarget.checked ? group.name : null)} />
+                          <span><strong>{connection.name}</strong>{#if connection.group && !selected}<small>{t('organization_current_group', { group: connection.group })}</small>{/if}</span>
+                        </label>
+                      {/each}
+                    </div>
+                  </fieldset>
+                {/if}
               {/if}
             </li>
           {/each}
@@ -75,6 +97,16 @@
   .icon-action { width: 1.9rem; padding: 0; }
   .compact-action:hover:not(:disabled), .icon-action:hover:not(:disabled) { color: var(--ink); border-color: var(--ink3); }
   .icon-action.danger { color: var(--danger); }
+  .member-picker { display: grid; grid-column: 1 / -1; gap: .35rem; margin: 0; padding: .7rem; border: 1px solid var(--line); border-radius: 9px; background: var(--sunk); }
+  .member-picker legend { padding: 0 .25rem; color: var(--ink2); font-size: .78rem; font-weight: 500; }
+  .member-picker > p { margin: 0 0 .25rem; color: var(--ink3); font-size: .73rem; line-height: 1.4; }
+  .member-options { display: grid; max-height: 12rem; gap: .25rem; overflow-y: auto; }
+  .member-options label { display: flex; min-height: 2.35rem; align-items: center; gap: .65rem; padding: .4rem .55rem; border-radius: 7px; color: var(--ink2); cursor: pointer; }
+  .member-options label:hover, .member-options label.checked { color: var(--ink); background: var(--card); }
+  .member-options input { width: 1rem; height: 1rem; min-height: 0; margin: 0; padding: 0; accent-color: var(--acc); }
+  .member-options span { display: grid; min-width: 0; gap: .1rem; }
+  .member-options strong { overflow: hidden; font-size: .78rem; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+  .member-options small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .rename-field { display: grid; }
   .rename-error { grid-column: 2 / -1; color: var(--danger); }
   .compact { min-height: 2rem; padding: .4rem .7rem; font-size: .78rem; }
