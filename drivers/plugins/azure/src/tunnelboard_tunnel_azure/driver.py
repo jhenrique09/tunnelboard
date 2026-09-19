@@ -45,6 +45,7 @@ from tunnelboard_tunnel_agent.management import (
     AUTH_REALM,
     ManagementClient,
     ManagementError,
+    certificate_verification_failed,
 )
 from tunnelboard_tunnel_agent.plugin import (
     PluginContext,
@@ -53,6 +54,7 @@ from tunnelboard_tunnel_agent.plugin import (
     new_challenge_id,
 )
 from tunnelboard_tunnel_agent.supervise import SupervisedProcess
+from tunnelboard_tunnel_agent.recovery import SessionRecovery
 from tunnelboard_tunnel_contract import (
     CONFIG_MOUNT,
     RUNTIME_DIRECTORY,
@@ -69,6 +71,7 @@ from . import profile as profiles
 from .entra import (
     REDIRECT_PORT,
     EntraAuthError,
+    EntraCertificateError,
     EntraClient,
     EntraError,
     PkceExchange,
@@ -116,6 +119,11 @@ class AzurePlugin(TunnelPlugin):
         # operator clicked something and nothing happened, so it has to be said.
         self._stale_redirect = False
         self._clock = time.monotonic
+        self._recovery = SessionRecovery()
+        self._password_requested = False
+        self._refresh_retry_at = 0.0
+        self._refresh_retry_delay = 5.0
+        self._refresh_lock = asyncio.Lock()
 
     # ------------------------------------------------------------- validation
 
@@ -237,7 +245,21 @@ class AzurePlugin(TunnelPlugin):
 
     # ---------------------------------------------------------------- observe
 
+    def _on_line(self, line: str) -> None:
+        if certificate_verification_failed(line):
+            self._failure = (ErrorCode.CERTIFICATE_REJECTED, "gateway certificate rejected")
+        self.context.log(line)
+
     async def observe(self) -> VendorState:
+        state = await self._observe()
+        return await self._recovery.observe(
+            state,
+            reusable=self._tokens is not None,
+            native_retry=self._process is not None and self._process.running,
+            recover=self.recover,
+        )
+
+    async def _observe(self) -> VendorState:
         if self._failure is not None:
             code, message = self._failure
             return VendorState(TunnelState.FAILED, error_code=code, message_code=f"driver.error.{code.value}")
@@ -257,15 +279,12 @@ class AzurePlugin(TunnelPlugin):
                 await self._redeem()
             except EntraAuthError as error:
                 return self._fail(ErrorCode.CREDENTIALS_REJECTED, str(error))
+            except EntraCertificateError as error:
+                return self._fail(ErrorCode.CERTIFICATE_REJECTED, str(error))
             except EntraError as error:
                 return self._fail(ErrorCode.ENDPOINT_UNREACHABLE, str(error))
             return VendorState(TunnelState.CONNECTING, message_code="driver.state.starting")
 
-        if self._process is not None and not self._process.running:
-            return self._fail(
-                ErrorCode.VENDOR_PROCESS_FAILED,
-                f"{BINARY} exited with status {self._process.returncode}",
-            )
         management = self._management
         if management is not None:
             if management.fatal:
@@ -276,6 +295,16 @@ class AzurePlugin(TunnelPlugin):
                     "the gateway rejected the Entra token",
                 )
         await self._renew_if_expiring()
+        if self._failure is not None:
+            code, message = self._failure
+            return VendorState(TunnelState.FAILED, error_code=code, message_code=f"driver.error.{code.value}")
+        if self._process is not None and not self._process.running:
+            return VendorState(
+                TunnelState.FAILED,
+                error_code=ErrorCode.VENDOR_PROCESS_FAILED,
+                message_code="driver.error.vendor_process_failed",
+            )
+        await self._send_pending_password()
 
         interface = find_interface(TUN_PREFIXES)
         if interface is not None and management is not None and management.connected:
@@ -306,6 +335,7 @@ class AzurePlugin(TunnelPlugin):
             self._entra.redeem, self._exchange, code
         )
         del code
+        self._challenge = None
         self.context.log(
             f"signed in as {self._tokens.username}; the tunnel client can start"
         )
@@ -328,7 +358,7 @@ class AzurePlugin(TunnelPlugin):
         )
         generated.chmod(0o600)
         self._process = SupervisedProcess(
-            [BINARY, "--config", str(generated)], on_line=self.context.log
+            [BINARY, "--config", str(generated)], on_line=self._on_line
         )
         await self._process.start()
         self._management = ManagementClient(
@@ -352,34 +382,85 @@ class AzurePlugin(TunnelPlugin):
             # The only other realms are a private key and an HTTP proxy, and this
             # profile configures neither.
             return
+        self._password_requested = True
         await self._renew_if_expiring()
+        await self._send_pending_password()
+
+    async def _send_pending_password(self) -> None:
+        if not self._password_requested or self._failure is not None or self._recovery.stopped:
+            return
         if self._tokens is None:  # pragma: no cover - guarded by the caller
             raise ManagementError("no Entra token is available")
+        if self._tokens.expiring(self._clock(), margin=0):
+            # Keep the management request pending while Entra is unavailable.
+            # Sending an expired token would turn an outage into AUTH_FAILED.
+            return
         management = self._management
         if management is None:  # pragma: no cover - it asked us, so it exists
             raise ManagementError("the management interface is gone")
+        self._password_requested = False
         await management.answer(
             AUTH_REALM, self._tokens.username, self._tokens.access_token
         )
 
     async def _renew_if_expiring(self) -> None:
+        async with self._refresh_lock:
+            await self._refresh_tokens()
+
+    async def _refresh_tokens(self) -> None:
         tokens, entra = self._tokens, self._entra
-        if tokens is None or entra is None or not tokens.expiring(self._clock()):
+        if (
+            tokens is None or entra is None or self._failure is not None
+            or self._recovery.stopped or not tokens.expiring(self._clock())
+            or self._clock() < self._refresh_retry_at
+        ):
             return
         try:
             # Blocking HTTP, so it runs off the event loop; the supervision cycle
             # and the management interface both keep running while it does.
-            self._tokens = await asyncio.to_thread(entra.refresh, tokens)
+            refreshed = await asyncio.to_thread(entra.refresh, tokens)
+            if self._recovery.stopped:
+                return
+            self._tokens = refreshed
+            self._refresh_retry_at = 0.0
+            self._refresh_retry_delay = 5.0
             self.context.log("renewed the Entra token without a browser")
         except EntraAuthError as error:
             self._failure = (
                 ErrorCode.CREDENTIALS_REJECTED,
                 f"{error}. Signing in again needs the operator.",
             )
+        except EntraCertificateError:
+            self._failure = (ErrorCode.CERTIFICATE_REJECTED, "Entra TLS verification failed")
         except EntraError as error:
             # Transient: the current token may still have life left, so this is not
             # fatal on its own and the next cycle tries again.
-            self.context.log(f"token renewal failed, will retry: {error}")
+            self._refresh_retry_at = self._clock() + self._refresh_retry_delay
+            self._refresh_retry_delay = min(self._refresh_retry_delay * 2, 60.0)
+            self.context.log("token renewal temporarily unavailable; retry scheduled")
+
+    async def recover(self) -> bool:
+        """Reuse Entra tokens without opening another browser authorization."""
+        if self._recovery.stopped or self._tokens is None or self._failure is not None:
+            return False
+        if self._process is not None and self._process.running:
+            if self._management is not None and self._management.connected:
+                await self._management.send("signal SIGUSR1")
+                return True
+            return False
+        await self._renew_if_expiring()
+        if (
+            self._recovery.stopped or self._tokens is None
+            or self._failure is not None or self._tokens.expiring(self._clock(), margin=0)
+        ):
+            return False
+        await self._stop_client()
+        if self._recovery.stopped:
+            return False
+        self._password_requested = False
+        await self._launch()
+        self.context.log("restarted the Azure tunnel with retained Entra authorization")
+        return True
 
     # ----------------------------------------------------------------- answer
 
@@ -398,18 +479,23 @@ class AzurePlugin(TunnelPlugin):
     # ------------------------------------------------------------------- stop
 
     async def stop(self) -> None:
+        self._recovery.stop()
         await self._close_redirect()
+        await self._stop_client()
+        # The rendered profile carries the gateway's static key, so it does not
+        # outlive the connection even inside an ephemeral filesystem.
+        with contextlib.suppress(OSError):
+            Path(GENERATED_PROFILE).unlink(missing_ok=True)
+        self._tokens = None
+        self._password_requested = False
+
+    async def _stop_client(self) -> None:
         management, self._management = self._management, None
         if management is not None:
             await management.stop()
         process, self._process = self._process, None
         if process is not None:
             await process.stop()
-        # The rendered profile carries the gateway's static key, so it does not
-        # outlive the connection even inside an ephemeral filesystem.
-        with contextlib.suppress(OSError):
-            Path(GENERATED_PROFILE).unlink(missing_ok=True)
-        self._tokens = None
 
     async def _close_redirect(self) -> None:
         server, self._redirect = self._redirect, None

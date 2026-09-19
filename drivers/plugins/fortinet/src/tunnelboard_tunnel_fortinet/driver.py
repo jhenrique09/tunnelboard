@@ -50,6 +50,7 @@ from tunnelboard_tunnel_agent.plugin import (
     new_challenge_id,
 )
 from tunnelboard_tunnel_agent.supervise import SupervisedProcess
+from tunnelboard_tunnel_agent.recovery import SessionRecovery
 from tunnelboard_tunnel_contract import (
     AuthMethod,
     Challenge,
@@ -301,6 +302,7 @@ class FortinetPlugin(TunnelPlugin):
         self._secrets = _SecretBroker()
         self._username: str | None = None
         self._password: str | None = None
+        self._recovery = SessionRecovery()
 
     # ------------------------------------------------------------- validation
 
@@ -427,7 +429,7 @@ class FortinetPlugin(TunnelPlugin):
             arguments.append("--pppd-use-peerdns=1")
         # openfortivpn receives SAML once before entering its documented persistent
         # run loop, so a transient transport loss can reuse the authenticated
-        # session while the agent's bounded reconnect window remains authoritative.
+        # session across temporary gateway outages.
         reconnect_interval = config.option(
             "persistent_interval", DEFAULT_RECONNECT_INTERVAL_SECONDS
         )
@@ -483,7 +485,8 @@ class FortinetPlugin(TunnelPlugin):
                     # before saying the digest was found. Treating that as an error
                     # would fail every correctly pinned connection.
                     return
-                self._failure = (code, message)
+                if self._failure is None or self._failure[0] is ErrorCode.ENDPOINT_UNREACHABLE:
+                    self._failure = (code, message)
                 return
 
     def _on_raw_line(self, line: str) -> None:
@@ -516,6 +519,29 @@ class FortinetPlugin(TunnelPlugin):
     # ---------------------------------------------------------------- observe
 
     async def observe(self) -> VendorState:
+        state = await self._observe()
+        persistent = self.context.config.option(
+            "persistent_interval", DEFAULT_RECONNECT_INTERVAL_SECONDS
+        ) > 0
+        running = self._process is not None and self._process.running
+        reusable = running or (
+            self.context.config.authentication is AuthMethod.PASSWORD
+            and self._username is not None and self._password is not None
+        )
+        if self._failure is not None and self._failure[0] is ErrorCode.ENDPOINT_UNREACHABLE:
+            if self._recovery.established and persistent and running:
+                self._failure = None
+        return await self._recovery.observe(
+            state, reusable=persistent and reusable,
+            native_retry=running, recover=self._recover_session,
+        )
+
+    async def _recover_session(self) -> bool:
+        if self._process is not None and self._process.running:
+            return False
+        return await self.recover()
+
+    async def _observe(self) -> VendorState:
         if self._failure is not None:
             code, message = self._failure
             return VendorState(TunnelState.FAILED, error_code=code, message_code=f"driver.error.{code.value}")
@@ -642,7 +668,9 @@ class FortinetPlugin(TunnelPlugin):
     async def recover(self) -> bool:
         """Restart a password-authenticated vendor process with in-memory credentials."""
         if (
-            self.context.config.authentication is not AuthMethod.PASSWORD
+            self._recovery.stopped
+            or self._challenge is not None
+            or self.context.config.authentication is not AuthMethod.PASSWORD
             or self._username is None
             or self._password is None
             or self._process is None
@@ -651,6 +679,8 @@ class FortinetPlugin(TunnelPlugin):
         process, self._process = self._process, None
         await process.stop()
         await self._secrets.stop()
+        if self._recovery.stopped:
+            return False
         self._failure = None
         self._interface = None
         await self._launch(
@@ -664,6 +694,7 @@ class FortinetPlugin(TunnelPlugin):
     # ------------------------------------------------------------------- stop
 
     async def stop(self) -> None:
+        self._recovery.stop()
         await self._close_bridge()
         await self._secrets.stop()
         process, self._process = self._process, None

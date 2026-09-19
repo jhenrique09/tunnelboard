@@ -45,6 +45,15 @@ PRIVATE_KEY_REALM = "Private Key"
 PasswordHandler = Callable[[str], Awaitable[None]]
 
 
+def certificate_verification_failed(line: str) -> bool:
+    """Recognize explicit certificate rejection, excluding transient TLS timeouts."""
+    lowered = line.casefold()
+    return any(marker in lowered for marker in (
+        "verify error:", "verify x509name error:", "verify nscerttype error:",
+        "verify ku error", "verify eku error",
+    ))
+
+
 class ManagementError(RuntimeError):
     """The management interface could not be reached or spoke unexpectedly."""
 

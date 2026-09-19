@@ -39,6 +39,7 @@ from tunnelboard_tunnel_agent.management import (
     ManagementClient,
     ManagementError,
     PasswordRequest,
+    certificate_verification_failed,
     dynamic_challenge_password,
     parse_dynamic_challenge,
     parse_password_request,
@@ -51,6 +52,7 @@ from tunnelboard_tunnel_agent.plugin import (
     new_challenge_id,
 )
 from tunnelboard_tunnel_agent.supervise import SupervisedProcess
+from tunnelboard_tunnel_agent.recovery import SessionRecovery
 from tunnelboard_tunnel_contract import (
     CONFIG_MOUNT,
     RUNTIME_DIRECTORY,
@@ -101,6 +103,7 @@ class OpenvpnPlugin(TunnelPlugin):
         self._passphrase: str | None = None
         self._response: str | None = None
         self._dynamic: DynamicChallenge | None = None
+        self._recovery = SessionRecovery()
 
     # ------------------------------------------------------------- validation
 
@@ -152,7 +155,7 @@ class OpenvpnPlugin(TunnelPlugin):
         )
         generated.chmod(0o600)
         self._process = SupervisedProcess(
-            [BINARY, "--config", str(generated)], on_line=self.context.log
+            [BINARY, "--config", str(generated)], on_line=self._on_line
         )
         await self._process.start()
         self._management = ManagementClient(
@@ -168,17 +171,26 @@ class OpenvpnPlugin(TunnelPlugin):
 
     # ---------------------------------------------------------------- observe
 
+    def _on_line(self, line: str) -> None:
+        if certificate_verification_failed(line):
+            self._failure = (ErrorCode.CERTIFICATE_REJECTED, "gateway certificate rejected")
+        self.context.log(line)
+
     async def observe(self) -> VendorState:
+        state = await self._observe()
+        return await self._recovery.observe(
+            state,
+            reusable=self._process is not None and self._challenge is None,
+            native_retry=self._process is not None and self._process.running,
+            recover=self.recover,
+        )
+
+    async def _observe(self) -> VendorState:
         if self._failure is not None:
             code, message = self._failure
             return VendorState(TunnelState.FAILED, error_code=code, message_code=f"driver.error.{code.value}")
         if self._process is None:
             return VendorState(TunnelState.STARTING)
-        if not self._process.running:
-            return self._fail(
-                ErrorCode.VENDOR_PROCESS_FAILED,
-                f"{BINARY} exited with status {self._process.returncode}",
-            )
         management = self._management
         if management is not None:
             if management.fatal:
@@ -189,6 +201,13 @@ class OpenvpnPlugin(TunnelPlugin):
                     return rejection
                 management.auth_failed = False
                 management.auth_failure = None
+
+        if not self._process.running:
+            return VendorState(
+                TunnelState.FAILED,
+                error_code=ErrorCode.VENDOR_PROCESS_FAILED,
+                message_code="driver.error.vendor_process_failed",
+            )
 
         if self._challenge is not None:
             return VendorState(
@@ -336,11 +355,23 @@ class OpenvpnPlugin(TunnelPlugin):
     async def recover(self) -> bool:
         """Ask OpenVPN to restart its connection without losing held credentials."""
         management = self._management
-        if management is None or self._process is None or not self._process.running:
+        if self._recovery.stopped or self._process is None:
+            return False
+        if not self._process.running:
+            await self._stop_client()
+            if self._recovery.stopped:
+                return False
+            self._failure = None
+            self._request = self._dynamic = self._response = None
+            self._challenge = None
+            await self.start()
+            self.context.log("restarted OpenVPN with retained credentials")
+            return True
+        if management is None:
             return False
         if not management.connected:
             # OpenVPN already owns this restart; another SIGUSR1 can be ignored
-            # or reset its progress. The agent still enforces its deadline.
+            # or reset its progress. Keep its native retry timing intact.
             return False
         await management.send("signal SIGUSR1")
         self.context.log("requested an OpenVPN SIGUSR1 connection restart")
@@ -349,14 +380,18 @@ class OpenvpnPlugin(TunnelPlugin):
     # ------------------------------------------------------------------- stop
 
     async def stop(self) -> None:
+        self._recovery.stop()
+        await self._stop_client()
+        # The derived profile carries whatever the imported one inlined, so it does
+        # not outlive the connection even inside an ephemeral filesystem.
+        with contextlib.suppress(OSError):
+            Path(RUNTIME_PROFILE).unlink(missing_ok=True)
+        self._username = self._password = self._passphrase = self._response = None
+
+    async def _stop_client(self) -> None:
         management, self._management = self._management, None
         if management is not None:
             await management.stop()
         process, self._process = self._process, None
         if process is not None:
             await process.stop()
-        # The derived profile carries whatever the imported one inlined, so it does
-        # not outlive the connection even inside an ephemeral filesystem.
-        with contextlib.suppress(OSError):
-            Path(RUNTIME_PROFILE).unlink(missing_ok=True)
-        self._username = self._password = self._passphrase = self._response = None

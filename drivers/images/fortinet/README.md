@@ -54,7 +54,14 @@ by default; the Fortinet connection UI accepts a value from 0 (disabled) through
 seconds. In openfortivpn 1.23.1, SAML is received before the persistent tunnel loop,
 so a reconnect reuses that authenticated session instead of reopening the browser
 callback. The agent still closes SOCKS immediately while the PPP interface is absent
-and fails closed if recovery exceeds its deadline.
+and keeps checking the kill switch throughout recovery. Once a connection has been
+established, native retries can continue without the former 90-second cutoff.
+Password-authenticated processes that exit can restart with their in-memory
+credentials using delays from 5 to 60 seconds. SAML processes cannot be recreated
+without a fresh operator sign-in, because their session belongs to openfortivpn.
+Explicit authentication/certificate rejection stops recovery; new OTP requests are
+presented to the operator. Setting the persistent interval to zero preserves the
+existing bounded recovery behavior.
 
 ## What it needs from the container runtime
 

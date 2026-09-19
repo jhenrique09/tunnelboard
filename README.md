@@ -34,6 +34,18 @@ endpoint stays closed during recovery and the kill switch remains mandatory.
 Rejected sessions, certificate errors, and explicit access denials require operator
 action instead of automatic retries.
 
+After an established connection drops, OpenVPN, Fortinet, and Azure also keep
+native reconnection active without the former 90-second cutoff. When a process
+exits and authorization can be reused, process recovery uses delays from 5 to 60
+seconds. Credentials remain in memory; new OTP requests and explicit authentication
+or certificate rejections still require operator action. Azure waits for token
+renewal during an Entra outage instead of sending an expired access token.
+
+Fortinet SAML can reconnect only while openfortivpn retains its authenticated
+session; losing that process requires a new sign-in. A Fortinet `persistent_interval`
+of `0` preserves the existing bounded behavior. Stop cancels recovery for every
+driver, and SOCKS remains closed with the kill switch checked throughout recovery.
+
 ## Status
 
 TunnelBoard is pre-1.0 and has no published release yet. The application is used

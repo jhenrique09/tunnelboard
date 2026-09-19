@@ -28,6 +28,7 @@ import hashlib
 import json
 import os
 import secrets
+import ssl
 import time
 import urllib.error
 import urllib.parse
@@ -55,6 +56,10 @@ class EntraError(RuntimeError):
 
 class EntraAuthError(EntraError):
     """The credential itself was refused. Retrying without the operator will not help."""
+
+
+class EntraCertificateError(EntraError):
+    """TLS verification failed; an unattended retry cannot approve the certificate."""
 
 
 @dataclass
@@ -219,6 +224,10 @@ class EntraClient:
         except urllib.error.HTTPError as error:
             raise self._refusal(error) from None
         except (urllib.error.URLError, TimeoutError, OSError) as error:
+            if isinstance(error, ssl.SSLCertVerificationError) or isinstance(
+                getattr(error, "reason", None), ssl.SSLCertVerificationError
+            ):
+                raise EntraCertificateError("Microsoft Entra ID TLS verification failed") from error
             raise EntraError(f"could not reach Microsoft Entra ID: {error}") from error
         except (ValueError, json.JSONDecodeError) as error:
             raise EntraError("Microsoft Entra ID returned an unreadable response") from error
