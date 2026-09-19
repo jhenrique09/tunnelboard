@@ -20,7 +20,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import tunnelboard  # noqa: F401  installs the contract source path in a bare checkout
 
@@ -1005,6 +1005,70 @@ class DriverAgentTest(unittest.IsolatedAsyncioTestCase):
         observation = agent.observation()
         self.assertIs(observation.state, TunnelState.FAILED)
         self.assertIs(observation.error_code, ErrorCode.TUNNEL_LOST)
+
+    async def test_session_retries_survive_a_long_outage_and_recover_with_socks_closed(self):
+        agent = self.build()
+        await agent._startup()
+        self.plugin.next_state = VendorState(TunnelState.CONNECTED, "tun0")
+        await agent._cycle()
+        self.plugin.next_state = VendorState(TunnelState.CONNECTING, retrying=True)
+        await agent._cycle()
+        agent._reconnect_started_at = agent._clock().time() - 600
+        await agent._cycle()
+        self.assertIs(agent.observation().state, TunnelState.DEGRADED)
+        self.assertFalse(agent.observation().healthy)
+        self.assertFalse(self.proxy.listening)
+        self.assertFalse(agent._stopping.is_set())
+        self.assertEqual(self.plugin.recovery_attempts, 0)
+        self.assertNotIn("oifname", self.firewall.transactions[-1])
+
+        self.plugin.next_state = VendorState(TunnelState.CONNECTED, "tun0")
+        await agent._cycle()
+        self.assertTrue(agent.observation().healthy)
+        self.assertEqual(agent.observation().restart_count, 1)
+
+    async def test_session_retries_extend_the_startup_deadline(self):
+        agent = self.build()
+        await agent._startup()
+        agent._clock = Mock(return_value=Mock(time=Mock(side_effect=[0, 181])))
+        self.plugin.next_state = VendorState(TunnelState.CONNECTING, retrying=True)
+        cycle = agent._cycle
+
+        async def final_cycle():
+            await cycle()
+            agent._stopping.set()
+
+        agent._cycle = final_cycle
+        await agent._supervise()
+        self.assertIs(agent.observation().state, TunnelState.CONNECTING)
+        self.assertFalse(self.proxy.listening)
+
+    async def test_retry_flag_cannot_override_a_terminal_authentication_failure(self):
+        agent = self.build()
+        await agent._startup()
+        self.plugin.next_state = VendorState(TunnelState.CONNECTED, "tun0")
+        await agent._cycle()
+        self.plugin.next_state = VendorState(
+            TunnelState.FAILED, error_code=ErrorCode.CREDENTIALS_REJECTED, retrying=True
+        )
+        await agent._cycle()
+        self.assertIs(agent.observation().state, TunnelState.FAILED)
+        self.assertFalse(agent._vendor_retrying)
+        self.assertFalse(self.proxy.listening)
+
+    async def test_session_retries_do_not_bypass_a_failed_firewall_update(self):
+        agent = self.build()
+        await agent._startup()
+        self.plugin.next_state = VendorState(TunnelState.CONNECTED, "tun0")
+        await agent._cycle()
+        self.plugin.next_state = VendorState(TunnelState.CONNECTING, retrying=True)
+        await agent._cycle()
+        self.assertFalse(self.proxy.listening)
+        self.firewall.loaded = False
+        await agent._cycle()
+        self.assertIs(agent.observation().state, TunnelState.FAILED)
+        self.assertIs(agent.observation().error_code, ErrorCode.KILLSWITCH_FAILED)
+        self.assertFalse(self.proxy.listening)
 
     async def test_kill_switch_loss_is_immediately_fatal_and_never_debounced(self):
         agent = self.build()

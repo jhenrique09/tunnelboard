@@ -62,6 +62,9 @@ class VendorState:
     # peers. They widen only the outer transport policy; application traffic still
     # leaves exclusively through tunnel_interface and the agent-owned proxy.
     transport_endpoints: tuple[Endpoint, ...] = ()
+    # The plugin is scheduling unattended retries with a reusable session. This
+    # extends connection deadlines only, never authentication or firewall checks.
+    retrying: bool = False
 
 
 @dataclass

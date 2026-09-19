@@ -3,8 +3,8 @@
 
 """Pangolin private-resource access through the official CLI.
 
-The login process performs OAuth device authorization and stores its short-lived
-session below the agent's tmpfs runtime directory. The tunnel always runs attached:
+The login process performs OAuth device authorization and stores its reusable
+session in the protected account volume. The tunnel always runs attached:
 detached mode starts a second process with client credentials in its argument list,
 which violates the driver contract and also escapes direct process supervision.
 
@@ -24,9 +24,13 @@ import json
 import os
 import re
 import socket
+import ssl
+import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -66,6 +70,14 @@ BOOTSTRAP_TIMEOUT = 15.0
 MAX_STATUS_BYTES = 1024 * 1024
 MAX_BOOTSTRAP_BYTES = 1024 * 1024
 MAX_TRANSPORT_ENDPOINTS = 64
+RETRY_INITIAL_DELAY = 5.0
+RETRY_MAX_DELAY = 60.0
+TUNNEL_RECOVERY_DELAY = 15.0
+SESSION_STATUS_ERRORS = frozenset({"INVALID_USER_SESSION", "USER_ID_MISMATCH"})
+CONFIG_STATUS_ERRORS = frozenset({
+    "OLM_NOT_FOUND", "CLIENT_ID_NOT_FOUND", "CLIENT_NOT_FOUND", "CLIENT_BLOCKED",
+    "CLIENT_PENDING", "ORG_NOT_FOUND", "USER_ID_NOT_FOUND",
+})
 USER_CODE_RE = re.compile(r"^First copy your one-time code:\s*([A-Z0-9-]{4,32})$")
 DNS_PROXY_RE = re.compile(r"\bDNS proxy started on (?P<address>[0-9.]+):53\b")
 
@@ -77,6 +89,16 @@ _FAILURE_MARKERS: tuple[tuple[str, ErrorCode, str], ...] = (
     ),
     (
         "unauthorized",
+        ErrorCode.CREDENTIALS_REJECTED,
+        "the Pangolin sign-in was rejected",
+    ),
+    (
+        "failed to get token with status code: 401",
+        ErrorCode.CREDENTIALS_REJECTED,
+        "the Pangolin sign-in was rejected",
+    ),
+    (
+        "failed to get token with status code: 403",
         ErrorCode.CREDENTIALS_REJECTED,
         "the Pangolin sign-in was rejected",
     ),
@@ -96,6 +118,18 @@ _FAILURE_MARKERS: tuple[tuple[str, ErrorCode, str], ...] = (
         "the Pangolin account has no selectable organization",
     ),
 )
+
+
+class SessionRejected(ValueError):
+    """The server explicitly rejected the saved authorization."""
+
+
+class ServerUnavailable(ValueError):
+    """The saved authorization cannot be checked while the server is unavailable."""
+
+
+class CertificateRejected(ValueError):
+    """TLS verification failed; do not retry or fall back to device login."""
 
 
 def _endpoint_url(config: DriverConfig) -> str:
@@ -142,6 +176,11 @@ class PangolinPlugin(TunnelPlugin):
         self._bootstrap_approval_pending = False
         self._dns_proxy: str | None = None
         self._dns_configured = False
+        self._session_available = False
+        self._retry_at: float | None = None
+        self._retry_delay = RETRY_INITIAL_DELAY
+        self._disconnected_at: float | None = None
+        self._stopped = False
 
     @classmethod
     def validate(cls, config: DriverConfig) -> Sequence[ValidationWarning]:
@@ -158,13 +197,24 @@ class PangolinPlugin(TunnelPlugin):
         self.context.request_pre_tunnel_dns(BOOTSTRAP_DNS)
 
     async def start(self) -> None:
+        self._stopped = False
         if _active_account_matches_endpoint(self.context.config):
+            self._session_available = True
             try:
                 self._bootstrap_transport_endpoints = await self._bootstrap_endpoints()
-            except ValueError:
+            except ServerUnavailable:
+                self._schedule_retry()
+                return
+            except SessionRejected:
                 # An expired or revoked cached session falls back to the normal
                 # device authorization instead of becoming a restart loop.
-                pass
+                self._session_available = False
+            except CertificateRejected:
+                self._failure = (ErrorCode.CERTIFICATE_REJECTED, "")
+                return
+            except ValueError:
+                self._failure = (ErrorCode.CONFIG_INVALID, "")
+                return
             else:
                 self._transport_endpoints = self._bootstrap_transport_endpoints
                 self._bootstrap_ready = True
@@ -222,10 +272,91 @@ class PangolinPlugin(TunnelPlugin):
             self._last_process_error = redact_line(line)
         for marker, code, message in _FAILURE_MARKERS:
             if marker in lowered:
+                if self._failure is not None and self._failure[0] is not ErrorCode.ENDPOINT_UNREACHABLE:
+                    return
                 self._failure = (code, message)
+                if code is not ErrorCode.ENDPOINT_UNREACHABLE:
+                    self._retry_at = None
                 return
 
     async def observe(self) -> VendorState:
+        if self._stopped:
+            return VendorState(TunnelState.STOPPED)
+        if self._retry_at is not None:
+            if time.monotonic() >= self._retry_at:
+                await self._retry_session()
+            if self._stopped:
+                return VendorState(TunnelState.STOPPED)
+            if self._retry_at is not None:
+                return self._retry_state()
+        state = await self._observe()
+        if self._stopped:
+            return VendorState(TunnelState.STOPPED)
+        if state.state is TunnelState.CONNECTED:
+            self._disconnected_at = None
+            self._retry_delay = RETRY_INITIAL_DELAY
+        elif self._session_available:
+            if state.state is TunnelState.FAILED and (
+                state.error_code in {
+                    ErrorCode.ENDPOINT_UNREACHABLE, ErrorCode.VENDOR_PROCESS_FAILED,
+                }
+                or (state.error_code is ErrorCode.TUNNEL_SETUP_FAILED
+                    and state.message_code != "driver.pangolin.dns_failed")
+            ):
+                self._schedule_retry()
+                return self._retry_state()
+            if state.state is TunnelState.CONNECTING:
+                now = time.monotonic()
+                if self._disconnected_at is None:
+                    self._disconnected_at = now
+                if now - self._disconnected_at >= TUNNEL_RECOVERY_DELAY:
+                    self._schedule_retry()
+                    return self._retry_state()
+                return replace(state, retrying=True)
+        return state
+
+    def _schedule_retry(self) -> None:
+        self._retry_at = time.monotonic() + self._retry_delay
+        self.context.log(f"Pangolin session recovery scheduled in {self._retry_delay:.0f} seconds")
+        self._retry_delay = min(self._retry_delay * 2, RETRY_MAX_DELAY)
+
+    def _retry_state(self) -> VendorState:
+        return VendorState(
+            TunnelState.CONNECTING,
+            message_code="driver.state.reconnecting",
+            transport_endpoints=self._transport_endpoints,
+            retrying=True,
+        )
+
+    async def _retry_session(self) -> None:
+        # The previous observation let the agent close SOCKS and tunnel egress.
+        # Stop Olm and restore bootstrap DNS before reusing the protected account.
+        await self._stop_processes()
+        if self._stopped:
+            return
+        self._retry_at = None
+        self._failure = None
+        self._last_process_error = ""
+        try:
+            endpoints = await self._bootstrap_endpoints()
+        except ServerUnavailable:
+            if not self._stopped:
+                self._schedule_retry()
+        except SessionRejected:
+            self._failure = (ErrorCode.CREDENTIALS_REJECTED, "")
+        except CertificateRejected:
+            self._failure = (ErrorCode.CERTIFICATE_REJECTED, "")
+        except ValueError:
+            self._failure = (ErrorCode.CONFIG_INVALID, "")
+        else:
+            if not self._stopped:
+                self._bootstrap_transport_endpoints = endpoints
+                self._transport_endpoints = endpoints
+                self._bootstrap_ready = True
+                self._bootstrap_approval_pending = True
+                self._disconnected_at = None
+
+    async def _observe(self) -> VendorState:
         if self._failure is not None:
             code, message = self._failure
             return VendorState(TunnelState.FAILED, error_code=code, message_code=f"driver.error.{code.value}")
@@ -293,10 +424,16 @@ class PangolinPlugin(TunnelPlugin):
             message = redact_line(str(failure["message"]), limit=320)
             code = redact_line(str(failure.get("code", "")), limit=80)
             detail = f"{code}: {message}" if code else message
+            if code in SESSION_STATUS_ERRORS or code.startswith("ORG_ACCESS_POLICY_"):
+                error_code = ErrorCode.CREDENTIALS_REJECTED
+            elif code in CONFIG_STATUS_ERRORS or code.startswith("TERMINATED_"):
+                error_code = ErrorCode.CONFIG_INVALID
+            else:
+                error_code = ErrorCode.TUNNEL_SETUP_FAILED
             return VendorState(
                 TunnelState.FAILED,
-                error_code=ErrorCode.TUNNEL_SETUP_FAILED,
-                message_code="driver.error.tunnel_setup_failed",
+                error_code=error_code,
+                message_code=f"driver.error.{error_code.value}",
                 transport_endpoints=self._transport_endpoints,
             )
 
@@ -371,12 +508,22 @@ class PangolinPlugin(TunnelPlugin):
         self._protect_session_files()
         self._challenge = None
         self._login = None
+        self._session_available = True
         self.context.log("Pangolin device authorization completed")
         try:
             self._bootstrap_transport_endpoints = await self._bootstrap_endpoints()
             self._transport_endpoints = self._bootstrap_transport_endpoints
+        except ServerUnavailable:
+            self._schedule_retry()
+            return
+        except SessionRejected:
+            self._failure = (ErrorCode.CREDENTIALS_REJECTED, "")
+            return
+        except CertificateRejected:
+            self._failure = (ErrorCode.CERTIFICATE_REJECTED, "")
+            return
         except ValueError as error:
-            self._failure = (ErrorCode.ENDPOINT_UNREACHABLE, str(error))
+            self._failure = (ErrorCode.CONFIG_INVALID, str(error))
             return
         self._bootstrap_ready = True
         self.context.log("approved Pangolin bootstrap transport endpoints")
@@ -418,8 +565,20 @@ class PangolinPlugin(TunnelPlugin):
                 ),
                 BOOTSTRAP_TIMEOUT,
             )
-        except (OSError, ValueError, TimeoutError) as error:
-            raise ValueError(
+        except urllib.error.HTTPError as error:
+            if error.code in {401, 403}:
+                raise SessionRejected("Pangolin rejected the saved session") from error
+            if error.code in {408, 429} or 500 <= error.code <= 599:
+                raise ServerUnavailable("Pangolin is temporarily unavailable") from error
+            raise ValueError("Pangolin rejected the bootstrap request") from error
+        except (ssl.SSLCertVerificationError, urllib.error.URLError) as error:
+            if isinstance(error, ssl.SSLCertVerificationError) or isinstance(
+                getattr(error, "reason", None), ssl.SSLCertVerificationError
+            ):
+                raise CertificateRejected("Pangolin TLS verification failed") from error
+            raise ServerUnavailable("Pangolin is temporarily unavailable") from error
+        except (OSError, TimeoutError) as error:
+            raise ServerUnavailable(
                 "Pangolin bootstrap endpoints could not be retrieved"
             ) from error
 
@@ -429,6 +588,7 @@ class PangolinPlugin(TunnelPlugin):
             raise ValueError("Pangolin returned no bootstrap endpoints")
 
         found: list[Endpoint] = []
+        has_endpoint = False
         for node in nodes:
             if not isinstance(node, Mapping):
                 continue
@@ -436,6 +596,9 @@ class PangolinPlugin(TunnelPlugin):
             port = node.get("relayPort")
             if host is None or isinstance(port, bool) or not isinstance(port, int):
                 continue
+            if not 1 <= port <= 65535:
+                continue
+            has_endpoint = True
             value = f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
             for endpoint in await _resolve_udp_endpoint(value):
                 if endpoint not in found:
@@ -443,6 +606,8 @@ class PangolinPlugin(TunnelPlugin):
                 if len(found) >= MAX_TRANSPORT_ENDPOINTS:
                     return tuple(found)
         if not found:
+            if has_endpoint or not nodes:
+                raise ServerUnavailable("Pangolin returned no usable bootstrap endpoints")
             raise ValueError("Pangolin returned no usable bootstrap endpoints")
         return tuple(found)
 
@@ -522,6 +687,11 @@ class PangolinPlugin(TunnelPlugin):
         await self.stop()
 
     async def stop(self) -> None:
+        self._stopped = True
+        self._retry_at = None
+        await self._stop_processes()
+
+    async def _stop_processes(self) -> None:
         tunnel, self._tunnel = self._tunnel, None
         login, self._login = self._login, None
         try:

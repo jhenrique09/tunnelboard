@@ -27,6 +27,13 @@ TunnelBoard currently supports four versioned drivers:
 | `azure` | patched OpenVPN 2 | Entra OIDC | imported `azurevpnconfig.xml` |
 | `pangolin` | official Pangolin CLI | device authorization | HTTPS server origin |
 
+Pangolin reuses its protected saved authorization after server restarts. Temporary
+server or transport failures retry inside the existing container after 5, 10, 20,
+40, and then 60 seconds until recovery or an explicit Stop. The SOCKS5
+endpoint stays closed during recovery and the kill switch remains mandatory.
+Rejected sessions, certificate errors, and explicit access denials require operator
+action instead of automatic retries.
+
 ## Status
 
 TunnelBoard is pre-1.0 and has no published release yet. The application is used

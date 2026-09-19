@@ -125,6 +125,7 @@ class DriverAgent:
         self._auth_rejected = False
         self._reconnect_started_at: float | None = None
         self._recovery_attempted = False
+        self._vendor_retrying = False
         self._restart_count = 0
         self._stopping = asyncio.Event()
         self._fatal: str | None = None
@@ -296,6 +297,7 @@ class DriverAgent:
                 and self._state
                 not in {TunnelState.CONNECTED, TunnelState.AUTH_REQUIRED}
                 and self._clock().time() > deadline
+                and not self._vendor_retrying
             ):
                 self._fail(
                     ErrorCode.TUNNEL_SETUP_FAILED,
@@ -308,7 +310,7 @@ class DriverAgent:
     async def _cycle(self) -> None:
         # The kill switch is checked first and is never debounced. A policy that
         # vanished is not a symptom to confirm; it is the failure itself.
-        if self.proxy.listening and not await self.firewall.active():
+        if (self.proxy.listening or self._vendor_retrying) and not await self.firewall.active():
             await self.proxy.stop()
             self._fail(
                 ErrorCode.KILLSWITCH_FAILED,
@@ -334,6 +336,9 @@ class DriverAgent:
             return
 
         self._record_challenge(vendor)
+        self._vendor_retrying = vendor.retrying and vendor.state in {
+            TunnelState.CONNECTING, TunnelState.DEGRADED,
+        } and vendor.challenge is None
 
         if vendor.state is TunnelState.CONNECTED and vendor.tunnel_interface:
             await self._on_tunnel_up(vendor)
@@ -396,11 +401,12 @@ class DriverAgent:
             if self._reconnect_started_at is None:
                 self._reconnect_started_at = now
                 self._restart_count += 1
-            if now - self._reconnect_started_at >= RECONNECT_TIMEOUT:
+            if not self._vendor_retrying and now - self._reconnect_started_at >= RECONNECT_TIMEOUT:
                 self._fail(ErrorCode.TUNNEL_LOST, "the established tunnel was lost")
                 return
             if (
                 not self._recovery_attempted
+                and not self._vendor_retrying
                 and now - self._reconnect_started_at >= RECOVERY_ATTEMPT_DELAY
             ):
                 self._recovery_attempted = True
