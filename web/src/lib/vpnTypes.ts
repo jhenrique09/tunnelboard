@@ -5,7 +5,7 @@
 //
 // Everything renderable arrives as data, so a backend that gains a driver is usable
 // before the frontend is taught anything about it.
-import type { AuthChallenge, AuthMethod, DriverInfo, OperationRecord, VpnStatus, VpnSummary } from '$lib/api/types';
+import type { AuthChallenge, AuthMethod, DriverInfo, OperationRecord, VpnSummary } from '$lib/api/types';
 import { formatMessage, isSilentOperationStep, t, type MessageId } from '$lib/i18n';
 
 const AUTH_LABELS: Record<AuthMethod, MessageId> = {
@@ -49,22 +49,6 @@ export function authPrompt(challenge: AuthChallenge): string {
   }
   return formatMessage(challenge.prompt_code, challenge.prompt_arguments);
 }
-
-/**
- * The statuses in which this connection's container is up.
- *
- * Start and Stop are one decision, and asking it as two narrower ones — "is it
- * connected" and "is it stopped" — left both enabled for everything in between: a
- * container waiting for a sign-in is neither. A failed connection keeps both, because
- * both are things an operator legitimately wants there: retry it, or tear down the
- * restart loop. A container TunnelBoard did not start is never acted on at all.
- */
-const RUNNING_STATUSES: ReadonlySet<VpnStatus> = new Set<VpnStatus>([
-  'connected',
-  'connecting',
-  'auth_required',
-  'degraded'
-]);
 
 const RECONNECTING_MESSAGE_CODE = 'driver.state.reconnecting';
 
@@ -113,11 +97,12 @@ export function canRecreate(vpn: VpnSummary): boolean {
 }
 
 export function canStart(vpn: VpnSummary): boolean {
-  return vpn.status !== 'untrusted' && !RUNNING_STATUSES.has(vpn.status);
+  return vpn.status !== 'untrusted' && !vpn.container_running;
 }
 
+/** A failed tunnel may have a live container or one that already exited. */
 export function canStop(vpn: VpnSummary): boolean {
-  return vpn.status !== 'untrusted' && vpn.status !== 'stopped';
+  return vpn.status !== 'untrusted' && isContainerRunning(vpn);
 }
 
 /**

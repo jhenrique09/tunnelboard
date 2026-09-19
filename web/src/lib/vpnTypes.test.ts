@@ -269,30 +269,54 @@ describe('gatewayFields', () => {
 });
 
 describe('start and stop availability', () => {
-  const vpn = (status: VpnStatus) => ({ status }) as VpnSummary;
+  const vpn = (
+    status: VpnStatus,
+    container_running: boolean,
+    container_identity: ContainerIdentity = 'ours'
+  ) => ({ status, container_running, container_identity }) as VpnSummary;
 
   it('offers only stop while the container is up', () => {
     // Including the states between: a container waiting for a sign-in is running,
     // so starting it again means nothing. Both buttons used to be enabled there.
     for (const status of ['connected', 'connecting', 'auth_required', 'degraded'] as const) {
-      expect(canStart(vpn(status))).toBe(false);
-      expect(canStop(vpn(status))).toBe(true);
+      expect(canStart(vpn(status, true))).toBe(false);
+      expect(canStop(vpn(status, true))).toBe(true);
     }
   });
 
   it('offers only start once it is stopped', () => {
-    expect(canStart(vpn('stopped'))).toBe(true);
-    expect(canStop(vpn('stopped'))).toBe(false);
+    expect(canStart(vpn('stopped', false))).toBe(true);
+    expect(canStop(vpn('stopped', false))).toBe(false);
   });
 
-  it('offers both for a failed connection, which can be retried or torn down', () => {
-    expect(canStart(vpn('failed'))).toBe(true);
-    expect(canStop(vpn('failed'))).toBe(true);
+  it('offers start instead of a no-op stop after a failed container exits', () => {
+    expect(canStart(vpn('failed', false))).toBe(true);
+    expect(canStop(vpn('failed', false))).toBe(false);
+  });
+
+  it('offers stop and restart while a failed connection still has a live container', () => {
+    expect(canStart(vpn('failed', true))).toBe(false);
+    expect(canStop(vpn('failed', true))).toBe(true);
+    expect(canRestart(vpn('failed', true))).toBe(true);
+  });
+
+  it('can stop a live container even when its driver reports stopped', () => {
+    expect(canStart(vpn('stopped', true))).toBe(false);
+    expect(canStop(vpn('stopped', true))).toBe(true);
+  });
+
+  it('offers start when the container has not been created yet', () => {
+    expect(canStart(vpn('stopped', false, 'missing'))).toBe(true);
+    expect(canStop(vpn('stopped', false, 'missing'))).toBe(false);
   });
 
   it('offers neither for a container TunnelBoard cannot identify as its own', () => {
-    expect(canStart(vpn('untrusted'))).toBe(false);
-    expect(canStop(vpn('untrusted'))).toBe(false);
+    for (const identity of ['foreign_image', 'foreign_project', 'unknown'] as const) {
+      for (const running of [true, false]) {
+        expect(canStart(vpn('untrusted', running, identity))).toBe(false);
+        expect(canStop(vpn('untrusted', running, identity))).toBe(false);
+      }
+    }
   });
 });
 
