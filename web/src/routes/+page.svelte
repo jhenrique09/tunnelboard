@@ -2006,7 +2006,7 @@
   .route-guidance { display: flex; align-items: center; gap: 0.5rem; margin-top: 0.65rem; color: var(--warn); font-size: 0.76rem; }
   .route-guidance button { color: var(--acc); }
   .groups { margin-top: 1.3rem; }
-  .connection-group + .connection-group { margin-top: .8rem; }
+  .connection-group + .connection-group { margin-top: 1.25rem; }
   .connection-group > h2 { margin: 0 0 0.5rem; color: var(--ink3); font-size: 0.78rem; font-weight: 500; letter-spacing: 0; }
   .connection-group > h2 > .group-toggle { display: flex; width: 100%; min-width: 0; min-height: 2.2rem; align-items: center; gap: .5rem; margin: 0; padding: .28rem .42rem; overflow: hidden; border: 0; border-radius: 9px; color: var(--ink); background: transparent; font: inherit; text-align: left; white-space: nowrap; cursor: pointer; }
   .connection-group > h2 > .group-toggle:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
