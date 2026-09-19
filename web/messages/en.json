@@ -842,7 +842,7 @@
   "organization_clear_group": "Remove group",
   "organization_clear_confirm": "This will remove {count} connections from the group. The connections will not be deleted.",
   "organization_no_groups": "No working groups yet.",
-  "organization_no_groups_help": "Assign a group from a connection's Organize action. Groups with no members disappear automatically.",
+  "organization_no_groups_help": "Use a connection's Assign group action to choose a group. Groups with no members disappear automatically.",
   "organization_update_failed": "Connection organization could not be updated.",
   "organization_group_action_failed": "The group action could not be completed.",
   "organization_group_actions": "Actions for group {group}",
