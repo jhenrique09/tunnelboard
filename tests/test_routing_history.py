@@ -230,9 +230,25 @@ class RoutingHistoryTestCase(unittest.TestCase):
             repository.replace(configuration([client("beta", 2)]), action="connection_removed")
             before = path.read_bytes()
             service = self.make_review(repository, history)
-            with self.assertRaisesRegex(TunnelBoardError, "identity"):
-                service.restore(historical.id, history.latest().id)
+            current = history.latest()
+            for action in (
+                lambda: service.restore_preview(historical.id),
+                lambda: service.restore(historical.id, current.id),
+            ):
+                with self.assertRaisesRegex(TunnelBoardError, "identity") as caught:
+                    action()
+                self.assertEqual(
+                    caught.exception.operator_message.code,
+                    "error.route_restore_connection_unavailable",
+                )
+                self.assertEqual(dict(caught.exception.operator_message.arguments), {})
+                self.assertEqual(history.latest().id, current.id)
             self.assertEqual(path.read_bytes(), before)
+            preview = service.restore_preview(current.id)
+            self.assertEqual(preview["revision"]["id"], current.id)
+            self.assertEqual(preview["current_revision_id"], current.id)
+            self.assertEqual(preview["changes"]["added"], [])
+            self.assertEqual(preview["changes"]["removed"], [])
 
     def test_renamed_and_reused_historical_identities_are_refused(self):
         for replacement in (client("renamed", 1), client("alpha", 2)):

@@ -11,6 +11,7 @@ from typing import Any, Callable
 from .core import Client, load_settings, parse_clients
 from .credentials import CredentialStore, CredentialStoreReadiness
 from .errors import RouteReviewStaleError, TunnelBoardError
+from .localization import Message
 from .routing_history import RoutingHistoryStore, RoutingRevision, canonical_snapshot
 from .storage import ConfigRepository
 
@@ -198,7 +199,10 @@ class RouteChangeReviewService:
         for historical in selected.snapshot:
             identity = (historical["name"], historical["index"])
             if identity not in current_by_identity:
-                raise TunnelBoardError("historical connection identity is no longer available")
+                raise TunnelBoardError(
+                    "historical connection identity is no longer available",
+                    operator_message=Message("error.route_restore_connection_unavailable", {}),
+                )
         historical_by_identity = {
             (item["name"], item["index"]): item for item in selected.snapshot
         }

@@ -16,6 +16,7 @@
   } = $props();
   let items = $state<RoutingHistoryRevision[]>([]);
   let selected = $state<RoutingRevisionDiff | null>(null);
+  let selectedId = $state('');
   let loading = $state(true);
   let busy = $state(false);
   let failure = $state('');
@@ -37,7 +38,7 @@
   });
 
   async function preview(id: string) {
-    failure = ''; selected = null; busy = true;
+    failure = ''; selected = null; selectedId = id; busy = true;
     try { selected = await client.restoreRoutingRevisionPreview(id); }
     catch (reason) { failure = userFacingError(reason, t('route_history_preview_failed')); }
     finally { busy = false; }
@@ -60,15 +61,15 @@
   <div class="dialog history-dialog" role="dialog" aria-modal="true" aria-labelledby="route-history-title">
     <header><div><h2 id="route-history-title">{t('route_history_title')}</h2><p>{t('route_history_description')}</p></div><button class="icon-button" aria-label={t('confirmation_close')} disabled={busy} onclick={onclose}><X size={16} /></button></header>
     <div class="body">
-      {#if failure}<p class="failure" role="alert">{failure}</p>{/if}
+      {#if failure && (!selectedId || selected)}<p class="failure" role="alert">{failure}</p>{/if}
       {#if loading}<p role="status">{t('route_history_loading')}</p>{/if}
       {#if !loading && items.length === 0}<div class="empty"><p>{t('route_history_empty')}</p></div>{/if}
       {#if items.length}
         <div class="history-content">
           <div class="revisions" aria-label={t('route_history_revisions_label')}>
             {#each items as item}
-              <button class:selected={selected?.revision.id === item.id} aria-pressed={selected?.revision.id === item.id} onclick={() => preview(item.id)} disabled={busy}>
-                <span class="selection" aria-hidden="true">{#if selected?.revision.id === item.id}<Check size={12} strokeWidth={2.5} />{/if}</span>
+              <button class:selected={selectedId === item.id} aria-pressed={selectedId === item.id} onclick={() => preview(item.id)} disabled={busy}>
+                <span class="selection" aria-hidden="true">{#if selectedId === item.id}<Check size={12} strokeWidth={2.5} />{/if}</span>
                 <span class="revision-copy"><strong>{t(`route_history_action_${item.action}` as never)}</strong><small>{new Date(item.created_at).toLocaleString()}</small></span>
                 <span class="revision-meta"><span>{t('route_history_route_count', { count: item.route_count })}</span><small>{t(`route_history_state_${item.activation_state}` as never)}</small></span>
               </button>
@@ -89,6 +90,8 @@
                 <p class="no-changes">{t('route_history_no_changes')}</p>
               {/if}
               <div class="pending-note"><Info size={16} /><p>{t('route_history_restore_acknowledge')}</p></div>
+            {:else if failure}<p class="selection-help" role="alert">{failure}</p>
+            {:else if busy}<p class="selection-help" role="status">{t('route_history_loading')}</p>
             {:else}<p class="selection-help">{t('route_history_select_revision')}</p>{/if}
           </section>
         </div>

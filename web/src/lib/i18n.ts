@@ -91,6 +91,7 @@ const structuredMessages: Record<string, MessageId> = {
   'error.invalid_csrf': 'error_invalid_csrf',
   'error.route_conflict': 'error_route_conflict',
   'error.route_review_stale': 'error_route_review_stale',
+  'error.route_restore_connection_unavailable': 'error_route_restore_connection_unavailable',
   'error.organization_conflict': 'error_organization_conflict',
   'error.container_inspection_failed': 'error_container_inspection_failed',
   'prerequisite.runtime.unavailable': 'error_runtime_unavailable',

@@ -767,6 +767,7 @@
   "route_review_load_failed": "Não foi possível preparar a revisão das alterações de rota.",
   "page_routes_applied_reconnection_partial": "As rotas foram ativadas, mas {count} conexões não puderam reiniciar. Elas podem precisar de atenção.",
   "error_route_review_stale": "As rotas salvas ou as conexões ativas mudaram. Revise as alterações atualizadas antes de aplicar.",
+  "error_route_restore_connection_unavailable": "Esta revisão não pode ser restaurada porque inclui conexões removidas, renomeadas ou desativadas. Selecione outra revisão. Suas rotas atuais não foram alteradas.",
   "route_history_title": "Histórico de rotas",
   "route_history_description": "Escolha uma revisão salva e confira exatamente o que a restauração alterará.",
   "route_history_loading": "Carregando histórico de rotas…",

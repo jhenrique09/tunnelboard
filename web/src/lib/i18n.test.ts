@@ -36,6 +36,20 @@ afterEach(() => vi.unstubAllGlobals());
 
 
 describe('localized presentation helpers', () => {
+  it('explains unavailable connections when a routing revision cannot be restored', () => {
+    browserGlobals();
+
+    applyLocale('pt-BR');
+    expect(formatMessage('error.route_restore_connection_unavailable')).toContain(
+      'conexões removidas, renomeadas ou desativadas'
+    );
+
+    applyLocale('en');
+    expect(formatMessage('error.route_restore_connection_unavailable')).toContain(
+      'connections that were removed, renamed, or disabled'
+    );
+  });
+
   it('switches messages immediately and preserves named interpolation', () => {
     browserGlobals();
 
