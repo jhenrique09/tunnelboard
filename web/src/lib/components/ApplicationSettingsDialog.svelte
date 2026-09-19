@@ -72,14 +72,6 @@
           <option value="pt-BR">{t('locale_pt_br')}</option>
         </select>
       </label>
-      <div class="uninstall-note">
-        <strong>{t('settings_uninstall_title')}</strong>
-        <small>{t('settings_uninstall_help')}</small>
-        <button class="button danger uninstall-action" disabled={busy || blocked} onclick={onprepareuninstall}>
-          {t('settings_uninstall_action')}
-        </button>
-      </div>
-      {#if error}<p class="settings-error" role="alert">{error}</p>{/if}
       <label class="setting">
         <span>
           <strong>{t('settings_theme_label')}</strong>
@@ -91,9 +83,17 @@
           <option value="dark">{t('theme_dark')}</option>
         </select>
       </label>
+      <div class="uninstall-note">
+        <strong>{t('settings_uninstall_title')}</strong>
+        <small>{t('settings_uninstall_help')}</small>
+        <button class="button danger uninstall-action" disabled={busy || blocked} onclick={onprepareuninstall}>
+          {t('settings_uninstall_action')}
+        </button>
+      </div>
     </div>
 
     <footer>
+      {#if error}<p class="settings-error" role="alert">{error}</p>{/if}
       <button class="button secondary" disabled={busy || blocked} onclick={onclose}>{t('common_cancel')}</button>
       <button
         class="button"
@@ -109,7 +109,7 @@
   .dialog { width: min(37.5rem, 100%); max-height: calc(100vh - 3.5rem); overflow: auto; border: 0; border-radius: 14px; background: var(--card); box-shadow: var(--dialog-shadow); }
   header { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; padding: 1.625rem 1.75rem 1.25rem; }
   header p { max-width: 31rem; margin: 0.375rem 0 0; color: var(--ink2); font-size: 0.84rem; line-height: 1.45; }
-  footer { display: flex; align-items: center; justify-content: flex-end; gap: 0.625rem; margin-top: 0.5rem; padding: 1rem 1.75rem; border-top: 1px solid var(--line); }
+  footer { display: flex; align-items: center; justify-content: flex-end; gap: 0.625rem; padding: 1rem 1.75rem; border-top: 1px solid var(--line); }
   h2 { font-size: 1.5rem; line-height: 2rem; font-weight: 500; }
   .body { display: grid; padding: 0 1.75rem; }
   .setting { display: flex; align-items: flex-start; justify-content: space-between; gap: 1.5rem; padding: 1.125rem 0; border-top: 1px solid var(--line); cursor: pointer; }
@@ -127,6 +127,6 @@
   .uninstall-note strong { font-size: 0.9rem; font-weight: 500; }
   .uninstall-note small { max-width: 31rem; color: var(--ink2); font-size: 0.8rem; line-height: 1.5; }
   .uninstall-action { justify-self: start; margin-top: 0.45rem; }
-  .settings-error { margin: 0; padding: 0.75rem; border-radius: 8px; color: var(--danger); background: color-mix(in srgb, var(--danger) 8%, transparent); font-size: 0.8rem; line-height: 1.45; }
+  .settings-error { flex-basis: 100%; margin: 0; padding: 0.75rem; border-radius: 8px; color: var(--danger); background: color-mix(in srgb, var(--danger) 8%, transparent); font-size: 0.8rem; line-height: 1.45; }
   @media (max-width: 560px) { .scrim { padding: 0.75rem; } .dialog { max-height: calc(100vh - 1.5rem); } .setting { flex-direction: column; gap: 0.85rem; } .setting select { width: 100%; } }
 </style>

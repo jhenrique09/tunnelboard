@@ -180,8 +180,40 @@ main {
 .empty-state p { max-width: 27rem; margin: 0.7rem 0 1.2rem; color: var(--ink2); font-size: 0.84rem; }
 
 /* Shared modal system from the prototype. Component styles keep only layout-specific details. */
-body .scrim.scrim { padding: 1.75rem; background: rgba(24, 26, 29, 0.36); backdrop-filter: blur(4px); }
+body .scrim.scrim { --dialog-inset: 1.75rem; padding: var(--dialog-inset); background: rgba(24, 26, 29, 0.36); backdrop-filter: blur(4px); }
 body .dialog.dialog, body .wizard.wizard { border: 0; border-radius: 14px; color: var(--ink); background: var(--card); box-shadow: var(--dialog-shadow); }
+/* Action dialogs reserve space for their header and footer; only content scrolls. */
+body .dialog.dialog:has(> footer),
+body .dialog.dialog:has(> form > footer),
+body .wizard.wizard {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  max-height: calc(100dvh - 2 * var(--dialog-inset));
+  overflow: hidden;
+}
+body .dialog.dialog > form:has(> footer) { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+body .dialog.dialog > header,
+body .dialog.dialog > footer,
+body .dialog.dialog > form > footer,
+body .wizard.wizard > :is(header, footer, .progress) { flex: 0 0 auto; }
+body .dialog.dialog > .body,
+body .dialog.dialog > .route-list,
+body .dialog.dialog > section,
+body .dialog.dialog > form:not(:has(> footer)),
+body .dialog.dialog > form > .body,
+body .wizard.wizard > section {
+  min-height: 0;
+  max-height: none;
+  grid-auto-rows: max-content;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  scrollbar-gutter: stable;
+  scroll-padding-block: 1rem;
+}
+body .dialog.dialog footer, body .wizard.wizard footer { flex-wrap: wrap; background: var(--card); }
+body .dialog.dialog > header > .icon-button { flex-shrink: 0; }
 body .dialog.dialog header { padding: 1.625rem 1.75rem 1.125rem; border-bottom: 0; }
 body .dialog.dialog header .eyebrow { display: none; }
 body .dialog.dialog header h2 { margin: 0; color: var(--ink); font-size: 1.5rem; line-height: 2rem; font-weight: 500; letter-spacing: -0.015em; }
@@ -208,6 +240,6 @@ body .dialog.dialog small { color: var(--ink3); }
   .tabs { order: 3; width: 100%; height: 2.6rem; }
   .tabs button { flex: 1; justify-content: center; }
   .add-connection span { display: none; }
-  body .scrim.scrim { padding: 0.75rem; }
+  body .scrim.scrim { --dialog-inset: 0.75rem; }
   body .dialog.dialog header, body .dialog.dialog footer, body .dialog.dialog .body { padding-inline: 1.25rem; }
 }
