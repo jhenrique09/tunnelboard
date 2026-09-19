@@ -803,6 +803,7 @@
   "common_no": "No",
   "organization_eyebrow": "Connection organization",
   "organization_favorite": "Favorite",
+  "organization_add_favorite": "Add to favorites",
   "organization_favorite_help": "Pin this connection in the Favorites section for quick access.",
   "organization_unfavorite": "Remove from favorites",
   "organization_group": "Group",

@@ -163,7 +163,7 @@
       <summary aria-label={t('card_settings_for', { name: vpn.name })} title={t('card_settings')}><MoreVertical size={16} /></summary>
       <div class="menu" role="menu">
         {#if needsResourceSetup(vpn.resource_setup.state)}<button role="menuitem" disabled={busy} onclick={(event) => { closeMenu(event); onsetup(vpn); }}><Wrench size={15} /> {t('resource_setup_finish')}</button>{/if}
-        <button role="menuitem" disabled={busy} onclick={(event) => { closeMenu(event); onfavorite(vpn); }}><Star size={15} fill={vpn.favorite ? 'currentColor' : 'none'} /> {vpn.favorite ? t('organization_unfavorite') : t('organization_favorite')}</button>
+        <button role="menuitem" disabled={busy} onclick={(event) => { closeMenu(event); onfavorite(vpn); }}><Star size={15} fill={vpn.favorite ? 'currentColor' : 'none'} /> {vpn.favorite ? t('organization_unfavorite') : t('organization_add_favorite')}</button>
         <button role="menuitem" disabled={busy} onclick={(event) => { closeMenu(event); onorganize(vpn); }}><FolderPlus size={15} /> {t('organization_group_action')}</button>
         <button role="menuitem" disabled={!runtimeAvailable || busy || vpn.status !== 'stopped'} title={vpn.status !== 'stopped' ? t('card_stop_before_edit') : undefined} onclick={(event) => { closeMenu(event); onconfigure(vpn); }}><Pencil size={15} /> {t('card_edit')}</button>
         <button role="menuitem" disabled={!runtimeAvailable || busy} onclick={(event) => { closeMenu(event); onlogs(vpn); }}><FileText size={15} /> {t('card_view_logs')}</button>
