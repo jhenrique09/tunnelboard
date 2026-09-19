@@ -28,8 +28,8 @@
     onsave(favorite, canonicalGroupName(group, groups) || null);
   }
 
-  function selectGroup(name: string, checked: boolean) {
-    group = checked ? name : '';
+  function selectGroup(name: string) {
+    group = name;
     newGroup = '';
   }
 
@@ -68,12 +68,12 @@
           <p>{t('organization_group_help')}</p>
           <div class="saved-groups">
             <label class:checked={!normalizeGroupName(group)}>
-              <input type="checkbox" checked={!normalizeGroupName(group)} disabled={busy} onchange={(event) => selectGroup('', event.currentTarget.checked)} />
+              <input type="radio" name="connection-group-choice" value="" checked={!normalizeGroupName(group)} disabled={busy} onchange={() => selectGroup('')} />
               <span>{t('organization_ungrouped')}</span>
             </label>
             {#each groups as item (item)}
               <label class:checked={selectedSavedGroup === item}>
-                <input type="checkbox" checked={selectedSavedGroup === item} disabled={busy} onchange={(event) => selectGroup(item, event.currentTarget.checked)} />
+                <input type="radio" name="connection-group-choice" value={item} checked={selectedSavedGroup === item} disabled={busy} onchange={() => selectGroup(item)} />
                 <span>{item}</span>
               </label>
             {/each}
@@ -108,8 +108,8 @@
   .choice-copy strong { color: var(--ink); font-size: .84rem; font-weight: 500; }
   .choice-copy small { line-height: 1.4; }
   .group-picker { display: grid; gap: .75rem; margin: 0; padding: 0; border: 0; }
-  .group-picker legend { margin-bottom: .25rem; color: var(--ink2); font-size: .81rem; }
-  .group-picker > p { margin: -.4rem 0 0; color: var(--ink3); font-size: .75rem; line-height: 1.45; }
+  .group-picker legend { margin-bottom: .5rem; color: var(--ink2); font-size: .81rem; }
+  .group-picker > p { margin: 0; color: var(--ink3); font-size: .75rem; line-height: 1.45; }
   .saved-groups { display: grid; max-height: 10.5rem; gap: .35rem; padding: .45rem; overflow-y: auto; border: 1px solid var(--line); border-radius: 10px; background: var(--sunk); }
   .saved-groups label { display: flex; min-height: 2.25rem; align-items: center; gap: .65rem; padding: .45rem .6rem; border-radius: 8px; color: var(--ink2); cursor: pointer; }
   .saved-groups label:hover, .saved-groups label.checked { color: var(--ink); background: var(--card); }
