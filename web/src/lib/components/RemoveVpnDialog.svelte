@@ -38,7 +38,7 @@
       </div>
       <label>
         {t('removal_confirmation', { name: vpn.name })}
-        <input bind:value={confirmation} autocomplete="off" spellcheck="false" placeholder={vpn.name} />
+        <input bind:value={confirmation} autocomplete="off" spellcheck="false" />
       </label>
     </div>
 
