@@ -431,6 +431,7 @@ class TunnelBoardApplication:
         self._status_revision = 0
         self._status_signatures: dict[str, dict[str, object]] = {}
         self._desired_connections: set[str] = set()
+        self._intentionally_stopped_connections: set[str] = set()
         self._desired_connections_initialized = False
         self._desired_connections_lock = threading.Lock()
         self._shutdown = False
@@ -558,6 +559,7 @@ class TunnelBoardApplication:
                 )
                 self._desired_connections_initialized = True
             self._desired_connections.intersection_update(configured_names)
+            self._intentionally_stopped_connections.intersection_update(configured_names)
         for client in settings.clients:
             automatic_password_pending = self._automatic_password_pending(
                 client, observations[client.name]
@@ -592,7 +594,12 @@ class TunnelBoardApplication:
                 notifications.append((client, transition, observations[client.name]))
         with self._desired_connections_lock:
             self._desired_connections.update(
-                name for name, state in current.items() if state.status != "stopped"
+                name
+                for name, state in current.items()
+                if (
+                    state.status != "stopped"
+                    and name not in self._intentionally_stopped_connections
+                )
             )
             tray_states = {
                 name: observations[name]
@@ -651,8 +658,10 @@ class TunnelBoardApplication:
     def _set_connection_expected(self, client: str, expected: bool) -> None:
         with self._observation_lock, self._desired_connections_lock:
             if expected:
+                self._intentionally_stopped_connections.discard(client)
                 self._desired_connections.add(client)
             else:
+                self._intentionally_stopped_connections.add(client)
                 self._desired_connections.discard(client)
 
     def _publish_status_change(self) -> None:
@@ -1541,6 +1550,10 @@ class TunnelBoardApplication:
         settings, selected = self.selected_client(client)
         self.require_container_runtime(settings)
         self.auth.cancel(settings, selected, challenge)
+        # Cancelling an interactive sign-in intentionally ends this connection
+        # attempt. Keep later failed/cancelled observations from making the tray
+        # treat it as an unexpected disconnect until the operator starts it again.
+        self._set_connection_expected(selected.name, False)
         return {"cancelled": True, "client": selected.name}
 
     def remove_vpn(self, client: str, confirm_name: str):

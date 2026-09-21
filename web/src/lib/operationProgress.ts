@@ -21,3 +21,12 @@ export function newestOperation(
   if (Date.parse(incoming.updated_at) < Date.parse(current.updated_at)) return current;
   return incoming;
 }
+
+export function connectionOperationBusy(
+  connection: string,
+  activeOperation: OperationRecord | null,
+  operations: Record<string, OperationRecord>,
+  pendingSubmissions: Record<string, boolean>
+): boolean {
+  return activeOperation !== null || Boolean(operations[connection]) || Boolean(pendingSubmissions[connection]);
+}

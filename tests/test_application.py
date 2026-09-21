@@ -182,6 +182,56 @@ class TunnelBoardApplicationTestCase(unittest.TestCase):
         )
         self.assertEqual(updates[-1], {})
 
+    def test_cancelled_authentication_is_an_intentional_tray_stop(self):
+        updates = []
+        application = TunnelBoardApplication(
+            self.config,
+            operation_executor=self.executor,
+            status_sink=updates.append,
+        )
+        client = SimpleNamespace(name="customer-a", credential_ref=None)
+        settings = SimpleNamespace(clients=(client,))
+        application.selected_client = lambda _name: (settings, client)
+        application.require_container_runtime = lambda _settings: None
+        application.auth.cancel = lambda *_args: None
+        application._set_connection_expected(client.name, True)
+
+        self.assertEqual(
+            application.cancel_auth(client.name, "challenge-a"),
+            {"cancelled": True, "client": client.name},
+        )
+        application.observe_statuses(
+            settings,
+            {
+                client.name: ContainerObservation(
+                    "failed",
+                    None,
+                    False,
+                    None,
+                    0,
+                    error_code="auth_cancelled",
+                )
+            },
+        )
+
+        self.assertEqual(updates[-1], {})
+
+        application._set_connection_expected(client.name, True)
+        application.observe_statuses(
+            settings,
+            {
+                client.name: ContainerObservation(
+                    "failed",
+                    None,
+                    False,
+                    None,
+                    0,
+                    error_code="auth_cancelled",
+                )
+            },
+        )
+        self.assertEqual(set(updates[-1]), {client.name})
+
     def test_password_notification_waits_for_lookup_failure(self):
         notifications = []
         application = TunnelBoardApplication(

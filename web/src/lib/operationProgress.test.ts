@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from 'vitest';
 import type { OperationRecord } from './api/types';
-import { newestOperation, pendingOperation } from './operationProgress';
+import { connectionOperationBusy, newestOperation, pendingOperation } from './operationProgress';
 
 function operation(overrides: Partial<OperationRecord> = {}): OperationRecord {
   return {
@@ -72,5 +72,18 @@ describe('dashboard operation progress', () => {
   it('accepts completion even when timestamps round to the same millisecond', () => {
     const completed = operation({ status: 'succeeded' });
     expect(newestOperation(operation(), completed)).toBe(completed);
+  });
+
+  it('keeps unrelated connections available during a lifecycle operation', () => {
+    const operations = { alpha: operation() };
+    expect(connectionOperationBusy('alpha', null, operations, {})).toBe(true);
+    expect(connectionOperationBusy('beta', null, operations, {})).toBe(false);
+    expect(connectionOperationBusy('beta', operation({ kind: 'apply_routes' }), operations, {})).toBe(true);
+  });
+
+  it('blocks only the connection whose lifecycle request is being submitted', () => {
+    const submissions = { alpha: true };
+    expect(connectionOperationBusy('alpha', null, {}, submissions)).toBe(true);
+    expect(connectionOperationBusy('beta', null, {}, submissions)).toBe(false);
   });
 });

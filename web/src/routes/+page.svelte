@@ -69,7 +69,7 @@
     type VpnGroupVisibility
   } from '$lib/groupVisibility';
   import { closeDropdownMenusOutside } from '$lib/dropdownMenus';
-  import { newestOperation, pendingOperation } from '$lib/operationProgress';
+  import { connectionOperationBusy, newestOperation, pendingOperation } from '$lib/operationProgress';
   import { organizedConnections, searchConnections, type StatusFilter } from '$lib/connectionSearch';
 
   const INFORMATION_BANNER_TIMEOUT_MS = 5_000;
@@ -117,7 +117,7 @@
   let checking = $state(false);
   let activeOperation = $state<OperationRecord | null>(null);
   let vpnOperations = $state<Record<string, OperationRecord>>({});
-  let connectionActionPending = $state(false);
+  let pendingVpnActions = $state<Record<string, boolean>>({});
   let interruptedVpnOperations = $state<Record<string, boolean>>({});
   let failure = $state('');
   let failureRetry = $state<(() => Promise<void>) | null>(null);
@@ -315,9 +315,13 @@
     );
   });
   const hasVpnOperations = $derived(Object.keys(vpnOperations).length > 0);
+  const hasPendingVpnActions = $derived(Object.keys(pendingVpnActions).length > 0);
   const connectionActionsBusy = $derived(
-    connectionActionPending || activeOperation !== null || hasVpnOperations
+    activeOperation !== null || hasVpnOperations || hasPendingVpnActions
   );
+  function vpnActionBusy(vpnName: string): boolean {
+    return connectionOperationBusy(vpnName, activeOperation, vpnOperations, pendingVpnActions);
+  }
   const displayedOperation = $derived(
     pendingOperation([activeOperation, ...Object.values(vpnOperations)])
   );
@@ -1322,7 +1326,7 @@
     vpn: VpnSummary,
     action: 'start' | 'stop' | 'restart' | 'remove-container'
   ) {
-    if (connectionActionsBusy) return;
+    if (vpnActionBusy(vpn.id)) return;
     if (action === 'remove-container') {
       confirmAction({
         eyebrow: t('page_disposable_container'),
@@ -1341,8 +1345,8 @@
     vpn: VpnSummary,
     action: 'start' | 'stop' | 'restart' | 'remove-container'
   ) {
-    if (connectionActionsBusy) return;
-    connectionActionPending = true;
+    if (vpnActionBusy(vpn.id)) return;
+    pendingVpnActions = { ...pendingVpnActions, [vpn.id]: true };
     setFailure('');
     try {
       await waitForVpnOperation(
@@ -1354,13 +1358,14 @@
       failureTitle = t(actionFailureTitles[action]);
       setFailure(userFacingError(reason, t('page_container_action_failed')));
     } finally {
-      connectionActionPending = false;
+      const { [vpn.id]: _finished, ...remaining } = pendingVpnActions;
+      pendingVpnActions = remaining;
     }
   }
 
   async function removeVpn(vpn: VpnSummary, confirmation: string) {
-    if (connectionActionsBusy) return;
-    connectionActionPending = true;
+    if (vpnActionBusy(vpn.id)) return;
+    pendingVpnActions = { ...pendingVpnActions, [vpn.id]: true };
     setFailure('');
     try {
       const operation = await client.removeVpn(vpn.id, confirmation);
@@ -1370,7 +1375,8 @@
       failureTitle = t('page_vpn_removal_failed');
       setFailure(userFacingError(reason, t('page_connection_remove_failed')));
     } finally {
-      connectionActionPending = false;
+      const { [vpn.id]: _finished, ...remaining } = pendingVpnActions;
+      pendingVpnActions = remaining;
       try {
         prerequisites = await client.prerequisites();
       } catch (reason) {
@@ -1684,7 +1690,7 @@
                                 now={uptimeNow}
                                 selected={focusedVpn?.id === match.vpn.id}
                                 runtimeAvailable={containerRuntimeReady}
-                                busy={connectionActionsBusy || organizationBusy}
+                                busy={vpnActionBusy(match.vpn.id) || organizationBusy}
                                 onselect={(item) => (focusedVpnId = item.id)}
                                 onroutes={openRoutes}
                                 onlogs={(item) => { logVpnName = item.id; logReason = ''; }}
@@ -1758,7 +1764,7 @@
                                 now={uptimeNow}
                                 selected={focusedVpn?.id === vpn.id}
                                 runtimeAvailable={containerRuntimeReady}
-                                busy={connectionActionsBusy || organizationBusy}
+                                busy={vpnActionBusy(vpn.id) || organizationBusy}
                                 onselect={(item) => (focusedVpnId = item.id)}
                                 onroutes={openRoutes}
                                 onlogs={(item) => { logVpnName = item.id; logReason = ''; }}
@@ -1786,7 +1792,7 @@
                   vpn={focusedVpn}
                   now={uptimeNow}
                   runtimeAvailable={containerRuntimeReady}
-                  busy={connectionActionsBusy}
+                  busy={vpnActionBusy(focusedVpn.id)}
                   onroutes={openRoutes}
                   onlogs={(item) => { logVpnName = item.id; logReason = ''; }}
                   ondebug={openDiagnostics}
@@ -1893,7 +1899,7 @@
 {#if vpnToRemove}
   <RemoveVpnDialog
     vpn={vpnToRemove}
-    busy={connectionActionsBusy}
+    busy={vpnActionBusy(vpnToRemove.id)}
     onclose={() => (vpnToRemove = null)}
     onconfirm={removeVpn}
   />
