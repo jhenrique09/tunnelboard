@@ -62,6 +62,20 @@ describe('localized presentation helpers', () => {
     expect(document.documentElement.lang).toBe('en');
   });
 
+  it('identifies the connection in lifecycle failure titles', () => {
+    browserGlobals();
+
+    applyLocale('pt-BR');
+    expect(t('page_start_failed', { name: 'customer-a' })).toBe(
+      'Falha ao iniciar a VPN “customer-a”'
+    );
+
+    applyLocale('en');
+    expect(t('page_start_failed', { name: 'customer-a' })).toBe(
+      'VPN “customer-a” start failed'
+    );
+  });
+
   it('presents the implementation as a connection type in both locales', () => {
     browserGlobals();
 

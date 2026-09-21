@@ -360,6 +360,12 @@
     restart: 'page_restart_failed',
     'remove-container': 'page_container_removal_failed'
   } as const;
+  function actionFailureTitle(
+    vpn: VpnSummary,
+    action: 'start' | 'stop' | 'restart' | 'remove-container'
+  ): string {
+    return t(actionFailureTitles[action], { name: vpn.name });
+  }
   const statusFilters: Array<{ key: StatusFilter; label: MessageId }> = [
     { key: 'all', label: 'organization_filter_all' },
     { key: 'attention', label: 'organization_filter_attention' },
@@ -1334,10 +1340,10 @@
       await waitForVpnOperation(
         vpn.id,
         await client.lifecycle(vpn.id, action),
-        t(actionFailureTitles[action])
+        actionFailureTitle(vpn, action)
       );
     } catch (reason) {
-      failureTitle = t(actionFailureTitles[action]);
+      failureTitle = actionFailureTitle(vpn, action);
       setFailure(userFacingError(reason, t('page_container_action_failed')));
     } finally {
       const { [vpn.id]: _finished, ...remaining } = pendingVpnActions;
@@ -1352,9 +1358,13 @@
     try {
       const operation = await client.removeVpn(vpn.id, confirmation);
       vpnToRemove = null;
-      await waitForVpnOperation(vpn.id, operation, t('page_vpn_removal_failed'));
+      await waitForVpnOperation(
+        vpn.id,
+        operation,
+        t('page_vpn_removal_failed', { name: vpn.name })
+      );
     } catch (reason) {
-      failureTitle = t('page_vpn_removal_failed');
+      failureTitle = t('page_vpn_removal_failed', { name: vpn.name });
       setFailure(userFacingError(reason, t('page_connection_remove_failed')));
     } finally {
       const { [vpn.id]: _finished, ...remaining } = pendingVpnActions;
