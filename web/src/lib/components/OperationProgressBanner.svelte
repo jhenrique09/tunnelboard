@@ -29,7 +29,7 @@
   <div class="operation-banner" role="status">
     <span class="spinner" aria-hidden="true"></span>
     <strong>
-      {#if connection}<span class="connection">{connection}</span> - {/if}{label}
+      {#if connection}<span class="connection">{connection}</span>{' - '}{/if}{label}
     </strong>
   </div>
 {/if}
