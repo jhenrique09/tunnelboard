@@ -3,6 +3,11 @@
 
 import type { OperationRecord } from './api/types';
 
+export interface VisibleOperation {
+  connection: string | null;
+  operation: OperationRecord;
+}
+
 export function pendingOperation(
   operations: (OperationRecord | null)[]
 ): OperationRecord | null {
@@ -29,4 +34,18 @@ export function connectionOperationBusy(
   pendingSubmissions: Record<string, boolean>
 ): boolean {
   return activeOperation !== null || Boolean(operations[connection]) || Boolean(pendingSubmissions[connection]);
+}
+
+export function visibleOperations(
+  activeOperation: OperationRecord | null,
+  connectionOperations: Record<string, OperationRecord>
+): VisibleOperation[] {
+  const visible: VisibleOperation[] = [];
+  const active = pendingOperation([activeOperation]);
+  if (active) visible.push({ connection: null, operation: active });
+  for (const [connection, operation] of Object.entries(connectionOperations)) {
+    const pending = pendingOperation([operation]);
+    if (pending) visible.push({ connection, operation: pending });
+  }
+  return visible;
 }

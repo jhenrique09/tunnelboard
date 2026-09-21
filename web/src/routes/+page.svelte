@@ -50,6 +50,7 @@
   import VpnCard from '$lib/components/VpnCard.svelte';
   import VpnDetailsPanel from '$lib/components/VpnDetailsPanel.svelte';
   import WindowControls from '$lib/components/WindowControls.svelte';
+  import OperationProgressBanner from '$lib/components/OperationProgressBanner.svelte';
   import {
     VPN_STATUS_POLL_INTERVAL_MS,
     shouldPollVpnStatus,
@@ -69,7 +70,7 @@
     type VpnGroupVisibility
   } from '$lib/groupVisibility';
   import { closeDropdownMenusOutside } from '$lib/dropdownMenus';
-  import { connectionOperationBusy, newestOperation, pendingOperation } from '$lib/operationProgress';
+  import { connectionOperationBusy, newestOperation, pendingOperation, visibleOperations } from '$lib/operationProgress';
   import { organizedConnections, searchConnections, type StatusFilter } from '$lib/connectionSearch';
 
   const INFORMATION_BANNER_TIMEOUT_MS = 5_000;
@@ -322,26 +323,7 @@
   function vpnActionBusy(vpnName: string): boolean {
     return connectionOperationBusy(vpnName, activeOperation, vpnOperations, pendingVpnActions);
   }
-  const displayedOperation = $derived(
-    pendingOperation([activeOperation, ...Object.values(vpnOperations)])
-  );
-  // A suppressed step formats to an empty string; the banner then keeps the step
-  // before it instead of flashing blank.
-  let operationLabel = $state('');
-  let operationLabelId = '';
-  $effect(() => {
-    if (operationLabelId !== displayedOperation?.id) operationLabel = '';
-    operationLabelId = displayedOperation?.id ?? '';
-    if (!displayedOperation) {
-      operationLabel = '';
-      return;
-    }
-    const next = formatMessage(
-      displayedOperation.message_code,
-      displayedOperation.message_arguments
-    );
-    if (next) operationLabel = next;
-  });
+  const displayedOperations = $derived(visibleOperations(activeOperation, vpnOperations));
   const visibleChallenge = $derived(certificateChallenge ?? challenge);
   const attentionCount = $derived.by(() => {
     if (!prerequisites) return 0;
@@ -1620,10 +1602,14 @@
           </div>
         {/if}
       {/if}
-      {#if displayedOperation && operationLabel}
-        <div class="operation-banner" aria-live="polite">
-          <span></span>
-          <strong>{operationLabel}</strong>
+      {#if displayedOperations.length}
+        <div class="operation-banners" aria-live="polite">
+          {#each displayedOperations as item (item.operation.id)}
+            <OperationProgressBanner
+              operation={item.operation}
+              connection={item.connection}
+            />
+          {/each}
         </div>
       {/if}
 
@@ -1957,9 +1943,7 @@
 {/if}
 
 <style>
-  .operation-banner { position: fixed; right: 1.2rem; bottom: 1.2rem; z-index: 70; display: flex; align-items: center; gap: 0.8rem; width: min(24rem, calc(100vw - 2.4rem)); padding: 0.9rem; border-radius: 10px; color: var(--ink); background: var(--card); box-shadow: var(--dialog-shadow); }
-  .operation-banner > span { width: 1.05rem; height: 1.05rem; flex: 0 0 auto; border: 2px solid var(--line2); border-top-color: var(--acc); border-radius: 50%; animation: spin 0.8s linear infinite; }
-  .operation-banner strong { font-size: 0.78rem; font-weight: 500; line-height: 1.4; }
+  .operation-banners { position: fixed; right: 1.2rem; bottom: 1.2rem; z-index: 70; display: grid; gap: 0.55rem; width: min(24rem, calc(100vw - 2.4rem)); }
   .banner.provider { border-color: color-mix(in srgb, var(--warn) 35%, transparent); background: color-mix(in srgb, var(--warn) 6%, transparent); }
   .banner.provider strong { color: var(--warn); }
   .banner.runtime { border-color: var(--line2); background: var(--sunk); }
@@ -2035,7 +2019,6 @@
   .application-menu-popover button:disabled { color: var(--ink3); opacity: 0.6; }
   .menu-label { display: inline-flex; align-items: center; gap: 0.55rem; }
   .menu-separator { height: 1px; margin: 0.3rem 0; background: var(--line); }
-  @media (prefers-reduced-motion: reduce) { .operation-banner > span { animation: none; } }
   @media (max-width: 980px) { .connections-workspace { flex-direction: column; } }
   @media (max-width: 700px) { .connection-group > h2 { grid-template-columns: minmax(0, 1fr); gap: .25rem; } .group-actions { width: 100%; padding: .3rem .42rem 0; border-top: 1px solid var(--line); border-left: 0; } .connection-group > h2 .group-actions button { flex: 1; } }
   @media (max-width: 480px) { .connection-group > h2 .group-actions button > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; } }

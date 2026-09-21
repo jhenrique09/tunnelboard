@@ -3,7 +3,12 @@
 
 import { describe, expect, it } from 'vitest';
 import type { OperationRecord } from './api/types';
-import { connectionOperationBusy, newestOperation, pendingOperation } from './operationProgress';
+import {
+  connectionOperationBusy,
+  newestOperation,
+  pendingOperation,
+  visibleOperations
+} from './operationProgress';
 
 function operation(overrides: Partial<OperationRecord> = {}): OperationRecord {
   return {
@@ -85,5 +90,23 @@ describe('dashboard operation progress', () => {
     const submissions = { alpha: true };
     expect(connectionOperationBusy('alpha', null, {}, submissions)).toBe(true);
     expect(connectionOperationBusy('beta', null, {}, submissions)).toBe(false);
+  });
+
+  it('shows one named progress entry for every pending connection operation', () => {
+    const alpha = operation({ id: 'operation-alpha' });
+    const beta = operation({ id: 'operation-beta', status: 'queued' });
+    const completed = operation({ id: 'operation-gamma', status: 'succeeded' });
+
+    expect(visibleOperations(null, { alpha, beta, gamma: completed })).toEqual([
+      { connection: 'alpha', operation: alpha },
+      { connection: 'beta', operation: beta }
+    ]);
+  });
+
+  it('keeps a global operation visible without a connection prefix', () => {
+    const global = operation({ kind: 'apply_routes' });
+    expect(visibleOperations(global, {})).toEqual([
+      { connection: null, operation: global }
+    ]);
   });
 });
