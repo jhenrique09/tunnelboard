@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"regexp"
 	"strings"
@@ -26,6 +27,7 @@ const (
 	DefaultLogTail   = 500
 	MaxLogTail       = 2000
 	MaxLogCharacters = 512 * 1024
+	MaxLogReadBytes  = 512 * 1024
 )
 
 type Paths struct {
@@ -382,16 +384,37 @@ func readLog(path string, tail int, source string, addMissingTimestamp bool) (st
 	if path == "" {
 		return "", "", nil
 	}
-	raw, err := os.ReadFile(path)
+	file, err := os.Open(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return "", "", nil
 	}
 	if err != nil {
 		return "", "", err
 	}
-	metadata, err := os.Stat(path)
+	defer file.Close()
+	metadata, err := file.Stat()
 	if err != nil {
 		return "", "", err
+	}
+	start := metadata.Size() - MaxLogReadBytes
+	if start < 0 {
+		start = 0
+	}
+	if _, err := file.Seek(start, io.SeekStart); err != nil {
+		return "", "", err
+	}
+	raw, err := io.ReadAll(io.LimitReader(file, MaxLogReadBytes))
+	if err != nil {
+		return "", "", err
+	}
+	if start > 0 {
+		// The window may begin inside a log line. Never display a fragment that
+		// could evade redaction because its sensitive prefix was discarded.
+		newline := bytes.IndexByte(raw, '\n')
+		if newline < 0 {
+			return "", "", nil
+		}
+		raw = raw[newline+1:]
 	}
 	normalized := strings.TrimRight(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\n")
 	if normalized == "" {

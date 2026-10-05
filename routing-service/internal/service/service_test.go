@@ -219,6 +219,28 @@ func TestLogsAreBoundedAndRedacted(t *testing.T) {
 	}
 }
 
+func TestReadLogBoundsLargeFilesAndSkipsPartialSensitiveLines(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "routing.log")
+	file, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := file.WriteString("token=unsafe-value " + strings.Repeat("x", MaxLogReadBytes) + "\nERROR recent failure\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	output, lastError, err := readLog(path, 10, "routing", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if output != "[routing] ERROR recent failure" || lastError != output {
+		t.Fatalf("large log returned partial or stale content: %q, %q", output, lastError)
+	}
+}
+
 func TestRecordedServiceErrorHasTimestampAndTakesPrecedence(t *testing.T) {
 	directory := t.TempDir()
 	routingLog := filepath.Join(directory, "routing.log")
