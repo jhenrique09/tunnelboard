@@ -987,10 +987,19 @@ class TrayApplicationTestCase(unittest.TestCase):
             ),
             "connected",
         )
+        self.assertEqual(
+            tray_status(
+                {
+                    "alpha": SimpleNamespace(status="connected"),
+                    "beta": SimpleNamespace(status="stopped"),
+                }
+            ),
+            "connected",
+        )
         for states in (
             {
                 "alpha": SimpleNamespace(status="connected"),
-                "beta": SimpleNamespace(status="stopped"),
+                "beta": SimpleNamespace(status="failed"),
             },
             {"alpha": SimpleNamespace(status="connecting")},
             {"alpha": SimpleNamespace(status="degraded")},

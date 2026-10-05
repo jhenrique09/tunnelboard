@@ -55,8 +55,12 @@ TRAY_STATUS_COLORS: dict[TrayStatus, tuple[int, int, int]] = {
 
 def tray_status(states: Mapping[str, Any]) -> TrayStatus:
     """Summarize connection health without treating intentional standby as a fault."""
-    statuses = [getattr(state, "status", None) for state in states.values()]
-    if not statuses or all(status == "stopped" for status in statuses):
+    statuses = [
+        getattr(state, "status", None)
+        for state in states.values()
+        if getattr(state, "status", None) != "stopped"
+    ]
+    if not statuses:
         return "standby"
     if all(status == "connected" for status in statuses):
         return "connected"
