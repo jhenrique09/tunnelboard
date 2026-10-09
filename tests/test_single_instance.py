@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 import json
+import os
+import subprocess
 import tempfile
 import threading
 import time
@@ -44,6 +46,48 @@ class SingleInstanceTestCase(unittest.TestCase):
             with patch("os.kill", side_effect=ProcessLookupError):
                 self.assertTrue(instance.acquire())
             instance.close()
+
+    def test_reused_macos_pid_is_recovered(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            lock = root / "desktop.lock"
+            lock.write_text(json.dumps({"pid": 1234, "instance": "stale"}))
+            os.utime(lock, (1577836800, 1577836800))
+            instance = SingleInstance(root)
+
+            with (
+                patch("tunnelboard.single_instance.platform.system", return_value="Darwin"),
+                patch("os.kill"),
+                patch(
+                    "tunnelboard.single_instance.subprocess.run",
+                    return_value=subprocess.CompletedProcess(
+                        [], 0, stdout="Fri Jan  1 00:00:00 2021\n"
+                    ),
+                ),
+            ):
+                self.assertTrue(instance.acquire())
+            instance.close()
+
+    def test_macos_process_started_before_lock_remains_owner(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            lock = root / "desktop.lock"
+            lock.write_text(json.dumps({"pid": 1234, "instance": "active"}))
+            os.utime(lock, (1609459200, 1609459200))
+            instance = SingleInstance(root)
+
+            with (
+                patch("tunnelboard.single_instance.platform.system", return_value="Darwin"),
+                patch("os.kill"),
+                patch(
+                    "tunnelboard.single_instance.subprocess.run",
+                    return_value=subprocess.CompletedProcess(
+                        [], 0, stdout="Wed Jan  1 00:00:00 2020\n"
+                    ),
+                ),
+            ):
+                self.assertFalse(instance.acquire())
+            self.assertTrue(lock.exists())
 
     def test_only_the_owner_removes_the_lock(self):
         with tempfile.TemporaryDirectory() as temporary:

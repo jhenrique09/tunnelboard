@@ -7,9 +7,12 @@ from __future__ import annotations
 
 import json
 import os
+import platform
 import secrets
+import subprocess
 import threading
 import time
+from datetime import datetime
 from pathlib import Path
 from typing import Callable
 
@@ -111,10 +114,29 @@ class SingleInstance:
             if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
                 return False
             os.kill(pid, 0)
-            return True
+            return not self._macos_pid_was_reused(pid)
         except (FileNotFoundError, PermissionError, ProcessLookupError, ValueError, json.JSONDecodeError):
             return False
         except OSError:
+            return False
+
+    def _macos_pid_was_reused(self, pid: int) -> bool:
+        if platform.system() != "Darwin":
+            return False
+        try:
+            result = subprocess.run(
+                ["ps", "-p", str(pid), "-o", "lstart="],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if result.returncode != 0:
+                return False
+            started = datetime.strptime(
+                result.stdout.strip(), "%a %b %d %H:%M:%S %Y"
+            ).timestamp()
+            return started > self.lock_path.stat().st_mtime + 1
+        except (OSError, ValueError):
             return False
 
     def _remove_stale_lock(self) -> None:
