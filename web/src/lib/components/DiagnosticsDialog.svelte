@@ -314,9 +314,6 @@
               <button class="button" disabled={!destination.trim()} onclick={runGuidedDiagnostic}>{t(!needsSeparatePort(destination) || destinationPort.trim() ? 'diagnostics_start_tcp' : 'diagnostics_start')}</button>
             {/if}
           </div>
-          {#if needsSeparatePort(destination)}
-            <button class="port-preset" disabled={guidedRunning} onclick={() => (destinationPort = '1521')}>{t('diagnostics_oracle_port')}</button>
-          {/if}
         </section>
         <section class="guided-result" aria-live="polite" aria-busy={guidedRunning}>
           {#if guidedError}<p class="error" role="alert">{guidedError}</p>{/if}
@@ -449,8 +446,6 @@
   .guided-intro { max-width: 42rem; margin: 0 0 1rem; color: var(--ink3); font-size: 0.82rem; line-height: 1.5; text-wrap: pretty; }
   .guided-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(10rem, 0.35fr) auto; align-items: end; gap: 0.8rem; }
   .guided-fields label { min-width: 0; }
-  .port-preset { display: block; margin-top: .4rem; padding: 0; border: 0; background: transparent; color: var(--acc); font-size: .75rem; text-align: left; }
-  .port-preset:disabled { opacity: .5; }
   .tcp-scope, .icmp-scope { margin: .75rem 0; color: var(--ink3); font-size: .8rem; line-height: 1.5; }
   .icmp-scope { margin: 0; padding: .75rem 1.75rem; border-bottom: 1px solid var(--line); }
   .guided-result { max-width: 62rem; margin: 0 auto; padding: 1.25rem 1.75rem 1.75rem; }
