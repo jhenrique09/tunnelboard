@@ -1057,6 +1057,9 @@
         if (failure && updatedService && refreshedServiceState !== 'outdated') {
           failureTitle = t('page_route_activation_failed');
           setFailure(t('page_route_activation_failed'));
+        } else if (completed && refreshedServiceState !== 'running') {
+          failureTitle = t('page_routing_setup_failed');
+          setFailure(t('page_routing_not_active_after_setup'));
         } else if (completed && refreshedServiceState === 'running') {
           const restarted = Number(completed.result?.restarted_connections ?? 0);
           noticeTitle = updatedService ? t('page_service_updated') : t('page_routing_ready');

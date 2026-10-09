@@ -650,6 +650,7 @@
   "diagnostics_guided": "Guided check",
   "diagnostics_advanced": "Advanced tools",
   "diagnostics_guided_description": "Enter a destination and TCP port to check access through the VPN and from this computer. For an Oracle listener, use port 1521 or its configured port. Without a port, only routing and DNS are checked.",
+  "page_routing_not_active_after_setup": "Routing setup completed, but host routing is not active. Open the routing logs to review the startup or process failure before retrying.",
   "diagnostics_oracle_port": "Use Oracle port (1521)",
   "diagnostics_start_tcp": "Check TCP port",
   "diagnostics_tcp_scope": "This check opens a TCP connection only. It does not validate database login, the Oracle service name, or connections to other listeners after a SCAN redirect. Those listener IPs also need VPN routes.",

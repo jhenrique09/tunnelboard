@@ -317,6 +317,10 @@ func (engine *Engine) statusLocked() Status {
 		TUNReady: tunReady, ControllerReady: controllerReady, EndpointReady: active,
 		LastExitCategory: engine.current.LastExitCategory, LastError: engine.lastError, PID: engine.supervisor.PID(),
 	}
+	if engine.current.Enabled && !running && status.LastExitCategory == "" {
+		status.LastExitCategory = "sing_box_exit"
+		status.LastError = "The supervised sing-box process exited unexpectedly. Review routing-service logs and apply routes again."
+	}
 	return status
 }
 

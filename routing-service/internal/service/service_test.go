@@ -127,11 +127,11 @@ func (runner *shutdownRunner) Start(string, string, string) (supervisor.Child, e
 func (runner *shutdownRunner) TUNReady(interfaceName, address string) bool {
 	runner.tunInterfaceName = interfaceName
 	runner.tunAddress = address
-	return true
+	return runner.child.Running()
 }
 func (runner *shutdownRunner) ControllerReady(address string) bool {
 	runner.controller = address
-	return true
+	return runner.child.Running()
 }
 
 func TestApplyUsesTheTunAddressWithoutChangingNamedInterfaceReadiness(t *testing.T) {
@@ -176,6 +176,19 @@ func TestApplyUsesTheTunAddressWithoutChangingNamedInterfaceReadiness(t *testing
 			}
 			if runner.tunInterfaceName != test.interfaceName || runner.controller != "127.0.0.1:9090" {
 				t.Fatalf("unexpected readiness targets: %#v", runner)
+			}
+			child.mutex.Lock()
+			child.running = false
+			child.mutex.Unlock()
+			status := engine.Status()
+			if status.RoutingState != "inactive" || status.LastExitCategory != "sing_box_exit" || status.LastError == "" {
+				t.Fatalf("unexpected child exit was reported as an ordinary stop: %#v", status)
+			}
+			if _, err := engine.Stop(); err != nil {
+				t.Fatal(err)
+			}
+			if status := engine.Status(); status.LastExitCategory != "" {
+				t.Fatalf("an explicit stop retained the unexpected-exit category: %#v", status)
 			}
 		})
 	}

@@ -274,6 +274,13 @@ an Oracle service name, or subsequent SCAN redirects; redirected listener IPs mu
 also have VPN routes. Advanced ping and traceroute run inside the container and do
 not test host ICMP through SOCKS5.
 
+Routing Service 17 or newer rejects startup when an existing TUN or controller
+belongs to an unsupervised process. It also reports an unexpected sing-box exit as
+a routing failure. Update the service explicitly through the application after
+upgrading. If a previous sing-box remains orphaned, an administrator must stop
+that verified process before routing can start; TunnelBoard does not terminate
+unrelated host processes automatically.
+
 Every source-checkout launcher first runs the shared native-resource preparation
 step. It compiles Routing Service v1 with Go and stages the checksum-verified pinned
 sing-box under the ignored `native/routing-service/` directory. The step is skipped

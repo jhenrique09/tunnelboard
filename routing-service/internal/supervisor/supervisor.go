@@ -128,6 +128,11 @@ func (manager *Manager) Start(interfaceName, tunAddress, controller string) erro
 	if manager.child != nil && manager.child.Running() {
 		return nil
 	}
+	// Existing endpoints cannot prove readiness of the child we are about to
+	// launch. Refuse to compete with an orphan or another routing owner.
+	if manager.runner.TUNReady(interfaceName, tunAddress) || manager.runner.ControllerReady(controller) {
+		return errors.New("routing resources are already active without a supervised sing-box child; stop the previous routing process before retrying")
+	}
 	child, err := manager.runner.Start(manager.config, manager.runtime, manager.log)
 	if err != nil {
 		return fmt.Errorf("start sing-box: %w", err)

@@ -33,10 +33,12 @@ func (child *fakeChild) Stop(time.Duration) error {
 func (child *fakeChild) Wait() error { return nil }
 
 type fakeRunner struct {
-	child      *fakeChild
-	valid      bool
-	tun        bool
-	controller bool
+	child           *fakeChild
+	valid           bool
+	tun             bool
+	controller      bool
+	staleTun        bool
+	staleController bool
 }
 
 func (runner *fakeRunner) Check(context.Context, string) error {
@@ -49,8 +51,29 @@ func (runner *fakeRunner) Start(string, string, string) (Child, error) {
 	runner.child.running = true
 	return runner.child, nil
 }
-func (runner *fakeRunner) TUNReady(string, string) bool { return runner.tun }
-func (runner *fakeRunner) ControllerReady(string) bool  { return runner.controller }
+func (runner *fakeRunner) TUNReady(string, string) bool {
+	return runner.staleTun || runner.child.Running() && runner.tun
+}
+func (runner *fakeRunner) ControllerReady(string) bool {
+	return runner.staleController || runner.child.Running() && runner.controller
+}
+
+func TestManagerRejectsReadinessFromAnUnownedProcess(t *testing.T) {
+	for _, endpoint := range []string{"tun", "controller"} {
+		t.Run(endpoint, func(t *testing.T) {
+			child := &fakeChild{}
+			runner := &fakeRunner{child: child, valid: true, tun: true, controller: true,
+				staleTun: endpoint == "tun", staleController: endpoint == "controller"}
+			manager := New(runner, "config", "runtime", "log", time.Second)
+			if err := manager.Start("", "172.19.0.1", "127.0.0.1:9090"); err == nil {
+				t.Fatal("an unowned endpoint was accepted as startup readiness")
+			}
+			if child.Running() || child.stopped || manager.PID() != 0 {
+				t.Fatal("startup interfered with existing resources or launched a competing child")
+			}
+		})
+	}
+}
 
 func TestManagerRequiresTunAndControllerReadiness(t *testing.T) {
 	child := &fakeChild{}
