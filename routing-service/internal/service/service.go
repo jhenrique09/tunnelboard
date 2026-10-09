@@ -130,14 +130,11 @@ func (engine *Engine) Initialize(ctx context.Context) error {
 }
 
 func (engine *Engine) disableSafely(category string) error {
-	_ = engine.resolver.Clear()
-	_ = engine.supervisor.Stop()
+	resolverError := engine.resolver.Clear()
+	stopError := engine.supervisor.Stop()
 	engine.current.Enabled = false
 	engine.current.LastExitCategory = category
-	if err := state.Write(engine.paths.State, engine.current); err != nil {
-		return err
-	}
-	return nil
+	return errors.Join(resolverError, stopError, state.Write(engine.paths.State, engine.current))
 }
 
 func (engine *Engine) Handle(ctx context.Context, request protocol.Request) protocol.Response {
@@ -204,7 +201,11 @@ func (engine *Engine) Apply(ctx context.Context, raw []byte) (Status, error) {
 	if err := engine.resolver.Clear(); err != nil {
 		return Status{}, &codedError{"resolver_cleanup", "the routing service could not clear its resolver state", "Retry after the operating system resolver becomes available.", err}
 	}
-	_ = engine.supervisor.Stop()
+	if err := engine.supervisor.Stop(); err != nil {
+		engine.current.LastExitCategory = "sing_box_stop"
+		persistError := state.Write(engine.paths.State, engine.current)
+		return Status{}, &codedError{"sing_box_stop", "the previous routing process did not stop; its configuration was not replaced", "Review routing-service logs before retrying.", errors.Join(err, persistError)}
+	}
 	if err := state.AtomicWrite(engine.paths.Config, raw, 0o600); err != nil {
 		return Status{}, err
 	}
@@ -289,6 +290,36 @@ func (engine *Engine) Status() Status {
 	engine.mutex.Lock()
 	defer engine.mutex.Unlock()
 	return engine.statusLocked()
+}
+
+// Monitor releases resolver state after an unexpected child exit. The operating
+// system owns crash cleanup of the process tree; this loop reconciles routing
+// state without repeatedly restarting a broken configuration.
+func (engine *Engine) Monitor(ctx context.Context) {
+	ticker := time.NewTicker(250 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			engine.reconcileChildExit()
+		}
+	}
+}
+
+func (engine *Engine) reconcileChildExit() {
+	engine.mutex.Lock()
+	defer engine.mutex.Unlock()
+	if !engine.current.Enabled || engine.supervisor.Running() {
+		return
+	}
+	err := engine.disableSafely("sing_box_exit")
+	engine.lastError = "The supervised sing-box process exited unexpectedly; routing was disabled."
+	if err != nil {
+		engine.lastError += " Routing cleanup failed: " + err.Error()
+	}
+	engine.lastErrorAt = time.Now().UTC()
 }
 
 func (engine *Engine) rememberError(err error) {

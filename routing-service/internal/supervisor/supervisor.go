@@ -164,6 +164,11 @@ func (manager *Manager) Stop() error {
 		return nil
 	}
 	err := manager.child.Stop(5 * time.Second)
+	if err != nil {
+		// Keep ownership until termination is confirmed. Losing this reference
+		// would let a subsequent Start compete with a still-running child.
+		return err
+	}
 	manager.child = nil
 	manager.interfaceName = ""
 	manager.tunAddress = ""

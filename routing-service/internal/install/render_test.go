@@ -10,7 +10,7 @@ import (
 
 func TestLaunchDaemonUsesFinalIdentityAndNativeServiceMode(t *testing.T) {
 	result := string(LaunchDaemon("/Library/Application Support/TunnelBoard/Service/bin/tunnelboard-routing-service", "501"))
-	for _, expected := range []string{MacOSLabel, "tunnelboard-routing-service", "<string>service</string>", "<string>501</string>"} {
+	for _, expected := range []string{MacOSLabel, "tunnelboard-routing-service", "<string>service</string>", "<string>501</string>", "<key>AbandonProcessGroup</key><false/>", "<key>ExitTimeOut</key><integer>30</integer>"} {
 		if !strings.Contains(result, expected) {
 			t.Fatalf("plist is missing %q", expected)
 		}
@@ -22,7 +22,7 @@ func TestLaunchDaemonUsesFinalIdentityAndNativeServiceMode(t *testing.T) {
 
 func TestSystemdUnitHasRequiredHardening(t *testing.T) {
 	result := string(SystemdUnit("/usr/local/libexec/tunnelboard/tunnelboard-routing-service", "1000"))
-	for _, expected := range []string{"RuntimeDirectory=tunnelboard", "ProtectSystem=strict", "DeviceAllow=/dev/net/tun rw", "CapabilityBoundingSet=CAP_NET_ADMIN"} {
+	for _, expected := range []string{"RuntimeDirectory=tunnelboard", "ProtectSystem=strict", "DeviceAllow=/dev/net/tun rw", "CapabilityBoundingSet=CAP_NET_ADMIN", "KillMode=control-group", "SendSIGKILL=yes", "TimeoutStopSec=30s"} {
 		if !strings.Contains(result, expected) {
 			t.Fatalf("unit is missing %q", expected)
 		}

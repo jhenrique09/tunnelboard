@@ -92,9 +92,10 @@ func (resolver *fakeResolver) Clear() error                      { resolver.appl
 func (resolver *fakeResolver) Ready(serviceconfig.Metadata) bool { return resolver.applied }
 
 type shutdownChild struct {
-	mutex   sync.Mutex
-	running bool
-	stopped bool
+	mutex     sync.Mutex
+	running   bool
+	stopped   bool
+	stopError error
 }
 
 func (*shutdownChild) PID() int { return 42 }
@@ -106,6 +107,9 @@ func (child *shutdownChild) Running() bool {
 func (child *shutdownChild) Stop(time.Duration) error {
 	child.mutex.Lock()
 	defer child.mutex.Unlock()
+	if child.stopError != nil {
+		return child.stopError
+	}
 	child.running = false
 	child.stopped = true
 	return nil
@@ -184,6 +188,30 @@ func TestApplyUsesTheTunAddressWithoutChangingNamedInterfaceReadiness(t *testing
 			if status.RoutingState != "inactive" || status.LastExitCategory != "sing_box_exit" || status.LastError == "" {
 				t.Fatalf("unexpected child exit was reported as an ordinary stop: %#v", status)
 			}
+			ctx, cancel := context.WithCancel(context.Background())
+			t.Cleanup(cancel)
+			done := make(chan struct{})
+			go func() {
+				engine.Monitor(ctx)
+				close(done)
+			}()
+			deadline := time.Now().Add(2 * time.Second)
+			for engine.Status().ResolverState != "inactive" && time.Now().Before(deadline) {
+				time.Sleep(10 * time.Millisecond)
+			}
+			cancel()
+			select {
+			case <-done:
+			case <-time.After(time.Second):
+				t.Fatal("the health monitor did not stop after cancellation")
+			}
+			if engine.resolver.Ready(serviceconfig.Metadata{}) || engine.current.Enabled {
+				t.Fatal("unexpected child exit left resolver state or routing enabled")
+			}
+			persisted, err := state.Read(filepath.Join(directory, "state.json"))
+			if err != nil || persisted.Enabled || persisted.LastExitCategory != "sing_box_exit" {
+				t.Fatalf("unexpected exit did not persist the safe state: %#v, %v", persisted, err)
+			}
 			if _, err := engine.Stop(); err != nil {
 				t.Fatal(err)
 			}
@@ -199,6 +227,35 @@ func TestUnsupportedActionUsesStableSafeError(t *testing.T) {
 	response := engine.Handle(context.Background(), protocol.Request{Action: "shell"})
 	if response.OK || response.Error == nil || response.Error.Code != "unsupported_action" {
 		t.Fatalf("unexpected response: %#v", response)
+	}
+}
+
+func TestApplyDoesNotReplaceConfigurationAfterAStopFailure(t *testing.T) {
+	directory := t.TempDir()
+	raw, err := os.ReadFile(filepath.Join("..", "..", "testdata", "conformance", "accepted", "generated-linux.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	paths := Paths{Config: filepath.Join(directory, "config.json"), State: filepath.Join(directory, "state.json")}
+	child := &shutdownChild{}
+	manager := supervisor.New(&shutdownRunner{child: child}, paths.Config, directory, filepath.Join(directory, "child.log"), time.Second)
+	engine := New(paths, manager, &fakeResolver{}, "owner")
+	if _, err := engine.Apply(context.Background(), raw); err != nil {
+		t.Fatal(err)
+	}
+	child.stopError = errors.New("termination failed")
+	_, err = engine.Apply(context.Background(), append(append([]byte(nil), raw...), ' '))
+	var coded *codedError
+	if !errors.As(err, &coded) || coded.code != "sing_box_stop" {
+		t.Fatalf("a failed stop was accepted as an update: %v", err)
+	}
+	installed, err := os.ReadFile(paths.Config)
+	if err != nil || string(installed) != string(raw) || !manager.Running() {
+		t.Fatalf("a failed stop replaced configuration or discarded the child: %v", err)
+	}
+	child.stopError = nil
+	if _, err := engine.Stop(); err != nil {
+		t.Fatal(err)
 	}
 }
 

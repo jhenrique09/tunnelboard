@@ -281,6 +281,15 @@ upgrading. If a previous sing-box remains orphaned, an administrator must stop
 that verified process before routing can start; TunnelBoard does not terminate
 unrelated host processes automatically.
 
+Routing Service 18 adds operating-system ownership of child cleanup: sing-box stays
+in the launchd job's process group on macOS, systemd explicitly cleans the entire
+service cgroup on Linux, and Windows creates the child inside a non-inherited
+kill-on-close Job Object. Service updates must stop the previous supervisor before
+replacing its executables. An unexpected child exit disables routing and clears
+managed resolver state without an automatic restart loop. Install this service
+update explicitly through the application; existing orphaned processes still need
+the administrator recovery described above.
+
 Every source-checkout launcher first runs the shared native-resource preparation
 step. It compiles Routing Service v1 with Go and stages the checksum-verified pinned
 sing-box under the ignored `native/routing-service/` directory. The step is skipped

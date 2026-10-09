@@ -127,7 +127,14 @@ func serviceMode(arguments []string) error {
 	engine := service.New(layout.ServicePaths(), manager, platform.NewResolver(), safeOwnerHint(*owner))
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
+	healthDone := make(chan struct{})
+	go func() {
+		defer close(healthDone)
+		engine.Monitor(ctx)
+	}()
 	serveError := platform.RunService(ctx, *owner, engine)
+	cancel()
+	<-healthDone
 	return errors.Join(serveError, engine.Shutdown())
 }
 

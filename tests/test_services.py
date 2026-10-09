@@ -20,7 +20,7 @@ from tunnelboard.services import (
 
 
 class FakeServiceClient:
-    def __init__(self, *, version="17", status=None, answering=True):
+    def __init__(self, *, version="18", status=None, answering=True):
         self.version = version
         self.answering = answering
         self.reported_status = status or {
@@ -50,7 +50,7 @@ class FakeServiceClient:
         return self.version if self.answering else None
 
     def available(self):
-        return self.answering and self.version == "17"
+        return self.answering and self.version == "18"
 
     def status(self):
         return self.reported_status
@@ -91,7 +91,7 @@ class NativeServiceTestCase(unittest.TestCase):
         catalogue = self.paths.routing_service_catalogue
         catalogue.parent.mkdir(parents=True)
         catalogue.write_text(
-            json.dumps({"routing_service": {"version": "17"}}), encoding="utf-8"
+            json.dumps({"routing_service": {"version": "18"}}), encoding="utf-8"
         )
 
     def tearDown(self):
@@ -201,11 +201,11 @@ class NativeServiceTestCase(unittest.TestCase):
         self.assertIn("NRPT", inspection.remediation)
 
     def test_previous_service_version_requests_an_update(self):
-        inspection = self.manager(FakeServiceClient(version="16")).inspect()
+        inspection = self.manager(FakeServiceClient(version="17")).inspect()
 
         self.assertEqual(inspection.status, "outdated")
-        self.assertEqual(inspection.details["service_version"], "16")
-        self.assertEqual(inspection.details["expected_service_version"], "17")
+        self.assertEqual(inspection.details["service_version"], "17")
+        self.assertEqual(inspection.details["expected_service_version"], "18")
         self.assertIn("Update", inspection.remediation)
 
     def test_explicit_install_replaces_the_client(self):

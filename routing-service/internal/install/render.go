@@ -37,6 +37,7 @@ func LaunchDaemon(executable, owner string) []byte {
   <key>RunAtLoad</key><true/>
   <key>ProcessType</key><string>Interactive</string>
   <key>ExitTimeOut</key><integer>30</integer>
+  <key>AbandonProcessGroup</key><false/>
   <key>StandardOutPath</key><string>/Library/Logs/TunnelBoard/routing-service.log</string>
   <key>StandardErrorPath</key><string>/Library/Logs/TunnelBoard/routing-service.log</string>
 </dict>
@@ -56,6 +57,8 @@ ExecStart=%s service --owner %s
 Restart=on-failure
 RestartSec=5s
 TimeoutStopSec=30s
+KillMode=control-group
+SendSIGKILL=yes
 RuntimeDirectory=tunnelboard
 RuntimeDirectoryMode=0700
 UMask=0077

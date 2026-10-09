@@ -12,9 +12,10 @@ import (
 )
 
 type fakeChild struct {
-	mutex   sync.Mutex
-	running bool
-	stopped bool
+	mutex     sync.Mutex
+	running   bool
+	stopped   bool
+	stopError error
 }
 
 func (child *fakeChild) PID() int { return 42 }
@@ -25,6 +26,10 @@ func (child *fakeChild) Running() bool {
 }
 func (child *fakeChild) Stop(time.Duration) error {
 	child.mutex.Lock()
+	if child.stopError != nil {
+		child.mutex.Unlock()
+		return child.stopError
+	}
 	child.running = false
 	child.stopped = true
 	child.mutex.Unlock()
@@ -109,5 +114,21 @@ func TestManagerStartsAndStopsOwnedChild(t *testing.T) {
 	}
 	if !child.stopped || manager.Running() {
 		t.Fatal("child was not stopped")
+	}
+}
+
+func TestManagerKeepsOwnershipWhenStopFails(t *testing.T) {
+	child := &fakeChild{}
+	manager := New(&fakeRunner{child: child, tun: true, controller: true}, "config", "runtime", "log", time.Second)
+	if err := manager.Start("", "172.19.0.1", "127.0.0.1:9090"); err != nil {
+		t.Fatal(err)
+	}
+	child.stopError = errors.New("termination failed")
+	if err := manager.Stop(); err == nil || !manager.Running() || manager.PID() != child.PID() {
+		t.Fatal("a failed stop discarded the owned child")
+	}
+	child.stopError = nil
+	if err := manager.Stop(); err != nil || manager.Running() {
+		t.Fatal("stop could not be retried")
 	}
 }

@@ -192,7 +192,9 @@ func InstallService(options InstallOptions) (resultErr error) {
 		resultErr = errors.Join(resultErr, rollbackErr)
 	}()
 	if installed {
-		_ = runCommand("/bin/launchctl", "bootout", "system/"+install.MacOSLabel)
+		if err := runChecked("/bin/launchctl", "bootout", "system/"+install.MacOSLabel); err != nil {
+			return fmt.Errorf("stop the previous routing service before replacing its binaries: %w", err)
+		}
 	}
 	if err := install.CopyProtected(options.SourceService, layout.ServiceExecutable); err != nil {
 		return err
