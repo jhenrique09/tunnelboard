@@ -265,6 +265,15 @@ a redacted traceback in the launching terminal. The routing-service log dialog
 contains service output; failures in the application before the service accepts a
 configuration appear in the application diagnostics instead.
 
+The connection diagnostics dialog includes a guided TCP check. Enter a domain or
+IP address and a port, or use **Use Oracle port (1521)** for an Oracle listener,
+then select **Check TCP port**. Results distinguish access through the VPN SOCKS5
+endpoint from access through host routing and report observed outbound evidence
+when available. A successful TCP connection does not validate database credentials,
+an Oracle service name, or subsequent SCAN redirects; redirected listener IPs must
+also have VPN routes. Advanced ping and traceroute run inside the container and do
+not test host ICMP through SOCKS5.
+
 Every source-checkout launcher first runs the shared native-resource preparation
 step. It compiles Routing Service v1 with Go and stages the checksum-verified pinned
 sing-box under the ignored `native/routing-service/` directory. The step is skipped
