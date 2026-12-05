@@ -408,6 +408,13 @@ describe('pendingOperatorSignIn', () => {
     expect(pendingOperatorSignIn(vpn('password', true, 'rejected'))).not.toBeNull();
   });
 
+  it('asks for a stored-password challenge that nothing on the host is answering', () => {
+    // A reconnect that asks again, or a route reapply whose resume loop gave up, used
+    // to leave the card on "connecting" with the sign-in hidden and no way to finish.
+    expect(pendingOperatorSignIn(vpn('password', true, 'unattended'))).not.toBeNull();
+    expect(credentialLookupWarning(vpn('password', true, 'unattended'))).toBeNull();
+  });
+
   it('always asks for what only the operator can produce', () => {
     for (const method of ['otp', 'certificate', 'saml', 'oidc', 'device'] as const) {
       expect(pendingOperatorSignIn(vpn(method, true))).not.toBeNull();

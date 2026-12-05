@@ -146,6 +146,30 @@ class AuthCoordinator:
         self._lookup_lock = threading.Lock()
         self._pending_lookups: set[tuple[str, str]] = set()
         self._lookup_failures: dict[tuple[str, str], str] = {}
+        self._answering: dict[str, int] = {}
+
+    def answering(self, client: str) -> bool:
+        """Whether a host loop is currently able to answer this client's sign-in.
+
+        A stored password is answered only from inside `await_authentication`. A
+        challenge the driver raises after that loop has ended — a reconnect that
+        asks again, or a route reapply whose resume loop gave up before the driver
+        was up — has nobody to answer it, so it must reach the operator.
+        """
+        with self._lookup_lock:
+            return self._answering.get(client, 0) > 0
+
+    def _enter_answering(self, client: str) -> None:
+        with self._lookup_lock:
+            self._answering[client] = self._answering.get(client, 0) + 1
+
+    def _leave_answering(self, client: str) -> None:
+        with self._lookup_lock:
+            remaining = self._answering.get(client, 0) - 1
+            if remaining > 0:
+                self._answering[client] = remaining
+            else:
+                self._answering.pop(client, None)
 
     def lookup_pending(self, client: str, challenge: str) -> bool:
         with self._lookup_lock:
@@ -200,6 +224,7 @@ class AuthCoordinator:
         challenge_seen = False
         holding_lock = False
         lock = interactive_sign_in_lock()
+        self._enter_answering(client.name)
         try:
             while self._clock() < deadline:
                 status = self.tunnels.status(settings, client)
@@ -299,6 +324,7 @@ class AuthCoordinator:
                 f"{timeout:.0f} seconds"
             )
         finally:
+            self._leave_answering(client.name)
             if holding_lock:
                 lock.release()
 

@@ -248,11 +248,15 @@ class TunnelBoardApplicationTestCase(unittest.TestCase):
             challenge={"id": "pending-password", "method": "password"},
         )
         observations = {client.name: observation}
-        application.observe_statuses(settings, observations)
-        self.assertEqual(notifications, [])
-        with patch.object(application.auth, "lookup_failure", return_value="not_found"):
+        application.auth._enter_answering(client.name)
+        try:
             application.observe_statuses(settings, observations)
-            application.observe_statuses(settings, observations)
+            self.assertEqual(notifications, [])
+            with patch.object(application.auth, "lookup_failure", return_value="not_found"):
+                application.observe_statuses(settings, observations)
+                application.observe_statuses(settings, observations)
+        finally:
+            application.auth._leave_answering(client.name)
         self.assertEqual(len(notifications), 1)
 
     def test_restart_counter_emits_reconnected_notification(self):
@@ -303,12 +307,41 @@ class TunnelBoardApplicationTestCase(unittest.TestCase):
 
         # Restarting a connection with a stored password must not flash a sign-in
         # badge for the second the vault lookup takes.
-        current = application.observe_statuses(settings, observations)
-        self.assertEqual(current["customer-a"].status, "connecting")
-
-        with patch.object(application.auth, "lookup_failure", return_value="not_found"):
+        application.auth._enter_answering(client.name)
+        try:
             current = application.observe_statuses(settings, observations)
+            self.assertEqual(current["customer-a"].status, "connecting")
+            self.assertIsNone(
+                application._credential_lookup_error(client, observation)
+            )
+
+            with patch.object(application.auth, "lookup_failure", return_value="not_found"):
+                current = application.observe_statuses(settings, observations)
+            self.assertEqual(current["customer-a"].status, "auth_required")
+        finally:
+            application.auth._leave_answering(client.name)
+
+    def test_unanswered_stored_password_challenge_reaches_the_operator(self):
+        application = TunnelBoardApplication(self.config, operation_executor=self.executor)
+        client = SimpleNamespace(
+            name="customer-a", credential_ref="customer-a",
+            descriptor=SimpleNamespace(label="OpenVPN"),
+        )
+        settings = SimpleNamespace(clients=(client,))
+        observation = ContainerObservation(
+            "auth_required", None, False, None, 0,
+            challenge={"id": "pending-password", "method": "password"},
+        )
+
+        # No start operation is answering: a route reapply's resume loop gave up
+        # before the driver asked, or the driver asked again on its own. Masking it
+        # as "connecting" left the card stuck with nothing able to finish it.
+        self.assertFalse(application.auth.answering(client.name))
+        current = application.observe_statuses(settings, {client.name: observation})
         self.assertEqual(current["customer-a"].status, "auth_required")
+        self.assertEqual(
+            application._credential_lookup_error(client, observation), "unattended"
+        )
 
     def test_sign_in_is_reported_without_a_stored_password(self):
         application = TunnelBoardApplication(self.config, operation_executor=self.executor)

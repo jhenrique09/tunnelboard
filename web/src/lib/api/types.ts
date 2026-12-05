@@ -299,7 +299,7 @@ export interface VpnSummary {
   credentials_configured: boolean;
   credential_store: 'available' | 'dependency_missing' | 'service_unavailable' | 'locked_or_denied' | 'operation_failed';
   automatic_credential_lookup_pending: boolean;
-  automatic_credential_lookup_error: 'dependency_missing' | 'service_unavailable' | 'locked_or_denied' | 'not_found' | 'corrupt' | 'operation_failed' | 'rejected' | null;
+  automatic_credential_lookup_error: 'dependency_missing' | 'service_unavailable' | 'locked_or_denied' | 'not_found' | 'corrupt' | 'operation_failed' | 'rejected' | 'unattended' | null;
   status: VpnStatus;
   health: string | null;
   socks_reachable: boolean;

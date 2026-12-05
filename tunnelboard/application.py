@@ -652,8 +652,30 @@ class TunnelBoardApplication:
         return bool(
             challenge.get("method") == "password"
             and getattr(client, "credential_ref", None) is not None
+            and self.auth.answering(client.name)
             and self.auth.lookup_failure(client.name, str(challenge.get("id", ""))) is None
         )
+
+    def _credential_lookup_error(self, client, observation) -> str | None:
+        """Why a stored password is not answering the pending challenge, if it is not.
+
+        ``unattended`` covers a password challenge that no host loop is answering:
+        reporting it as an automatic lookup kept the connection on "connecting"
+        with the sign-in hidden and nothing left to complete it.
+        """
+        challenge = observation.challenge
+        if not challenge:
+            return None
+        failure = self.auth.lookup_failure(client.name, str(challenge.get("id", "")))
+        if failure is not None:
+            return failure
+        if (
+            challenge.get("method") == "password"
+            and client.credential_ref is not None
+            and not self.auth.answering(client.name)
+        ):
+            return "unattended"
+        return None
 
     def _set_connection_expected(self, client: str, expected: bool) -> None:
         with self._observation_lock, self._desired_connections_lock:
@@ -861,13 +883,8 @@ class TunnelBoardApplication:
                             observations[client.name].challenge.get("id", ""),
                         )
                     ),
-                    "automatic_credential_lookup_error": (
-                        self.auth.lookup_failure(
-                            client.name,
-                            observations[client.name].challenge.get("id", ""),
-                        )
-                        if observations[client.name].challenge
-                        else None
+                    "automatic_credential_lookup_error": self._credential_lookup_error(
+                        client, observations[client.name]
                     ),
                     **state.to_dict(),
                     **observations[client.name].driver_details(),
