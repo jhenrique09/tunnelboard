@@ -384,6 +384,22 @@ class DesktopApplicationTestCase(unittest.TestCase):
         first.window = FakeWindow(first.url)
         self.assertTrue(first._origin_allowed())
 
+    def test_packaged_documents_change_cache_key_exactly_when_the_ui_changes(self):
+        # The bundle is served from a fixed port, so without a key an updated
+        # application kept showing the cached interface of the previous release.
+        first, _ = self.application()
+        again, _ = self.application()
+        first_url = urlparse(first.url)
+        self.assertEqual(first_url.fragment, "tunnelboard_transport=pywebview")
+        self.assertTrue(first_url.path.endswith("web/build/index.html"))
+        key = parse_qs(first_url.query)["ui"][0]
+        self.assertRegex(key, r"^[0-9a-f]{16}$")
+        self.assertEqual(again.url, first.url)
+
+        (self.root / "web/build/index.html").write_text("<!doctype html><title>next</title>")
+        updated, _ = self.application()
+        self.assertNotEqual(parse_qs(urlparse(updated.url).query)["ui"][0], key)
+
     def test_normal_launch_still_activates_an_existing_instance(self):
         application, webview = self.application()
         application.instance = Mock()

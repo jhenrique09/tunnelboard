@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import platform
@@ -305,7 +306,14 @@ class DesktopApplication:
             raise TunnelBoardError(
                 f"compiled web UI not found at {index}; run npm --prefix web run build"
             )
-        return f"{index}#{DESKTOP_FRAGMENT}"
+        # pywebview serves the bundle from a fixed loopback port, so the document
+        # URL is identical across releases, and its asset server sends no
+        # Cache-Control. WebKit then reused a cached index.html after an update,
+        # which loaded the previous release's scripts against the new host. A key
+        # derived from the shipped document changes exactly when the UI does, and
+        # keeps the origin, and with it local storage, stable.
+        revision = hashlib.sha256(index.read_bytes()).hexdigest()[:16]
+        return f"{index}?ui={revision}#{DESKTOP_FRAGMENT}"
 
     def _text(self, code: str) -> str:
         preference = "system"
