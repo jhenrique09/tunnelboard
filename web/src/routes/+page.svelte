@@ -120,6 +120,7 @@
   let vpnOperations = $state<Record<string, OperationRecord>>({});
   let pendingVpnActions = $state<Record<string, boolean>>({});
   let interruptedVpnOperations = $state<Record<string, boolean>>({});
+  let cancellingVpns = $state<Record<string, boolean>>({});
   let failure = $state('');
   let failureRetry = $state<(() => Promise<void>) | null>(null);
   let failureTitle = $state(t('error_generic'));
@@ -1354,6 +1355,53 @@
     }
   }
 
+  /**
+   * Abandon a connection attempt: decline a pending sign-in, or stop a container that
+   * is still connecting.
+   *
+   * Unlike the other actions this does not wait for the connection to be idle. The
+   * attempt being abandoned is usually this connection's own start operation, and that
+   * operation is what keeps it busy; the operation is marked interrupted so its
+   * resulting failure is not reported as an error the operator did not cause.
+   */
+  async function cancelConnection(vpn: VpnSummary) {
+    if (cancellingVpns[vpn.id]) return;
+    cancellingVpns = { ...cancellingVpns, [vpn.id]: true };
+    const interrupted = Boolean(vpnOperations[vpn.id]);
+    if (interrupted) {
+      interruptedVpnOperations = { ...interruptedVpnOperations, [vpn.id]: true };
+    }
+    setFailure('');
+    try {
+      const pending = pendingOperatorSignIn(vpn);
+      if (pending) {
+        await client.cancelAuth(vpn.id, pending.id);
+        if (visibleChallenge?.id === pending.id) presentChallenge(null);
+      } else {
+        let operation = await client.lifecycle(vpn.id, 'stop');
+        while (operation.status !== 'succeeded' && operation.status !== 'failed') {
+          await new Promise((resolve) => setTimeout(resolve, 650));
+          operation = await client.operation(operation.id);
+        }
+        if (operation.status === 'failed') {
+          failureTitle = actionFailureTitle(vpn, 'stop');
+          setFailure(formatMessage(operation.error_code, operation.error_arguments));
+        }
+      }
+      await refreshVpns();
+    } catch (reason) {
+      if (interrupted) {
+        const { [vpn.id]: _restored, ...remaining } = interruptedVpnOperations;
+        interruptedVpnOperations = remaining;
+      }
+      failureTitle = actionFailureTitle(vpn, 'stop');
+      setFailure(userFacingError(reason, t('sign_in_cancel_failed')));
+    } finally {
+      const { [vpn.id]: _finished, ...remaining } = cancellingVpns;
+      cancellingVpns = remaining;
+    }
+  }
+
   async function removeVpn(vpn: VpnSummary, confirmation: string) {
     if (vpnActionBusy(vpn.id)) return;
     pendingVpnActions = { ...pendingVpnActions, [vpn.id]: true };
@@ -1690,6 +1738,7 @@
                                 selected={focusedVpn?.id === match.vpn.id}
                                 runtimeAvailable={containerRuntimeReady}
                                 busy={vpnActionBusy(match.vpn.id) || organizationBusy}
+                                cancelling={Boolean(cancellingVpns[match.vpn.id])}
                                 onselect={(item) => (focusedVpnId = item.id)}
                                 onroutes={openRoutes}
                                 onlogs={(item) => { logVpnName = item.id; logReason = ''; }}
@@ -1701,6 +1750,7 @@
                                 onfavorite={toggleFavorite}
                                 onremove={(item) => (vpnToRemove = item)}
                                 onsignin={(item) => { hiddenChallenge = null; presentChallenge(item.challenge); }}
+                                oncancel={cancelConnection}
                               />
                             </div>
                           {/each}
@@ -1764,6 +1814,7 @@
                                 selected={focusedVpn?.id === vpn.id}
                                 runtimeAvailable={containerRuntimeReady}
                                 busy={vpnActionBusy(vpn.id) || organizationBusy}
+                                cancelling={Boolean(cancellingVpns[vpn.id])}
                                 onselect={(item) => (focusedVpnId = item.id)}
                                 onroutes={openRoutes}
                                 onlogs={(item) => { logVpnName = item.id; logReason = ''; }}
@@ -1775,6 +1826,7 @@
                                 onfavorite={toggleFavorite}
                                 onremove={(item) => (vpnToRemove = item)}
                                 onsignin={(item) => { hiddenChallenge = null; presentChallenge(item.challenge); }}
+                                oncancel={cancelConnection}
                               />
                             {/each}
                           </div>

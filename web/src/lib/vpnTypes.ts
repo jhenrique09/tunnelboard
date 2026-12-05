@@ -106,6 +106,19 @@ export function canStop(vpn: VpnSummary): boolean {
 }
 
 /**
+ * Whether the connection is still being established and the attempt can be abandoned.
+ *
+ * This is offered even while the connection's own start operation runs: that
+ * operation is exactly what is waiting, and disabling the way out for its duration
+ * left a sign-in or a reconnect after a route reapply with nothing to press.
+ */
+export function canCancelConnecting(vpn: VpnSummary): boolean {
+  if (vpn.status === 'untrusted') return false;
+  if (pendingOperatorSignIn(vpn) !== null) return true;
+  return isContainerRunning(vpn) && (vpn.status === 'connecting' || vpn.status === 'auth_required');
+}
+
+/**
  * Whether there is a container to delete, and whether it is ours to delete.
  *
  * `missing` is the whole point: after a delete there is nothing left, and offering the

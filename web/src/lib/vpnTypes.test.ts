@@ -14,6 +14,7 @@ import type {
 } from './api/types';
 import {
   authPrompt,
+  canCancelConnecting,
   canRecreate,
   canRemoveContainer,
   canRestart,
@@ -317,6 +318,37 @@ describe('start and stop availability', () => {
         expect(canStop(vpn('untrusted', running, identity))).toBe(false);
       }
     }
+  });
+});
+
+describe('cancelling a connection attempt', () => {
+  const challenge = { id: 'c'.repeat(22), method: 'oidc' } as AuthChallenge;
+  const vpn = (
+    status: VpnStatus,
+    container_running: boolean,
+    pending: AuthChallenge | null = null
+  ) => ({
+    status,
+    container_running,
+    container_identity: 'ours',
+    challenge: pending,
+    credentials_configured: false,
+    automatic_credential_lookup_error: null
+  }) as VpnSummary;
+
+  it('offers cancel while a sign-in waits for the operator', () => {
+    expect(canCancelConnecting(vpn('auth_required', true, challenge))).toBe(true);
+  });
+
+  it('offers cancel while the tunnel is still connecting', () => {
+    expect(canCancelConnecting(vpn('connecting', true))).toBe(true);
+    expect(canCancelConnecting(vpn('auth_required', true))).toBe(true);
+  });
+
+  it('has nothing to cancel once connected or stopped', () => {
+    expect(canCancelConnecting(vpn('connected', true))).toBe(false);
+    expect(canCancelConnecting(vpn('stopped', false))).toBe(false);
+    expect(canCancelConnecting(vpn('connecting', false))).toBe(false);
   });
 });
 

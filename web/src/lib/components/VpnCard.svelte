@@ -2,10 +2,11 @@
   // SPDX-FileCopyrightText: 2026 José Henrique
   // SPDX-License-Identifier: GPL-3.0-or-later
 
-  import { FileText, FolderPlus, MoreVertical, Pencil, Play, RotateCw, Route as RouteIcon, Square, Star, Stethoscope, Trash2, Wrench } from '@lucide/svelte';
+  import { FileText, FolderPlus, MoreVertical, Pencil, Play, RotateCw, Route as RouteIcon, Square, Star, Stethoscope, Trash2, Wrench, X } from '@lucide/svelte';
   import type { VpnSummary } from '$lib/api/types';
   import {
     authPrompt,
+    canCancelConnecting,
     canRecreate,
     canRemoveContainer,
     canRestart,
@@ -28,6 +29,7 @@
     selected = false,
     runtimeAvailable = true,
     busy = false,
+    cancelling = false,
     onselect,
     onroutes,
     onlogs,
@@ -38,13 +40,15 @@
     onsetup,
     onfavorite,
     onremove,
-    onsignin
+    onsignin,
+    oncancel
   }: {
     vpn: VpnSummary;
     now: number;
     selected?: boolean;
     runtimeAvailable?: boolean;
     busy?: boolean;
+    cancelling?: boolean;
     onselect: (vpn: VpnSummary) => void;
     onroutes: (vpn: VpnSummary) => void;
     onlogs: (vpn: VpnSummary) => void;
@@ -56,6 +60,7 @@
     onfavorite: (vpn: VpnSummary) => void;
     onremove: (vpn: VpnSummary) => void;
     onsignin: (vpn: VpnSummary) => void;
+    oncancel: (vpn: VpnSummary) => void;
   } = $props();
 
   let menuAbove = $state(false);
@@ -139,12 +144,23 @@
   </button>
 
   <div class="row-actions">
+    <!-- Signing in and abandoning the attempt stay available while this connection's
+         own start operation runs: that operation is what is waiting on them. -->
     {#if operatorChallenge}
-      <button class="primary-action" disabled={busy} onclick={() => onsignin(vpn)}>{operatorChallenge.gateway_certificate_sha256 ? t('card_review_certificate') : t('sign_in_action')}</button>
+      <button class="primary-action" disabled={!runtimeAvailable || cancelling} onclick={() => onsignin(vpn)}>{operatorChallenge.gateway_certificate_sha256 ? t('card_review_certificate') : t('sign_in_action')}</button>
+      <button
+        class="cancel-action"
+        disabled={!runtimeAvailable || cancelling}
+        aria-label={t('sign_in_cancel')}
+        title={t('sign_in_cancel')}
+        onclick={() => oncancel(vpn)}
+      ><X size={15} /></button>
     {:else if canRecreate(vpn)}
       <button class="primary-action" disabled={!runtimeAvailable || busy} onclick={() => onaction(vpn, 'restart')}><RotateCw size={14} /> {t('card_recreate')}</button>
+    {:else if canCancelConnecting(vpn)}
+      <button class="primary-action" disabled={!runtimeAvailable || cancelling} onclick={() => oncancel(vpn)}><Square size={13} /> {t('common_cancel')}</button>
     {:else if canStop(vpn)}
-      <button class="primary-action" disabled={!runtimeAvailable || busy} onclick={() => onaction(vpn, 'stop')}><Square size={13} /> {vpn.status === 'connecting' ? t('common_cancel') : t('card_stop')}</button>
+      <button class="primary-action" disabled={!runtimeAvailable || busy} onclick={() => onaction(vpn, 'stop')}><Square size={13} /> {t('card_stop')}</button>
     {:else if canStart(vpn)}
       <button class="primary-action" disabled={!runtimeAvailable || busy} onclick={() => onaction(vpn, 'start')}><Play size={14} /> {t('card_start')}</button>
     {:else}
@@ -200,6 +216,8 @@
   .row-actions { display: flex; align-items: center; justify-content: flex-end; gap: 0.25rem; }
   .primary-action, .route-action { display: inline-flex; height: 1.9rem; align-items: center; justify-content: center; gap: 0.4rem; padding: 0 0.72rem; border: 1px solid var(--line2); border-radius: 8px; color: var(--ink); background: var(--card); font-size: 0.8rem; font-weight: 500; white-space: nowrap; }
   .primary-action:hover:not(:disabled), .route-action:hover:not(:disabled) { border-color: var(--ink3); }
+  .cancel-action { display: inline-grid; width: 1.9rem; height: 1.9rem; flex: 0 0 auto; place-items: center; padding: 0; border: 1px solid var(--line2); border-radius: 8px; color: var(--ink2); background: var(--card); }
+  .cancel-action:hover:not(:disabled) { border-color: var(--danger); color: var(--danger); }
   .settings-menu { position: relative; }
   .settings-menu summary { display: grid; width: 1.9rem; height: 1.9rem; place-items: center; border: 0; border-radius: 8px; color: var(--ink3); background: transparent; cursor: pointer; list-style: none; }
   .settings-menu summary::-webkit-details-marker { display: none; }
@@ -213,5 +231,5 @@
   .menu button:not(.danger-item) + .danger-item { margin-top: 0.3rem; border-top: 1px solid var(--line); border-radius: 0 0 8px 8px; }
   .credential-warning { grid-column: 1 / -1; margin: 0; padding: 0.55rem 0.7rem; border-radius: 8px; color: var(--warn); background: var(--sunk); font-size: 0.76rem; line-height: 1.4; }
   @media (max-width: 760px) { article { grid-template-columns: minmax(0, 1fr) auto; } .selection { grid-template-columns: 1fr; gap: 0.35rem; } .state-copy { padding-left: 1rem; } }
-  @media (max-width: 520px) { article { grid-template-columns: minmax(0, 1fr) auto; padding-inline: 0.65rem; } .primary-action { display: none; } .route-action { width: 1.9rem; padding: 0; } .route-action span { display: none; } .row-actions { align-self: start; } }
+  @media (max-width: 520px) { article { grid-template-columns: minmax(0, 1fr) auto; padding-inline: 0.65rem; } .primary-action, .cancel-action { display: none; } .route-action { width: 1.9rem; padding: 0; } .route-action span { display: none; } .row-actions { align-self: start; } }
 </style>
