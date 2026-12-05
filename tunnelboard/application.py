@@ -11,7 +11,8 @@ import json
 import re
 import sys
 import threading
-from dataclasses import replace
+import time
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Callable, Mapping
 
@@ -96,6 +97,9 @@ API_VERSION = "v1"
 DEVELOPMENT_APPLICATION_VERSION = "dev"
 DEVELOPMENT_BUILD_CHANNEL = "development"
 CONNECTION_MONITOR_INTERVAL_SECONDS = 3.0
+# How long a sign-in the operator asked to save waits for its connection to come up.
+# It outlasts the three-minute sign-in window and the readiness wait after it.
+PENDING_CREDENTIAL_TTL_SECONDS = 600.0
 MAX_DRIVER_OPTIONS = 24
 NotificationSink = Callable[[str, str, str | None], None]
 
@@ -219,6 +223,39 @@ def validated_driver_options(document: object) -> dict[str, object]:
             raise TunnelBoardError(f"driver_config.{key} must be a scalar value")
         validated[key] = value
     return validated
+
+
+@dataclass
+class _PendingCredential:
+    """A password the operator asked to keep, held until the gateway accepts it."""
+
+    credential: VpnCredential
+    challenge_id: str
+    expires_at: float
+
+    def __repr__(self) -> str:
+        return f"_PendingCredential(challenge_id={self.challenge_id!r})"
+
+
+def _pending_credential_verdict(
+    pending: _PendingCredential, observation, now: float
+) -> str | None:
+    """Save once the tunnel is up, discard once the answer clearly failed."""
+    if observation is None:
+        return "discard"
+    if observation.status == "connected":
+        return "save"
+    if now >= pending.expires_at:
+        return "discard"
+    if getattr(observation, "error_code", None) == "credentials_rejected":
+        return "discard"
+    challenge = observation.challenge or {}
+    if challenge.get("method") == "password" and challenge.get("id") != pending.challenge_id:
+        # Asked for a password again: the gateway refused this one.
+        return "discard"
+    if observation.status in {"stopped", "failed", "untrusted"}:
+        return "discard"
+    return None
 
 
 class TunnelBoardApplication:
@@ -434,6 +471,10 @@ class TunnelBoardApplication:
         self._intentionally_stopped_connections: set[str] = set()
         self._desired_connections_initialized = False
         self._desired_connections_lock = threading.Lock()
+        self._pending_credentials: dict[str, _PendingCredential] = {}
+        self._credential_saves: dict[str, dict[str, object]] = {}
+        self._credential_save_sequence = 0
+        self._pending_credentials_lock = threading.Lock()
         self._shutdown = False
         self.organization_sink: Callable[[], None] | None = None
 
@@ -532,7 +573,65 @@ class TunnelBoardApplication:
 
     def observe_statuses(self, settings, observations):
         with self._observation_lock:
-            return self._observe_statuses(settings, observations)
+            current = self._observe_statuses(settings, observations)
+        self._settle_pending_credentials(observations)
+        return current
+
+    def _record_credential_save(self, client: str, outcome: str) -> None:
+        # Called with the pending-credential lock held.
+        self._credential_save_sequence += 1
+        self._credential_saves[client] = {
+            "outcome": outcome,
+            "sequence": self._credential_save_sequence,
+        }
+
+    def credential_save(self, client: str) -> dict[str, object] | None:
+        with self._pending_credentials_lock:
+            saved = self._credential_saves.get(client)
+            return dict(saved) if saved is not None else None
+
+    def _settle_pending_credentials(self, observations) -> None:
+        """Keep a sign-in only once the connection it opened is established.
+
+        Saving on submit stored mistyped or expired passwords, which the host then
+        replayed on every connect until the gateway rejected them again.
+        """
+        accepted: list[tuple[str, VpnCredential]] = []
+        now = time.monotonic()
+        with self._pending_credentials_lock:
+            for name, pending in list(self._pending_credentials.items()):
+                verdict = _pending_credential_verdict(
+                    pending, observations.get(name), now
+                )
+                if verdict is None:
+                    continue
+                del self._pending_credentials[name]
+                if verdict == "save":
+                    accepted.append((name, pending.credential))
+                else:
+                    self._record_credential_save(name, "discarded")
+        if accepted:
+            # The vault and the configuration write happen off the status path, so
+            # a slow keychain never holds up monitoring or a dashboard refresh.
+            threading.Thread(
+                target=self._save_accepted_credentials,
+                args=(accepted,),
+                name="tunnelboard-credential-save",
+                daemon=True,
+            ).start()
+
+    def _save_accepted_credentials(
+        self, accepted: list[tuple[str, VpnCredential]]
+    ) -> None:
+        for name, credential in accepted:
+            try:
+                self.clients.remember_credentials(name, credential)
+                outcome = "saved"
+            except Exception:
+                outcome = "failed"
+            with self._pending_credentials_lock:
+                self._record_credential_save(name, outcome)
+        accepted.clear()
 
     def _observe_statuses(self, settings, observations):
         transition_messages = {
@@ -886,6 +985,7 @@ class TunnelBoardApplication:
                     "automatic_credential_lookup_error": self._credential_lookup_error(
                         client, observations[client.name]
                     ),
+                    "credential_save": self.credential_save(client.name),
                     **state.to_dict(),
                     **observations[client.name].driver_details(),
                     "challenge": self._pending_sign_in(
@@ -1541,16 +1641,24 @@ class TunnelBoardApplication:
             credential = VpnCredential(fields["username"], fields["password"])
         self.auth.submit(settings, selected, challenge, dict(fields))
         result: dict[str, object] = {"accepted": True, "client": selected.name}
-        if credential is not None:
-            # The answer is already on its way; failing to keep it must not turn an
-            # accepted sign-in into an error, so the outcome is reported instead.
-            try:
-                self.clients.remember_credentials(selected.name, credential)
-                result["remembered"] = True
-            except Exception:
-                result["remembered"] = False
-            finally:
-                credential = None
+        with self._pending_credentials_lock:
+            if credential is not None:
+                # Held, not stored: only an established connection proves the
+                # gateway accepted it. The status monitor settles it either way.
+                self._pending_credentials[selected.name] = _PendingCredential(
+                    credential,
+                    challenge,
+                    time.monotonic() + PENDING_CREDENTIAL_TTL_SECONDS,
+                )
+                self._record_credential_save(selected.name, "pending")
+                result["remember_pending"] = True
+            elif "password" in fields:
+                # A different password sent once supersedes an earlier request to
+                # save one. A follow-up one-time code does not: the password it
+                # follows is still the one to keep if the connection comes up.
+                if self._pending_credentials.pop(selected.name, None) is not None:
+                    self._record_credential_save(selected.name, "discarded")
+        credential = None
         return result
 
     def confirm_gateway_certificate(self, client: str, challenge: str, digest: str):

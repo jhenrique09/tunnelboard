@@ -16,6 +16,7 @@ import {
   authPrompt,
   canCancelConnecting,
   canRememberSignIn,
+  credentialSaveNotices,
   canRecreate,
   canRemoveContainer,
   canRestart,
@@ -468,6 +469,39 @@ describe('canRememberSignIn', () => {
     expect(canRememberSignIn(challenge('password', ['password']))).toBe(false);
     expect(canRememberSignIn(challenge('otp', ['otp']))).toBe(false);
     expect(canRememberSignIn(challenge('certificate', ['passphrase']))).toBe(false);
+  });
+});
+
+describe('credentialSaveNotices', () => {
+  const vpn = (
+    outcome: 'pending' | 'saved' | 'failed' | 'discarded' | null,
+    sequence = 1
+  ) => ({
+    id: 'customer-a',
+    name: 'customer-a',
+    credential_save: outcome ? { outcome, sequence } : null
+  }) as VpnSummary;
+
+  it('treats the first loaded snapshot as the baseline', () => {
+    expect(credentialSaveNotices(null, []).seen).toBeNull();
+    const first = credentialSaveNotices(null, [vpn('saved', 4)]);
+    expect(first.notices).toEqual([]);
+    expect(credentialSaveNotices(first.seen, [vpn('saved', 4)]).notices).toEqual([]);
+  });
+
+  it('announces a save once it settles, however many snapshots it took', () => {
+    const pending = credentialSaveNotices({}, [vpn('pending', 1)]);
+    expect(pending.notices).toEqual([]);
+    const saved = credentialSaveNotices(pending.seen, [vpn('saved', 2)]);
+    expect(saved.notices).toEqual([{ name: 'customer-a', outcome: 'saved' }]);
+    expect(credentialSaveNotices(saved.seen, [vpn('saved', 2)]).notices).toEqual([]);
+  });
+
+  it('reports a failed save and stays quiet about a discarded one', () => {
+    expect(credentialSaveNotices({}, [vpn('failed', 3)]).notices).toEqual([
+      { name: 'customer-a', outcome: 'failed' }
+    ]);
+    expect(credentialSaveNotices({}, [vpn('discarded', 3)]).notices).toEqual([]);
   });
 });
 

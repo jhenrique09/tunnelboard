@@ -343,6 +343,36 @@ class TunnelBoardApplicationTestCase(unittest.TestCase):
             application._credential_lookup_error(client, observation), "unattended"
         )
 
+    def test_a_password_kept_for_later_waits_for_proof_it_was_accepted(self):
+        from tunnelboard.application import _PendingCredential, _pending_credential_verdict
+        from tunnelboard.credentials import VpnCredential
+
+        pending = _PendingCredential(VpnCredential("ana", "s3cret"), "p" * 22, 100.0)
+        waiting = ContainerObservation(
+            "auth_required", None, False, None, 0,
+            challenge={"id": "p" * 22, "method": "password"},
+        )
+        self.assertIsNone(_pending_credential_verdict(pending, waiting, 1.0))
+        self.assertIsNone(_pending_credential_verdict(
+            pending, ContainerObservation("connecting", "starting", False, None, 0), 1.0
+        ))
+        self.assertEqual(_pending_credential_verdict(
+            pending, ContainerObservation("connected", "healthy", True, None, 0), 1.0
+        ), "save")
+        for observation in (
+            ContainerObservation("stopped", None, False, None, 0),
+            ContainerObservation("failed", None, False, None, 0),
+            ContainerObservation(
+                "degraded", None, False, None, 0, error_code="credentials_rejected"
+            ),
+            None,
+        ):
+            self.assertEqual(
+                _pending_credential_verdict(pending, observation, 1.0), "discard"
+            )
+        self.assertEqual(_pending_credential_verdict(pending, waiting, 100.0), "discard")
+        self.assertNotIn("s3cret", repr(pending))
+
     def test_sign_in_is_reported_without_a_stored_password(self):
         application = TunnelBoardApplication(self.config, operation_executor=self.executor)
         client = SimpleNamespace(

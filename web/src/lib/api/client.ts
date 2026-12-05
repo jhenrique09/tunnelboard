@@ -147,7 +147,7 @@ export class TunnelBoardClient {
     fields: Record<string, string>,
     remember = false
   ) {
-    return this.request<{ accepted: boolean; client: string; remembered?: boolean }>('submit_auth', {
+    return this.request<{ accepted: boolean; client: string; remember_pending?: boolean }>('submit_auth', {
       client,
       challenge,
       fields,

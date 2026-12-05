@@ -19,13 +19,11 @@
   let {
     challenge,
     client,
-    onclose,
-    onrememberfailed
+    onclose
   }: {
     challenge: AuthChallenge;
     client: TunnelBoardClient;
     onclose: (cancelled?: boolean) => void;
-    onrememberfailed?: () => void;
   } = $props();
 
   // Answers live in this component and nowhere else. They are sent once and
@@ -37,11 +35,12 @@
   let opened = $state(false);
 
   const browserSignIn = $derived(isBrowserSignIn(challenge.method));
-  // Keeping the answer is an explicit choice, offered only for a username and
-  // password: a one-time code or a passphrase is single use by definition. Without
-  // it, an operator whose stored item had vanished retyped the password on every
-  // reconnect, never finding the separate settings action that repairs it.
-  let remember = $state(false);
+  // Offered only for a username and password: a one-time code or a passphrase is
+  // single use by definition. On by default, because an operator whose stored item
+  // had vanished retyped the password on every reconnect, never finding the separate
+  // settings action that repairs it. The host keeps it only once the connection it
+  // opens is established, so a mistyped or expired password is never stored.
+  let remember = $state(true);
   const rememberable = $derived(canRememberSignIn(challenge));
 
   // The driver reports how long its request still has, recomputed on every poll. This
@@ -84,10 +83,9 @@
     error = '';
     try {
       const keep = rememberable && remember;
-      const result = await client.submitAuth(challenge.client, challenge.id, { ...answers }, keep);
+      await client.submitAuth(challenge.client, challenge.id, { ...answers }, keep);
       clear();
       onclose(false);
-      if (keep && result.remembered === false) onrememberfailed?.();
     } catch (reason) {
       error = userFacingError(reason, t('sign_in_not_accepted'));
       clear();

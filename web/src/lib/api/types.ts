@@ -300,6 +300,8 @@ export interface VpnSummary {
   credential_store: 'available' | 'dependency_missing' | 'service_unavailable' | 'locked_or_denied' | 'operation_failed';
   automatic_credential_lookup_pending: boolean;
   automatic_credential_lookup_error: 'dependency_missing' | 'service_unavailable' | 'locked_or_denied' | 'not_found' | 'corrupt' | 'operation_failed' | 'rejected' | 'unattended' | null;
+  /** A sign-in the operator asked to keep, saved only once its connection came up. */
+  credential_save: { outcome: 'pending' | 'saved' | 'failed' | 'discarded'; sequence: number } | null;
   status: VpnStatus;
   health: string | null;
   socks_reachable: boolean;

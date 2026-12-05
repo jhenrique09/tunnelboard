@@ -11,6 +11,7 @@ function vpn(overrides: Partial<VpnSummary> = {}): VpnSummary {
     container_identity_reason: null, container_running: false, challenge: null, socks_port: 1081,
     credentials_configured: false, credential_store: 'available', automatic_credential_lookup_pending: false,
     automatic_credential_lookup_error: null, status: 'stopped', health: null, socks_reachable: false,
+    credential_save: null,
     container_started_at: null, connected_since: null, last_healthy_at: null,
     last_disconnected_at: null, consecutive_failures: 0, restart_count: 0,
     operator_error_code: null, operator_error_arguments: null, updated_at: '',

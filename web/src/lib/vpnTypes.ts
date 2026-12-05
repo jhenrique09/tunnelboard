@@ -190,6 +190,33 @@ export function identityWarning(vpn: VpnSummary): string | null {
   }
 }
 
+export type CredentialSaveNotice = { name: string; outcome: 'saved' | 'failed' };
+
+/**
+ * Announce each sign-in save that settled since the last snapshot, exactly once.
+ *
+ * `seen` is null before the first snapshot: outcomes already settled when the
+ * interface opens belong to an earlier session and are recorded, not announced.
+ */
+export function credentialSaveNotices(
+  seen: Readonly<Record<string, number>> | null,
+  current: readonly VpnSummary[]
+): { seen: Record<string, number> | null; notices: CredentialSaveNotice[] } {
+  // Nothing loaded yet: the first real snapshot is still the baseline.
+  if (seen === null && current.length === 0) return { seen: null, notices: [] };
+  const next: Record<string, number> = { ...(seen ?? {}) };
+  const notices: CredentialSaveNotice[] = [];
+  for (const vpn of current) {
+    const save = vpn.credential_save;
+    if (!save || save.sequence <= (next[vpn.id] ?? 0)) continue;
+    next[vpn.id] = save.sequence;
+    if (seen !== null && (save.outcome === 'saved' || save.outcome === 'failed')) {
+      notices.push({ name: vpn.name, outcome: save.outcome });
+    }
+  }
+  return { seen: next, notices };
+}
+
 /** Whether a sign-in answer may be saved: only a plain username and password. */
 export function canRememberSignIn(challenge: AuthChallenge): boolean {
   return (

@@ -843,30 +843,94 @@ class DriverApiTestCase(unittest.IsolatedAsyncioTestCase):
         )
         return created
 
-    async def test_a_password_sign_in_can_be_saved_for_the_next_connection(self):
+    def awaiting_password(self, challenge_id: str = "p" * 22) -> ContainerObservation:
+        return ContainerObservation(
+            "auth_required", None, False, None, 0, driver="fortinet",
+            identity="ours", container_running=True,
+            challenge={"id": challenge_id, "method": "password"},
+        )
+
+    async def submit_password(self, challenge_id="p" * 22, remember=True, **fields):
+        return await self.client.post(
+            f"/api/v1/vpns/customer-a/auth/{challenge_id}/submit",
+            json={
+                "fields": fields or {"username": "ana", "password": "s3cret"},
+                "remember": remember,
+            },
+            headers=self.headers,
+        )
+
+    async def credential_save(self) -> dict | None:
+        item = (await self.client.get("/api/v1/vpns")).json()["items"][0]
+        return item["credential_save"]
+
+    async def settled_credential_save(self) -> dict | None:
+        for _ in range(200):
+            outcome = await self.credential_save()
+            if outcome and outcome["outcome"] != "pending":
+                return outcome
+            await asyncio.sleep(0.01)
+        return outcome
+
+    async def test_a_password_sign_in_is_saved_once_the_connection_is_up(self):
         # Typing the password into the sign-in dialog used to be the only path the
         # operator found, and it never kept anything: every reconnect asked again.
         self.assertIsNone(self.password_client().credential_ref)
-        response = await self.client.post(
-            "/api/v1/vpns/customer-a/auth/" + "p" * 22 + "/submit",
-            json={"fields": {"username": "ana", "password": "s3cret"}, "remember": True},
-            headers=self.headers,
-        )
+        self.containers.observation = self.awaiting_password()
+        response = await self.submit_password()
         self.assertEqual(response.status_code, 200)
-        self.assertTrue(response.json()["remembered"])
+        self.assertTrue(response.json()["remember_pending"])
         self.assertEqual(self.tunnels.submitted[0][1]["password"], "s3cret")
+
+        # Nothing is stored while the gateway has not accepted it yet.
+        self.assertEqual((await self.credential_save())["outcome"], "pending")
+        self.assertNotIn("credential_ref", json.loads(self.config.read_text())["clients"][0])
+
+        self.containers.observation = ContainerObservation(
+            "connected", "healthy", True, None, 0, driver="fortinet"
+        )
+        self.assertEqual((await self.settled_credential_save())["outcome"], "saved")
         reference = json.loads(self.config.read_text())["clients"][0]["credential_ref"]
         self.assertEqual(self.store.get(reference), VpnCredential("ana", "s3cret"))
+
+    async def test_a_rejected_password_is_never_saved(self):
+        self.password_client()
+        self.containers.observation = self.awaiting_password()
+        await self.submit_password()
+        # The gateway asks again with a fresh challenge: the answer was refused.
+        self.containers.observation = self.awaiting_password("q" * 22)
+        self.assertEqual((await self.settled_credential_save())["outcome"], "discarded")
+        self.containers.observation = ContainerObservation(
+            "connected", "healthy", True, None, 0, driver="fortinet"
+        )
+        await self.client.get("/api/v1/vpns")
+        self.assertNotIn("credential_ref", json.loads(self.config.read_text())["clients"][0])
+
+    async def test_a_follow_up_one_time_code_keeps_the_password_pending(self):
+        self.password_client()
+        self.containers.observation = self.awaiting_password()
+        await self.submit_password()
+        self.containers.observation = ContainerObservation(
+            "auth_required", None, False, None, 0, driver="fortinet",
+            identity="ours", container_running=True,
+            challenge={"id": "o" * 22, "method": "otp"},
+        )
+        await self.submit_password("o" * 22, remember=False, otp="123456")
+        self.assertEqual((await self.credential_save())["outcome"], "pending")
+        self.containers.observation = ContainerObservation(
+            "connected", "healthy", True, None, 0, driver="fortinet"
+        )
+        self.assertEqual((await self.settled_credential_save())["outcome"], "saved")
 
     async def test_saving_a_sign_in_repairs_a_reference_whose_vault_item_vanished(self):
         created = self.password_client(username="old", password="old-secret")
         self.store.delete(created.credential_ref)
-        response = await self.client.post(
-            "/api/v1/vpns/customer-a/auth/" + "p" * 22 + "/submit",
-            json={"fields": {"username": "ana", "password": "s3cret"}, "remember": True},
-            headers=self.headers,
+        self.containers.observation = self.awaiting_password()
+        await self.submit_password()
+        self.containers.observation = ContainerObservation(
+            "connected", "healthy", True, None, 0, driver="fortinet"
         )
-        self.assertTrue(response.json()["remembered"])
+        self.assertEqual((await self.settled_credential_save())["outcome"], "saved")
         self.assertEqual(
             json.loads(self.config.read_text())["clients"][0]["credential_ref"],
             created.credential_ref,
@@ -875,20 +939,12 @@ class DriverApiTestCase(unittest.IsolatedAsyncioTestCase):
             self.store.get(created.credential_ref), VpnCredential("ana", "s3cret")
         )
 
-    async def test_a_one_time_answer_is_not_kept_by_default_or_on_request(self):
+    async def test_a_one_time_answer_is_not_kept_unless_asked(self):
         self.password_client()
-        response = await self.client.post(
-            "/api/v1/vpns/customer-a/auth/" + "p" * 22 + "/submit",
-            json={"fields": {"username": "ana", "password": "s3cret"}},
-            headers=self.headers,
-        )
-        self.assertNotIn("remembered", response.json())
-        self.assertNotIn("credential_ref", json.loads(self.config.read_text())["clients"][0])
-        response = await self.client.post(
-            "/api/v1/vpns/customer-a/auth/" + "o" * 22 + "/submit",
-            json={"fields": {"otp": "123456"}, "remember": True},
-            headers=self.headers,
-        )
+        response = await self.submit_password(remember=False)
+        self.assertNotIn("remember_pending", response.json())
+        self.assertIsNone(await self.credential_save())
+        response = await self.submit_password("o" * 22, otp="123456")
         self.assertEqual(response.status_code, 400)
         self.assertEqual(len(self.tunnels.submitted), 1)
 

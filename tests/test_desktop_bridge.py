@@ -92,7 +92,7 @@ class StubApplication:
 
     def submit_auth(self, client, challenge, fields, *, remember=False):
         self.submitted_auth = (client, challenge, dict(fields), remember)
-        return {"accepted": True, "client": client, "remembered": remember}
+        return {"accepted": True, "client": client, "remember_pending": remember}
 
 
 class DesktopBridgeTestCase(unittest.TestCase):

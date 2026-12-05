@@ -59,7 +59,7 @@
   } from '$lib/statusPolling';
   import { openExternalUrl } from '$lib/api/pywebviewTransport';
   import { userFacingError } from '$lib/userError';
-  import { canRestart, canStart, canStop, hostRoutingGuidance, identityWarning, pendingOperatorSignIn, reconnectedVpnNames } from '$lib/vpnTypes';
+  import { canRestart, canStart, canStop, credentialSaveNotices, hostRoutingGuidance, identityWarning, pendingOperatorSignIn, reconnectedVpnNames } from '$lib/vpnTypes';
   import { applyLocale, formatMessage, formatPlural, formatTime, t, type MessageId } from '$lib/i18n';
   import { applyThemePreference, initializeTheme, themePreference, type ThemePreference } from '$lib/theme';
   import {
@@ -121,6 +121,21 @@
   let pendingVpnActions = $state<Record<string, boolean>>({});
   let interruptedVpnOperations = $state<Record<string, boolean>>({});
   let cancellingVpns = $state<Record<string, boolean>>({});
+  // Plain, not reactive: it only remembers which save outcomes were announced.
+  let seenCredentialSaves: Record<string, number> | null = null;
+  $effect(() => {
+    const { seen, notices } = credentialSaveNotices(seenCredentialSaves, vpns);
+    seenCredentialSaves = seen;
+    for (const item of notices) {
+      if (item.outcome === 'saved') {
+        noticeTitle = t('credential_saved_title');
+        notice = t('credential_saved', { name: item.name });
+      } else {
+        failureTitle = t('credential_save_failed_title');
+        setFailure(t('credential_save_failed', { name: item.name }));
+      }
+    }
+  });
   let failure = $state('');
   let failureRetry = $state<(() => Promise<void>) | null>(null);
   let failureTitle = $state(t('error_generic'));
@@ -2119,10 +2134,6 @@
     <AuthChallengeDialog
       {challenge}
       {client}
-      onrememberfailed={() => {
-        failureTitle = t('sign_in_remember_failed_title');
-        setFailure(t('sign_in_remember_failed'));
-      }}
       onclose={(cancelled) => {
         if (cancelled && vpnOperations[challenge?.client ?? '']) {
           interruptedVpnOperations = {
