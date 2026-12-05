@@ -3,6 +3,7 @@
 
 import io
 import tempfile
+import threading
 import time
 import unittest
 from contextlib import redirect_stderr
@@ -30,6 +31,36 @@ class OperationTestCase(unittest.TestCase):
             executor.shutdown()
             self.assertEqual(record.status, "succeeded")
             self.assertEqual(record.result, {"ok": True})
+
+    def test_pending_sign_ins_do_not_queue_other_operations(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            store = OperationStore(Path(temporary) / "operations.sqlite3")
+            executor = OperationExecutor(store)
+            released = threading.Event()
+            blocked = []
+            try:
+                # Two connections waiting for the operator to sign in hold their
+                # workers for minutes. A stop, removal, or route reapply submitted
+                # meanwhile must still run instead of waiting in the queue.
+                for _ in range(2):
+                    blocked.append(
+                        executor.submit("start", lambda _update: (released.wait(5), {})[1])
+                    )
+                operation = executor.submit("remove_container", lambda _update: {"ok": True})
+                deadline = time.monotonic() + 2
+                record = store.get(operation.id)
+                while record.status != "succeeded" and time.monotonic() < deadline:
+                    time.sleep(0.01)
+                    record = store.get(operation.id)
+                self.assertEqual(record.status, "succeeded")
+            finally:
+                released.set()
+                deadline = time.monotonic() + 2
+                while time.monotonic() < deadline and any(
+                    store.get(item.id).status != "succeeded" for item in blocked
+                ):
+                    time.sleep(0.01)
+                executor.shutdown()
 
     def test_failed_operations_log_the_stage_and_redacted_cause(self):
         with tempfile.TemporaryDirectory() as temporary:

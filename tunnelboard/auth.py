@@ -301,7 +301,13 @@ class AuthCoordinator:
                     # dictates its own, and Entra's is fixed by the Microsoft
                     # application registration. Two sign-ins at once collide on it,
                     # so serialise rather than pretend they cannot.
-                    lock.acquire()
+                    #
+                    # Wait in poll-sized slices rather than indefinitely: while another
+                    # connection waits minutes for its operator, this one must still
+                    # notice its own container being stopped or removed, and its own
+                    # deadline, instead of holding its operation open behind the lock.
+                    if not lock.acquire(timeout=CHALLENGE_POLL_INTERVAL):
+                        continue
                     holding_lock = True
                 view = challenge_view(
                     challenge, client, self.tunnels.sign_in_url(client)

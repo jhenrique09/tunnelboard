@@ -237,8 +237,19 @@ OperationUpdate = Callable[..., None]
 OperationWork = Callable[[OperationUpdate], dict[str, object]]
 
 
+# A start operation holds its worker for as long as the operator takes to sign in,
+# which is minutes for a browser or a one-time code. Two workers meant two pending
+# sign-ins queued every other operation behind them: a route reapply, a stop, or a
+# container removal sat in "queued" with the connection controls disabled until a
+# sign-in finished or timed out. Operations are mostly waiting on subprocesses and
+# polls, so a generous bound costs idle threads and nothing else.
+DEFAULT_OPERATION_WORKERS = 16
+
+
 class OperationExecutor:
-    def __init__(self, store: OperationStore, max_workers: int = 2) -> None:
+    def __init__(
+        self, store: OperationStore, max_workers: int = DEFAULT_OPERATION_WORKERS
+    ) -> None:
         self.store = store
         self._executor = ThreadPoolExecutor(
             max_workers=max_workers, thread_name_prefix="tunnelboard-operation"

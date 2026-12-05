@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import json
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -34,7 +35,7 @@ from tunnelboard.operations import OperationExecutor, OperationStore
 from tunnelboard.prerequisites import CheckResult, PrerequisiteReport
 from tunnelboard.runtime import RuntimeAvailability
 from tunnelboard.storage import ConfigRepository
-from tunnelboard.tunnel import DriverStatus
+from tunnelboard.tunnel import DriverStatus, interactive_sign_in_lock
 from tunnelboard_tunnel_contract import (
     AuthMethod,
     Challenge,
@@ -1123,6 +1124,40 @@ class CoordinatorTest(unittest.TestCase):
         ]
         self.coordinator.await_authentication(None, self.client, self.update)
         self.assertEqual(len(self.updates), 1)
+
+    def test_a_queued_browser_sign_in_still_notices_its_container_going_away(self):
+        # Another connection holds the shared browser sign-in while its operator takes
+        # minutes. This one used to block on the lock with no bound, so removing or
+        # stopping its container left the start operation, and the connection's
+        # controls, waiting until the other sign-in finished.
+        challenge = Challenge(
+            "s" * 22,
+            AuthMethod.SAML,
+            "driver.auth.browser_required",
+            expires_in=300,
+            callback_port=8020,
+        )
+        self.tunnels.status_queue = [
+            self.observation(TunnelState.AUTH_REQUIRED, challenge),
+            None,
+        ]
+        lock = interactive_sign_in_lock()
+        self.assertTrue(lock.acquire(timeout=1))
+        try:
+            finished = threading.Event()
+            worker = threading.Thread(
+                target=lambda: (
+                    self.coordinator.await_authentication(None, self.client, self.update),
+                    finished.set(),
+                ),
+                daemon=True,
+            )
+            worker.start()
+            self.assertTrue(finished.wait(5))
+        finally:
+            lock.release()
+        self.assertEqual(self.updates, [])
+        self.assertFalse(self.coordinator.answering(self.client.name))
 
     def test_waiting_forever_is_not_an_option(self):
         challenge = Challenge(
