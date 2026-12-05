@@ -1002,8 +1002,10 @@ class CoordinatorTest(unittest.TestCase):
             "awaiting_authentication",
             "awaiting_authentication",
         ])
+        # A missing item is named as such: the generic "could not be loaded" left
+        # the operator guessing whether the vault was locked or the item was gone.
         self.assertTrue(
-            all(code == "operation.auth.credential_lookup_failed" for _step, code, _args, _view in self.updates)
+            all(code == "operation.auth.credential_not_found" for _step, code, _args, _view in self.updates)
         )
 
     def test_every_safe_vault_failure_keeps_the_live_challenge_interactive(self):

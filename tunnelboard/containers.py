@@ -25,6 +25,7 @@ from .core import (
     write_client_compose,
 )
 from .errors import TunnelBoardError
+from .localization import Message
 from .images import (
     ContainerIdentity,
     expected_image_id,
@@ -63,14 +64,40 @@ COMPOSE_LOG_TIMESTAMP_RE = re.compile(
 )
 
 
+DRIVER_ERROR_MESSAGES = frozenset(
+    {
+        "driver.error.config_invalid",
+        "driver.error.endpoint_unreachable",
+        "driver.error.certificate_rejected",
+        "driver.error.credentials_rejected",
+        "driver.error.auth_timeout",
+        "driver.error.auth_cancelled",
+        "driver.error.tunnel_setup_failed",
+        "driver.error.tunnel_lost",
+        "driver.error.killswitch_failed",
+        "driver.error.proxy_failed",
+        "driver.error.vendor_process_failed",
+        "driver.error.unsupported_profile",
+        "driver.error.internal",
+    }
+)
+
+
 class DriverReportedFailure(TunnelBoardError):
     """A typed driver failure retained for host-side recovery decisions."""
 
     def __init__(self, observation: Observation) -> None:
         self.observation = observation
+        code = f"driver.error.{observation.error_code.value}"
         super().__init__(
             operator_message(observation)
-            or "the tunnel driver failed before becoming ready"
+            or "the tunnel driver failed before becoming ready",
+            # Without a structured message the operation reached the interface as
+            # "The request could not be completed", hiding that the gateway, say,
+            # rejected the credentials.
+            operator_message=Message(
+                code if code in DRIVER_ERROR_MESSAGES else "driver.error.internal", {}
+            ),
         )
 
 
@@ -334,7 +361,10 @@ class ContainerService:
                 if missing > MISSING_TOLERANCE:
                     raise TunnelBoardError(
                         f"container {name} is no longer present; it was removed while "
-                        "this operation was waiting for it to become ready"
+                        "this operation was waiting for it to become ready",
+                        operator_message=Message(
+                            "error.container_removed_while_waiting", {}
+                        ),
                     )
                 time.sleep(interval)
                 continue
@@ -370,18 +400,25 @@ class ContainerService:
                     if restart_count >= 3:
                         raise TunnelBoardError(
                             f"container kept restarting and did not become ready "
-                            f"after {restart_count} retries"
+                            f"after {restart_count} retries",
+                            operator_message=Message("error.container_restart_loop", {}),
                         )
                 if last_state.get("Status") in {"exited", "dead"}:
                     raise TunnelBoardError(
-                        f"container stopped before becoming ready: {last_state.get('Status')}"
+                        f"container stopped before becoming ready: {last_state.get('Status')}",
+                        operator_message=Message(
+                            "error.container_exited_before_ready", {}
+                        ),
                     )
             time.sleep(interval)
         if last_state.get("Running") is True:
             raise TunnelBoardError(
                 f"VPN container is running, but its SOCKS5 proxy did not become "
                 f"reachable on 127.0.0.1:{client.socks_port} within {timeout:.0f} "
-                f"seconds"
+                f"seconds",
+                operator_message=Message(
+                    "error.socks_not_ready", {"port": client.socks_port}
+                ),
             )
         # It never got there. Saying it is running would be describing the failure as
         # something it is not, and sends the operator to the proxy instead of the

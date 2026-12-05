@@ -52,6 +52,7 @@ from .endpoints import (
     profile_gateways,
 )
 from .errors import TunnelBoardError
+from .localization import Message
 from .images import expected_image_id, identify_container, record_store
 from .runtime import RuntimeAdapter, resolve_runtime
 
@@ -100,14 +101,20 @@ def resolve_host(hostname: str) -> tuple[str, ...]:
     try:
         results = socket.getaddrinfo(hostname, None, type=socket.SOCK_STREAM)
     except socket.gaierror as error:
-        raise TunnelBoardError(f"could not resolve VPN endpoint {hostname!r}: {error}") from error
+        raise TunnelBoardError(
+            f"could not resolve VPN endpoint {hostname!r}: {error}",
+            operator_message=Message("error.endpoint_unresolved", {"host": hostname}),
+        ) from error
     addresses: list[str] = []
     for result in results:
         address = result[4][0]
         if address not in addresses:
             addresses.append(address)
     if not addresses:
-        raise TunnelBoardError(f"could not resolve VPN endpoint {hostname!r}")
+        raise TunnelBoardError(
+            f"could not resolve VPN endpoint {hostname!r}",
+            operator_message=Message("error.endpoint_unresolved", {"host": hostname}),
+        )
     return tuple(
         sorted(addresses, key=lambda item: ipaddress.ip_address(item).version)
     )[:MAX_ADDRESSES_PER_HOST]

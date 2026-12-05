@@ -30,6 +30,7 @@ from .credentials import (
     CredentialStoreOutcome,
 )
 from .errors import TunnelBoardError
+from .localization import Message
 from .tunnel import TunnelAdapter, interactive_sign_in_lock
 
 
@@ -317,6 +318,8 @@ class AuthCoordinator:
                     (
                         "operation.auth.certificate_required"
                         if challenge.gateway_certificate_sha256 is not None
+                        else "operation.auth.credential_not_found"
+                        if lookup_error == "not_found"
                         else "operation.auth.credential_lookup_failed"
                         if lookup_error is not None and lookup_error != "rejected"
                         else "operation.auth.waiting"
@@ -327,7 +330,8 @@ class AuthCoordinator:
                 self._sleep(CHALLENGE_POLL_INTERVAL)
             raise TunnelBoardError(
                 f'the sign-in for "{client.name}" was not completed within '
-                f"{timeout:.0f} seconds"
+                f"{timeout:.0f} seconds",
+                operator_message=Message("driver.error.auth_timeout", {}),
             )
         finally:
             self._leave_answering(client.name)

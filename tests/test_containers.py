@@ -355,6 +355,12 @@ class ContainerServiceTestCase(unittest.TestCase):
                 raised.exception.observation.gateway_certificate_sha256,
                 fingerprint,
             )
+            # The operation record carries the driver's reason, not the generic
+            # "request could not be completed" every start failure used to show.
+            self.assertEqual(
+                raised.exception.operator_message.code,
+                "driver.error.certificate_rejected",
+            )
 
     def test_a_container_removed_while_waiting_is_not_waited_out(self):
         # Deleting the container under a running operation used to be invisible: the
