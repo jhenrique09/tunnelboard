@@ -832,6 +832,66 @@ class DriverApiTestCase(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(response.status_code, 403)
 
+    def password_client(self, **credentials):
+        created, _warnings = self.client_service.create(
+            ClientImport(
+                "customer-a",
+                driver="fortinet",
+                driver_options={"gateway": "vpn.example.com"},
+                **credentials,
+            )
+        )
+        return created
+
+    async def test_a_password_sign_in_can_be_saved_for_the_next_connection(self):
+        # Typing the password into the sign-in dialog used to be the only path the
+        # operator found, and it never kept anything: every reconnect asked again.
+        self.assertIsNone(self.password_client().credential_ref)
+        response = await self.client.post(
+            "/api/v1/vpns/customer-a/auth/" + "p" * 22 + "/submit",
+            json={"fields": {"username": "ana", "password": "s3cret"}, "remember": True},
+            headers=self.headers,
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.json()["remembered"])
+        self.assertEqual(self.tunnels.submitted[0][1]["password"], "s3cret")
+        reference = json.loads(self.config.read_text())["clients"][0]["credential_ref"]
+        self.assertEqual(self.store.get(reference), VpnCredential("ana", "s3cret"))
+
+    async def test_saving_a_sign_in_repairs_a_reference_whose_vault_item_vanished(self):
+        created = self.password_client(username="old", password="old-secret")
+        self.store.delete(created.credential_ref)
+        response = await self.client.post(
+            "/api/v1/vpns/customer-a/auth/" + "p" * 22 + "/submit",
+            json={"fields": {"username": "ana", "password": "s3cret"}, "remember": True},
+            headers=self.headers,
+        )
+        self.assertTrue(response.json()["remembered"])
+        self.assertEqual(
+            json.loads(self.config.read_text())["clients"][0]["credential_ref"],
+            created.credential_ref,
+        )
+        self.assertEqual(
+            self.store.get(created.credential_ref), VpnCredential("ana", "s3cret")
+        )
+
+    async def test_a_one_time_answer_is_not_kept_by_default_or_on_request(self):
+        self.password_client()
+        response = await self.client.post(
+            "/api/v1/vpns/customer-a/auth/" + "p" * 22 + "/submit",
+            json={"fields": {"username": "ana", "password": "s3cret"}},
+            headers=self.headers,
+        )
+        self.assertNotIn("remembered", response.json())
+        self.assertNotIn("credential_ref", json.loads(self.config.read_text())["clients"][0])
+        response = await self.client.post(
+            "/api/v1/vpns/customer-a/auth/" + "o" * 22 + "/submit",
+            json={"fields": {"otp": "123456"}, "remember": True},
+            headers=self.headers,
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(len(self.tunnels.submitted), 1)
+
     async def test_the_listing_names_the_driver_each_connection_runs(self):
         await self.create_saml_client()
         item = (await self.client.get("/api/v1/vpns")).json()["items"][0]

@@ -386,6 +386,48 @@ class ClientService:
                 self._restore_credential(reference, previous, context)
             raise operation_error
 
+    def remember_credentials(self, name: str, credential: VpnCredential) -> None:
+        """Keep a sign-in the operator chose to save for the next connection.
+
+        Unlike `update`, this touches only the vault item and, when the connection
+        had none, its opaque reference: nothing generated depends on either, so it
+        is safe while the connection is starting. A reference whose vault item has
+        disappeared is reused, which is exactly the case this exists to repair.
+        """
+        with self._lock:
+            original = self.repository.read()
+            candidate = json.loads(json.dumps(original))
+            entry = next(
+                (
+                    item
+                    for item in candidate.get("clients", [])
+                    if isinstance(item, dict) and item.get("name") == name
+                ),
+                None,
+            )
+            if entry is None:
+                raise TunnelBoardError(f"unknown client: {name}")
+            reference = entry.get("credential_ref")
+            if reference is not None:
+                previous, _was_corrupt = self._snapshot_credential(reference)
+                self._replace_credential(
+                    reference, credential, previous, "while saving sign-in credentials"
+                )
+                return
+            reference = new_credential_reference()
+            entry["credential_ref"] = reference
+            parse_clients(candidate["clients"])
+            self._replace_credential(
+                reference, credential, None, "while saving sign-in credentials"
+            )
+            try:
+                self.repository.replace(candidate)
+            except Exception:
+                self._restore_credential(
+                    reference, None, "while saving sign-in credentials"
+                )
+                raise
+
     def create(self, imported: ClientImport) -> tuple[Client, list[str]]:
         with self._lock:
             return self._create_locked(imported)

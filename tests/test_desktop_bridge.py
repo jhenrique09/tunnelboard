@@ -90,6 +90,10 @@ class StubApplication:
         self.resource_setup_calls.append(("test", client, destination, port))
         return {"current_revision": True}
 
+    def submit_auth(self, client, challenge, fields, *, remember=False):
+        self.submitted_auth = (client, challenge, dict(fields), remember)
+        return {"accepted": True, "client": client, "remembered": remember}
+
 
 class DesktopBridgeTestCase(unittest.TestCase):
     def setUp(self):
@@ -115,6 +119,34 @@ class DesktopBridgeTestCase(unittest.TestCase):
     def tearDown(self):
         self.bridge.close()
         self.temporary.cleanup()
+
+    def test_sign_in_answer_carries_the_explicit_choice_to_save_it(self):
+        fields = {"username": "ana", "password": "s3cret"}
+        saved = self.bridge.invoke(
+            self.session.token,
+            self.correlation,
+            "submit_auth",
+            {"client": "customer-a", "challenge": "c" * 22, "fields": fields, "remember": True},
+        )
+        self.assertTrue(saved["ok"])
+        self.assertEqual(self.application.submitted_auth[3], True)
+
+        once = self.bridge.invoke(
+            self.session.token,
+            self.correlation,
+            "submit_auth",
+            {"client": "customer-a", "challenge": "c" * 22, "fields": fields},
+        )
+        self.assertTrue(once["ok"])
+        self.assertEqual(self.application.submitted_auth[3], False)
+
+        refused = self.bridge.invoke(
+            self.session.token,
+            self.correlation,
+            "submit_auth",
+            {"client": "customer-a", "challenge": "c" * 22, "fields": fields, "remember": "yes"},
+        )
+        self.assertFalse(refused["ok"])
 
     def test_allowlisted_read_and_domain_error_use_one_envelope(self):
         success = self.bridge.invoke(

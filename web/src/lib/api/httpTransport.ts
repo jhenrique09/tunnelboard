@@ -98,7 +98,7 @@ export function httpRequest(
     case 'export_connections': return { path: '/api/v1/connections/export', init: json('POST', payload) };
     case 'inspect_connection_archive': return { path: '/api/v1/connections/import/inspect', init: { method: 'POST', body: archiveForm(payload, true) } };
     case 'import_connections': return { path: '/api/v1/connections/import', init: { method: 'POST', body: archiveForm(payload, false) } };
-    case 'submit_auth': return { path: `/api/v1/vpns/${client}/auth/${challenge}/submit`, init: json('POST', { fields: payload.fields }) };
+    case 'submit_auth': return { path: `/api/v1/vpns/${client}/auth/${challenge}/submit`, init: json('POST', { fields: payload.fields, remember: payload.remember === true }) };
     case 'cancel_auth': return { path: `/api/v1/vpns/${client}/auth/${challenge}/cancel`, init: { method: 'POST' } };
     case 'confirm_gateway_certificate': return { path: `/api/v1/vpns/${client}/gateway-certificate/${challenge}/confirm`, init: json('POST', { gateway_certificate_sha256: payload.digest }) };
     case 'list_routes': return { path: `/api/v1/vpns/${client}/routes` };

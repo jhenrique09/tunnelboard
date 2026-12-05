@@ -8,6 +8,7 @@
   import { userFacingError } from '$lib/userError';
   import {
     authPrompt,
+    canRememberSignIn,
     fieldLabel,
     formatCountdown,
     isBrowserSignIn,
@@ -18,11 +19,13 @@
   let {
     challenge,
     client,
-    onclose
+    onclose,
+    onrememberfailed
   }: {
     challenge: AuthChallenge;
     client: TunnelBoardClient;
     onclose: (cancelled?: boolean) => void;
+    onrememberfailed?: () => void;
   } = $props();
 
   // Answers live in this component and nowhere else. They are sent once and
@@ -34,6 +37,12 @@
   let opened = $state(false);
 
   const browserSignIn = $derived(isBrowserSignIn(challenge.method));
+  // Keeping the answer is an explicit choice, offered only for a username and
+  // password: a one-time code or a passphrase is single use by definition. Without
+  // it, an operator whose stored item had vanished retyped the password on every
+  // reconnect, never finding the separate settings action that repairs it.
+  let remember = $state(false);
+  const rememberable = $derived(canRememberSignIn(challenge));
 
   // The driver reports how long its request still has, recomputed on every poll. This
   // counts the seconds since that report so the window moves between polls, and the
@@ -74,9 +83,11 @@
     submitting = true;
     error = '';
     try {
-      await client.submitAuth(challenge.client, challenge.id, { ...answers });
+      const keep = rememberable && remember;
+      const result = await client.submitAuth(challenge.client, challenge.id, { ...answers }, keep);
       clear();
       onclose(false);
+      if (keep && result.remembered === false) onrememberfailed?.();
     } catch (reason) {
       error = userFacingError(reason, t('sign_in_not_accepted'));
       clear();
@@ -180,8 +191,14 @@
               />
             </label>
           {/each}
+          {#if rememberable}
+            <label class="remember">
+              <input type="checkbox" bind:checked={remember} disabled={submitting} />
+              {t('sign_in_remember')}
+            </label>
+          {/if}
           <small>
-            {t('sign_in_not_stored')}
+            {remember && rememberable ? t('sign_in_remember_help') : t('sign_in_not_stored')}
           </small>
         </form>
       {/if}
@@ -220,6 +237,7 @@
   @media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 2.4s; } }
   form { display: grid; gap: 0.8rem; }
   label { display: grid; gap: 0.4rem; }
+  label.remember { display: flex; align-items: center; gap: 0.5rem; color: var(--ink2); font-size: 0.82rem; }
   small { color: var(--ink3); font-size: 0.76rem; font-weight: 400; line-height: 1.45; }
   .error { margin: 0; color: var(--danger); font-size: 0.8rem; }
 </style>

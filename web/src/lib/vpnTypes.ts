@@ -190,6 +190,16 @@ export function identityWarning(vpn: VpnSummary): string | null {
   }
 }
 
+/** Whether a sign-in answer may be saved: only a plain username and password. */
+export function canRememberSignIn(challenge: AuthChallenge): boolean {
+  return (
+    challenge.method === 'password' &&
+    challenge.fields.length === 2 &&
+    challenge.fields.includes('username') &&
+    challenge.fields.includes('password')
+  );
+}
+
 /** `m:ss` for a sign-in window, which is minutes long and counted in seconds. */
 export function formatCountdown(seconds: number): string {
   const clamped = Math.max(0, Math.floor(seconds));

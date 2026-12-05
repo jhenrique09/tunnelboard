@@ -2119,6 +2119,10 @@
     <AuthChallengeDialog
       {challenge}
       {client}
+      onrememberfailed={() => {
+        failureTitle = t('sign_in_remember_failed_title');
+        setFailure(t('sign_in_remember_failed'));
+      }}
       onclose={(cancelled) => {
         if (cancelled && vpnOperations[challenge?.client ?? '']) {
           interruptedVpnOperations = {

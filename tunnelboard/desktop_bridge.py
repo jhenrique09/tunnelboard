@@ -780,6 +780,7 @@ class DesktopBridge:
             self._string(payload.get("client"), "client", 63),
             self._string(payload.get("challenge"), "challenge", 128),
             fields,
+            remember=self._boolean(payload.get("remember"), "remember"),
         )
 
     def _cancel_auth(self, payload):

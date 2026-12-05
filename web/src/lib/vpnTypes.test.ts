@@ -15,6 +15,7 @@ import type {
 import {
   authPrompt,
   canCancelConnecting,
+  canRememberSignIn,
   canRecreate,
   canRemoveContainer,
   canRestart,
@@ -455,6 +456,18 @@ describe('pendingOperatorSignIn', () => {
 
   it('asks nothing when nothing is pending', () => {
     expect(pendingOperatorSignIn({ challenge: null } as VpnSummary)).toBeNull();
+  });
+});
+
+describe('canRememberSignIn', () => {
+  const challenge = (method: AuthMethod, fields: string[]) =>
+    ({ method, fields }) as AuthChallenge;
+
+  it('offers to save only a plain username and password', () => {
+    expect(canRememberSignIn(challenge('password', ['username', 'password']))).toBe(true);
+    expect(canRememberSignIn(challenge('password', ['password']))).toBe(false);
+    expect(canRememberSignIn(challenge('otp', ['otp']))).toBe(false);
+    expect(canRememberSignIn(challenge('certificate', ['passphrase']))).toBe(false);
   });
 });
 

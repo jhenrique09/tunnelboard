@@ -38,7 +38,7 @@ from .containers import (
     ContainerService,
 )
 from .connection_archives import ConnectionArchiveService
-from .credentials import CredentialStore, create_credential_store
+from .credentials import CredentialStore, VpnCredential, create_credential_store
 from .core import (
     Client,
     ensure_local_config,
@@ -1520,11 +1520,38 @@ class TunnelBoardApplication:
             ).to_dict()
         }
 
-    def submit_auth(self, client: str, challenge: str, fields: Mapping[str, str]):
+    def submit_auth(
+        self,
+        client: str,
+        challenge: str,
+        fields: Mapping[str, str],
+        *,
+        remember: bool = False,
+    ):
         settings, selected = self.selected_client(client)
         self.require_container_runtime(settings)
+        credential = None
+        if remember:
+            # Only a username and password are worth keeping; a one-time code or a
+            # passphrase is single use by definition.
+            if set(fields) != {"username", "password"} or not all(fields.values()):
+                raise TunnelBoardError(
+                    "only a username and password can be saved for the next connection"
+                )
+            credential = VpnCredential(fields["username"], fields["password"])
         self.auth.submit(settings, selected, challenge, dict(fields))
-        return {"accepted": True, "client": selected.name}
+        result: dict[str, object] = {"accepted": True, "client": selected.name}
+        if credential is not None:
+            # The answer is already on its way; failing to keep it must not turn an
+            # accepted sign-in into an error, so the outcome is reported instead.
+            try:
+                self.clients.remember_credentials(selected.name, credential)
+                result["remembered"] = True
+            except Exception:
+                result["remembered"] = False
+            finally:
+                credential = None
+        return result
 
     def confirm_gateway_certificate(self, client: str, challenge: str, digest: str):
         settings, selected = self.selected_client(client)

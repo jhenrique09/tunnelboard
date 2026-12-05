@@ -91,6 +91,7 @@ class ExportConnectionsRequest(BaseModel):
 class AuthSubmitRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     fields: dict[str, str] = Field(min_length=1, max_length=8)
+    remember: bool = False
 
 
 class GatewayCertificateConfirmRequest(BaseModel):
@@ -615,7 +616,9 @@ def create_app(
 
     @app.post(f"/api/{API_VERSION}/vpns/{{client}}/auth/{{challenge}}/submit")
     def submit_auth(client: str, challenge: str, payload: AuthSubmitRequest):
-        return domain.submit_auth(client, challenge, payload.fields)
+        return domain.submit_auth(
+            client, challenge, payload.fields, remember=payload.remember
+        )
 
     @app.post(f"/api/{API_VERSION}/vpns/{{client}}/gateway-certificate/{{challenge}}/confirm")
     def confirm_gateway_certificate(client: str, challenge: str, payload: GatewayCertificateConfirmRequest):

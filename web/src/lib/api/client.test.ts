@@ -434,8 +434,15 @@ describe('driver and sign-in endpoints', () => {
     expect(transport.calls[0].path).toBe('/api/v1/vpns/client%20one/auth/ch%2F1/submit');
     expect(transport.calls[0].init?.method).toBe('POST');
     expect(transport.calls[0].init?.body).toBe(
-      JSON.stringify({ fields: { password: 'hunter2' } })
+      JSON.stringify({ fields: { password: 'hunter2' }, remember: false })
     );
+  });
+
+  it('sends the explicit choice to save a sign-in for the next connection', async () => {
+    const transport = new RecordingTransport();
+    const client = new TunnelBoardClient(transport);
+    await client.submitAuth('alpha', 'challenge-1', { username: 'ana', password: 'hunter2' }, true);
+    expect(JSON.parse(String(transport.calls[0].init?.body)).remember).toBe(true);
   });
 
   it('never puts the answer in the request path', async () => {

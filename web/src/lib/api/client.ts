@@ -141,11 +141,17 @@ export class TunnelBoardClient {
     return this.request('host_tun_provider');
   }
 
-  submitAuth(client: string, challenge: string, fields: Record<string, string>) {
-    return this.request<{ accepted: boolean; client: string }>('submit_auth', {
+  submitAuth(
+    client: string,
+    challenge: string,
+    fields: Record<string, string>,
+    remember = false
+  ) {
+    return this.request<{ accepted: boolean; client: string; remembered?: boolean }>('submit_auth', {
       client,
       challenge,
-      fields
+      fields,
+      remember
     });
   }
 
