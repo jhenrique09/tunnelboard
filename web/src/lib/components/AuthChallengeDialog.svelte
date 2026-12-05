@@ -192,7 +192,7 @@
           {#if rememberable}
             <label class="remember">
               <input type="checkbox" bind:checked={remember} disabled={submitting} />
-              {t('sign_in_remember')}
+              <span>{t('sign_in_remember')}</span>
             </label>
           {/if}
           <small>
@@ -235,7 +235,7 @@
   @media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 2.4s; } }
   form { display: grid; gap: 0.8rem; }
   label { display: grid; gap: 0.4rem; }
-  label.remember { display: flex; align-items: center; gap: 0.5rem; color: var(--ink2); font-size: 0.82rem; }
+  label.remember { display: flex; align-items: center; justify-content: flex-start; gap: 0.55rem; color: var(--ink2); font-size: 0.82rem; cursor: pointer; }
   small { color: var(--ink3); font-size: 0.76rem; font-weight: 400; line-height: 1.45; }
   .error { margin: 0; color: var(--danger); font-size: 0.8rem; }
 </style>
