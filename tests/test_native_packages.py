@@ -274,6 +274,34 @@ class NativePackageMetadataTestCase(unittest.TestCase):
         }
         self.assertIn("Installed OR WINDOWS_BUILD_NUMBER >= 22000", launches)
         self.assertIn("Windows 10 is not supported", launches["Installed OR WINDOWS_BUILD_NUMBER >= 22000"])
+        # The Setup bundle refuses Windows 10 itself, before WebView2 installs, and
+        # mirrors the MSI check so the two cannot drift apart.
+        bundle_document = ElementTree.parse(ROOT / "packaging/windows/bundle.wxs").getroot()
+        util = "{http://wixtoolset.org/schemas/v4/wxs/util}"
+        bal = "{http://wixtoolset.org/schemas/v4/wxs/bal}"
+        bundle_search = next(
+            item
+            for item in bundle_document.iter(f"{util}RegistrySearch")
+            if item.get("Id") == "WindowsBuildNumberSearch"
+        )
+        self.assertEqual(bundle_search.get("Root"), search.get("Root"))
+        self.assertEqual(bundle_search.get("Key"), search.get("Key"))
+        self.assertEqual(bundle_search.get("Value"), search.get("Name"))
+        self.assertEqual(bundle_search.get("Bitness"), search.get("Bitness"))
+        self.assertEqual(bundle_search.get("Result"), "value")
+        self.assertEqual(bundle_search.get("Variable"), "WINDOWS_BUILD_NUMBER")
+        bundle_root = bundle_document.find(f"{wix}Bundle")
+        conditions = {
+            condition.get("Condition"): condition.get("Message")
+            for condition in bundle_root.findall(f"{bal}Condition")
+        }
+        msi_condition = "Installed OR WINDOWS_BUILD_NUMBER >= 22000"
+        bundle_condition = "WixBundleInstalled OR WINDOWS_BUILD_NUMBER >= 22000"
+        self.assertEqual(
+            bundle_condition, msi_condition.replace("Installed", "WixBundleInstalled", 1)
+        )
+        self.assertIn(bundle_condition, conditions)
+        self.assertEqual(conditions[bundle_condition], launches[msi_condition])
         self.assertIn('Id="CleanupTunnelBoardRoutingService"', package)
         self.assertIn("--uninstall-cleanup-runtime", package)
         self.assertIn("uninstall-package", package)

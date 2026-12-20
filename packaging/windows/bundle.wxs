@@ -17,6 +17,23 @@
           LogoFile="$(LogoPath)" />
     </BootstrapperApplication>
 
+    <!-- Owner decision D16, mirrored from package.wxs: Windows 11 is build 22000
+         or later. The bundle evaluates this before its chain runs, so Windows 10
+         is refused before WebView2 or anything else installs. An unreadable value
+         leaves the variable unset, which refuses the installation; an installed
+         bundle can still be repaired or removed. -->
+    <util:RegistrySearch
+        Id="WindowsBuildNumberSearch"
+        Variable="WINDOWS_BUILD_NUMBER"
+        Root="HKLM"
+        Key="SOFTWARE\Microsoft\Windows NT\CurrentVersion"
+        Value="CurrentBuildNumber"
+        Result="value"
+        Bitness="always64" />
+    <bal:Condition
+        Condition="WixBundleInstalled OR WINDOWS_BUILD_NUMBER &gt;= 22000"
+        Message="TunnelBoard requires Windows 11 (build 22000) or later. Windows 10 is not supported." />
+
     <util:RegistrySearch
         Id="WebView2MachineSearch"
         Variable="WebView2MachineVersion"
