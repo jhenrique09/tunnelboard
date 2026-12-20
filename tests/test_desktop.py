@@ -613,6 +613,7 @@ class DesktopApplicationTestCase(unittest.TestCase):
         application, _webview = self.application()
         application.window = FakeWindow(application.url)
         application.tray = object()
+        application._tray_visible = True
         callbacks = []
         application.desktop_scheduler = callbacks.append
 
@@ -831,6 +832,7 @@ class DesktopApplicationTestCase(unittest.TestCase):
         application, webview = self.application(policies=policies)
         application.window = FakeWindow(application.url)
         application.tray = FakeTray()
+        application._tray_visible = True
 
         self.assertFalse(application._on_closing())
         application.open_window()
@@ -978,6 +980,67 @@ class DesktopApplicationTestCase(unittest.TestCase):
         self.assertIsNotNone(application.instance.watched)
         self.assertGreater(webview.window.shown, 0)
         self.assertIn("preferences unreadable", output.getvalue())
+
+    def test_closing_without_a_visible_tray_icon_closes_instead_of_hiding(self):
+        for failure in ("no_host", "start_error"):
+            with self.subTest(failure=failure):
+                application, webview = self.application(tray_only=True)
+                if failure == "no_host":
+                    application.tray_host_probe = lambda: False
+                else:
+                    application.tray_factory = lambda **options: SimpleNamespace(
+                        **{**vars(FakeTray(**options))},
+                        start=lambda **_o: (_ for _ in ()).throw(OSError("no tray")),
+                        stop=lambda: None,
+                        set_status=lambda *_a, **_k: None,
+                        set_connections=lambda *_a, **_k: None,
+                    )
+                application.window = None
+                with redirect_stderr(io.StringIO()):
+                    application.run()
+                window = webview.window
+                application.window = window
+                application.tray = FakeTray()
+
+                self.assertGreater(window.shown, 0)
+                self.assertFalse(application._dock_hidden)
+                self.assertTrue(application._on_closing())
+
+    def test_status_notifier_probe_requires_a_watcher_on_linux(self):
+        from tunnelboard.desktop import linux_status_notifier_available
+
+        calls = []
+
+        def runner(arguments, **options):
+            calls.append((arguments, options["timeout"]))
+            return SimpleNamespace(returncode=0, stdout="(true,)\n")
+
+        self.assertTrue(linux_status_notifier_available(system="Darwin", runner=None))
+        self.assertTrue(
+            linux_status_notifier_available(
+                system="Linux", runner=runner, which=lambda _name: "/usr/bin/gdbus"
+            )
+        )
+        self.assertEqual(calls[0][0][-1], "org.kde.StatusNotifierWatcher")
+        self.assertFalse(
+            linux_status_notifier_available(
+                system="Linux",
+                runner=lambda *_a, **_k: SimpleNamespace(returncode=0, stdout="(false,)"),
+                which=lambda _name: "/usr/bin/gdbus",
+            )
+        )
+        self.assertFalse(
+            linux_status_notifier_available(system="Linux", which=lambda _name: None)
+        )
+        self.assertFalse(
+            linux_status_notifier_available(
+                system="Linux",
+                runner=lambda *_a, **_k: (_ for _ in ()).throw(
+                    subprocess.TimeoutExpired("gdbus", 2)
+                ),
+                which=lambda _name: "/usr/bin/gdbus",
+            )
+        )
 
     def test_preference_callback_schedules_every_appkit_tray_change(self):
         callbacks = []

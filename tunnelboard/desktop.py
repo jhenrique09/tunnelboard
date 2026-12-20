@@ -11,6 +11,8 @@ import json
 import os
 import platform
 import secrets
+import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -176,6 +178,46 @@ def maximize_desktop_window(
     scheduler(maximize_visible_frame)
 
 
+STATUS_NOTIFIER_PROBE_TIMEOUT_SECONDS = 2
+
+
+def linux_status_notifier_available(
+    *,
+    system: str | None = None,
+    runner: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
+    which: Callable[[str], str | None] = shutil.which,
+) -> bool:
+    """Report whether the desktop session can show a tray icon.
+
+    pystray on Linux needs a StatusNotifier host; stock GNOME has none without
+    an AppIndicator extension, so an icon created there is invisible. Other
+    platforms always have a notification area. An unanswerable probe counts as
+    no host, which keeps the window reachable.
+    """
+    if (system or platform.system()) != "Linux":
+        return True
+    gdbus = which("gdbus")
+    if gdbus is None:
+        return False
+    try:
+        result = runner(
+            [
+                gdbus, "call", "--session",
+                "--dest", "org.freedesktop.DBus",
+                "--object-path", "/org/freedesktop/DBus",
+                "--method", "org.freedesktop.DBus.NameHasOwner",
+                "org.kde.StatusNotifierWatcher",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=STATUS_NOTIFIER_PROBE_TIMEOUT_SECONDS,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return result.returncode == 0 and "true" in result.stdout.lower()
+
+
 def run_desktop_startup_task(callback: Callable[[], None]) -> None:
     """Run startup reconciliation without blocking the desktop event loop."""
     threading.Thread(
@@ -298,6 +340,7 @@ class DesktopApplication:
         delayed_task_runner=run_delayed_desktop_task,
         lifecycle_factory=LifecycleController,
         exit_task_runner=run_desktop_exit_task,
+        tray_host_probe: Callable[[], bool] = linux_status_notifier_available,
     ) -> None:
         self.paths = paths
         self.config_path = config_path or paths.config
@@ -319,6 +362,9 @@ class DesktopApplication:
         self.delayed_task_runner = delayed_task_runner
         self.lifecycle_factory = lifecycle_factory
         self.exit_task_runner = exit_task_runner
+        self.tray_host_probe = tray_host_probe
+        # True only after the tray started and the session can display it.
+        self._tray_visible = False
         self.exit_cleanup: ExitNetworkCleanup | None = None
         self.window: Any | None = None
         self.bridge: DesktopBridge | None = None
@@ -525,7 +571,7 @@ class DesktopApplication:
     def _close_window(self) -> None:
         if self.window is None:
             return
-        if self._quitting or self.tray is None:
+        if self._quitting or not self._tray_hosts_window():
             self.window.destroy()
             return
         self._hide_window_to_tray()
@@ -608,6 +654,10 @@ class DesktopApplication:
         self._startup_step(start_monitor)
         if not self.tray_only or self.tray is None:
             self.open_window()
+
+    def _tray_hosts_window(self) -> bool:
+        """Whether hiding the window leaves a visible tray icon to reopen it."""
+        return self.tray is not None and self._tray_visible
 
     def _start_tray_from_preferences(self) -> None:
         if self.application is None:
@@ -764,8 +814,19 @@ class DesktopApplication:
             )
         except (OSError, TunnelBoardError):
             pass
+        try:
+            scheduled_tray.start(macos_application=macos_application)
+            self._tray_visible = bool(self.tray_host_probe())
+        except Exception:
+            traceback.print_exc()
+            self._tray_visible = False
+        if not self._tray_visible:
+            # Without a visible icon a hidden window could never be reopened.
+            self._dock_hidden = False
+            if self.tray_only:
+                self._show_window()
+            return
         self._dock_hidden = self.tray_only
-        scheduled_tray.start(macos_application=macos_application)
 
     def _create_tray(self) -> None:
         if self.tray is not None:
@@ -986,7 +1047,7 @@ class DesktopApplication:
     def _on_closing(self) -> bool:
         if self._quitting:
             return True
-        if self.tray is None:
+        if not self._tray_hosts_window():
             return True
         self._hide_window_to_tray()
         return False
