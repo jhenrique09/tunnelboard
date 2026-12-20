@@ -25,7 +25,7 @@ func withExclusions(t *testing.T, value any) []byte {
 	if err != nil {
 		t.Fatal(err)
 	}
-	replaced := strings.Replace(string(raw), `"stack": "mixed"}]`, `"stack": "mixed", "route_exclude_address": `+string(encoded)+`}]`, 1)
+	replaced := strings.Replace(string(raw), `"stack": "gvisor"}]`, `"stack": "gvisor", "route_exclude_address": `+string(encoded)+`}]`, 1)
 	if replaced == string(raw) {
 		t.Fatal("fixture inbound was not found")
 	}
