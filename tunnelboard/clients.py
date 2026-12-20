@@ -155,15 +155,22 @@ class ClientFileStore:
         )
         staging.chmod(0o700)
         try:
-            uploaded = staging / profile_filename
-            uploaded.write_bytes(imported.profile)
-            uploaded.chmod(0o600)
             for filename, content in validated_support:
                 support_file = staging / filename
                 support_file.write_bytes(content)
                 support_file.chmod(0o600)
             output = staging / f"{imported.name}{suffix}"
-            self._store_profile(imported.descriptor, uploaded, output, staging)
+            # The upload is written outside the bundle: on a case-insensitive
+            # filesystem `Acme.ovpn` and `acme.ovpn` are the same file, and
+            # removing the upload would delete the stored profile.
+            with tempfile.TemporaryDirectory(
+                prefix=".upload-", dir=self.staging_root
+            ) as upload_directory:
+                Path(upload_directory).chmod(0o700)
+                uploaded = Path(upload_directory) / profile_filename
+                uploaded.write_bytes(imported.profile)
+                uploaded.chmod(0o600)
+                self._store_profile(imported.descriptor, uploaded, output, staging)
             output.chmod(0o600)
             return staging
         except Exception:
@@ -185,10 +192,8 @@ class ClientFileStore:
         """
         if descriptor.normalises_openvpn_profile:
             normalize_openvpn_profile(uploaded, output, staging, rewrite_paths=False)
-        elif uploaded != output:
+        else:
             shutil.copyfile(uploaded, output)
-        if uploaded != output:
-            uploaded.unlink()
         profile_gateways(descriptor, output)
 
     def _stage_without_profile(self, imported: ClientImport) -> Path:

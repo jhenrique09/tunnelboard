@@ -131,6 +131,24 @@ class ClientServiceTestCase(unittest.TestCase):
                 AZURE_PROFILE,
             )
 
+    def test_a_profile_named_like_the_connection_in_another_case_is_kept(self):
+        # On a case-insensitive filesystem (macOS, Windows) the upload and the
+        # stored profile are the same file.
+        for driver, filename, content, stored in (
+            ("openvpn", "Alpha.ovpn", PROFILE, "alpha.ovpn"),
+            ("azure", "Alpha.xml", AZURE_PROFILE, "alpha.xml"),
+        ):
+            with self.subTest(driver=driver), tempfile.TemporaryDirectory() as temporary:
+                root, _config, service = self.make_service(temporary)
+                client, _warnings = service.create(
+                    ClientImport("alpha", filename, content, driver=driver)
+                )
+                self.assertEqual(client.config, stored)
+                directory = root / "clients/alpha"
+                self.assertEqual([path.name for path in directory.iterdir()], [stored])
+                self.assertTrue((directory / stored).read_bytes())
+                self.assertEqual(list((root / "data/staging").iterdir()), [])
+
     def test_azure_profile_without_a_gateway_is_rejected_at_import(self):
         with tempfile.TemporaryDirectory() as temporary:
             root, config, service = self.make_service(temporary)
