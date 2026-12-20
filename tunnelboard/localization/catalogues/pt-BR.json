@@ -331,6 +331,7 @@
   "tray.action.stop": "Parar",
   "tray.action.restart": "Reiniciar",
   "tray.open_sign_in": "Abrir autenticação",
+  "tray.route_updates": "Atualizações de rotas disponíveis",
   "tray.status.connected": "Conectada",
   "tray.status.connecting": "Conectando",
   "tray.status.auth_required": "Autenticação necessária",

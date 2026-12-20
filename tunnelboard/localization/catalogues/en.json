@@ -331,6 +331,7 @@
   "tray.action.stop": "Stop",
   "tray.action.restart": "Restart",
   "tray.open_sign_in": "Open sign-in",
+  "tray.route_updates": "Route updates available",
   "tray.status.connected": "Connected",
   "tray.status.connecting": "Connecting",
   "tray.status.auth_required": "Sign-in required",

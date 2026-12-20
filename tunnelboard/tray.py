@@ -48,6 +48,7 @@ class TrayConnectionMenuItem:
     group: str | None = None
     actions: tuple[str, ...] = ()
     needs_sign_in: bool = False
+    route_updates: bool = False
 TRAY_STATUS_COLORS: dict[TrayStatus, tuple[int, int, int]] = {
     "standby": (134, 140, 148),
     "connected": (47, 173, 107),
@@ -1200,6 +1201,15 @@ class TrayPresentationController:
                 pystray.MenuItem(
                     self.text("tray.open_sign_in"),
                     lambda *_args, name=item.name: self._schedule_open_details(name),
+                )
+            )
+        if item.route_updates and self.in_app_action_opener is not None:
+            entries.append(
+                pystray.MenuItem(
+                    self.text("tray.route_updates"),
+                    lambda *_args, name=item.name: self.lifecycle_adapter.schedule(
+                        lambda: self.in_app_action_opener and self.in_app_action_opener(name)
+                    ),
                 )
             )
         return pystray.Menu(*entries)

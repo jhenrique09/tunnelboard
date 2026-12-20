@@ -845,12 +845,22 @@ class DesktopApplication:
                         client.group,
                         ("stop", "restart") if running else ("start",),
                         connection_status in {"auth_required", "untrusted"},
+                        self._route_updates_available(client.name),
                     ))
                 self.tray.set_connections(
                     tuple(menu_items),
                     on_action=self._run_tray_connection_action,
                     on_open_details=self._open_tray_connection,
                 )
+
+    def _route_updates_available(self, client: str) -> bool:
+        if self.application is None:
+            return False
+        try:
+            summary = self.application.route_sync.summary(client)
+        except Exception:
+            return False
+        return summary.get("status") in {"changes_available", "first_sync"}
 
     def _run_tray_connection_action(self, target: str, action: str) -> None:
         if self.application is None:

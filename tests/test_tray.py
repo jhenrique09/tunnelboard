@@ -601,6 +601,58 @@ class DesktopTrayControllerTestCase(unittest.TestCase):
         self.assertIn("Restart", labels)
         self.assertIn("Open sign-in", labels)
 
+    def test_connection_menu_offers_route_updates_for_affected_connections(self):
+        entries = []
+        opened = []
+
+        class Menu:
+            SEPARATOR = object()
+
+            def __init__(self, *items):
+                self.items = items
+
+        class Icon:
+            def __init__(self, *_args, **_kwargs):
+                pass
+
+            def run_detached(self):
+                pass
+
+        def menu_item(label, action, **_kwargs):
+            entry = SimpleNamespace(label=label, action=action)
+            entries.append(entry)
+            return entry
+
+        backend = SimpleNamespace(Menu=Menu, MenuItem=menu_item, Icon=Icon)
+        tray = DesktopTrayController(
+            on_open=lambda: None,
+            on_quit=lambda: None,
+            lifecycle=SimpleNamespace(),
+            autostart=SimpleNamespace(enabled=lambda: False),
+            locale_preference="en",
+            in_app_action_opener=opened.append,
+        )
+        tray.set_connections(
+            (
+                TrayConnectionMenuItem(
+                    "customer-a", "connected", False, None, ("stop",), False, True
+                ),
+                TrayConnectionMenuItem("customer-b", "connected", False, None, ("stop",)),
+            ),
+            on_action=lambda *_args: None,
+            on_open_details=lambda _name: None,
+        )
+        image = Image.new("RGBA", (64, 64), (255, 255, 255, 255))
+        with patch("tunnelboard.tray.load_tray_backend", return_value=backend), patch(
+            "tunnelboard.tray.tray_icon", return_value=image
+        ):
+            tray.start()
+        updates = [entry for entry in entries if entry.label == "Route updates available"]
+        self.assertEqual(len(updates), 1)
+        tray.presentation.lifecycle_adapter.schedule = lambda callback: callback()
+        updates[0].action()
+        self.assertEqual(opened, ["customer-a"])
+
     def test_quit_animates_immediately_and_waits_at_least_two_seconds(self):
         calls = []
 
