@@ -8,6 +8,7 @@
   import type { DashboardState } from '#lib/dashboard/dashboardState.svelte.ts';
   import { formatTime, t, type MessageId } from '#lib/i18n.ts';
   import { groupActionCounts, type GroupActionCounts } from '#lib/vpnTypes.ts';
+  import { listKeyTarget } from '#lib/listNavigation.ts';
   import VpnCard from './VpnCard.svelte';
   import VpnDetailsPanel from './VpnDetailsPanel.svelte';
 
@@ -46,6 +47,18 @@
     ),
     dashboard.searchQuery
   ));
+
+  // Up and Down (and Home and End) move between the rows' selection buttons in
+  // the order they are shown; Enter on one opens its details panel.
+  function rowKeydown(event: KeyboardEvent) {
+    const current = event.target as HTMLElement;
+    if (!current.matches('[data-connection-row]')) return;
+    const rows = [...(event.currentTarget as HTMLElement).querySelectorAll<HTMLElement>('[data-connection-row]')];
+    const target = listKeyTarget(event.key, rows.indexOf(current), rows.length, { orientation: 'vertical', wrap: false });
+    if (target === null) return;
+    event.preventDefault();
+    rows[target].focus();
+  }
 </script>
 
 <div class="connections-workspace">
@@ -87,7 +100,8 @@
       </div>
     </div>
 
-    <div class="groups">
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div class="groups" onkeydown={rowKeydown}>
       {#if dashboard.searchQuery.trim()}
         <p class="result-count" aria-live="polite">{t('organization_result_count', { count: searchMatches.length })}</p>
         {#if searchMatches.length}

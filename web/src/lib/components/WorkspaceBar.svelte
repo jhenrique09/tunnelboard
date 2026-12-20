@@ -7,6 +7,7 @@
   import type { DashboardState } from '#lib/dashboard/dashboardState.svelte.ts';
   import type { DialogState } from '#lib/dashboard/dialogState.svelte.ts';
   import { t } from '#lib/i18n.ts';
+  import { listKeyTarget } from '#lib/listNavigation.ts';
   import { windowDragRegion } from '#lib/windowDragRegion.ts';
   import WindowControls from './WindowControls.svelte';
   import Menu from './Menu.svelte';
@@ -28,6 +29,17 @@
     onopensettings: () => void;
     onwindowaction: (action: DesktopWindowAction) => Promise<DesktopWindowActionResult | null>;
   } = $props();
+
+  // Arrow keys move between the tabs and select the one they reach; only the
+  // selected tab is in the Tab order.
+  function tabKeydown(event: KeyboardEvent) {
+    const tabs = [...(event.currentTarget as HTMLElement).querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+    const target = listKeyTarget(event.key, tabs.indexOf(document.activeElement as HTMLButtonElement), tabs.length, { orientation: 'horizontal', wrap: true });
+    if (target === null) return;
+    event.preventDefault();
+    tabs[target].focus();
+    dashboard.activeTab = tabs[target].dataset.tab === 'troubleshooting' ? 'troubleshooting' : 'connections';
+  }
 </script>
 
 <!-- class: directives, not a class expression: the drag-region action adds its own
@@ -42,9 +54,9 @@
     <WindowControls platform={windowControls.platform} onaction={onwindowaction} />
   {/if}
   <div class="brand"><img src="./favicon-32.png" alt="" /><span>{t('app_name')}</span></div>
-  <div class="tabs" aria-label={t('page_workspace')} role="tablist">
-    <button role="tab" aria-selected={dashboard.activeTab === 'connections'} class={{ active: dashboard.activeTab === 'connections' }} onclick={() => (dashboard.activeTab = 'connections')}>{t('page_connections')}{#if dashboard.unavailableServiceCount > 0}<span class="attention" aria-label={t('services_unavailable_count', { count: dashboard.unavailableServiceCount })}>{dashboard.unavailableServiceCount}</span>{/if}</button>
-    <button role="tab" aria-selected={dashboard.activeTab === 'troubleshooting'} class={{ active: dashboard.activeTab === 'troubleshooting' }} onclick={() => (dashboard.activeTab = 'troubleshooting')}>
+  <div class="tabs" aria-label={t('page_workspace')} role="tablist" tabindex="-1" onkeydown={tabKeydown}>
+    <button role="tab" aria-selected={dashboard.activeTab === 'connections'} tabindex={dashboard.activeTab === 'connections' ? 0 : -1} data-tab="connections" class={{ active: dashboard.activeTab === 'connections' }} onclick={() => (dashboard.activeTab = 'connections')}>{t('page_connections')}{#if dashboard.unavailableServiceCount > 0}<span class="attention" aria-label={t('services_unavailable_count', { count: dashboard.unavailableServiceCount })}>{dashboard.unavailableServiceCount}</span>{/if}</button>
+    <button role="tab" aria-selected={dashboard.activeTab === 'troubleshooting'} tabindex={dashboard.activeTab === 'troubleshooting' ? 0 : -1} data-tab="troubleshooting" class={{ active: dashboard.activeTab === 'troubleshooting' }} onclick={() => (dashboard.activeTab = 'troubleshooting')}>
       {t('page_troubleshooting')}
       {#if dashboard.attentionCount > 0}<span class="attention" aria-label={t('page_attention_count', { count: dashboard.attentionCount })}>{dashboard.attentionCount}</span>{/if}
     </button>

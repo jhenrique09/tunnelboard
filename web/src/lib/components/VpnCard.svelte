@@ -18,6 +18,7 @@
   import { connectionCommands, type ConnectionCommandId } from '#lib/connectionCommands.ts';
   import StatusIndicator from './StatusIndicator.svelte';
   import Menu from './Menu.svelte';
+  import { isContextMenuKey } from '#lib/listNavigation.ts';
 
   let {
     vpn,
@@ -82,13 +83,25 @@
 
 <article
   data-vpn-card
-  class:selected
+  class={{ selected }}
   oncontextmenu={(event) => {
     event.preventDefault();
     actions.select(vpn);
   }}
 >
-  <button class="selection" aria-pressed={selected} onclick={() => actions.select(vpn)}>
+  <!-- Enter opens the details panel; Up and Down move between rows (ConnectionsWorkspace);
+       the context-menu key or Shift+F10 opens the row menu. -->
+  <button
+    class="selection"
+    data-connection-row
+    aria-pressed={selected}
+    onclick={() => actions.select(vpn)}
+    onkeydown={(event) => {
+      if (!isContextMenuKey(event)) return;
+      event.preventDefault();
+      void menu?.show('first');
+    }}
+  >
     <StatusIndicator presentation={indicator} />
     <span class="identity">
       <strong class="name" title={vpn.name}>{vpn.name}</strong>
