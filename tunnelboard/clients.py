@@ -10,6 +10,7 @@ import os
 import shutil
 import tempfile
 import threading
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Mapping
@@ -329,6 +330,20 @@ class ClientService:
         self.generator = generator
         self._lock = threading.Lock()
 
+    @contextmanager
+    def _transaction(self):
+        """Hold the configuration lock, then this service's lock.
+
+        Every writer of the configuration takes the repository lock first, so
+        this order is the only one that cannot deadlock with a caller that is
+        already inside ``repository.action``. Holding it for the whole
+        read-modify-write also keeps a concurrent route or favorite edit from
+        being overwritten by a stale copy.
+        """
+        locked = getattr(self.repository, "locked", None)
+        with (locked() if callable(locked) else nullcontext()), self._lock:
+            yield
+
     def _snapshot_credential(
         self, reference: str
     ) -> tuple[VpnCredential | None, bool]:
@@ -393,44 +408,127 @@ class ClientService:
         had none, its opaque reference: nothing generated depends on either, so it
         is safe while the connection is starting. A reference whose vault item has
         disappeared is reused, which is exactly the case this exists to repair.
+
+        The vault may wait on the operator, so it is written outside every lock;
+        only the reference is then applied to the current document.
         """
-        with self._lock:
-            original = self.repository.read()
-            candidate = json.loads(json.dumps(original))
-            entry = next(
+
+        def entry_of(document: ConfigDocument) -> dict[str, Any] | None:
+            return next(
                 (
                     item
-                    for item in candidate.get("clients", [])
+                    for item in document.get("clients", [])
                     if isinstance(item, dict) and item.get("name") == name
                 ),
                 None,
             )
-            if entry is None:
-                raise TunnelBoardError(f"unknown client: {name}")
-            reference = entry.get("credential_ref")
-            if reference is not None:
-                previous, _was_corrupt = self._snapshot_credential(reference)
-                self._replace_credential(
-                    reference, credential, previous, "while saving sign-in credentials"
-                )
-                return
-            reference = new_credential_reference()
-            entry["credential_ref"] = reference
-            parse_clients(candidate["clients"])
+
+        entry = entry_of(self.repository.read())
+        if entry is None:
+            raise TunnelBoardError(f"unknown client: {name}")
+        reference = entry.get("credential_ref")
+        if reference is not None:
+            previous, _was_corrupt = self._snapshot_credential(reference)
             self._replace_credential(
-                reference, credential, None, "while saving sign-in credentials"
+                reference, credential, previous, "while saving sign-in credentials"
             )
-            try:
-                self.repository.replace(candidate)
-            except Exception:
-                self._restore_credential(
-                    reference, None, "while saving sign-in credentials"
-                )
-                raise
+            return
+        reference = new_credential_reference()
+        self._replace_credential(
+            reference, credential, None, "while saving sign-in credentials"
+        )
+        outcome: dict[str, Any] = {}
+
+        def assign(document: ConfigDocument) -> ConfigDocument:
+            candidate = json.loads(json.dumps(document))
+            current = entry_of(candidate)
+            if current is None:
+                raise TunnelBoardError(f"unknown client: {name}")
+            existing = current.get("credential_ref")
+            if existing is not None:
+                # Another writer gave it a reference meanwhile: keep theirs.
+                outcome["existing"] = existing
+                return document
+            current["credential_ref"] = reference
+            parse_clients(candidate["clients"])
+            return candidate
+
+        try:
+            with self._transaction():
+                self.repository.mutate(assign)
+        except Exception:
+            self._restore_credential(reference, None, "while saving sign-in credentials")
+            raise
+        existing = outcome.get("existing")
+        if existing is not None:
+            self._restore_credential(reference, None, "while saving sign-in credentials")
+            previous, _was_corrupt = self._snapshot_credential(existing)
+            self._replace_credential(
+                existing, credential, previous, "while saving sign-in credentials"
+            )
 
     def create(self, imported: ClientImport) -> tuple[Client, list[str]]:
-        with self._lock:
+        with self._transaction():
             return self._create_locked(imported)
+
+    def replace_with_import(
+        self, imported: ClientImport
+    ) -> tuple[Client, list[str]]:
+        """Replace an existing connection with an imported one, as one transaction.
+
+        The new bundle and vault item are created first; the old bundle is only
+        quarantined and the old entry swapped out. If anything fails, the old
+        entry, bundle and generated tree come back and the old vault item was
+        never touched. The old material is purged only after the new connection
+        is committed; a purge failure is reported as a warning.
+        """
+        with self._transaction():
+            original = self.repository.read()
+            parsed = parse_clients(original.get("clients", []))
+            current = next((client for client in parsed if client.name == imported.name), None)
+            if current is None:
+                return self._create_locked(imported)
+            without = json.loads(json.dumps(original))
+            without["clients"] = [
+                item
+                for item in without["clients"]
+                if not (isinstance(item, dict) and item.get("name") == imported.name)
+            ]
+            parse_clients(without["clients"])
+            quarantine: Path | None = None
+            try:
+                quarantine = self.files.quarantine(imported.name)
+                self.repository.replace(without)
+                created, warnings = self._create_locked(imported)
+            except Exception as operation_error:
+                self.repository.replace(original)
+                if quarantine is not None and quarantine.exists():
+                    self.files.restore(imported.name, quarantine)
+                try:
+                    self.generator(
+                        load_settings(self.repository.path), skip_host_checks=True
+                    )
+                except Exception:
+                    pass
+                raise operation_error
+            warnings = list(warnings)
+            if quarantine is not None:
+                try:
+                    self.files.purge(quarantine)
+                except Exception:
+                    warnings.append(
+                        f"the previous files of {imported.name} could not be removed "
+                        "from the local trash"
+                    )
+            if current.credential_ref is not None:
+                try:
+                    self.credentials.delete(current.credential_ref)
+                except Exception:
+                    warnings.append(
+                        f"the previous stored credential of {imported.name} could not "
+                        "be removed from the credential vault"
+                    )
+            return created, warnings
 
     def update_gateway(
         self,
@@ -439,7 +537,7 @@ class ClientService:
         driver_options: Mapping[str, Any],
     ) -> tuple[Client, list[str]]:
         """Update a field-configured connection without touching routes or secrets."""
-        with self._lock:
+        with self._transaction():
             original = self.repository.read()
             parsed = parse_clients(original.get("clients", []))
             current = next((client for client in parsed if client.name == name), None)
@@ -494,7 +592,7 @@ class ClientService:
         truth, operating-system vault item, imported bundle name and generated tree;
         if validation or generation fails, all resources return to their prior state.
         """
-        with self._lock:
+        with self._transaction():
             original = self.repository.read()
             parsed = parse_clients(original.get("clients", []))
             current = next(
@@ -797,7 +895,7 @@ class ClientService:
         return selected, warnings
 
     def remove(self, name: str) -> tuple[Client, list[str]]:
-        with self._lock:
+        with self._transaction():
             original = self.repository.read()
             parsed = parse_clients(original.get("clients", []))
             selected = next((client for client in parsed if client.name == name), None)

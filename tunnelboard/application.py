@@ -1595,32 +1595,63 @@ class TunnelBoardApplication:
 
         def work(update):
             warnings: list[str] = []
+            results: list[dict[str, object]] = []
+            first_error: Exception | None = None
             for item in imported:
-                current_settings = load_settings(self.config_path)
-                current = next(
-                    (client for client in current_settings.clients if client.name == item.name),
-                    None,
-                )
-                if current is not None:
-                    update("removing_container", "operation.container.removing")
-                    self.containers.remove(current_settings, current, purge_state=True)
+                try:
+                    current_settings = load_settings(self.config_path)
+                    current = next(
+                        (
+                            client
+                            for client in current_settings.clients
+                            if client.name == item.name
+                        ),
+                        None,
+                    )
+                    if current is not None:
+                        update("removing_container", "operation.container.removing")
+                        # The state volume is kept until the replacement is committed.
+                        self.containers.remove(current_settings, current)
+                    update(
+                        "importing_connection",
+                        "operation.connection.importing",
+                        {"name": item.name},
+                    )
                     with self.repository.action("configuration_imported"):
-                        _removed, removed_warnings = self.clients.remove(item.name)
-                    warnings.extend(removed_warnings)
-                    self.states.delete(item.name)
-                update(
-                    "importing_connection",
-                    "operation.connection.importing",
-                    {"name": item.name},
-                )
-                with self.repository.action("configuration_imported"):
-                    _created, created_warnings = self.clients.create(item)
-                warnings.extend(created_warnings)
-                self._set_connection_expected(item.name, False)
-                self._organization_changed()
+                        created, created_warnings = (
+                            self.clients.replace_with_import(item)
+                            if current is not None
+                            else self.clients.create(item)
+                        )
+                    warnings.extend(created_warnings)
+                    if current is not None:
+                        self.states.delete(item.name)
+                        try:
+                            self.containers.remove(
+                                load_settings(self.config_path), created, purge_state=True
+                            )
+                        except Exception:
+                            warnings.append(
+                                f"the previous driver state of {item.name} could not be removed"
+                            )
+                    self._set_connection_expected(item.name, False)
+                    self._organization_changed()
+                    results.append({"name": item.name, "status": "imported"})
+                except Exception as error:
+                    first_error = first_error or error
+                    results.append(
+                        {"name": item.name, "status": "failed", "error": str(error)}
+                    )
+            failed = [result["name"] for result in results if result["status"] == "failed"]
+            if first_error is not None and len(failed) == len(results):
+                raise first_error
             return {
-                "connections": list(selected_names),
-                "overwritten": list(conflicts),
+                "connections": [
+                    result["name"] for result in results if result["status"] == "imported"
+                ],
+                "overwritten": [name for name in conflicts if name not in failed],
+                "failed": failed,
+                "results": results,
                 "credentials_restored": input_value.restore_credentials,
                 "warnings": warnings,
             }

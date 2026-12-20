@@ -773,6 +773,115 @@ class ClientServiceTestCase(unittest.TestCase):
             self.assertTrue((root / "generated/clients/alpha/compose.yaml").is_file())
             self.assertEqual(service.credentials.get(reference).password, "secret")
 
+    def test_remembering_credentials_never_deadlocks_with_a_repository_action(self):
+        import threading
+
+        class SlowStore(MemoryCredentialStore):
+            def __init__(self):
+                super().__init__()
+                self.entered = threading.Event()
+                self.release = threading.Event()
+
+            def replace(self, reference, credential):
+                if credential.username == "slow":
+                    self.entered.set()
+                    self.release.wait(5)
+                super().replace(reference, credential)
+
+        with tempfile.TemporaryDirectory() as temporary:
+            store = SlowStore()
+            _root, _config, service = self.make_service(temporary, credential_store=store)
+            service.create(ClientImport("alpha", "alpha.ovpn", PROFILE))
+            remember = threading.Thread(
+                target=service.remember_credentials,
+                args=("alpha", __import__("tunnelboard.credentials", fromlist=["VpnCredential"]).VpnCredential("slow", "secret")),
+                daemon=True,
+            )
+            remember.start()
+            self.assertTrue(store.entered.wait(5))
+
+            def create_inside_action():
+                with service.repository.action("connection_created"):
+                    store.release.set()
+                    service.create(ClientImport("bravo", "bravo.ovpn", PROFILE))
+
+            creator = threading.Thread(target=create_inside_action, daemon=True)
+            creator.start()
+            creator.join(10)
+            remember.join(10)
+            self.assertFalse(creator.is_alive(), "creation deadlocked")
+            self.assertFalse(remember.is_alive(), "saving credentials deadlocked")
+            names = [item["name"] for item in service.repository.read()["clients"]]
+            self.assertEqual(sorted(names), ["alpha", "bravo"])
+            alpha = next(item for item in service.repository.read()["clients"] if item["name"] == "alpha")
+            self.assertEqual(store.get(alpha["credential_ref"]).username, "slow")
+
+    def test_remembering_credentials_keeps_a_concurrent_route_edit(self):
+        from tunnelboard.credentials import VpnCredential
+
+        with tempfile.TemporaryDirectory() as temporary:
+            service_box = {}
+
+            class EditingStore(MemoryCredentialStore):
+                def replace(self, reference, credential):
+                    super().replace(reference, credential)
+
+                    def add_route(document):
+                        document = json.loads(json.dumps(document))
+                        document["clients"][0]["routes"] = [
+                            {"type": "domain", "value": "app.example.com"}
+                        ]
+                        return document
+
+                    service_box["service"].repository.mutate(add_route)
+
+            _root, _config, service = self.make_service(
+                temporary, credential_store=EditingStore()
+            )
+            service_box["service"] = service
+            service.create(ClientImport("alpha", "alpha.ovpn", PROFILE))
+            service.remember_credentials("alpha", VpnCredential("alice", "secret"))
+            entry = service.repository.read()["clients"][0]
+            self.assertEqual(entry["routes"], [{"type": "domain", "value": "app.example.com"}])
+            self.assertIsNotNone(entry.get("credential_ref"))
+
+    def test_a_failed_replacing_import_keeps_the_previous_connection(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root, _config, service = self.make_service(temporary)
+            original, _warnings = service.create(
+                ClientImport("alpha", "alpha.ovpn", PROFILE, "alice", "first secret")
+            )
+            failures = []
+
+            def failing_generator(settings, **options):
+                failures.append(True)
+                raise TunnelBoardError("generation failed")
+
+            service.generator = failing_generator
+            with self.assertRaisesRegex(TunnelBoardError, "generation failed"):
+                service.replace_with_import(
+                    ClientImport("alpha", "alpha.ovpn", PROFILE, "bob", "second secret")
+                )
+            entry = service.repository.read()["clients"][0]
+            self.assertEqual(entry["credential_ref"], original.credential_ref)
+            self.assertEqual(service.credentials.get(original.credential_ref).username, "alice")
+            self.assertTrue((root / "clients/alpha/alpha.ovpn").is_file())
+            self.assertEqual(len(service.repository.read()["clients"]), 1)
+
+    def test_a_replacing_import_swaps_the_entry_and_purges_the_old_material(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root, _config, service = self.make_service(temporary)
+            original, _warnings = service.create(
+                ClientImport("alpha", "alpha.ovpn", PROFILE, "alice", "first secret")
+            )
+            replaced, _warnings = service.replace_with_import(
+                ClientImport("alpha", "alpha.ovpn", PROFILE, "bob", "second secret")
+            )
+            self.assertNotEqual(replaced.credential_ref, original.credential_ref)
+            self.assertEqual(service.credentials.get(replaced.credential_ref).username, "bob")
+            self.assertIsNone(service.credentials.get(original.credential_ref))
+            self.assertEqual(list((root / "data/trash").glob("*")) if (root / "data/trash").exists() else [], [])
+
     def test_remove_rejects_unknown_client_without_touching_files(self):
         with tempfile.TemporaryDirectory() as temporary:
             root, config, service = self.make_service(temporary)
