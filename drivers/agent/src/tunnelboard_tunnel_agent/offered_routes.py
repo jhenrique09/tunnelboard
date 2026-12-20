@@ -156,6 +156,13 @@ def read_interface_routes(
 ) -> tuple[Network, ...]:
     """Every network routed through `interface` in this network namespace.
 
+    Main-table assumption: `/proc/net/route` lists only the main IPv4 table, while
+    `/proc/net/ipv6_route` lists every IPv6 table and has no table column to filter
+    on. Every registered client installs its routes in the main table, and the
+    agent adds no policy routing, so both files describe the same table in
+    practice. A future client that routes through a
+    policy table would offer its IPv6 routes but not its IPv4 ones.
+
     Raises `OSError` when the IPv4 table cannot be read. A missing IPv6 table means
     the kernel has no IPv6, which is an answer rather than a failure.
     """
