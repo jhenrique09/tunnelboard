@@ -449,6 +449,25 @@ class DesktopBridgeTestCase(unittest.TestCase):
         self.assertNotIn("installer marker", json.dumps(response))
         self.assertIn("installer marker", output.getvalue())
 
+    def test_a_wrapped_operator_message_reaches_the_ui(self):
+        from tunnelboard.localization import Message
+
+        def fail(_payload):
+            try:
+                raise TunnelBoardError(
+                    "cause", operator_message=Message("error.credential_store.not_found", {})
+                )
+            except TunnelBoardError as cause:
+                raise TunnelBoardError("wrapper without its own message") from cause
+
+        self.bridge._operations["system"] = fail
+        with redirect_stderr(io.StringIO()):
+            response = self.bridge.invoke(self.session.token, self.correlation, "system", {})
+
+        self.assertFalse(response["ok"])
+        self.assertEqual(response["error"]["status"], 400)
+        self.assertEqual(response["error"]["code"], "error.credential_store.not_found")
+
     def test_unexpected_desktop_failure_is_generic_to_the_ui_and_keeps_a_stack_trace(self):
         self.bridge._operations["system"] = lambda _payload: (_ for _ in ()).throw(
             RuntimeError("unexpected marker")

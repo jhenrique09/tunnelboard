@@ -32,11 +32,13 @@ from .desktop_security import (
 )
 from .desktop_shell import DesktopShellManager
 from .diagnostic_logging import report_exception
+from .credentials import CredentialStoreError, CredentialStoreReadiness
 from .errors import (
     OrganizationConflictError,
     RouteConflictError,
     RouteReviewStaleError,
     TunnelBoardError,
+    operator_message_of,
 )
 from .runtime import ContainerRuntimeUnavailableError
 
@@ -403,18 +405,26 @@ class DesktopBridge:
 
         except TunnelBoardError as error:
             report_exception(error, context=f"[desktop request {correlation}] failed")
+            # The same mapping as the HTTP API: the message may come from a wrapped
+            # cause, and an unreachable vault is a temporary condition.
+            operator_message = operator_message_of(error)
+            unavailable = isinstance(error, CredentialStoreError) and error.outcome in {
+                CredentialStoreReadiness.SERVICE_UNAVAILABLE,
+                CredentialStoreReadiness.LOCKED_OR_DENIED,
+                CredentialStoreReadiness.DEPENDENCY_MISSING,
+            }
             return self._failure(
                 correlation,
-                400,
+                503 if unavailable else 400,
                 {
                     "code": (
-                        error.operator_message.code
-                        if error.operator_message
+                        operator_message.code
+                        if operator_message
                         else "error.invalid_request"
                     ),
                     "arguments": (
-                        dict(error.operator_message.arguments)
-                        if error.operator_message
+                        dict(operator_message.arguments)
+                        if operator_message
                         else {}
                     ),
                 },
