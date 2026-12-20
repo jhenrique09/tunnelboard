@@ -7,7 +7,7 @@
   import { TunnelBoardClient } from '#lib/api/client.ts';
   import { formatMessage, t, tDynamic } from '#lib/i18n.ts';
   import { userFacingError } from '#lib/userError.ts';
-  import { canApplyResource, canSaveResource, initialResourceSetupStep, resourceSetupRequest, type ResourceDestinationChoice } from '#lib/resourceSetup.ts';
+  import { canApplyResource, canSaveResource, initialResourceSetupStep, portInput, resourceSetupRequest, type ResourceDestinationChoice } from '#lib/resourceSetup.ts';
   import { dialogEscape, dialogFocus } from '#lib/dialogFocus.ts';
 
   let { client, vpn, onclose, onchanged }: {
@@ -29,7 +29,9 @@
   let value = $state('');
   let end = $state('');
   let alias = $state('');
-  let port = $state('');
+  let port = $state<string | number | null>('');
+  // A number field reports text it cannot parse as empty; only its validity says so.
+  let portUnreadable = $state(false);
   // Prefill the saved server so finishing setup never removes it unnoticed; the
   // request compares against this snapshot to leave it unchanged.
   const savedInternalDns = untrack(() => vpn.internal_dns);
@@ -38,7 +40,7 @@
   let serviceName = $state('');
   let serviceProtocol = $state<FavoriteServiceProtocol>('https');
   let serviceHost = $state('');
-  let servicePort = $state('443');
+  let servicePort = $state<string | number | null>('443');
   let servicePath = $state('/');
   let serviceRouteChecked = $state(true);
   let serviceRouteKind = $state<RouteKind>('domain');
@@ -78,6 +80,19 @@
         routing_pending: false
       } : undefined
     });
+  }
+
+  function continueToDns() {
+    const testable = choice === 'exact_domain' || choice === 'ip';
+    const invalid = choice === 'service'
+      ? portUnreadable || typeof portInput(servicePort) !== 'number'
+      : testable && (portUnreadable || portInput(port) === undefined);
+    error = invalid ? t('resource_setup_port_invalid') : '';
+    if (!invalid) step = 2;
+  }
+
+  function readPortValidity(event: Event & { currentTarget: HTMLInputElement }) {
+    portUnreadable = event.currentTarget.validity.badInput;
   }
 
   async function previewSetup() {
@@ -219,7 +234,7 @@
     <section>
       {#if step === 1}
         <label>{t('resource_setup_destination_kind')}
-          <select bind:value={choice}>
+          <select bind:value={choice} onchange={() => (portUnreadable = false)}>
             <option value="exact_domain">{t('resource_setup_exact_domain')}</option>
             <option value="wildcard_domain">{t('resource_setup_wildcard_domain')}</option>
             <option value="ip">{t('resource_setup_ip')}</option>
@@ -232,7 +247,7 @@
           <label>{t('services_name')}<input bind:value={serviceName} required maxlength="80" /></label>
           <label>{t('services_protocol')}<select bind:value={serviceProtocol}><option value="https">HTTPS</option><option value="http">HTTP</option><option value="ssh">SSH</option><option value="tcp">TCP</option></select></label>
           <label>{t('services_host')}<input bind:value={serviceHost} required autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="app.example.com" /></label>
-          <label>{t('services_port')}<input bind:value={servicePort} required type="number" min="1" max="65535" /></label>
+          <label>{t('services_port')}<input bind:value={servicePort} required type="number" min="1" max="65535" oninput={readPortValidity} /></label>
           {#if serviceProtocol === 'http' || serviceProtocol === 'https'}<label>{t('services_path')} <span>({t('common_optional')})</span><input bind:value={servicePath} autocomplete="off" /></label>{/if}
           <div class="route-proposal">
             <label class="check"><input type="checkbox" bind:checked={serviceRouteChecked} /> <span>{t('resource_setup_add_service_route')}</span></label>
@@ -245,7 +260,7 @@
           </label>
           {#if choice === 'range'}<label>{t('resource_setup_range_end')}<input bind:value={end} autocomplete="off" /></label>{/if}
           {#if choice === 'ip'}<label>{t('resource_setup_alias')} <span>({t('common_optional')})</span><input bind:value={alias} placeholder="app.example.com" /></label>{/if}
-          {#if choice === 'exact_domain' || choice === 'ip'}<label>{t('resource_setup_port')} <span>({t('common_optional')})</span><input bind:value={port} type="number" min="1" max="65535" /></label>{/if}
+          {#if choice === 'exact_domain' || choice === 'ip'}<label>{t('resource_setup_port')} <span>({t('common_optional')})</span><input bind:value={port} type="number" min="1" max="65535" oninput={readPortValidity} /></label>{/if}
         {/if}
       {:else if step === 2}
         <label>{t('resource_setup_internal_dns')} <span>({t('common_optional')})</span>
@@ -293,7 +308,7 @@
     <footer>
       <small class="remaining" role="status">{remainingWork()}</small>
       <button class="button" class:secondary={step !== 5 || canTest} disabled={busy} onclick={onclose}>{step === 5 ? (canTest ? t('common_close') : t('resource_setup_complete')) : t('resource_setup_finish_later')}</button>
-      {#if step === 1}<button class="button" disabled={busy || (choice === 'service' ? (!serviceName.trim() || !serviceHost.trim() || !servicePort || !serviceRouteChecked || !serviceRouteValue.trim()) : (!value.trim() || (choice === 'range' && !end.trim())))} onclick={() => (step = 2)}>{t('common_continue')}</button>
+      {#if step === 1}<button class="button" disabled={busy || (choice === 'service' ? (!serviceName.trim() || !serviceHost.trim() || !serviceRouteChecked || !serviceRouteValue.trim()) : (!value.trim() || (choice === 'range' && !end.trim())))} onclick={continueToDns}>{t('common_continue')}</button>
       {:else if step === 2}<button class="button secondary" disabled={busy} onclick={() => (step = 1)}>{t('common_back')}</button><button class="button" disabled={busy} onclick={previewSetup}>{t('resource_setup_preview')}</button>
       {:else if step === 3}<button class="button" disabled={busy || !canSaveResource(preview?.conflicts.length ?? 0, transfer)} onclick={saveSetup}>{t('resource_setup_save')}</button>
       {:else if step === 4}<button class="button" disabled={busy || !canApply} onclick={applyRoutes}>{t('resource_setup_apply')}</button>
