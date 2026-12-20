@@ -118,6 +118,11 @@
     initialRoute={dialogs.routeCandidate}
     onclose={() => dialogs.closeRouteDialog()}
     onsaved={handlers.routeSaved}
+    onreview={() => {
+      const connection = dialogs.selectedVpn?.id;
+      dialogs.closeRouteDialog();
+      if (connection) dialogs.openRouteSyncReview(connection);
+    }}
   />
 {/if}
 

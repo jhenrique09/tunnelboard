@@ -17,6 +17,7 @@
   import { statusPresentation } from '#lib/statusPresentation.ts';
   import { currentLifecycleAction, lifecycleActionEnabled } from '#lib/lifecycleAction.ts';
   import { connectionCommands, type ConnectionCommandId } from '#lib/connectionCommands.ts';
+  import { routeUpdateMark } from '#lib/routeSyncStatus.ts';
   import StatusIndicator from './StatusIndicator.svelte';
   import Menu from './Menu.svelte';
   import { isContextMenuKey } from '#lib/listNavigation.ts';
@@ -40,6 +41,8 @@
   } = $props();
 
   let menu = $state<ReturnType<typeof Menu>>();
+  const markId = $props.id();
+  const updateMark = $derived(routeUpdateMark(vpn));
 
   const statusMessages: Record<string, MessageId> = {
     connected: 'status_connected', connecting: 'status_connecting', auth_required: 'status_auth_required',
@@ -148,9 +151,10 @@
       class="route-action"
       disabled={!runtimeAvailable || busy}
       aria-label={t('card_manage_routes')}
-      title={t('card_manage_routes')}
+      aria-describedby={updateMark ? markId : undefined}
+      title={updateMark ? `${t('card_manage_routes')} — ${updateMark.label}` : t('card_manage_routes')}
       onclick={() => actions.routes(vpn)}
-    ><RouteIcon size={15} /> <span>{t('card_routes')}</span></button>
+    ><RouteIcon size={15} /> <span>{t('card_routes')}</span>{#if updateMark}<span class={['route-update-mark', updateMark.tone]} aria-hidden="true"></span><span class="visually-hidden" id={markId}>{updateMark.label}</span>{/if}</button>
 
     <Menu bind:this={menu} class="settings-menu" label={t('card_settings_for', { name: vpn.name })} title={t('card_settings')}>
       {#snippet trigger()}<EllipsisVertical size={16} />{/snippet}
@@ -195,6 +199,11 @@
   .row-actions { display: flex; grid-column: -2; align-items: center; justify-content: flex-end; gap: 0.25rem; }
   .primary-action, .route-action { display: inline-flex; height: 2rem; align-items: center; justify-content: center; gap: 0.4rem; padding: 0 0.72rem; border: 1px solid var(--line2); border-radius: 8px; color: var(--ink); background: var(--card); font-size: 0.8rem; font-weight: 500; white-space: nowrap; }
   .primary-action:hover:not(:disabled), .route-action:hover:not(:disabled) { border-color: var(--ink3); }
+  /* The route-update mark sits on the route action, so the row keeps its 44 px line and columns. */
+  .route-action { position: relative; }
+  .route-update-mark { position: absolute; top: -3px; right: -3px; width: 8px; height: 8px; border: 2px solid var(--card); border-radius: 50%; background: var(--acc); }
+  .route-update-mark.warning { background: var(--warn); }
+  .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .cancel-action { display: inline-grid; width: 2rem; height: 2rem; flex: 0 0 auto; place-items: center; padding: 0; border: 1px solid var(--line2); border-radius: 8px; color: var(--ink2); background: var(--card); }
   .cancel-action:hover:not(:disabled) { border-color: var(--danger); color: var(--danger); }
   .menu-item { display: flex; min-height: 2rem; align-items: center; gap: 0.7rem; padding: 0.4rem 0.7rem; border: 0; border-radius: 8px; color: var(--ink); background: transparent; font-size: 0.82rem; text-align: left; }
@@ -208,5 +217,5 @@
   .menu-separator { height: 1px; margin: 0.2rem 0.35rem; background: var(--line); }
   .credential-warning { grid-column: 1 / -1; margin: 0; padding: 0.55rem 0.7rem; border-radius: 8px; color: var(--warn); background: var(--sunk); font-size: 0.76rem; line-height: 1.4; }
   @media (max-width: 760px) { .route-state { display: none; } }
-  @media (max-width: 520px) { article { padding-inline: 0.5rem; } .primary-action, .cancel-action { display: none; } .route-action { width: 2rem; padding: 0; } .route-action span { display: none; } }
+  @media (max-width: 520px) { article { padding-inline: 0.5rem; } .primary-action, .cancel-action { display: none; } .route-action { width: 2rem; padding: 0; } .route-action span:not(.route-update-mark) { display: none; } }
 </style>

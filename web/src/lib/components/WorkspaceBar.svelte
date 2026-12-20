@@ -8,6 +8,7 @@
   import type { DialogState } from '#lib/dashboard/dialogState.svelte.ts';
   import { t } from '#lib/i18n.ts';
   import { listKeyTarget } from '#lib/listNavigation.ts';
+  import { routeReviewConnections, routeUpdateMark } from '#lib/routeSyncStatus.ts';
   import { windowDragRegion } from '#lib/windowDragRegion.ts';
   import WindowControls from './WindowControls.svelte';
   import Menu from './Menu.svelte';
@@ -29,6 +30,8 @@
     onopensettings: () => void;
     onwindowaction: (action: DesktopWindowAction) => Promise<DesktopWindowActionResult | null>;
   } = $props();
+
+  const routeUpdates = $derived(routeReviewConnections(dashboard.vpns));
 
   // Arrow keys move between the tabs and select the one they reach; only the
   // selected tab is in the Tab order.
@@ -64,6 +67,17 @@
   <div class="window-drag-region" aria-hidden="true"></div>
   <div class="workspace-actions">
     {#if dashboard.activeTab === 'connections'}
+      <!-- Neutral, unlike the green apply action: nothing is pending activation yet. -->
+      {#if routeUpdates.length}
+        <Menu class="route-updates-menu" variant="toolbar" label={t('workspace_route_updates_label')} title={t('workspace_route_updates', { count: routeUpdates.length })}>
+          {#snippet trigger()}<RouteIcon size={15} /> <span>{t('workspace_route_updates', { count: routeUpdates.length })}</span>{/snippet}
+          {#each routeUpdates as vpn (vpn.id)}
+            <button class="menu-item" role="menuitem" tabindex="-1" onclick={() => dialogs.openRouteSyncReview(vpn.id)}>
+              <span class="update-item"><strong>{vpn.name}</strong><small class={routeUpdateMark(vpn)?.tone}>{routeUpdateMark(vpn)?.label}</small></span>
+            </button>
+          {/each}
+        </Menu>
+      {/if}
       {#if dashboard.hasPendingRoutes}
         <button
           class="button top-route-action"
@@ -113,4 +127,9 @@
   .menu-item:disabled { color: var(--ink3); opacity: 0.6; }
   .menu-label { display: inline-flex; align-items: center; gap: 0.55rem; }
   .menu-separator { height: 1px; margin: 0.3rem 0; background: var(--line); }
+  :global(.route-updates-menu .menu-trigger) { display: inline-flex; width: auto; min-height: 2rem; align-items: center; gap: 0.4rem; padding: 0.4rem 0.85rem; border: 1px solid var(--line2); border-radius: 8px; color: var(--ink); background: var(--card); font-size: 0.84rem; white-space: nowrap; }
+  .update-item { display: grid; gap: 0.15rem; }
+  .update-item strong { font-weight: 500; }
+  .update-item small { color: var(--ink3); font-size: 0.72rem; }
+  .update-item small.warning { color: var(--warn); }
 </style>

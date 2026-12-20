@@ -13,6 +13,8 @@
   import { currentLifecycleAction, lifecycleActionEnabled } from '#lib/lifecycleAction.ts';
   import { isVpnRoute, routeFilterAvailable, routesAreGrouped, visibleRouteGroups, type RouteGroupFilter as GroupFilter } from '#lib/routeGroups.ts';
   import RouteGroupFilter from './RouteGroupFilter.svelte';
+  import type { RouteSyncMode } from '#lib/api/types.ts';
+  import { routeSyncCheckedLine, routeSyncCountRows, routeSyncInstrumentation, routeSyncStatusLine, routeUpdateMark } from '#lib/routeSyncStatus.ts';
 
   let {
     vpn,
@@ -33,6 +35,13 @@
   let groupFilter = $state<GroupFilter>('all');
   const routeGroups = $derived(visibleRouteGroups(vpn.routes, groupFilter));
   const routesGrouped = $derived(routesAreGrouped(vpn.routes));
+  const sync = $derived(vpn.route_sync ?? null);
+  const syncMark = $derived(routeUpdateMark(vpn));
+  const syncModes: Array<{ value: RouteSyncMode; label: MessageId }> = [
+    { value: 'off', label: 'route_sync_mode_off' },
+    { value: 'notify', label: 'route_sync_mode_notify' },
+    { value: 'sync_automatically', label: 'route_sync_mode_sync_automatically' }
+  ];
 
   const statusMessages: Record<string, MessageId> = {
     connected: 'status_connected', connecting: 'status_connecting', auth_required: 'status_auth_required',
@@ -161,6 +170,39 @@
     </div>
   {/if}
 
+  {#if vpn.route_sync !== undefined}
+    <section class="vpn-networks" aria-labelledby={`vpn-networks-${vpn.id}`}>
+      <div class="routes-heading services-heading">
+        <h3 id={`vpn-networks-${vpn.id}`}>{t('route_sync_details_title')}</h3>
+        <button disabled={busy} onclick={() => actions.reviewRouteUpdates(vpn)}>{t('route_sync_review_action')}</button>
+      </div>
+      <p class={['sync-status', syncMark?.tone]}>{routeSyncStatusLine(sync)}</p>
+      {#if routeSyncCheckedLine(sync)}<p class="sync-meta">{routeSyncCheckedLine(sync)}</p>{/if}
+      {#if sync?.changing}<p class="sync-meta warning">{t('route_sync_changing')}</p>{/if}
+      {#if sync?.empty_offer && sync.status !== 'in_sync'}<p class="sync-meta">{t('route_sync_status_empty')}</p>{/if}
+      {#if routeSyncCountRows(sync).length}
+        <dl class="facts sync-counts">
+          {#each routeSyncCountRows(sync) as row (row.key)}<div><dt>{row.label}</dt><dd>{formatNumber(row.count)}</dd></div>{/each}
+        </dl>
+      {/if}
+      <div class="sync-actions">
+        <button class="button secondary" disabled={busy || !vpn.container_running} title={!vpn.container_running ? t('error_route_sync_not_running') : undefined} onclick={() => actions.checkRouteUpdates(vpn)}>{t('route_sync_check_now')}</button>
+        <label>
+          <span>{t('route_sync_mode')}</span>
+          <select value={sync?.mode ?? 'notify'} disabled={busy} onchange={(event) => actions.setRouteUpdateMode(vpn, event.currentTarget.value as RouteSyncMode)}>
+            {#each syncModes as mode (mode.value)}<option value={mode.value}>{t(mode.label)}</option>{/each}
+          </select>
+        </label>
+      </div>
+      {#if sync?.mode === 'sync_automatically'}<p class="sync-meta">{t('route_sync_mode_help')}</p>{/if}
+      {#if routeSyncInstrumentation(sync).length}
+        <dl class="facts sync-counts">
+          {#each routeSyncInstrumentation(sync) as row (row.key)}<div><dt>{row.label}</dt><dd>{row.value}</dd></div>{/each}
+        </dl>
+      {/if}
+    </section>
+  {/if}
+
   <div class="routes-heading services-heading">
     <h3>{t('services_title')}</h3>
     <button disabled={busy} onclick={() => (serviceEditor = null)}>{t('services_add')}</button>
@@ -228,6 +270,15 @@
   .pending-note { margin-top: 1.15rem; padding-top: 1.1rem; border-top: 1px solid var(--line); }
   .pending-note strong { color: var(--warn); font-size: 0.84rem; font-weight: 500; }
   .pending-note p { margin: 0.4rem 0 0; color: var(--ink2); font-size: 0.78rem; line-height: 1.5; }
+  .sync-status { margin: 0.6rem 0 0; color: var(--ink2); font-size: 0.8rem; line-height: 1.45; }
+  .sync-status.info { color: var(--acc); }
+  .sync-status.warning, .sync-meta.warning { color: var(--warn); }
+  .sync-meta { margin: 0.3rem 0 0; color: var(--ink3); font-size: 0.74rem; line-height: 1.45; }
+  .sync-counts { gap: 0.5rem; margin-top: 0.75rem; }
+  .sync-actions { display: flex; flex-wrap: wrap; align-items: end; gap: 0.6rem; margin-top: 0.8rem; }
+  .sync-actions .button { min-height: 2.1rem; padding-block: 0.35rem; font-size: 0.78rem; }
+  .sync-actions label { display: grid; gap: 0.25rem; color: var(--ink3); font-size: 0.72rem; }
+  .sync-actions select { min-height: 2.1rem; font-size: 0.78rem; }
   .services-heading { margin-top: 1.35rem; padding-top: 1.15rem; border-top: 1px solid var(--line); }
   .service-list { display: grid; gap: .65rem; margin-top: .8rem; }
   .service-list article { padding: .7rem; border: 1px solid var(--line); border-radius: .55rem; }

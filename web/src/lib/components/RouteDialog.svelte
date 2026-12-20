@@ -8,6 +8,7 @@
   import { validateRouteOwnership } from '#lib/routeValidation.ts';
   import { isVpnRoute, manageableNetworks, routeFilterAvailable, routesAreGrouped, visibleRouteGroups, type RouteGroupFilter as GroupFilter } from '#lib/routeGroups.ts';
   import RouteGroupFilter from './RouteGroupFilter.svelte';
+  import { needsRouteReview } from '#lib/routeSyncStatus.ts';
   import { userFacingError } from '#lib/userError.ts';
   import ConfirmationDialog from './ConfirmationDialog.svelte';
   import { formatList, t } from '#lib/i18n.ts';
@@ -20,6 +21,7 @@
     client,
     onclose,
     onsaved,
+    onreview,
     initialRoute = null
   }: {
     vpn: VpnSummary;
@@ -28,6 +30,8 @@
     client: TunnelBoardClient;
     onclose: () => void;
     onsaved: () => void | Promise<void>;
+    /** Open "Update networks from VPN" for this connection. */
+    onreview?: () => void;
     initialRoute?: { kind: RouteKind; value: string } | null;
   } = $props();
 
@@ -319,6 +323,12 @@
       </footer>
     {:else}
       <div class="route-list">
+        {#if onreview && needsRouteReview(vpn)}
+          <div class="notice" role="status">
+            <p>{t('route_dialog_updates_available')}</p>
+            <button class="button secondary" disabled={busy} onclick={onreview}>{t('route_sync_review_action')}</button>
+          </div>
+        {/if}
         {#if vpn.routes.length}
           {#if routeFilterAvailable(vpn.routes)}
             <RouteGroupFilter routes={vpn.routes} bind:value={groupFilter} />

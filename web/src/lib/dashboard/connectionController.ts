@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import type { TunnelBoardClient } from '#lib/api/client.ts';
-import type { FavoriteService, FavoriteServiceInput, VpnSummary } from '#lib/api/types.ts';
+import type { FavoriteService, FavoriteServiceInput, RouteSyncMode, VpnSummary } from '#lib/api/types.ts';
 import { openExternalUrl } from '#lib/api/pywebviewTransport.ts';
 import type { ConnectionActions, FavoriteServiceCommand, LifecycleAction } from '#lib/connectionActions.ts';
 import { formatMessage, t, type MessageId } from '#lib/i18n.ts';
@@ -57,6 +57,28 @@ export class ConnectionController implements ConnectionActions {
 
   reviewRouteUpdates(vpn: VpnSummary) {
     this.dialogs.openRouteSyncReview(vpn.id);
+  }
+
+  async checkRouteUpdates(vpn: VpnSummary) {
+    this.dashboard.setFailure('');
+    try {
+      await this.client.routeSyncCheck(vpn.id);
+      await this.statusSync.refreshVpns();
+    } catch (reason) {
+      this.dashboard.failureTitle = t('route_sync_check_failed');
+      this.dashboard.setFailure(userFacingError(reason, t('route_sync_check_failed')));
+    }
+  }
+
+  async setRouteUpdateMode(vpn: VpnSummary, mode: RouteSyncMode) {
+    this.dashboard.setFailure('');
+    try {
+      await this.client.routeSyncSettings(vpn.id, mode);
+      await this.statusSync.refreshVpns();
+    } catch (reason) {
+      this.dashboard.failureTitle = t('route_sync_mode_failed');
+      this.dashboard.setFailure(userFacingError(reason, t('route_sync_mode_failed')));
+    }
   }
 
   logs(vpn: VpnSummary) {

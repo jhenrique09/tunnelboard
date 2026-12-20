@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 José Henrique
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import type { FavoriteService, FavoriteServiceInput, VpnSummary } from '#lib/api/types.ts';
+import type { FavoriteService, FavoriteServiceInput, RouteSyncMode, VpnSummary } from '#lib/api/types.ts';
 
 export type LifecycleAction = 'start' | 'stop' | 'restart' | 'remove-container';
 export type FavoriteServiceCommand = 'open' | 'copy';
@@ -21,6 +21,9 @@ export interface ConnectionActions {
   routes(vpn: VpnSummary): void;
   /** Open "Update networks from VPN" for this connection. */
   reviewRouteUpdates(vpn: VpnSummary): void;
+  /** The explicit "Check now" of the networks a running VPN offers. */
+  checkRouteUpdates(vpn: VpnSummary): void;
+  setRouteUpdateMode(vpn: VpnSummary, mode: RouteSyncMode): void;
   logs(vpn: VpnSummary): void;
   debug(vpn: VpnSummary): void;
   configure(vpn: VpnSummary): void;
