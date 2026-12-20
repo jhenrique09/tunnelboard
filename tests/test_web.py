@@ -157,9 +157,14 @@ class IntegratedWebServerTestCase(unittest.TestCase):
         self.assertIn("{#if showStoredCredentials}", settings)
         self.assertNotIn("<footer>", card)
         self.assertIn("t('card_settings_for', { name: vpn.name })", card)
-        self.assertLess(card.index("t('card_view_logs')"), card.index("t('card_delete_container')"))
-        self.assertLess(card.index("t('card_debug')"), card.index("t('card_delete_container')"))
-        self.assertIn("!canRestart(vpn)", card)
+        commands = (
+            root / "web/src/lib/connectionCommands.ts"
+        ).read_text(encoding="utf-8")
+        self.assertIn("connectionCommands(vpn,", card)
+        self.assertLess(commands.index("t('card_view_logs')"), commands.index("t('card_delete_container')"))
+        self.assertLess(commands.index("t('card_debug')"), commands.index("t('card_delete_container')"))
+        self.assertIn("canRestart(vpn)", commands)
+        self.assertNotIn("card_manage_routes", commands)
         self.assertIn('class="route-action"', card)
         self.assertIn("aria-label={t('card_manage_routes')}", card)
         self.assertIn("<Play size={14} />", card)

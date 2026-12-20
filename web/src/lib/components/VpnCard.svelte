@@ -2,25 +2,22 @@
   // SPDX-FileCopyrightText: 2026 José Henrique
   // SPDX-License-Identifier: GPL-3.0-or-later
 
-  import { FileText, FolderPlus, EllipsisVertical, Pencil, Play, RotateCw, Route as RouteIcon, Square, Star, Stethoscope, Trash, Wrench, X } from '@lucide/svelte';
+  import { FileText, FolderPlus, EllipsisVertical, KeyRound, Pencil, Play, RotateCw, Route as RouteIcon, Square, Star, Stethoscope, Trash, Wrench, X } from '@lucide/svelte';
   import type { VpnSummary } from '#lib/api/types.ts';
   import type { ConnectionActions } from '#lib/connectionActions.ts';
   import {
     authPrompt,
-    canRemoveContainer,
-    canRestart,
     credentialLookupWarning,
     identityWarning,
-    isContainerRunning,
     isReconnecting,
     pendingOperatorSignIn
   } from '#lib/vpnTypes.ts';
   import { shouldOpenDropdownAbove } from '#lib/dropdownMenus.ts';
-  import { needsResourceSetup } from '#lib/resourceSetup.ts';
   import { formatMessage, formatRelativeDuration, t, type MessageId } from '#lib/i18n.ts';
   import { tick } from 'svelte';
   import { statusPresentation } from '#lib/statusPresentation.ts';
   import { currentLifecycleAction, lifecycleActionEnabled } from '#lib/lifecycleAction.ts';
+  import { connectionCommands, type ConnectionCommandId } from '#lib/connectionCommands.ts';
   import StatusIndicator from './StatusIndicator.svelte';
 
   let {
@@ -52,6 +49,14 @@
   const indicator = $derived(statusPresentation(vpn, runtimeAvailable));
   const lifecycle = $derived(currentLifecycleAction(vpn));
   const lifecycleEnabled = $derived(lifecycleActionEnabled(lifecycle, { runtimeAvailable, busy, cancelling }));
+  const commandIcons: Record<ConnectionCommandId, typeof Play> = {
+    'sign-in': KeyRound, 'cancel-sign-in': X, recreate: RotateCw, cancel: Square, stop: Square, start: Play,
+    restart: RotateCw, 'finish-setup': Wrench, edit: Pencil, favorite: Star, group: FolderPlus,
+    logs: FileText, debug: Stethoscope, 'remove-container': Trash, 'remove-connection': Trash
+  };
+  const menuCommands = $derived(
+    connectionCommands(vpn, { runtimeAvailable, busy, cancelling }).map((command) => ({ ...command, icon: commandIcons[command.id] }))
+  );
 
   function elapsed(timestamp: string | null): string {
     if (!timestamp) return '—';
@@ -155,15 +160,16 @@
     <details class="settings-menu" class:menu-above={menuAbove} ontoggle={placeMenu}>
       <summary aria-label={t('card_settings_for', { name: vpn.name })} title={t('card_settings')}><EllipsisVertical size={16} /></summary>
       <div class="menu" role="menu">
-        {#if needsResourceSetup(vpn.resource_setup.state)}<button role="menuitem" disabled={busy} onclick={(event) => { closeMenu(event); actions.finishSetup(vpn); }}><Wrench size={15} /> {t('resource_setup_finish')}</button>{/if}
-        <button role="menuitem" disabled={busy} onclick={(event) => { closeMenu(event); actions.toggleFavorite(vpn); }}><Star size={15} fill={vpn.favorite ? 'currentColor' : 'none'} /> {vpn.favorite ? t('organization_unfavorite') : t('organization_add_favorite')}</button>
-        <button role="menuitem" disabled={busy} onclick={(event) => { closeMenu(event); actions.organize(vpn); }}><FolderPlus size={15} /> {t('organization_group_action')}</button>
-        <button role="menuitem" disabled={!runtimeAvailable || busy || vpn.status !== 'stopped'} title={vpn.status !== 'stopped' ? t('card_stop_before_edit') : undefined} onclick={(event) => { closeMenu(event); actions.configure(vpn); }}><Pencil size={15} /> {t('card_edit')}</button>
-        <button role="menuitem" disabled={!runtimeAvailable || busy} onclick={(event) => { closeMenu(event); actions.logs(vpn); }}><FileText size={15} /> {t('card_view_logs')}</button>
-        <button role="menuitem" disabled={!runtimeAvailable || busy || !isContainerRunning(vpn)} title={!isContainerRunning(vpn) ? t('card_debug_running_only') : undefined} onclick={(event) => { closeMenu(event); actions.debug(vpn); }}><Stethoscope size={15} /> {t('card_debug')}</button>
-        <button role="menuitem" disabled={!runtimeAvailable || busy || !canRestart(vpn)} title={!canRestart(vpn) ? t('card_restart_running_only') : undefined} onclick={(event) => { closeMenu(event); actions.lifecycle(vpn, 'restart'); }}><RotateCw size={15} /> {t('card_restart')}</button>
-        <button class="danger-item" role="menuitem" disabled={!runtimeAvailable || busy || !canRemoveContainer(vpn)} onclick={(event) => { closeMenu(event); actions.lifecycle(vpn, 'remove-container'); }}><Trash size={15} /> {t('card_delete_container')}</button>
-        <button class="danger-item" role="menuitem" disabled={!runtimeAvailable || busy} onclick={(event) => { closeMenu(event); actions.remove(vpn); }}><Trash size={15} /> {t('card_remove_connection')}</button>
+        {#each menuCommands as command, index (command.id)}
+          {#if index > 0 && command.section !== menuCommands[index - 1].section}<div class="menu-separator" role="separator"></div>{/if}
+          <button
+            class={{ 'danger-item': command.danger }}
+            role="menuitem"
+            disabled={!command.enabled}
+            title={command.disabledReason}
+            onclick={(event) => { closeMenu(event); command.run(actions, vpn); }}
+          ><command.icon size={15} fill={command.id === 'favorite' && vpn.favorite ? 'currentColor' : 'none'} /> {command.label}</button>
+        {/each}
       </div>
     </details>
   </div>
@@ -203,11 +209,11 @@
   .settings-menu summary:hover, .settings-menu[open] summary { color: var(--ink); background: var(--sunk); }
   .menu { position: absolute; z-index: 15; top: calc(100% + 0.4rem); right: 0; display: grid; width: 16.75rem; padding: 0.375rem; border-radius: 12px; background: var(--card); box-shadow: 0 0 0 1px var(--line), 0 16px 44px rgba(20, 22, 25, 0.2); }
   .settings-menu.menu-above .menu { top: auto; bottom: calc(100% + 0.4rem); }
-  .menu button { display: flex; min-height: 2.2rem; align-items: center; gap: 0.7rem; padding: 0.55rem 0.7rem; border: 0; border-radius: 8px; color: var(--ink); background: transparent; font-size: 0.82rem; text-align: left; }
+  .menu button { display: flex; min-height: 2rem; align-items: center; gap: 0.7rem; padding: 0.4rem 0.7rem; border: 0; border-radius: 8px; color: var(--ink); background: transparent; font-size: 0.82rem; text-align: left; }
   .menu button:hover:not(:disabled) { background: var(--sunk); }
   .menu button:disabled { color: var(--ink3); }
   .menu .danger-item { color: var(--danger); }
-  .menu button:not(.danger-item) + .danger-item { margin-top: 0.3rem; border-top: 1px solid var(--line); border-radius: 0 0 8px 8px; }
+  .menu-separator { height: 1px; margin: 0.2rem 0.35rem; background: var(--line); }
   .credential-warning { grid-column: 1 / -1; margin: 0; padding: 0.55rem 0.7rem; border-radius: 8px; color: var(--warn); background: var(--sunk); font-size: 0.76rem; line-height: 1.4; }
   @media (max-width: 760px) { .route-state { display: none; } }
   @media (max-width: 520px) { article { padding-inline: 0.5rem; } .primary-action, .cancel-action { display: none; } .route-action { width: 2rem; padding: 0; } .route-action span { display: none; } }
