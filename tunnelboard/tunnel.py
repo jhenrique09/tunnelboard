@@ -25,6 +25,7 @@ from typing import Any, Callable, Mapping, Sequence
 from tunnelboard_tunnel_contract import (
     COMMAND_AUTH_CANCEL,
     COMMAND_AUTH_SUBMIT,
+    COMMAND_ROUTES,
     COMMAND_STATUS,
     COMMAND_STOP,
     DRIVER_ENTRYPOINT,
@@ -59,7 +60,6 @@ from .runtime import RuntimeAdapter, resolve_runtime
 
 
 STATUS_TIMEOUT = 15.0
-COMMAND_ROUTES = "routes"
 MAX_ROUTES_DOCUMENT_BYTES = 256 * 1024
 AUTH_TIMEOUT = 30.0
 MAX_ADDRESSES_PER_HOST = 8

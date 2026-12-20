@@ -55,6 +55,9 @@ def routes_document(
     infrastructure=(),
     truncated=False,
 ):
+    if state != "ready":
+        # Only a ready document carries values, as the contract requires.
+        networks, pool, infrastructure, full_tunnel, truncated = (), (), (), False, False
     parsed = [ipaddress.ip_network(item) for item in networks]
     pool_parsed = [ipaddress.ip_network(item) for item in pool]
     top, covered = collapse_contained(parsed)

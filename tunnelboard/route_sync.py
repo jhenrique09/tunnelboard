@@ -203,6 +203,15 @@ def validate_routes_document(
     """
     if not isinstance(document, dict):
         raise TunnelBoardError("the offered routes document must be an object")
+    if verify_fingerprint:
+        # The contract model checks the routes-1 schema rules first; the host then
+        # re-normalizes and re-filters every value below without relying on it.
+        from tunnelboard_tunnel_contract import ContractError, OfferedRoutesDocument
+
+        try:
+            OfferedRoutesDocument.from_dict(document)
+        except (ContractError, TypeError, ValueError) as error:
+            raise TunnelBoardError("the offered routes document is invalid") from error
     expected = {
         "contract_version", "state", "sha256", "full_tunnel", "truncated", "count",
         "networks", "covered", "pool", "infrastructure",
