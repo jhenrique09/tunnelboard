@@ -397,6 +397,30 @@ class ControllerFixtureTestCase(unittest.TestCase):
         )
         self.assertEqual(result.state, "matched")
 
+    def test_a_connection_that_reached_the_unavailable_page_is_not_matched(self):
+        fixture = json.loads(
+            (Path(__file__).parent / "fixtures/sing-box-1.14.10-connections.json").read_text(encoding="utf-8")
+        )["connections"]
+        cases = (
+            (["tunnelboard-unavailable", "vpn-customer-a"], "wrong_outbound"),
+            (["socks-customer-a", "vpn-customer-a"], "matched"),
+            (["direct", "vpn-customer-a"], "wrong_outbound"),
+            (["socks-customer-b", "vpn-customer-b"], "wrong_outbound"),
+        )
+        for chains, state in cases:
+            with self.subTest(chains=chains):
+                records = [{**fixture[0], "chains": chains}]
+
+                class FixtureInspector(ClashObservedPathInspector):
+                    def _records(self, _settings, _timeout): return tuple(records)
+
+                result = FixtureInspector().correlate(
+                    SimpleNamespace(clash_api="127.0.0.1:9090"),
+                    parse_destination("https://service.example.com"),
+                    "vpn-customer-a", frozenset(), 0, 1,
+                )
+                self.assertEqual(result.state, state)
+
     def test_two_matching_records_are_ambiguous(self):
         fixture = json.loads(
             (Path(__file__).parent / "fixtures/sing-box-1.14.10-connections.json").read_text(encoding="utf-8")

@@ -482,9 +482,27 @@ class ClashObservedPathInspector:
             candidates = process_matches
         chains = candidates[0].get("chains")
         bounded = [str(value)[:128] for value in chains[:16]] if isinstance(chains, list) else []
-        if expected_outbound not in bounded:
-            return ControllerObservation("wrong_outbound", bounded[0] if bounded else None)
-        return ControllerObservation("matched", expected_outbound)
+        return chain_observation(bounded, expected_outbound)
+
+
+def chain_observation(chain: Sequence[str], expected_outbound: str) -> ControllerObservation:
+    """Accept a chain only when every hop is the connection's own tunnel path.
+
+    The routed outbound is a selector (``vpn-<name>``) whose members are the
+    container's SOCKS5 outbound (``socks-<name>``) and the unavailable page.
+    sing-box lists the hops of a connection through it, so the selector alone
+    proves nothing: a chain that also names the page, or any other outbound,
+    did not reach the tunnel. The check does not depend on the hop order.
+    """
+    allowed = {expected_outbound}
+    if expected_outbound.startswith("vpn-"):
+        allowed.add(f"socks-{expected_outbound[4:]}")
+    foreign = next((hop for hop in chain if hop not in allowed), None)
+    if not chain or expected_outbound not in chain or foreign is not None:
+        return ControllerObservation(
+            "wrong_outbound", foreign if foreign is not None else (chain[0] if chain else None)
+        )
+    return ControllerObservation("matched", expected_outbound)
 
 
 def _record_started_after(value: object, started_at: float) -> bool:
