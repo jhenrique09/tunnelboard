@@ -929,6 +929,20 @@ class DesktopBundleTestCase(unittest.TestCase):
         self.assertEqual(result["minimum_system_version"], "26.0")
         self.assertEqual(result["sha256"], hashlib.sha256(artifact.read_bytes()).hexdigest())
 
+    def test_artifact_archive_is_opened_once(self):
+        artifact = self.artifact()
+        opened = []
+        original = zipfile.ZipFile
+
+        def counting(*arguments, **options):
+            opened.append(arguments[0] if arguments else None)
+            return original(*arguments, **options)
+
+        with patch("tunnelboard.desktop_packaging.zipfile.ZipFile", side_effect=counting):
+            _verify_archive_artifact(artifact, self.target)
+
+        self.assertEqual(len(opened), 1)
+
     def test_artifact_refuses_another_macos_minimum_version(self):
         artifact = self.artifact(minimum_system_version="27.0")
 
@@ -1141,6 +1155,98 @@ class EmbeddedNativeHashTestCase(unittest.TestCase):
         self.assertNotIn("authenticode", unsigned["routing_service"])
         self.assertEqual(unsigned["routing_service"]["size"], len(b"service"))
         self.assertEqual(signed["routing_service"]["authenticode"], "verified")
+
+
+class ArchiveInventoryTestCase(unittest.TestCase):
+    def test_tar_inventory_reads_names_and_selected_entries_in_one_pass(self):
+        import io
+        import tarfile
+
+        from tunnelboard.desktop_packaging import read_archive_inventory
+
+        with tempfile.TemporaryDirectory() as temporary:
+            artifact = Path(temporary) / "TunnelBoard-linux.tar.gz"
+            with tarfile.open(artifact, "w:gz") as archive:
+                directory = tarfile.TarInfo("TunnelBoard/_internal")
+                directory.type = tarfile.DIRTYPE
+                archive.addfile(directory)
+                for name, contents in (
+                    ("TunnelBoard/_internal/native/routing-service/sing-box", b"binary"),
+                    ("TunnelBoard/_internal/driver-images.manifest.json", b"{}"),
+                    ("TunnelBoard/_internal/web/build/index.html", b"<html>"),
+                ):
+                    info = tarfile.TarInfo(name)
+                    info.size = len(contents)
+                    archive.addfile(info, io.BytesIO(contents))
+
+            inventory = read_archive_inventory(artifact)
+
+        self.assertEqual(len(inventory.names), 4)
+        self.assertEqual(len(inventory.file_names), 3)
+        self.assertEqual(
+            set(inventory.entries),
+            {
+                "TunnelBoard/_internal/native/routing-service/sing-box",
+                "TunnelBoard/_internal/driver-images.manifest.json",
+            },
+        )
+        self.assertEqual(
+            inventory.entry("TunnelBoard/_internal/native/routing-service/sing-box"), b"binary"
+        )
+        with self.assertRaisesRegex(TunnelBoardError, "missing index.html"):
+            inventory.entry("TunnelBoard/_internal/web/build/index.html")
+
+
+class MountedDmgTestCase(unittest.TestCase):
+    def mount(self, document: bytes) -> list[list[str]]:
+        from tunnelboard.desktop_packaging import mounted_dmg
+
+        commands = []
+
+        def captured(arguments, **_options):
+            commands.append(list(arguments))
+            return document
+
+        def checked(arguments, **_options):
+            commands.append(list(arguments))
+
+        with tempfile.TemporaryDirectory() as temporary:
+            artifact = Path(temporary) / "TunnelBoard.dmg"
+            artifact.write_bytes(b"disk image")
+            with patch(
+                "tunnelboard.desktop_packaging.shutil.which", return_value="/usr/bin/hdiutil"
+            ), patch(
+                "tunnelboard.desktop_packaging.run_captured", side_effect=captured
+            ), patch(
+                "tunnelboard.desktop_packaging.run_checked", side_effect=checked
+            ):
+                with self.assertRaises(TunnelBoardError):
+                    with mounted_dmg(artifact):
+                        self.fail("an unexpected mount layout must not be yielded")
+        return commands
+
+    def test_every_mount_point_is_detached_when_more_than_one_appears(self):
+        document = plistlib.dumps(
+            {
+                "system-entities": [
+                    {"dev-entry": "/dev/disk9", "mount-point": "/Volumes/One"},
+                    {"dev-entry": "/dev/disk9s1", "mount-point": "/Volumes/Two"},
+                ]
+            }
+        )
+
+        commands = self.mount(document)
+
+        detached = [command[2] for command in commands if command[1] == "detach"]
+        self.assertEqual(detached, ["/Volumes/One", "/Volumes/Two"])
+
+    def test_attached_device_is_detached_when_no_mount_point_appears(self):
+        document = plistlib.dumps({"system-entities": [{"dev-entry": "/dev/disk9"}]})
+
+        commands = self.mount(document)
+
+        detached = [command[2] for command in commands if command[1] == "detach"]
+        self.assertEqual(detached, ["/dev/disk9"])
 
 
 class ChecksumFileTestCase(unittest.TestCase):

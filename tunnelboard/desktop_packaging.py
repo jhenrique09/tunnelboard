@@ -897,46 +897,63 @@ rm -rf -- "$bundle_root"
     return uninstaller
 
 
-def archive_names(artifact: Path) -> list[str]:
-    if artifact.name.endswith(".tar.gz"):
-        with tarfile.open(artifact, "r:gz") as archive:
-            return [member.name for member in archive.getmembers()]
-    with zipfile.ZipFile(artifact) as archive:
-        return archive.namelist()
+@dataclass(frozen=True)
+class ArchiveInventory:
+    """Names and selected file contents read from one pass over an archive."""
 
+    names: list[str]
+    file_names: list[str]
+    entries: dict[str, bytes]
 
-def archive_file_names(artifact: Path) -> list[str]:
-    if artifact.name.endswith(".tar.gz"):
-        with tarfile.open(artifact, "r:gz") as archive:
-            return [member.name for member in archive.getmembers() if member.isfile()]
-    with zipfile.ZipFile(artifact) as archive:
-        return [
-            entry.filename
-            for entry in archive.infolist()
-            if not entry.is_dir()
-            and not stat.S_ISLNK(entry.external_attr >> 16)
-            and not Path(entry.filename).name.startswith("._")
-        ]
-
-
-def archive_entry(artifact: Path, name: str) -> bytes:
-    if artifact.name.endswith(".tar.gz"):
-        with tarfile.open(artifact, "r:gz") as archive:
-            try:
-                member = archive.getmember(name)
-            except KeyError as error:
-                raise TunnelBoardError(f"desktop artifact is missing {Path(name).name}") from error
-            if not member.isfile():
-                raise TunnelBoardError(f"desktop artifact resource is not a regular file: {Path(name).name}")
-            stream = archive.extractfile(member)
-            if stream is None:
-                raise TunnelBoardError(f"desktop artifact resource is unreadable: {Path(name).name}")
-            return stream.read()
-    with zipfile.ZipFile(artifact) as archive:
+    def entry(self, name: str) -> bytes:
         try:
-            return archive.read(name)
+            return self.entries[name.replace("\\", "/")]
         except KeyError as error:
             raise TunnelBoardError(f"desktop artifact is missing {Path(name).name}") from error
+
+
+def _archive_entry_wanted(name: str) -> bool:
+    normalized = name.replace("\\", "/").strip("/")
+    return (
+        normalized.endswith("driver-images.manifest.json")
+        or "/native/routing-service/" in f"/{normalized}/"
+        or normalized.endswith("TunnelBoard.app/Contents/Info.plist")
+    )
+
+
+def read_archive_inventory(artifact: Path) -> ArchiveInventory:
+    """Open the release archive once and keep only the entries verification reads."""
+    names: list[str] = []
+    file_names: list[str] = []
+    entries: dict[str, bytes] = {}
+    if artifact.name.endswith(".tar.gz"):
+        with tarfile.open(artifact, "r|gz") as archive:
+            for member in archive:
+                names.append(member.name)
+                if not member.isfile():
+                    continue
+                file_names.append(member.name)
+                if _archive_entry_wanted(member.name):
+                    stream = archive.extractfile(member)
+                    if stream is None:
+                        raise TunnelBoardError(
+                            f"desktop artifact resource is unreadable: {Path(member.name).name}"
+                        )
+                    entries[member.name.replace("\\", "/")] = stream.read()
+        return ArchiveInventory(names, file_names, entries)
+    with zipfile.ZipFile(artifact) as archive:
+        for entry in archive.infolist():
+            names.append(entry.filename)
+            if (
+                entry.is_dir()
+                or stat.S_ISLNK(entry.external_attr >> 16)
+                or Path(entry.filename).name.startswith("._")
+            ):
+                continue
+            file_names.append(entry.filename)
+            if _archive_entry_wanted(entry.filename):
+                entries[entry.filename.replace("\\", "/")] = archive.read(entry)
+    return ArchiveInventory(names, file_names, entries)
 
 
 def _verify_archive_artifact(
@@ -947,7 +964,8 @@ def _verify_archive_artifact(
 ) -> dict[str, object]:
     if artifact.is_symlink() or not artifact.is_file():
         raise TunnelBoardError("desktop artifact is missing or unsafe")
-    names = archive_names(artifact)
+    inventory = read_archive_inventory(artifact)
+    names = inventory.names
     raw_names = [name.replace("\\", "/") for name in names]
     if any(
         name.startswith("/")
@@ -991,14 +1009,14 @@ def _verify_archive_artifact(
             raise TunnelBoardError(f"desktop artifact is missing {suffix}")
     driver_manifests = [
         name
-        for name in archive_file_names(artifact)
+        for name in inventory.file_names
         if name.replace("\\", "/").strip("/").endswith("driver-images.manifest.json")
     ]
     if not driver_manifests:
         raise TunnelBoardError("desktop artifact is missing driver-images.manifest.json")
     try:
         driver_catalogue = parse_catalogue(
-            json.loads(archive_entry(artifact, driver_manifests[0]))
+            json.loads(inventory.entry(driver_manifests[0]))
         )
     except (UnicodeDecodeError, json.JSONDecodeError) as error:
         raise TunnelBoardError("desktop artifact driver image manifest is invalid") from error
@@ -1023,7 +1041,7 @@ def _verify_archive_artifact(
     }
     # Normalize first: a backslash inside an f-string expression needs 3.12.
     normalized_names = [
-        name.replace("\\", "/").strip("/") for name in archive_file_names(artifact)
+        name.replace("\\", "/").strip("/") for name in inventory.file_names
     ]
     native_entries = [
         name for name in normalized_names if "/native/routing-service/" in f"/{name}/"
@@ -1038,7 +1056,7 @@ def _verify_archive_artifact(
     )
     try:
         native_catalogue = json.loads(
-            archive_entry(artifact, normalized_to_raw[manifest_name])
+            inventory.entry(normalized_to_raw[manifest_name])
         )
     except (UnicodeDecodeError, json.JSONDecodeError) as error:
         raise TunnelBoardError("desktop artifact routing-service catalogue is invalid") from error
@@ -1057,7 +1075,7 @@ def _verify_archive_artifact(
     ):
         entry = native_catalogue.get(key)
         resource_name = next(name for name in native_entries if Path(name).name == filename)
-        contents = archive_entry(artifact, normalized_to_raw[resource_name])
+        contents = inventory.entry(normalized_to_raw[resource_name])
         if (
             not isinstance(entry, dict)
             or entry.get("filename") != filename
@@ -1076,9 +1094,10 @@ def _verify_archive_artifact(
         if len(plist_names) != 1:
             raise TunnelBoardError("desktop artifact must contain one macOS Info.plist")
         try:
-            with zipfile.ZipFile(artifact) as archive:
-                info_plist = plistlib.loads(archive.read(plist_names[0]))
-        except (KeyError, plistlib.InvalidFileException, ValueError) as error:
+            info_plist = plistlib.loads(
+                inventory.entry(normalized_to_raw[plist_names[0]])
+            )
+        except (TunnelBoardError, plistlib.InvalidFileException, ValueError) as error:
             raise TunnelBoardError("desktop artifact contains an invalid macOS Info.plist") from error
         minimum_system_version = info_plist.get("LSMinimumSystemVersion")
         if minimum_system_version != target.minimum_system_version:
@@ -1126,16 +1145,27 @@ def mounted_dmg(artifact: Path) -> Iterator[Path]:
         ],
         cwd=artifact.parent,
     )
+    mount_points: list[str] = []
+    devices: list[str] = []
     try:
         document = plistlib.loads(output)
-        mount_points = [
-            entity.get("mount-point")
-            for entity in document.get("system-entities", [])
-            if isinstance(entity, dict) and entity.get("mount-point")
-        ]
+        for entity in document.get("system-entities", []):
+            if not isinstance(entity, dict):
+                continue
+            if entity.get("mount-point"):
+                mount_points.append(str(entity["mount-point"]))
+            elif entity.get("dev-entry"):
+                devices.append(str(entity["dev-entry"]))
     except (AttributeError, plistlib.InvalidFileException, ValueError) as error:
         raise TunnelBoardError("hdiutil returned an invalid DMG mount description") from error
     if len(mount_points) != 1:
+        # The image is attached even though its layout is wrong: detach what
+        # hdiutil reported so a failed verification does not leave it mounted.
+        for attached in mount_points or devices[:1]:
+            try:
+                run_checked([hdiutil, "detach", attached], cwd=artifact.parent)
+            except TunnelBoardError:
+                pass
         raise TunnelBoardError("the DMG did not mount at exactly one location")
     mount_point = Path(mount_points[0])
     try:
