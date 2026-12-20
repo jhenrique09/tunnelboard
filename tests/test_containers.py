@@ -199,6 +199,46 @@ class ContainerServiceTestCase(unittest.TestCase):
                 resolver.read_text(encoding="utf-8"), "nameserver 10.20.0.10\n"
             )
 
+    def test_a_start_resets_tunnel_dns_left_by_an_unclean_stop(self):
+        from tunnelboard.core import DEFAULT_CONTAINER_RESOLV_CONF
+
+        with tempfile.TemporaryDirectory() as temporary:
+            settings, client = self.make_settings(temporary)
+            record_trusted_image(Path(temporary), client.driver)
+            resolver = Path(temporary) / "generated/clients/alpha/resolv.conf"
+            resolver.parent.mkdir(parents=True, exist_ok=True)
+            runtime = RuntimeAdapter("docker", "docker", "docker-engine")
+
+            resolver.write_text("nameserver 10.20.0.10\n", encoding="utf-8")
+            running = inspection({"Status": "running", "Running": True})
+            service = ContainerService(
+                RecordingRunner([subprocess.CompletedProcess([], 0, running, "")]),
+                lambda _preference: runtime,
+                lambda _settings, _client: [],
+            )
+            service.start(settings, client)
+            self.assertEqual(resolver.read_text(), "nameserver 10.20.0.10\n")
+
+            stopped = inspection({"Status": "exited", "Running": False, "ExitCode": 137})
+            service = ContainerService(
+                RecordingRunner([subprocess.CompletedProcess([], 0, stopped, "")]),
+                lambda _preference: runtime,
+                lambda _settings, _client: [],
+            )
+            service.start(settings, client)
+            self.assertEqual(resolver.read_text(), DEFAULT_CONTAINER_RESOLV_CONF)
+
+            resolver.write_text("nameserver 10.20.0.10\n", encoding="utf-8")
+            service.restart(settings, client)
+            self.assertEqual(resolver.read_text(), DEFAULT_CONTAINER_RESOLV_CONF)
+
+    def test_the_compose_file_allows_the_agent_its_shutdown(self):
+        from tunnelboard.core import render_driver_compose
+
+        with tempfile.TemporaryDirectory() as temporary:
+            _settings, client = self.make_settings(temporary)
+            self.assertIn("stop_grace_period: 40s", render_driver_compose(client))
+
     def test_start_and_restart_refresh_runtime_profile(self):
         with tempfile.TemporaryDirectory() as temporary:
             settings, client = self.make_settings(temporary)

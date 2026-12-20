@@ -1859,6 +1859,22 @@ def ensure_container_resolver(destination: Path) -> Path:
     return target
 
 
+def reset_container_resolver(settings: Settings, client: Client) -> Path:
+    """Write the default resolver for a container that is not running.
+
+    The driver points this file at the tunnel's nameservers while it runs. After
+    an unclean stop those nameservers are left behind, and a container started on
+    them cannot resolve its own gateway. Only called while no container mounts
+    the file with live tunnel DNS.
+    """
+    target = ensure_container_resolver(client_output_directory(settings, client))
+    if target.read_text(encoding="utf-8") != DEFAULT_CONTAINER_RESOLV_CONF:
+        # In place, so the inode a container would mount stays the same.
+        with target.open("w", encoding="utf-8", newline="\n") as stream:
+            stream.write(DEFAULT_CONTAINER_RESOLV_CONF)
+    return target
+
+
 def write_client_compose(settings: Settings, client: Client) -> Path:
     """Render this client's Compose file, and return where it was written.
 

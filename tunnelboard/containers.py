@@ -23,6 +23,7 @@ from .core import (
     Client,
     Settings,
     driver_state_volume_name,
+    reset_container_resolver,
     socks5_reachable,
     write_client_compose,
 )
@@ -461,10 +462,19 @@ class ContainerService:
         if not trust.trusted:
             raise TunnelBoardError(trust.reason or "the driver image could not be verified")
 
+    def _reset_resolver_unless_running(self, settings: Settings, client: Client) -> None:
+        try:
+            running = self.is_running(settings, client)
+        except (OSError, TunnelBoardError):
+            return
+        if not running:
+            reset_container_resolver(settings, client)
+
     def start(self, settings: Settings, client: Client) -> None:
         self.invalidate_runtime_cache()
         self._invalidate_socks_probe(client)
         self._require_trusted_image(settings, client)
+        self._reset_resolver_unless_running(settings, client)
         self.profile_preparer(settings, client)
         self._compose_action(
             settings, client, lambda runtime: runtime.compose_up_arguments()
@@ -480,6 +490,8 @@ class ContainerService:
         self.invalidate_runtime_cache()
         self._invalidate_socks_probe(client)
         self._require_trusted_image(settings, client)
+        # The container is recreated: whatever DNS the old one wrote is stale.
+        reset_container_resolver(settings, client)
         self.profile_preparer(settings, client)
         # Recreating the driver replaces the network namespace they joined.
         self.remove_diagnostic_containers(settings, client)
