@@ -25,14 +25,18 @@ from __future__ import annotations
 import base64
 import binascii
 import hashlib
+import http.client
+import ipaddress
 import json
 import os
 import secrets
+import socket
 import ssl
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 
 
@@ -48,6 +52,9 @@ TOKEN_TIMEOUT = 30.0
 # one, and it drops the tunnel.
 RENEWAL_MARGIN_SECONDS = 300.0
 MAX_RESPONSE_BYTES = 256 * 1024
+# One connection attempt to one approved address. A blackholed address must not
+# spend the whole request budget, so the next one still gets a turn.
+PINNED_CONNECT_TIMEOUT = 10.0
 
 
 class EntraError(RuntimeError):
@@ -153,6 +160,146 @@ def username_from(access_token: str) -> str:
         "the access token carries no user principal name, so the gateway has no "
         "username to authenticate"
     )
+
+
+Connector = Callable[[tuple[str, int], float], socket.socket]
+
+
+def pinned_connect(address: tuple[str, int], timeout: float) -> socket.socket:
+    return socket.create_connection(address, timeout=timeout)
+
+
+class _PinnedHTTPSConnection(http.client.HTTPSConnection):
+    """HTTPS to a named host, dialled at addresses someone else already approved.
+
+    The kill switch admits only the addresses the host resolved before the container
+    started, so resolving the name again here could pick one it never opened. The
+    connection therefore dials those addresses in order, while TLS still sends the
+    real name as SNI and verifies the certificate against it, and the request still
+    carries it as Host. Nothing about the server's identity is relaxed: only the
+    lookup is skipped.
+    """
+
+    def __init__(
+        self,
+        host: str,
+        *,
+        addresses: Sequence[str],
+        deadline: float,
+        connector: Connector,
+        tls: ssl.SSLContext,
+        timeout: float | None = None,
+        **_ignored: object,
+    ) -> None:
+        super().__init__(host, timeout=timeout, context=tls)
+        self._addresses = tuple(addresses)
+        self._deadline = deadline
+        self._connector = connector
+        self._tls = tls
+
+    def connect(self) -> None:
+        failure: OSError | None = None
+        for address in self._addresses:
+            remaining = self._deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            try:
+                raw = self._connector(
+                    (address, self.port), min(PINNED_CONNECT_TIMEOUT, remaining)
+                )
+            except OSError as error:
+                failure = error
+                continue
+            try:
+                # Reads are bounded by what is left of the same budget.
+                raw.settimeout(max(self._deadline - time.monotonic(), 0.001))
+                self.sock = self._tls.wrap_socket(raw, server_hostname=self.host)
+            except ssl.SSLCertVerificationError:
+                # A certificate that does not verify for this name is not a
+                # reachability problem another address could solve.
+                raw.close()
+                raise
+            except OSError as error:
+                raw.close()
+                failure = error
+                continue
+            return
+        if failure is not None:
+            raise failure
+        raise TimeoutError("no approved Microsoft Entra ID address answered in time")
+
+
+class _PinnedHTTPSHandler(urllib.request.HTTPSHandler):
+    def __init__(
+        self,
+        host: str,
+        addresses: Sequence[str],
+        *,
+        budget: float,
+        connector: Connector,
+        tls: ssl.SSLContext,
+    ) -> None:
+        super().__init__(context=tls)
+        self._host = host
+        self._addresses = tuple(addresses)
+        self._budget = budget
+        self._connector = connector
+        self._tls = tls
+
+    def https_open(self, request: urllib.request.Request):
+        hostname = urllib.parse.urlsplit(request.full_url).hostname or ""
+        if hostname.lower() != self._host:
+            # A redirect elsewhere would have no approved address and no hole.
+            raise urllib.error.URLError(f"{hostname} is not the approved identity host")
+        deadline = time.monotonic() + self._budget
+
+        def connection(host: str, **options: object) -> _PinnedHTTPSConnection:
+            return _PinnedHTTPSConnection(
+                host,
+                addresses=self._addresses,
+                deadline=deadline,
+                connector=self._connector,
+                tls=self._tls,
+                timeout=options.get("timeout"),  # type: ignore[arg-type]
+            )
+
+        return self.do_open(connection, request)
+
+
+def pinned_opener(
+    endpoint: str,
+    addresses: Sequence[str],
+    *,
+    budget: float = TOKEN_TIMEOUT,
+    connector: Connector = pinned_connect,
+    tls: ssl.SSLContext | None = None,
+):
+    """An `urlopen` replacement that reaches `endpoint`'s host only at `addresses`.
+
+    `budget` bounds one request end to end, across every address, rather than
+    per address as `urlopen`'s timeout does. Proxies from the environment are
+    ignored: a proxy would be another destination the kill switch never approved.
+    """
+    host = (urllib.parse.urlsplit(endpoint).hostname or "").lower()
+    if not host:
+        raise ValueError("the identity endpoint has no host name")
+    approved = tuple(str(ipaddress.ip_address(address)) for address in addresses)
+    if not approved:
+        raise ValueError("no approved identity address was given")
+    context = tls if tls is not None else ssl.create_default_context()
+    if context.verify_mode is not ssl.CERT_REQUIRED or not context.check_hostname:
+        raise ValueError("the identity connection must verify the certificate and name")
+    director = urllib.request.build_opener(
+        urllib.request.ProxyHandler({}),
+        _PinnedHTTPSHandler(
+            host, approved, budget=budget, connector=connector, tls=context
+        ),
+    )
+
+    def open_pinned(request, timeout=None):  # noqa: ARG001 - the budget bounds it
+        return director.open(request, timeout=budget)
+
+    return open_pinned
 
 
 class EntraClient:

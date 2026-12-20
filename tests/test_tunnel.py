@@ -35,6 +35,8 @@ from tunnelboard.tunnel import (
 )
 from tunnelboard_tunnel_contract import (
     CONTRACT_VERSION,
+    ENDPOINT_ROLE_GATEWAY,
+    ENDPOINT_ROLE_IDENTITY,
     AuthMethod,
     Challenge,
     Endpoint,
@@ -484,7 +486,7 @@ class RuntimePreparationTest(unittest.TestCase):
         document = json.loads((self.destination / "driver.json").read_text())
         self.assertEqual(
             document["endpoints"],
-            [{"address": "203.0.113.10", "port": 443, "protocol": "tcp"}],
+            [{"address": "203.0.113.10", "port": 443, "protocol": "tcp", "role": "gateway"}],
         )
 
     def test_the_openvpn_profile_and_kill_switch_share_one_lookup(self):
@@ -519,7 +521,7 @@ class RuntimePreparationTest(unittest.TestCase):
         self.assertIn("remote 203.0.113.10 1194 udp", (config / "alpha.ovpn").read_text())
         self.assertEqual(
             json.loads((config / "driver.json").read_text())["endpoints"],
-            [{"address": "203.0.113.10", "port": 1194, "protocol": "udp"}],
+            [{"address": "203.0.113.10", "port": 1194, "protocol": "udp", "role": "gateway"}],
         )
 
     def test_the_transport_record_matches_the_kill_switch_answers(self):
@@ -726,11 +728,14 @@ class AzureEndpointTest(unittest.TestCase):
             ]
 
         endpoints = resolve_endpoints(Stub(), client, resolver)
+        # Both are kill-switch holes; only the gateway carries the tunnel, and the
+        # Entra token service is handed over as identity so the driver dials these
+        # addresses rather than resolving the name again.
         self.assertEqual(
             endpoints,
             (
-                Endpoint("203.0.113.7", 443),
-                Endpoint("203.0.113.8", 443),
+                Endpoint("203.0.113.7", 443, "tcp", ENDPOINT_ROLE_GATEWAY),
+                Endpoint("203.0.113.8", 443, "tcp", ENDPOINT_ROLE_IDENTITY),
             ),
         )
 

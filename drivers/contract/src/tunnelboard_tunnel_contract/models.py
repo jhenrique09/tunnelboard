@@ -40,6 +40,14 @@ MAX_MESSAGE_CODE_LENGTH = 96
 MAX_MESSAGE_ARGUMENTS = 8
 MAX_MESSAGE_ARGUMENT_STRING_LENGTH = 80
 MAX_MESSAGE_PAYLOAD_BYTES = 1024
+# What an approved endpoint is for. Every endpoint is a kill-switch hole either way;
+# the role only tells the driver which holes reach which service. `gateway` carries
+# the tunnel. `identity` is a sign-in service the driver itself must call before or
+# beside the tunnel, such as a token endpoint: the host resolved its name, so the
+# driver connects to exactly these addresses and keeps the real name for TLS.
+ENDPOINT_ROLE_GATEWAY = "gateway"
+ENDPOINT_ROLE_IDENTITY = "identity"
+ENDPOINT_ROLES = frozenset({ENDPOINT_ROLE_GATEWAY, ENDPOINT_ROLE_IDENTITY})
 
 
 class ContractError(ValueError):
@@ -214,6 +222,10 @@ class Endpoint:
     address: str
     port: int
     protocol: str = "tcp"
+    # Added within contract version 1. A document without it means `gateway`, which
+    # is how every endpoint was treated before the field existed, and an older agent
+    # ignores it, so neither side of a mixed host and image fails because of it.
+    role: str = ENDPOINT_ROLE_GATEWAY
 
     def __post_init__(self) -> None:
         try:
@@ -225,6 +237,8 @@ class Endpoint:
         _require_port(self.port, "endpoint.port")
         if self.protocol not in {"tcp", "udp"}:
             raise ContractError("endpoint.protocol must be tcp or udp")
+        if self.role not in ENDPOINT_ROLES:
+            raise ContractError("endpoint.role must be gateway or identity")
 
     @property
     def version(self) -> int:
@@ -240,6 +254,7 @@ class Endpoint:
             address=_require_str(data.get("address"), f"{label}.address"),
             port=_require_port(data.get("port"), f"{label}.port"),
             protocol=str(data.get("protocol", "tcp")),
+            role=str(data.get("role", ENDPOINT_ROLE_GATEWAY)),
         )
 
 
