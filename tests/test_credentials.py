@@ -173,6 +173,28 @@ class SystemCredentialStoreTest(unittest.TestCase):
             raised.exception.outcome, CredentialStoreReadiness.DEPENDENCY_MISSING
         )
 
+    def test_a_failed_keychain_delete_is_not_reported_as_already_absent(self):
+        class PasswordDeleteError(Exception):
+            pass
+
+        class Backend(self.Backend):
+            def delete_password(self, service, username):
+                # The macOS backend raises this for any failure, not only "not found".
+                raise PasswordDeleteError("Can't delete password in keychain")
+
+        with patch(
+            "tunnelboard.credentials.importlib.import_module",
+            return_value=SimpleNamespace(Keyring=Backend),
+        ):
+            store = SystemCredentialStore("darwin")
+        reference = "vpn_" + "d" * 32
+        store.replace(reference, VpnCredential("user", "password"))
+        with self.assertRaises(CredentialStoreError):
+            store.delete(reference)
+
+        store._backend.values.clear()
+        store.delete(reference)
+
     def test_memory_store_is_idempotent_and_does_not_read_for_presence(self):
         store = MemoryCredentialStore()
         reference = "vpn_" + "z" * 32
