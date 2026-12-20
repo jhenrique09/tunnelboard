@@ -21,25 +21,8 @@
     VpnSummary,
     SystemInfo
   } from '#lib/api/types.ts';
-  import AboutDialog from '#lib/components/AboutDialog.svelte';
-  import ApplicationSettingsDialog from '#lib/components/ApplicationSettingsDialog.svelte';
-  import AuthChallengeDialog from '#lib/components/AuthChallengeDialog.svelte';
   import PrerequisitePanel from '#lib/components/PrerequisitePanel.svelte';
-  import ComposeLogsDialog from '#lib/components/ComposeLogsDialog.svelte';
-  import ConfirmationDialog from '#lib/components/ConfirmationDialog.svelte';
-  import ConnectionSettingsDialog from '#lib/components/ConnectionSettingsDialog.svelte';
-  import ConnectionOrganizationDialog from '#lib/components/ConnectionOrganizationDialog.svelte';
-  import ConnectionGroupManager from '#lib/components/ConnectionGroupManager.svelte';
-  import ConnectionTransferDialog from '#lib/components/ConnectionTransferDialog.svelte';
-  import GatewayCertificateDialog from '#lib/components/GatewayCertificateDialog.svelte';
-  import DiagnosticsDialog from '#lib/components/DiagnosticsDialog.svelte';
-  import ConnectionWizard from '#lib/components/ConnectionWizard.svelte';
-  import RouteDialog from '#lib/components/RouteDialog.svelte';
-  import RouteOverlapDialog from '#lib/components/RouteOverlapDialog.svelte';
-  import RouteChangeReviewDialog from '#lib/components/RouteChangeReviewDialog.svelte';
-  import RoutingHistoryDialog from '#lib/components/RoutingHistoryDialog.svelte';
-  import RemoveVpnDialog from '#lib/components/RemoveVpnDialog.svelte';
-  import ServiceLogsDialog from '#lib/components/ServiceLogsDialog.svelte';
+  import DialogHost from '#lib/components/DialogHost.svelte';
   import VpnCard from '#lib/components/VpnCard.svelte';
   import VpnDetailsPanel from '#lib/components/VpnDetailsPanel.svelte';
   import WindowControls from '#lib/components/WindowControls.svelte';
@@ -53,31 +36,13 @@
   import { organizedConnections, searchConnections, type StatusFilter } from '#lib/connectionSearch.ts';
   import { DashboardState, serviceStateFrom } from '#lib/dashboard/dashboardState.svelte.ts';
   import { StatusSync } from '#lib/dashboard/statusSync.svelte.ts';
+  import { DialogState } from '#lib/dashboard/dialogState.svelte.ts';
 
   const INFORMATION_BANNER_TIMEOUT_MS = 5_000;
   const client = new TunnelBoardClient();
   const dashboard = new DashboardState();
   const statusSync = new StatusSync(dashboard, client);
-  let selectedVpn = $state<VpnSummary | null>(null);
-  let routeCandidate = $state<{ kind: 'domain' | 'ip' | 'network'; value: string } | null>(null);
-  let routeOverlapDialogOpen = $state(false);
-  let routeReview = $state<RouteChangeReview | null>(null);
-  let routeReviewForce = $state(false);
-  let routingHistoryOpen = $state(false);
-  let returnToRouteOverlaps = $state(false);
-  let vpnToRemove = $state<VpnSummary | null>(null);
-  let vpnToConfigure = $state<VpnSummary | null>(null);
-  let vpnToOrganize = $state<VpnSummary | null>(null);
-  let groupManagerOpen = $state(false);
-  let debugSessionVpn = $state<VpnSummary | null>(null);
-  let diagnosticsOpen = $state(false);
-  let diagnosticPrefill = $state<{ destination: string; port: number } | null>(null);
-  let logVpnName = $state('');
-  let logReason = $state('');
-  let showServiceLogs = $state(false);
-  let showWizard = $state(false);
-  let resourceSetupVpn = $state<VpnSummary | null>(null);
-  let transferMode = $state<'export' | 'import' | null>(null);
+  const dialogs = new DialogState();
   // Plain, not reactive: it only remembers which save outcomes were announced.
   let seenCredentialSaves: Record<string, number> | null = null;
   $effect(() => {
@@ -102,8 +67,6 @@
       : null
   );
   let preferences = $state<ApplicationPreferences | null>(null);
-  let aboutOpen = $state(false);
-  let settingsOpen = $state(false);
   let savingPreferences = $state(false);
   let applicationMenuOpen = $state(false);
   let loadingPreferences = $state(false);
@@ -111,15 +74,6 @@
   let preferencesRequest: Promise<void> | null = null;
   initializeTheme();
   let currentThemePreference = $state<ThemePreference>(themePreference());
-  let confirmation = $state<{
-    eyebrow?: string;
-    title: string;
-    message: string;
-    confirmLabel: string;
-    danger?: boolean;
-    action: () => void;
-  } | null>(null);
-
   $effect(() => {
     if (!dashboard.notice) return;
     const timer = window.setTimeout(() => {
@@ -214,12 +168,6 @@
     { key: 'idle', label: 'organization_filter_idle' }
   ];
 
-  function openDiagnostics(vpn: VpnSummary) {
-    debugSessionVpn = vpn;
-    diagnosticPrefill = null;
-    diagnosticsOpen = true;
-  }
-
   async function saveFavoriteService(vpn: VpnSummary, service: FavoriteService | null, value: FavoriteServiceInput) {
     try {
       if (service) await client.editFavoriteService(vpn.id, service.id, value);
@@ -264,9 +212,7 @@
   }
 
   function diagnoseFavoriteService(vpn: VpnSummary, service: FavoriteService) {
-    debugSessionVpn = vpn;
-    diagnosticPrefill = { destination: service.host, port: service.port };
-    diagnosticsOpen = true;
+    dialogs.openDiagnostics(vpn, { destination: service.host, port: service.port });
   }
 
   async function convertLegacyServices(vpn: VpnSummary) {
@@ -276,7 +222,7 @@
       };
       const serviceCount = preview.services?.length ?? 0;
       const dnsCount = preview.legacy_dns_checks?.length ?? 0;
-      confirmAction({
+      dialogs.confirm({
         title: t('services_convert_legacy'),
         message: t('services_convert_confirm', {
           services: serviceCount, dns: dnsCount,
@@ -297,20 +243,14 @@
     }
   }
 
-  function openRoutes(vpn: VpnSummary, candidate: typeof routeCandidate = null) {
-    returnToRouteOverlaps = false;
-    routeCandidate = candidate;
-    selectedVpn = vpn;
-  }
-
   function handleDiagnosticAction(
     action: DestinationDiagnosticAction,
     _result: DestinationDiagnosis
   ) {
-    const target = dashboard.vpns.find((item) => item.id === (action.client ?? debugSessionVpn?.id));
-    diagnosticsOpen = false;
+    const target = dashboard.vpns.find((item) => item.id === (action.client ?? dialogs.debugSessionVpn?.id));
+    dialogs.diagnosticsOpen = false;
     if (action.kind === 'open_route_editor' && target && action.route_kind && action.route_value) {
-      openRoutes(target, { kind: action.route_kind, value: action.route_value });
+      dialogs.openRoutes(target, { kind: action.route_kind, value: action.route_value });
     } else if (action.kind === 'apply_routes') {
       applyRoutes();
     } else if (action.kind === 'open_connection' && target) {
@@ -356,7 +296,7 @@
     applicationMenuOpen = false;
     if (!preferences) await refreshApplicationPreferences();
     if (preferences) {
-      settingsOpen = true;
+      dialogs.settingsOpen = true;
     } else {
       dashboard.failureTitle = t('page_settings_unavailable');
       dashboard.setFailure(t('page_settings_load_failed'), openApplicationSettings);
@@ -411,7 +351,7 @@
       applyLocale(preferences.locale, dashboard.systemInfo?.effective_locale);
       currentThemePreference = nextTheme;
       applyThemePreference(nextTheme);
-      settingsOpen = false;
+      dialogs.settingsOpen = false;
       if (localeChanged) {
         window.location.reload();
         return;
@@ -428,7 +368,7 @@
 
   function prepareApplicationUninstall() {
     settingsFailure = '';
-    confirmAction({
+    dialogs.confirm({
       eyebrow: t('settings_uninstall_title'),
       title: t('settings_uninstall_confirm_title'),
       message: t('settings_uninstall_confirm_description'),
@@ -459,7 +399,7 @@
         return;
       }
       dashboard.setFailure('');
-      settingsOpen = false;
+      dialogs.settingsOpen = false;
       dashboard.noticeTitle = t('settings_uninstall_ready_title');
       const platform = dashboard.systemInfo?.window_controls.platform
         ?? (dashboard.systemInfo?.build_target?.startsWith('macos-')
@@ -488,7 +428,7 @@
       dashboard.organizationRevision = result.revision;
       result = await client.assignGroup(vpn.id, group, dashboard.organizationRevision);
       dashboard.organizationRevision = result.revision;
-      vpnToOrganize = null;
+      dialogs.vpnToOrganize = null;
       await statusSync.refreshVpns();
     } catch (reason) {
       dashboard.failureTitle = t('organization_update_failed');
@@ -540,7 +480,7 @@
 
   function clearGroup(group: string) {
     const count = dashboard.organizationGroups.find((item) => item.name === group)?.count ?? 0;
-    confirmAction({
+    dialogs.confirm({
       eyebrow: t('organization_eyebrow'),
       title: t('organization_clear_group'),
       message: t('organization_clear_confirm', { count }),
@@ -652,21 +592,11 @@
     }
   }
 
-  function confirmAction(next: NonNullable<typeof confirmation>) {
-    confirmation = next;
-  }
-
-  function acceptConfirmation() {
-    const action = confirmation?.action;
-    confirmation = null;
-    action?.();
-  }
-
   async function applyRoutes(force = false) {
     dashboard.setFailure('');
     try {
-      routeReview = await client.routeChangeReview();
-      routeReviewForce = force;
+      dialogs.routeReview = await client.routeChangeReview();
+      dialogs.routeReviewForce = force;
     } catch (reason) {
       dashboard.failureTitle = t('page_route_activation_failed');
       dashboard.setFailure(userFacingError(reason, t('route_review_load_failed')));
@@ -674,7 +604,7 @@
   }
 
   async function performRouteApply(force: boolean, review: RouteChangeReview) {
-    routeReview = null;
+    dialogs.routeReview = null;
     dashboard.setFailure('');
     dashboard.notice = '';
     dashboard.noticeTitle = t('page_routes_activated');
@@ -704,16 +634,16 @@
             )
           : activation;
       } else {
-        routeReview = await client.routeChangeReview();
-        routeReviewForce = force;
+        dialogs.routeReview = await client.routeChangeReview();
+        dialogs.routeReviewForce = force;
       }
     } catch (reason) {
       dashboard.activeOperation = null;
       dashboard.failureTitle = t('page_route_activation_failed');
       dashboard.setFailure(userFacingError(reason, t('page_routes_apply_failed')));
       try {
-        routeReview = await client.routeChangeReview();
-        routeReviewForce = force;
+        dialogs.routeReview = await client.routeChangeReview();
+        dialogs.routeReviewForce = force;
       } catch {
         // The regular status refresh remains available when review also fails.
       }
@@ -727,7 +657,7 @@
   }
 
   async function routingRevisionRestored() {
-    routingHistoryOpen = false;
+    dialogs.routingHistoryOpen = false;
     dashboard.routeApplyStatus = await client.routeApplyStatus();
     await applyRoutes(false);
   }
@@ -759,7 +689,7 @@
       repair: 'page_service_repair_action',
       start: 'page_routing_start_action'
     };
-    confirmAction({
+    dialogs.confirm({
       eyebrow: t('page_host_routing'),
       title: t(titles[action]),
       message: action === 'start'
@@ -828,7 +758,7 @@
   }
 
   function stopSingBoxService() {
-    confirmAction({
+    dialogs.confirm({
       eyebrow: t('page_host_routing'),
       title: t('page_routing_stop_title'),
       message: t('page_routing_stop_description'),
@@ -861,7 +791,7 @@
   }
 
   function uninstallSingBoxService() {
-    confirmAction({
+    dialogs.confirm({
       eyebrow: t('removal_eyebrow'),
       title: t('page_service_remove_title'),
       message: t('page_service_remove_description'),
@@ -894,32 +824,17 @@
   }
 
   async function routeSaved() {
-    const selectedId = selectedVpn?.id;
+    const selectedId = dialogs.selectedVpn?.id;
     [dashboard.vpns, dashboard.routeApplyStatus, dashboard.prerequisites] = await Promise.all([
       client.vpns(),
       client.routeApplyStatus(),
       client.prerequisites()
     ]);
-    selectedVpn = dashboard.vpns.find((vpn) => vpn.id === selectedId) ?? null;
-  }
-
-  function editOverlappingRoutes(vpn: VpnSummary) {
-    returnToRouteOverlaps = true;
-    routeOverlapDialogOpen = false;
-    selectedVpn = vpn;
-  }
-
-  function closeRouteDialog() {
-    selectedVpn = null;
-    routeCandidate = null;
-    if (returnToRouteOverlaps) {
-      returnToRouteOverlaps = false;
-      routeOverlapDialogOpen = true;
-    }
+    dialogs.selectedVpn = dashboard.vpns.find((vpn) => vpn.id === selectedId) ?? null;
   }
 
   function applyRoutesFromOverlapDialog() {
-    routeOverlapDialogOpen = false;
+    dialogs.routeOverlapDialogOpen = false;
     applyRoutes(!dashboard.hasPendingRoutes);
   }
 
@@ -950,7 +865,7 @@
   ) {
     if (dashboard.vpnActionBusy(vpn.id)) return;
     if (action === 'remove-container') {
-      confirmAction({
+      dialogs.confirm({
         eyebrow: t('page_disposable_container'),
         title: t('page_container_delete_title', { name: vpn.name }),
         message: t('page_container_delete_description'),
@@ -1032,13 +947,13 @@
     }
   }
 
-  async function removeVpn(vpn: VpnSummary, confirmation: string) {
+  async function removeVpn(vpn: VpnSummary, confirmationText: string) {
     if (dashboard.vpnActionBusy(vpn.id)) return;
     dashboard.pendingVpnActions = { ...dashboard.pendingVpnActions, [vpn.id]: true };
     dashboard.setFailure('');
     try {
-      const operation = await client.removeVpn(vpn.id, confirmation);
-      vpnToRemove = null;
+      const operation = await client.removeVpn(vpn.id, confirmationText);
+      dialogs.vpnToRemove = null;
       await statusSync.waitForVpnOperation(
         vpn.id,
         operation,
@@ -1062,7 +977,7 @@
   }
 
   async function configurationSaved() {
-    vpnToConfigure = null;
+    dialogs.vpnToConfigure = null;
     await statusSync.refreshVpns();
   }
 
@@ -1093,7 +1008,7 @@
     };
     syncUptimeClock();
     document.addEventListener('visibilitychange', syncUptimeClock);
-    const stopStatusSync = statusSync.start({ wizardOpen: () => showWizard });
+    const stopStatusSync = statusSync.start({ wizardOpen: () => dialogs.showWizard });
     return () => {
       stopStatusSync();
       if (uptimeTimer !== null) window.clearInterval(uptimeTimer);
@@ -1146,7 +1061,7 @@
             class="button add-connection"
             disabled={!dashboard.containerRuntimeReady || dashboard.connectionActionsBusy}
             title={!dashboard.containerRuntimeReady ? t('error_runtime_unavailable') : undefined}
-            onclick={() => (showWizard = true)}
+            onclick={() => (dialogs.showWizard = true)}
           ><Plus size={15} /> <span>{t('wizard_title')}</span></button>
         {/if}
         <details
@@ -1163,7 +1078,7 @@
               title={!dashboard.singBoxServiceReady ? t('page_routing_must_run_reapply') : undefined}
               onclick={() => { applicationMenuOpen = false; void applyRoutes(true); }}
             ><span class="menu-label"><RefreshCw size={15} /> {t('page_reapply_action')}</span></button>
-            <button onclick={() => { applicationMenuOpen = false; routingHistoryOpen = true; }}><span class="menu-label"><RouteIcon size={15} /> {t('route_history_title')}</span></button>
+            <button onclick={() => { applicationMenuOpen = false; dialogs.routingHistoryOpen = true; }}><span class="menu-label"><RouteIcon size={15} /> {t('route_history_title')}</span></button>
             <button
               onclick={() => { applicationMenuOpen = false; dashboard.activeTab = 'troubleshooting'; }}
             ><span class="menu-label"><Wrench size={15} /> {t('page_routing_setup_action')}</span></button>
@@ -1172,11 +1087,11 @@
               onclick={openApplicationSettings}
             ><span class="menu-label"><Settings size={15} /> {t('settings_title')}</span></button>
             <div class="menu-separator"></div>
-            <button disabled={dashboard.vpns.length === 0 || dashboard.connectionActionsBusy} onclick={() => { applicationMenuOpen = false; transferMode = 'export'; }}><span class="menu-label"><Download size={15} /> {t('transfer_export_title')}</span></button>
-            <button disabled={dashboard.connectionActionsBusy} onclick={() => { applicationMenuOpen = false; transferMode = 'import'; }}><span class="menu-label"><Upload size={15} /> {t('transfer_import_title')}</span></button>
+            <button disabled={dashboard.vpns.length === 0 || dashboard.connectionActionsBusy} onclick={() => { applicationMenuOpen = false; dialogs.transferMode = 'export'; }}><span class="menu-label"><Download size={15} /> {t('transfer_export_title')}</span></button>
+            <button disabled={dashboard.connectionActionsBusy} onclick={() => { applicationMenuOpen = false; dialogs.transferMode = 'import'; }}><span class="menu-label"><Upload size={15} /> {t('transfer_import_title')}</span></button>
             <div class="menu-separator"></div>
             <button disabled title={t('page_updates_future')}><span class="menu-label"><RefreshCw size={15} /> {t('page_check_updates')}</span></button>
-            <button onclick={() => { applicationMenuOpen = false; aboutOpen = true; }}><span class="menu-label"><Info size={15} /> {t('about_title')}</span></button>
+            <button onclick={() => { applicationMenuOpen = false; dialogs.aboutOpen = true; }}><span class="menu-label"><Info size={15} /> {t('about_title')}</span></button>
           </div>
         </details>
       </div>
@@ -1304,7 +1219,7 @@
                         <button class:active={dashboard.statusFilter === filter.key} aria-pressed={dashboard.statusFilter === filter.key} onclick={() => (dashboard.statusFilter = filter.key)}>{t(filter.label)}</button>
                       {/each}
                     </div>
-                    <button class="manage-groups" aria-haspopup="dialog" onclick={() => (groupManagerOpen = true)}><FolderCog size={14} /> <span>{t('organization_manage_groups')}</span></button>
+                    <button class="manage-groups" aria-haspopup="dialog" onclick={() => (dialogs.groupManagerOpen = true)}><FolderCog size={14} /> <span>{t('organization_manage_groups')}</span></button>
                   </div>
                 </div>
 
@@ -1326,15 +1241,15 @@
                                 busy={dashboard.vpnActionBusy(match.vpn.id) || dashboard.organizationBusy}
                                 cancelling={Boolean(dashboard.cancellingVpns[match.vpn.id])}
                                 onselect={(item) => (dashboard.focusedVpnId = item.id)}
-                                onroutes={openRoutes}
-                                onlogs={(item) => { logVpnName = item.id; logReason = ''; }}
-                                ondebug={openDiagnostics}
+                                onroutes={(item) => dialogs.openRoutes(item)}
+                                onlogs={(item) => dialogs.openLogs(item)}
+                                ondebug={(item) => dialogs.openDiagnostics(item)}
                                 onaction={runAction}
-                                onconfigure={(item) => (vpnToConfigure = item)}
-                                onorganize={(item) => (vpnToOrganize = item)}
-                                onsetup={(item) => (resourceSetupVpn = item)}
+                                onconfigure={(item) => (dialogs.vpnToConfigure = item)}
+                                onorganize={(item) => (dialogs.vpnToOrganize = item)}
+                                onsetup={(item) => (dialogs.resourceSetupVpn = item)}
                                 onfavorite={toggleFavorite}
-                                onremove={(item) => (vpnToRemove = item)}
+                                onremove={(item) => (dialogs.vpnToRemove = item)}
                                 onsignin={(item) => { dashboard.hiddenChallenge = null; dashboard.presentChallenge(item.challenge); }}
                                 oncancel={cancelConnection}
                               />
@@ -1399,15 +1314,15 @@
                                 busy={dashboard.vpnActionBusy(vpn.id) || dashboard.organizationBusy}
                                 cancelling={Boolean(dashboard.cancellingVpns[vpn.id])}
                                 onselect={(item) => (dashboard.focusedVpnId = item.id)}
-                                onroutes={openRoutes}
-                                onlogs={(item) => { logVpnName = item.id; logReason = ''; }}
-                                ondebug={openDiagnostics}
+                                onroutes={(item) => dialogs.openRoutes(item)}
+                                onlogs={(item) => dialogs.openLogs(item)}
+                                ondebug={(item) => dialogs.openDiagnostics(item)}
                                 onaction={runAction}
-                                onconfigure={(item) => (vpnToConfigure = item)}
-                                onorganize={(item) => (vpnToOrganize = item)}
-                                onsetup={(item) => (resourceSetupVpn = item)}
+                                onconfigure={(item) => (dialogs.vpnToConfigure = item)}
+                                onorganize={(item) => (dialogs.vpnToOrganize = item)}
+                                onsetup={(item) => (dialogs.resourceSetupVpn = item)}
                                 onfavorite={toggleFavorite}
-                                onremove={(item) => (vpnToRemove = item)}
+                                onremove={(item) => (dialogs.vpnToRemove = item)}
                                 onsignin={(item) => { dashboard.hiddenChallenge = null; dashboard.presentChallenge(item.challenge); }}
                                 oncancel={cancelConnection}
                               />
@@ -1427,13 +1342,13 @@
                   now={dashboard.uptimeNow}
                   runtimeAvailable={dashboard.containerRuntimeReady}
                   busy={dashboard.vpnActionBusy(dashboard.focusedVpn.id)}
-                  onroutes={openRoutes}
-                  onlogs={(item) => { logVpnName = item.id; logReason = ''; }}
-                  ondebug={openDiagnostics}
-                  onconfigure={(item) => (vpnToConfigure = item)}
-                  onorganize={(item) => (vpnToOrganize = item)}
-                  onsetup={(item) => (resourceSetupVpn = item)}
-                  onremove={(item) => (vpnToRemove = item)}
+                  onroutes={(item) => dialogs.openRoutes(item)}
+                  onlogs={(item) => dialogs.openLogs(item)}
+                  ondebug={(item) => dialogs.openDiagnostics(item)}
+                  onconfigure={(item) => (dialogs.vpnToConfigure = item)}
+                  onorganize={(item) => (dialogs.vpnToOrganize = item)}
+                  onsetup={(item) => (dialogs.resourceSetupVpn = item)}
+                  onremove={(item) => (dialogs.vpnToRemove = item)}
                   onservicesave={saveFavoriteService}
                   onserviceremove={removeFavoriteService}
                   onservicetest={testFavoriteService}
@@ -1449,7 +1364,7 @@
               <div class="empty-mark"><Network size={25} /></div>
               <h3>{t('page_empty_title')}</h3>
               <p>{t('page_empty_description')}</p>
-              <button class="button" disabled={dashboard.connectionActionsBusy} onclick={() => (showWizard = true)}>{t('page_add_first')}</button>
+              <button class="button" disabled={dashboard.connectionActionsBusy} onclick={() => (dialogs.showWizard = true)}>{t('page_add_first')}</button>
             </div>
           {/if}
         {:else if dashboard.prerequisites}
@@ -1463,8 +1378,8 @@
               onsetup={setupSingBoxService}
               onstop={stopSingBoxService}
               onuninstall={uninstallSingBoxService}
-              onlogs={() => (showServiceLogs = true)}
-              onoverlaps={() => (routeOverlapDialogOpen = true)}
+              onlogs={() => (dialogs.showServiceLogs = true)}
+              onoverlaps={() => (dialogs.routeOverlapDialogOpen = true)}
             />
           </div>
         {/if}
@@ -1473,122 +1388,33 @@
   </main>
 </div>
 
-{#if routeReview}
-  <RouteChangeReviewDialog
-    review={routeReview}
-    force={routeReviewForce}
-    busy={dashboard.connectionActionsBusy}
-    onclose={() => (routeReview = null)}
-    onconfirm={() => performRouteApply(routeReviewForce, routeReview!)}
-    onhistory={() => { routeReview = null; routingHistoryOpen = true; }}
-  />
-{/if}
-
-{#if routingHistoryOpen}
-  <RoutingHistoryDialog
-    {client}
-    onclose={() => (routingHistoryOpen = false)}
-    onrestored={routingRevisionRestored}
-  />
-{/if}
-
-{#if selectedVpn}
-  <RouteDialog
-    vpn={selectedVpn}
-    vpns={dashboard.vpns}
-    localNetworks={dashboard.localNetworks}
-    {client}
-    initialRoute={routeCandidate}
-    onclose={closeRouteDialog}
-    onsaved={routeSaved}
-  />
-{/if}
-
-{#if routeOverlapDialogOpen}
-  <RouteOverlapDialog
-    overlaps={dashboard.routeOverlaps}
-    vpns={dashboard.vpns}
-    busy={dashboard.connectionActionsBusy}
-    canApply={dashboard.singBoxServiceReady}
-    onclose={() => (routeOverlapDialogOpen = false)}
-    onedit={editOverlappingRoutes}
-    onapply={applyRoutesFromOverlapDialog}
-  />
-{/if}
-
-{#if debugSessionVpn}
-  {#key debugSessionVpn.id}
-    <DiagnosticsDialog
-      vpn={debugSessionVpn}
-      {client}
-      open={diagnosticsOpen}
-      initialDestination={diagnosticPrefill?.destination ?? ''}
-      initialPort={diagnosticPrefill?.port ?? null}
-      onclose={() => (diagnosticsOpen = false)}
-      onaction={handleDiagnosticAction}
-    />
-  {/key}
-{/if}
-
-{#if vpnToRemove}
-  <RemoveVpnDialog
-    vpn={vpnToRemove}
-    busy={dashboard.vpnActionBusy(vpnToRemove.id)}
-    onclose={() => (vpnToRemove = null)}
-    onconfirm={removeVpn}
-  />
-{/if}
-
-{#if vpnToOrganize}
-  <ConnectionOrganizationDialog
-    vpn={vpnToOrganize}
-    groups={dashboard.organizationGroups.map((group) => group.name)}
-    busy={dashboard.organizationBusy}
-    onclose={() => (vpnToOrganize = null)}
-    onsave={(favorite, group) => vpnToOrganize && saveOrganization(vpnToOrganize, favorite, group)}
-  />
-{/if}
-
-{#if groupManagerOpen}
-  <ConnectionGroupManager
-    groups={dashboard.organizationGroups}
-    connections={dashboard.vpns}
-    busy={dashboard.organizationBusy || dashboard.connectionActionsBusy || Boolean(confirmation)}
-    onclose={() => (groupManagerOpen = false)}
-    onrename={renameGroup}
-    onremove={clearGroup}
-    onmembership={updateGroupMembership}
-  />
-{/if}
-
-{#if vpnToConfigure}
-  {@const configurationDriver = dashboard.drivers.find((driver) => driver.kind === vpnToConfigure?.driver)}
-  {#if configurationDriver}
-    <ConnectionSettingsDialog
-      vpn={vpnToConfigure}
-      driver={configurationDriver}
-      {client}
-      onclose={() => (vpnToConfigure = null)}
-      onsaved={configurationSaved}
-    />
-  {/if}
-{/if}
-
-{#if showServiceLogs}
-  <ServiceLogsDialog {client} onclose={() => (showServiceLogs = false)} />
-{/if}
-
-{#if logVpnName}
-  <ComposeLogsDialog
-    vpnName={logVpnName}
-    {client}
-    reason={logReason}
-    onclose={() => {
-      logVpnName = '';
-      logReason = '';
-    }}
-  />
-{/if}
+<DialogHost
+  {client}
+  {dashboard}
+  {dialogs}
+  {preferences}
+  themePreference={currentThemePreference}
+  {savingPreferences}
+  {settingsFailure}
+  handlers={{
+    applyReviewedRoutes: (force, review) => void performRouteApply(force, review),
+    routingRevisionRestored,
+    routeSaved,
+    applyRoutesFromOverlaps: applyRoutesFromOverlapDialog,
+    diagnosticAction: handleDiagnosticAction,
+    removeVpn,
+    saveOrganization,
+    renameGroup,
+    clearGroup,
+    updateGroupMembership,
+    configurationSaved,
+    vpnCreated,
+    connectionsImported: (operation) => void connectionsImported(operation),
+    saveApplicationPreferences: (nextPreferences, nextTheme) => void saveApplicationPreferences(nextPreferences, nextTheme),
+    prepareApplicationUninstall,
+    closeApplicationSettings: () => { dialogs.settingsOpen = false; settingsFailure = ''; }
+  }}
+/>
 
 <style>
   .operation-banners { position: fixed; right: 1.2rem; bottom: 1.2rem; z-index: 70; display: grid; gap: 0.55rem; width: min(24rem, calc(100vw - 2.4rem)); }
@@ -1674,100 +1500,3 @@
   @media (max-width: 640px) { .connection-list { padding: 1.25rem 0.85rem; } .overview-actions { flex-wrap: wrap; } .overview-actions small { width: 100%; } .status-filters { max-width: 100%; overflow-x: auto; } }
   @media (max-width: 520px) { .organization-toolbar-actions { display: grid; grid-template-columns: minmax(0, 1fr); } .manage-groups { width: 100%; } }
 </style>
-
-{#if showWizard || resourceSetupVpn}
-  <ConnectionWizard
-    {client}
-    drivers={dashboard.drivers}
-    resumeVpn={resourceSetupVpn}
-    onclose={() => { showWizard = false; resourceSetupVpn = null; }}
-    oncreated={vpnCreated}
-  />
-{/if}
-
-{#if transferMode}
-  <ConnectionTransferDialog
-    mode={transferMode}
-    vpns={dashboard.vpns}
-    {client}
-    onclose={() => (transferMode = null)}
-    onimported={(operation) => void connectionsImported(operation)}
-  />
-{/if}
-
-{#if dashboard.challenge}
-  <!-- Keyed, so a challenge replaced underneath gets a fresh dialog rather than one
-       still showing what the operator did with the previous request. -->
-  {#key dashboard.challenge.id}
-    <AuthChallengeDialog
-      challenge={dashboard.challenge}
-      {client}
-      onclose={(cancelled) => {
-        if (cancelled && dashboard.vpnOperations[dashboard.challenge?.client ?? '']) {
-          dashboard.interruptedVpnOperations = {
-            ...dashboard.interruptedVpnOperations,
-            [dashboard.challenge?.client ?? '']: true
-          };
-        }
-        dashboard.hiddenChallenge = dashboard.challenge?.id ?? null;
-        dashboard.challenge = null;
-      }}
-    />
-  {/key}
-{/if}
-
-{#if dashboard.certificateChallenge}
-  {#key dashboard.certificateChallenge.id}
-    <GatewayCertificateDialog
-      challenge={dashboard.certificateChallenge}
-      {client}
-      onclose={(cancelled) => {
-        if (cancelled && dashboard.vpnOperations[dashboard.certificateChallenge?.client ?? '']) {
-          dashboard.interruptedVpnOperations = {
-            ...dashboard.interruptedVpnOperations,
-            [dashboard.certificateChallenge?.client ?? '']: true
-          };
-        }
-        dashboard.hiddenChallenge = dashboard.certificateChallenge?.id ?? null;
-        dashboard.certificateChallenge = null;
-      }}
-    />
-  {/key}
-{/if}
-
-{#if confirmation}
-  <ConfirmationDialog
-    eyebrow={confirmation.eyebrow}
-    title={confirmation.title}
-    message={confirmation.message}
-    confirmLabel={confirmation.confirmLabel}
-    danger={confirmation.danger}
-    onclose={() => (confirmation = null)}
-    onconfirm={acceptConfirmation}
-  />
-{/if}
-
-{#if aboutOpen}
-  <AboutDialog
-    applicationVersion={dashboard.systemInfo?.application_version ?? 'dev'}
-    apiVersion={dashboard.systemInfo?.api_version ?? 'v1'}
-    buildChannel={dashboard.systemInfo?.build_channel ?? 'development'}
-    sourceCommit={dashboard.systemInfo?.source_commit ?? null}
-    buildTarget={dashboard.systemInfo?.build_target ?? null}
-    packageFormat={dashboard.systemInfo?.package_format ?? 'checkout'}
-    onclose={() => (aboutOpen = false)}
-  />
-{/if}
-
-{#if settingsOpen && preferences}
-  <ApplicationSettingsDialog
-    {preferences}
-    themePreference={currentThemePreference}
-    busy={savingPreferences}
-    blocked={Boolean(confirmation)}
-    error={settingsFailure}
-    onclose={() => { settingsOpen = false; settingsFailure = ''; }}
-    onsave={(nextPreferences, nextTheme) => void saveApplicationPreferences(nextPreferences, nextTheme)}
-    onprepareuninstall={prepareApplicationUninstall}
-  />
-{/if}

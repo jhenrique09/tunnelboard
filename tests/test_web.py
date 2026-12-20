@@ -333,7 +333,9 @@ class IntegratedWebServerTestCase(unittest.TestCase):
         dialog = (
             root / "web/src/lib/components/GatewayCertificateDialog.svelte"
         ).read_text(encoding="utf-8")
-        page = (root / "web/src/routes/+page.svelte").read_text(encoding="utf-8")
+        host = (root / "web/src/lib/components/DialogHost.svelte").read_text(
+            encoding="utf-8"
+        )
 
         self.assertIn("t('certificate_title')", dialog)
         self.assertIn("t('certificate_trust')", dialog)
@@ -342,8 +344,8 @@ class IntegratedWebServerTestCase(unittest.TestCase):
         self.assertIn("grid-template-columns: 1rem minmax(0, 1fr)", dialog)
         self.assertIn("min-height: 1rem", dialog)
         self.assertIn("confirmGatewayCertificate", dialog)
-        self.assertIn("GatewayCertificateDialog", page)
-        self.assertNotIn("suggestedFingerprint", page)
+        self.assertIn("GatewayCertificateDialog", host)
+        self.assertNotIn("suggestedFingerprint", host)
 
     def test_gateway_certificate_pin_is_internal_and_preserved_by_connection_edits(self):
         root = Path(__file__).resolve().parent.parent
