@@ -97,12 +97,15 @@ func WindowsRegistrationCommands(executable, owner string, installed bool) [][]s
 	}
 }
 
-func WindowsACLCommands(serviceSID, executableDirectory, stateDirectory, logDirectory string) [][]string {
+// WindowsACLCommands grants the service SID read and execute on its program
+// directory, which inherits the administrator-only Program Files security. The
+// state and log directories under ProgramData receive a protected DACL from
+// state.ProtectDirectory instead, because icacls /grant:r only adds an entry
+// beside the inherited ones that let every user read and create files.
+func WindowsACLCommands(serviceSID, executableDirectory string) [][]string {
 	principal := "*" + serviceSID
 	return [][]string{
 		{`C:\Windows\System32\icacls.exe`, executableDirectory, "/grant:r", principal + ":(OI)(CI)RX"},
-		{`C:\Windows\System32\icacls.exe`, stateDirectory, "/grant:r", principal + ":(OI)(CI)F"},
-		{`C:\Windows\System32\icacls.exe`, logDirectory, "/grant:r", principal + ":(OI)(CI)F"},
 	}
 }
 

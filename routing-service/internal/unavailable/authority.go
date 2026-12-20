@@ -145,6 +145,13 @@ func (authority *Authority) readLocked() error {
 	if certificateError != nil || keyError != nil {
 		return errors.New("the unavailable-page authority is incomplete")
 	}
+	// A file anyone but the service could have planted is never used: on
+	// Windows a standard user could create this directory before the service.
+	for _, name := range []string{authorityCertificateFile, authorityKeyFile} {
+		if err := state.RequireTrustedOwner(filepath.Join(authority.directory, name)); err != nil {
+			return fmt.Errorf("the unavailable-page authority is not trusted: %w", err)
+		}
+	}
 	certificateBlock, _ := pem.Decode(certificatePEM)
 	keyBlock, _ := pem.Decode(keyPEM)
 	if certificateBlock == nil || keyBlock == nil || certificateBlock.Type != "CERTIFICATE" || keyBlock.Type != "PRIVATE KEY" {
@@ -224,7 +231,7 @@ func (authority *Authority) installLocked(keyPEM, certificatePEM []byte) error {
 		return err
 	}
 	defer os.RemoveAll(staging)
-	if err := protectDirectory(staging); err != nil {
+	if err := state.ProtectDirectory(staging, state.ServiceOnly); err != nil {
 		return err
 	}
 	if err := state.AtomicWrite(filepath.Join(staging, authorityKeyFile), keyPEM, 0o600); err != nil {

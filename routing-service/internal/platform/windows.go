@@ -546,6 +546,12 @@ func InstallService(options InstallOptions) (resultErr error) {
 	} else if err := refuseUnownedTargets(layout.ServiceExecutable, layout.SingBoxExecutable); err != nil {
 		return err
 	}
+	// ProgramData lets every user create and read subdirectories. Replace the
+	// inherited security before anything privileged is written, so a directory a
+	// standard user created in advance loses that user's ownership and access.
+	if err := protectWindowsDirectories(layout); err != nil {
+		return fmt.Errorf("protect the routing service directories: %w", err)
+	}
 	transaction, err := install.BeginFileTransaction(
 		filepath.Join(filepath.Dir(layout.Marker), ".transactions"),
 		layout.ServiceExecutable,
@@ -605,21 +611,31 @@ func InstallService(options InstallOptions) (resultErr error) {
 	if err != nil {
 		return errors.New("the routing service SID could not be resolved")
 	}
-	for _, command := range install.WindowsACLCommands(
-		serviceSID,
-		filepath.Dir(layout.ServiceExecutable),
-		filepath.Dir(layout.Marker),
-		filepath.Dir(layout.ServiceLog),
-	) {
+	for _, command := range install.WindowsACLCommands(serviceSID, filepath.Dir(layout.ServiceExecutable)) {
 		if err := windowsChecked(command[0], command[1:]...); err != nil {
 			return err
 		}
+	}
+	// Now that the service SID exists, grant it in the protected DACLs.
+	if err := protectWindowsDirectories(layout); err != nil {
+		return fmt.Errorf("protect the routing service directories: %w", err)
 	}
 	start := install.WindowsStartCommand()
 	if err := windowsChecked(start[0], start[1:]...); err != nil {
 		return err
 	}
 	return waitForService(layout, marker, 20*time.Second)
+}
+
+// protectWindowsDirectories gives the state and log directories a protected
+// DACL for SYSTEM, Administrators and the service, owned by Administrators.
+func protectWindowsDirectories(layout Layout) error {
+	for _, directory := range []string{filepath.Dir(layout.Marker), filepath.Dir(layout.ServiceLog)} {
+		if err := state.ProtectDirectory(directory, state.AdministratorsAndService); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func verifyAuthenticode(path string) error {
@@ -992,6 +1008,11 @@ func (serviceRuntime *scmService) Execute(_ []string, requests <-chan svc.Change
 	// explicitly, because there it is the signal that ends that goroutine rather
 	// than cleanup after it.
 	defer cancel()
+	// Re-apply the protected security on every start, in case an update or a
+	// repair recreated a directory with the inherited ProgramData entries.
+	if err := protectWindowsDirectories(DefaultLayout()); err != nil {
+		return windowsServiceExit(err, 1003)
+	}
 	if err := serviceRuntime.engine.Initialize(ctx); err != nil {
 		return windowsServiceExit(err, 1001)
 	}

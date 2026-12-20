@@ -45,8 +45,8 @@ func TestWindowsCommandsAreLocalAndFixed(t *testing.T) {
 }
 
 func TestWindowsACLCommandsGrantOnlyTheServiceSID(t *testing.T) {
-	commands := WindowsACLCommands("S-1-5-80-1", `C:\Program Files\TunnelBoard\RoutingService`, `C:\ProgramData\TunnelBoard\RoutingService`, `C:\ProgramData\TunnelBoard\Logs`)
-	if len(commands) != 3 {
+	commands := WindowsACLCommands("S-1-5-80-1", `C:\Program Files\TunnelBoard\RoutingService`)
+	if len(commands) != 1 {
 		t.Fatalf("unexpected ACL commands: %#v", commands)
 	}
 	for index, command := range commands {

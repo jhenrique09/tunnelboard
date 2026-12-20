@@ -812,3 +812,20 @@ func TestAnUnusableAuthorityIsSetAsideAndRecreated(t *testing.T) {
 		})
 	}
 }
+
+func TestTheAuthorityDirectoryIsPrivateAfterCreation(t *testing.T) {
+	directory := filepath.Join(t.TempDir(), "unavailable-page")
+	if err := os.MkdirAll(directory, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewAuthority(directory, nil).Certificate(true); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS != "windows" && info.Mode().Perm()&0o077 != 0 {
+		t.Fatalf("a pre-created authority directory kept its permissions: %v", info.Mode())
+	}
+}
