@@ -865,9 +865,6 @@ class FakeContainerService:
         self.calls.append(("is_running", client.name))
         return self.running
 
-    def stop_named(self, settings, client):
-        return self.stop(settings, client)
-
     def stop_named_many(self, settings, clients):
         names = tuple(client.name for client in clients)
         self.calls.append(("stop_many", names))

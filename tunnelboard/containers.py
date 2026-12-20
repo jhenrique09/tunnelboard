@@ -735,27 +735,13 @@ class ContainerService:
                 running.append(client.name)
         return tuple(running)
 
-    def stop_named(self, settings: Settings, client: Client) -> None:
-        """Stop the exact configured name without trusting its image contents.
+    def stop_named_many(self, settings: Settings, clients: Sequence[Client]) -> None:
+        """Stop configured container names together without inspecting their images.
 
         This intentionally supports containers left on an older or locally modified
-        driver image. It never enters the container or sends it credentials; those
+        driver image. It never enters the containers or sends them credentials; those
         operations retain their stricter image and Compose-project identity checks.
         """
-
-        self.invalidate_runtime_cache()
-        self._invalidate_socks_probe(client)
-        self.remove_diagnostic_containers(settings, client)
-        runtime = self.runtime_resolver(settings.container_runtime)
-        name = f"tunnelboard-{client.name}"
-        result = self.runner(runtime.stop_command(name))
-        if result.returncode != 0:
-            raise TunnelBoardError(
-                (result.stderr or result.stdout or f"could not stop {name}").strip()
-            )
-
-    def stop_named_many(self, settings: Settings, clients: Sequence[Client]) -> None:
-        """Stop configured container names together without inspecting their images."""
 
         selected = tuple(clients)
         if not selected:

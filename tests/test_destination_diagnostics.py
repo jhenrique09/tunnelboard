@@ -39,6 +39,7 @@ def client(name="customer-a", *, domains=(), subnets=(), aliases=(), internal_dn
         routes=(),
         test_hosts=(),
         databases=(),
+        services=(),
         internal_dns=internal_dns,
         socks_port=1081,
     )

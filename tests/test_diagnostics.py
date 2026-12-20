@@ -455,7 +455,7 @@ class DiagnosticCleanupTestCase(unittest.TestCase):
 
     def test_stopping_by_name_removes_diagnostics_containers_first(self):
         self.fake.listed = "tunnelboard-diag-alpha-0123abcd\n"
-        self.containers.stop_named(self.settings, self.client)
+        self.containers.stop_named_many(self.settings, (self.client,))
         kinds = [command[1] for command in self.fake.commands]
         self.assertEqual(kinds, ["ps", "rm", "stop"])
 

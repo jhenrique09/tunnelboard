@@ -1316,7 +1316,7 @@ def client_routing_domains(client: Client) -> tuple[str, ...]:
             ipaddress.ip_address(database.host)
         except ValueError:
             domains.add(database.host)
-    for service in getattr(client, "services", ()):
+    for service in client.services:
         if is_ip_address(service.host):
             continue
         if service_route_is_covered(service.host, client.domains, client.subnets):
@@ -3311,7 +3311,7 @@ def command_test(settings: Settings, name: str) -> None:
                 failures.append(f"{database.name} TCP {address}:{database.port}: {error}")
         if not connected and not addresses:
             failures.append(f"{database.name}: no address available for TCP test")
-    for service in getattr(client, "services", ()):
+    for service in client.services:
         try:
             _test_tcp(client, service.name, service.host, service.port)
         except (OSError, TunnelBoardError):

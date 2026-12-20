@@ -599,7 +599,7 @@ class ContainerServiceTestCase(unittest.TestCase):
             with self.assertRaisesRegex(TunnelBoardError, "did not stop"):
                 service.wait_stopped(settings, (client,), timeout=0.05, interval=0.01)
 
-    def test_stop_named_accepts_an_old_or_locally_modified_image(self):
+    def test_stop_named_many_accepts_an_old_or_locally_modified_image(self):
         with tempfile.TemporaryDirectory() as temporary:
             settings, client = self.make_settings(temporary)
             runner = RecordingRunner()
@@ -607,7 +607,7 @@ class ContainerServiceTestCase(unittest.TestCase):
 
             ContainerService(
                 runner, lambda _preference: runtime
-            ).stop_named(settings, client)
+            ).stop_named_many(settings, (client,))
 
             self.assertEqual(runner.calls, [["docker", "stop", "tunnelboard-alpha"]])
             self.assertEqual(
@@ -615,7 +615,7 @@ class ContainerServiceTestCase(unittest.TestCase):
                 ["label=app.tunnelboard.diagnostics=alpha", "--format", "{{.Names}}"],
             )
 
-    def test_stop_named_surfaces_the_runtime_failure(self):
+    def test_stop_named_many_surfaces_the_runtime_failure(self):
         with tempfile.TemporaryDirectory() as temporary:
             settings, client = self.make_settings(temporary)
             runner = RecordingRunner(
@@ -630,7 +630,7 @@ class ContainerServiceTestCase(unittest.TestCase):
             with self.assertRaisesRegex(TunnelBoardError, "container stop failed"):
                 ContainerService(
                     runner, lambda _preference: runtime
-                ).stop_named(settings, client)
+                ).stop_named_many(settings, (client,))
 
     def test_multiple_configured_names_are_stopped_in_one_runtime_request(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -1211,7 +1211,6 @@ class ContainerServiceTestCase(unittest.TestCase):
                 "stop": lambda: service.stop(settings, client),
                 "restart": lambda: service.restart(settings, client),
                 "remove": lambda: service.remove(settings, client),
-                "stop_named": lambda: service.stop_named(settings, client),
                 "stop_named_many": lambda: service.stop_named_many(settings, (client,)),
                 "runtime_availability": lambda: service.runtime_availability(settings),
             }
