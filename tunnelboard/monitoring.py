@@ -43,6 +43,39 @@ class VpnTransition:
     kind: str
 
 
+# Observations that count as a failure. A stopped connection is not failing, and a
+# connection that is connecting, waiting for a sign-in, or answering to a name it
+# cannot prove is neither failing nor healthy, so it keeps the count it had.
+FAILURE_STATUSES = frozenset({"failed", "degraded", "unknown"})
+
+
+def _consecutive_failures(status: str, previous: "VpnState | None") -> int:
+    if status in {"connected", "stopped"}:
+        return 0
+    prior = previous.consecutive_failures if previous is not None else 0
+    return prior + 1 if status in FAILURE_STATUSES else prior
+
+
+def _persisted_values(state: "VpnState") -> tuple[object, ...]:
+    """The stored columns of a state, except the time it was written.
+
+    `error` is never stored, so it is not compared either.
+    """
+    return (
+        state.status,
+        state.health,
+        int(state.socks_reachable),
+        state.container_started_at,
+        state.connected_since,
+        state.last_healthy_at,
+        state.last_disconnected_at,
+        state.consecutive_failures,
+        state.restart_count,
+        state.operator_error_code,
+        "{}" if state.operator_error_code else None,
+    )
+
+
 class VpnStateStore:
     def __init__(self, path: Path) -> None:
         self.path = path.resolve()
@@ -132,7 +165,7 @@ class VpnStateStore:
             if (not connected and was_connected) or reconnected_between_observations
             else previous.last_disconnected_at if previous else None
         )
-        failures = 0 if connected else (previous.consecutive_failures + 1 if previous else 1)
+        failures = _consecutive_failures(observation.status, previous)
         error = " ".join((observation.error or "").splitlines())[:500] or None
         operator_error_code = (
             f"driver.error.{observation.error_code}"
@@ -160,48 +193,15 @@ class VpnStateStore:
             operator_error_arguments=operator_error_arguments,
             updated_at=now,
         )
-        with closing(self._connect()) as connection:
-            with connection:
-                connection.execute(
-                    """
-                    INSERT INTO vpn_state (
-                        client, status, health, socks_reachable, container_started_at,
-                        connected_since, last_healthy_at, last_disconnected_at,
-                        consecutive_failures, restart_count, error,
-                        operator_error_code, operator_error_arguments, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    ON CONFLICT(client) DO UPDATE SET
-                        status=excluded.status,
-                        health=excluded.health,
-                        socks_reachable=excluded.socks_reachable,
-                        container_started_at=excluded.container_started_at,
-                        connected_since=excluded.connected_since,
-                        last_healthy_at=excluded.last_healthy_at,
-                        last_disconnected_at=excluded.last_disconnected_at,
-                        consecutive_failures=excluded.consecutive_failures,
-                        restart_count=excluded.restart_count,
-                        error=excluded.error,
-                        operator_error_code=excluded.operator_error_code,
-                        operator_error_arguments=excluded.operator_error_arguments,
-                        updated_at=excluded.updated_at
-                    """,
-                    (
-                        client,
-                        observation.status,
-                        observation.health,
-                        int(observation.socks_reachable),
-                        observation.container_started_at,
-                        connected_since,
-                        last_healthy,
-                        last_disconnected,
-                        failures,
-                        observation.restart_count,
-                        None,
-                        operator_error_code,
-                        "{}" if operator_error_code else None,
-                        now,
-                    ),
-                )
+        # An observation that changes nothing is not written: a stopped connection
+        # is observed every few seconds and would otherwise rewrite its row each
+        # time. The returned state still carries this observation's time, which is
+        # what the dashboard shows as "updated"; the stored `updated_at` is the time
+        # of the last change. A connected connection still writes on every
+        # observation, because `last_healthy_at` records the last healthy one.
+        changed = previous is None or _persisted_values(previous) != _persisted_values(state)
+        if changed:
+            self._write(state)
         transition = None
         challenge_id = str((observation.challenge or {}).get("id", ""))
         if observation.status != "auth_required":
@@ -241,6 +241,50 @@ class VpnStateStore:
         elif was_connected and observation.status in {"degraded", "failed", "unknown"}:
             transition = VpnTransition("disconnected")
         return state, transition
+
+    def _write(self, state: VpnState) -> None:
+        with closing(self._connect()) as connection:
+            with connection:
+                connection.execute(
+                    """
+                    INSERT INTO vpn_state (
+                        client, status, health, socks_reachable, container_started_at,
+                        connected_since, last_healthy_at, last_disconnected_at,
+                        consecutive_failures, restart_count, error,
+                        operator_error_code, operator_error_arguments, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(client) DO UPDATE SET
+                        status=excluded.status,
+                        health=excluded.health,
+                        socks_reachable=excluded.socks_reachable,
+                        container_started_at=excluded.container_started_at,
+                        connected_since=excluded.connected_since,
+                        last_healthy_at=excluded.last_healthy_at,
+                        last_disconnected_at=excluded.last_disconnected_at,
+                        consecutive_failures=excluded.consecutive_failures,
+                        restart_count=excluded.restart_count,
+                        error=excluded.error,
+                        operator_error_code=excluded.operator_error_code,
+                        operator_error_arguments=excluded.operator_error_arguments,
+                        updated_at=excluded.updated_at
+                    """,
+                    (
+                        state.client,
+                        state.status,
+                        state.health,
+                        int(state.socks_reachable),
+                        state.container_started_at,
+                        state.connected_since,
+                        state.last_healthy_at,
+                        state.last_disconnected_at,
+                        state.consecutive_failures,
+                        state.restart_count,
+                        None,
+                        state.operator_error_code,
+                        "{}" if state.operator_error_code else None,
+                        state.updated_at,
+                    ),
+                )
 
     def expect_reconnections(self, clients: tuple[str, ...]) -> None:
         """Mark connections that route activation is about to stop and recreate."""
