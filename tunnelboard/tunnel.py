@@ -55,7 +55,7 @@ from .endpoints import (
 from .errors import TunnelBoardError
 from .localization import Message
 from .transport_exclusion import write_runtime_record
-from .images import expected_image_id, identify_container, record_store
+from .images import accepted_image_ids, identify_container, record_store
 from .runtime import RuntimeAdapter, resolve_runtime, runtime_command_timeout
 
 
@@ -235,7 +235,7 @@ class TunnelAdapter:
         self,
         runner: Runner = run_command,
         runtime_resolver: Callable[[str], RuntimeAdapter] = resolve_runtime,
-        release_image_ids: Mapping[str, str] | None = None,
+        release_image_ids: Mapping[str, str | tuple[str, ...]] | None = None,
     ) -> None:
         self.runner = runner
         self.runtime_resolver = runtime_resolver
@@ -284,7 +284,7 @@ class TunnelAdapter:
             document = json.loads(result.stdout)
         except json.JSONDecodeError:
             return identify_container(name, None, None, None)
-        expected = expected_image_id(
+        expected = accepted_image_ids(
             client.driver,
             record_store(settings.source.parent),
             self.release_image_ids,

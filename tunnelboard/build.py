@@ -114,9 +114,10 @@ def image_trust(
                 if runtime is not None
                 else None
             )
+            accepted = entry.accepted_image_ids
             provenance_matches = bool(
                 record
-                and record.get("image_id") == entry.image_id
+                and record.get("image_id") in accepted
                 and record.get("origin") == "bundled_release"
                 # The desktop version identifies the app, not the image. An
                 # app-only release can legitimately carry the exact same verified
@@ -125,18 +126,18 @@ def image_trust(
             )
             state = (
                 "trusted"
-                if present == entry.image_id and provenance_matches
+                if present in accepted and provenance_matches
                 else "absent"
                 if present is None and record is not None
                 else "unbuilt"
-                if present in {None, entry.image_id}
+                if present is None or present in accepted
                 else "replaced"
             )
             return ImageTrust(
                 driver.kind,
                 state,
                 reference,
-                entry.image_id,
+                present if present in accepted else entry.image_id,
                 record.get("built_at") if record else None,
                 origin="bundled_release",
                 release_version=entry.release_version,

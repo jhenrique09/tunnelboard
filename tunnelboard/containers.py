@@ -32,7 +32,8 @@ from .localization import Message
 from .images import (
     DIAGNOSTICS_IMAGE_KIND,
     ContainerIdentity,
-    expected_image_id,
+    accepted_image_ids,
+    normalize_image_id,
     identify_container,
     inspect_image_id,
     record_store,
@@ -204,7 +205,7 @@ def _split_inspection(document: object) -> tuple[dict, str | None, object]:
     image = document.get("image")
     return (
         state if isinstance(state, dict) else {},
-        image if isinstance(image, str) and image else None,
+        (normalize_image_id(image) or image) if isinstance(image, str) and image else None,
         document.get("labels"),
     )
 
@@ -341,7 +342,7 @@ class ContainerService:
         ] = prepare_runtime_configuration,
         clock: Callable[[], float] = time.monotonic,
         tunnel_adapter: TunnelAdapter | None = None,
-        release_image_ids: Mapping[str, str] | None = None,
+        release_image_ids: Mapping[str, str | tuple[str, ...]] | None = None,
     ) -> None:
         self.runner = runner
         self.runtime_resolver = runtime_resolver
@@ -641,7 +642,7 @@ class ContainerService:
         if result is None:
             return ContainerIdentity(name, "missing")
         _state, image_id, labels = parse_inspection(result.stdout)
-        expected = expected_image_id(
+        expected = accepted_image_ids(
             client.driver,
             record_store(settings.source.parent),
             self.release_image_ids,
@@ -793,13 +794,13 @@ class ContainerService:
 
         reference = diagnostics_image_reference()
         if self.release_image_ids is not None:
-            expected = expected_image_id(
+            expected = accepted_image_ids(
                 DIAGNOSTICS_IMAGE_KIND,
                 record_store(settings.source.parent),
                 self.release_image_ids,
             )
             present = inspect_image_id(runtime, self.runner, reference)
-            image_id = expected if expected is not None and present == expected else None
+            image_id = present if present is not None and present in expected else None
         else:
             trust = verify(
                 DIAGNOSTICS_IMAGE_KIND,
@@ -1033,7 +1034,7 @@ class ContainerService:
                 "unknown", None, False, None, 0, "runtime returned invalid state",
                 driver=client.driver,
             )
-        expected = expected_image_id(
+        expected = accepted_image_ids(
             client.driver,
             record_store(settings.source.parent),
             self.release_image_ids,

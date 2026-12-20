@@ -118,14 +118,16 @@ MAX_DRIVER_OPTIONS = 24
 NotificationSink = Callable[[str, str, str | None], None]
 
 
-def _release_image_ids(paths: ApplicationPaths) -> dict[str, str] | None:
+def _release_image_ids(paths: ApplicationPaths) -> dict[str, tuple[str, ...]] | None:
     """Load the immutable driver IDs required by a packaged application."""
     if not paths.bundled:
         return None
     from .embedded_images import parse_catalogue
 
     try:
-        return {kind: entry.image_id for kind, entry in parse_catalogue().items()}
+        return {
+            kind: entry.accepted_image_ids for kind, entry in parse_catalogue().items()
+        }
     except TunnelBoardError:
         # An invalid packaged trust root must never fall back to an older local
         # record. An empty authoritative map makes every container fail closed.

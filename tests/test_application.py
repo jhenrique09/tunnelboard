@@ -920,7 +920,7 @@ class TunnelBoardApplicationTestCase(unittest.TestCase):
 
         with patch(
             "tunnelboard.embedded_images.parse_catalogue",
-            return_value={"openvpn": SimpleNamespace(image_id=expected)},
+            return_value={"openvpn": SimpleNamespace(image_id=expected, accepted_image_ids=(expected,))},
         ):
             application = TunnelBoardApplication(
                 self.config,
@@ -928,8 +928,8 @@ class TunnelBoardApplicationTestCase(unittest.TestCase):
                 operation_executor=self.executor,
             )
 
-        self.assertEqual(application.containers.release_image_ids, {"openvpn": expected})
-        self.assertEqual(application.tunnels.release_image_ids, {"openvpn": expected})
+        self.assertEqual(application.containers.release_image_ids, {"openvpn": (expected,)})
+        self.assertEqual(application.tunnels.release_image_ids, {"openvpn": (expected,)})
 
     def test_bundled_facade_reports_verified_native_package_format(self):
         commit = "0123456789abcdef0123456789abcdef01234567"

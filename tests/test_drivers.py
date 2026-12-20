@@ -309,6 +309,23 @@ class ImageTrustTest(unittest.TestCase):
         self.assertTrue(result.trusted)
         self.assertIsNone(result.reason)
 
+    def test_podman_bare_content_ids_are_read_as_the_same_digest(self):
+        from tunnelboard.images import identify_container, normalize_image_id
+
+        self.store.record("base", BASE_DIGEST, layers=BASE_DIGEST)
+        self.store.record("openvpn", DIGEST, base_layers=BASE_DIGEST)
+        bare = DIGEST.removeprefix("sha256:")
+        self.assertTrue(trust(self.driver, self.store, self.runtime, self.runner(bare)).trusted)
+        self.assertEqual(normalize_image_id(bare), DIGEST)
+        self.assertIsNone(normalize_image_id("sha256:" + "a" * 63))
+        identity = identify_container(
+            "tunnelboard-alpha",
+            {"io.podman.compose.project": "tunnelboard-alpha"},
+            bare,
+            (DIGEST, OTHER_DIGEST),
+        )
+        self.assertTrue(identity.ours)
+
     def test_a_driver_built_on_another_base_is_not_trusted(self):
         # Its own content still matches, but the base under it is no longer the one
         # this machine trusts, so it is rebuilt rather than started.
