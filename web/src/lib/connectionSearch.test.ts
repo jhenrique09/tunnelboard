@@ -76,6 +76,18 @@ describe('connection search', () => {
     expect(organizedConnections(items, 'attention', new Set(['two']), new Set()).flatMap((group) => group.items).map((item) => item.id)).toEqual(['two']);
   });
 
+  it('keeps groups that differ only by accents apart, as the backend does', () => {
+    const items = [
+      vpn({ id: 'one', name: 'one', group: 'Café' }),
+      vpn({ id: 'two', name: 'two', group: 'Cafe' }),
+      vpn({ id: 'three', name: 'three', group: 'CAFE' })
+    ];
+    const sections = organizedConnections(items, 'all', new Set(), new Set());
+
+    expect(sections.map((section) => section.members.map((item) => item.id))).toEqual([['two', 'three'], ['one']]);
+    expect(new Set(sections.map((section) => section.key)).size).toBe(2);
+  });
+
   it('lists a favorite in Favorites and in its group, with full membership', () => {
     const items = [
       vpn({ id: 'one', name: 'one', favorite: true, group: 'Support' }),

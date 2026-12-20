@@ -5,7 +5,7 @@ export function normalizeGroupName(value: string): string {
   return value.trim().normalize('NFC');
 }
 
-function groupKey(value: string): string {
+export function groupKey(value: string): string {
   // The upper/lower round trip expands forms such as “ß” to “ss” and more
   // closely matches the Unicode case-folding enforced by the Python domain layer.
   return normalizeGroupName(value).toUpperCase().toLowerCase();
