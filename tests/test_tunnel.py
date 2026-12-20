@@ -282,6 +282,48 @@ class EndpointResolutionTest(unittest.TestCase):
             "should-be-ignored", [host for host, _, _ in profile_endpoints(profile)]
         )
 
+    def test_global_proto_port_and_rport_apply_wherever_they_appear(self):
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        profile = directory / "a.ovpn"
+        profile.write_text(
+            "client\nremote vpn.example.com\nremote 203.0.113.5 1195 udp # backup\n"
+            "proto tcp-client\nport 443\n",
+            encoding="utf-8",
+        )
+        self.assertEqual(
+            profile_endpoints(profile),
+            (("vpn.example.com", 443, "tcp"), ("203.0.113.5", 1195, "udp")),
+        )
+        profile.write_text("client\nrport 8443\nport 443\nremote vpn.example.com\n", encoding="utf-8")
+        self.assertEqual(profile_endpoints(profile), (("vpn.example.com", 8443, "udp"),))
+
+    def test_remotes_inside_connection_blocks_use_block_values_first(self):
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        profile = directory / "a.ovpn"
+        profile.write_text(
+            "client\nproto tcp\n"
+            "<connection>\nremote vpn.example.com 443\n</connection>\n"
+            "<connection>\nremote vpn.example.net\nproto udp\nport 1195\n</connection>\n"
+            "<ca>\nremote should-be-ignored 1\n</ca>\n",
+            encoding="utf-8",
+        )
+        self.assertEqual(
+            profile_endpoints(profile),
+            (("vpn.example.com", 443, "tcp"), ("vpn.example.net", 1195, "udp")),
+        )
+
+    def test_a_profile_with_remotes_only_in_connection_blocks_is_normalized(self):
+        from tunnelboard.core import normalize_openvpn_profile
+
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        profile = directory / "a.ovpn"
+        profile.write_text(
+            "client\n<connection>\nremote 203.0.113.5 443 tcp\n</connection>\n",
+            encoding="utf-8",
+        )
+        normalize_openvpn_profile(profile, directory / "out.ovpn", directory)
+        self.assertIn("remote 203.0.113.5 443 tcp", (directory / "out.ovpn").read_text())
+
     def test_a_profile_without_a_remote_is_refused(self):
         directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
         profile = directory / "a.ovpn"

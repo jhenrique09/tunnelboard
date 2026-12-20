@@ -1493,7 +1493,10 @@ def normalize_openvpn_profile(
     for line_number, raw_line in enumerate(original.splitlines(), start=1):
         stripped = raw_line.strip()
         if stripped.startswith("<") and not stripped.startswith("</") and stripped.endswith(">"):
-            inline_block = stripped[1:-1].strip().lower()
+            block = stripped[1:-1].strip().lower()
+            # A <connection> block holds directives, such as its own remote, that
+            # are read like global ones; every other block is inline content.
+            inline_block = None if block == "connection" else block
             output_lines.append(raw_line)
             continue
         if stripped.startswith("</") and stripped.endswith(">"):
