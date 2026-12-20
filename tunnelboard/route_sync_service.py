@@ -88,7 +88,8 @@ def _network(value: object, label: str) -> Network:
     try:
         return ipaddress.ip_network(value.strip(), strict=True)
     except ValueError as error:
-        raise TunnelBoardError(f"{label} must be a network: {error}") from error
+        # The parser's message repeats the value, and this can reach the desktop log.
+        raise TunnelBoardError(f"{label} must be a network") from error
 
 
 def _networks(values: Iterable[object], label: str) -> tuple[Network, ...]:
@@ -421,7 +422,8 @@ class RouteSyncService:
                     (
                         route
                         for route in client.routes
-                        if route.type == "network" and route.value == str(network)
+                        if route.type == "network"
+                        and ipaddress.ip_network(route.value, strict=False) == network
                     ),
                     None,
                 )

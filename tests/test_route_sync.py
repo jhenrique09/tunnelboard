@@ -78,6 +78,15 @@ class RoutesDocumentValidationTestCase(unittest.TestCase):
         offer = validate_routes_document(document, verify_fingerprint=False)
         self.assertEqual([str(item) for item in offer.offered], ["10.20.0.0/16"])
 
+    def test_wide_networks_overlapping_reserved_ranges_are_refused(self):
+        document = routes_document(["10.20.0.0/16"])
+        # Each starts outside a reserved range but contains one: loopback,
+        # link-local, multicast, and the IPv6 loopback.
+        wide = ["96.0.0.0/3", "160.0.0.0/3", "192.0.0.0/2", "::/3"]
+        document["networks"].extend(wide)
+        offer = validate_routes_document(document, verify_fingerprint=False)
+        self.assertEqual([str(item) for item in offer.offered], ["10.20.0.0/16"])
+
     def test_default_routes_mark_a_full_tunnel_and_are_never_offered(self):
         document = routes_document(["10.20.0.0/16"])
         document["networks"].extend(["0.0.0.0/1", "128.0.0.0/1"])
@@ -202,6 +211,26 @@ class ClassificationTestCase(unittest.TestCase):
         self.assertTrue(result.rows[0].declined)
         self.assertEqual(result.actionable_new, ())
 
+    def test_a_truncated_offer_never_withdraws(self):
+        clients = parsed(("alpha", 1, [
+            {"type": "network", "value": "10.1.0.0/16", "origin": VPN},
+            {"type": "network", "value": "172.31.0.0/16", "origin": VPN},
+        ]))
+        networks = [f"10.{index // 256}.{index % 256}.0/24" for index in range(256, 768)]
+        offer = OfferSnapshot(
+            state="ready",
+            sha256="a" * 64,
+            full_tunnel=False,
+            truncated=True,
+            networks=tuple(net(item) for item in networks),
+            covered=(),
+            pool=(),
+            infrastructure=(),
+        )
+        result = classify(offer, clients[0], clients)
+        self.assertNotIn(ROW_WITHDRAWN, rows_by_type(result))
+        self.assertIn("172.31.0.0/16", rows_by_type(result)[ROW_VPN_CURRENT])
+
     def test_ipv6_offers_are_classified(self):
         clients = parsed(("alpha", 1, [{"type": "network", "value": "fd00:10::/64", "origin": VPN}]))
         result = classify(snapshot(["fd00:10::/64", "fd00:20::/48"]), clients[0], clients)
@@ -281,6 +310,27 @@ class SaveTestCase(unittest.TestCase):
         events = self.service.store.events("alpha")
         self.assertEqual(events[0]["kind"], "route_sync.reviewed")
         self.assertNotIn("10.", json.dumps(events))
+
+    def test_removal_matches_the_network_not_its_spelling(self):
+        routes = [
+            {"type": "network", "value": "10.3.0.0/16"},
+            {"type": "network", "value": "FD00::/64", "origin": VPN},
+        ]
+        result = apply_sync_to_routes(routes, add=(), remove=(net("fd00::/64"),))
+        self.assertEqual(result, [{"type": "network", "value": "10.3.0.0/16"}])
+        with self.assertRaises(RouteSyncRejectedError):
+            apply_sync_to_routes(routes, add=(), remove=(net("10.3.0.0/16"),))
+
+    def test_rejections_carry_no_network_value(self):
+        from tunnelboard.route_sync import set_route_origin
+        from tunnelboard.route_sync_service import _network
+
+        with self.assertRaises(RouteSyncRejectedError) as raised:
+            set_route_origin([], net("10.99.0.0/16"), None)
+        self.assertNotIn("10.99", str(raised.exception))
+        with self.assertRaises(TunnelBoardError) as raised:
+            _network("10.99.0.1/16", "route")
+        self.assertNotIn("10.99", str(raised.exception))
 
     def test_stale_fingerprint_and_revision_are_rejected(self):
         with self.assertRaises(RouteSyncStaleError):

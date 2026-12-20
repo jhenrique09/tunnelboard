@@ -90,17 +90,28 @@ def offer_fingerprint(
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
 
+# Ranges the host never routes from an offer. A network overlapping any of them,
+# not only one starting inside it, is refused: 96.0.0.0/3 holds loopback, and
+# 192.0.0.0/2 holds multicast.
+_NEVER_ROUTED = (
+    ipaddress.ip_network("0.0.0.0/8"),
+    ipaddress.ip_network("127.0.0.0/8"),
+    ipaddress.ip_network("169.254.0.0/16"),
+    ipaddress.ip_network("224.0.0.0/4"),
+    ipaddress.ip_network("::/128"),
+    ipaddress.ip_network("::1/128"),
+    ipaddress.ip_network("fe80::/10"),
+    ipaddress.ip_network("ff00::/8"),
+)
+
+
 def _is_routable(network: Network) -> bool:
     """Reject what the host must never route from an offer, whatever the agent said."""
     if network.prefixlen == 0:
         return False
-    address = network.network_address
-    return not (
-        address.is_loopback
-        or address.is_link_local
-        or address.is_multicast
-        or address.is_unspecified
-        or network.overlaps(ipaddress.ip_network("0.0.0.0/8" if network.version == 4 else "::/128"))
+    return not any(
+        reserved.version == network.version and reserved.overlaps(network)  # type: ignore[arg-type]
+        for reserved in _NEVER_ROUTED
     )
 
 
@@ -466,9 +477,10 @@ def classify(
         inside = any(
             other.version == network.version and network.subnet_of(other) for other in top
         )
-        if inside or full_tunnel or empty_offer:
+        if inside or full_tunnel or empty_offer or offer.truncated:
             # A full tunnel still reaches every network, and an offer that empties at
-            # once is far more likely a suspended client than a withdrawal.
+            # once is far more likely a suspended client than a withdrawal. A
+            # truncated offer is incomplete, so absence from it proves nothing.
             rows.append(SyncRow(str(network), ROW_VPN_CURRENT, False))
             continue
         rows.append(SyncRow(str(network), ROW_WITHDRAWN, True))
@@ -551,6 +563,19 @@ def assert_manual_unchanged(before: Sequence[object], after: Sequence[object]) -
         )
 
 
+def _entry_network(entry: object) -> Network | None:
+    """The normalized network of a stored network or IP route, whatever its spelling."""
+    if not isinstance(entry, dict) or entry.get("type") not in {"network", "ip"}:
+        return None
+    value = entry.get("value")
+    if not isinstance(value, str):
+        return None
+    try:
+        return ipaddress.ip_network(value.strip(), strict=False)
+    except ValueError:
+        return None
+
+
 def apply_sync_to_routes(
     routes: list[object],
     *,
@@ -558,18 +583,26 @@ def apply_sync_to_routes(
     remove: Sequence[Network],
 ) -> list[object]:
     """VPN routes after = before + add − remove; manual routes unchanged, in order."""
-    remove_set = {str(item) for item in remove}
+    remove_set = set(remove)
     result: list[object] = []
+    removed = 0
     for entry in routes:
-        if is_vpn_entry(entry) and isinstance(entry, dict) and entry.get("value") in remove_set:
+        network = _entry_network(entry)
+        if network is not None and network in remove_set and is_vpn_entry(entry):
+            removed += 1
             continue
-        if not is_vpn_entry(entry) and isinstance(entry, dict) and entry.get("value") in remove_set:
-            raise RouteSyncRejectedError("only routes from the VPN can be removed by synchronization")
         result.append(entry)
-    present = {
-        str(ipaddress.ip_network(entry["value"]))
+    remaining = {
+        network
         for entry in result
-        if isinstance(entry, dict) and entry.get("type") in {"network", "ip"} and isinstance(entry.get("value"), str)
+        if is_vpn_entry(entry) and (network := _entry_network(entry)) is not None
+    }
+    if removed < len(remove_set) or remaining & remove_set:
+        raise RouteSyncRejectedError(
+            "only routes from the VPN can be removed by synchronization"
+        )
+    present = {
+        str(network) for entry in result if (network := _entry_network(entry)) is not None
     }
     for network in add:
         text = str(network)
@@ -583,14 +616,13 @@ def apply_sync_to_routes(
 
 def set_route_origin(routes: list[object], network: Network, origin: str | None) -> list[object]:
     """Change only the origin of one exact network route; nothing else moves."""
-    text = str(network)
     result: list[object] = []
     found = False
     for entry in routes:
         if (
             isinstance(entry, dict)
             and entry.get("type") == "network"
-            and entry.get("value") == text
+            and _entry_network(entry) == network
         ):
             found = True
             updated = dict(entry)
@@ -606,7 +638,8 @@ def set_route_origin(routes: list[object], network: Network, origin: str | None)
             continue
         result.append(entry)
     if not found:
-        raise RouteSyncRejectedError(f"route {text} is not a network route of this connection")
+        # No network value: this message can reach the desktop log.
+        raise RouteSyncRejectedError("the route is not a network route of this connection")
     return result
 
 
