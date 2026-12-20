@@ -62,6 +62,25 @@ type InstallOptions struct {
 	CataloguePath  string
 }
 
+// ValidateWindowsOwnerSession refuses session 0 as a Windows installation owner
+// session (owner decision D19). Session 0 is where services run; an interactive
+// desktop user never logs on there, so 0 can only mean the caller failed to
+// resolve its session, and accepting it would leave the named pipe open to the
+// owner's processes in every session.
+func ValidateWindowsOwnerSession(sessionID uint32) error {
+	if sessionID == 0 {
+		return errors.New("the installation owner's desktop session is required")
+	}
+	return nil
+}
+
+// WindowsPipeSessionAllowed reports whether a named-pipe client's session is the
+// installation owner's. A marker without a session, written by an older
+// release, matches no client: the operator updates the service, which records it.
+func WindowsPipeSessionAllowed(ownerSessionID, clientSessionID uint32) bool {
+	return ownerSessionID != 0 && clientSessionID == ownerSessionID
+}
+
 func ValidateInstallOptions(options InstallOptions) (install.Catalogue, error) {
 	if options.Owner == "" {
 		return install.Catalogue{}, errors.New("installation owner is required")

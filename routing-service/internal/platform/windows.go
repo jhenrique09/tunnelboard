@@ -563,6 +563,9 @@ func InstallService(options InstallOptions) (resultErr error) {
 	if err != nil || ownerSID.String() != options.Owner {
 		return errors.New("routing service owner SID is invalid")
 	}
+	if err := ValidateWindowsOwnerSession(options.OwnerSessionID); err != nil {
+		return err
+	}
 	catalogue, err := ValidateInstallOptions(options)
 	if err != nil {
 		return err
@@ -907,15 +910,13 @@ func verifyPipeClient(handle windows.Handle, owner string, sessionID uint32) err
 		if err != nil || user.User.Sid.String() != owner {
 			return errors.New("named-pipe client owner does not match the installation owner")
 		}
-		if sessionID != 0 {
-			var current uint32
-			var returned uint32
-			if err := windows.GetTokenInformation(token, windows.TokenSessionId, (*byte)(unsafe.Pointer(&current)), uint32(unsafe.Sizeof(current)), &returned); err != nil {
-				return err
-			}
-			if current != sessionID {
-				return errors.New("named-pipe client belongs to another desktop session")
-			}
+		var current uint32
+		var returned uint32
+		if err := windows.GetTokenInformation(token, windows.TokenSessionId, (*byte)(unsafe.Pointer(&current)), uint32(unsafe.Sizeof(current)), &returned); err != nil {
+			return err
+		}
+		if !WindowsPipeSessionAllowed(sessionID, current) {
+			return errors.New("named-pipe client belongs to another desktop session")
 		}
 		return nil
 	})

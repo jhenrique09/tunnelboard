@@ -60,3 +60,27 @@ func TestReadMarkerRequiresCurrentProtocolAndRegularFile(t *testing.T) {
 		t.Fatal("symlinked marker was accepted")
 	}
 }
+
+func TestWindowsOwnerSessionZeroIsRefusedAndNeverMatches(t *testing.T) {
+	if err := ValidateWindowsOwnerSession(0); err == nil {
+		t.Fatal("session 0 must be refused as the installation owner session")
+	}
+	if err := ValidateWindowsOwnerSession(1); err != nil {
+		t.Fatalf("an interactive session must be accepted: %v", err)
+	}
+	cases := []struct {
+		owner, client uint32
+		allowed       bool
+	}{
+		{owner: 2, client: 2, allowed: true},
+		{owner: 2, client: 3, allowed: false},
+		// A legacy marker without a session no longer disables the check.
+		{owner: 0, client: 0, allowed: false},
+		{owner: 0, client: 2, allowed: false},
+	}
+	for _, item := range cases {
+		if got := WindowsPipeSessionAllowed(item.owner, item.client); got != item.allowed {
+			t.Fatalf("WindowsPipeSessionAllowed(%d, %d) = %v", item.owner, item.client, got)
+		}
+	}
+}
