@@ -209,6 +209,12 @@ class Harness:
             ],
         }
         self.config.write_text(json.dumps(document), encoding="utf-8")
+        # The generated configuration carries the Clash API secret, created at
+        # random on first use; a fixed one keeps both transports' hashes equal.
+        secret = root / "data" / "runtime" / "sing-box" / "clash-api-secret"
+        secret.parent.mkdir(parents=True, mode=0o700)
+        secret.write_text("c" * 43 + "\n", encoding="ascii")
+        secret.chmod(0o600)
         self.runner = ReplayRunner(interface)
         tunnels = TunnelAdapter(
             self.runner,
@@ -242,10 +248,11 @@ class Harness:
                 base_url="http://127.0.0.1:8844",
             )
         else:
+            self.session = DesktopSession("s" * 43)
             self.bridge = DesktopBridge(
                 self.application,
                 owner="window-a",
-                session=DesktopSession("s" * 43),
+                session=self.session,
                 origin_checker=lambda: True,
             )
 
@@ -291,7 +298,7 @@ class Harness:
     def call(self, operation: str, **payload) -> dict:
         if self.transport == "bridge":
             response = self.bridge.invoke(
-                self.bridge.session_token, "request_12345678", operation, payload
+                self.session.token, "request_12345678", operation, payload
             )
             if not response["ok"]:
                 raise AssertionError(f"{operation} failed: {response}")
