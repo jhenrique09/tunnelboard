@@ -27,6 +27,7 @@ import {
   credentialLookupWarning,
   formatCountdown,
   groupActionCounts,
+  identityLabel,
   identityWarning,
   isBrowserSignIn,
   isContainerRunning,
@@ -414,6 +415,29 @@ describe('identityWarning', () => {
   it('says nothing about a container that is ours or absent', () => {
     expect(identityWarning(vpn('ours'))).toBeNull();
     expect(identityWarning(vpn('missing'))).toBeNull();
+  });
+});
+
+describe('identityLabel', () => {
+  const vpn = (container_identity: ContainerIdentity) =>
+    ({ container_identity }) as VpnSummary;
+
+  it('names each finding in a few words, for a one-line row', () => {
+    expect(identityLabel(vpn('foreign_image'))).toBe('Outdated image');
+    expect(identityLabel(vpn('foreign_project'))).toBe('Not created by TunnelBoard');
+    expect(identityLabel(vpn('unknown'))).toBe('Unidentified container');
+  });
+
+  it('is shorter than the explanation it stands for', () => {
+    for (const identity of ['foreign_image', 'foreign_project', 'unknown'] as const) {
+      expect((identityLabel(vpn(identity)) ?? '').length).toBeLessThanOrEqual(28);
+      expect((identityLabel(vpn(identity)) ?? '').length).toBeLessThan((identityWarning(vpn(identity)) ?? '').length);
+    }
+  });
+
+  it('says nothing about a container that is ours or absent', () => {
+    expect(identityLabel(vpn('ours'))).toBeNull();
+    expect(identityLabel(vpn('missing'))).toBeNull();
   });
 });
 

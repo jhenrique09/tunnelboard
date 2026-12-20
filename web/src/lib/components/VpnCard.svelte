@@ -8,6 +8,7 @@
   import {
     authPrompt,
     credentialLookupWarning,
+    identityLabel,
     identityWarning,
     isReconnecting,
     pendingOperatorSignIn
@@ -63,14 +64,21 @@
     return formatRelativeDuration(Math.max(0, Math.floor((now - new Date(timestamp).getTime()) / 1000)));
   }
 
+  // A row is one line: a container that is not the one TunnelBoard started shows a short
+  // label there, and the full explanation in the tooltip and the details panel.
   function statusCopy(): string {
     if (!runtimeAvailable) return t('card_runtime_stopped');
     if (operatorChallenge) return authPrompt(operatorChallenge);
     if (vpn.status === 'connected') return t('card_connected_for', { duration: elapsed(vpn.connected_since) });
-    if (identityWarning(vpn)) return identityWarning(vpn) ?? '';
+    if (identityLabel(vpn)) return identityLabel(vpn) ?? '';
     if (isReconnecting(vpn)) return formatMessage(vpn.driver_message_code, vpn.driver_message_arguments);
     if (vpn.operator_error_code) return formatMessage(vpn.operator_error_code, vpn.operator_error_arguments);
     return t(statusMessages[vpn.status] ?? 'status_unknown');
+  }
+
+  function statusDetail(): string {
+    const label = statusCopy();
+    return identityLabel(vpn) === label ? (identityWarning(vpn) ?? label) : label;
   }
 
   function routeCopy(): string {
@@ -108,7 +116,7 @@
       {#if vpn.favorite}<span class="favorite-mark" title={t('organization_favorite')}><Star size={11} strokeWidth={2} /></span>{/if}
       <small class="meta">{vpn.group ? `${vpn.group} · ${vpn.driver_label}` : vpn.driver_label}</small>
     </span>
-    <span class={['state-label', indicator.tone]} title={statusCopy()}>{statusCopy()}</span>
+    <span class={['state-label', indicator.tone]} title={statusDetail()}>{statusCopy()}</span>
     <small class="route-state" title={routeCopy()}>{routeCopy()}</small>
   </button>
 

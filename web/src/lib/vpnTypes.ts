@@ -210,6 +210,25 @@ export function identityWarning(vpn: VpnSummary): string | null {
   }
 }
 
+/**
+ * The same finding as `identityWarning`, short enough for a one-line connection row.
+ *
+ * The row names the condition and offers the fix as its button; the full sentence
+ * stays in the row's tooltip and in the details panel.
+ */
+export function identityLabel(vpn: VpnSummary): string | null {
+  switch (vpn.container_identity) {
+    case 'foreign_image':
+      return t('identity_foreign_image_short');
+    case 'foreign_project':
+      return t('identity_foreign_project_short');
+    case 'unknown':
+      return t('identity_unknown_short');
+    default:
+      return null;
+  }
+}
+
 export type CredentialSaveNotice = { name: string; outcome: 'saved' | 'failed' };
 
 /**

@@ -5,7 +5,7 @@
   import { FolderPlus, Play, RotateCw, ScrollText, Settings, Square, Stethoscope, Trash, X } from '@lucide/svelte';
   import type { FavoriteService, VpnSummary } from '#lib/api/types.ts';
   import type { ConnectionActions } from '#lib/connectionActions.ts';
-  import { authPrompt, healthLabel, isReconnecting, pendingOperatorSignIn } from '#lib/vpnTypes.ts';
+  import { authPrompt, healthLabel, identityWarning, isReconnecting, pendingOperatorSignIn } from '#lib/vpnTypes.ts';
   import { formatClockDuration, formatMessage, formatNumber, formatTime, t, type MessageId } from '#lib/i18n.ts';
   import FavoriteServiceDialog from './FavoriteServiceDialog.svelte';
   import { canCopyService, canOpenService, serviceAvailabilityMessage } from '#lib/favoriteServices.ts';
@@ -47,6 +47,7 @@
   function statusCopy(): string {
     if (!runtimeAvailable) return t('card_runtime_stopped');
     if (challenge) return authPrompt(challenge);
+    if (identityWarning(vpn)) return identityWarning(vpn) ?? '';
     if (isReconnecting(vpn)) return formatMessage(vpn.driver_message_code, vpn.driver_message_arguments);
     if (vpn.operator_error_code) return formatMessage(vpn.operator_error_code, vpn.operator_error_arguments);
     return t(statusMessages[vpn.status] ?? 'status_unknown');
