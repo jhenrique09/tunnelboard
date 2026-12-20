@@ -430,6 +430,50 @@ class DesktopApplicationTestCase(unittest.TestCase):
         application.instance.activate_existing.assert_not_called()
         self.assertIsNone(webview.created)
 
+    def test_a_second_launch_leaves_the_running_instance_staging_alone(self):
+        (self.root / "clients.example.json").write_text('{"clients": []}\n')
+        bundled = ApplicationPaths(
+            RuntimeEnvironment.BUNDLED, self.root, self.root / "appdata"
+        )
+        upload = bundled.staging / "desktop-uploads" / "in-progress"
+        upload.parent.mkdir(parents=True)
+        upload.write_bytes(b"partial")
+        application = DesktopApplication(
+            paths=bundled,
+            webview_loader=lambda: self.fail("a second launch must not load pywebview"),
+            instance_factory=FakeInstance,
+        )
+        application.instance = Mock()
+        application.instance.acquire.return_value = False
+
+        self.assertEqual(application.run(), 0)
+
+        application.instance.activate_existing.assert_called_once_with()
+        self.assertEqual(upload.read_bytes(), b"partial")
+
+    def test_the_first_launch_prepares_data_only_after_owning_the_instance(self):
+        (self.root / "clients.example.json").write_text('{"clients": []}\n')
+        bundled = ApplicationPaths(
+            RuntimeEnvironment.BUNDLED, self.root, self.root / "appdata"
+        )
+        order = []
+        application = DesktopApplication(
+            paths=bundled,
+            webview_loader=lambda: (_ for _ in ()).throw(TunnelBoardError("stop here")),
+            instance_factory=FakeInstance,
+        )
+        application.instance = Mock()
+        application.instance.acquire.side_effect = lambda: (
+            order.append(("acquire", bundled.config.exists())) or True
+        )
+
+        with self.assertRaisesRegex(TunnelBoardError, "stop here"):
+            application.run()
+
+        self.assertEqual(order, [("acquire", False)])
+        self.assertTrue(bundled.config.is_file())
+        application.instance.close.assert_called_once_with()
+
     def test_development_documents_have_a_fresh_cache_key_for_each_process(self):
         first, _ = self.application(dev_url="http://127.0.0.1:5173/")
         second, _ = self.application(dev_url="http://127.0.0.1:5173/")

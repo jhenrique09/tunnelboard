@@ -700,6 +700,16 @@ class DesktopUploadStoreTestCase(unittest.TestCase):
 
             self.assertEqual(list(old.iterdir()), [])
 
+    def test_begin_recreates_a_staging_directory_removed_underneath_it(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            store = DesktopUploadStore(Path(temporary))
+            shutil.rmtree(store.root)
+
+            identifier = store.begin("profile.ovpn", 3, "profile")
+            store.append(identifier, base64.b64encode(b"abc").decode(), final=True)
+
+            self.assertEqual(store.consume(identifier), ("profile.ovpn", b"abc"))
+
     def test_clear_tolerates_removed_staging_directory(self):
         with tempfile.TemporaryDirectory() as temporary:
             store = DesktopUploadStore(Path(temporary))

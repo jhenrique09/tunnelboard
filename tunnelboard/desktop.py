@@ -372,11 +372,8 @@ class DesktopApplication:
         return localize(message(code), effective_locale(preference))
 
     def run(self) -> int:
-        if self.paths.bundled:
-            self.paths.initialize_data()
-        self.paths.webview_storage.mkdir(parents=True, exist_ok=True, mode=0o700)
-        if os.name != "nt":
-            self.paths.webview_storage.chmod(0o700)
+        # Own the instance before preparing data: initialize_data clears the
+        # staging directory, which a running instance may be uploading into.
         if not self.instance.acquire():
             if self.dev_url is not None:
                 print(
@@ -389,8 +386,13 @@ class DesktopApplication:
                 return 1
             self.instance.activate_existing()
             return 0
-        webview = self.webview_loader()
         try:
+            if self.paths.bundled:
+                self.paths.initialize_data()
+            self.paths.webview_storage.mkdir(parents=True, exist_ok=True, mode=0o700)
+            if os.name != "nt":
+                self.paths.webview_storage.chmod(0o700)
+            webview = self.webview_loader()
             self.application = self.application_factory(
                 self.config_path,
                 paths=self.paths,
