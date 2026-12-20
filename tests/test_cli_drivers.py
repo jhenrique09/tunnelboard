@@ -326,6 +326,56 @@ class ListingTest(unittest.TestCase):
             )
             self.assertEqual(_cli_auth_method("password"), "senha")
 
+    def test_host_tun_codes_exist_in_the_catalogue(self):
+        from types import SimpleNamespace
+
+        from tunnelboard.host_tun import UnsupportedProvider, host_tun_provider
+
+        catalogue = json.loads(
+            (Path(__file__).resolve().parent.parent / "tunnelboard/localization/catalogues/en.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        documents = [UnsupportedProvider("Plan9").inspect().to_dict()]
+        settings = SimpleNamespace(
+            source=Path("/nonexistent/clients.json"), install_path=Path("/nonexistent/config.json")
+        )
+        for system in ("Darwin", "Linux", "Windows"):
+            provider = host_tun_provider(settings, system=system, runner=lambda *_a, **_k: None)
+            provider._manager = SimpleNamespace(
+                inspect=lambda: (_ for _ in ()).throw(TunnelBoardError("not installed"))
+            )
+            documents.append(provider.inspect().to_dict())
+        for document in documents:
+            for key in ("label_code", "message_code", "remediation_code"):
+                if document[key] is not None:
+                    self.assertIn(document[key], catalogue, (document["kind"], key))
+
+    def test_the_manifest_hashes_the_bytes_settings_were_parsed_from(self):
+        from tunnelboard.core import generate, load_settings
+
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        config = directory / "clients.json"
+        config.write_text(
+            json.dumps(
+                {
+                    "sing_box": {
+                        "tun_address": "172.19.0.1/30",
+                        "public_dns": "https://1.1.1.1/dns-query",
+                        "clash_api": "127.0.0.1:9090",
+                    },
+                    "clients": [],
+                }
+            ),
+            encoding="utf-8",
+        )
+        settings = load_settings(config)
+        original = settings.source_sha256
+        config.write_text(config.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+        generate(settings, skip_host_checks=True)
+        manifest = json.loads((directory / "generated/manifest.json").read_text(encoding="utf-8"))
+        self.assertEqual(manifest["source_sha256"], original)
+
     def test_container_state_reads_the_runtime_inspect_output(self):
         from types import SimpleNamespace
 

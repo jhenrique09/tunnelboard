@@ -213,6 +213,8 @@ class Settings:
     transport_endpoint_exclusion: bool | None = None
     # Loopback address of the routing service's unavailable-destination page.
     unavailable_page: str = "127.0.0.1:9091"
+    # SHA-256 of the exact bytes these settings were parsed from.
+    source_sha256: str | None = None
 
 
 def require_object(value: Any, label: str) -> dict[str, Any]:
@@ -620,6 +622,7 @@ def _parse_settings(source: Path, content: bytes) -> Settings:
         clients=clients,
         transport_endpoint_exclusion=transport_endpoint_exclusion,
         unavailable_page=unavailable_page,
+        source_sha256=hashlib.sha256(content).hexdigest(),
     )
 
 
@@ -710,7 +713,6 @@ def parse_clients(items: list[Any]) -> tuple[Client, ...]:
     names: set[str] = set()
     indices: set[int] = set()
     ports: set[int] = set()
-    domain_owners: dict[str, str] = {}
     service_ids: set[str] = set()
     credential_references: set[str] = set()
     group_names: dict[str, str] = {}
@@ -946,11 +948,7 @@ def parse_clients(items: list[Any]) -> tuple[Client, ...]:
         domains = tuple(parsed_domains)
         if len(domains) != len(set(domains)):
             raise TunnelBoardError(f"{label}.domains contains duplicates")
-        for domain in domains:
-            previous = domain_owners.get(domain)
-            if previous:
-                raise TunnelBoardError(f"domain {domain} is assigned to both {previous} and {name}")
-            domain_owners[domain] = name
+        # The same domain on two clients is refused by validate_domain_overlap.
 
         dns_value = item.get("internal_dns")
         internal_dns: str | None = None
@@ -2292,7 +2290,10 @@ def generate(
         manifest = {
             "schema_version": 1,
             "source": settings.source.name,
-            "source_sha256": sha256_file(settings.source),
+            # The bytes the generated tree was built from: hashing the file now
+            # would vouch for an edit saved while generation ran.
+            "source_sha256": getattr(settings, "source_sha256", None)
+            or sha256_file(settings.source),
             "sing_box_version": settings.sing_box_version,
             "host_checks_passed": not skip_host_checks,
             "clients": [client.name for client in settings.clients],
@@ -2875,6 +2876,10 @@ def command_status(settings: Settings) -> None:
             state=_cli_value(provider.state),
         )
     )
+    # One adapter and the configured runtime for every connection: a fresh adapter
+    # per client resolved the runtime again each time, and a missing runtime fell
+    # back to "auto" instead of the configured preference.
+    adapter = _tunnel_adapter()
     for client in settings.clients:
         reachable = socks5_reachable("127.0.0.1", client.socks_port)
         print(
@@ -2882,12 +2887,18 @@ def command_status(settings: Settings) -> None:
                 "cli.status_connection",
                 name=client.name,
                 driver=client.driver,
-                container=_cli_container_state(container_state(client, runtime)),
+                container=_cli_container_state(
+                    container_state(client, runtime) if runtime is not None else "unknown"
+                ),
                 port=client.socks_port,
                 endpoint=_cli_value("reachable" if reachable else "unreachable"),
             )
         )
-        status = _tunnel_adapter().status(settings, client)
+        status = (
+            adapter.status(settings, client, runtime=runtime)
+            if runtime is not None
+            else adapter.status(settings, client)
+        )
         if status.observation is None:
             print(
                 _cli_text(
@@ -3102,10 +3113,11 @@ def command_driver_capabilities(kind: str) -> None:
 
 def command_host_tun(settings: Settings) -> None:
     info = host_tun_provider(settings).inspect()
+    document = info.to_dict()
     print(
         _cli_text(
             "cli.host_tun_provider",
-            label=_cli_text(f"host_tun.{info.kind.replace('-', '_')}.label"),
+            label=_cli_text(document["label_code"]),
             kind=info.kind,
         )
     )
@@ -3113,7 +3125,7 @@ def command_host_tun(settings: Settings) -> None:
         _cli_text(
             "cli.host_tun_state",
             state=info.state,
-            detail=_cli_text("host_tun.state." + info.state),
+            detail=_cli_text(document["message_code"]),
         )
     )
     print(
@@ -3140,8 +3152,8 @@ def command_host_tun(settings: Settings) -> None:
             else _cli_text("cli.no"),
         )
     )
-    if info.remediation:
-        print(_cli_text("cli.next_step", detail=_cli_text("host_tun.remediation")))
+    if document["remediation_code"]:
+        print(_cli_text("cli.next_step", detail=_cli_text(document["remediation_code"])))
     warning_code = info.details.get("resolver_warning_code")
     if isinstance(warning_code, str):
         print(_cli_text("cli.warning_indented", detail=_cli_text(warning_code)))
@@ -3209,7 +3221,9 @@ def command_shell(settings: Settings, name: str) -> None:
         interactive=sys.stdin.isatty() and sys.stdout.isatty(),
     )
     try:
-        run_process(arguments)
+        # The shell's exit status is the operator's last command, not a
+        # TunnelBoard failure.
+        run_process(arguments, check=False)
     finally:
         containers.remove_diagnostic_container(settings, container)
 
@@ -3299,7 +3313,7 @@ def command_test(settings: Settings, name: str) -> None:
                 failures.append(f"{database.name} TCP {address}:{database.port}: {error}")
         if not connected and not addresses:
             failures.append(f"{database.name}: no address available for TCP test")
-    for service in client.services:
+    for service in getattr(client, "services", ()):
         try:
             _test_tcp(client, service.name, service.host, service.port)
         except (OSError, TunnelBoardError):
