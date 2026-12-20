@@ -350,6 +350,7 @@
   "palette_title": "Paleta de comandos",
   "palette_navigation": "Ir para",
   "palette_show_details": "Mostrar detalhes",
+  "palette_no_results": "Nenhum comando encontrado",
   "card_uptime": "Tempo de conexão",
   "card_routes": "Rotas",
   "card_health": "Saúde",

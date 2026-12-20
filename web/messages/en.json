@@ -350,6 +350,7 @@
   "palette_title": "Command palette",
   "palette_navigation": "Go to",
   "palette_show_details": "Show details",
+  "palette_no_results": "No matching commands",
   "card_uptime": "Connection uptime",
   "card_routes": "Routes",
   "card_health": "Health",

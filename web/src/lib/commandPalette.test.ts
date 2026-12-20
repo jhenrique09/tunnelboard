@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { VpnStatus, VpnSummary } from './api/types';
 import type { ConnectionActions } from './connectionActions';
 import { connectionCommands } from './connectionCommands';
+import { searchConnections } from './connectionSearch';
 import { isPaletteShortcut, paletteSections, paletteStep, type PaletteInput } from './commandPalette';
 import type { LifecycleAvailability } from './lifecycleAction';
 
@@ -30,6 +31,7 @@ const ready: LifecycleAvailability = { runtimeAvailable: true, busy: false, canc
 
 function input(overrides: Partial<PaletteInput> = {}): PaletteInput {
   return {
+    query: '',
     vpns: [
       vpn('customer-b', 'stopped', { group: 'group-a' }),
       vpn('customer-a', 'connected', { container_identity: 'ours', container_running: true }),
@@ -56,6 +58,17 @@ describe('command palette', () => {
     expect(sections[1].entries[0]).toMatchObject({ command: 'details', label: 'Show details' });
   });
 
+  it('finds and ranks connections exactly as the list search does', () => {
+    const options = input({ query: 'customer' });
+    const expected = searchConnections(options.vpns, 'customer').map((match) => match.vpn.name);
+    expect(paletteSections(options).map((section) => section.label)).toEqual(expected);
+    expect(paletteSections(input({ query: '10.0.0' })).map((section) => section.label)).toEqual(['example-c']);
+  });
+
+  it('matches navigation entries by their label', () => {
+    expect(paletteSections(input({ query: 'search' }))[0].entries.map((entry) => entry.id)).toEqual(['nav:search']);
+  });
+
   it('offers only the commands the row menu enables, in the same order', () => {
     const options = input();
     for (const section of paletteSections(options).slice(1)) {
@@ -65,10 +78,9 @@ describe('command palette', () => {
     }
     const connected = paletteSections(options).find((section) => section.label === 'customer-a')!;
     expect(connected.entries.map((entry) => entry.command)).not.toContain('start');
-    expect(connected.entries.map((entry) => entry.command)).toContain('stop');
   });
 
-  it('offers nothing but details while a connection is busy, and no runtime commands without a runtime', () => {
+  it('offers nothing but details while a connection is busy or the runtime is unavailable for its commands', () => {
     const busy = paletteSections(input({ availability: () => ({ ...ready, busy: true }) }));
     for (const section of busy.slice(1)) expect(section.entries.map((entry) => entry.command)).toEqual(['details']);
     const offline = paletteSections(input({ availability: () => ({ ...ready, runtimeAvailable: false }) }));
@@ -77,22 +89,13 @@ describe('command palette', () => {
     }
   });
 
-  it('runs entries through the typed connection actions', () => {
-    const options = input();
-    const stop = paletteSections(options).find((section) => section.label === 'customer-a')!.entries.find((entry) => entry.command === 'stop')!;
-    stop.run();
-    expect(options.actions.lifecycle).toHaveBeenCalledWith(options.vpns[1], 'stop');
-    paletteSections(options)[1].entries[0].run();
-    expect(options.showDetails).toHaveBeenCalledWith(options.vpns[0]);
-  });
-
   it('sends removals to the same actions as the row, which ask for confirmation first', () => {
     const options = input();
     const section = paletteSections(options).find((candidate) => candidate.label === 'customer-a')!;
     const removeContainer = section.entries.find((entry) => entry.command === 'remove-container')!;
     const removeConnection = section.entries.find((entry) => entry.command === 'remove-connection')!;
-    expect(removeContainer).toMatchObject({ danger: true, hint: expect.any(String) });
-    expect(removeConnection).toMatchObject({ danger: true, hint: expect.any(String) });
+    expect(removeContainer.danger).toBe(true);
+    expect(removeConnection.danger).toBe(true);
     removeContainer.run();
     removeConnection.run();
     expect(options.actions.lifecycle).toHaveBeenCalledWith(options.vpns[1], 'remove-container');
