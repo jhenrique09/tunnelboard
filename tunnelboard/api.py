@@ -631,9 +631,16 @@ def create_app(
             except (EOFError, OSError):
                 pass
 
-    for action, path, method in (("start", "start", "POST"), ("stop", "stop", "POST"), ("restart", "restart", "POST"), ("test", "test", "POST"), ("remove_container", "container", "DELETE")):
-        def endpoint(client: str, selected_action=action):
+    def lifecycle_endpoint(selected_action: str):
+        # A closure, not a default argument: FastAPI exposes every parameter of an
+        # endpoint, so a default would let a query string choose the action.
+        def endpoint(client: str):
             return domain.lifecycle(client, selected_action)
+
+        return endpoint
+
+    for action, path, method in (("start", "start", "POST"), ("stop", "stop", "POST"), ("restart", "restart", "POST"), ("test", "test", "POST"), ("remove_container", "container", "DELETE")):
+        endpoint = lifecycle_endpoint(action)
         app.add_api_route(f"/api/{API_VERSION}/vpns/{{client}}/{path}", endpoint, methods=[method], status_code=status.HTTP_202_ACCEPTED)
 
     @app.post(f"/api/{API_VERSION}/vpns/{{client}}/auth/{{challenge}}/submit")

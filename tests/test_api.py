@@ -1279,6 +1279,24 @@ class OnboardingApiTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(stopped.json()["status"], "succeeded")
         self.assertIn(("stop", "alpha"), self.containers.calls)
 
+    async def test_a_query_string_cannot_choose_the_lifecycle_action(self):
+        lifecycle_routes = [
+            route
+            for route in self.client._transport.app.routes
+            if getattr(route, "path", "") in {
+                f"/api/v1/vpns/{{client}}/{action}"
+                for action in ("start", "stop", "restart", "test", "container")
+            }
+            and getattr(route, "endpoint", None) is not None
+            and getattr(route.endpoint, "__name__", "") == "endpoint"
+        ]
+        self.assertGreaterEqual(len(lifecycle_routes), 5)
+        for route in lifecycle_routes:
+            with self.subTest(path=route.path):
+                self.assertEqual(
+                    [parameter.name for parameter in route.dependant.query_params], []
+                )
+
     async def test_compose_logs_include_all_services_after_the_container_stops(self):
         create = await self.client.post(
             "/api/v1/vpns",
