@@ -342,6 +342,21 @@ class TokenLifecycleTest(unittest.TestCase):
         self.assertEqual(self.requests[0]["grant_type"], "authorization_code")
         self.assertEqual(tokens.username, "ana@example.com")
 
+    def test_the_token_expiry_follows_its_own_exp_claim(self):
+        # A monotonic clock stops while some VMs sleep with their host; the
+        # token's own wall-clock expiry does not.
+        self.payload["access_token"] = token_for(upn="ana@example.com", exp=int(self.now) + 600)
+        tokens = self.client().redeem(entra.PkceExchange(), "code")
+        self.assertEqual(tokens.expires_at, self.now + 600)
+
+    def test_the_driver_measures_token_life_on_the_wall_clock(self):
+        import time
+
+        self.assertIs(plugin()._clock, time.time)
+        self.assertIs(
+            entra.EntraClient.__init__.__kwdefaults__["clock"], time.time
+        )
+
     def test_a_token_is_renewed_before_it_expires_not_after(self):
         # A renegotiation answered with an expired token drops the tunnel, and looks
         # from the gateway exactly like a wrong one.

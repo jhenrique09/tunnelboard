@@ -370,6 +370,45 @@ class RecoveryTest(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(driver._tokens)
         self.assertIs((await driver.observe()).state, TunnelState.STOPPED)
 
+    async def test_azure_first_gateway_rejection_forces_one_token_refresh(self):
+        agent, driver, interface = await self.connected("azure")
+        interface.return_value = None
+        driver._management.state = "RECONNECTING"
+        driver._entra.refresh.return_value = Tokens(
+            "fresh-access", "fresh-refresh", 7200, "operator@example.com"
+        )
+        driver._management.send.reset_mock()
+        await driver._management._handle(">PASSWORD:Verification Failed: 'Auth'")
+        await driver._answer_password("Need 'Auth' username/password")
+        await settle(driver)
+        await agent._cycle()
+        await settle(driver)
+
+        self.assertIsNot(agent.observation().state, TunnelState.FAILED)
+        driver._entra.refresh.assert_called_once()
+        sent = [call.args[0] for call in driver._management.send.call_args_list]
+        # Only the refreshed token was sent; the rejected one was not replayed.
+        self.assertEqual(
+            sent[-3:],
+            ['password "Auth"', base64.b64encode(b"fresh-access").decode("ascii"), "END"],
+        )
+        self.assertNotIn(base64.b64encode(b"access-placeholder").decode("ascii"), sent)
+
+    async def test_azure_second_gateway_rejection_is_terminal(self):
+        agent, driver, interface = await self.connected("azure")
+        interface.return_value = None
+        driver._management.state = "RECONNECTING"
+        driver._entra.refresh.return_value = Tokens(
+            "fresh-access", "fresh-refresh", 7200, "operator@example.com"
+        )
+        await driver._management._handle(">PASSWORD:Verification Failed: 'Auth'")
+        await driver._answer_password("Need 'Auth' username/password")
+        await settle(driver)
+        await driver._management._handle(">PASSWORD:Verification Failed: 'Auth'")
+        await agent._cycle()
+        self.assertIs(agent.observation().error_code, ErrorCode.CREDENTIALS_REJECTED)
+        driver._entra.refresh.assert_called_once()
+
     async def test_azure_supervision_does_not_wait_for_a_slow_renewal(self):
         agent, driver, _interface = await self.connected("azure")
         driver._clock.return_value = 4000
