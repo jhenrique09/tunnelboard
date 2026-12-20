@@ -1782,7 +1782,7 @@
                     {:else}<p class="empty-search">{t('organization_no_results')}</p>{/if}
                   {:else}
                   {#each organizedVpnGroups as group (group.key)}
-                    {#if group.items.length}
+                    {#if group.items.length || group.key.startsWith('group:')}
                       <section
                         class="connection-group card-group"
                         class:favorite-group={group.key === 'favorites'}
@@ -1793,7 +1793,7 @@
                           <button
                             class="group-toggle"
                             aria-expanded={!collapsedOrganizationGroups[group.key]}
-                            aria-controls={`rows-${group.key}`}
+                            aria-controls={group.items.length ? `rows-${group.key}` : undefined}
                             onclick={() => toggleOrganizationGroup(group.key)}
                           >
                             <span class="group-chevron" aria-hidden="true">
@@ -1809,7 +1809,7 @@
                               {/if}
                             </span>
                             <span class="group-name" id={`group-${group.key}`}>{group.key === 'favorites' ? t('organization_favorites') : group.key === 'ungrouped' ? t('organization_ungrouped') : group.label}</span>
-                            <span class="group-count">{group.items.length}</span>
+                            <span class="group-count">{group.items.length === group.members.length ? group.items.length : t('organization_group_count_filtered', { visible: group.items.length, total: group.members.length })}</span>
                           </button>
                           {#if group.key.startsWith('group:') && (countsFor(group.key).start || countsFor(group.key).stop || countsFor(group.key).restart)}
                             <span class="group-actions" role="group" aria-label={t('organization_group_actions', { group: group.label })}>
@@ -1825,7 +1825,7 @@
                             </span>
                           {/if}
                         </h2>
-                        {#if !collapsedOrganizationGroups[group.key]}
+                        {#if !collapsedOrganizationGroups[group.key] && group.items.length}
                           <div class="rows" id={`rows-${group.key}`}>
                             {#each group.items as vpn (vpn.id)}
                               <VpnCard

@@ -850,6 +850,7 @@
   "organization_manage_groups_help": "Rename groups, choose their connections, or remove groups that are no longer needed.",
   "organization_favorites": "Favorites",
   "organization_ungrouped": "Ungrouped",
+  "organization_group_count_filtered": "{visible} of {total}",
   "organization_search_results": "Search results",
   "organization_result_count": "{count} results",
   "organization_matched_by": "Matched {value}",

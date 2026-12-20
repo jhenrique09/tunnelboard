@@ -119,4 +119,12 @@ describe('connection search', () => {
       expect(support?.members.map((item) => item.id)).toEqual(['failing', 'running', 'idle']);
     }
   });
+
+  it('keeps a group section when the filter hides all of its rows', () => {
+    const items = [vpn({ id: 'idle', name: 'idle', group: 'Support' })];
+    const sections = organizedConnections(items, 'attention', new Set(), new Set());
+    expect(sections.map((section) => section.key)).toEqual(['group:support']);
+    expect(sections[0]?.items).toEqual([]);
+    expect(sections[0]?.members.map((item) => item.id)).toEqual(['idle']);
+  });
 });
