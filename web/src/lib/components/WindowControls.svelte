@@ -7,8 +7,8 @@
     DesktopWindowAction,
     DesktopWindowActionResult,
     DesktopWindowPlatform
-  } from '$lib/api/types';
-  import { t } from '$lib/i18n';
+  } from '#lib/api/types.ts';
+  import { t } from '#lib/i18n.ts';
 
   let {
     platform,

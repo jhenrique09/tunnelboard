@@ -76,7 +76,7 @@ it remains protected by the private `generated/` tree on the host, and the image
 root remains read-only.
 
 This is the same runtime envelope as the generic `openvpn` image, because both build
-FROM the shared base (`../base/`): Ubuntu 24.04, `python3`, `tini`, `nftables`,
+FROM the shared base (`../base/`): Ubuntu 26.04, `python3`, `tini`, `nftables`,
 `iproute2`, `ca-certificates`, `tzdata`, the contract and the agent. This image adds an
 offline-built plugin wheel, a Unix management socket under `/run/tunnelboard`, the
 agent-owned healthcheck, and no compiler, package cache, HTTP framework or database in
@@ -92,8 +92,11 @@ python3 tunnelboard.py drivers build azure
 ```
 
 As with the generic image, the build works without overrides and records the image
-it produced locally. `digests.lock` can pin the base, source version and source
-checksum when exact reproduction is required.
+it produced locally. The OpenVPN source goes through the same verified fetch as the
+generic image: the Dockerfile pins the SHA-256 of the release tarball and the build
+requires a good signature from the OpenVPN security key before any patch is applied.
+`digests.lock` can override the source version, and then must override the checksum
+with it.
 
 ## The sign-in, and the port that is not ours to choose
 

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { ApiError, type ApplicationTransport, type OperationName, type OperationPayload } from './transport';
-import { t } from '$lib/i18n';
+import { t } from '#lib/i18n.ts';
 
 interface BridgeEnvelope<T> {
   ok: boolean;

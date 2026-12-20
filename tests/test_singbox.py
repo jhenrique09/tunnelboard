@@ -28,33 +28,33 @@ def tar_archive(binary: bytes) -> bytes:
 class SingBoxReleaseTestCase(unittest.TestCase):
     def test_platform_asset_names_are_explicit(self):
         self.assertEqual(
-            platform_asset_name("1.13.14", "Darwin", "arm64"),
-            "sing-box-1.13.14-darwin-arm64.tar.gz",
+            platform_asset_name("1.14.10", "Darwin", "arm64"),
+            "sing-box-1.14.10-darwin-arm64.tar.gz",
         )
         self.assertEqual(
-            platform_asset_name("1.13.14", "Darwin", "x86_64"),
-            "sing-box-1.13.14-darwin-amd64.tar.gz",
+            platform_asset_name("1.14.10", "Darwin", "x86_64"),
+            "sing-box-1.14.10-darwin-amd64.tar.gz",
         )
         self.assertEqual(
-            platform_asset_name("1.13.14", "Linux", "aarch64"),
-            "sing-box-1.13.14-linux-arm64.tar.gz",
+            platform_asset_name("1.14.10", "Linux", "aarch64"),
+            "sing-box-1.14.10-linux-arm64.tar.gz",
         )
         self.assertEqual(
-            platform_asset_name("1.13.14", "Windows", "AMD64"),
-            "sing-box-1.13.14-windows-amd64.zip",
+            platform_asset_name("1.14.10", "Windows", "AMD64"),
+            "sing-box-1.14.10-windows-amd64.zip",
         )
         self.assertEqual(
-            platform_asset_name("1.13.14", "Windows", "ARM64"),
-            "sing-box-1.13.14-windows-arm64.zip",
+            platform_asset_name("1.14.10", "Windows", "ARM64"),
+            "sing-box-1.14.10-windows-arm64.zip",
         )
         with self.assertRaisesRegex(TunnelBoardError, "unsupported"):
-            platform_asset_name("1.13.14", "FreeBSD", "amd64")
+            platform_asset_name("1.14.10", "FreeBSD", "amd64")
 
     def test_extract_verifies_the_official_archive_before_returning_the_binary(self):
-        binary = b"#!/bin/sh\necho sing-box version 1.13.14\n"
+        binary = b"#!/bin/sh\necho sing-box version 1.14.10\n"
         archive = tar_archive(binary)
         asset = ReleaseAsset(
-            "sing-box-1.13.14-darwin-arm64.tar.gz",
+            "sing-box-1.14.10-darwin-arm64.tar.gz",
             "https://example.invalid/archive",
             hashlib.sha256(archive).hexdigest(),
             len(archive),
@@ -62,25 +62,25 @@ class SingBoxReleaseTestCase(unittest.TestCase):
         self.assertEqual(extract_binary(asset, archive), binary)
 
     def test_pinned_release_assets_do_not_require_github_api_metadata(self):
-        asset = release_asset("1.13.14", "Linux", "aarch64")
+        asset = release_asset("1.14.10", "Linux", "aarch64")
 
-        self.assertEqual(asset.name, "sing-box-1.13.14-linux-arm64.tar.gz")
-        self.assertEqual(asset.size, 22_028_804)
+        self.assertEqual(asset.name, "sing-box-1.14.10-linux-arm64.tar.gz")
+        self.assertEqual(asset.size, 27_877_054)
         self.assertEqual(
             asset.sha256,
-            "4742df6a4314e8ecc41736849fca6d73b8f9e91b6e8b06ee794ff17ba180579e",
+            "93eb704158172adbc85b44670a3dc547db43efd4613a99400e84fdc079de7578",
         )
         self.assertEqual(
             asset.url,
             "https://github.com/SagerNet/sing-box/releases/download/"
-            "v1.13.14/sing-box-1.13.14-linux-arm64.tar.gz",
+            "v1.14.10/sing-box-1.14.10-linux-arm64.tar.gz",
         )
 
-        windows_arm64 = release_asset("1.13.14", "Windows", "ARM64")
-        self.assertEqual(windows_arm64.size, 18_760_915)
+        windows_arm64 = release_asset("1.14.10", "Windows", "ARM64")
+        self.assertEqual(windows_arm64.size, 28_082_355)
         self.assertEqual(
             windows_arm64.sha256,
-            "b22b597063ccb0e2e4fff53f677fe896e882ec5560d74d8db4fca5a0fed0a7b6",
+            "d222b986517aaf285e3ded7caa957dadf6f2a5b589ccad853b02fcf33025e2b4",
         )
 
         with self.assertRaisesRegex(TunnelBoardError, "not pinned"):
@@ -89,7 +89,7 @@ class SingBoxReleaseTestCase(unittest.TestCase):
     def test_checksum_mismatch_is_rejected(self):
         archive = tar_archive(b"binary")
         asset = ReleaseAsset(
-            "sing-box-1.13.14-linux-amd64.tar.gz",
+            "sing-box-1.14.10-linux-amd64.tar.gz",
             "https://example.invalid/archive",
             "0" * 64,
             len(archive),

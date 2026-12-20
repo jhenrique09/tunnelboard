@@ -80,6 +80,17 @@ CONFIG_STATUS_ERRORS = frozenset({
 })
 USER_CODE_RE = re.compile(r"^First copy your one-time code:\s*([A-Z0-9-]{4,32})$")
 DNS_PROXY_RE = re.compile(r"\bDNS proxy started on (?P<address>[0-9.]+):53\b")
+# The CLI reads these from its environment: Olm's tunnel settings since 0.17.0, and
+# its own configuration keys through the PANGOLIN_CLI_ prefix. Only reviewed values
+# reach the vendor process, so a stray variable cannot change its flags, open an
+# HTTP API listener, disable TLS verification, or relocate the account store.
+CLI_ENVIRONMENT_PASSTHROUGH = ("PATH", "TZ")
+# Since CLI 0.21.0 an organization can enforce Olm's system DNS override, which
+# beats --override-dns=false. On Linux it writes a backup beside /etc/resolv.conf,
+# which the read-only root refuses, and Olm then never registers. A live update that
+# fails leaves the tunnel registered; the agent's DNS hook already points the
+# container resolver at Olm's proxy, so only the connect-time failure is terminal.
+DNS_OVERRIDE_UPDATE_FAILURE = "failed to apply dns override update"
 
 _FAILURE_MARKERS: tuple[tuple[str, ErrorCode, str], ...] = (
     (
@@ -116,6 +127,12 @@ _FAILURE_MARKERS: tuple[tuple[str, ErrorCode, str], ...] = (
         "no organization",
         ErrorCode.CONFIG_INVALID,
         "the Pangolin account has no selectable organization",
+    ),
+    (
+        "failed to setup dns override",
+        ErrorCode.CONFIG_INVALID,
+        "the Pangolin organization enforces a system DNS override that the "
+        "isolated container cannot apply",
     ),
 )
 
@@ -222,15 +239,8 @@ class PangolinPlugin(TunnelPlugin):
                 self.context.log("reusing stored Pangolin device authorization")
                 return
 
-        environment = os.environ.copy()
-        environment.update(
-            {
-                "HOME": str(HOME),
-                "BROWSER": "/bin/true",
-                "NO_COLOR": "1",
-                "PANGOLIN_CLI_DISABLE_UPDATE_CHECK": "true",
-            }
-        )
+        environment = _cli_environment()
+        environment["BROWSER"] = "/bin/true"
         self._login = SupervisedProcess(
             [BINARY, "login", _endpoint_url(self.context.config)],
             on_line=self._on_line,
@@ -270,6 +280,8 @@ class PangolinPlugin(TunnelPlugin):
                 pass
         if "error" in lowered or "failed" in lowered:
             self._last_process_error = redact_line(line)
+        if DNS_OVERRIDE_UPDATE_FAILURE in lowered:
+            return
         for marker, code, message in _FAILURE_MARKERS:
             if marker in lowered:
                 if self._failure is not None and self._failure[0] is not ErrorCode.ENDPOINT_UNREACHABLE:
@@ -529,14 +541,7 @@ class PangolinPlugin(TunnelPlugin):
         self.context.log("approved Pangolin bootstrap transport endpoints")
 
     async def _start_tunnel(self) -> None:
-        environment = os.environ.copy()
-        environment.update(
-            {
-                "HOME": str(HOME),
-                "NO_COLOR": "1",
-                "PANGOLIN_CLI_DISABLE_UPDATE_CHECK": "true",
-            }
-        )
+        environment = _cli_environment()
         self._tunnel = SupervisedProcess(
             [
                 BINARY,
@@ -711,6 +716,27 @@ class PangolinPlugin(TunnelPlugin):
             self._transport_endpoints = ()
             self._resolved_peers.clear()
             SOCKET_PATH.unlink(missing_ok=True)
+
+
+def _cli_environment() -> dict[str, str]:
+    """Return the complete, reviewed environment for one CLI process."""
+    environment = {
+        name: os.environ[name]
+        for name in CLI_ENVIRONMENT_PASSTHROUGH
+        if name in os.environ
+    }
+    environment.update(
+        {
+            "HOME": str(HOME),
+            "NO_COLOR": "1",
+            "PANGOLIN_CLI_DISABLE_UPDATE_CHECK": "true",
+            # Companion mode would replace the protected account store with a
+            # desktop client's read-only session. The image ships no desktop
+            # client; this keeps the account store authoritative regardless.
+            "PANGOLIN_CLI_DISABLE_COMPANION_MODE": "true",
+        }
+    )
+    return environment
 
 
 def _merge_transport_endpoints(

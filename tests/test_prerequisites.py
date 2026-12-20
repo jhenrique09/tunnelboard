@@ -17,7 +17,7 @@ from tunnelboard.services import NativeServiceInspection, NativeServiceLogs
 
 BASE_CONFIG = {
     "sing_box": {
-        "version": "1.13.14",
+        "version": "1.14.10",
         "tun_address": "172.19.0.1/30",
         "tun_mtu": 1500,
         "public_dns": "https://1.1.1.1/dns-query",
@@ -38,7 +38,7 @@ class RecordingRunner:
         self.calls.append(arguments)
         if arguments[-1:] == ["version"]:
             return subprocess.CompletedProcess(
-                arguments, 0, "sing-box version 1.13.14\n", ""
+                arguments, 0, "sing-box version 1.14.10\n", ""
             )
         return subprocess.CompletedProcess(arguments, 0, "", "")
 
@@ -74,7 +74,7 @@ class PrerequisiteTestCase(unittest.TestCase):
             "tunnelboard.prerequisites.verify_resources",
             return_value={
                 "routing_service": {"version": "dev"},
-                "sing_box": {"version": "1.13.14"},
+                "sing_box": {"version": "1.14.10"},
             },
         )
         self.resources_patcher.start()
@@ -208,7 +208,7 @@ class PrerequisiteTestCase(unittest.TestCase):
                 )
             if arguments[-1:] == ["version"]:
                 return subprocess.CompletedProcess(
-                    arguments, 0, "sing-box version 1.13.14\n", ""
+                    arguments, 0, "sing-box version 1.14.10\n", ""
                 )
             return subprocess.CompletedProcess(arguments, 0, "", "")
 

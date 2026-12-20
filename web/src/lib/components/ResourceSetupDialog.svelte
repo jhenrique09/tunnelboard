@@ -3,11 +3,12 @@
   // SPDX-License-Identifier: GPL-3.0-or-later
 
   import { tick } from 'svelte';
-  import type { FavoriteServiceProtocol, OperationRecord, ResourceSetupPreview, ResourceSetupRequest, ResourceTestResult, RouteChangeReview, RouteKind, VpnSummary } from '$lib/api/types';
-  import { TunnelBoardClient } from '$lib/api/client';
-  import { formatMessage, t } from '$lib/i18n';
-  import { userFacingError } from '$lib/userError';
-  import { canApplyResource, canSaveResource, initialResourceSetupStep, resourceSetupRequest, type ResourceDestinationChoice } from '$lib/resourceSetup';
+  import type { FavoriteServiceProtocol, OperationRecord, ResourceSetupPreview, ResourceSetupRequest, ResourceTestResult, RouteChangeReview, RouteKind, VpnSummary } from '#lib/api/types.ts';
+  import { TunnelBoardClient } from '#lib/api/client.ts';
+  import { formatMessage, t } from '#lib/i18n.ts';
+  import { userFacingError } from '#lib/userError.ts';
+  import { canApplyResource, canSaveResource, initialResourceSetupStep, resourceSetupRequest, type ResourceDestinationChoice } from '#lib/resourceSetup.ts';
+  import { dialogFocus } from '#lib/dialogFocus.ts';
 
   let { client, vpn, onclose, onchanged }: {
     client: TunnelBoardClient;
@@ -193,7 +194,7 @@
 <svelte:window onkeydown={(event) => event.key === 'Escape' && !busy && onclose()} />
 
 <div class="scrim" role="presentation">
-  <div class="wizard" role="dialog" aria-modal="true" aria-labelledby="resource-setup-title">
+  <div class="wizard" role="dialog" {@attach dialogFocus} aria-modal="true" aria-labelledby="resource-setup-title">
     <div class="progress" aria-hidden="true"><span style:width={`${step * 20}%`}></span></div>
     <header>
       <p class="step-label">{t('wizard_step_of', { step, total: 5 })}</p>

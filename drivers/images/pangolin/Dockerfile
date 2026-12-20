@@ -15,9 +15,9 @@ ARG TUNNELBOARD_BASE=tunnelboard/base:1
 FROM ${TUNNELBOARD_BASE} AS builder
 
 ARG TARGETARCH
-ARG PANGOLIN_VERSION=0.15.1
-ARG PANGOLIN_SHA256_AMD64=91b6a66af9da52152e49963af802f044c96e7b20e1e0299884ed951313aa9cb1
-ARG PANGOLIN_SHA256_ARM64=a82def973202317acfc7360c1a42ee54a29912a0462818e1b78661ff5ff76f75
+ARG PANGOLIN_VERSION=0.24.3
+ARG PANGOLIN_SHA256_AMD64=7b048b3fb0d39a9b942ab5529a872820680a98c31374371c88972e0248b7f383
+ARG PANGOLIN_SHA256_ARM64=1a84d14e9d55c28f00e7338ba856affe7e79a5fb3766875ce60287b04d379c6e
 ENV DEBIAN_FRONTEND=noninteractive
 
 RUN apt-get update \
@@ -46,19 +46,25 @@ RUN python3 -m pip install --no-index --no-deps --break-system-packages \
 # --------------------------------------------------------------------- runtime
 FROM ${TUNNELBOARD_BASE} AS runtime
 
-ENV PANGOLIN_CLI_DISABLE_UPDATE_CHECK=true
+ENV PANGOLIN_CLI_DISABLE_UPDATE_CHECK=true \
+    PANGOLIN_CLI_DISABLE_COMPANION_MODE=true
 
-# The official CLI creates and configures the WireGuard interface itself with `ip`;
-# a minimal Ubuntu rootfs does not include it, so the shared base installs iproute2.
-# Nothing else is installed: the CLI is a static binary, and troubleshooting tools
-# live in the separate diagnostics image (`drivers/images/diagnostics/`).
+# The official CLI opens /dev/net/tun and configures the WireGuard interface's
+# addresses and routes over netlink; it does not run `ip`, which is present only
+# because the shared base carries iproute2. Nothing else is installed: the CLI is a
+# static binary, and troubleshooting tools live in the separate diagnostics image
+# (`drivers/images/diagnostics/`).
 
 COPY --from=builder /usr/local/bin/pangolin /usr/local/bin/pangolin
 COPY --from=builder /pyroot /
 
+# The CLI prints a one-time notice before the version and records it under $HOME,
+# so the version is read with a throwaway home and only its last line is kept.
 RUN set -eu; \
+    pangolin_version="$(HOME=/tmp/pangolin-version pangolin version | tail -n 1)"; \
+    rm -rf /tmp/pangolin-version; \
     { \
-      echo "pangolin=$(pangolin version)"; \
+      echo "pangolin=${pangolin_version}"; \
       echo "plugin=$(python3 -c "import importlib.metadata as m; print(m.version('tunnelboard-tunnel-pangolin'))")"; \
       cat /tunnelboard/base-metadata; \
     } > /tunnelboard/build-metadata

@@ -22,7 +22,7 @@ default:
 
 validate:python:
   stage: validate
-  image: python:3.13-bookworm
+  image: python:3.14-bookworm
   tags:
     - saas-linux-small-amd64
   cache:
@@ -37,7 +37,7 @@ validate:python:
 
 validate:web:
   stage: validate
-  image: node:24-bookworm
+  image: node:26-bookworm
   tags:
     - saas-linux-small-amd64
   cache:
@@ -51,7 +51,7 @@ validate:web:
 
 validate:routing-service:
   stage: validate
-  image: golang:1.24-bookworm
+  image: golang:1.27-bookworm
   tags:
     - saas-linux-small-amd64
   cache:

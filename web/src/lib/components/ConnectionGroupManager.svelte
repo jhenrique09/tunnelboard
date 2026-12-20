@@ -1,8 +1,9 @@
 <script lang="ts">
-  import { ChevronDown, ChevronRight, Pencil, Trash2, X } from '@lucide/svelte';
-  import { t } from '$lib/i18n';
-  import type { ConnectionGroup, VpnSummary } from '$lib/api/types';
-  import { duplicatesExistingGroup, groupNamesEqual, normalizeGroupName } from '$lib/connectionGroups';
+  import { ChevronDown, ChevronRight, Pencil, Trash, X } from '@lucide/svelte';
+  import { t } from '#lib/i18n.ts';
+  import type { ConnectionGroup, VpnSummary } from '#lib/api/types.ts';
+  import { duplicatesExistingGroup, groupNamesEqual, normalizeGroupName } from '#lib/connectionGroups.ts';
+  import { dialogFocus } from '#lib/dialogFocus.ts';
 
   let { groups, connections, busy = false, onclose, onrename, onremove, onmembership }: {
     groups: ConnectionGroup[];
@@ -36,7 +37,7 @@
 <svelte:window onkeydown={(event) => event.key === 'Escape' && !busy && onclose()} />
 
 <div class="scrim" role="presentation">
-  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="group-manager-title" tabindex="-1">
+  <div class="dialog" role="dialog" {@attach dialogFocus} aria-modal="true" aria-labelledby="group-manager-title" tabindex="-1">
     <header><div><h2 id="group-manager-title">{t('organization_manage_groups')}</h2><p>{t('organization_manage_groups_help')}</p></div><button class="icon-button" aria-label={t('common_close')} disabled={busy} onclick={onclose}><X size={16} /></button></header>
     <div class="body">
       {#if groups.length}
@@ -53,7 +54,7 @@
                 <div class="actions">
                   <button class="compact-action" aria-expanded={expanded === group.name} aria-controls={`members-${encodeURIComponent(group.name)}`} disabled={busy} onclick={() => (expanded = expanded === group.name ? '' : group.name)}>{#if expanded === group.name}<ChevronDown size={13} />{:else}<ChevronRight size={13} />{/if} {t('organization_select_members')}</button>
                   <button class="icon-action" aria-label={t('organization_rename_group')} title={t('organization_rename_group')} disabled={busy} onclick={() => { expanded = ''; editing = group.name; replacement = group.name; }}><Pencil size={14} /></button>
-                  <button class="icon-action danger" aria-label={t('organization_clear_group')} title={t('organization_clear_group')} disabled={busy} onclick={() => onremove(group.name)}><Trash2 size={14} /></button>
+                  <button class="icon-action danger" aria-label={t('organization_clear_group')} title={t('organization_clear_group')} disabled={busy} onclick={() => onremove(group.name)}><Trash size={14} /></button>
                 </div>
                 {#if expanded === group.name}
                   <section class="member-picker" id={`members-${encodeURIComponent(group.name)}`} aria-labelledby={`members-title-${encodeURIComponent(group.name)}`}>

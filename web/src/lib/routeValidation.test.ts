@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { describe, expect, it } from 'vitest';
-import type { RouteValue, VpnSummary } from '$lib/api/types';
-import { validateRouteOwnership } from '$lib/routeValidation';
+import type { RouteValue, VpnSummary } from '#lib/api/types.ts';
+import { validateRouteOwnership } from '#lib/routeValidation.ts';
 
 function vpn(name: string, routes: RouteValue[] = []): VpnSummary {
   return { id: name, name, routes } as VpnSummary;

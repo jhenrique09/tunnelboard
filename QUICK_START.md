@@ -15,21 +15,22 @@ All commands must be run from the repository root unless stated otherwise.
 
 ## Requirements
 
-- Python 3.10 or newer;
-- Node.js and npm;
+- Python 3.11 or newer for the `browser`, `desktop`, and `credentials` extras used
+  below (the standard-library CLI alone still runs on 3.10);
+- Node.js 26 LTS and npm (22.17 or a later 22.x release, and 24, also work);
 - Docker with Compose v2, OrbStack through its Docker-compatible CLI, or a validated
   Podman installation;
 - Linux container support with `NET_ADMIN` and `/dev/net/tun` for real VPN use;
 - a few GiB of free disk space if you intend to build driver images locally, which
   is the checkout workflow; packaged desktop releases carry one verified multi-image
   archive.
-- Go 1.24 when building a desktop artifact or the native routing service;
+- Go 1.27 when building a desktop artifact or the native routing service;
 - Windows desktop: the Microsoft Edge WebView2 Evergreen Runtime;
 - Linux desktop: GTK 3, WebKitGTK 4.1, an Ayatana AppIndicator implementation, a
   graphical polkit agent, systemd, and systemd-resolved.
 
 Every desktop artifact contains exactly one TunnelBoard Routing Service v1 executable
-and one official precompiled sing-box 1.13.14 executable for its native target. The
+and one official precompiled sing-box 1.14.10 executable for its native target. The
 application verifies both against the embedded catalogue and never downloads,
 compiles, discovers on `PATH`, or adopts sing-box at runtime. Explicit service setup
 installs both protected executables after the operating system presents its native
@@ -143,7 +144,7 @@ allowed no dependency of its own. The runtime stage then installs from that offl
 wheelhouse and keeps no compiler, no package cache and no index access.
 
 Every driver image builds FROM the local shared base `tunnelboard/base`, which holds
-Ubuntu 24.04, the interpreter, the kill-switch tooling, the contract and the agent.
+Ubuntu 26.04, the interpreter, the kill-switch tooling, the contract and the agent.
 Each `drivers build` builds that base first; an unchanged base is a cache hit, so it
 costs seconds. A driver is never built while the exact base just verified is missing,
 so the container runtime cannot substitute an image from a registry. The same

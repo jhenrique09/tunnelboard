@@ -24,7 +24,7 @@
     "linux/arm64"
   ],
   "build_args": {
-    "OPENFORTIVPN_VERSION": "1.23.1",
-    "OPENFORTIVPN_SHA256": ""
+    "OPENFORTIVPN_VERSION": "1.24.2",
+    "OPENFORTIVPN_SHA256": "9e773c773bdb1d44b2d54215e43573adcca1685ed0e63e58177bf52e16cbf7e5"
   }
 }

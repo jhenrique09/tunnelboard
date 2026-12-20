@@ -5,10 +5,10 @@ declare global {
   namespace App {}
 
   interface Window {
-    __TUNNELBOARD_DESKTOP__?: import('$lib/api/pywebviewTransport').DesktopBootstrap;
-    __TUNNELBOARD_WINDOW_PLATFORM__?: import('$lib/api/types').DesktopWindowPlatform;
+    __TUNNELBOARD_DESKTOP__?: import('#lib/api/pywebviewTransport.ts').DesktopBootstrap;
+    __TUNNELBOARD_WINDOW_PLATFORM__?: import('#lib/api/types.ts').DesktopWindowPlatform;
     pywebview?: {
-      api: import('$lib/api/pywebviewTransport').DesktopBootstrap['api'];
+      api: import('#lib/api/pywebviewTransport.ts').DesktopBootstrap['api'];
     };
   }
 

@@ -2,9 +2,10 @@
   // SPDX-FileCopyrightText: 2026 José Henrique
   // SPDX-License-Identifier: GPL-3.0-or-later
 
-  import { History, X } from '@lucide/svelte';
-  import type { RouteChangeReview, RouteValue } from '$lib/api/types';
-  import { t } from '$lib/i18n';
+  import { RotateCcwClock, X } from '@lucide/svelte';
+  import type { RouteChangeReview, RouteValue } from '#lib/api/types.ts';
+  import { t } from '#lib/i18n.ts';
+  import { dialogFocus } from '#lib/dialogFocus.ts';
 
   let { review, force, busy = false, onclose, onconfirm, onhistory }: {
     review: RouteChangeReview;
@@ -26,7 +27,7 @@
 <svelte:window onkeydown={(event) => event.key === 'Escape' && !busy && onclose()} />
 
 <div class="scrim" role="presentation">
-  <div class="dialog route-review" role="dialog" aria-modal="true" aria-labelledby="route-review-title">
+  <div class="dialog route-review" role="dialog" {@attach dialogFocus} aria-modal="true" aria-labelledby="route-review-title">
     <header>
       <div><p class="eyebrow">{t('route_review_eyebrow')}</p><h2 id="route-review-title">{force ? t('route_review_reapply_title') : t('route_review_title')}</h2></div>
       <button class="icon-button" aria-label={t('confirmation_close')} disabled={busy} onclick={onclose}><X size={16} /></button>
@@ -64,7 +65,7 @@
       {#if !review.provider_ready}<p class="unknown" role="alert">{t('route_review_provider_not_ready')}</p>{/if}
     </div>
     <footer>
-      <button class="button secondary history" disabled={busy} onclick={onhistory}><History size={15} /> {t('route_history_title')}</button>
+      <button class="button secondary history" disabled={busy} onclick={onhistory}><RotateCcwClock size={15} /> {t('route_history_title')}</button>
       <span class="spacer"></span>
       <button class="button secondary" disabled={busy} onclick={onclose}>{t('common_cancel')}</button>
       <button class="button" disabled={!canConfirm || !review.provider_ready} onclick={onconfirm}>{force ? t('page_reapply_action') : t('page_apply_action')}</button>

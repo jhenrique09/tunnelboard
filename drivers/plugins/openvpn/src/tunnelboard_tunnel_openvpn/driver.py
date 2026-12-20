@@ -298,7 +298,9 @@ class OpenvpnPlugin(TunnelPlugin):
             if self._response is None:
                 self._ask(AuthMethod.OTP, request.static_challenge)
                 return
-            password = static_challenge_password(self._password, self._response)
+            password = static_challenge_password(
+                self._password, self._response, request.concat
+            )
             # A one-time code is spent on use; the next renegotiation asks again.
             self._response = None
         else:

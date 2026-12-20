@@ -48,9 +48,9 @@ deliberately deferred. Partial implementations of them will not be merged.
 ## Development setup
 
 Requirements are listed in the [README](README.md) and in detail in
-[QUICK_START.md](QUICK_START.md). In short you need Python 3.10 or newer, Node.js
-and npm, a Docker-compatible container runtime, Git, and Go 1.24 if you build native
-desktop artifacts.
+[QUICK_START.md](QUICK_START.md). In short you need Python 3.11 or newer, Node.js
+26 LTS and npm, a Docker-compatible container runtime, Git, and Go 1.27 if you
+build native desktop artifacts.
 
 ```bash
 python3 -m venv .venv

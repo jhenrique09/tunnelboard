@@ -3,10 +3,10 @@
   // SPDX-License-Identifier: GPL-3.0-or-later
 
   import { ArrowLeftRight, ChevronRight } from '@lucide/svelte';
-  import type { CheckResult, HostTunProvider, PrerequisiteReport, VpnRouteOverlap } from '$lib/api/types';
-  import { serviceUpdateCopy } from '$lib/vpnTypes';
+  import type { CheckResult, HostTunProvider, PrerequisiteReport, VpnRouteOverlap } from '#lib/api/types.ts';
+  import { serviceUpdateCopy } from '#lib/vpnTypes.ts';
   import StatusBadge from './StatusBadge.svelte';
-  import { formatList, formatNumber, t, type MessageId } from '$lib/i18n';
+  import { formatList, formatNumber, t, type MessageId } from '#lib/i18n.ts';
 
   let {
     report, provider, busy, checking, oncheck, onsetup, onstop, onuninstall, onlogs, onoverlaps

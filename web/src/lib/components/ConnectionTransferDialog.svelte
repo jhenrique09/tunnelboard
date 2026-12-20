@@ -4,10 +4,11 @@
 
   import { Check, ClipboardPaste, Copy, Download, Upload, X } from '@lucide/svelte';
   import { untrack } from 'svelte';
-  import { ApiError, type TunnelBoardClient } from '$lib/api/client';
-  import type { ConnectionArchiveInspection, OperationRecord, VpnSummary } from '$lib/api/types';
-  import { t } from '$lib/i18n';
-  import { userFacingError } from '$lib/userError';
+  import { ApiError, type TunnelBoardClient } from '#lib/api/client.ts';
+  import type { ConnectionArchiveInspection, OperationRecord, VpnSummary } from '#lib/api/types.ts';
+  import { t } from '#lib/i18n.ts';
+  import { userFacingError } from '#lib/userError.ts';
+  import { dialogFocus } from '#lib/dialogFocus.ts';
 
   let {
     mode,
@@ -140,7 +141,7 @@
 <svelte:window onkeydown={(event) => event.key === 'Escape' && !busy && close()} />
 
 <div class="scrim" role="presentation">
-  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="transfer-title">
+  <div class="dialog" role="dialog" {@attach dialogFocus} aria-modal="true" aria-labelledby="transfer-title">
     <header>
       <div>
         <p class="eyebrow">{t('transfer_eyebrow')}</p>

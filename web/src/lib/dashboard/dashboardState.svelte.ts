@@ -1,0 +1,233 @@
+// SPDX-FileCopyrightText: 2026 José Henrique
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import type {
+  AuthChallenge,
+  ConnectionGroup,
+  ContainerRuntimeStatus,
+  DriverInfo,
+  HostTunProvider,
+  OperationRecord,
+  PrerequisiteReport,
+  RouteApplyStatus,
+  SystemInfo,
+  VpnRouteOverlap,
+  VpnSummary
+} from '#lib/api/types.ts';
+import { t } from '#lib/i18n.ts';
+import { connectionOperationBusy, visibleOperations } from '#lib/operationProgress.ts';
+import { visibleDashboardFailure } from '#lib/statusPolling.ts';
+import { hostRoutingGuidance, identityWarning, pendingOperatorSignIn } from '#lib/vpnTypes.ts';
+import type { StatusFilter } from '#lib/connectionSearch.ts';
+
+export type WorkspaceTab = 'connections' | 'troubleshooting';
+
+const ORGANIZATION_COLLAPSE_KEY = 'TUNNELBOARD_ORGANIZATION_COLLAPSE';
+
+export function serviceStateFrom(report: PrerequisiteReport | null): string {
+  return String(
+    report?.checks.find((check) => check.id === 'sing_box_service')?.details.service_state
+      ?? 'not_configured'
+  );
+}
+
+/**
+ * What the dashboard knows and shows, shared by the page and the parts it composes.
+ *
+ * It holds the last snapshot, the operations in progress, the sign-in being asked,
+ * the failure and notice banners, and the presentation state of the connection list.
+ * Reading and writing it never calls the backend; the status and action modules do.
+ */
+export class DashboardState {
+  prerequisites = $state<PrerequisiteReport | null>(null);
+  vpns = $state<VpnSummary[]>([]);
+  containerRuntime = $state<ContainerRuntimeStatus | null>(null);
+  routeApplyStatus = $state<RouteApplyStatus | null>(null);
+  hostTun = $state<HostTunProvider | null>(null);
+  drivers = $state<DriverInfo[]>([]);
+  organizationRevision = $state('');
+  systemInfo = $state<SystemInfo | null>(null);
+  loading = $state(true);
+  checking = $state(false);
+  statusRefreshSuspended = $state(false);
+  refreshingVpns = $state(false);
+  uptimeNow = $state(Date.now());
+
+  activeTab = $state<WorkspaceTab>('connections');
+  focusedVpnId = $state('');
+  searchQuery = $state('');
+  /** Set to ask the connections workspace to focus its search field once it is shown. */
+  searchFocusRequested = $state(false);
+  statusFilter = $state<StatusFilter>('all');
+  collapsedOrganizationGroups = $state<Record<string, boolean>>({});
+  organizationBusy = $state(false);
+
+  activeOperation = $state<OperationRecord | null>(null);
+  vpnOperations = $state<Record<string, OperationRecord>>({});
+  pendingVpnActions = $state<Record<string, boolean>>({});
+  interruptedVpnOperations = $state<Record<string, boolean>>({});
+  cancellingVpns = $state<Record<string, boolean>>({});
+
+  challenge = $state<AuthChallenge | null>(null);
+  certificateChallenge = $state<AuthChallenge | null>(null);
+  // Cancellation takes a poll to reach the operation record. Remember that specific
+  // challenge meanwhile so the dialog does not reopen between the click and the
+  // driver's stopped observation. A new request has a new id and is still shown.
+  hiddenChallenge = $state<string | null>(null);
+
+  failure = $state('');
+  failureRetry = $state<(() => Promise<void>) | null>(null);
+  failureTitle = $state(t('error_generic'));
+  notice = $state('');
+  noticeTitle = $state(t('page_routes_activated'));
+
+  displayedFailure = $derived(visibleDashboardFailure(this.failure, this.statusRefreshSuspended));
+  singBoxServiceReady = $derived(
+    this.prerequisites?.checks.find((check) => check.id === 'sing_box_service')?.status === 'ready'
+  );
+  routingServiceState = $derived(serviceStateFrom(this.prerequisites));
+  routingServiceUpdateRequired = $derived(
+    this.prerequisites?.checks.find((check) => check.id === 'sing_box_service')?.details.service_state === 'outdated'
+  );
+  containerRuntimeReady = $derived(this.containerRuntime?.ready === true);
+  routingResourcesReady = $derived(
+    this.prerequisites?.checks.find((check) => check.id === 'routing_service_resources')?.status === 'ready'
+  );
+  pendingRouteGuidance = $derived(
+    hostRoutingGuidance(this.routingResourcesReady, this.routingServiceUpdateRequired)
+  );
+  focusedVpn = $derived(this.vpns.find((vpn) => vpn.id === this.focusedVpnId) ?? null);
+  attentionVpns = $derived(this.vpns.filter((vpn) =>
+    pendingOperatorSignIn(vpn) !== null ||
+    vpn.status === 'failed' || vpn.status === 'untrusted' || vpn.status === 'degraded' ||
+    Boolean(vpn.operator_error_code) || Boolean(identityWarning(vpn))
+  ));
+  runningVpns = $derived(this.vpns.filter((vpn) =>
+    !this.attentionVpns.includes(vpn) && vpn.status !== 'stopped' && vpn.status !== 'unknown'
+  ));
+  attentionIds = $derived(new Set(this.attentionVpns.map((vpn) => vpn.id)));
+  runningIds = $derived(new Set(this.runningVpns.map((vpn) => vpn.id)));
+  organizationGroups = $derived.by(() => {
+    const counts = new Map<string, number>();
+    for (const vpn of this.vpns) if (vpn.group) counts.set(vpn.group, (counts.get(vpn.group) ?? 0) + 1);
+    return [...counts].map(([name, count]) => ({ name, count } as ConnectionGroup))
+      .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
+  });
+  latestVpnUpdate = $derived.by(() => {
+    const timestamps = this.vpns.map((vpn) => new Date(vpn.updated_at).getTime()).filter(Number.isFinite);
+    return timestamps.length ? new Date(Math.max(...timestamps)) : null;
+  });
+  hasPendingRoutes = $derived(
+    this.routeApplyStatus?.route_changes_pending ??
+      this.vpns.some((vpn) => vpn.routes_pending_apply)
+  );
+  localNetworks = $derived.by(() => {
+    const reported = this.prerequisites?.checks.find(
+      (check) => check.id === 'vpn_route_networks'
+    )?.details.local_networks;
+    return Array.isArray(reported) && reported.every((value) => typeof value === 'string')
+      ? reported
+      : [];
+  });
+  routeOverlaps = $derived.by(() => {
+    const reported = this.prerequisites?.checks.find(
+      (check) => check.id === 'vpn_route_networks'
+    )?.details.overlaps;
+    if (!Array.isArray(reported)) return [];
+    return reported.filter((item): item is VpnRouteOverlap =>
+      typeof item === 'object' && item !== null &&
+      typeof item.client === 'string' &&
+      typeof item.route === 'string' &&
+      typeof item.local_network === 'string'
+    );
+  });
+  hasVpnOperations = $derived(Object.keys(this.vpnOperations).length > 0);
+  hasPendingVpnActions = $derived(Object.keys(this.pendingVpnActions).length > 0);
+  connectionActionsBusy = $derived(
+    this.activeOperation !== null || this.hasVpnOperations || this.hasPendingVpnActions
+  );
+  displayedOperations = $derived(visibleOperations(this.activeOperation, this.vpnOperations));
+  visibleChallenge = $derived(this.certificateChallenge ?? this.challenge);
+  attentionCount = $derived.by(() => {
+    if (!this.prerequisites) return 0;
+    const visibleCheckIds = new Set([
+      'container_runtime',
+      'routing_service_resources',
+      'sing_box_service',
+      'tun_network',
+      'vpn_route_networks'
+    ]);
+    let count = this.prerequisites.checks.filter((check) =>
+      visibleCheckIds.has(check.id) &&
+      check.status !== 'ready'
+    ).length;
+    const hostTun = this.hostTun;
+    if (hostTun && (
+      !hostTun.intercepts_host_applications ||
+      !hostTun.capabilities.manages_system_resolver ||
+      Boolean(hostTun.details.resolver_warning_code)
+    )) {
+      count += 1;
+    }
+    return count;
+  });
+  unavailableServiceCount = $derived(
+    this.vpns.reduce(
+      (count, vpn) => count + vpn.services.filter((service) => service.probe?.status === 'unavailable' && !service.probe.stale).length,
+      0
+    )
+  );
+
+  setFailure(message: string, retry: (() => Promise<void>) | null = null) {
+    // A failed operation must not inherit the recovery action of an earlier read.
+    this.failure = message;
+    this.failureRetry = retry;
+  }
+
+  retryFailedRead() {
+    const retry = this.failureRetry;
+    this.setFailure('');
+    void retry?.();
+  }
+
+  vpnActionBusy(vpnName: string): boolean {
+    return connectionOperationBusy(vpnName, this.activeOperation, this.vpnOperations, this.pendingVpnActions);
+  }
+
+  presentChallenge(pending: AuthChallenge | null) {
+    if (!pending) {
+      this.challenge = null;
+      this.certificateChallenge = null;
+      return;
+    }
+    if (pending.id === this.hiddenChallenge) return;
+    if (pending.gateway_certificate_sha256) {
+      this.challenge = null;
+      this.certificateChallenge = pending;
+    } else {
+      this.certificateChallenge = null;
+      this.challenge = pending;
+    }
+  }
+
+  toggleOrganizationGroup(group: string) {
+    this.collapsedOrganizationGroups = {
+      ...this.collapsedOrganizationGroups,
+      [group]: !this.collapsedOrganizationGroups[group]
+    };
+    localStorage.setItem(ORGANIZATION_COLLAPSE_KEY, JSON.stringify(this.collapsedOrganizationGroups));
+  }
+
+  restoreOrganizationGroups() {
+    try {
+      const stored = JSON.parse(localStorage.getItem(ORGANIZATION_COLLAPSE_KEY) ?? '{}');
+      if (stored && typeof stored === 'object' && !Array.isArray(stored)) {
+        this.collapsedOrganizationGroups = Object.fromEntries(
+          Object.entries(stored).filter((entry): entry is [string, boolean] => typeof entry[1] === 'boolean')
+        );
+      }
+    } catch {
+      this.collapsedOrganizationGroups = {};
+    }
+  }
+}

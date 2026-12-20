@@ -107,7 +107,7 @@ class RoutingServiceClientTestCase(unittest.TestCase):
         self.root = Path(self.temporary.name)
         self.settings = SimpleNamespace(
             source=self.root / "clients.json",
-            sing_box_version="1.13.14",
+            sing_box_version="1.14.10",
             install_path=self.root / "config.json",
         )
         self.settings.source.write_text("{}", encoding="utf-8")
@@ -142,7 +142,7 @@ class RoutingServiceClientTestCase(unittest.TestCase):
             "sing_box": {
                 "name": "sing-box",
                 "filename": "sing-box",
-                "version": "1.13.14",
+                "version": "1.14.10",
                 "target": "darwin/arm64",
                 "size": self.paths.bundled_sing_box.stat().st_size,
                 "sha256": hashlib.sha256(
@@ -330,7 +330,7 @@ class RoutingServiceClientTestCase(unittest.TestCase):
         with patch("tunnelboard.app_paths.platform.system", return_value="Darwin"):
             self.write_resources()
             verified = verify_resources(self.paths, target="darwin/arm64")
-            self.assertEqual(verified["sing_box"]["version"], "1.13.14")
+            self.assertEqual(verified["sing_box"]["version"], "1.14.10")
 
             self.paths.bundled_sing_box.chmod(0o700)
             self.paths.bundled_sing_box.write_bytes(b"modified")
@@ -378,7 +378,7 @@ class RoutingServiceClientTestCase(unittest.TestCase):
                 },
                 "sing_box": {
                     "filename": "sing-box",
-                    "version": "1.13.14",
+                    "version": "1.14.10",
                     "target": "darwin/arm64",
                     "size": paths.bundled_sing_box.stat().st_size,
                     "sha256": hashlib.sha256(paths.bundled_sing_box.read_bytes()).hexdigest(),
@@ -393,7 +393,7 @@ class RoutingServiceClientTestCase(unittest.TestCase):
             )
 
         self.assertEqual(paths.routing_service.parent, frameworks / "native/routing-service")
-        self.assertEqual(verified["sing_box"]["version"], "1.13.14")
+        self.assertEqual(verified["sing_box"]["version"], "1.14.10")
 
     def test_macos_install_stages_both_binaries_before_authorization(self):
         calls = []

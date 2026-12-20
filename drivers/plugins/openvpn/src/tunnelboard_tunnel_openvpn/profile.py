@@ -85,6 +85,11 @@ SCRIPT_DIRECTIVES = frozenset(
         "script-security",
         "dev-node",
         "askpass",
+        # OpenVPN 2.7 runs this command when DNS settings change, and the driver
+        # forces `script-security 2`, so an imported value would run any program in
+        # the container. The driver's own `up` hook applies DNS instead.
+        "dns-updown",
+        "client-crresponse",
     }
 )
 

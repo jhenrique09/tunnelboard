@@ -5,7 +5,7 @@ holds what the drivers have in common, once:
 
 | Component | Why it is here |
 | --- | --- |
-| Ubuntu 24.04 | The one distribution every driver runs on; see `../../README.md` for the measurements behind the choice |
+| Ubuntu 26.04 | The one distribution every driver runs on; see `../../README.md` for the measurements behind the choice |
 | `python3` | The agent's interpreter |
 | `tini` | Reaps whatever a vendor client leaves behind; the agent runs as PID 2 |
 | `nftables` | The transactional default-deny kill switch |
@@ -16,6 +16,11 @@ holds what the drivers have in common, once:
 It has no vendor client, no entry point and no health check, and it is never started
 on its own. Each driver image adds its vendor client, its plugin wheel, its labels,
 its entry point and its health check.
+
+`openvpn-source/` is not part of this image. It holds the builder-stage recipe that
+compiles OpenVPN 2 from a release tarball, with the release signing key, for the
+driver images that build OpenVPN themselves. It lives here because every driver
+image's source fingerprint already covers this directory.
 
 ## How it is built and trusted
 

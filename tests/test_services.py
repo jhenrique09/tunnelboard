@@ -82,7 +82,7 @@ class NativeServiceTestCase(unittest.TestCase):
         config.write_text('{"log": {}}', encoding="utf-8")
         self.settings = SimpleNamespace(
             source=source,
-            sing_box_version="1.13.14",
+            sing_box_version="1.14.10",
             install_path=config,
         )
         self.paths = ApplicationPaths(

@@ -3,8 +3,9 @@
   // SPDX-License-Identifier: GPL-3.0-or-later
 
   import { X } from '@lucide/svelte';
-  import type { VpnSummary } from '$lib/api/types';
-  import { t } from '$lib/i18n';
+  import type { VpnSummary } from '#lib/api/types.ts';
+  import { t } from '#lib/i18n.ts';
+  import { dialogFocus } from '#lib/dialogFocus.ts';
 
   let {
     vpn,
@@ -22,7 +23,7 @@
 </script>
 
 <div class="scrim" role="presentation">
-  <div class="dialog" role="alertdialog" aria-modal="true" aria-labelledby="remove-vpn-title" aria-describedby="remove-vpn-description">
+  <div class="dialog" role="alertdialog" {@attach dialogFocus} aria-modal="true" aria-labelledby="remove-vpn-title" aria-describedby="remove-vpn-description">
     <header>
       <div>
         <p class="eyebrow">{t('removal_eyebrow')}</p>

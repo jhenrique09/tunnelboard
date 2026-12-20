@@ -346,7 +346,7 @@ class DependencyDirectionTest(unittest.TestCase):
         source = (ROOT / "drivers/images/base/Dockerfile").read_text(encoding="utf-8")
         runtime = source.split(" AS runtime", 1)[1]
         for requirement in (
-            "ARG BASE_REF=ubuntu:24.04",
+            "ARG BASE_REF=ubuntu:26.04",
             "PIP_NO_INDEX=1",
             "PYTHONDONTWRITEBYTECODE=1",
             "ca-certificates",
@@ -443,6 +443,36 @@ class DependencyDirectionTest(unittest.TestCase):
             with self.subTest(forbidden=forbidden):
                 self.assertNotIn(forbidden, lowered)
 
+    def test_openvpn_image_builds_verified_upstream_source_without_azure_patches(self):
+        dockerfile = (ROOT / "drivers/images/openvpn/Dockerfile").read_text(encoding="utf-8")
+        builder, runtime = dockerfile.split(" AS runtime", 1)
+        self.assertRegex(builder, r"\nARG OPENVPN_VERSION=\d+\.\d+\.\d+\n")
+        self.assertRegex(builder, r"\nARG OPENVPN_SHA256=[0-9a-f]{64}\n")
+        self.assertIn("COPY images/base/openvpn-source/ /src/openvpn-source/", builder)
+        self.assertIn('openvpn-source.sh fetch \\\n      "${OPENVPN_VERSION}" "${OPENVPN_SHA256}"', builder)
+        for flag in ("--disable-dco", "--disable-plugins", "--disable-dns-updown-by-default"):
+            with self.subTest(flag=flag):
+                self.assertIn(flag, builder)
+        # Compression stays decodable: the 2.6 package this replaced had both.
+        self.assertNotIn("--disable-lz4", builder)
+        self.assertNotIn("--disable-lzo", builder)
+        self.assertNotIn("images/azure/patches", dockerfile)
+        self.assertNotIn("patch -p1", dockerfile)
+        self.assertIn("COPY --from=builder /opt/openvpn/sbin/openvpn /usr/sbin/openvpn", runtime)
+        self.assertNotIn('"openvpn${', runtime)
+
+    def test_openvpn_source_recipe_requires_checksum_and_release_signature(self):
+        recipe_dir = ROOT / "drivers/images/base/openvpn-source"
+        recipe = (recipe_dir / "openvpn-source.sh").read_text(encoding="utf-8")
+        self.assertIn("sha256sum --check --strict -", recipe)
+        self.assertIn("gpgv --status-fd 3", recipe)
+        self.assertIn("OPENVPN_SIGNING_KEY=F554A3687412CFFEBDEFE0A312F5F7B42F2B01E7", recipe)
+        self.assertIn('VALIDSIG .* ${OPENVPN_SIGNING_KEY}', recipe)
+        self.assertIn("--proto '=https'", recipe)
+        self.assertNotIn("if [ -n", recipe)
+        key = (recipe_dir / "openvpn-security-key.asc").read_text(encoding="utf-8")
+        self.assertTrue(key.startswith("-----BEGIN PGP PUBLIC KEY BLOCK-----"))
+
     def test_azure_image_enlarges_every_entra_credential_buffer(self):
         image = ROOT / "drivers/images/azure"
         patches = "\n".join(
@@ -459,6 +489,12 @@ class DependencyDirectionTest(unittest.TestCase):
                 self.assertIn(requirement, patches)
 
         dockerfile = (image / "Dockerfile").read_text(encoding="utf-8")
+        # The patched source is the same signed release the generic image verifies.
+        builder = dockerfile.split(" AS runtime", 1)[0]
+        self.assertRegex(builder, r"\nARG OPENVPN_SHA256=[0-9a-f]{64}\n")
+        self.assertIn("COPY images/base/openvpn-source/ /src/openvpn-source/", builder)
+        self.assertIn('openvpn-source.sh fetch \\\n      "${OPENVPN_VERSION}" "${OPENVPN_SHA256}"', builder)
+        self.assertNotIn("if [ -n", builder)
         for verification in (
             'grep -q "TLS_CHANNEL_BUF_SIZE 8192"',
             'grep -q "#define USER_PASS_LEN 4096"',
@@ -490,7 +526,27 @@ class DependencyDirectionTest(unittest.TestCase):
         )
 
         dockerfile = (image / "Dockerfile").read_text(encoding="utf-8")
-        self.assertIn("grep -q 'cert_whitelist == NULL' src/tunnel.c", dockerfile)
+        self.assertIn("grep -n 'cert_whitelist == NULL' src/tunnel.c", dockerfile)
+        self.assertIn('test "${whitelist_line}" -lt "${first_use_line}"', dockerfile)
+
+    def test_fortinet_image_verifies_its_source_and_applies_patches_exactly(self):
+        image = ROOT / "drivers/images/fortinet"
+        dockerfile = (image / "Dockerfile").read_text(encoding="utf-8")
+        self.assertRegex(dockerfile, r"\nARG OPENFORTIVPN_SHA256=[0-9a-f]{64}\n")
+        self.assertIn("sha256sum --check --strict -", dockerfile)
+        self.assertNotIn('if [ -n "${OPENFORTIVPN_SHA256}" ]', dockerfile)
+        self.assertIn('patch -p1 --forward --fuzz=0 < "${patch_file}"', dockerfile)
+        for patch in sorted((image / "patches").glob("*.patch")):
+            with self.subTest(patch=patch.name):
+                headers = re.findall(
+                    r"^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@",
+                    patch.read_text(encoding="utf-8"),
+                    re.MULTILINE,
+                )
+                self.assertTrue(headers)
+                for old_count, new_count in headers:
+                    # A hunk with no context applies anywhere without complaint.
+                    self.assertNotIn("0", (old_count, new_count))
 
     def test_fortinet_image_pauses_a_changed_pin_inside_the_saml_process(self):
         image = ROOT / "drivers/images/fortinet"

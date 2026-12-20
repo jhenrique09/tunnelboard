@@ -67,7 +67,7 @@ ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_CONFIG = ROOT / "clients.json"
 DEFAULT_CONFIG_TEMPLATE = ROOT / "clients.example.json"
 TEMPLATES_DIR = ROOT / "templates"
-SUPPORTED_SING_BOX_VERSION = "1.13.14"
+SUPPORTED_SING_BOX_VERSION = "1.14.10"
 DEFAULT_FORTINET_SAML_PORT = 8020
 DEFAULT_FORTINET_RECONNECT_INTERVAL = 5
 MAX_FORTINET_RECONNECT_INTERVAL = 60
@@ -423,6 +423,67 @@ def ensure_local_config(
         target.unlink(missing_ok=True)
         raise
     return True
+
+
+_RELEASE_VERSION_RE = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
+
+
+def _release_version(value: object) -> tuple[int, int, int] | None:
+    if not isinstance(value, str):
+        return None
+    match = _RELEASE_VERSION_RE.fullmatch(value)
+    if match is None:
+        return None
+    major, minor, patch = (int(part) for part in match.groups())
+    return major, minor, patch
+
+
+def migrate_local_config(config_path: Path) -> str | None:
+    """Move a configuration pinned to an older sing-box release to the supported one.
+
+    A new application release pins a new sing-box version, and a configuration
+    created by an earlier release still names the old one, so without this step an
+    upgraded installation would refuse its own configuration. Only
+    ``sing_box.version`` changes, and only when it names a stable release older than
+    the supported one: a newer, pre-release, or malformed value is left for
+    ``load_settings`` to reject, so a downgrade is never silent. The file is
+    replaced atomically with owner-only permissions. Returns the previous version
+    when the file was migrated, and ``None`` otherwise.
+    """
+    target = config_path.resolve()
+    if config_path.is_symlink() or not target.is_file():
+        return None
+    try:
+        document = json.loads(target.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    if not isinstance(document, dict):
+        return None
+    sing_box = document.get("sing_box")
+    if not isinstance(sing_box, dict):
+        return None
+    previous = sing_box.get("version")
+    current = _release_version(previous)
+    supported = _release_version(SUPPORTED_SING_BOX_VERSION)
+    if current is None or supported is None or current >= supported:
+        return None
+    sing_box["version"] = SUPPORTED_SING_BOX_VERSION
+    encoded = (json.dumps(document, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+    descriptor, temporary_name = tempfile.mkstemp(
+        prefix=f".{target.name}.", dir=target.parent
+    )
+    temporary = Path(temporary_name)
+    try:
+        with os.fdopen(descriptor, "wb") as stream:
+            stream.write(encoded)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.chmod(temporary, 0o600)
+        os.replace(temporary, target)
+    except Exception:
+        temporary.unlink(missing_ok=True)
+        raise
+    return str(previous)
 
 
 def load_settings(config_path: Path) -> Settings:
@@ -2806,6 +2867,16 @@ def main(arguments: Sequence[str] | None = None) -> int:
     parser = build_parser()
     options = parser.parse_args(arguments)
     try:
+        previous_version = migrate_local_config(options.config)
+        if previous_version is not None:
+            print(
+                _cli_text(
+                    "cli.sing_box_version_migrated",
+                    previous=previous_version,
+                    current=SUPPORTED_SING_BOX_VERSION,
+                ),
+                file=sys.stderr,
+            )
         settings = load_settings(options.config)
         if options.command == "gen":
             command_gen(settings, options.skip_host_checks)

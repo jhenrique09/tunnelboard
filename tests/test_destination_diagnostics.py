@@ -163,7 +163,7 @@ class InstalledRouteInspectorTestCase(unittest.TestCase):
             source = root / "clients.json"
             source.write_text(json.dumps({
                 "sing_box": {
-                    "version": "1.13.14", "tun_address": "172.19.0.1/30",
+                    "version": "1.14.10", "tun_address": "172.19.0.1/30",
                     "tun_mtu": 1500, "public_dns": "https://1.1.1.1/dns-query",
                     "clash_api": "127.0.0.1:9090", "block_quic": True,
                 },
@@ -361,7 +361,7 @@ class DestinationDiagnosticServiceTestCase(unittest.TestCase):
 class ControllerFixtureTestCase(unittest.TestCase):
     def test_pinned_sing_box_fixture_correlates_exact_destination_and_outbound(self):
         fixture = json.loads(
-            (Path(__file__).parent / "fixtures/sing-box-1.13.14-connections.json").read_text(encoding="utf-8")
+            (Path(__file__).parent / "fixtures/sing-box-1.14.10-connections.json").read_text(encoding="utf-8")
         )["connections"]
 
         class FixtureInspector(ClashObservedPathInspector):
@@ -376,7 +376,7 @@ class ControllerFixtureTestCase(unittest.TestCase):
 
     def test_two_matching_records_are_ambiguous(self):
         fixture = json.loads(
-            (Path(__file__).parent / "fixtures/sing-box-1.13.14-connections.json").read_text(encoding="utf-8")
+            (Path(__file__).parent / "fixtures/sing-box-1.14.10-connections.json").read_text(encoding="utf-8")
         )["connections"]
         records = [fixture[0], {**fixture[0], "id": "another"}]
 
@@ -392,7 +392,7 @@ class ControllerFixtureTestCase(unittest.TestCase):
 
     def test_record_without_a_valid_start_time_is_not_correlated(self):
         fixture = json.loads(
-            (Path(__file__).parent / "fixtures/sing-box-1.13.14-connections.json").read_text(encoding="utf-8")
+            (Path(__file__).parent / "fixtures/sing-box-1.14.10-connections.json").read_text(encoding="utf-8")
         )["connections"]
         records = [{**fixture[0], "start": "unavailable"}]
 
@@ -408,7 +408,7 @@ class ControllerFixtureTestCase(unittest.TestCase):
 
     def test_process_metadata_disambiguates_two_destination_matches(self):
         fixture = json.loads(
-            (Path(__file__).parent / "fixtures/sing-box-1.13.14-connections.json").read_text(encoding="utf-8")
+            (Path(__file__).parent / "fixtures/sing-box-1.14.10-connections.json").read_text(encoding="utf-8")
         )["connections"]
         records = [
             fixture[0],

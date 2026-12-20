@@ -84,6 +84,9 @@ class PasswordRequest:
     needs_username: bool
     static_challenge: str | None = None
     echo: bool = False
+    # OpenVPN 2.7 `static-challenge ... concat`: the code is appended to the password
+    # as plain text instead of being encoded with it as `SCRV1`.
+    concat: bool = False
 
 
 @dataclass(frozen=True)
@@ -111,14 +114,18 @@ def parse_password_request(notice: str) -> PasswordRequest | None:
     realm, _, tail = remainder[1:].partition("'")
     tail = tail.strip()
     challenge: str | None = None
-    echo = False
+    echo = concat = False
     marker = tail.find("SC:")
     if marker != -1:
         flag, _, prompt = tail[marker + len("SC:") :].partition(",")
-        echo = flag.strip() == "1"
+        # The flag is a bitmask: bit 0 asks for echo, bit 1 for the concatenated
+        # format. A value OpenVPN does not document keeps the encoded format.
+        bits = int(flag.strip()) if flag.strip() in {"0", "1", "2", "3"} else 0
+        echo = bool(bits & 0x1)
+        concat = bool(bits & 0x2)
         challenge = prompt.strip() or "The gateway is asking for a one-time code"
     return PasswordRequest(
-        realm, tail.startswith("username/password"), challenge, echo
+        realm, tail.startswith("username/password"), challenge, echo, concat
     )
 
 
@@ -144,8 +151,10 @@ def parse_dynamic_challenge(notice: str) -> DynamicChallenge | None:
     return DynamicChallenge(state, username, prompt.strip(), "E" in flags.upper())
 
 
-def static_challenge_password(password: str, response: str) -> str:
+def static_challenge_password(password: str, response: str, concat: bool = False) -> str:
     """Combine a password and a one-time code the way OpenVPN expects them."""
+    if concat:
+        return f"{password}{response}"
     encoded = ":".join(
         base64.b64encode(value.encode("utf-8")).decode("ascii")
         for value in (password, response)

@@ -27,7 +27,7 @@ from tunnelboard.runtime import RuntimeFailure, RuntimeUnavailableError
 def empty_configuration():
     return {
         "sing_box": {
-            "version": "1.13.14",
+            "version": "1.14.10",
             "tun_address": "172.19.0.1/30",
             "tun_mtu": 1500,
             "public_dns": "https://1.1.1.1/dns-query",
@@ -102,6 +102,47 @@ class TunnelBoardApplicationTestCase(unittest.TestCase):
 
         self.assertTrue(removed.wait(5))
         self.assertEqual(containers.calls, [(self.config.resolve(), None)])
+
+    def test_startup_migrates_a_configuration_pinned_to_an_older_sing_box(self):
+        configured = empty_configuration()
+        configured["sing_box"]["version"] = "1.13.14"
+        self.config.write_text(json.dumps(configured), encoding="utf-8")
+
+        with patch("builtins.print") as printed:
+            application = TunnelBoardApplication(
+                self.config, operation_executor=self.executor
+            )
+
+        stored = json.loads(self.config.read_text(encoding="utf-8"))
+        self.assertEqual(stored["sing_box"]["version"], "1.14.10")
+        self.assertEqual(application.repository.read(), stored)
+        notices = [
+            call for call in printed.call_args_list if call.kwargs.get("file") is sys.stderr
+        ]
+        self.assertEqual(len(notices), 1)
+        self.assertIn("1.13.14", notices[0].args[0])
+
+    def test_an_explicit_runtime_check_drops_the_observation_runtime_cache(self):
+        class Containers:
+            invalidations = 0
+
+            def invalidate_runtime_cache(self):
+                Containers.invalidations += 1
+
+        def checker(_config_path, **_options):
+            return PrerequisiteReport("Darwin", "arm64", ())
+
+        application = TunnelBoardApplication(
+            self.config,
+            operation_executor=self.executor,
+            container_service=Containers(),
+            prerequisite_checker=checker,
+        )
+
+        application.prerequisites()
+        self.assertEqual(Containers.invalidations, 0)
+        application.check_prerequisites(runtime="docker")
+        self.assertEqual(Containers.invalidations, 1)
 
     def test_leftover_cleanup_never_fails_startup(self):
         class Containers:

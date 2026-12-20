@@ -194,8 +194,8 @@ describe('localized presentation helpers', () => {
     applyLocale('pt-BR');
 
     expect(
-      formatMessage('operation.sing_box.downloading', { version: '1.13.14' })
-    ).toBe('Baixando o sing-box 1.13.14');
+      formatMessage('operation.sing_box.downloading', { version: '1.14.10' })
+    ).toBe('Baixando o sing-box 1.14.10');
     expect(formatMessage('operation.routes.activating')).toBe(
       'Ativando o roteamento protegido'
     );

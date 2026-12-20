@@ -81,7 +81,7 @@ class DesktopTargetTestCase(unittest.TestCase):
                     output_directory=output,
                     target=DesktopTarget.detect(system="Darwin", machine="arm64"),
                     commit="a" * 40,
-                    sing_box_version="1.13.14",
+                    sing_box_version="1.14.10",
                     fetcher=lambda _url: b"archive",
                 )
 
@@ -103,7 +103,7 @@ class DesktopTargetTestCase(unittest.TestCase):
                 Path(arguments[arguments.index("-o") + 1]).write_bytes(b"service")
 
             asset = ReleaseAsset(
-                "sing-box-1.13.14-windows-arm64.zip",
+                "sing-box-1.14.10-windows-arm64.zip",
                 "https://example.invalid/sing-box",
                 "a" * 64,
                 7,
@@ -118,7 +118,7 @@ class DesktopTargetTestCase(unittest.TestCase):
                     output_directory=output,
                     target=DesktopTarget.detect(system="Windows", machine="ARM64"),
                     commit="a" * 40,
-                    sing_box_version="1.13.14",
+                    sing_box_version="1.14.10",
                     fetcher=lambda _url: b"archive",
                 )
 
@@ -279,6 +279,21 @@ Load command 9
         self.assertIn('"_tkinter"', source)
         self.assertIn('"webview.platforms.qt"', source)
 
+    def test_spec_excludes_cryptography_outside_linux(self):
+        root = Path(__file__).resolve().parent.parent
+        namespace = {}
+        source = (root / "packaging/tunnelboard-desktop.spec").read_text(encoding="utf-8")
+        block = source[source.index("excluded_by_target = {") : source.index("if target not in")]
+        exec(block, namespace)
+        excluded = namespace["excluded_by_target"]
+
+        for target in ("macos-arm64", "macos-x86_64", "windows-x86_64", "windows-arm64"):
+            with self.subTest(target=target):
+                self.assertIn("cryptography", excluded[target])
+        for target in ("linux-x86_64", "linux-arm64"):
+            with self.subTest(target=target):
+                self.assertNotIn("cryptography", excluded[target])
+
     def test_spec_collects_only_explicit_native_credential_backends(self):
         root = Path(__file__).resolve().parent.parent
         source = (root / "packaging/tunnelboard-desktop.spec").read_text(encoding="utf-8")
@@ -303,6 +318,7 @@ Load command 9
         self.assertIn("SecretStorage", names)
         self.assertIn("pywin32-ctypes", names)
         self.assertIn("backports.tarfile", names)
+        self.assertIn("lazy-importer", names)
 
     def test_desktop_packaging_builds_the_frontend_in_pywebview_mode(self):
         root = Path(__file__).resolve().parent.parent
@@ -540,7 +556,7 @@ Load command 9
         for name in ("desktop-build.yml", "desktop-release.yml"):
             source = (root / ".github/workflows" / name).read_text(encoding="utf-8")
             with self.subTest(workflow=name):
-                self.assertIn('WIX_VERSION: "7.0.0"', source)
+                self.assertIn('WIX_VERSION: "7.0.1"', source)
                 self.assertIn("wix eula accept wix7", source)
 
     def test_linux_frozen_diagnostics_run_in_a_virtual_display(self):
@@ -576,7 +592,7 @@ Load command 9
             encoding="utf-8"
         )
 
-        self.assertIn('WIX_VERSION: "7.0.0"', source)
+        self.assertIn('WIX_VERSION: "7.0.1"', source)
         trigger = source.split("permissions:", 1)[0]
         self.assertIn("workflow_dispatch:", trigger)
         self.assertNotIn("  push:", trigger)
@@ -720,6 +736,8 @@ class DesktopBundleTestCase(unittest.TestCase):
             Path(filename).write_bytes(b"disk image")
             self.assertEqual(settings["filesystem"], "APFS")
             self.assertEqual(settings["format"], "UDZO")
+            # dmgbuild 2 builds with diskutil, ignores compression_level, and warns.
+            self.assertNotIn("compression_level", settings)
             self.assertEqual(settings["symlinks"], {"Applications": "/Applications"})
             self.assertEqual(settings["icon_locations"]["TunnelBoard.app"], (170, 222))
             self.assertEqual(settings["icon_locations"]["Applications"], (490, 222))
@@ -824,7 +842,7 @@ class DesktopBundleTestCase(unittest.TestCase):
                 "sing_box": {
                     "name": "sing-box",
                     "filename": "sing-box",
-                    "version": "1.13.14",
+                    "version": "1.14.10",
                     "target": "darwin/arm64",
                     "size": len(sing_box),
                     "sha256": hashlib.sha256(sing_box).hexdigest(),
@@ -922,6 +940,14 @@ class DesktopBundleTestCase(unittest.TestCase):
         )
 
         with self.assertRaisesRegex(TunnelBoardError, "unused GUI backend"):
+            _verify_archive_artifact(artifact, self.target)
+
+    def test_artifact_refuses_the_linux_only_cryptography_package(self):
+        artifact = self.artifact(
+            extra=("TunnelBoard.app/Contents/Frameworks/cryptography/__init__.pyc",)
+        )
+
+        with self.assertRaisesRegex(TunnelBoardError, "unapproved backend"):
             _verify_archive_artifact(artifact, self.target)
 
     def test_artifact_refuses_unapproved_credential_backend(self):

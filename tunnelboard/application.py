@@ -41,8 +41,10 @@ from .containers import (
 from .connection_archives import ConnectionArchiveService
 from .credentials import CredentialStore, VpnCredential, create_credential_store
 from .core import (
+    SUPPORTED_SING_BOX_VERSION,
     Client,
     ensure_local_config,
+    migrate_local_config,
     load_settings,
     normalize_group_name,
     parse_clients,
@@ -309,6 +311,19 @@ class TunnelBoardApplication:
         self.config_path = selected_config
         template = paths.config_template if resolved_config == paths.config.resolve() else None
         ensure_local_config(selected_config, template)
+        migrated_from = migrate_local_config(selected_config)
+        if migrated_from is not None:
+            print(
+                localize(
+                    message(
+                        "cli.sing_box_version_migrated",
+                        previous=migrated_from,
+                        current=SUPPORTED_SING_BOX_VERSION,
+                    ),
+                    effective_locale("system"),
+                ),
+                file=sys.stderr,
+            )
         try:
             self.routing_history = routing_history_store or RoutingHistoryStore(paths.database)
         except RoutingHistoryError as error:
@@ -935,6 +950,11 @@ class TunnelBoardApplication:
         *,
         runtime: str = "auto",
     ) -> dict[str, object]:
+        # An explicit check means the operator expects the dashboard to notice a
+        # runtime change now, not when the observation path's cache expires.
+        invalidate = getattr(self.containers, "invalidate_runtime_cache", None)
+        if callable(invalidate):
+            invalidate()
         return self.prerequisite_checker(
             self.config_path,
             runtime_preference=runtime,

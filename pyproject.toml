@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=80,<81"]
+requires = ["setuptools>=84.2.1,<85"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -38,66 +38,73 @@ credentials = [
   "jaraco.classes==3.4.0",
   "jaraco.context==6.1.2",
   "jaraco.functools==4.6.0",
-  "more-itertools==11.1.0",
+  "more-itertools==11.2.1",
   "SecretStorage==3.5.0; sys_platform == 'linux'",
   "jeepney==0.9.0; sys_platform == 'linux'",
-  "cryptography==50.0.0; sys_platform == 'linux'",
-  "pycryptodomex==3.23.0",
+  "cryptography==51.0.1; sys_platform == 'linux'",
+  "pycryptodomex==3.24.2",
   "cffi==2.1.1; sys_platform == 'linux'",
-  "pycparser==3.0; sys_platform == 'linux'",
+  "pycparser==3.12; sys_platform == 'linux'",
   "pywin32-ctypes==0.2.3; sys_platform == 'win32'",
   "backports.tarfile==1.2.0; python_version < '3.12'",
-  "importlib-metadata==9.0.0; python_version < '3.12'",
-  "zipp==4.1.0; python_version < '3.12'",
+  "importlib-metadata==10.2.0; python_version < '3.12'",
+  "lazy-importer==0.1.0; python_version < '3.12'",
+  "zipp==4.1.2; python_version < '3.12'",
 ]
 browser = [
-  "pycryptodomex==3.23.0",
-  "fastapi==0.139.2",
+  "pycryptodomex==3.24.2",
+  "fastapi==0.168.3",
   "keyring==25.7.0",
   "jaraco.classes==3.4.0",
   "jaraco.context==6.1.2",
   "jaraco.functools==4.6.0",
-  "more-itertools==11.1.0",
+  "more-itertools==11.2.1",
   "SecretStorage==3.5.0; sys_platform == 'linux'",
   "jeepney==0.9.0; sys_platform == 'linux'",
   "cffi==2.1.1; sys_platform == 'linux'",
-  "pycparser==3.0; sys_platform == 'linux'",
+  "pycparser==3.12; sys_platform == 'linux'",
   "pywin32-ctypes==0.2.3; sys_platform == 'win32'",
   "backports.tarfile==1.2.0; python_version < '3.12'",
-  "importlib-metadata==9.0.0; python_version < '3.12'",
-  "zipp==4.1.0; python_version < '3.12'",
-  "python-multipart==0.0.32",
+  "importlib-metadata==10.2.0; python_version < '3.12'",
+  "lazy-importer==0.1.0; python_version < '3.12'",
+  "zipp==4.1.2; python_version < '3.12'",
+  "python-multipart==0.0.37",
   "ptyprocess==0.7.0; sys_platform != 'win32'",
-  "pywinpty==3.0.5; sys_platform == 'win32'",
-  "uvicorn==0.51.0",
-  "websockets==17.0.1",
+  "pywinpty==3.1.2; sys_platform == 'win32'",
+  "uvicorn==0.58.0",
+  "websockets==17.4",
 ]
 desktop = [
-  "pycryptodomex==3.23.0",
+  "pycryptodomex==3.24.2",
   "keyring==25.7.0",
   "jaraco.classes==3.4.0",
   "jaraco.context==6.1.2",
   "jaraco.functools==4.6.0",
-  "more-itertools==11.1.0",
+  "more-itertools==11.2.1",
   "SecretStorage==3.5.0; sys_platform == 'linux'",
   "jeepney==0.9.0; sys_platform == 'linux'",
   "cffi==2.1.1; sys_platform == 'linux'",
-  "pycparser==3.0; sys_platform == 'linux'",
+  "pycparser==3.12; sys_platform == 'linux'",
   "pywin32-ctypes==0.2.3; sys_platform == 'win32'",
   "backports.tarfile==1.2.0; python_version < '3.12'",
-  "importlib-metadata==9.0.0; python_version < '3.12'",
-  "zipp==4.1.0; python_version < '3.12'",
-  "Pillow==12.3.0",
+  "importlib-metadata==10.2.0; python_version < '3.12'",
+  "lazy-importer==0.1.0; python_version < '3.12'",
+  "zipp==4.1.2; python_version < '3.12'",
+  "Pillow==13.0.0",
   "pystray==0.19.5",
-  "pywebview @ git+https://github.com/r0x0r/pywebview.git@2949408f0028511acc4cdd219d6cd4f08283d2d2 ; sys_platform != 'linux'",
-  "pywebview[gtk] @ git+https://github.com/r0x0r/pywebview.git@2949408f0028511acc4cdd219d6cd4f08283d2d2 ; sys_platform == 'linux'",
+  # No pywebview release after 6.2.1 carries the macOS multi-monitor window
+  # coordinate fix (PR #1828). This master commit also carries the asset server's
+  # Host check and its fallback when port 42001 is taken. Use the 7.0 tag once it
+  # is released.
+  "pywebview @ git+https://github.com/r0x0r/pywebview.git@3b5606715bb35467d96a3d831de37b920af4e993 ; sys_platform != 'linux'",
+  "pywebview[gtk] @ git+https://github.com/r0x0r/pywebview.git@3b5606715bb35467d96a3d831de37b920af4e993 ; sys_platform == 'linux'",
   "ptyprocess==0.7.0; sys_platform != 'win32'",
-  "pywinpty==3.0.5; sys_platform == 'win32'",
+  "pywinpty==3.1.2; sys_platform == 'win32'",
 ]
-dev = ["httpx==0.28.1", "watchfiles==1.2.0"]
+dev = ["httpx==0.29.0", "watchfiles==1.3.0"]
 packaging = [
-  "PyInstaller==6.21.0",
-  "dmgbuild==1.6.7; sys_platform == 'darwin'",
+  "PyInstaller==6.22.3",
+  "dmgbuild==2.0.0; sys_platform == 'darwin'",
 ]
 
 [project.scripts]

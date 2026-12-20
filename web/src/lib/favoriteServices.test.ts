@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { describe, expect, it } from 'vitest';
-import type { FavoriteService } from '$lib/api/types';
+import type { FavoriteService } from '#lib/api/types.ts';
 import {
   canCopyService,
   canOpenService,

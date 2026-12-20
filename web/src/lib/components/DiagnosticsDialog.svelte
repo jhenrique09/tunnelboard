@@ -7,17 +7,17 @@
   import { FitAddon } from '@xterm/addon-fit';
   import { ChevronDown, X } from '@lucide/svelte';
   import '@xterm/xterm/css/xterm.css';
-  import type { TunnelBoardClient } from '$lib/api/client';
-  import type { ShellConnection } from '$lib/api/shellTransport';
+  import type { TunnelBoardClient } from '#lib/api/client.ts';
+  import type { ShellConnection } from '#lib/api/shellTransport.ts';
   import type {
     DestinationDiagnosis,
     DestinationDiagnosticAction,
     DiagnosticResult,
     DiagnosticTool,
     VpnSummary
-  } from '$lib/api/types';
-  import { userFacingError } from '$lib/userError';
-  import { formatMessage, formatNumber, t, type MessageId } from '$lib/i18n';
+  } from '#lib/api/types.ts';
+  import { userFacingError } from '#lib/userError.ts';
+  import { formatMessage, formatNumber, t, type MessageId } from '#lib/i18n.ts';
   import {
     actionMessages,
     diagnosticDuration,
@@ -26,7 +26,8 @@
     needsSeparatePort,
     outcomeMessages,
     showsDiagnosticEvidence
-  } from '$lib/guidedDiagnostics';
+  } from '#lib/guidedDiagnostics.ts';
+  import { dialogFocus } from '#lib/dialogFocus.ts';
 
   let { vpn, client, open, initialDestination = '', initialPort = null, onclose, onaction }: {
     vpn: VpnSummary;
@@ -276,7 +277,7 @@
 }} />
 
 <div class="scrim" class:hidden={!open} role="presentation">
-  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="diagnostics-title">
+  <div class="dialog" role="dialog" {@attach dialogFocus} aria-modal="true" aria-labelledby="diagnostics-title">
     <header>
       <div><p class="eyebrow">{view === 'guided' ? t('diagnostics_guided') : t('diagnostics_eyebrow')}</p><h2 id="diagnostics-title">{t('diagnostics_title', { name: vpn.name })}</h2></div>
       <button class="icon-button" aria-label={t('diagnostics_close')} onclick={close}><X size={16} /></button>

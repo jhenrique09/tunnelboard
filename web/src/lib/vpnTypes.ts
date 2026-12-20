@@ -5,8 +5,8 @@
 //
 // Everything renderable arrives as data, so a backend that gains a driver is usable
 // before the frontend is taught anything about it.
-import type { AuthChallenge, AuthMethod, DriverInfo, OperationRecord, VpnSummary } from '$lib/api/types';
-import { formatMessage, isSilentOperationStep, t, type MessageId } from '$lib/i18n';
+import type { AuthChallenge, AuthMethod, DriverInfo, OperationRecord, VpnSummary } from '#lib/api/types.ts';
+import { formatMessage, isSilentOperationStep, t, type MessageId } from '#lib/i18n.ts';
 
 const AUTH_LABELS: Record<AuthMethod, MessageId> = {
   password: 'auth_password',
@@ -103,6 +103,26 @@ export function canStart(vpn: VpnSummary): boolean {
 /** A failed tunnel may have a live container or one that already exited. */
 export function canStop(vpn: VpnSummary): boolean {
   return vpn.status !== 'untrusted' && isContainerRunning(vpn);
+}
+
+export interface GroupActionCounts {
+  start: number;
+  stop: number;
+  restart: number;
+}
+
+/**
+ * How many members each group action can act on, from the group's full membership.
+ *
+ * The host acts on every member of a group, favorite or not, whatever the status
+ * filter shows, so the counts are taken from the same set.
+ */
+export function groupActionCounts(members: readonly VpnSummary[]): GroupActionCounts {
+  return {
+    start: members.filter(canStart).length,
+    stop: members.filter(canStop).length,
+    restart: members.filter(canRestart).length
+  };
 }
 
 /**

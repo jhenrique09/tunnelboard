@@ -35,6 +35,7 @@ from tunnelboard_tunnel_pangolin.driver import (  # noqa: E402
     ServerUnavailable,
     SessionRejected,
     _active_account_matches_endpoint,
+    _cli_environment,
     _exit_node_host,
     _load_active_account,
     _resolve_udp_endpoint,
@@ -108,6 +109,33 @@ class LoginTest(unittest.TestCase):
         ).read_text(encoding="utf-8")
         self.assertIn('"--override-dns=false"', source)
         self.assertIn('f"--netstack-dns={BOOTSTRAP_DNS}"', source)
+
+    def test_the_cli_receives_only_a_reviewed_environment(self):
+        stray = {
+            "PATH": "/usr/sbin:/usr/bin",
+            "TZ": "UTC",
+            "HTTP_ADDR": "0.0.0.0:9452",
+            "INTERFACE": "eth0",
+            "DISABLE_HOLEPUNCH": "true",
+            "SKIP_TLS_VERIFY": "true",
+            "SUDO_USER": "placeholder",
+            "PANGOLIN_CLIENT_SECRET": "secret-placeholder",
+            "PANGOLIN_CLI_UP_OVERRIDE_DNS": "true",
+        }
+        with patch.dict("os.environ", stray, clear=True):
+            environment = _cli_environment()
+
+        self.assertEqual(
+            environment,
+            {
+                "PATH": "/usr/sbin:/usr/bin",
+                "TZ": "UTC",
+                "HOME": "/tunnelboard/state",
+                "NO_COLOR": "1",
+                "PANGOLIN_CLI_DISABLE_UPDATE_CHECK": "true",
+                "PANGOLIN_CLI_DISABLE_COMPANION_MODE": "true",
+            },
+        )
 
     def test_the_tunnel_keeps_the_cli_holepunch_default_enabled(self):
         source = Path(
@@ -235,6 +263,9 @@ class BootstrapTest(unittest.IsolatedAsyncioTestCase):
 
         supervised.assert_called_once()
         self.assertEqual(supervised.call_args.args[0][:2], ["pangolin", "login"])
+        environment = supervised.call_args.kwargs["env"]
+        self.assertEqual(environment["BROWSER"], "/bin/true")
+        self.assertEqual(environment["PANGOLIN_CLI_DISABLE_COMPANION_MODE"], "true")
         process.start.assert_awaited_once_with()
         process.close_stdin.assert_called_once_with()
 
@@ -486,6 +517,28 @@ class RecoveryTest(unittest.IsolatedAsyncioTestCase):
         self.assertIs(state.state, TunnelState.FAILED)
         self.assertIs(state.error_code, ErrorCode.CREDENTIALS_REJECTED)
         self.assertIsNone(driver._retry_at)
+
+    async def test_an_enforced_dns_override_fails_closed_instead_of_retrying(self):
+        driver = plugin()
+        driver._session_available = True
+        driver._schedule_retry()
+        driver._on_line(
+            "ERROR: 2026/12/20 10:00:00 failed to setup DNS override: backup "
+            "resolv.conf: open /etc/resolv.conf.olm.backup: read-only file system"
+        )
+        state = await driver.observe()
+        self.assertIs(state.state, TunnelState.FAILED)
+        self.assertIs(state.error_code, ErrorCode.CONFIG_INVALID)
+        self.assertFalse(state.retrying)
+        self.assertIsNone(driver._retry_at)
+
+    def test_a_failed_live_dns_override_update_keeps_the_tunnel(self):
+        driver = plugin()
+        driver._on_line(
+            "ERROR: 2026/12/20 10:00:00 Failed to apply DNS override update: "
+            "failed to setup DNS override: backup resolv.conf: read-only file system"
+        )
+        self.assertIsNone(driver._failure)
 
 
 class StatusTest(unittest.IsolatedAsyncioTestCase):

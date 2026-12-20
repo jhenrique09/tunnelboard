@@ -3,9 +3,9 @@
   // SPDX-License-Identifier: GPL-3.0-or-later
 
   import { X } from '@lucide/svelte';
-  import { TunnelBoardClient } from '$lib/api/client';
-  import type { AuthChallenge } from '$lib/api/types';
-  import { userFacingError } from '$lib/userError';
+  import { TunnelBoardClient } from '#lib/api/client.ts';
+  import type { AuthChallenge } from '#lib/api/types.ts';
+  import { userFacingError } from '#lib/userError.ts';
   import {
     authPrompt,
     canRememberSignIn,
@@ -13,8 +13,9 @@
     formatCountdown,
     isBrowserSignIn,
     isSecretField
-  } from '$lib/vpnTypes';
-  import { t } from '$lib/i18n';
+  } from '#lib/vpnTypes.ts';
+  import { t } from '#lib/i18n.ts';
+  import { dialogFocus } from '#lib/dialogFocus.ts';
 
   let {
     challenge,
@@ -119,7 +120,7 @@
 />
 
 <div class="scrim" role="presentation">
-  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="auth-title">
+  <div class="dialog" role="dialog" {@attach dialogFocus} aria-modal="true" aria-labelledby="auth-title">
     <header>
       <div>
         <p class="eyebrow">{challenge.client}</p>

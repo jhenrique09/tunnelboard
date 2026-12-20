@@ -205,9 +205,12 @@ class DesktopBridgeTestCase(unittest.TestCase):
             _expose_lock=threading.Lock(), run_js=scripts.append,
             uid="test-window", js_api_endpoint="", state={}, text_select=True,
             zoomable=False, draggable=False, easy_drag=False, frameless=True,
+            _js_api_origins=set(), _js_api_token=None, _js_api_restricted=True,
+            _js_api_document_url=None, _js_api_pending_html=False,
+            _js_api_names=frozenset(), _protected_warned=set(),
         )
         window.events = SimpleNamespace(**{
-            name: Event(window) for name in ("before_load", "_pywebviewready", "loaded")
+            name: Event(window) for name in ("before_load", "loaded")
         })
         inject_pywebview("cocoa", window)
         self.assertTrue(window.events.loaded.wait(5))

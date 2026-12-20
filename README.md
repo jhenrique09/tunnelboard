@@ -102,7 +102,7 @@ state created by pre-rebrand development builds.
 host application
       │
       ▼
-sing-box 1.13.14 (native TUN, auto_route)
+sing-box 1.14.10 (native TUN, auto_route)
       │
       ├── domain/IP/CIDR for connection A ─► SOCKS5 127.0.0.1:1081
       │                                          │
@@ -144,15 +144,18 @@ or the local database.
 
 ## Requirements
 
-- Python 3.10 or newer;
+- Python 3.10 or newer for the standard-library CLI, and Python 3.11 or newer for
+  the `browser`, `desktop`, and `credentials` extras, whose pinned dependencies no
+  longer support 3.10;
 - Docker Compose v2, Docker-compatible OrbStack, or a validated Podman setup;
-- Node.js and npm for frontend development;
-- the pinned sing-box `1.13.14` release embedded in packaged desktop artifacts;
+- Node.js 26 LTS and npm for frontend development (22.17 or a later 22.x release,
+  and 24, also satisfy SvelteKit 3 and Vitest 5);
+- the pinned sing-box `1.14.10` release embedded in packaged desktop artifacts;
 - macOS 26 or newer for either supported macOS architecture, matching the minimum
   declared by the tested official sing-box release;
 - a native credential backend: Keychain on macOS, Credential Manager on Windows, or
   Secret Service in the Linux graphical session;
-- Go 1.24 only when building native desktop artifacts from source.
+- Go 1.27 only when building native desktop artifacts from source.
 
 TunnelBoard never silently installs the container runtime or its native routing
 service. Each desktop artifact carries exactly one native service v1 executable and
@@ -244,7 +247,7 @@ python3 tunnelboard.py drivers build azure
 python3 tunnelboard.py drivers build pangolin
 ```
 
-Every driver image builds FROM the local shared base `tunnelboard/base` (Ubuntu 24.04
+Every driver image builds FROM the local shared base `tunnelboard/base` (Ubuntu 26.04
 with the agent), which each `drivers build` builds or reuses first. A driver is
 trusted only while it was built on the base this machine currently trusts, and no
 build lets the container runtime fetch the base from a registry. Each `drivers build`
@@ -340,15 +343,26 @@ using them so two application processes do not share mutable AppData concurrentl
 
 `clients.json` is created atomically from the versioned, empty
 [`clients.example.json`](clients.example.json) template. Existing local configuration
-is never overwritten during initialization.
+is never overwritten during initialization. The one exception is
+`sing_box.version`: when an upgraded application starts, or the CLI runs, with a
+`clients.json` that names an older stable sing-box release, that single field is moved
+atomically to the pinned version and a notice is written to standard error. A newer,
+pre-release, or malformed version is left unchanged and refused, so a downgrade is
+never silent. With the CLI, run `gen` again before `install`, because the generated
+manifest records the previous `clients.json`.
 
 The top-level configuration selects the pinned sing-box settings and the container
 runtime. Each client has a stable name and index, a registered driver, a supported
 authentication method, driver-specific non-secret configuration, and an ordered
 `routes` list. The optional `favorite` boolean and `group` string organize the local
 dashboard and connection archive without changing routing or tunnel behavior. Group
-names are normalized, limited to 64 characters, and compared without case. Route
-entries persist an explicit type:
+names are normalized, limited to 64 characters, and compared without case. A
+favorite is listed in Favorites and also in its own group, and a group's count and
+its start, stop, and restart actions always target the same connections, whatever filter is
+applied. In the dashboard, `/` or Command+F (Control+F outside Apple platforms)
+focuses the connection search, Command+K (Control+K) opens the command palette, the
+arrow, Home, and End keys move between rows, and Shift+F10 or the context menu key
+opens a row's actions. Route entries persist an explicit type:
 
 ```json
 {"type": "domain", "value": "internal.customer-a.example"}
@@ -484,8 +498,10 @@ cancellation groups. Release and signing workflows remain non-interruptible.
 ## Desktop artifacts
 
 The desktop dependency pins pywebview to upstream commit
-`2949408f0028511acc4cdd219d6cd4f08283d2d2` on `master`, including the macOS
-multi-monitor drag correction from [PR #1828](https://github.com/r0x0r/pywebview/pull/1828).
+`3b5606715bb35467d96a3d831de37b920af4e993` on `master`, including the macOS
+multi-monitor drag correction from [PR #1828](https://github.com/r0x0r/pywebview/pull/1828),
+which no release carries yet, and the asset server's `Host` check and its fallback
+when its fixed port is taken.
 The application retains its frameless window on all desktop platforms.
 
 Native packages use the TunnelBoard identity throughout:

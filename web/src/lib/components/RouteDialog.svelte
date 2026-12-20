@@ -3,12 +3,13 @@
   // SPDX-License-Identifier: GPL-3.0-or-later
 
   import { onMount } from 'svelte';
-  import { ApiError, TunnelBoardClient } from '$lib/api/client';
-  import type { RouteConflict, RouteKind, RouteValue, VpnSummary } from '$lib/api/types';
-  import { validateRouteOwnership } from '$lib/routeValidation';
-  import { userFacingError } from '$lib/userError';
+  import { ApiError, TunnelBoardClient } from '#lib/api/client.ts';
+  import type { RouteConflict, RouteKind, RouteValue, VpnSummary } from '#lib/api/types.ts';
+  import { validateRouteOwnership } from '#lib/routeValidation.ts';
+  import { userFacingError } from '#lib/userError.ts';
   import ConfirmationDialog from './ConfirmationDialog.svelte';
-  import { formatList, t } from '$lib/i18n';
+  import { formatList, t } from '#lib/i18n.ts';
+  import { dialogFocus } from '#lib/dialogFocus.ts';
 
   let {
     vpn,
@@ -156,7 +157,7 @@
 </script>
 
 <div class="scrim" role="presentation">
-  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="route-title">
+  <div class="dialog" role="dialog" {@attach dialogFocus} aria-modal="true" aria-labelledby="route-title">
     <header>
       <div>
         <h2 id="route-title">

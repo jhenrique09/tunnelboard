@@ -22,7 +22,7 @@ class NativeDevelopmentResourcesTestCase(unittest.TestCase):
             go_source = source / "main.go"
             go_source.write_text("package main\n", encoding="utf-8")
             (root / "clients.example.json").write_text(
-                json.dumps({"sing_box": {"version": "1.13.14"}}),
+                json.dumps({"sing_box": {"version": "1.14.10"}}),
                 encoding="utf-8",
             )
 
@@ -90,7 +90,7 @@ class NativeDevelopmentResourcesTestCase(unittest.TestCase):
                 )
 
             self.assertEqual(len(calls), 2)
-            self.assertEqual(calls[0][1:], ("a" * 40, "1.13.14"))
+            self.assertEqual(calls[0][1:], ("a" * 40, "1.14.10"))
             catalogue = json.loads(
                 (root / "native/routing-service/routing-service.manifest.json").read_text(
                     encoding="utf-8"

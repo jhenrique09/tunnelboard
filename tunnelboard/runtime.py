@@ -191,6 +191,31 @@ class RuntimeAdapter:
             container,
         ]
 
+    def inspect_many_command(self, containers: Sequence[str]) -> list[str]:
+        """Read several containers in one call, one JSON line per container found.
+
+        Each line carries the name the runtime reports, so a caller maps a result to
+        a connection by that name and never by output order. Docker and Podman both
+        print the containers they found and report each missing name on stderr with
+        a non-zero exit status. The restart count rides along so that observing a
+        running container needs no second call.
+        """
+        if isinstance(containers, str):
+            containers = [containers]
+        if not containers:
+            raise TunnelBoardError("a batch inspection needs at least one container")
+        return [
+            self.executable,
+            "inspect",
+            "--type",
+            "container",
+            "--format",
+            '{"name": {{json .Name}}, "state": {{json .State}}, '
+            '"image": {{json .Image}}, "labels": {{json .Config.Labels}}, '
+            '"restart_count": {{json .RestartCount}}}',
+            *containers,
+        ]
+
     def image_load_command(self, archive: Path) -> list[str]:
         return [self.executable, "image", "load", "--input", str(archive)]
 

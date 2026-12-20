@@ -13,6 +13,8 @@ import platform
 import re
 import string
 import subprocess
+import threading
+import time
 from dataclasses import dataclass, field
 from importlib import resources
 from types import MappingProxyType
@@ -27,6 +29,9 @@ MAX_MESSAGE_ARGUMENTS = 8
 MAX_ARGUMENT_NAME_LENGTH = 48
 MAX_ARGUMENT_STRING_LENGTH = 160
 MAX_ARGUMENT_TOTAL_LENGTH = 512
+# How long the detected system locale is reused. Reading it starts a process on
+# macOS, and the status observation asks for it every few seconds.
+SYSTEM_LOCALE_CACHE_SECONDS = 60.0
 MESSAGE_CODE_RE = re.compile(r"^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+$")
 ARGUMENT_NAME_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 Scalar = str | int | float | bool | None
@@ -112,13 +117,47 @@ def _windows_locale() -> str | None:
     return normalize_locale(buffer.value) if length else None
 
 
+_system_locale_cache: tuple[float, str] | None = None
+_system_locale_lock = threading.Lock()
+
+
+def clear_system_locale_cache() -> None:
+    """Forget the cached system locale so the next call detects it again."""
+    global _system_locale_cache
+    with _system_locale_lock:
+        _system_locale_cache = None
+
+
 def system_locale(
     *,
     system: str | None = None,
     environ: Mapping[str, str] | None = None,
     platform_locale: str | None = None,
 ) -> str:
-    """Resolve a supported system locale and always fall back to English."""
+    """Resolve a supported system locale and always fall back to English.
+
+    A call without arguments describes this host, and its answer is reused for
+    `SYSTEM_LOCALE_CACHE_SECONDS`. A call that names a system, an environment, or
+    a platform locale is always evaluated.
+    """
+    global _system_locale_cache
+    if system is not None or environ is not None or platform_locale is not None:
+        return _detect_system_locale(system, environ, platform_locale)
+    with _system_locale_lock:
+        cached = _system_locale_cache
+        if cached is not None and time.monotonic() - cached[0] < SYSTEM_LOCALE_CACHE_SECONDS:
+            return cached[1]
+    detected = _detect_system_locale(None, None, None)
+    with _system_locale_lock:
+        _system_locale_cache = (time.monotonic(), detected)
+    return detected
+
+
+def _detect_system_locale(
+    system: str | None,
+    environ: Mapping[str, str] | None,
+    platform_locale: str | None,
+) -> str:
     selected_system = system or platform.system()
     detected = normalize_locale(platform_locale)
     if detected is None:

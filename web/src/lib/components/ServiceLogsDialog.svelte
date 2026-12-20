@@ -4,10 +4,11 @@
 
   import { onMount, tick } from 'svelte';
   import { ArrowDownToLine, RefreshCw, X } from '@lucide/svelte';
-  import type { TunnelBoardClient } from '$lib/api/client';
-  import type { NativeServiceLogs } from '$lib/api/types';
-  import { userFacingError } from '$lib/userError';
-  import { formatNumber, t } from '$lib/i18n';
+  import type { TunnelBoardClient } from '#lib/api/client.ts';
+  import type { NativeServiceLogs } from '#lib/api/types.ts';
+  import { userFacingError } from '#lib/userError.ts';
+  import { formatNumber, t } from '#lib/i18n.ts';
+  import { dialogFocus } from '#lib/dialogFocus.ts';
 
   let {
     client,
@@ -66,7 +67,7 @@
 <svelte:window onkeydown={(event) => event.key === 'Escape' && onclose()} />
 
 <div class="scrim" role="presentation">
-  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="service-logs-title">
+  <div class="dialog" role="dialog" {@attach dialogFocus} aria-modal="true" aria-labelledby="service-logs-title">
     <header>
       <div>
         <p class="eyebrow">{t('logs_service_eyebrow')}</p>

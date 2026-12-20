@@ -66,6 +66,8 @@ FORBIDDEN_MODULE_PARTS = {
 }
 FORBIDDEN_BACKEND_PARTS = {
     "macos-arm64": {
+        # Required only by the Linux Secret Service backend.
+        "cryptography",
         "_tcl_data",
         "_tk_data",
         "gi",
@@ -100,6 +102,7 @@ FORBIDDEN_BACKEND_PARTS = {
     "windows-x86_64": {
         "appkit",
         "foundation",
+        "cryptography",
         "_tcl_data",
         "_tk_data",
         "gi",
@@ -132,6 +135,7 @@ DESKTOP_COMPONENTS = (
     "pycparser",
     "backports.tarfile",
     "importlib-metadata",
+    "lazy-importer",
     "zipp",
     "pywebview",
     "pystray",
@@ -762,7 +766,6 @@ def _package_macos_dmg(source: Path, artifact: Path, *, root: Path) -> None:
                 settings={
                     "format": "UDZO",
                     "filesystem": "APFS",
-                    "compression_level": 9,
                     "files": [str(source)],
                     "symlinks": {"Applications": "/Applications"},
                     "icon": str(root / "packaging/icons/tunnelboard.icns"),
