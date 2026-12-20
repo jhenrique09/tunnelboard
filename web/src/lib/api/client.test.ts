@@ -504,6 +504,8 @@ describe('VPN route synchronization', () => {
     const requests: Array<{ operation: OperationName; payload?: OperationPayload }> = [];
     const transport: ApplicationTransport = {
       readClipboardText: async () => '',
+      writeClipboardText: async () => undefined,
+      openExternal: async () => undefined,
       saveFile: async () => true,
       request: async <T>(operation: OperationName, payload?: OperationPayload) => {
         requests.push({ operation, payload });
