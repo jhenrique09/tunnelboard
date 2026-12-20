@@ -223,6 +223,7 @@ class RouteSyncService:
                 "expected_revision": revision_id,
                 "offer": None,
                 "ignored": list(record.ignored),
+                "events": self.store.events(name, limit=10),
             }
         classification = self._classify(record, offer, client, clients)
         new_selected = sum(
@@ -251,6 +252,7 @@ class RouteSyncService:
                 "infrastructure_count": len(offer.infrastructure),
             },
             "ignored": list(record.ignored),
+            "events": self.store.events(name, limit=10),
         }
 
     @staticmethod

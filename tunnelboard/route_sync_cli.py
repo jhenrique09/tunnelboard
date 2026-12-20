@@ -62,6 +62,13 @@ def command_routes_offered(settings: Settings, name: str, check: bool) -> None:
     review = service.review(name)
     summary = review["summary"]
     print(_text("cli.routes_offered_status", status=summary["status"], count=summary["offer_count"]))
+    print(
+        _text(
+            "cli.routes_offered_limits",
+            seconds=summary["connected_to_ready_seconds"] if summary["connected_to_ready_seconds"] is not None else "-",
+            largest=summary["largest_offer"],
+        )
+    )
     for row in review["rows"]:
         print(f"{row['type']}  {row['network']}")
 

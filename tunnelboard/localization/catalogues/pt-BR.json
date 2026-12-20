@@ -26,6 +26,7 @@
   "cli.routes_manage_help": "deixa a VPN gerenciar uma rota adicionada por você que ela oferece exatamente",
   "cli.routes_vpn_mark": "VPN",
   "cli.routes_offered_status": "Atualizações de rotas: {status}; {count} rede(s) oferecida(s)",
+  "cli.routes_offered_limits": "Tempo de conectado até pronto: {seconds} s; maior oferta: {largest} rede(s)",
   "cli.routes_offer_unavailable": "Nenhuma oferta da VPN de {name} foi observada ainda.",
   "cli.routes_sync_saved": "{added} adicionada(s) e {removed} removida(s) das rotas da VPN; {manual} rota(s) adicionada(s) por você não mudam. Ative as rotas para usá-las.",
   "cli.routes_origins_cleared": "{count} rota(s) agora são rotas adicionadas por você. Nenhuma ativação de rotas é necessária.",

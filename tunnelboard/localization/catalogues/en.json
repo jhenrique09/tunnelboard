@@ -26,6 +26,7 @@
   "cli.routes_manage_help": "let the VPN manage a route added by you that it offers exactly",
   "cli.routes_vpn_mark": "VPN",
   "cli.routes_offered_status": "Route updates: {status}; {count} network(s) offered",
+  "cli.routes_offered_limits": "Time from connected to ready: {seconds} s; largest offer: {largest} network(s)",
   "cli.routes_offer_unavailable": "No offer from the VPN of {name} has been observed yet.",
   "cli.routes_sync_saved": "{added} added and {removed} removed from VPN routes; {manual} route(s) added by you are not changed. Activate routes to use them.",
   "cli.routes_origins_cleared": "{count} route(s) are now routes added by you. No route activation is needed.",
