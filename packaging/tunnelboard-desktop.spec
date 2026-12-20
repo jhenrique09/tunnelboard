@@ -54,6 +54,9 @@ hidden_by_target["linux-arm64"] = hidden_by_target["linux-x86_64"]
 hidden_by_target["windows-arm64"] = hidden_by_target["windows-x86_64"]
 excluded_by_target = {
     "macos-arm64": [
+        # cryptography backs only the Linux Secret Service vault. Excluding it keeps
+        # a build environment that happens to have it installed from shipping it.
+        "cryptography",
         "gi",
         "tkinter",
         "_tkinter",
@@ -81,6 +84,8 @@ excluded_by_target = {
     ],
     "windows-x86_64": [
         "AppKit",
+        # Linux Secret Service only; see the macOS entry.
+        "cryptography",
         "Foundation",
         "PyObjCTools",
         "_tkinter",

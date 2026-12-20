@@ -66,6 +66,8 @@ FORBIDDEN_MODULE_PARTS = {
 }
 FORBIDDEN_BACKEND_PARTS = {
     "macos-arm64": {
+        # Required only by the Linux Secret Service backend.
+        "cryptography",
         "_tcl_data",
         "_tk_data",
         "gi",
@@ -100,6 +102,7 @@ FORBIDDEN_BACKEND_PARTS = {
     "windows-x86_64": {
         "appkit",
         "foundation",
+        "cryptography",
         "_tcl_data",
         "_tk_data",
         "gi",

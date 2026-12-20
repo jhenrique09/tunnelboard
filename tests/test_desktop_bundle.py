@@ -279,6 +279,21 @@ Load command 9
         self.assertIn('"_tkinter"', source)
         self.assertIn('"webview.platforms.qt"', source)
 
+    def test_spec_excludes_cryptography_outside_linux(self):
+        root = Path(__file__).resolve().parent.parent
+        namespace = {}
+        source = (root / "packaging/tunnelboard-desktop.spec").read_text(encoding="utf-8")
+        block = source[source.index("excluded_by_target = {") : source.index("if target not in")]
+        exec(block, namespace)
+        excluded = namespace["excluded_by_target"]
+
+        for target in ("macos-arm64", "macos-x86_64", "windows-x86_64", "windows-arm64"):
+            with self.subTest(target=target):
+                self.assertIn("cryptography", excluded[target])
+        for target in ("linux-x86_64", "linux-arm64"):
+            with self.subTest(target=target):
+                self.assertNotIn("cryptography", excluded[target])
+
     def test_spec_collects_only_explicit_native_credential_backends(self):
         root = Path(__file__).resolve().parent.parent
         source = (root / "packaging/tunnelboard-desktop.spec").read_text(encoding="utf-8")
@@ -925,6 +940,14 @@ class DesktopBundleTestCase(unittest.TestCase):
         )
 
         with self.assertRaisesRegex(TunnelBoardError, "unused GUI backend"):
+            _verify_archive_artifact(artifact, self.target)
+
+    def test_artifact_refuses_the_linux_only_cryptography_package(self):
+        artifact = self.artifact(
+            extra=("TunnelBoard.app/Contents/Frameworks/cryptography/__init__.pyc",)
+        )
+
+        with self.assertRaisesRegex(TunnelBoardError, "unapproved backend"):
             _verify_archive_artifact(artifact, self.target)
 
     def test_artifact_refuses_unapproved_credential_backend(self):
