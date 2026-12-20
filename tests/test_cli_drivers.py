@@ -392,7 +392,13 @@ class ListingTest(unittest.TestCase):
 class EnsureImagesTest(unittest.TestCase):
     """A start in a checkout builds the diagnostics image with the driver image."""
 
-    def ensure(self, trusted: dict[str, list[bool]], *, failing: str | None = None):
+    def ensure(
+        self,
+        trusted: dict[str, list[bool]],
+        *,
+        failing: str | None = None,
+        base_error: Exception | None = None,
+    ):
         from types import SimpleNamespace
 
         from tunnelboard.build import ensure_image
@@ -422,7 +428,7 @@ class EnsureImagesTest(unittest.TestCase):
             "tunnelboard.build.settings_runtime",
             return_value=RuntimeAdapter("docker", "/usr/bin/docker", "orbstack"),
         ), patch(
-            "tunnelboard.build.build_base_image", return_value=base
+            "tunnelboard.build.build_base_image", return_value=base, side_effect=base_error
         ) as base_build, patch(
             "tunnelboard.build.build_local_image", side_effect=build
         ):
@@ -510,6 +516,21 @@ class EnsureImagesTest(unittest.TestCase):
         self.assertTrue(result.trusted)
         self.assertEqual(built, [("openvpn", base), ("diagnostics", base)])
         self.assertEqual(self.progress[-1][0], "diagnostics_unavailable")
+
+    def test_a_failed_base_build_does_not_block_a_trusted_driver(self):
+        result, built, _base_build, _base = self.ensure(
+            {"openvpn": [True], "diagnostics": [False]},
+            base_error=TunnelBoardError("the base build failed: network unreachable"),
+        )
+        self.assertTrue(result.trusted)
+        self.assertEqual(built, [])
+        self.assertEqual(self.progress[-1][0], "diagnostics_unavailable")
+
+        with self.assertRaisesRegex(TunnelBoardError, "base build failed"):
+            self.ensure(
+                {"openvpn": [False], "diagnostics": [False]},
+                base_error=TunnelBoardError("the base build failed"),
+            )
 
     def test_a_failed_driver_build_still_fails_the_start(self):
         with self.assertRaisesRegex(TunnelBoardError, "openvpn build failed"):

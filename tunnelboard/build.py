@@ -252,7 +252,20 @@ def _ensure_image(
     # One base for both. Rebuilding it can produce a new base when the distribution
     # moved, which makes an image built on the old one stale, so trust is asked
     # again after the base build rather than reused from before it.
-    base = build_base_image(runtime, runner, store=store)
+    try:
+        base = build_base_image(runtime, runner, store=store)
+    except (TunnelBoardError, OSError, subprocess.SubprocessError):
+        if not current.trusted:
+            raise
+        # Only the diagnostics image was missing. A failed base build records
+        # nothing, so the trusted driver image is still current and starts.
+        if update is not None:
+            update(
+                "diagnostics_unavailable",
+                "operation.image.diagnostics_unavailable",
+                {},
+            )
+        return current
     if not trust(driver).trusted:
         build_local_image(driver, runtime, runner, store=store, base=base)
     rebuilt = trust(driver)
