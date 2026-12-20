@@ -2,7 +2,7 @@
   // SPDX-FileCopyrightText: 2026 José Henrique
   // SPDX-License-Identifier: GPL-3.0-or-later
 
-  import { FolderPlus, ScrollText, Settings, Stethoscope, Trash, X } from '@lucide/svelte';
+  import { FolderPlus, Play, RotateCw, ScrollText, Settings, Square, Stethoscope, Trash, X } from '@lucide/svelte';
   import type { FavoriteService, VpnSummary } from '#lib/api/types.ts';
   import type { ConnectionActions } from '#lib/connectionActions.ts';
   import { authPrompt, healthLabel, isReconnecting, pendingOperatorSignIn } from '#lib/vpnTypes.ts';
@@ -10,18 +10,21 @@
   import FavoriteServiceDialog from './FavoriteServiceDialog.svelte';
   import { canCopyService, canOpenService, serviceAvailabilityMessage } from '#lib/favoriteServices.ts';
   import { needsResourceSetup } from '#lib/resourceSetup.ts';
+  import { currentLifecycleAction, lifecycleActionEnabled } from '#lib/lifecycleAction.ts';
 
   let {
     vpn,
     now,
     runtimeAvailable = true,
     busy = false,
+    cancelling = false,
     actions
   }: {
     vpn: VpnSummary;
     now: number;
     runtimeAvailable?: boolean;
     busy?: boolean;
+    cancelling?: boolean;
     actions: ConnectionActions;
   } = $props();
   let serviceEditor = $state<FavoriteService | null | undefined>(undefined);
@@ -33,6 +36,8 @@
   };
 
   const challenge = $derived(pendingOperatorSignIn(vpn));
+  const lifecycle = $derived(currentLifecycleAction(vpn));
+  const lifecycleEnabled = $derived(lifecycleActionEnabled(lifecycle, { runtimeAvailable, busy, cancelling }));
 
   function uptime(timestamp: string | null): string {
     if (!timestamp) return '—';
@@ -71,6 +76,24 @@
     <p class="reconnect-detail">{formatMessage(vpn.operator_error_code, vpn.operator_error_arguments)}</p>
   {/if}
 
+  <!-- The same choice as the connection's row (lib/lifecycleAction.ts). -->
+  {#if lifecycle.kind !== 'none'}
+    <div class="lifecycle">
+      {#if lifecycle.kind === 'sign-in'}
+        <button class="button" disabled={!lifecycleEnabled} onclick={() => actions.signIn(vpn)}>{lifecycle.challenge.gateway_certificate_sha256 ? t('card_review_certificate') : t('sign_in_action')}</button>
+        <button class="button secondary" disabled={!lifecycleEnabled} onclick={() => actions.cancel(vpn)}><X size={15} /> {t('sign_in_cancel')}</button>
+      {:else if lifecycle.kind === 'recreate'}
+        <button class="button" disabled={!lifecycleEnabled} onclick={() => actions.lifecycle(vpn, 'restart')}><RotateCw size={15} /> {t('card_recreate')}</button>
+      {:else if lifecycle.kind === 'cancel'}
+        <button class="button" disabled={!lifecycleEnabled} onclick={() => actions.cancel(vpn)}><Square size={14} /> {t('common_cancel')}</button>
+      {:else if lifecycle.kind === 'stop'}
+        <button class="button" disabled={!lifecycleEnabled} onclick={() => actions.lifecycle(vpn, 'stop')}><Square size={14} /> {t('card_stop')}</button>
+      {:else if lifecycle.kind === 'start'}
+        <button class="button" disabled={!lifecycleEnabled} onclick={() => actions.lifecycle(vpn, 'start')}><Play size={15} /> {t('card_start')}</button>
+      {/if}
+    </div>
+  {/if}
+
   <dl class="facts">
     <div><dt>{t('organization_favorite')}</dt><dd>{vpn.favorite ? t('common_yes') : t('common_no')}</dd></div>
     <div><dt>{t('organization_group')}</dt><dd>{vpn.group ?? t('organization_ungrouped')}</dd></div>
@@ -79,6 +102,18 @@
     <div><dt>{t('card_uptime')}</dt><dd>{uptime(vpn.connected_since)}</dd></div>
     <div><dt>{t('card_disconnects')}</dt><dd>{formatNumber(vpn.restart_count)}</dd></div>
   </dl>
+
+  <div class="secondary-actions" role="group" aria-label={t('card_connection_actions')}>
+    <div class="action-grid">
+      <button disabled={busy} onclick={() => actions.organize(vpn)}><FolderPlus size={15} /><span>{t('organization_group_action')}</span></button>
+      <button disabled={!runtimeAvailable || busy || vpn.status !== 'stopped'} title={vpn.status !== 'stopped' ? t('card_stop_before_edit') : undefined} onclick={() => actions.configure(vpn)}><Settings size={15} /><span>{t('card_open_settings')}</span></button>
+      <button disabled={!runtimeAvailable || busy} onclick={() => actions.logs(vpn)}><ScrollText size={15} /><span>{t('card_view_logs')}</span></button>
+      <button disabled={!runtimeAvailable || busy || !vpn.container_running} title={!vpn.container_running ? t('card_debug_running_only') : undefined} onclick={() => actions.debug(vpn)}><Stethoscope size={15} /><span>{t('card_debug_short')}</span></button>
+    </div>
+    <div class="danger-zone">
+      <button class="danger" disabled={!runtimeAvailable || busy} onclick={() => actions.remove(vpn)}><Trash size={14} /><span>{t('card_remove_short')}</span></button>
+    </div>
+  </div>
 
   {#if needsResourceSetup(vpn.resource_setup.state)}
     <button class="setup-action" disabled={busy} onclick={() => actions.finishSetup(vpn)}>{t('resource_setup_finish')}</button>
@@ -137,18 +172,6 @@
     <p class="legacy-checks">{t('services_legacy_checks', { count: vpn.legacy_checks.test_hosts.length + vpn.legacy_checks.databases.length })} <button disabled={busy} onclick={() => actions.convertLegacyServices(vpn)}>{t('services_convert_legacy')}</button></p>
   {/if}
 
-  <div class="spacer"></div>
-  <div class="footer-actions" role="group" aria-label={t('card_connection_actions')}>
-    <div class="action-grid">
-      <button disabled={busy} onclick={() => actions.organize(vpn)}><FolderPlus size={15} /><span>{t('organization_group_action')}</span></button>
-      <button disabled={!runtimeAvailable || busy || vpn.status !== 'stopped'} title={vpn.status !== 'stopped' ? t('card_stop_before_edit') : undefined} onclick={() => actions.configure(vpn)}><Settings size={15} /><span>{t('card_open_settings')}</span></button>
-      <button disabled={!runtimeAvailable || busy} onclick={() => actions.logs(vpn)}><ScrollText size={15} /><span>{t('card_view_logs')}</span></button>
-      <button disabled={!runtimeAvailable || busy || !vpn.container_running} title={!vpn.container_running ? t('card_debug_running_only') : undefined} onclick={() => actions.debug(vpn)}><Stethoscope size={15} /><span>{t('card_debug_short')}</span></button>
-    </div>
-    <div class="danger-zone">
-      <button class="danger" disabled={!runtimeAvailable || busy} onclick={() => actions.remove(vpn)}><Trash size={14} /><span>{t('card_remove_short')}</span></button>
-    </div>
-  </div>
 </aside>
 
 {#if serviceEditor !== undefined}
@@ -194,8 +217,9 @@
   .service-actions { display: flex; flex-wrap: wrap; gap: .65rem; margin-top: .55rem; }
   .service-actions button { padding: 0; border: 0; color: var(--acc); background: transparent; font-size: .73rem; }
   .legacy-checks button { padding: 0; border: 0; color: var(--acc); background: transparent; font-size: inherit; }
-  .spacer { min-height: 1.25rem; flex: 1; }
-  .footer-actions { display: grid; gap: .7rem; padding-top: 1rem; border-top: 1px solid var(--line); }
+  .lifecycle { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: 1rem; }
+  .lifecycle .button { min-height: 2.25rem; padding-block: .45rem; }
+  .secondary-actions { display: grid; gap: .45rem; margin-top: 1.25rem; padding-top: 1rem; border-top: 1px solid var(--line); }
   .action-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .45rem; }
   .action-grid button, .danger-zone button { display: flex; min-width: 0; min-height: 2.35rem; align-items: center; gap: .5rem; padding: .5rem .65rem; border: 1px solid var(--line); border-radius: 8px; color: var(--ink2); background: var(--sunk); font-size: .76rem; text-align: left; }
   .action-grid button span, .danger-zone button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

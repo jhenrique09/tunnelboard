@@ -7,12 +7,8 @@
   import type { ConnectionActions } from '#lib/connectionActions.ts';
   import {
     authPrompt,
-    canCancelConnecting,
-    canRecreate,
     canRemoveContainer,
     canRestart,
-    canStart,
-    canStop,
     credentialLookupWarning,
     identityWarning,
     isContainerRunning,
@@ -24,6 +20,7 @@
   import { formatMessage, formatRelativeDuration, t, type MessageId } from '#lib/i18n.ts';
   import { tick } from 'svelte';
   import { statusPresentation } from '#lib/statusPresentation.ts';
+  import { currentLifecycleAction, lifecycleActionEnabled } from '#lib/lifecycleAction.ts';
   import StatusIndicator from './StatusIndicator.svelte';
 
   let {
@@ -53,6 +50,8 @@
   };
   const operatorChallenge = $derived(pendingOperatorSignIn(vpn));
   const indicator = $derived(statusPresentation(vpn, runtimeAvailable));
+  const lifecycle = $derived(currentLifecycleAction(vpn));
+  const lifecycleEnabled = $derived(lifecycleActionEnabled(lifecycle, { runtimeAvailable, busy, cancelling }));
 
   function elapsed(timestamp: string | null): string {
     if (!timestamp) return '—';
@@ -124,23 +123,23 @@
   <div class="row-actions">
     <!-- Signing in and abandoning the attempt stay available while this connection's
          own start operation runs: that operation is what is waiting on them. -->
-    {#if operatorChallenge}
-      <button class="primary-action" disabled={!runtimeAvailable || cancelling} onclick={() => actions.signIn(vpn)}>{operatorChallenge.gateway_certificate_sha256 ? t('card_review_certificate') : t('sign_in_action')}</button>
+    {#if lifecycle.kind === 'sign-in'}
+      <button class="primary-action" disabled={!lifecycleEnabled} onclick={() => actions.signIn(vpn)}>{lifecycle.challenge.gateway_certificate_sha256 ? t('card_review_certificate') : t('sign_in_action')}</button>
       <button
         class="cancel-action"
-        disabled={!runtimeAvailable || cancelling}
+        disabled={!lifecycleEnabled}
         aria-label={t('sign_in_cancel')}
         title={t('sign_in_cancel')}
         onclick={() => actions.cancel(vpn)}
       ><X size={15} /></button>
-    {:else if canRecreate(vpn)}
-      <button class="primary-action" disabled={!runtimeAvailable || busy} onclick={() => actions.lifecycle(vpn, 'restart')}><RotateCw size={14} /> {t('card_recreate')}</button>
-    {:else if canCancelConnecting(vpn)}
-      <button class="primary-action" disabled={!runtimeAvailable || cancelling} onclick={() => actions.cancel(vpn)}><Square size={13} /> {t('common_cancel')}</button>
-    {:else if canStop(vpn)}
-      <button class="primary-action" disabled={!runtimeAvailable || busy} onclick={() => actions.lifecycle(vpn, 'stop')}><Square size={13} /> {t('card_stop')}</button>
-    {:else if canStart(vpn)}
-      <button class="primary-action" disabled={!runtimeAvailable || busy} onclick={() => actions.lifecycle(vpn, 'start')}><Play size={14} /> {t('card_start')}</button>
+    {:else if lifecycle.kind === 'recreate'}
+      <button class="primary-action" disabled={!lifecycleEnabled} onclick={() => actions.lifecycle(vpn, 'restart')}><RotateCw size={14} /> {t('card_recreate')}</button>
+    {:else if lifecycle.kind === 'cancel'}
+      <button class="primary-action" disabled={!lifecycleEnabled} onclick={() => actions.cancel(vpn)}><Square size={13} /> {t('common_cancel')}</button>
+    {:else if lifecycle.kind === 'stop'}
+      <button class="primary-action" disabled={!lifecycleEnabled} onclick={() => actions.lifecycle(vpn, 'stop')}><Square size={13} /> {t('card_stop')}</button>
+    {:else if lifecycle.kind === 'start'}
+      <button class="primary-action" disabled={!lifecycleEnabled} onclick={() => actions.lifecycle(vpn, 'start')}><Play size={14} /> {t('card_start')}</button>
     {:else}
       <button class="primary-action" disabled>{t(statusMessages[vpn.status] ?? 'status_unknown')}</button>
     {/if}

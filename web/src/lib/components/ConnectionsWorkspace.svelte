@@ -182,6 +182,7 @@
       now={dashboard.uptimeNow}
       runtimeAvailable={dashboard.containerRuntimeReady}
       busy={dashboard.vpnActionBusy(dashboard.focusedVpn.id)}
+      cancelling={Boolean(dashboard.cancellingVpns[dashboard.focusedVpn.id])}
       {actions}
     />
   {/if}
