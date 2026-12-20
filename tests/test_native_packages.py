@@ -668,3 +668,97 @@ class NativePackagePayloadTestCase(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LinuxUninstallScriptExecutionTestCase(unittest.TestCase):
+    """Run the generated maintainer script with /bin/sh against stub commands."""
+
+    def run_script(self, *, failing_user: str | None, argument: str = "remove"):
+        import os
+        import stat
+        import subprocess
+
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name)
+        bin_directory = root / "bin"
+        bin_directory.mkdir()
+        log = root / "calls.log"
+        homes = {}
+        passwd = []
+        for name, uid in (("customer-a", 1000), ("customer-b", 1001), ("service", 998)):
+            home = root / "home" / name
+            (home / ".local/share/tunnelboard").mkdir(parents=True)
+            (home / ".local/share/tunnelboard/clients.json").write_text("{}\n")
+            homes[name] = home
+            passwd.append(f"{name}:x:{uid}:{uid}::{home}:/bin/sh")
+
+        def stub(name, body):
+            path = bin_directory / name
+            path.write_text("#!/bin/sh\n" + body)
+            path.chmod(path.stat().st_mode | stat.S_IXUSR)
+
+        stub("getent", "cat <<'PASSWD'\n" + "\n".join(passwd) + "\nPASSWD\n")
+        stub("timeout", 'shift; exec "$@"\n')
+        # runuser -u USER -- command...: record the user, then run the command.
+        stub(
+            "runuser",
+            f'user="$2"; shift 3; echo "runuser $user" >> "{log}"\n'
+            f'TUNNELBOARD_TEST_USER="$user" exec "$@"\n',
+        )
+        install = root / "usr/lib64/tunnelboard"
+        (install / "_internal/native/routing-service").mkdir(parents=True)
+        application = install / "TunnelBoard"
+        application.write_text(
+            "#!/bin/sh\n"
+            f'echo "cleanup $TUNNELBOARD_TEST_USER $*" >> "{log}"\n'
+            + (
+                f'[ "$TUNNELBOARD_TEST_USER" = "{failing_user}" ] && exit 1\n'
+                if failing_user
+                else ""
+            )
+            + "exit 0\n"
+        )
+        service = install / "_internal/native/routing-service/tunnelboard-routing-service"
+        service.write_text(f'#!/bin/sh\necho "service $*" >> "{log}"\n')
+        for path in (application, service):
+            path.chmod(path.stat().st_mode | stat.S_IXUSR)
+
+        script = root / "prerm"
+        script.write_text(
+            linux_uninstall_script(library_directory="lib64", prefix=str(root / "usr"))
+        )
+        result = subprocess.run(
+            ["/bin/sh", str(script), argument],
+            env={**os.environ, "PATH": f"{bin_directory}:{os.environ['PATH']}"},
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        calls = log.read_text().splitlines() if log.exists() else []
+        return result, calls
+
+    def test_one_user_cleanup_failure_still_removes_the_service(self):
+        result, calls = self.run_script(failing_user="customer-a")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("runuser customer-b", calls)
+        self.assertEqual(calls[-1], "service uninstall-package")
+        self.assertIn("customer-a", result.stderr)
+        self.assertNotIn("runuser service", calls)
+
+    def test_a_clean_removal_runs_every_user_then_the_service(self):
+        result, calls = self.run_script(failing_user=None)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            [call.split()[0:2] for call in calls if call.startswith("cleanup")],
+            [["cleanup", "customer-a"], ["cleanup", "customer-b"]],
+        )
+        self.assertEqual(calls[-1], "service uninstall-package")
+
+    def test_an_upgrade_runs_nothing(self):
+        result, calls = self.run_script(failing_user=None, argument="upgrade")
+
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(calls, [])

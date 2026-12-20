@@ -480,15 +480,22 @@ def debian_control(*, version: str, architecture: str) -> str:
     )
 
 
-def linux_uninstall_script(*, library_directory: str) -> str:
-    """Clean each local user's proven runtime resources, then the native service."""
-    application = f"/usr/{library_directory}/tunnelboard/TunnelBoard"
+def linux_uninstall_script(*, library_directory: str, prefix: str = "/usr") -> str:
+    """Clean each local user's proven runtime resources, then the native service.
+
+    ``prefix`` exists so tests can execute the script against stub binaries.
+    """
+    application = f"{prefix}/{library_directory}/tunnelboard/TunnelBoard"
     service = (
-        f"/usr/{library_directory}/tunnelboard/_internal/native/routing-service/"
+        f"{prefix}/{library_directory}/tunnelboard/_internal/native/routing-service/"
         "tunnelboard-routing-service"
     )
+    # Per-user cleanup is best effort: a stopped container runtime or an invalid
+    # clients.json for one user must neither skip the other users nor abort the
+    # package removal before the routing service is uninstalled. Only the
+    # service uninstall decides the script's exit status.
     return f"""#!/bin/sh
-set -eu
+set -u
 
 case "${{1:-}}" in
   remove|0)
@@ -502,8 +509,11 @@ case "${{1:-}}" in
       esac
       config="$home/.local/share/tunnelboard/clients.json"
       if [ -f "$config" ]; then
-        runuser -u "$user" -- env HOME="$home" XDG_RUNTIME_DIR="/run/user/$uid" \
-          "{application}" --config "$config" --uninstall-cleanup-runtime
+        if ! runuser -u "$user" -- env HOME="$home" XDG_RUNTIME_DIR="/run/user/$uid" \
+          timeout 300 "{application}" --config "$config" --uninstall-cleanup-runtime; then
+          echo "TunnelBoard: container cleanup for $user did not complete;" \
+            "remove its TunnelBoard containers and images manually." >&2
+        fi
       fi
     done
     "{service}" uninstall-package
