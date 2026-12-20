@@ -15,7 +15,6 @@ from __future__ import annotations
 import contextlib
 import ipaddress
 import json
-import socket
 import subprocess
 import threading
 import time
@@ -44,6 +43,7 @@ from .core import (
     write_client_runtime,
     write_driver_config,
 )
+from .core import resolve_host as core_resolve_host
 from .endpoints import (
     DEFAULT_FORTINET_PORT,
     azure_endpoint,
@@ -106,26 +106,7 @@ def run_command(
 
 def resolve_host(hostname: str) -> tuple[str, ...]:
     """Resolve one endpoint name, preferring broadly supported IPv4 addresses."""
-    try:
-        results = socket.getaddrinfo(hostname, None, type=socket.SOCK_STREAM)
-    except socket.gaierror as error:
-        raise TunnelBoardError(
-            f"could not resolve VPN endpoint {hostname!r}: {error}",
-            operator_message=Message("error.endpoint_unresolved", {"host": hostname}),
-        ) from error
-    addresses: list[str] = []
-    for result in results:
-        address = result[4][0]
-        if address not in addresses:
-            addresses.append(address)
-    if not addresses:
-        raise TunnelBoardError(
-            f"could not resolve VPN endpoint {hostname!r}",
-            operator_message=Message("error.endpoint_unresolved", {"host": hostname}),
-        )
-    return tuple(
-        sorted(addresses, key=lambda item: ipaddress.ip_address(item).version)
-    )[:MAX_ADDRESSES_PER_HOST]
+    return core_resolve_host(hostname)[:MAX_ADDRESSES_PER_HOST]
 
 
 def resolve_endpoints(

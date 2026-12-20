@@ -324,6 +324,47 @@ class EndpointResolutionTest(unittest.TestCase):
         normalize_openvpn_profile(profile, directory / "out.ovpn", directory)
         self.assertIn("remote 203.0.113.5 443 tcp", (directory / "out.ovpn").read_text())
 
+    def test_normalisation_replaces_only_the_rewritten_argument(self):
+        from tunnelboard.core import normalize_openvpn_profile, parse_clients
+
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (directory / "certs").mkdir()
+        (directory / "certs/ca.crt").write_text("ca", encoding="utf-8")
+        (directory / "my key.pem").write_text("key", encoding="utf-8")
+        profile = directory / "a.ovpn"
+        profile.write_text(
+            "client\n"
+            "remote vpn.example.com 1194 udp # primary\n"
+            "ca certs/ca.crt   # authority\n"
+            'key "my key.pem" # quoted\n',
+            encoding="utf-8",
+        )
+        normalize_openvpn_profile(
+            profile,
+            directory / "out.ovpn",
+            directory,
+            remote_resolver=lambda _host: ("192.0.2.10",),
+        )
+        self.assertEqual(
+            (directory / "out.ovpn").read_text(encoding="utf-8").splitlines()[1:],
+            [
+                "remote 192.0.2.10 1194 udp # primary",
+                "ca /tunnelboard/config/certs/ca.crt   # authority",
+                "key '/tunnelboard/config/my key.pem' # quoted",
+            ],
+        )
+
+        for path in ("C:/keys/ca.crt", "C:ca.crt", "keys\\\\ca.crt", "/etc/ca.crt"):
+            with self.subTest(path=path):
+                profile.write_text(f"remote 192.0.2.10\nca {path}\n", encoding="utf-8")
+                with self.assertRaisesRegex(TunnelBoardError, "non-portable path"):
+                    normalize_openvpn_profile(profile, directory / "out.ovpn", directory)
+
+        with self.assertRaisesRegex(TunnelBoardError, "directly in the client directory"):
+            parse_clients(
+                [{"name": "alpha", "index": 1, "driver": "openvpn", "config": "sub/alpha.ovpn", "routes": []}]
+            )
+
     def test_a_profile_without_a_remote_is_refused(self):
         directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
         profile = directory / "a.ovpn"

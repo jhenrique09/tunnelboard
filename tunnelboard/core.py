@@ -49,7 +49,7 @@ from .errors import TunnelBoardError
 from .credentials import REFERENCE_RE
 from .endpoints import configured_endpoint, profile_gateways
 from .host_tun import host_tun_provider
-from .localization import localize, message, system_locale
+from .localization import Message, localize, message, system_locale
 from .network_probes import (
     decode_dns_name,
     dns_query_via_socks_endpoint,
@@ -721,6 +721,12 @@ def parse_clients(items: list[Any]) -> tuple[Client, ...]:
         config: str | None = None
         if descriptor.needs_profile:
             config = validate_relative_path(config_value, f"{label}.config")
+            if "/" in config:
+                # The driver opens the profile by its plain name in the mounted
+                # bundle; a nested profile would be copied but never found.
+                raise TunnelBoardError(
+                    f"{label}.config must be a file directly in the client directory"
+                )
             expected_suffix = descriptor.profile_suffix
             if PurePosixPath(config).suffix.lower() != expected_suffix:
                 raise TunnelBoardError(
@@ -1729,13 +1735,20 @@ def normalize_openvpn_profile(
                             f"{hostname!r}; it will be resolved before the container starts"
                         )
         if directive in OPENVPN_PATH_DIRECTIVES and len(parts) >= 2:
-            referenced = Path(parts[1])
-            if referenced.is_absolute() or ".." in referenced.parts:
+            # Profiles are read inside a Linux container: POSIX semantics on every
+            # host, and a Windows drive or separator is never portable.
+            referenced = PurePosixPath(parts[1])
+            if (
+                referenced.is_absolute()
+                or ".." in referenced.parts
+                or "\\" in parts[1]
+                or re.match(r"^[A-Za-z]:", parts[1])
+            ):
                 raise TunnelBoardError(
                     f"{source_profile}:{line_number} references non-portable path {parts[1]!r}; "
                     "place the file under the client directory and use a relative path"
                 )
-            referenced_source = source_root / referenced
+            referenced_source = source_root.joinpath(*referenced.parts)
             if not referenced_source.is_file():
                 raise TunnelBoardError(
                     f"{source_profile}:{line_number} references missing file {parts[1]!r}"
@@ -1744,7 +1757,9 @@ def normalize_openvpn_profile(
                 parts[1] = f"{mount_prefix}/{referenced.as_posix()}"
                 line_changed = True
         if line_changed:
-            raw_line = " ".join(shlex.quote(part) for part in parts)
+            # Only the argument is replaced: re-quoting the whole line turned a
+            # trailing comment such as "# primary" into quoted arguments.
+            raw_line = _replace_second_token(raw_line, parts[1])
         output_lines.append(raw_line)
 
     if remote_count == 0:
@@ -1759,25 +1774,53 @@ def normalize_openvpn_profile(
     return warnings
 
 
-def resolve_openvpn_remote(hostname: str) -> tuple[str, ...]:
-    """Resolve an OpenVPN endpoint, preferring broadly supported IPv4 addresses."""
+def _replace_second_token(line: str, value: str) -> str:
+    """Replace a directive's first argument in place, keeping the rest verbatim."""
+    position = len(line) - len(line.lstrip())
+    while position < len(line) and not line[position].isspace():
+        position += 1
+    while position < len(line) and line[position].isspace():
+        position += 1
+    start = end = position
+    quote = line[start] if start < len(line) and line[start] in "\"'" else None
+    if quote is not None:
+        end = line.find(quote, start + 1)
+        end = len(line) if end < 0 else end + 1
+    else:
+        while end < len(line) and not line[end].isspace():
+            end += 1
+    return line[:start] + shlex.quote(value) + line[end:]
+
+
+def resolve_host(hostname: str) -> tuple[str, ...]:
+    """Resolve one endpoint name, preferring broadly supported IPv4 addresses.
+
+    Shared by the kill-switch endpoint resolution and the OpenVPN runtime
+    profile, so both see the same addresses in the same order.
+    """
     try:
         results = socket.getaddrinfo(hostname, None, type=socket.SOCK_STREAM)
     except socket.gaierror as error:
         raise TunnelBoardError(
-            f"could not resolve OpenVPN remote hostname {hostname!r}: {error}"
+            f"could not resolve VPN endpoint {hostname!r}: {error}",
+            operator_message=Message("error.endpoint_unresolved", {"host": hostname}),
         ) from error
-
     addresses: list[str] = []
     for result in results:
         address = result[4][0]
         if address not in addresses:
             addresses.append(address)
     if not addresses:
-        raise TunnelBoardError(f"could not resolve OpenVPN remote hostname {hostname!r}")
+        raise TunnelBoardError(
+            f"could not resolve VPN endpoint {hostname!r}",
+            operator_message=Message("error.endpoint_unresolved", {"host": hostname}),
+        )
     return tuple(
         sorted(addresses, key=lambda address: ipaddress.ip_address(address).version)
     )
+
+
+resolve_openvpn_remote = resolve_host
 
 
 def prepare_openvpn_runtime_profile(
