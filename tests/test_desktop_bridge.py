@@ -17,7 +17,7 @@ from unittest.mock import Mock
 
 from tunnelboard.desktop_bridge import DesktopBridge
 from tunnelboard.desktop_security import DesktopSession, DesktopUploadStore
-from tunnelboard.errors import TunnelBoardError
+from tunnelboard.errors import ServiceSetupError, TunnelBoardError
 
 
 class StubApplication:
@@ -396,6 +396,23 @@ class DesktopBridgeTestCase(unittest.TestCase):
             "Operations portal",
         )
         self.assertEqual([item[0] for item in self.application.resource_setup_calls], ["preview", "save", "test"])
+
+    def test_a_failed_service_setup_points_to_the_log_instead_of_a_generic_failure(self):
+        self.bridge._operations["setup_routing_service"] = lambda _payload: (_ for _ in ()).throw(
+            ServiceSetupError("routing-service installation failed: installer marker")
+        )
+        output = io.StringIO()
+
+        with redirect_stderr(output):
+            response = self.bridge.invoke(
+                self.session.token, self.correlation, "setup_routing_service", {}
+            )
+
+        self.assertFalse(response["ok"])
+        self.assertEqual(response["error"]["code"], "error.service_setup_failed")
+        self.assertEqual(response["error"]["arguments"], {})
+        self.assertNotIn("installer marker", json.dumps(response))
+        self.assertIn("installer marker", output.getvalue())
 
     def test_unexpected_desktop_failure_is_generic_to_the_ui_and_keeps_a_stack_trace(self):
         self.bridge._operations["system"] = lambda _payload: (_ for _ in ()).throw(

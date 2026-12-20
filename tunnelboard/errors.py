@@ -17,7 +17,18 @@ class TunnelBoardError(RuntimeError):
 
 
 class ServiceSetupError(TunnelBoardError):
-    """A native service setup failed before the new configuration was applied."""
+    """A native service setup failed before the new configuration was applied.
+
+    The detail is the installer's own output, which belongs in the application log
+    and not in the interface, so the operator is told where to read it instead of
+    being shown that the request "could not be completed".
+    """
+
+    def __init__(self, detail: str = "", *, operator_message: Message | None = None) -> None:
+        super().__init__(
+            detail,
+            operator_message=operator_message or Message("error.service_setup_failed", {}),
+        )
 
 
 class RouteConflictError(TunnelBoardError):

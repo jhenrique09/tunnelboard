@@ -173,6 +173,7 @@
   "error.invalid_request": "The request could not be completed.",
   "error.validation": "The submitted values are invalid.",
   "error.internal": "The operation failed unexpectedly.",
+  "error.service_setup_failed": "The routing service setup did not finish. The installer's output is in today's application log.",
   "error.archive_key_invalid": "The secret key is invalid for this connection archive.",
   "error.archive_crypto_unavailable": "Secure connection archive encryption is unavailable in this installation.",
   "error.runtime_unavailable": "The container runtime is unavailable.",

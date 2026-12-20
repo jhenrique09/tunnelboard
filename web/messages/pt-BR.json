@@ -194,6 +194,7 @@
   "error_invalid_request": "Não foi possível concluir a solicitação.",
   "error_validation": "Os valores enviados são inválidos.",
   "error_internal": "A operação falhou inesperadamente.",
+  "error_service_setup_failed": "A configuração do serviço de roteamento não foi concluída. A saída do instalador está no log do aplicativo de hoje.",
   "error_invalid_host": "O TunnelBoard aceita apenas solicitações locais.",
   "error_request_too_large": "A solicitação é muito grande.",
   "error_invalid_content_length": "O tamanho da solicitação é inválido.",

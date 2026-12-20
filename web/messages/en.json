@@ -194,6 +194,7 @@
   "error_invalid_request": "The request could not be completed.",
   "error_validation": "The submitted values are invalid.",
   "error_internal": "The operation failed unexpectedly.",
+  "error_service_setup_failed": "The routing service setup did not finish. The installer's output is in today's application log.",
   "error_invalid_host": "TunnelBoard accepts local requests only.",
   "error_request_too_large": "The request is too large.",
   "error_invalid_content_length": "The request size is invalid.",

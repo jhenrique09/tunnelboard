@@ -87,6 +87,7 @@ const structuredMessages: Record<string, MessageId> = {
   'error.invalid_request': 'error_invalid_request',
   'error.validation': 'error_validation',
   'error.internal': 'error_internal',
+  'error.service_setup_failed': 'error_service_setup_failed',
   'error.archive_key_invalid': 'transfer_key_invalid',
   'error.archive_crypto_unavailable': 'transfer_crypto_unavailable',
   'error.invalid_host': 'error_invalid_host',
