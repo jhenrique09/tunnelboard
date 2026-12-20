@@ -155,6 +155,7 @@ test('formats sizes and dates', () => {
   assert.equal(formatBytes(187 * 1024 * 1024), '187 MB');
   assert.equal(formatBytes(1.5 * 1024 * 1024 * 1024), '1.5 GB');
   assert.equal(formatDate('2027-01-12T23:30:00Z'), '12 January 2027');
+  assert.equal(formatDate('2027-01-12T23:30:00Z', 'pt-BR'), '12 de janeiro de 2027');
   assert.equal(formatDate('not a date'), '');
 });
 

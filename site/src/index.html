@@ -1,0 +1,542 @@
+<!doctype html>
+<html lang="{{lang}}">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src https://api.github.com; base-uri 'none'; form-action 'none'">
+    <meta name="referrer" content="strict-origin-when-cross-origin">
+    <title>{{meta_title}}</title>
+    <meta name="description" content="{{meta_description}}">
+    <meta name="color-scheme" content="light dark">
+    <meta name="theme-color" content="#fcfcfa" media="(prefers-color-scheme: light)">
+    <meta name="theme-color" content="#0f1114" media="(prefers-color-scheme: dark)">
+    <link rel="canonical" href="{{canonical}}">
+{{{alternates}}}
+{{{locale_script}}}
+    <link rel="icon" href="{{root}}favicon.ico" sizes="any">
+    <link rel="icon" href="{{root}}assets/img/favicon-32.png" type="image/png" sizes="32x32">
+    <link rel="apple-touch-icon" href="{{root}}assets/img/apple-touch-icon.png">
+    <link rel="preload" href="{{root}}assets/fonts/dm-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="{{root}}assets/css/site.css">
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="TunnelBoard">
+    <meta property="og:title" content="{{meta_title}}">
+    <meta property="og:description" content="{{og_description}}">
+    <meta property="og:url" content="{{canonical}}">
+    <meta property="og:locale" content="{{og_locale}}">
+    <meta property="og:image" content="{{og_image}}">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta property="og:image:alt" content="{{og_image_alt}}">
+    <meta name="twitter:card" content="summary_large_image">
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "SoftwareApplication",
+        "name": "TunnelBoard",
+        "description": {{schema_description|json}},
+        "url": "{{canonical}}",
+        "inLanguage": "{{lang}}",
+        "applicationCategory": "UtilitiesApplication",
+        "operatingSystem": "macOS, Windows, Linux",
+        "license": "https://www.gnu.org/licenses/gpl-3.0.html",
+        "codeRepository": "https://github.com/jhenrique09/tunnelboard",
+        "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
+      }
+    </script>
+    <script type="module" src="{{root}}assets/js/main.js"></script>
+  </head>
+  <body>
+    <a class="skip" href="#main">{{skip_link}}</a>
+
+    <header class="site-header" data-header>
+      <div class="wrap site-header__row">
+        <a class="brand" href="#top" aria-label="{{brand_top_label}}">
+          <img src="{{root}}assets/img/app-icon-96.png" width="28" height="28" alt="">
+          <span>TunnelBoard</span>
+        </a>
+        <nav class="site-nav" aria-label="{{nav_label}}">
+          <a href="#how">{{nav_how}}</a>
+          <a href="#drivers">{{nav_drivers}}</a>
+          <a href="#security">{{nav_security}}</a>
+          <a href="#download">{{nav_download}}</a>
+        </nav>
+{{{lang_menu}}}
+        <a class="github-link" href="https://github.com/jhenrique09/tunnelboard">
+          <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path fill="currentColor" d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.34c-2.23.48-2.7-1.07-2.7-1.07-.36-.93-.89-1.17-.89-1.17-.73-.5.05-.49.05-.49.8.06 1.23.83 1.23.83.72 1.22 1.88.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48v2.19c0 .21.15.46.55.38A8 8 0 0 0 8 0Z"/></svg>
+          <span>GitHub</span>
+        </a>
+      </div>
+    </header>
+
+    <main id="main">
+      <section class="hero" id="top">
+        <div class="wrap">
+          <p class="eyebrow">{{hero_eyebrow}}</p>
+          <h1>{{hero_title}}</h1>
+          <p class="lead">
+            {{hero_lead}}
+          </p>
+          <div class="actions">
+            <a class="button" href="#download">{{hero_download}}</a>
+            <a class="button button--quiet" href="https://github.com/jhenrique09/tunnelboard">{{hero_source}}</a>
+          </div>
+          <p class="hero__note" data-release-line>{{hero_note}}</p>
+
+          <figure class="shot shot--hero">
+            <picture>
+              <source media="(prefers-color-scheme: dark)" srcset="{{root}}assets/screenshots/{{lang}}/workspace-dark.webp" type="image/webp">
+              <source media="(prefers-color-scheme: dark)" srcset="{{root}}assets/screenshots/{{lang}}/workspace-dark.png">
+              <source srcset="{{root}}assets/screenshots/{{lang}}/workspace-light.webp" type="image/webp">
+              <img src="{{root}}assets/screenshots/{{lang}}/workspace-light.png" width="2560" height="1400" alt="{{hero_shot_alt}}" fetchpriority="high">
+            </picture>
+          </figure>
+        </div>
+      </section>
+
+      <section class="section" id="why">
+        <div class="wrap split">
+          <div class="split__head">
+            <h2>{{why_title}}</h2>
+          </div>
+          <div class="split__body prose">
+            <p>
+              {{why_p1}}
+            </p>
+            <p>
+              {{why_p2}}
+            </p>
+          </div>
+        </div>
+        <div class="wrap">
+          <ul class="facts">
+            <li>
+              <h3>{{fact1_title}}</h3>
+              <p>{{fact1_text}}</p>
+            </li>
+            <li>
+              <h3>{{fact2_title}}</h3>
+              <p>{{fact2_text}}</p>
+            </li>
+            <li>
+              <h3>{{fact3_title}}</h3>
+              <p>{{fact3_text}}</p>
+            </li>
+          </ul>
+        </div>
+      </section>
+
+      <section class="section section--band" id="how">
+        <div class="wrap split">
+          <div class="split__head">
+            <h2>{{how_title}}</h2>
+            <p>
+              {{how_intro}}
+            </p>
+          </div>
+          <div class="split__body">
+            <figure class="routing">
+              <div class="routing__source">
+                <span class="routing__node">{{routing_apps}}</span>
+                <span class="routing__arrow" aria-hidden="true"></span>
+                <span class="routing__node routing__node--router">sing-box <small>{{routing_router_note}}</small></span>
+              </div>
+              <div class="routing__table" role="table" aria-label="{{routing_table_label}}">
+                <div class="routing__head" role="row">
+                  <span role="columnheader">{{routing_col_destination}}</span>
+                  <span role="columnheader">{{routing_col_endpoint}}</span>
+                  <span role="columnheader">{{routing_col_connection}}</span>
+                </div>
+                <div class="routing__row routing__row--a" role="row">
+                  <span class="routing__match" role="cell">
+                    <code>*.customer-a.example</code>
+                    <code>10.20.0.0/16</code>
+                  </span>
+                  <span class="routing__via" role="cell"><code>127.0.0.1:1081</code></span>
+                  <span class="routing__target" role="cell">
+                    <strong>customer-a</strong>
+                    <span>{{routing_a_note}}</span>
+                  </span>
+                </div>
+                <div class="routing__row routing__row--b" role="row">
+                  <span class="routing__match" role="cell">
+                    <code>erp.customer-b.example</code>
+                    <code>172.16.40.12</code>
+                  </span>
+                  <span class="routing__via" role="cell"><code>127.0.0.1:1082</code></span>
+                  <span class="routing__target" role="cell">
+                    <strong>customer-b</strong>
+                    <span>{{routing_b_note}}</span>
+                  </span>
+                </div>
+                <div class="routing__row routing__row--direct" role="row">
+                  <span class="routing__match" role="cell"><em>{{routing_else}}</em></span>
+                  <span class="routing__via" role="cell"><span class="routing__none">{{routing_none}}</span></span>
+                  <span class="routing__target" role="cell">
+                    <strong>{{routing_direct}}</strong>
+                    <span>{{routing_direct_note}}</span>
+                  </span>
+                </div>
+              </div>
+              <figcaption>{{routing_caption}}</figcaption>
+            </figure>
+
+            <ol class="steps">
+              <li>
+                <h3>{{step1_title}}</h3>
+                <p>{{{step1_text}}}</p>
+              </li>
+              <li>
+                <h3>{{step2_title}}</h3>
+                <p>{{step2_text}}</p>
+              </li>
+              <li>
+                <h3>{{step3_title}}</h3>
+                <p>{{step3_text}}</p>
+              </li>
+            </ol>
+          </div>
+        </div>
+      </section>
+
+      <section class="section" id="app">
+        <div class="wrap">
+          <div class="section__head">
+            <h2>{{app_title}}</h2>
+            <p>{{app_intro}}</p>
+          </div>
+
+          <div class="feature feature--routes">
+            <figure class="shot shot--narrow">
+              <picture>
+                <source media="(prefers-color-scheme: dark)" srcset="{{root}}assets/screenshots/{{lang}}/routes-dark.webp" type="image/webp">
+                <source media="(prefers-color-scheme: dark)" srcset="{{root}}assets/screenshots/{{lang}}/routes-dark.png">
+                <source srcset="{{root}}assets/screenshots/{{lang}}/routes-light.webp" type="image/webp">
+                <img src="{{root}}assets/screenshots/{{lang}}/routes-light.png" width="782" height="1370" loading="lazy" decoding="async" alt="{{routes_shot_alt}}">
+              </picture>
+            </figure>
+            <div class="feature__text">
+              <h3>{{routes_title}}</h3>
+              <p>
+                {{routes_text}}
+              </p>
+              <dl class="details-grid">
+                <div>
+                  <dt>{{detail1_title}}</dt>
+                  <dd>{{detail1_text}}</dd>
+                </div>
+                <div>
+                  <dt>{{detail2_title}}</dt>
+                  <dd>{{detail2_text}}</dd>
+                </div>
+                <div>
+                  <dt>{{detail3_title}}</dt>
+                  <dd>{{detail3_text}}</dd>
+                </div>
+                <div>
+                  <dt>{{detail4_title}}</dt>
+                  <dd>{{detail4_text}}</dd>
+                </div>
+                <div>
+                  <dt>{{detail5_title}}</dt>
+                  <dd>{{detail5_text}}</dd>
+                </div>
+                <div>
+                  <dt>{{detail6_title}}</dt>
+                  <dd>{{detail6_text}}</dd>
+                </div>
+              </dl>
+            </div>
+          </div>
+
+          <div class="feature feature--wide">
+            <div class="feature__text">
+              <h3>{{diag_title}}</h3>
+              <p>
+                {{diag_text}}
+              </p>
+            </div>
+            <figure class="shot">
+              <picture>
+                <source media="(prefers-color-scheme: dark)" srcset="{{root}}assets/screenshots/{{lang}}/diagnostics-dark.webp" type="image/webp">
+                <source media="(prefers-color-scheme: dark)" srcset="{{root}}assets/screenshots/{{lang}}/diagnostics-dark.png">
+                <source srcset="{{root}}assets/screenshots/{{lang}}/diagnostics-light.webp" type="image/webp">
+                <img src="{{root}}assets/screenshots/{{lang}}/diagnostics-light.png" width="2560" height="1600" loading="lazy" decoding="async" alt="{{diag_shot_alt}}">
+              </picture>
+            </figure>
+          </div>
+        </div>
+      </section>
+
+      <section class="section section--band" id="drivers">
+        <div class="wrap split">
+          <div class="split__head">
+            <h2>{{drivers_title}}</h2>
+            <p>
+              {{drivers_intro}}
+            </p>
+          </div>
+          <div class="split__body">
+            <div class="table-scroll">
+              <table class="table">
+                <thead>
+                  <tr>
+                    <th scope="col">{{drivers_col_driver}}</th>
+                    <th scope="col">{{drivers_col_built}}</th>
+                    <th scope="col">{{drivers_col_signin}}</th>
+                    <th scope="col">{{drivers_col_provide}}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <th scope="row">OpenVPN</th>
+                    <td data-label="{{drivers_col_built}}"><span>OpenVPN 2</span></td>
+                    <td data-label="{{drivers_col_signin}}"><span>{{driver_openvpn_signin}}</span></td>
+                    <td data-label="{{drivers_col_provide}}"><span>{{{driver_openvpn_provide}}}</span></td>
+                  </tr>
+                  <tr>
+                    <th scope="row">Fortinet SSL VPN</th>
+                    <td data-label="{{drivers_col_built}}"><span>openfortivpn</span></td>
+                    <td data-label="{{drivers_col_signin}}"><span>{{driver_fortinet_signin}}</span></td>
+                    <td data-label="{{drivers_col_provide}}"><span>{{driver_fortinet_provide}}</span></td>
+                  </tr>
+                  <tr>
+                    <th scope="row">Azure VPN Gateway</th>
+                    <td data-label="{{drivers_col_built}}"><span>{{driver_azure_built}}</span></td>
+                    <td data-label="{{drivers_col_signin}}"><span>Microsoft Entra ID</span></td>
+                    <td data-label="{{drivers_col_provide}}"><span><code>azurevpnconfig.xml</code></span></td>
+                  </tr>
+                  <tr>
+                    <th scope="row">Pangolin</th>
+                    <td data-label="{{drivers_col_built}}"><span>{{driver_pangolin_built}}</span></td>
+                    <td data-label="{{drivers_col_signin}}"><span>{{driver_pangolin_signin}}</span></td>
+                    <td data-label="{{drivers_col_provide}}"><span>{{driver_pangolin_provide}}</span></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <p class="footnote">
+              {{drivers_footnote}}
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <section class="section" id="security">
+        <div class="wrap split">
+          <div class="split__head">
+            <h2>{{security_title}}</h2>
+            <p>
+              {{security_intro}}
+            </p>
+            <p><a class="link" href="https://github.com/jhenrique09/tunnelboard/blob/main/SECURITY.md">{{security_policy_link}}</a></p>
+          </div>
+          <div class="split__body">
+            <dl class="guarantees">
+              <div>
+                <dt>{{guarantee1_title}}</dt>
+                <dd>{{guarantee1_text}}</dd>
+              </div>
+              <div>
+                <dt>{{guarantee2_title}}</dt>
+                <dd>{{{guarantee2_text}}}</dd>
+              </div>
+              <div>
+                <dt>{{guarantee3_title}}</dt>
+                <dd>{{guarantee3_text}}</dd>
+              </div>
+              <div>
+                <dt>{{guarantee4_title}}</dt>
+                <dd>{{guarantee4_text}}</dd>
+              </div>
+              <div>
+                <dt>{{guarantee5_title}}</dt>
+                <dd>{{guarantee5_text}}</dd>
+              </div>
+              <div>
+                <dt>{{guarantee6_title}}</dt>
+                <dd>{{guarantee6_text}}</dd>
+              </div>
+            </dl>
+          </div>
+        </div>
+      </section>
+
+      <section class="section section--band" id="download">
+        <div class="wrap">
+          <div class="section__head">
+            <h2>{{download_title}}</h2>
+            <p class="release" data-release>{{download_intro}}</p>
+          </div>
+
+          <div class="notice" data-no-release hidden>
+            <strong>{{no_release_title}}</strong>
+            {{{no_release_text}}}
+          </div>
+
+          <div class="platforms">
+            <article class="platform" data-platform="macos">
+              <header>
+                <h3>macOS</h3>
+                <span class="platform__tag" data-current-tag hidden>{{your_system}}</span>
+              </header>
+              <p class="platform__req">{{macos_req}}</p>
+              <ul class="files" data-files>
+                <li><a class="file" href="https://github.com/jhenrique09/tunnelboard/releases"><span>{{macos_file}}</span><span class="file__meta">GitHub Releases</span></a></li>
+              </ul>
+              <p class="platform__note">{{{macos_note}}}</p>
+            </article>
+
+            <article class="platform" data-platform="windows">
+              <header>
+                <h3>Windows</h3>
+                <span class="platform__tag" data-current-tag hidden>{{your_system}}</span>
+              </header>
+              <p class="platform__req">{{windows_req}}</p>
+              <ul class="files" data-files>
+                <li><a class="file" href="https://github.com/jhenrique09/tunnelboard/releases"><span>{{windows_file}}</span><span class="file__meta">GitHub Releases</span></a></li>
+              </ul>
+              <p class="platform__note">{{windows_note}}</p>
+            </article>
+
+            <article class="platform" data-platform="linux">
+              <header>
+                <h3>Linux</h3>
+                <span class="platform__tag" data-current-tag hidden>{{your_system}}</span>
+              </header>
+              <p class="platform__req">{{linux_req}}</p>
+              <ul class="files" data-files>
+                <li><a class="file" href="https://github.com/jhenrique09/tunnelboard/releases"><span>{{linux_file}}</span><span class="file__meta">GitHub Releases</span></a></li>
+              </ul>
+              <p class="platform__note">{{linux_note}}</p>
+            </article>
+          </div>
+
+          <div class="after-download">
+            <div>
+              <h3>{{need_title}}</h3>
+              <ul class="plain">
+                <li>{{need1}}</li>
+                <li>{{need2}}</li>
+                <li>{{need3}}</li>
+              </ul>
+            </div>
+            <div>
+              <h3>{{verify_title}}</h3>
+              <p>{{verify_text}}</p>
+              <div class="code">
+                <pre><code>shasum -a 256 -c tunnelboard-*.SHA256SUMS
+gh attestation verify tunnelboard-*-linux-*.tar.gz \
+  --repo jhenrique09/tunnelboard</code></pre>
+                <button class="copy" type="button" data-copy hidden>{{copy}}</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="source-build" id="source-build">
+            <div class="source-build__text">
+              <h3>{{build_title}}</h3>
+              <p>
+                {{{build_text}}}
+              </p>
+            </div>
+            <div class="code">
+              <pre><code>git clone https://github.com/jhenrique09/tunnelboard.git
+cd tunnelboard
+python3 -m venv .venv
+.venv/bin/python -m pip install -e '.[browser,desktop,dev]'
+npm --prefix web ci</code></pre>
+              <button class="copy" type="button" data-copy hidden>{{copy}}</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section" id="source">
+        <div class="wrap split">
+          <div class="split__head">
+            <h2>{{source_title}}</h2>
+          </div>
+          <div class="split__body">
+            <div class="prose">
+              <p>
+                {{source_p1}}
+              </p>
+              <p>
+                {{source_p2}}
+              </p>
+            </div>
+            <ul class="links">
+              <li><a href="https://github.com/jhenrique09/tunnelboard"><strong>{{link_source_title}}</strong><span>{{link_source_text}}</span></a></li>
+              <li><a href="https://github.com/jhenrique09/tunnelboard/releases"><strong>{{link_releases_title}}</strong><span>{{link_releases_text}}</span></a></li>
+              <li><a href="https://github.com/jhenrique09/tunnelboard/issues"><strong>{{link_issues_title}}</strong><span>{{link_issues_text}}</span></a></li>
+              <li><a href="https://github.com/jhenrique09/tunnelboard/blob/main/CONTRIBUTING.md"><strong>{{link_contributing_title}}</strong><span>{{link_contributing_text}}</span></a></li>
+              <li><a href="https://github.com/jhenrique09/tunnelboard/blob/main/SECURITY.md"><strong>{{link_security_title}}</strong><span>{{link_security_text}}</span></a></li>
+              <li><a href="https://github.com/jhenrique09/tunnelboard/blob/main/LICENSE"><strong>{{link_license_title}}</strong><span>GPL-3.0-or-later</span></a></li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <section class="section section--band" id="faq">
+        <div class="wrap split">
+          <div class="split__head">
+            <h2>{{faq_title}}</h2>
+          </div>
+          <div class="split__body faq">
+            <details>
+              <summary>{{faq1_q}}</summary>
+              <p>{{faq1_a}}</p>
+            </details>
+            <details>
+              <summary>{{faq2_q}}</summary>
+              <p>{{faq2_a}}</p>
+            </details>
+            <details>
+              <summary>{{faq3_q}}</summary>
+              <p>{{faq3_a}}</p>
+            </details>
+            <details>
+              <summary>{{faq4_q}}</summary>
+              <p>{{faq4_a}}</p>
+            </details>
+            <details>
+              <summary>{{faq5_q}}</summary>
+              <p>{{{faq5_a}}}</p>
+            </details>
+            <details>
+              <summary>{{faq6_q}}</summary>
+              <p>{{faq6_a}}</p>
+            </details>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="wrap site-footer__row">
+        <div class="site-footer__brand">
+          <a class="brand" href="#top" aria-label="{{brand_top_label}}">
+            <img src="{{root}}assets/img/app-icon-96.png" width="24" height="24" alt="" loading="lazy">
+            <span>TunnelBoard</span>
+          </a>
+          <p>{{footer_tagline}}</p>
+        </div>
+        <nav class="site-footer__links" aria-label="{{footer_nav_label}}">
+          <a href="https://github.com/jhenrique09/tunnelboard">GitHub</a>
+          <a href="https://github.com/jhenrique09/tunnelboard/releases">{{link_releases_title}}</a>
+          <a href="https://github.com/jhenrique09/tunnelboard/issues">{{link_issues_title}}</a>
+          <a href="https://github.com/jhenrique09/tunnelboard/blob/main/SECURITY.md">{{footer_security}}</a>
+          <a href="https://github.com/jhenrique09/tunnelboard/blob/main/LICENSE">{{link_license_title}}</a>
+        </nav>
+      </div>
+      <div class="wrap">
+        <div class="site-footer__fine">
+          <p>{{footer_legal}}</p>
+          <p>{{footer_privacy}}</p>
+        </div>
+      </div>
+    </footer>
+    <script type="application/json" id="messages">{{{messages_json}}}</script>
+  </body>
+</html>

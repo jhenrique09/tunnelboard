@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="{{lang}}">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+    <meta name="robots" content="noindex">
+    <title>{{lost_page_title}}</title>
+    <meta name="color-scheme" content="light dark">
+    <link rel="icon" href="/favicon.ico" sizes="any">
+    <link rel="stylesheet" href="/assets/css/site.css">
+  </head>
+  <body>
+    <header class="site-header is-scrolled">
+      <div class="wrap site-header__row">
+        <a class="brand" href="{{home}}" aria-label="{{lost_brand_label}}">
+          <img src="/assets/img/app-icon-96.png" width="28" height="28" alt="">
+          <span>TunnelBoard</span>
+        </a>
+      </div>
+    </header>
+    <main class="wrap lost">
+      <p class="eyebrow">404</p>
+      <h1>{{lost_title}}</h1>
+      <p class="lead">{{lost_text}}</p>
+      <div class="actions">
+        <a class="button" href="{{home}}">{{lost_home}}</a>
+        <a class="button button--quiet" href="https://github.com/jhenrique09/tunnelboard">{{hero_source}}</a>
+      </div>
+    </main>
+  </body>
+</html>

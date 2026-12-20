@@ -33,35 +33,11 @@ const ASSET_RULES = [
 
 export const PLATFORMS = ['macos', 'windows', 'linux'];
 
-const FORMAT_LABELS = {
-  dmg: 'Disk image',
-  setup: 'Installer',
-  msi: 'MSI',
-  zip: 'Portable ZIP',
-  deb: 'Ubuntu DEB',
-  rpm: 'Fedora RPM',
-  tar: 'Portable TAR.GZ',
-};
-
-const ARCH_LABELS = {
-  macos: { arm64: 'Apple silicon', x86_64: 'Intel' },
-  windows: { arm64: 'ARM64', x86_64: 'x64' },
-  linux: { arm64: 'ARM64', x86_64: 'x86-64' },
-};
-
 export function classifyAsset(name) {
   if (typeof name !== 'string' || !name.startsWith('tunnelboard')) return null;
   const rule = ASSET_RULES.find((candidate) => candidate.pattern.test(name));
   if (!rule) return null;
   return { platform: rule.platform, format: rule.format, arch: rule.arch };
-}
-
-export function formatLabel(format) {
-  return FORMAT_LABELS[format] ?? format;
-}
-
-export function archLabel(platform, arch) {
-  return ARCH_LABELS[platform]?.[arch] ?? arch;
 }
 
 export function formatBytes(bytes) {
@@ -73,10 +49,10 @@ export function formatBytes(bytes) {
   return `${Math.max(1, Math.round(bytes / 1024))} KB`;
 }
 
-export function formatDate(iso) {
+export function formatDate(iso, locale = 'en-GB') {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return '';
-  return new Intl.DateTimeFormat('en-GB', {
+  return new Intl.DateTimeFormat(locale, {
     day: 'numeric',
     month: 'long',
     year: 'numeric',
