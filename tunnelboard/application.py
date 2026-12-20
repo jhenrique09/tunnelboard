@@ -69,6 +69,12 @@ from .group_operations import ConnectionGroupCoordinator
 from .prerequisites import PrerequisiteReport, check_prerequisites
 from .preferences import PreferenceService
 from .route_activation import RouteActivationCoordinator
+from .transport_exclusion import (
+    active_transport_exclusions,
+    bounded_resolver,
+    exclusion_enabled,
+    plan_transport_exclusions,
+)
 from .route_apply import RouteApplyService
 from .route_review import RouteChangeReviewService
 from .resource_setup import (
@@ -417,6 +423,7 @@ class TunnelBoardApplication:
             reconnect_marker=self.states.expect_reconnections,
             reconnect_confirmation=self.states.confirm_expected_reconnections,
             reconnect_cancellation=self.states.cancel_expected_reconnection,
+            exclusion_planner=self._plan_transport_exclusions,
         )
         self.route_review = RouteChangeReviewService(
             self.repository,
@@ -1866,6 +1873,39 @@ class TunnelBoardApplication:
 
     def route_apply_status(self):
         return self.route_apply.status(self.config_path).to_dict()
+
+    def _plan_transport_exclusions(self, settings, running: tuple[str, ...]):
+        """Route activation's exclusion plan, or None when the experiment is off."""
+        if not exclusion_enabled(settings):
+            return None
+        return plan_transport_exclusions(
+            settings,
+            running,
+            resolver=bounded_resolver(),
+            active_exclusions=active_transport_exclusions(settings),
+        )
+
+    def transport_exclusion_report(self, *, resolve: bool = False) -> dict[str, object]:
+        """Per-connection coverage of the experimental transport endpoint exclusion.
+
+        Read-only. Names are resolved only when explicitly requested; running
+        connections are judged by the addresses their containers were started with.
+        """
+        settings = load_settings(self.config_path)
+        try:
+            running = tuple(
+                client.name
+                for client in settings.clients
+                if self.containers.is_running(settings, client)
+            )
+        except TunnelBoardError:
+            running = ()
+        return plan_transport_exclusions(
+            settings,
+            running,
+            resolver=bounded_resolver() if resolve else None,
+            active_exclusions=active_transport_exclusions(settings),
+        ).to_dict()
 
     def routing_service_logs(self, tail: int = DEFAULT_SERVICE_LOG_TAIL):
         if not 1 <= tail <= MAX_SERVICE_LOG_TAIL:

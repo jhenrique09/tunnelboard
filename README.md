@@ -366,6 +366,39 @@ Use only neutral example identifiers in tracked artifacts. Real profiles and eve
 referenced certificate or key must remain below `clients/<client>/` and must never be
 forced into Git.
 
+### Experimental transport endpoint exclusion
+
+The optional `sing_box.transport_endpoint_exclusion` boolean lists VPN gateways'
+public transport addresses in the TUN inbound's `route_exclude_address`, so the
+operating system routes that traffic outside the TUN. Omit it to follow the
+per-platform default in `tunnelboard/transport_exclusion.py`, which is currently
+`false` on macOS, Linux, and Windows; `clients.example.json` deliberately leaves it
+unset.
+
+Only single public unicast hosts are emitted, as `/32` or `/128` prefixes, at most 32
+per configuration. Private, shared (CGNAT), loopback, link-local, multicast,
+reserved, FakeIP (`198.18.0.0/15` and `fc00::/18`) addresses, and any address inside
+a client's routed IP, CIDR, or alias, are reported as not excludable and keep using
+the TUN. Offline generation uses only endpoints configured as IP literals and never
+resolves names; route activation resolves gateway names with a bounded timeout.
+Routing Service version 19 or newer is required to accept `route_exclude_address`;
+update the service explicitly through the application before enabling the setting.
+
+When the setting is enabled, route activation keeps a running connection up only if
+every address its container was started with is excludable and already excluded by
+the active routes. Each container start records those addresses beside its runtime
+directory, and regeneration moves a kept connection's runtime directory unchanged.
+Progress messages name the connections that stay up and those that restart. Every
+other running connection, including Pangolin, whose WireGuard peer is learned only
+at runtime, is stopped and restarted as before, as is the first activation after
+the setting is enabled. After activation each kept connection must report an
+established tunnel, a loaded kill switch, and an accepting endpoint continuously for
+10 seconds within 60 seconds; otherwise it is restarted the same way and the
+fallback is recorded in the routing activation outcome.
+`python3 tunnelboard.py transport-exclusion [--resolve]` reports per-connection
+coverage without changing any state; `--resolve` looks gateway names up with a
+bounded timeout.
+
 ## CLI
 
 The source CLI uses Python 3 and the standard library only. The main commands are:
@@ -383,6 +416,7 @@ python3 tunnelboard.py drivers build DRIVER
 python3 tunnelboard.py auth submit CLIENT CHALLENGE_ID
 python3 tunnelboard.py auth cancel CLIENT CHALLENGE_ID
 python3 tunnelboard.py host-tun
+python3 tunnelboard.py transport-exclusion [--resolve]
 python3 tunnelboard.py install
 python3 tunnelboard.py reload
 python3 tunnelboard.py deactivate

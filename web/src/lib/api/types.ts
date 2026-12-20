@@ -207,6 +207,36 @@ export interface RouteApplyStatus {
   route_changes_pending: boolean;
 }
 
+export type TransportExclusionReason =
+  | 'runtime_endpoint'
+  | 'invalid_endpoint'
+  | 'unresolved'
+  | 'no_runtime_record'
+  | 'not_global_unicast'
+  | 'route_overlap'
+  | 'routed_domain'
+  | 'limit_exceeded'
+  | 'not_active';
+
+export interface TransportExclusionCoverage {
+  name: string;
+  driver: string;
+  running: boolean;
+  covered: boolean;
+  reason: TransportExclusionReason | null;
+  addresses: string[];
+}
+
+export interface TransportExclusionReport {
+  enabled: boolean;
+  configured: boolean | null;
+  platform: string;
+  platform_default: boolean;
+  limit: number;
+  addresses: string[];
+  connections: TransportExclusionCoverage[];
+}
+
 export interface RoutingHistoryRevision {
   id: string;
   created_at: string;

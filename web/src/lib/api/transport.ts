@@ -56,6 +56,7 @@ export type OperationName =
   | 'update_route'
   | 'remove_route'
   | 'route_apply_status'
+  | 'transport_exclusion_report'
   | 'route_change_review'
   | 'routing_history'
   | 'routing_revision_diff'

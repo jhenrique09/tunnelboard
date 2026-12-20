@@ -214,6 +214,40 @@ class RouteApplyTestCase(unittest.TestCase):
             self.assertFalse(target.exists())
             self.assertEqual(stopped, [target])
 
+    def test_exclusion_plan_reaches_the_generator_only_when_present(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            target = root / "installed/config.json"
+            target.parent.mkdir()
+            source = root / "clients.json"
+            source.write_text(json.dumps(config(target)), encoding="utf-8")
+            received = []
+
+            def generator(_settings, skip_host_checks, **options):
+                self.assertFalse(skip_host_checks)
+                received.append(options)
+
+            service = RouteApplyService(
+                generator=generator,
+                installer=lambda settings: settings.install_path.write_bytes(b"new"),
+                reloader=lambda _settings: None,
+                verifier=lambda _settings: None,
+            )
+            service.apply(source)
+            service.apply(
+                source,
+                transport_exclusions=("203.0.113.10",),
+                preserve_runtime=("alpha",),
+            )
+
+            self.assertEqual(
+                received,
+                [
+                    {},
+                    {"transport_exclusions": ("203.0.113.10",), "preserve_runtime": ("alpha",)},
+                ],
+            )
+
     def test_service_setup_failure_does_not_repeat_setup_during_rollback(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

@@ -196,6 +196,8 @@ class Settings:
     container_runtime: str
     install_path: Path
     clients: tuple[Client, ...]
+    # Experimental: None follows the per-platform default in transport_exclusion.
+    transport_endpoint_exclusion: bool | None = None
 
 
 def require_object(value: Any, label: str) -> dict[str, Any]:
@@ -464,6 +466,13 @@ def load_settings(config_path: Path) -> Settings:
     block_quic = sing_box.get("block_quic", True)
     if not isinstance(block_quic, bool):
         raise TunnelBoardError("sing_box.block_quic must be true or false")
+    transport_endpoint_exclusion = sing_box.get("transport_endpoint_exclusion")
+    if transport_endpoint_exclusion is not None and not isinstance(
+        transport_endpoint_exclusion, bool
+    ):
+        raise TunnelBoardError(
+            "sing_box.transport_endpoint_exclusion must be true, false, or omitted"
+        )
 
     container_runtime = root.get("container_runtime", "auto")
     if container_runtime not in {"auto", "docker", "podman"}:
@@ -490,6 +499,7 @@ def load_settings(config_path: Path) -> Settings:
         container_runtime=container_runtime,
         install_path=install_path,
         clients=clients,
+        transport_endpoint_exclusion=transport_endpoint_exclusion,
     )
 
 
@@ -988,6 +998,25 @@ def client_routing_domains(client: Client) -> tuple[str, ...]:
     return tuple(sorted(domains))
 
 
+def routed_domain_patterns(settings: Settings) -> tuple[str, ...]:
+    """Every exact or wildcard name routed through some client's VPN."""
+    return tuple(
+        pattern
+        for client in settings.clients
+        for pattern in client_routing_domains(client)
+    )
+
+
+def domain_is_routed(domain: str, patterns: Sequence[str]) -> bool:
+    """Whether a name falls inside one of the routed domain patterns."""
+    return any(
+        domain.endswith(f".{pattern[2:]}")
+        if pattern.startswith("*.")
+        else domain == pattern
+        for pattern in patterns
+    )
+
+
 def bootstrap_domains(settings: Settings) -> tuple[str, ...]:
     """Return routed public names that must remain reachable before a tunnel is up.
 
@@ -996,19 +1025,10 @@ def bootstrap_domains(settings: Settings) -> tuple[str, ...]:
     would make authentication impossible, so captured endpoint names take the
     public DNS and direct route before per-client ownership rules are considered.
     """
-    route_patterns = tuple(
-        pattern
-        for client in settings.clients
-        for pattern in client_routing_domains(client)
-    )
+    route_patterns = routed_domain_patterns(settings)
 
     def is_captured(domain: str) -> bool:
-        return any(
-            domain.endswith(f".{pattern[2:]}")
-            if pattern.startswith("*.")
-            else domain == pattern
-            for pattern in route_patterns
-        )
+        return domain_is_routed(domain, route_patterns)
 
     found: list[str] = []
     for client in settings.clients:
@@ -1055,8 +1075,17 @@ def build_public_dns_server(url: str) -> dict[str, Any]:
 
 
 def build_sing_box_config(
-    settings: Settings, *, system: str | None = None
+    settings: Settings,
+    *,
+    system: str | None = None,
+    transport_exclusions: Sequence[str] = (),
 ) -> dict[str, Any]:
+    """Render the sing-box configuration.
+
+    ``transport_exclusions`` are VPN transport endpoint addresses that the TUN must
+    not capture. They are validated again here, because this document crosses the
+    privilege boundary, and are emitted only when non-empty.
+    """
     dns_servers: list[dict[str, Any]] = [build_public_dns_server(settings.public_dns)]
     dns_rules: list[dict[str, Any]] = []
     outbounds: list[dict[str, Any]] = [{"type": "direct", "tag": "direct"}]
@@ -1177,6 +1206,12 @@ def build_sing_box_config(
         raise TunnelBoardError(f"the sing-box template produced invalid JSON: {error}") from error
     if (system or platform.system()) == "Darwin":
         config["inbounds"][0].pop("interface_name", None)
+    if transport_exclusions:
+        from .transport_exclusion import exclusion_prefixes
+
+        config["inbounds"][0]["route_exclude_address"] = exclusion_prefixes(
+            settings, transport_exclusions
+        )
     return config
 
 
@@ -1636,15 +1671,41 @@ def write_client_runtime(settings: Settings, client: Client) -> Path:
     return output
 
 
-def generate(settings: Settings, skip_host_checks: bool = False) -> list[str]:
+def generate(
+    settings: Settings,
+    skip_host_checks: bool = False,
+    *,
+    transport_exclusions: Sequence[str] | None = None,
+    preserve_runtime: Sequence[str] = (),
+) -> list[str]:
+    """Write every generated artifact.
+
+    ``transport_exclusions`` is the address set a route activation resolved for the
+    experimental transport endpoint exclusion. Without it, an enabled exclusion uses
+    only endpoints configured as IP literals: generation never resolves names.
+
+    ``preserve_runtime`` names connections that stay up across this generation.
+    Their runtime directories, which their containers mount, are moved into the new
+    tree unchanged instead of being regenerated underneath them.
+    """
     project_root = settings.source.parent
     target = project_root / "generated"
     warnings: list[str] = []
+    if transport_exclusions is None:
+        from .transport_exclusion import exclusion_enabled, literal_transport_exclusions
+
+        transport_exclusions = (
+            literal_transport_exclusions(settings)
+            if exclusion_enabled(settings)
+            else ()
+        )
     staging = Path(tempfile.mkdtemp(prefix=".tunnelboard-generated-", dir=project_root))
     try:
         sing_box_dir = staging / "sing-box"
         sing_box_dir.mkdir(parents=True)
-        sing_box_config = build_sing_box_config(settings)
+        sing_box_config = build_sing_box_config(
+            settings, transport_exclusions=transport_exclusions
+        )
         sing_box_path = sing_box_dir / "config.json"
         sing_box_path.write_text(
             json.dumps(sing_box_config, indent=2, ensure_ascii=False) + "\n",
@@ -1682,12 +1743,63 @@ def generate(settings: Settings, skip_host_checks: bool = False) -> list[str]:
         (staging / "manifest.json").write_text(
             json.dumps(manifest, indent=2) + "\n", encoding="utf-8", newline="\n"
         )
-        replace_generated_directory(staging, target, project_root)
     except Exception:
         if staging.exists():
             shutil.rmtree(staging)
         raise
+    moved = carry_runtime_state(settings, target, staging, preserve_runtime)
+    try:
+        replace_generated_directory(staging, target, project_root)
+    except Exception:
+        restore_runtime_state(target, staging, moved)
+        if staging.exists():
+            shutil.rmtree(staging)
+        raise
     return warnings
+
+
+def carry_runtime_state(
+    settings: Settings, target: Path, staging: Path, preserve: Sequence[str]
+) -> tuple[str, ...]:
+    """Keep host-side runtime state that describes containers still running.
+
+    Every client's transport record survives regeneration, because it describes
+    the container that is running rather than the configuration. A preserved
+    client's whole runtime directory is renamed into the new tree, keeping the
+    files and inodes its running container mounts.
+    """
+    from .transport_exclusion import RUNTIME_RECORD_NAME
+
+    moved: list[str] = []
+    old_clients = target / "clients"
+    if target.is_symlink() or not old_clients.is_dir() or old_clients.is_symlink():
+        return ()
+    for client in settings.clients:
+        old = old_clients / client.name
+        new = staging / "clients" / client.name
+        if old.is_symlink() or not old.is_dir():
+            continue
+        if client.name in preserve:
+            shutil.rmtree(new, ignore_errors=True)
+            new.parent.mkdir(parents=True, exist_ok=True)
+            os.replace(old, new)
+            moved.append(client.name)
+            continue
+        record = old / RUNTIME_RECORD_NAME
+        if record.is_file() and not record.is_symlink():
+            new.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(record, new / RUNTIME_RECORD_NAME)
+    return tuple(moved)
+
+
+def restore_runtime_state(target: Path, staging: Path, moved: Sequence[str]) -> None:
+    """Return preserved runtime directories when the new tree was not installed."""
+    for name in moved:
+        source = staging / "clients" / name
+        destination = target / "clients" / name
+        if source.is_dir() and not destination.exists():
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            os.replace(source, destination)
 
 
 def replace_generated_directory(staging: Path, target: Path, project_root: Path) -> None:
@@ -2130,6 +2242,65 @@ def command_status(settings: Settings) -> None:
                     challenge=observation.challenge.id,
                 )
             )
+
+
+def command_transport_exclusion(settings: Settings, resolve: bool = False) -> None:
+    """Report the experimental transport endpoint exclusion without changing state."""
+    from .transport_exclusion import (
+        active_transport_exclusions,
+        bounded_resolver,
+        plan_transport_exclusions,
+    )
+
+    try:
+        runtime = settings_runtime(settings)
+    except TunnelBoardError:
+        runtime = None
+    states = {
+        client.name: container_state(client, runtime) if runtime is not None else "unknown"
+        for client in settings.clients
+    }
+    plan = plan_transport_exclusions(
+        settings,
+        tuple(name for name, state in states.items() if state.startswith("running")),
+        resolver=bounded_resolver() if resolve else None,
+        active_exclusions=active_transport_exclusions(settings),
+    )
+    print(
+        _cli_text(
+            "cli.transport_exclusion_summary",
+            state=_cli_text(
+                "cli.transport_exclusion.enabled"
+                if plan.enabled
+                else "cli.transport_exclusion.disabled"
+            ),
+            platform=plan.platform,
+            default=str(plan.platform_default).lower(),
+            count=len(plan.addresses),
+            limit=plan.limit,
+        )
+    )
+    for item in plan.connections:
+        coverage = (
+            _cli_text(
+                "cli.transport_exclusion.covered",
+                addresses=", ".join(item.addresses),
+            )
+            if item.covered
+            else _cli_text(
+                "cli.transport_exclusion.not_covered",
+                reason=_cli_text(f"cli.transport_exclusion.reason.{item.reason}"),
+            )
+        )
+        print(
+            _cli_text(
+                "cli.transport_exclusion_connection",
+                name=item.name,
+                driver=item.driver,
+                container=_cli_container_state(states[item.name]),
+                coverage=coverage,
+            )
+        )
 
 
 def _tunnel_adapter():
@@ -2587,6 +2758,14 @@ def build_parser() -> argparse.ArgumentParser:
     subparsers.add_parser(
         "host-tun", help=_cli_text("cli.host_tun_help")
     )
+    exclusion_parser = subparsers.add_parser(
+        "transport-exclusion", help=_cli_text("cli.transport_exclusion_help")
+    )
+    exclusion_parser.add_argument(
+        "--resolve",
+        action="store_true",
+        help=_cli_text("cli.transport_exclusion_resolve_help"),
+    )
 
     drivers_parser = subparsers.add_parser("drivers", help=_cli_text("cli.drivers_help"))
     driver_commands = drivers_parser.add_subparsers(dest="driver_command")
@@ -2651,6 +2830,8 @@ def main(arguments: Sequence[str] | None = None) -> int:
             command_status(settings)
         elif options.command == "host-tun":
             command_host_tun(settings)
+        elif options.command == "transport-exclusion":
+            command_transport_exclusion(settings, options.resolve)
         elif options.command == "drivers":
             driver_command = getattr(options, "driver_command", None) or "list"
             if driver_command == "list":

@@ -53,6 +53,7 @@ from .endpoints import (
 )
 from .errors import TunnelBoardError
 from .localization import Message
+from .transport_exclusion import write_runtime_record
 from .images import expected_image_id, identify_container, record_store
 from .runtime import RuntimeAdapter, resolve_runtime
 
@@ -180,13 +181,23 @@ def prepare_runtime_configuration(
     """
     destination = write_client_runtime(settings, client) / "config"
     warnings = list(prepare_openvpn_runtime_profile(settings, client))
-    endpoints = resolve_endpoints(settings, client, resolver)
+    # One answer per name, shared by the kill switch and the transport record, so
+    # the record names exactly the addresses this container's transport may use.
+    answers: dict[str, tuple[str, ...]] = {}
+
+    def remembered(host: str) -> tuple[str, ...]:
+        if host not in answers:
+            answers[host] = tuple(resolver(host))
+        return answers[host]
+
+    endpoints = resolve_endpoints(settings, client, remembered)
     if not endpoints:
         raise TunnelBoardError(
             f"no VPN endpoint could be resolved for {client.name}; the kill switch "
             "would have nothing to allow"
         )
     write_driver_config(destination, client, endpoints)
+    write_runtime_record(settings, client, remembered)
     return warnings
 
 

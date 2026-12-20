@@ -74,6 +74,32 @@ class GeneratedRoutingConfigurationTestCase(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertTrue(json.loads(result.stdout)["valid"])
 
+    def validate(self, document):
+        return subprocess.run(
+            [str(self.binary), "validate"], input=json.dumps(document),
+            capture_output=True, text=True, timeout=10,
+        )
+
+    def test_generated_transport_exclusions_pass_the_native_validator(self):
+        for system in ("Darwin", "Linux", "Windows"):
+            with self.subTest(system=system):
+                document = build_sing_box_config(
+                    self.settings,
+                    system=system,
+                    transport_exclusions=("203.0.113.10", "2001:db8::10"),
+                )
+                result = self.validate(document)
+                self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_native_validator_independently_rejects_routed_exclusions(self):
+        document = build_sing_box_config(
+            self.settings, system="Darwin", transport_exclusions=("203.0.113.10",)
+        )
+        for value in (["10.20.0.9/32"], ["203.0.113.0/24"], ["198.18.0.1/32"]):
+            with self.subTest(value=value):
+                document["inbounds"][0]["route_exclude_address"] = value
+                self.assertNotEqual(self.validate(document).returncode, 0)
+
 
 class RoutingServiceClientTestCase(unittest.TestCase):
     def setUp(self):
@@ -106,7 +132,7 @@ class RoutingServiceClientTestCase(unittest.TestCase):
             "routing_service": {
                 "name": "TunnelBoard Routing Service",
                 "filename": "tunnelboard-routing-service",
-                "version": "18",
+                "version": "19",
                 "target": "darwin/arm64",
                 "size": self.paths.routing_service.stat().st_size,
                 "sha256": hashlib.sha256(
@@ -167,7 +193,7 @@ class RoutingServiceClientTestCase(unittest.TestCase):
             "ping",
             return_value={
                 "service_protocol_version": 1,
-                "service_version": "18",
+                "service_version": "19",
                 "platform": "darwin",
             },
         ):
@@ -345,7 +371,7 @@ class RoutingServiceClientTestCase(unittest.TestCase):
                 "target": "darwin/arm64",
                 "routing_service": {
                     "filename": "tunnelboard-routing-service",
-                    "version": "18",
+                    "version": "19",
                     "target": "darwin/arm64",
                     "size": paths.routing_service.stat().st_size,
                     "sha256": hashlib.sha256(paths.routing_service.read_bytes()).hexdigest(),

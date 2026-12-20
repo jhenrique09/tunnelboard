@@ -213,15 +213,33 @@ class RouteApplyService:
                 pending.append(client.name)
         return tuple(pending)
 
-    def apply(self, config_path: Path, update=lambda *_args: None) -> RouteApplyStatus:
+    def apply(
+        self,
+        config_path: Path,
+        update=lambda *_args: None,
+        *,
+        transport_exclusions: tuple[str, ...] | None = None,
+        preserve_runtime: tuple[str, ...] = (),
+    ) -> RouteApplyStatus:
+        """Generate, install, activate, and verify routes, rolling back on failure.
+
+        ``transport_exclusions`` and ``preserve_runtime`` come from the experimental
+        transport endpoint exclusion plan and are passed to the generator only when
+        a plan exists.
+        """
         settings = load_settings(config_path)
         target = settings.install_path
         previous = target.read_bytes() if target.is_file() else None
         previous_mode = stat.S_IMODE(target.stat().st_mode) if target.is_file() else None
         installed = False
+        generator_options: dict[str, Any] = {}
+        if transport_exclusions is not None:
+            generator_options["transport_exclusions"] = transport_exclusions
+        if preserve_runtime:
+            generator_options["preserve_runtime"] = preserve_runtime
         try:
             update("validating_routes", "operation.routes.validating")
-            self.generator(settings, skip_host_checks=False)
+            self.generator(settings, skip_host_checks=False, **generator_options)
             update("installing_routes", "operation.routes.installing")
             self.installer(settings)
             installed = True
