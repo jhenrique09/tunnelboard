@@ -204,6 +204,14 @@ class DriverAgent:
         message_code: str = "driver.state.unknown",
         message_arguments: dict[str, str | int | float | bool] | None = None,
     ) -> None:
+        if self._state is TunnelState.FAILED and state not in {
+            TunnelState.STOPPING,
+            TunnelState.STOPPED,
+        }:
+            # A failure is terminal and its reason is what the host must see. A
+            # vendor report later in the same cycle, or a second failure that is
+            # only its consequence, must not replace it.
+            return
         if state is not self._state:
             # With the reason, always. A driver that logs `auth_required -> failed` and
             # then exits leaves nothing to diagnose from: the observation carrying the
@@ -360,6 +368,8 @@ class DriverAgent:
             return
 
         self._record_challenge(vendor)
+        if self._state is TunnelState.FAILED:
+            return
         self._vendor_retrying = vendor.retrying and vendor.state in {
             TunnelState.CONNECTING, TunnelState.DEGRADED,
         } and vendor.challenge is None

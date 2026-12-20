@@ -1459,6 +1459,41 @@ class ChallengeLifecycleTest(unittest.IsolatedAsyncioTestCase):
         agent._challenge.deadline = -1  # type: ignore[union-attr]
         self.assertIsNone(agent.observation().challenge)
 
+    async def test_an_expired_challenge_reaches_the_host_as_auth_timeout(self):
+        # The vendor still reports its question in the same cycle. That report must
+        # not replace the failure the agent just recorded.
+        agent = self.build()
+        await self.raise_challenge(agent)
+        agent._challenge.deadline = -1  # type: ignore[union-attr]
+
+        await agent._cycle()
+
+        observation = agent.observation()
+        self.assertIs(observation.state, TunnelState.FAILED)
+        self.assertIs(observation.error_code, ErrorCode.AUTH_TIMEOUT)
+
+    async def test_a_rejected_answer_is_not_overwritten_by_the_next_cycle(self):
+        agent = self.build()
+        challenge = await self.raise_challenge(agent)
+        self.plugin.reject = True
+        await agent._submit_auth(
+            {"response": {"challenge_id": challenge.id, "fields": {"password": "x"}}}
+        )
+
+        await agent._cycle()
+
+        observation = agent.observation()
+        self.assertIs(observation.state, TunnelState.FAILED)
+        self.assertIs(observation.error_code, ErrorCode.CREDENTIALS_REJECTED)
+
+    async def test_a_failure_can_still_move_to_stopping(self):
+        agent = self.build()
+        agent._fail(ErrorCode.AUTH_TIMEOUT)
+        agent._enter(TunnelState.CONNECTING)
+        self.assertIs(agent.observation().state, TunnelState.FAILED)
+        agent.request_stop()
+        self.assertIs(agent.observation().state, TunnelState.STOPPING)
+
     async def test_a_response_for_another_challenge_is_refused(self):
         agent = self.build()
         await self.raise_challenge(agent)
