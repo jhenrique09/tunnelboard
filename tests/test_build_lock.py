@@ -140,12 +140,7 @@ class BuildLockTest(unittest.TestCase):
                 self.assertEqual(
                     workflow.count("scripts/install-locked-build-environment.py"), 2
                 )
-        for name in ("build-linux-deb.sh", "build-linux-rpm.sh"):
-            script = (ROOT / "scripts/ci" / name).read_text(encoding="utf-8")
-            with self.subTest(script=name):
-                self.assertNotIn('pip install -e ".[desktop,packaging]"', script)
-                self.assertIn("scripts/install-locked-build-environment.py", script)
-        validation = (WORKFLOWS / "desktop-ci.yml").read_text(encoding="utf-8")
+        validation = (WORKFLOWS / "desktop-validate.yml").read_text(encoding="utf-8")
         self.assertIn('pip install -e ".[browser,desktop,dev,packaging]"', validation)
 
 

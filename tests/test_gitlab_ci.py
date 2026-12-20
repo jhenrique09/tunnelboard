@@ -62,9 +62,6 @@ class GitLabCiTestCase(unittest.TestCase):
             for path in (ROOT / ".github/workflows").glob("*.yml")
         )
         for path in sorted((ROOT / "scripts/ci").iterdir()):
-            if path.name in ("build-linux-deb.sh", "build-linux-rpm.sh"):
-                # Still read by tests/test_build_lock.py; removed with that test.
-                continue
             with self.subTest(script=path.name):
                 self.assertIn(f"scripts/ci/{path.name}", pipelines)
 

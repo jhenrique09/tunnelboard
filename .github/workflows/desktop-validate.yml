@@ -1,0 +1,51 @@
+name: Desktop validation
+
+# The validation every desktop workflow runs before anything else: CI on every
+# push, and the internal build and the release before their artifacts.
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+env:
+  PYTHON_VERSION: "3.14"
+  NODE_VERSION: "26"
+
+jobs:
+  validate:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: routing-service/go.mod
+          cache-dependency-path: routing-service/go.sum
+      - name: Install Linux GUI build dependencies
+        run: sudo apt-get update && sudo apt-get install --yes libgirepository1.0-dev libgtk-3-dev libwebkit2gtk-4.1-dev gir1.2-ayatanaappindicator3-0.1
+      - run: python -m pip install -e ".[browser,desktop,dev,packaging]"
+      - run: npm --prefix web ci
+      - run: python -m unittest discover -s tests -v
+      - run: python -m py_compile tunnelboard.py
+      - run: python tunnelboard.py gen --skip-host-checks
+      - run: npm --prefix web run check
+      - run: npm --prefix web test
+      - run: npm --prefix web run build
+      - run: go test -race ./...
+        working-directory: routing-service
+      - name: Vet the routing service for every target platform
+        working-directory: routing-service
+        run: |
+          for goos in linux windows darwin; do
+            GOOS="$goos" go vet ./...
+          done

@@ -17,6 +17,9 @@ class DesktopCiTestCase(unittest.TestCase):
         self.assertIn("  pull_request:", trigger)
         self.assertIn("  workflow_dispatch:", trigger)
         jobs = source.split("jobs:\n", 1)[1]
+        validation = (ROOT / ".github/workflows/desktop-validate.yml").read_text(
+            encoding="utf-8"
+        )
         self.assertEqual(
             re.findall(r"^  ([a-z-]+):$", jobs, re.MULTILINE),
             ["validate", "python-minimum", "routing-service-windows"],
@@ -40,7 +43,7 @@ class DesktopCiTestCase(unittest.TestCase):
             "go test -race ./...",
         ):
             with self.subTest(command=command):
-                self.assertIn("run: " + command, jobs)
+                self.assertIn("run: " + command, validation)
         minimum = jobs.split("  python-minimum:\n", 1)[1].split("\n\n  ", 1)[0]
         self.assertIn('python-version: "3.11"', minimum)
         self.assertIn("run: python -m unittest discover -s tests", minimum)
@@ -63,13 +66,20 @@ class DesktopCiTestCase(unittest.TestCase):
                 self.assertIn(f'      - "{path}"', paths)
 
     def test_validation_vets_every_routing_service_platform(self):
+        reusable = (ROOT / ".github/workflows/desktop-validate.yml").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("on:\n  workflow_call:\n", reusable)
+        self.assertIn("for goos in linux windows darwin; do", reusable)
+        self.assertIn('GOOS="$goos" go vet ./...', reusable)
+        self.assertIn("cache: pip", reusable)
+        # Every desktop workflow runs the one shared validation job.
         for name in ("desktop-ci.yml", "desktop-build.yml", "desktop-release.yml"):
             source = (ROOT / ".github/workflows" / name).read_text(encoding="utf-8")
             validate = source.split("  validate:\n", 1)[1].split("\n\n  ", 1)[0]
             with self.subTest(workflow=name):
-                self.assertIn("for goos in linux windows darwin; do", validate)
-                self.assertIn('GOOS="$goos" go vet ./...', validate)
-                self.assertIn("cache: pip", validate)
+                self.assertIn("uses: ./.github/workflows/desktop-validate.yml", validate)
+                self.assertNotIn("steps:", validate)
         source = (ROOT / ".github/workflows/desktop-ci.yml").read_text(encoding="utf-8")
         windows = source.split("  routing-service-windows:\n", 1)[1]
         self.assertIn("runs-on: windows-2025", windows)

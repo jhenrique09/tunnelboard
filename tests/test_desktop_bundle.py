@@ -518,8 +518,13 @@ Load command 9
         for name in ("desktop-build.yml", "desktop-release.yml"):
             source = (root / ".github/workflows" / name).read_text(encoding="utf-8")
             with self.subTest(workflow=name):
-                self.assertGreaterEqual(source.count("libgirepository1.0-dev"), 2)
+                # The Debian package job here; validation in desktop-validate.yml.
+                self.assertGreaterEqual(source.count("libgirepository1.0-dev"), 1)
                 self.assertGreaterEqual(source.count("patchelf"), 2)
+        validation = (root / ".github/workflows/desktop-validate.yml").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("libgirepository1.0-dev", validation)
 
     def test_fedora_package_jobs_use_the_container_python_and_headers(self):
         root = Path(__file__).resolve().parent.parent
@@ -592,7 +597,12 @@ Load command 9
 
     def test_desktop_workflows_pin_official_actions_to_commits(self):
         root = Path(__file__).resolve().parent.parent
-        for name in ("desktop-ci.yml", "desktop-build.yml", "desktop-release.yml"):
+        for name in (
+            "desktop-ci.yml",
+            "desktop-build.yml",
+            "desktop-release.yml",
+            "desktop-validate.yml",
+        ):
             source = (root / ".github/workflows" / name).read_text(encoding="utf-8")
             uses = re.findall(r"uses: (actions/[^@\s]+)@([^\s]+)", source)
             self.assertTrue(uses)
