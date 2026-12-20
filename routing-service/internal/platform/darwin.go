@@ -192,7 +192,7 @@ func InstallService(options InstallOptions) (resultErr error) {
 		resultErr = errors.Join(resultErr, rollbackErr)
 	}()
 	if installed {
-		if err := runChecked("/bin/launchctl", "bootout", "system/"+install.MacOSLabel); err != nil {
+		if err := bootoutDarwinService(runChecked); err != nil {
 			return fmt.Errorf("stop the previous routing service before replacing its binaries: %w", err)
 		}
 	}
@@ -269,6 +269,21 @@ func uninstallService(owner string, enforceOwner bool) error {
 		_ = os.Remove(path)
 	}
 	return nil
+}
+
+// bootoutDarwinService unloads the routing service job. A job that is not
+// loaded, for example after a crash loop or a manual bootout, is already
+// stopped, so a repair continues instead of aborting.
+func bootoutDarwinService(run func(string, ...string) error) error {
+	target := "system/" + install.MacOSLabel
+	bootoutErr := run("/bin/launchctl", "bootout", target)
+	if bootoutErr == nil {
+		return nil
+	}
+	if printErr := run("/bin/launchctl", "print", target); printErr != nil {
+		return nil
+	}
+	return bootoutErr
 }
 
 func runChecked(executable string, arguments ...string) error {
