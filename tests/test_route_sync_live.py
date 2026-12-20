@@ -329,6 +329,10 @@ class RouteSyncLiveTest(unittest.TestCase):
                 self.assertEqual(target.read_bytes(), records.read_bytes())
                 self.report["image_records_restored"] = True
             self.report["backup_directory_kept"] = backup.is_dir()
+            # Also kept beside the backup: output filters may drop test stdout.
+            report = backup / "report.json"
+            report.write_text(json.dumps(self.report, indent=2, sort_keys=True), encoding="utf-8")
+            report.chmod(0o600)
             print(json.dumps(self.report, indent=2, sort_keys=True))
 
     def _exercise_connection(self, name: str, settings) -> list[str]:
