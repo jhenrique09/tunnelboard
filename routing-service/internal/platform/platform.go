@@ -17,6 +17,7 @@ import (
 
 	"github.com/jhenrique09/tunnelboard/routing-service/internal/buildinfo"
 	"github.com/jhenrique09/tunnelboard/routing-service/internal/install"
+	"github.com/jhenrique09/tunnelboard/routing-service/internal/logfile"
 	"github.com/jhenrique09/tunnelboard/routing-service/internal/protocol"
 	"github.com/jhenrique09/tunnelboard/routing-service/internal/service"
 )
@@ -79,6 +80,25 @@ func ValidateWindowsOwnerSession(sessionID uint32) error {
 // release, matches no client: the operator updates the service, which records it.
 func WindowsPipeSessionAllowed(ownerSessionID, clientSessionID uint32) bool {
 	return ownerSessionID != 0 && clientSessionID == ownerSessionID
+}
+
+// uninstalledLogs lists the service log files, with their previous generation,
+// that uninstall removes.
+func uninstalledLogs(layout Layout) []string {
+	return []string{layout.SingBoxLog, logfile.Previous(layout.SingBoxLog), layout.ServiceLog, logfile.Previous(layout.ServiceLog)}
+}
+
+// removeEmptyDirectories removes the product's own service and log directories
+// after uninstall (owner decision D17), in the given order, each only while it is
+// empty: anything another program or an administrator put there stays, and so
+// does the directory holding it. User application data is never listed here.
+func removeEmptyDirectories(directories ...string) {
+	for _, directory := range directories {
+		if info, err := os.Lstat(directory); err != nil || !info.IsDir() {
+			continue
+		}
+		_ = os.Remove(directory)
+	}
 }
 
 func ValidateInstallOptions(options InstallOptions) (install.Catalogue, error) {

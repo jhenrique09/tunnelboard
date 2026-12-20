@@ -84,3 +84,39 @@ func TestWindowsOwnerSessionZeroIsRefusedAndNeverMatches(t *testing.T) {
 		}
 	}
 }
+
+func TestUninstallRemovesOnlyEmptyProductDirectories(t *testing.T) {
+	root := t.TempDir()
+	logs := filepath.Join(root, "logs")
+	bin := filepath.Join(root, "libexec")
+	kept := filepath.Join(root, "shared")
+	for _, directory := range []string{logs, bin, kept} {
+		if err := os.MkdirAll(directory, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	layout := Layout{SingBoxLog: filepath.Join(logs, "sing-box.log"), ServiceLog: filepath.Join(logs, "routing-service.log")}
+	for _, path := range uninstalledLogs(layout) {
+		if err := os.WriteFile(path, []byte("log"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := len(uninstalledLogs(layout)); got != 4 {
+		t.Fatalf("expected both logs and their previous generations, got %d", got)
+	}
+	if err := os.WriteFile(filepath.Join(kept, "other"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	removeEmptyDirectories(logs, bin, kept, filepath.Join(root, "missing"))
+	for _, directory := range []string{logs, bin} {
+		if _, err := os.Lstat(directory); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("empty product directory %s was not removed: %v", directory, err)
+		}
+	}
+	if _, err := os.Lstat(filepath.Join(kept, "other")); err != nil {
+		t.Fatalf("a non-empty directory must stay with its content: %v", err)
+	}
+}

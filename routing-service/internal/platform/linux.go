@@ -251,9 +251,10 @@ func uninstallService(owner string, enforceOwner bool) error {
 	if err := os.RemoveAll(linuxRoot); err != nil {
 		return err
 	}
-	for _, path := range []string{layout.ServiceExecutable, layout.SingBoxExecutable, layout.SingBoxLog, layout.ServiceLog, layout.Endpoint} {
+	for _, path := range append([]string{layout.ServiceExecutable, layout.SingBoxExecutable, layout.Endpoint}, uninstalledLogs(layout)...) {
 		_ = os.Remove(path)
 	}
+	removeEmptyDirectories(linuxBin, filepath.Dir(layout.SingBoxLog), filepath.Dir(linuxRoot), filepath.Dir(layout.Endpoint))
 	return nil
 }
 

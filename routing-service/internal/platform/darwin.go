@@ -278,9 +278,12 @@ func uninstallService(owner string, enforceOwner bool) error {
 	if err := os.RemoveAll(darwinRoot); err != nil {
 		return err
 	}
-	for _, path := range []string{layout.SingBoxLog, layout.ServiceLog, layout.Endpoint} {
+	for _, path := range append([]string{layout.Endpoint}, uninstalledLogs(layout)...) {
 		_ = os.Remove(path)
 	}
+	// The system-wide /Library/Application Support/TunnelBoard holds only the
+	// service; the user's data lives under the home directory and stays.
+	removeEmptyDirectories(filepath.Dir(layout.SingBoxLog), filepath.Dir(darwinRoot))
 	return nil
 }
 

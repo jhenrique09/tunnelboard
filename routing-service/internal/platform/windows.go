@@ -773,9 +773,17 @@ func uninstallService(owner string, enforceOwner bool) error {
 	if err := os.RemoveAll(filepath.Dir(layout.Marker)); err != nil {
 		result = errors.Join(result, err)
 	}
-	for _, path := range []string{layout.ServiceExecutable, layout.SingBoxExecutable, layout.SingBoxLog, layout.ServiceLog} {
+	for _, path := range append([]string{layout.ServiceExecutable, layout.SingBoxExecutable}, uninstalledLogs(layout)...) {
 		_ = os.Remove(path)
 	}
+	// Program Files\TunnelBoard also holds the MSI's application folder, which
+	// is still present here and is removed by the MSI itself.
+	removeEmptyDirectories(
+		filepath.Dir(layout.ServiceExecutable),
+		filepath.Dir(filepath.Dir(layout.ServiceExecutable)),
+		filepath.Dir(layout.SingBoxLog),
+		filepath.Dir(filepath.Dir(layout.Marker)),
+	)
 	return result
 }
 
