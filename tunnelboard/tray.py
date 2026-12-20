@@ -249,8 +249,10 @@ class AutostartManager:
         launchctl_runner: Callable[
             ..., subprocess.CompletedProcess[str]
         ] = subprocess.run,
+        environ: Mapping[str, str] | None = None,
     ) -> None:
         self.config_path = config_path.resolve()
+        self.environ = os.environ if environ is None else environ
         self.port = port
         self.system = system or platform.system()
         self.home = (home or Path.home()).resolve()
@@ -354,6 +356,19 @@ class AutostartManager:
             stderr=subprocess.PIPE,
         )
 
+    @property
+    def _runs_as_login_job(self) -> bool:
+        """Whether this process is the launchd job the entry registers.
+
+        launchd names the job in ``XPC_SERVICE_NAME``. Booting that job out
+        kills this process before its exit cleanup, so the running login job
+        only rewrites or removes its plist; launchd reads it at the next login.
+        """
+        return (
+            self.system == "Darwin"
+            and self.environ.get("XPC_SERVICE_NAME") == AUTOSTART_LABEL
+        )
+
     def _loaded_macos_arguments(self) -> list[str] | None:
         result = self._launchctl("print", self._launchd_service)
         if result.returncode != 0:
@@ -377,6 +392,8 @@ class AutostartManager:
         return None
 
     def _reload_macos_agent(self) -> None:
+        if self._runs_as_login_job:
+            return
         self._launchctl("bootout", self._launchd_service)
         loaded = None
         for attempt in range(20):
@@ -393,6 +410,8 @@ class AutostartManager:
         raise TunnelBoardError(f"could not register login startup: {detail}")
 
     def _unload_macos_agent(self) -> None:
+        if self._runs_as_login_job:
+            return
         result = self._launchctl("bootout", self._launchd_service)
         if result.returncode == 0:
             return
@@ -417,7 +436,11 @@ class AutostartManager:
         if current != self._content():
             self.enable()
             return True
-        if self.system == "Darwin" and self._loaded_macos_arguments() != self.arguments:
+        if (
+            self.system == "Darwin"
+            and not self._runs_as_login_job
+            and self._loaded_macos_arguments() != self.arguments
+        ):
             self._reload_macos_agent()
             return True
         return False

@@ -1414,3 +1414,50 @@ class TrayVisibilityTestCase(unittest.TestCase):
         self.assertTrue(tray.started)
         self.assertTrue(tray.presentation.icon.visible)
         self.assertEqual(stops, [])
+
+
+class AutostartOwnJobTestCase(unittest.TestCase):
+    def manager(self, root, environ):
+        return AutostartManager(
+            root / "clients.json",
+            port=8844,
+            system="Darwin",
+            home=root / "home",
+            python_executable=root / ".venv/bin/python",
+            project_root=root,
+            launchctl_runner=FakeLaunchctl(),
+            environ=environ,
+        )
+
+    def test_the_login_job_never_boots_itself_out(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            manager = self.manager(root, {"XPC_SERVICE_NAME": "app.tunnelboard.tray"})
+            manager.enable()
+            launchctl = manager.launchctl_runner
+            self.assertEqual(launchctl.calls, [])
+
+            launchctl.arguments = ["/old/python", "-m", "tunnelboard.tray"]
+            stale = self.manager(root, {})
+            stale.python_executable = root / "old/bin/python"
+            manager.path.write_bytes(stale._content())
+            self.assertTrue(manager.reconcile())
+            self.assertEqual(manager.path.read_bytes(), manager._content())
+            self.assertFalse(manager.reconcile())
+
+            manager.disable()
+
+            self.assertFalse(manager.path.exists())
+            self.assertNotIn(
+                "bootout", [arguments[1] for arguments in launchctl.calls]
+            )
+
+    def test_a_manual_launch_still_registers_and_unregisters_the_job(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            manager = self.manager(Path(temporary), {"XPC_SERVICE_NAME": "0"})
+            manager.enable()
+            self.assertEqual(manager.launchctl_runner.arguments, manager.arguments)
+
+            manager.disable()
+
+            self.assertIsNone(manager.launchctl_runner.arguments)
