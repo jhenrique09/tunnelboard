@@ -534,5 +534,34 @@ class RouteSyncPipelineTestCase(unittest.TestCase):
         self.assertEqual(http, bridge)
 
 
+class UnconfirmedObservationTestCase(unittest.TestCase):
+    def test_an_observation_the_runtime_did_not_confirm_never_reaches_route_sync(self):
+        from types import SimpleNamespace
+
+        observed = []
+        host = SimpleNamespace(
+            states=SimpleNamespace(reconnection_expected=lambda _name: False),
+            route_sync=SimpleNamespace(observe=lambda *args, **kwargs: observed.append(kwargs) or "seen"),
+        )
+        client = SimpleNamespace(name=TARGET)
+        state = SimpleNamespace(status="connected")
+        confirmed = SimpleNamespace(
+            inspection_failed=False, driver_state="connected", ours=True, offered_routes=None
+        )
+        repeated = SimpleNamespace(
+            inspection_failed=True, driver_state="connected", ours=True, offered_routes=None
+        )
+
+        self.assertIsNone(
+            TunnelBoardApplication._observe_route_sync(host, client, (), state, repeated)
+        )
+        self.assertEqual(observed, [])
+        self.assertEqual(
+            TunnelBoardApplication._observe_route_sync(host, client, (), state, confirmed),
+            "seen",
+        )
+        self.assertEqual(len(observed), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

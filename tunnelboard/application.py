@@ -1021,6 +1021,10 @@ class TunnelBoardApplication:
         return self.tunnels.routes(settings, client)
 
     def _observe_route_sync(self, client, clients, state, observation):
+        if getattr(observation, "inspection_failed", False):
+            # The runtime did not answer on this poll; the observation repeats the
+            # last confirmed one at best, so it must not advance route sync.
+            return None
         try:
             expected = bool(self.states.reconnection_expected(client.name))
         except Exception:
