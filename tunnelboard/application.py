@@ -1168,7 +1168,15 @@ class TunnelBoardApplication:
         runtime, observations, current_states = self._observe_connections(settings)
         pending_clients = set(self.route_apply.pending_clients(self.config_path))
         document = self.repository.read()
-        current_revision = self.repository.initialize_history()
+        # The dashboard still lists connections when the routing history is
+        # unavailable or disagrees with the file; only revision-bound details
+        # degrade, and the flag says so.
+        try:
+            current_revision = self.repository.initialize_history()
+            routing_history_available = True
+        except RoutingHistoryError:
+            current_revision = None
+            routing_history_available = False
         items = []
         for client in settings.clients:
             state = current_states[client.name]
@@ -1251,6 +1259,7 @@ class TunnelBoardApplication:
             "runtime": runtime.to_dict(),
             "items": items,
             "organization_revision": self.organization.snapshot()["revision"],
+            "routing_history_available": routing_history_available,
         }
 
     def organization_snapshot(self) -> dict[str, object]:

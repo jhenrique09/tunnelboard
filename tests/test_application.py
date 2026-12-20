@@ -96,6 +96,24 @@ class TunnelBoardApplicationTestCase(unittest.TestCase):
         self.assertFalse(current["probe"]["stale"])
         self.assertTrue(stale["probe"]["stale"])
 
+    def test_a_snapshot_survives_an_unavailable_routing_history(self):
+        from tunnelboard.routing_history import RoutingHistoryError
+
+        application = TunnelBoardApplication(
+            self.config, operation_executor=self.executor, container_service=SimpleNamespace()
+        )
+        observed = (SimpleNamespace(to_dict=lambda: {"state": "ready"}), {}, {})
+        with patch.object(application, "_observe_connections", return_value=observed):
+            self.assertTrue(application.vpn_snapshot()["routing_history_available"])
+            with patch.object(
+                application.repository,
+                "initialize_history",
+                side_effect=RoutingHistoryError("history disagrees with the file"),
+            ):
+                snapshot = application.vpn_snapshot()
+        self.assertFalse(snapshot["routing_history_available"])
+        self.assertEqual(snapshot["items"], [])
+
     def test_operations_on_one_connection_are_excluded_where_they_would_race(self):
         application = TunnelBoardApplication(
             self.config, operation_executor=self.executor, container_service=SimpleNamespace()
