@@ -1127,3 +1127,22 @@ class EmbeddedNativeHashTestCase(unittest.TestCase):
         self.assertNotIn("authenticode", unsigned["routing_service"])
         self.assertEqual(unsigned["routing_service"]["size"], len(b"service"))
         self.assertEqual(signed["routing_service"]["authenticode"], "verified")
+
+
+class ChecksumFileTestCase(unittest.TestCase):
+    def test_checksums_use_lf_line_endings_on_every_host(self):
+        from unittest.mock import patch as patched
+
+        from tunnelboard.desktop_packaging import write_checksums
+
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "tunnelboard.SHA256SUMS"
+            # Simulate a Windows text-mode default: any newline translation
+            # would have to come through open()/write_text, which is not used.
+            with patched("os.linesep", "\r\n"):
+                write_checksums(path, (("a" * 64, "one.zip"), ("b" * 64, "two.msi")))
+
+            self.assertEqual(
+                path.read_bytes(),
+                f"{'a' * 64}  one.zip\n{'b' * 64}  two.msi\n".encode(),
+            )

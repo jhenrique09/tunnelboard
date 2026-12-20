@@ -23,7 +23,7 @@ import zipfile
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterator, Mapping, Sequence
+from typing import Iterable, Iterator, Mapping, Sequence
 
 from .app_paths import ApplicationPaths, RuntimeEnvironment
 from .driver_bundles import build_driver_bundles, file_sha256, source_commit
@@ -1207,6 +1207,17 @@ def verify_artifact(
     )
 
 
+def write_checksums(path: Path, entries: Iterable[tuple[str, str]]) -> None:
+    """Write a ``sha256sum -c`` file with LF line endings on every build host.
+
+    Text mode on Windows would write CRLF, which ``sha256sum -c`` elsewhere
+    reads as part of the file name.
+    """
+    path.write_bytes(
+        "".join(f"{digest}  {name}\n" for digest, name in entries).encode("utf-8")
+    )
+
+
 def write_json(path: Path, document: object) -> None:
     path.write_text(
         json.dumps(document, indent=2, sort_keys=True) + "\n",
@@ -1855,10 +1866,9 @@ def build_desktop_release(
                 f"tunnelboard-{version}-{selected_target.name}-"
                 f"{result.format}.SHA256SUMS"
             )
-            package_checksum.write_text(
-                f"{file_sha256(result.artifact)}  {result.artifact.name}\n",
-                encoding="utf-8",
-                newline="\n",
+            write_checksums(
+                package_checksum,
+                ((file_sha256(result.artifact), result.artifact.name),),
             )
             native_package_checksums.append(package_checksum)
         staged_sbom = staging / sbom_name
@@ -1869,17 +1879,15 @@ def build_desktop_release(
             staged_notices,
         )
         staged_checksums = staging / checksums_name
-        staged_checksums.write_text(
-            "".join(
-                [
-                    f"{verification['sha256']}  {artifact_name}\n",
-                    *[
-                        f"{file_sha256(result.artifact)}  {result.artifact.name}\n"
-                        for result in native_results
-                    ],
-                ]
+        write_checksums(
+            staged_checksums,
+            (
+                (verification["sha256"], artifact_name),
+                *(
+                    (file_sha256(result.artifact), result.artifact.name)
+                    for result in native_results
+                ),
             ),
-            encoding="utf-8",
         )
         sidecars = (
             staged_manifest,
