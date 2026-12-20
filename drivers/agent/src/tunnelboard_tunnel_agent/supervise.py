@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import os
 import signal
+import time
 from typing import Awaitable, Callable, Mapping, Sequence
 
 from .redact import redact_line
@@ -21,6 +22,10 @@ from .redact import redact_line
 LineHandler = Callable[[str], None | Awaitable[None]]
 RawLineHandler = Callable[[str], None | Awaitable[None]]
 TERMINATE_GRACE = 10.0
+# How long an exit waits for its last output to be classified before it is
+# reported. A helper that inherited stdout can hold the pipe open, so this is
+# bounded rather than waiting for EOF.
+DRAIN_GRACE = 2.0
 
 
 class ProcessError(RuntimeError):
@@ -51,6 +56,7 @@ class SupervisedProcess:
         self._process: asyncio.subprocess.Process | None = None
         self._pumps: list[asyncio.Task[None]] = []
         self._stdin_closed = False
+        self._exited_at: float | None = None
 
     @property
     def pid(self) -> int | None:
@@ -58,7 +64,22 @@ class SupervisedProcess:
 
     @property
     def running(self) -> bool:
-        return self._process is not None and self._process.returncode is None
+        """Whether the process is alive, or its final output is still being read.
+
+        A vendor's last lines usually say why it exited. Reporting the exit only
+        once they have been handled lets a plugin classify the failure from them
+        instead of reporting a generic process failure first.
+        """
+        if self._process is None:
+            return False
+        if self._process.returncode is None:
+            return True
+        if all(pump.done() for pump in self._pumps):
+            return False
+        now = time.monotonic()
+        if self._exited_at is None:
+            self._exited_at = now
+        return now - self._exited_at < DRAIN_GRACE
 
     @property
     def returncode(self) -> int | None:
@@ -172,15 +193,27 @@ class SupervisedProcess:
             # fingerprint. Raw text stays inside the driver boundary and is never
             # logged by this supervisor.
             if self._on_raw_line is not None:
-                raw_result = self._on_raw_line(decoded.rstrip("\r\n"))
-                if asyncio.iscoroutine(raw_result):
-                    await raw_result
+                await _call_handler(self._on_raw_line, decoded.rstrip("\r\n"))
             line = redact_line(decoded)
             if not line or self._on_line is None:
                 continue
-            result = self._on_line(line)
-            if asyncio.iscoroutine(result):
-                await result
+            await _call_handler(self._on_line, line)
+
+
+async def _call_handler(handler: LineHandler, line: str) -> None:
+    """Run one output handler without letting its failure stop the pump.
+
+    A pump that stops leaves the vendor's stdout unread, and a vendor that fills
+    the pipe blocks on its next write, which looks like a hung tunnel.
+    """
+    try:
+        result = handler(line)
+        if asyncio.iscoroutine(result):
+            await result
+    except asyncio.CancelledError:
+        raise
+    except Exception:  # noqa: BLE001 - diagnostics must not stall the vendor
+        pass
 
 
 async def reap_orphans() -> None:

@@ -288,6 +288,86 @@ class ProcessSupervisionTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(lines, ["descriptor-ok"])
 
 
+    async def test_a_failing_line_handler_does_not_stop_the_output_pump(self):
+        lines: list[str] = []
+
+        def handler(line: str) -> None:
+            if line == "first":
+                raise RuntimeError("a classifier bug")
+            lines.append(line)
+
+        process = SupervisedProcess(
+            [sys.executable, "-c", "print('first'); print('second')"],
+            on_line=handler,
+        )
+        await process.start()
+        await process.wait()
+        await _until(lambda: not process.running)
+        await process.stop()
+        self.assertEqual(lines, ["second"])
+
+    async def test_an_exit_is_reported_only_after_its_last_lines_are_read(self):
+        # A vendor's final line says why it exited. Reporting the exit before that
+        # line is classified turns a rejected sign-in into a generic process failure.
+        lines: list[str] = []
+
+        async def slow(line: str) -> None:
+            await asyncio.sleep(0.05)
+            lines.append(line)
+
+        process = SupervisedProcess(
+            [sys.executable, "-c", "print('progress'); print('final reason')"],
+            on_line=slow,
+        )
+        await process.start()
+        await process.wait()
+        await _until(lambda: not process.running)
+        self.assertEqual(lines, ["progress", "final reason"])
+        await process.stop()
+
+
+async def _until(condition, timeout: float = 5.0) -> None:
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    while not condition():
+        if loop.time() > deadline:
+            raise AssertionError("condition not reached")
+        await asyncio.sleep(0.001)
+
+
+class ManagementReadLoopTest(unittest.IsolatedAsyncioTestCase):
+    async def test_an_over_long_line_does_not_end_state_tracking(self):
+        from tunnelboard_tunnel_agent.management import ManagementClient
+
+        reader = asyncio.StreamReader(limit=1024)
+        client = ManagementClient("unused", on_password=_noop_password)
+        client._reader = reader
+        reader.feed_data(b">LOG:" + b"x" * 4096 + b"\n")
+        reader.feed_data(b">STATE:1,CONNECTED,SUCCESS,10.8.0.2,203.0.113.10\n")
+        reader.feed_eof()
+        await asyncio.wait_for(client._read_loop(), 1)
+        self.assertTrue(client.connected)
+
+    async def test_a_failing_password_handler_does_not_end_state_tracking(self):
+        from tunnelboard_tunnel_agent.management import ManagementClient
+
+        async def broken(_notice: str) -> None:
+            raise RuntimeError("handler bug")
+
+        reader = asyncio.StreamReader()
+        client = ManagementClient("unused", on_password=broken)
+        client._reader = reader
+        reader.feed_data(b">PASSWORD:Need 'Auth' username/password\n")
+        reader.feed_data(b">STATE:1,CONNECTED,SUCCESS,10.8.0.2,203.0.113.10\n")
+        reader.feed_eof()
+        await asyncio.wait_for(client._read_loop(), 1)
+        self.assertTrue(client.connected)
+
+
+async def _noop_password(_notice: str) -> None:
+    return None
+
+
 class FirewallRenderTest(unittest.TestCase):
     """The ruleset is a pure function, so it is verifiable on any host."""
 
