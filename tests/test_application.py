@@ -621,7 +621,7 @@ class TunnelBoardApplicationTestCase(unittest.TestCase):
                 return {"state": "listening", "parked": ["vpn-alpha"]}
 
         class Trust:
-            def trusted(self, _settings):
+            def trusted_cached(self, _settings):
                 return True
 
             def status(self, _settings):

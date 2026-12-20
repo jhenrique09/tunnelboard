@@ -3,6 +3,8 @@
 
 import subprocess
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -307,6 +309,35 @@ class TrustTestCase(unittest.TestCase):
         self.assertEqual(verify[0][-6:], ["-p", "ssl", "-n", "trust-check.tunnelboard.invalid", "-L", "-q"])
         self.assertNotIn("-r", verify[0], "verification must never supply its own anchor")
         self.assertEqual(list(Path(self.temporary.name).iterdir()), [], "temporary files must be removed")
+
+    def test_monitoring_reads_trust_without_waiting_for_the_verification(self):
+        release = threading.Event()
+        verified = threading.Event()
+        inner = RecordingRunner()
+
+        def runner(arguments, **options):
+            if arguments[1] == "verify-cert":
+                release.wait(5)
+                verified.set()
+            return inner(arguments, **options)
+
+        trust = self.trust(runner)
+        started = time.monotonic()
+        self.assertFalse(trust.trusted_cached(None))
+        self.assertFalse(trust.trusted_cached(None))
+        self.assertLess(time.monotonic() - started, 1)
+        # A reader of the cached answer is not blocked by the running check.
+        with trust._lock:
+            pass
+        release.set()
+        self.assertTrue(verified.wait(5))
+        for _ in range(100):
+            if trust.trusted_cached(None):
+                break
+            time.sleep(0.01)
+        self.assertTrue(trust.trusted_cached(None))
+        verify = [call for call in inner.calls if call[1] == "verify-cert"]
+        self.assertEqual(len(verify), 1, "one refresh at a time")
 
     def test_an_untrusted_authority_is_reported(self):
         trust = self.trust(RecordingRunner({"verify-cert": 1}))

@@ -661,7 +661,7 @@ class TunnelBoardApplication:
             https = bool(
                 enabled
                 and self.unavailable_trust is not None
-                and self.unavailable_trust.trusted(settings)
+                and self.unavailable_trust.trusted_cached(settings)
             )
             document = lease_document(
                 settings.clients,

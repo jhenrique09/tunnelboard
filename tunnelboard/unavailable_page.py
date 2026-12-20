@@ -338,6 +338,10 @@ class UnavailablePageTrust:
         self.temporary_root = temporary_root
         self._lock = threading.Lock()
         self._cached: tuple[float, bool] | None = None
+        # Bumped whenever trust changes, so a verification that started before
+        # the change never stores its outdated answer.
+        self._generation = 0
+        self._refreshing = False
 
     @property
     def supported(self) -> bool:
@@ -409,18 +413,62 @@ class UnavailablePageTrust:
         return verification.returncode == 0
 
     def trusted(self, settings: Any, *, refresh: bool = False) -> bool:
+        """Whether the system trusts the authority; may take seconds on a miss.
+
+        The verification runs without the lock, so a reader never waits behind
+        a service request and `security verify-cert`.
+        """
         if not self.supported:
             return False
         with self._lock:
             now = self.clock()
             if not refresh and self._cached is not None and now - self._cached[0] < TRUST_CACHE_SECONDS:
                 return self._cached[1]
-            try:
-                value = self._verify(settings)
-            except (TunnelBoardError, OSError, subprocess.SubprocessError):
-                value = False
-            self._cached = (now, value)
-            return value
+            generation = self._generation
+        try:
+            value = self._verify(settings)
+        except (TunnelBoardError, OSError, subprocess.SubprocessError, ValueError):
+            value = False
+        with self._lock:
+            if generation == self._generation:
+                self._cached = (self.clock(), value)
+        return value
+
+    def trusted_cached(self, settings: Any) -> bool:
+        """The last known answer, never blocking; a stale one refreshes off-thread.
+
+        Connection monitoring reads this on every poll. Until the first
+        verification finishes the page is served over HTTP only, which is the safe
+        answer.
+        """
+        if not self.supported:
+            return False
+        with self._lock:
+            cached = self._cached
+            stale = cached is None or self.clock() - cached[0] >= TRUST_CACHE_SECONDS
+            start = stale and not self._refreshing
+            if start:
+                self._refreshing = True
+        if start:
+            threading.Thread(
+                target=self._refresh,
+                args=(settings,),
+                name="tunnelboard-unavailable-trust",
+                daemon=True,
+            ).start()
+        return cached[1] if cached is not None else False
+
+    def _refresh(self, settings: Any) -> None:
+        try:
+            self.trusted(settings, refresh=True)
+        finally:
+            with self._lock:
+                self._refreshing = False
+
+    def _forget(self) -> None:
+        with self._lock:
+            self._cached = None
+            self._generation += 1
 
     def status(self, settings: Any) -> dict[str, Any]:
         if not self.supported:
@@ -457,6 +505,7 @@ class UnavailablePageTrust:
                     paths["authority"],
                 ]
             )
+        self._forget()
         if result.returncode != 0:
             raise TunnelBoardError("the certificate was not trusted; the request was cancelled or refused")
         if not self.trusted(settings, refresh=True):
@@ -469,9 +518,9 @@ class UnavailablePageTrust:
         certificate = self._certificate(settings, "read").get("certificate")
         if certificate:
             self._untrust(certificate)
+        self._forget()
         self._certificate(settings, "remove")
-        with self._lock:
-            self._cached = None
+        self._forget()
         return self.status(settings)
 
     def _untrust(self, certificate: str) -> None:
