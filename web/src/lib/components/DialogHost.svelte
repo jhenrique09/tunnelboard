@@ -108,7 +108,7 @@
       open={dialogs.diagnosticsOpen}
       initialDestination={dialogs.diagnosticPrefill?.destination ?? ''}
       initialPort={dialogs.diagnosticPrefill?.port ?? null}
-      onclose={() => (dialogs.diagnosticsOpen = false)}
+      onclose={() => dialogs.closeDiagnostics()}
       onaction={handlers.diagnosticAction}
     />
   {/key}

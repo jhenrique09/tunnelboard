@@ -32,7 +32,7 @@ export class RoutingController {
     _result: DestinationDiagnosis
   ) {
     const target = this.dashboard.vpns.find((item) => item.id === (action.client ?? this.dialogs.debugSessionVpn?.id));
-    this.dialogs.diagnosticsOpen = false;
+    this.dialogs.closeDiagnostics();
     if (action.kind === 'open_route_editor' && target && action.route_kind && action.route_value) {
       this.dialogs.openRoutes(target, { kind: action.route_kind, value: action.route_value });
     } else if (action.kind === 'apply_routes') {
