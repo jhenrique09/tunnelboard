@@ -585,6 +585,21 @@ class SchemaTest(unittest.TestCase):
             sign_in_url="https://vpn.example.com/remote/saml/start",
             gateway_certificate_sha256="b" * 64,
         )
+        networks = (
+            ipaddress.ip_network("10.20.0.0/16"),
+            ipaddress.ip_network("2001:db8:20::/48"),
+        )
+        covered = (ipaddress.ip_network("10.20.30.0/24"),)
+        pool = (ipaddress.ip_network("100.96.0.0/24"),)
+        routes = OfferedRoutesDocument(
+            OfferedRoutesState.READY,
+            sha256=offered_routes_fingerprint((*networks, *covered), pool, False),
+            count=len(networks),
+            networks=networks,
+            covered=covered,
+            pool=pool,
+            infrastructure=(ipaddress.ip_network("100.96.0.1/32"),),
+        )
         documents = {
             "capabilities": Capabilities(
                 "openvpn", tuple(AuthMethod)
@@ -616,7 +631,9 @@ class SchemaTest(unittest.TestCase):
                 message_arguments={"duration": 30},
                 challenge=challenge,
                 gateway_certificate_sha256="c" * 64,
+                offered_routes=routes.summary(),
             ).to_dict(),
+            "routes": routes.to_dict(),
         }
         for name, document in documents.items():
             with self.subTest(schema=name):
@@ -626,6 +643,12 @@ class SchemaTest(unittest.TestCase):
         drifted = dict(documents["observation"], unexpected=True, state="sleeping")
         self.assertEqual(
             len(_schema_errors(self.schema("observation"), drifted, "observation")), 2
+        )
+        drifted_routes = dict(
+            documents["routes"], networks=["10.20.0.0/16", "10.20.0.0/16", "not a cidr"]
+        )
+        self.assertEqual(
+            len(_schema_errors(self.schema("routes"), drifted_routes, "routes")), 2
         )
 
 
@@ -646,8 +669,21 @@ def _schema_type_matches(name: str, value: object) -> bool:
     return isinstance(value, _JSON_TYPES[name])
 
 
-def _schema_errors(schema: dict, value: object, path: str) -> list[str]:
+def _schema_errors(
+    schema: dict, value: object, path: str, root: dict | None = None
+) -> list[str]:
     """Check the JSON Schema subset the contract schemas use, without a dependency."""
+    root = schema if root is None else root
+    reference = schema.get("$ref")
+    if reference is not None:
+        # Only local definitions are used: `#/$defs/<name>`.
+        prefix = "#/$defs/"
+        if not reference.startswith(prefix):
+            return [f"{path}: unsupported reference {reference}"]
+        schema = {
+            **root["$defs"][reference[len(prefix):]],
+            **{key: item for key, item in schema.items() if key != "$ref"},
+        }
     errors: list[str] = []
     expected = schema.get("type")
     if expected is not None:
@@ -671,8 +707,14 @@ def _schema_errors(schema: dict, value: object, path: str) -> list[str]:
     if isinstance(value, list):
         if len(value) > schema.get("maxItems", len(value)):
             errors.append(f"{path}: too many items")
+        if schema.get("uniqueItems") and len(
+            {json.dumps(item, sort_keys=True) for item in value}
+        ) != len(value):
+            errors.append(f"{path}: items are not unique")
         for index, item in enumerate(value):
-            errors.extend(_schema_errors(schema.get("items", {}), item, f"{path}[{index}]"))
+            errors.extend(
+                _schema_errors(schema.get("items", {}), item, f"{path}[{index}]", root)
+            )
     if isinstance(value, dict):
         properties = schema.get("properties", {})
         for key in schema.get("required", ()):
@@ -685,12 +727,14 @@ def _schema_errors(schema: dict, value: object, path: str) -> list[str]:
             if names is not None and key not in names:
                 errors.append(f"{path}: property {key} is not allowed")
             if key in properties:
-                errors.extend(_schema_errors(properties[key], item, f"{path}.{key}"))
+                errors.extend(_schema_errors(properties[key], item, f"{path}.{key}", root))
             elif schema.get("additionalProperties") is False:
                 errors.append(f"{path}: unexpected property {key}")
             elif isinstance(schema.get("additionalProperties"), dict):
                 errors.extend(
-                    _schema_errors(schema["additionalProperties"], item, f"{path}.{key}")
+                    _schema_errors(
+                        schema["additionalProperties"], item, f"{path}.{key}", root
+                    )
                 )
     return errors
 
