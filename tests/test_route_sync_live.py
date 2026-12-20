@@ -38,6 +38,8 @@ READY_TIMEOUT_SECONDS = 180.0
 CHALLENGE_GRACE_SECONDS = 20.0
 POLL_SECONDS = 2.0
 MAX_ACTIVATIONS = 2
+IMAGE_KINDS = ("base", "openvpn", "diagnostics")
+BACKUP_IMAGE_PREFIX = "tunnelboard-live-backup"
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -188,6 +190,54 @@ class RouteSyncLiveTest(unittest.TestCase):
         )
         return record
 
+    # Images -----------------------------------------------------------------
+
+    def _docker(self, *arguments: str) -> subprocess.CompletedProcess:
+        from tunnelboard.core import load_settings, settings_runtime
+
+        runtime = settings_runtime(load_settings(self.app.config_path))
+        return subprocess.run(
+            [runtime.executable, *arguments],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    def _image_id(self, reference: str) -> str | None:
+        result = self._docker("image", "inspect", "--format", "{{.Id}}", reference)
+        return result.stdout.strip() or None if result.returncode == 0 else None
+
+    def _backup_images(self) -> dict[str, str]:
+        """Keep every driver image the run may rebuild under a private local tag."""
+        from tunnelboard.drivers import local_image_reference
+
+        recorded: dict[str, str] = {}
+        for kind in IMAGE_KINDS:
+            reference = local_image_reference(kind)
+            identifier = self._image_id(reference)
+            if identifier is None:
+                continue
+            backup = f"{BACKUP_IMAGE_PREFIX}/{kind}:1"
+            self.assertEqual(self._docker("tag", identifier, backup).returncode, 0)
+            self.assertEqual(self._image_id(backup), identifier)
+            recorded[reference] = identifier
+        return recorded
+
+    def _restore_images(self, recorded: dict[str, str]) -> None:
+        for reference, identifier in recorded.items():
+            kind = reference.split("/", 1)[1].split(":", 1)[0]
+            self.assertEqual(self._docker("tag", identifier, reference).returncode, 0)
+            self.assertEqual(self._image_id(reference), identifier)
+            self._docker("image", "rm", f"{BACKUP_IMAGE_PREFIX}/{kind}:1")
+        self.report["images_restored"] = len(recorded)
+
+    def _container_image(self, name: str) -> str | None:
+        result = self._docker(
+            "container", "inspect", "--format", "{{.Image}}", f"tunnelboard-{name}"
+        )
+        return result.stdout.strip() or None if result.returncode == 0 else None
+
     # Backup -----------------------------------------------------------------
 
     def _backup(self) -> Path:
@@ -202,6 +252,12 @@ class RouteSyncLiveTest(unittest.TestCase):
         with sqlite3.connect(self.paths.database) as source, sqlite3.connect(database_copy) as target:
             source.backup(target)
         database_copy.chmod(0o600)
+        records = self.paths.data / "driver-images.json"
+        if records.is_file():
+            records_copy = directory / "driver-images.json"
+            shutil.copyfile(records, records_copy)
+            records_copy.chmod(0o600)
+            self.assertEqual(records_copy.read_bytes(), records.read_bytes())
         # Verify the backup is readable before anything changes.
         self.assertEqual(
             json.loads(config_copy.read_text(encoding="utf-8")), self._document()
@@ -215,6 +271,27 @@ class RouteSyncLiveTest(unittest.TestCase):
     # The run ------------------------------------------------------------------
 
     def test_live_route_sync(self) -> None:
+        from tunnelboard.application import TunnelBoardApplication
+        from tunnelboard.core import load_settings
+
+        from tunnelboard.core import settings_runtime
+        from tunnelboard.runtime import RuntimeUnavailableError
+
+        # Before anything opens the real database: TunnelBoard never starts the
+        # container runtime, and neither does this run.
+        try:
+            settings_runtime(load_settings(self.paths.config))
+        except RuntimeUnavailableError:
+            self.skipTest("skipped: container runtime stopped")
+        self.app = TunnelBoardApplication(paths=self.paths)
+        settings = load_settings(self.app.config_path)
+        known = {client.name for client in settings.clients}
+        missing = [name for name in self.connections if name not in known]
+        self.assertEqual(missing, [], "a requested connection does not exist")
+
+        backup = self._backup()
+        original_images = self._backup_images()
+        self.report["images_backed_up"] = len(original_images)
         build = subprocess.run(
             [sys.executable, str(ROOT / "tunnelboard.py"), "drivers", "build", "openvpn"],
             cwd=ROOT,
@@ -224,17 +301,8 @@ class RouteSyncLiveTest(unittest.TestCase):
             check=False,
         )
         self.assertEqual(build.returncode, 0, "the openvpn driver image did not build")
+        self.new_openvpn_image = self._image_id("tunnelboard/openvpn:1")
 
-        from tunnelboard.application import TunnelBoardApplication
-        from tunnelboard.core import load_settings
-
-        self.app = TunnelBoardApplication(paths=self.paths)
-        settings = load_settings(self.app.config_path)
-        known = {client.name for client in settings.clients}
-        missing = [name for name in self.connections if name not in known]
-        self.assertEqual(missing, [], "a requested connection does not exist")
-
-        backup = self._backup()
         original_revision = self._revision()
         original_states = self._states()
         original_document = self._document()
@@ -248,7 +316,17 @@ class RouteSyncLiveTest(unittest.TestCase):
             saved_networks[name] = self._exercise_connection(name, settings)
 
         self._activation_round(saved_networks, routing_active)
-        self._restore(original_revision, original_document, original_states, routing_active)
+        try:
+            self._restore(original_revision, original_document, original_states, routing_active)
+        finally:
+            self._restore_images(original_images)
+            records = backup / "driver-images.json"
+            if records.is_file():
+                target = self.paths.data / "driver-images.json"
+                shutil.copyfile(records, target)
+                target.chmod(0o600)
+                self.assertEqual(target.read_bytes(), records.read_bytes())
+                self.report["image_records_restored"] = True
         self.report["backup_directory_kept"] = backup.is_dir()
         print(json.dumps(self.report, indent=2, sort_keys=True))
 
@@ -259,6 +337,13 @@ class RouteSyncLiveTest(unittest.TestCase):
         started = time.monotonic()
         deadline = started + READY_TIMEOUT_SECONDS
         try:
+            if self._states().get(name) and self._container_image(name) != self.new_openvpn_image:
+                # Running on the previous agent, which has no routes command.
+                record = self._wait_operation(self.app.lifecycle(name, "stop"), name, deadline)
+                if record["status"] != "succeeded":
+                    result["outcome"] = "stop failed"
+                    return []
+                result["recreated_on_new_image"] = True
             if not self._states().get(name):
                 record = self._wait_operation(
                     self.app.lifecycle(name, "start"), name, deadline
@@ -413,6 +498,15 @@ class RouteSyncLiveTest(unittest.TestCase):
             self.report["restore_activation"] = record["status"]
             self.assertEqual(record["status"], "succeeded")
         for name, running in states.items():
+            if name in self.connections and running and not self._states().get(name):
+                try:
+                    record = self._wait_operation(
+                        self.app.lifecycle(name, "start"), name,
+                        time.monotonic() + READY_TIMEOUT_SECONDS,
+                    )
+                    self.assertEqual(record["status"], "succeeded")
+                except InteractiveAuthentication:
+                    self.report["connections"][name]["restore"] = "skipped: interactive authentication"
             if name in self.connections and not running and self._states().get(name):
                 record = self._wait_operation(
                     self.app.lifecycle(name, "stop"), None,
