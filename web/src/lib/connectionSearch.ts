@@ -64,7 +64,7 @@ export function searchConnections(vpns: VpnSummary[], query: string): SearchMatc
   ).map(({ vpn, matchedBy }) => ({ vpn, matchedBy }));
 }
 
-export type StatusFilter = 'all' | 'attention' | 'active' | 'idle';
+export type StatusFilter = 'all' | 'attention' | 'active' | 'idle' | 'route_review';
 
 export interface ConnectionSection {
   key: string;
@@ -88,10 +88,12 @@ export function organizedConnections(
   vpns: VpnSummary[],
   filter: StatusFilter,
   attention: ReadonlySet<string>,
-  active: ReadonlySet<string>
+  active: ReadonlySet<string>,
+  routeReview: ReadonlySet<string> = new Set()
 ): ConnectionSection[] {
   const matches = (vpn: VpnSummary) =>
     filter === 'all' ||
+    (filter === 'route_review' && routeReview.has(vpn.id)) ||
     (filter === 'attention' && attention.has(vpn.id)) ||
     (filter === 'active' && active.has(vpn.id)) ||
     (filter === 'idle' && !attention.has(vpn.id) && !active.has(vpn.id));

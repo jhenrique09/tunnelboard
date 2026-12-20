@@ -76,6 +76,19 @@ describe('connection search', () => {
     expect(organizedConnections(items, 'attention', new Set(['two']), new Set()).flatMap((group) => group.items).map((item) => item.id)).toEqual(['two']);
   });
 
+  it('filters to connections that need a route review, keeping full group membership', () => {
+    const items = [
+      vpn({ id: 'one', name: 'one', group: 'Support' }),
+      vpn({ id: 'two', name: 'two', group: 'Support' }),
+      vpn({ id: 'three', name: 'three' })
+    ];
+    const sections = organizedConnections(items, 'route_review', new Set(), new Set(), new Set(['two']));
+
+    expect(sections.flatMap((group) => group.items).map((item) => item.id)).toEqual(['two']);
+    expect(sections.find((group) => group.key === 'group:support')?.members.map((item) => item.id)).toEqual(['one', 'two']);
+    expect(organizedConnections(items, 'route_review', new Set(), new Set()).flatMap((group) => group.items)).toEqual([]);
+  });
+
   it('lists a favorite in Favorites and in its group, with full membership', () => {
     const items = [
       vpn({ id: 'one', name: 'one', favorite: true, group: 'Support' }),

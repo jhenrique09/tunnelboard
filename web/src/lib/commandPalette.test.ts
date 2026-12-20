@@ -51,6 +51,22 @@ function input(overrides: Partial<PaletteInput> = {}): PaletteInput {
 }
 
 describe('command palette', () => {
+  it('offers "Update VPN networks" for connections that report their networks', () => {
+    const run = vi.fn();
+    const sections = paletteSections(input({
+      vpns: [
+        vpn('customer-a', 'connected', { route_sync: null }),
+        vpn('customer-b', 'connected')
+      ],
+      routeUpdates: { label: (item) => `Update VPN networks for ${item.name}`, run }
+    }));
+    const entries = sections.flatMap((section) => section.entries).filter((entry) => entry.command === 'route-updates');
+
+    expect(entries.map((entry) => entry.label)).toEqual(['Update VPN networks for customer-a']);
+    entries[0].run();
+    expect(run).toHaveBeenCalledWith(expect.objectContaining({ id: 'customer-a' }));
+  });
+
   it('lists navigation first, then every connection with its details entry', () => {
     const sections = paletteSections(input());
     expect(sections.map((section) => section.label)).toEqual(['Go to', 'customer-b', 'customer-a', 'example-c']);

@@ -51,6 +51,10 @@
           showDetails: (vpn: VpnSummary) => {
             dashboard.activeTab = 'connections';
             actions.select(vpn);
+          },
+          routeUpdates: {
+            label: (vpn: VpnSummary) => t('palette_update_vpn_networks', { name: vpn.name }),
+            run: (vpn: VpnSummary) => actions.reviewRouteUpdates(vpn)
           }
         })
       : []

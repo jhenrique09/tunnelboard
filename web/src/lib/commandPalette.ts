@@ -35,7 +35,7 @@ export interface PaletteEntry {
   danger: boolean;
   /** The connection the entry acts on; navigation entries have none. */
   vpn?: VpnSummary;
-  command?: ConnectionCommandId | 'details';
+  command?: ConnectionCommandId | 'details' | 'route-updates';
   run(): void;
 }
 
@@ -55,6 +55,11 @@ export interface PaletteInput {
   availability(vpn: VpnSummary): LifecycleAvailability;
   actions: ConnectionActions;
   showDetails(vpn: VpnSummary): void;
+  /** "Update VPN networks for <connection>", for connections that report their networks. */
+  routeUpdates?: {
+    label(vpn: VpnSummary): string;
+    run(vpn: VpnSummary): void;
+  };
 }
 
 function matchesLabel(label: string, tokens: string[]): boolean {
@@ -77,6 +82,16 @@ export function paletteSections(input: PaletteInput): PaletteSection[] {
       label: vpn.name,
       entries: [
         { id: `vpn:${vpn.id}:details`, label: input.detailsLabel, danger: false, vpn, command: 'details', run: () => input.showDetails(vpn) },
+        ...(input.routeUpdates && vpn.route_sync !== undefined
+          ? [{
+              id: `vpn:${vpn.id}:route-updates`,
+              label: input.routeUpdates.label(vpn),
+              danger: false,
+              vpn,
+              command: 'route-updates' as const,
+              run: () => input.routeUpdates?.run(vpn)
+            }]
+          : []),
         ...commands.map((command): PaletteEntry => ({
           id: `vpn:${vpn.id}:${command.id}`,
           label: command.label,

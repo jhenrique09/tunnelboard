@@ -19,6 +19,7 @@ import { connectionOperationBusy, visibleOperations } from '#lib/operationProgre
 import { visibleDashboardFailure } from '#lib/statusPolling.ts';
 import { hostRoutingGuidance, identityWarning, pendingOperatorSignIn } from '#lib/vpnTypes.ts';
 import type { StatusFilter } from '#lib/connectionSearch.ts';
+import { needsRouteReview } from '#lib/routeSyncStatus.ts';
 
 export type WorkspaceTab = 'connections' | 'troubleshooting';
 
@@ -107,6 +108,8 @@ export class DashboardState {
   ));
   attentionIds = $derived(new Set(this.attentionVpns.map((vpn) => vpn.id)));
   runningIds = $derived(new Set(this.runningVpns.map((vpn) => vpn.id)));
+  /** Connections whose VPN offers networks the operator has not reviewed. */
+  routeReviewIds = $derived(new Set(this.vpns.filter(needsRouteReview).map((vpn) => vpn.id)));
   organizationGroups = $derived.by(() => {
     const counts = new Map<string, number>();
     for (const vpn of this.vpns) if (vpn.group) counts.set(vpn.group, (counts.get(vpn.group) ?? 0) + 1);

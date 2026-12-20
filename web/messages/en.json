@@ -1144,5 +1144,7 @@
   "route_sync_seconds": "{count} s",
   "route_sync_networks_one": "1 network",
   "route_sync_networks_other": "{count} networks",
-  "route_dialog_updates_available": "The VPN offers changes to this connection's networks."
+  "route_dialog_updates_available": "The VPN offers changes to this connection's networks.",
+  "organization_filter_route_review": "Needs route review",
+  "palette_update_vpn_networks": "Update VPN networks for {name}"
 }

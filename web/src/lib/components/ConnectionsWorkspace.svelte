@@ -29,10 +29,11 @@
     { key: 'all', label: 'organization_filter_all' },
     { key: 'attention', label: 'organization_filter_attention' },
     { key: 'active', label: 'organization_filter_active' },
-    { key: 'idle', label: 'organization_filter_idle' }
+    { key: 'idle', label: 'organization_filter_idle' },
+    { key: 'route_review', label: 'organization_filter_route_review' }
   ];
   const organizedVpnGroups = $derived(
-    organizedConnections(dashboard.vpns, dashboard.statusFilter, dashboard.attentionIds, dashboard.runningIds)
+    organizedConnections(dashboard.vpns, dashboard.statusFilter, dashboard.attentionIds, dashboard.runningIds, dashboard.routeReviewIds)
   );
   // Counted from each group's full membership, which is what a group action acts on.
   const groupCounts = $derived(
