@@ -1330,7 +1330,11 @@ def main(arguments: list[str] | None = None) -> int:
                 config_path=options.config,
             )
             print(json.dumps(result.to_dict(), sort_keys=True))
-            return 0
+            for failure in result.failures:
+                print(_desktop_text("cli.error", detail=failure), file=sys.stderr)
+            # Every removal was attempted; a non-zero status still tells the
+            # package uninstaller that something was left behind.
+            return 1 if result.failures else 0
         except (OSError, TunnelBoardError) as error:
             print(_desktop_text("cli.error", detail=str(error)), file=sys.stderr)
             return 1
