@@ -946,17 +946,22 @@ class ContainerService:
             # left on a previous image, which is the everyday case. What is true of all
             # of them is that we cannot establish it is the one we started, which is
             # the same word the image side of this check already uses.
+            running = state.get("Running") is True
             return ContainerObservation(
                 "untrusted",
                 None,
-                False,
+                # Only a loopback connect, never an exec: whether an older image
+                # still serves its endpoint decides whether its routes are parked.
+                running
+                and identity.state == "foreign_image"
+                and self._socks_reachable(client),
                 None,
                 0,
                 identity.reason,
                 driver=client.driver,
                 identity=identity.state,
                 identity_reason=identity.reason,
-                container_running=state.get("Running") is True,
+                container_running=running,
             )
         health_value = state.get("Health")
         health = health_value.get("Status") if isinstance(health_value, dict) else None

@@ -83,6 +83,12 @@ def parked_reason(status: str, observation: Any, runtime_ready: bool) -> str | N
         return "runtime_unavailable"
     identity = getattr(observation, "identity", None)
     if identity == "foreign_image":
+        # A container left on an older or locally rebuilt image may well carry a
+        # working tunnel: park it only when it is down or its endpoint refuses.
+        if getattr(observation, "container_running", False) and getattr(
+            observation, "socks_reachable", False
+        ):
+            return None
         return "update_required"
     if status == "connected" and _healthy(observation):
         return None

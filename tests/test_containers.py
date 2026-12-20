@@ -819,6 +819,23 @@ class ContainerServiceTestCase(unittest.TestCase):
             self.assertEqual(observations["beta"].identity, "ours")
             self.assertEqual(observations["gamma"].identity, "ours")
 
+    def test_an_older_image_reports_whether_its_endpoint_accepts(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            settings = self.make_batch_settings(temporary, names=("alpha",))
+            output = self.batch_line(
+                "alpha", {"Status": "running", "Running": True}, image="sha256:" + "b" * 64
+            )
+            runner = RecordingRunner([subprocess.CompletedProcess([], 0, output, "")])
+            runtime = RuntimeAdapter("docker", "docker", "docker-engine")
+            service = ContainerService(runner, lambda _preference: runtime)
+
+            with patch("tunnelboard.containers.socks5_reachable", return_value=True):
+                _availability, observations = service.inspect_all_with_runtime(settings)
+
+            self.assertEqual(observations["alpha"].identity, "foreign_image")
+            self.assertTrue(observations["alpha"].socks_reachable)
+            self.assertIsNone(observations["alpha"].driver_state)
+
     def test_a_name_reported_twice_or_not_requested_is_not_trusted(self):
         with tempfile.TemporaryDirectory() as temporary:
             settings = self.make_batch_settings(temporary)

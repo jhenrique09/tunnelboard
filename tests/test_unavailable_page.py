@@ -47,6 +47,10 @@ class ParkedReasonTestCase(unittest.TestCase):
     def test_a_healthy_connection_is_never_parked(self):
         self.assertIsNone(parked_reason("connected", observation(), True))
 
+    def test_a_working_tunnel_on_an_older_image_is_not_parked(self):
+        older = observation(status="untrusted", identity="foreign_image", killswitch_active=None)
+        self.assertIsNone(parked_reason("untrusted", older, True))
+
     def test_every_unhealthy_state_has_a_closed_reason(self):
         cases = [
             ("stopped", observation(status="stopped", container_running=False, identity="missing"), True, "stopped"),
@@ -62,7 +66,8 @@ class ParkedReasonTestCase(unittest.TestCase):
             ("degraded", observation(status="degraded", driver_message_code="driver.state.reconnecting"), True, "reconnecting"),
             ("degraded", observation(status="degraded"), True, "failed"),
             ("failed", observation(status="failed"), True, "failed"),
-            ("connected", observation(identity="foreign_image"), True, "update_required"),
+            ("untrusted", observation(identity="foreign_image", socks_reachable=False), True, "update_required"),
+            ("untrusted", observation(identity="foreign_image", container_running=False, socks_reachable=False), True, "update_required"),
             ("unknown", observation(status="unknown", identity="foreign_project"), True, "failed"),
             ("connected", observation(), False, "runtime_unavailable"),
         ]
