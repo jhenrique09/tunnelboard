@@ -18,6 +18,7 @@ import os
 import re
 import shutil
 import subprocess
+import tarfile
 import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
@@ -41,6 +42,7 @@ from .embedded_images import (
     runtime_image_identity,
 )
 from .errors import TunnelBoardError
+from .images import normalize_image_id
 from .runtime import RuntimeAdapter, resolve_runtime
 
 
@@ -131,6 +133,57 @@ def _write_json(path: Path, document: object) -> None:
     )
 
 
+_CONFIG_DIGEST_RE = re.compile(r"(?:^|/)(?:blobs/sha256/)?([0-9a-f]{64})(?:\.json)?$")
+MAX_ARCHIVE_MANIFEST_BYTES = 1024 * 1024
+
+
+def archive_config_digests(
+    archive: Path, references: Sequence[str]
+) -> dict[str, str]:
+    """The configuration digest of each saved image, read from the archive itself.
+
+    A Docker engine with the classic image store, and Podman, identify an image by
+    this digest after `load`, while a containerd-store engine reports the manifest
+    digest the catalogue records as `image_id`. Reading it from the saved archive
+    works the same whichever runtime built the release.
+    """
+    try:
+        with tarfile.open(archive, "r:") as bundle:
+            member = bundle.getmember("manifest.json")
+            if not member.isfile() or member.size > MAX_ARCHIVE_MANIFEST_BYTES:
+                raise TunnelBoardError("saved image archive manifest is invalid")
+            stream = bundle.extractfile(member)
+            if stream is None:
+                raise TunnelBoardError("saved image archive manifest is invalid")
+            document = json.loads(stream.read())
+    except (OSError, KeyError, tarfile.TarError, UnicodeError, json.JSONDecodeError) as error:
+        raise TunnelBoardError("saved image archive manifest is unreadable") from error
+    if not isinstance(document, list):
+        raise TunnelBoardError("saved image archive manifest is invalid")
+    digests: dict[str, str] = {}
+    for entry in document:
+        if not isinstance(entry, dict):
+            raise TunnelBoardError("saved image archive manifest is invalid")
+        config = entry.get("Config")
+        tags = entry.get("RepoTags")
+        match = _CONFIG_DIGEST_RE.search(config) if isinstance(config, str) else None
+        if match is None or not isinstance(tags, list):
+            raise TunnelBoardError("saved image archive manifest is invalid")
+        for tag in tags:
+            for reference in references:
+                # Podman qualifies an unqualified name with `localhost/`.
+                if isinstance(tag, str) and (
+                    tag == reference or tag.endswith("/" + reference)
+                ):
+                    digests[reference] = f"sha256:{match.group(1)}"
+    missing = [reference for reference in references if reference not in digests]
+    if missing:
+        raise TunnelBoardError(
+            "saved image archive does not name " + ", ".join(missing)
+        )
+    return digests
+
+
 def build_driver_bundles(
     *,
     root: Path,
@@ -203,6 +256,13 @@ def build_driver_bundles(
         if saved.returncode != 0 or not raw_archive.is_file():
             message = (saved.stderr or saved.stdout or "image save failed").strip()
             raise TunnelBoardError(message)
+        configs = archive_config_digests(
+            raw_archive, [image["reference"] for image in images]
+        )
+        for image in images:
+            config_id = normalize_image_id(configs[image["reference"]])
+            if config_id is not None and config_id != image["image_id"]:
+                image["config_image_id"] = config_id
         archive_name = archive_name_for(image_platform)
         archive = staging / archive_name
         _gzip(raw_archive, archive)
