@@ -20,6 +20,23 @@ export function t(id: MessageId, arguments_: MessageArguments = {}): string {
   return formatter(arguments_);
 }
 
+export function isMessageId(id: string): id is MessageId {
+  return Object.hasOwn(m, id) && typeof (m as Record<string, unknown>)[id] === 'function';
+}
+
+/**
+ * Looks up a message whose id is built from a value the backend chose. A value this
+ * build does not know (a newer backend, an older history row) must not throw while
+ * rendering, so the lookup falls back to neutral wording instead.
+ */
+export function tDynamic(
+  id: string,
+  fallback: MessageId,
+  arguments_: MessageArguments = {}
+): string {
+  return t(isMessageId(id) ? id : fallback, arguments_);
+}
+
 /**
  * Steps the operator has no decision to make about. The host answering a challenge
  * from the credential vault is internal bookkeeping, not progress: announcing it
@@ -182,6 +199,11 @@ const structuredMessages: Record<string, MessageId> = {
   'diagnostics.stage.observed.ambiguous': 'diagnostics_stage_observed_ambiguous',
   'diagnostics.stage.observed.unverified': 'diagnostics_stage_observed_unverified'
 };
+
+/** Whether the SPA has its own wording for a structured message code. */
+export function hasStructuredMessage(code: string | null | undefined): boolean {
+  return typeof code === 'string' && Object.hasOwn(structuredMessages, code);
+}
 
 export function formatMessage(
   code: string | null | undefined,

@@ -5,7 +5,7 @@
   import { FolderPlus, Play, RotateCw, ScrollText, Settings, Square, Stethoscope, Trash, X } from '@lucide/svelte';
   import type { FavoriteService, VpnSummary } from '#lib/api/types.ts';
   import type { ConnectionActions } from '#lib/connectionActions.ts';
-  import { authPrompt, healthLabel, identityWarning, isReconnecting, pendingOperatorSignIn } from '#lib/vpnTypes.ts';
+  import { authPrompt, healthLabel, identityWarning, isContainerRunning, isReconnecting, pendingOperatorSignIn } from '#lib/vpnTypes.ts';
   import { formatClockDuration, formatMessage, formatNumber, formatTime, t, type MessageId } from '#lib/i18n.ts';
   import FavoriteServiceDialog from './FavoriteServiceDialog.svelte';
   import { canCopyService, canOpenService, serviceAvailabilityMessage } from '#lib/favoriteServices.ts';
@@ -109,7 +109,7 @@
       <button disabled={busy} onclick={() => actions.organize(vpn)}><FolderPlus size={15} /><span>{t('organization_group_action')}</span></button>
       <button disabled={!runtimeAvailable || busy || vpn.status !== 'stopped'} title={vpn.status !== 'stopped' ? t('card_stop_before_edit') : undefined} onclick={() => actions.configure(vpn)}><Settings size={15} /><span>{t('card_open_settings')}</span></button>
       <button disabled={!runtimeAvailable || busy} onclick={() => actions.logs(vpn)}><ScrollText size={15} /><span>{t('card_view_logs')}</span></button>
-      <button disabled={!runtimeAvailable || busy || !vpn.container_running} title={!vpn.container_running ? t('card_debug_running_only') : undefined} onclick={() => actions.debug(vpn)}><Stethoscope size={15} /><span>{t('card_debug_short')}</span></button>
+      <button disabled={!runtimeAvailable || busy || !isContainerRunning(vpn)} title={!isContainerRunning(vpn) ? t('card_debug_running_only') : undefined} onclick={() => actions.debug(vpn)}><Stethoscope size={15} /><span>{t('card_debug_short')}</span></button>
     </div>
     <div class="danger-zone">
       <button class="danger" disabled={!runtimeAvailable || busy} title={t('card_remove_connection_deletes')} onclick={() => actions.remove(vpn)}><Trash size={14} /><span>{t('card_remove_connection')}</span></button>
@@ -176,7 +176,7 @@
 </aside>
 
 {#if serviceEditor !== undefined}
-  <FavoriteServiceDialog service={serviceEditor} {busy} onclose={() => (serviceEditor = undefined)} onsave={(value) => { actions.saveService(vpn, serviceEditor ?? null, value); serviceEditor = undefined; }} />
+  <FavoriteServiceDialog service={serviceEditor} {busy} onclose={() => (serviceEditor = undefined)} onsave={(value) => actions.saveService(vpn, serviceEditor ?? null, value)} onsaved={() => (serviceEditor = undefined)} />
 {/if}
 
 <style>

@@ -3,7 +3,7 @@
   import { t } from '#lib/i18n.ts';
   import type { ConnectionGroup, VpnSummary } from '#lib/api/types.ts';
   import { duplicatesExistingGroup, groupNamesEqual, normalizeGroupName } from '#lib/connectionGroups.ts';
-  import { dialogFocus } from '#lib/dialogFocus.ts';
+  import { dialogEscape, dialogFocus } from '#lib/dialogFocus.ts';
 
   let { groups, connections, busy = false, onclose, onrename, onremove, onmembership }: {
     groups: ConnectionGroup[];
@@ -14,6 +14,14 @@
     onremove: (group: string) => void;
     onmembership: (connection: string, group: string | null) => void;
   } = $props();
+
+  // The box shows the saved membership, not the click: put it back at once and let
+  // the refreshed connection list check it, so a failed update leaves no drift.
+  function requestMembership(box: HTMLInputElement, selected: boolean, connection: string, group: string) {
+    const wanted = box.checked;
+    box.checked = selected;
+    onmembership(connection, wanted ? group : null);
+  }
   let editing = $state('');
   let replacement = $state('');
   let expanded = $state('');
@@ -34,10 +42,8 @@
   );
 </script>
 
-<svelte:window onkeydown={(event) => event.key === 'Escape' && !busy && onclose()} />
-
 <div class="scrim" role="presentation">
-  <div class="dialog" role="dialog" {@attach dialogFocus} aria-modal="true" aria-labelledby="group-manager-title" tabindex="-1">
+  <div class="dialog" role="dialog" {@attach dialogFocus} {@attach dialogEscape(() => !busy && onclose())} aria-modal="true" aria-labelledby="group-manager-title" tabindex="-1">
     <header><div><h2 id="group-manager-title">{t('organization_manage_groups')}</h2><p>{t('organization_manage_groups_help')}</p></div><button class="icon-button" aria-label={t('common_close')} disabled={busy} onclick={onclose}><X size={16} /></button></header>
     <div class="body">
       {#if groups.length}
@@ -66,7 +72,7 @@
                       {#each sortedConnections as connection (connection.id)}
                         {@const selected = groupNamesEqual(connection.group ?? '', group.name)}
                         <label class:checked={selected}>
-                          <input type="checkbox" checked={selected} disabled={busy} onchange={(event) => onmembership(connection.id, event.currentTarget.checked ? group.name : null)} />
+                          <input type="checkbox" checked={selected} disabled={busy} onchange={(event) => requestMembership(event.currentTarget, selected, connection.id, group.name)} />
                           <span><strong>{connection.name}</strong>{#if connection.group && !selected}<small>{t('organization_current_group', { group: connection.group })}</small>{/if}</span>
                         </label>
                       {/each}

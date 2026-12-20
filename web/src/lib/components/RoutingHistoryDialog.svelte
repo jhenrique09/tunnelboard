@@ -6,9 +6,10 @@
   import { Check, Info, X } from '@lucide/svelte';
   import type { TunnelBoardClient } from '#lib/api/client.ts';
   import type { RoutingHistoryRevision, RoutingRevisionDiff } from '#lib/api/types.ts';
-  import { t } from '#lib/i18n.ts';
+  import { formatDate, t } from '#lib/i18n.ts';
+  import { routeHistoryActionLabel, routeHistoryStateLabel } from '#lib/routeHistory.ts';
   import { userFacingError } from '#lib/userError.ts';
-  import { dialogFocus } from '#lib/dialogFocus.ts';
+  import { dialogEscape, dialogFocus } from '#lib/dialogFocus.ts';
 
   let { client, onclose, onrestored }: {
     client: TunnelBoardClient;
@@ -56,10 +57,8 @@
   }
 </script>
 
-<svelte:window onkeydown={(event) => event.key === 'Escape' && !busy && onclose()} />
-
 <div class="scrim" role="presentation">
-  <div class="dialog history-dialog" role="dialog" {@attach dialogFocus} aria-modal="true" aria-labelledby="route-history-title">
+  <div class="dialog history-dialog" role="dialog" {@attach dialogFocus} {@attach dialogEscape(() => !busy && onclose())} aria-modal="true" aria-labelledby="route-history-title">
     <header><div><h2 id="route-history-title">{t('route_history_title')}</h2><p>{t('route_history_description')}</p></div><button class="icon-button" aria-label={t('confirmation_close')} disabled={busy} onclick={onclose}><X size={16} /></button></header>
     <div class="body">
       {#if failure && (!selectedId || selected)}<p class="failure" role="alert">{failure}</p>{/if}
@@ -71,8 +70,8 @@
             {#each items as item}
               <button class:selected={selectedId === item.id} aria-pressed={selectedId === item.id} onclick={() => preview(item.id)} disabled={busy}>
                 <span class="selection" aria-hidden="true">{#if selectedId === item.id}<Check size={12} strokeWidth={2.5} />{/if}</span>
-                <span class="revision-copy"><strong>{t(`route_history_action_${item.action}` as never)}</strong><small>{new Date(item.created_at).toLocaleString()}</small></span>
-                <span class="revision-meta"><span>{t('route_history_route_count', { count: item.route_count })}</span><small>{t(`route_history_state_${item.activation_state}` as never)}</small></span>
+                <span class="revision-copy"><strong>{routeHistoryActionLabel(item.action)}</strong><small>{formatDate(item.created_at)}</small></span>
+                <span class="revision-meta"><span>{t('route_history_route_count', { count: item.route_count })}</span><small>{routeHistoryStateLabel(item.activation_state)}</small></span>
               </button>
             {/each}
           </div>

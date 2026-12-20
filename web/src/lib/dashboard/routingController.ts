@@ -32,7 +32,7 @@ export class RoutingController {
     _result: DestinationDiagnosis
   ) {
     const target = this.dashboard.vpns.find((item) => item.id === (action.client ?? this.dialogs.debugSessionVpn?.id));
-    this.dialogs.diagnosticsOpen = false;
+    this.dialogs.closeDiagnostics();
     if (action.kind === 'open_route_editor' && target && action.route_kind && action.route_value) {
       this.dialogs.openRoutes(target, { kind: action.route_kind, value: action.route_value });
     } else if (action.kind === 'apply_routes') {
@@ -46,35 +46,31 @@ export class RoutingController {
 
   async check() {
     this.dashboard.checking = true;
-    this.dashboard.setFailure('');
+    this.dashboard.clearFailure();
     try {
       this.dashboard.prerequisites = await this.client.checkPrerequisites();
-      const vpnSnapshot = await this.client.vpnSnapshot();
-      this.dashboard.vpns = vpnSnapshot.items;
-      this.dashboard.organizationRevision = vpnSnapshot.organization_revision;
-      this.dashboard.containerRuntime = vpnSnapshot.runtime;
+      const sequence = this.dashboard.beginSnapshot();
+      this.dashboard.applySnapshot(sequence, await this.client.vpnSnapshot());
     } catch (reason) {
-      this.dashboard.failureTitle = t('page_system_check_failed');
-      this.dashboard.setFailure(userFacingError(reason, t('page_health_refresh_failed')), () => this.check());
+      this.dashboard.reportFailure(t('page_system_check_failed'), userFacingError(reason, t('page_health_refresh_failed')), () => this.check());
     } finally {
       this.dashboard.checking = false;
     }
   }
 
   async applyRoutes(force = false) {
-    this.dashboard.setFailure('');
+    this.dashboard.clearFailure();
     try {
       this.dialogs.routeReview = await this.client.routeChangeReview();
       this.dialogs.routeReviewForce = force;
     } catch (reason) {
-      this.dashboard.failureTitle = t('page_route_activation_failed');
-      this.dashboard.setFailure(userFacingError(reason, t('route_review_load_failed')));
+      this.dashboard.reportFailure(t('page_route_activation_failed'), userFacingError(reason, t('route_review_load_failed')));
     }
   }
 
   async performRouteApply(force: boolean, review: RouteChangeReview) {
     this.dialogs.routeReview = null;
-    this.dashboard.setFailure('');
+    this.dashboard.clearFailure();
     this.dashboard.notice = '';
     this.dashboard.noticeTitle = t('page_routes_activated');
     try {
@@ -108,8 +104,7 @@ export class RoutingController {
       }
     } catch (reason) {
       this.dashboard.activeOperation = null;
-      this.dashboard.failureTitle = t('page_route_activation_failed');
-      this.dashboard.setFailure(userFacingError(reason, t('page_routes_apply_failed')));
+      this.dashboard.reportFailure(t('page_route_activation_failed'), userFacingError(reason, t('page_routes_apply_failed')));
       try {
         this.dialogs.routeReview = await this.client.routeChangeReview();
         this.dialogs.routeReviewForce = force;
@@ -177,7 +172,7 @@ export class RoutingController {
     const updatedService = this.dashboard.routingServiceUpdateRequired;
     let completed: OperationRecord | null = null;
     this.dashboard.checking = true;
-    this.dashboard.setFailure('');
+    this.dashboard.clearFailure();
     this.dashboard.notice = '';
     try {
       completed = await this.statusSync.waitForOperation(
@@ -188,18 +183,15 @@ export class RoutingController {
       );
     } catch (reason) {
       this.dashboard.activeOperation = null;
-      this.dashboard.failureTitle = t('page_routing_setup_failed');
-      this.dashboard.setFailure(userFacingError(reason, t('page_routing_setup_failed')));
+      this.dashboard.reportFailure(t('page_routing_setup_failed'), userFacingError(reason, t('page_routing_setup_failed')));
     } finally {
       try {
         const refreshedPrerequisites = await this.statusSync.refreshRoutingState();
         const refreshedServiceState = serviceStateFrom(refreshedPrerequisites);
         if (this.dashboard.failure && updatedService && refreshedServiceState !== 'outdated') {
-          this.dashboard.failureTitle = t('page_route_activation_failed');
-          this.dashboard.setFailure(t('page_route_activation_failed'));
+          this.dashboard.reportFailure(t('page_route_activation_failed'), t('page_route_activation_failed'));
         } else if (completed && refreshedServiceState !== 'running') {
-          this.dashboard.failureTitle = t('page_routing_setup_failed');
-          this.dashboard.setFailure(t('page_routing_not_active_after_setup'));
+          this.dashboard.reportFailure(t('page_routing_setup_failed'), t('page_routing_not_active_after_setup'));
         } else if (completed && refreshedServiceState === 'running') {
           const restarted = Number(completed.result?.restarted_connections ?? 0);
           this.dashboard.noticeTitle = updatedService ? t('page_service_updated') : t('page_routing_ready');
@@ -222,8 +214,7 @@ export class RoutingController {
         }
       } catch (reason) {
         if (!this.dashboard.failure) {
-          this.dashboard.failureTitle = t('page_status_refresh_failed');
-          this.dashboard.setFailure(userFacingError(
+          this.dashboard.reportFailure(t('page_status_refresh_failed'), userFacingError(
             reason,
             t('page_routing_refresh_failed')
           ), () => this.statusSync.refreshVpns(true));
@@ -246,7 +237,7 @@ export class RoutingController {
 
   private async performRoutingServiceStop() {
     this.dashboard.checking = true;
-    this.dashboard.setFailure('');
+    this.dashboard.clearFailure();
     try {
       await this.statusSync.waitForOperation(
         await this.client.stopRoutingService(),
@@ -254,8 +245,7 @@ export class RoutingController {
       );
     } catch (reason) {
       this.dashboard.activeOperation = null;
-      this.dashboard.failureTitle = t('page_routing_stop_failed');
-      this.dashboard.setFailure(userFacingError(reason, t('page_routing_stop_failed')));
+      this.dashboard.reportFailure(t('page_routing_stop_failed'), userFacingError(reason, t('page_routing_stop_failed')));
     } finally {
       try {
         this.dashboard.prerequisites = await this.client.prerequisites();
@@ -279,7 +269,7 @@ export class RoutingController {
 
   private async performRoutingServiceUninstall() {
     this.dashboard.checking = true;
-    this.dashboard.setFailure('');
+    this.dashboard.clearFailure();
     try {
       await this.statusSync.waitForOperation(
         await this.client.uninstallRoutingService(),
@@ -287,8 +277,7 @@ export class RoutingController {
       );
     } catch (reason) {
       this.dashboard.activeOperation = null;
-      this.dashboard.failureTitle = t('page_service_remove_failed');
-      this.dashboard.setFailure(userFacingError(reason, t('page_service_remove_failed')));
+      this.dashboard.reportFailure(t('page_service_remove_failed'), userFacingError(reason, t('page_service_remove_failed')));
     } finally {
       try {
         this.dashboard.prerequisites = await this.client.prerequisites();
@@ -299,14 +288,16 @@ export class RoutingController {
     }
   }
 
+  /**
+   * Shows a saved route. The save already succeeded, so a failed refresh is reported
+   * as a refresh failure by the status sync instead of failing the save.
+   */
   async routeSaved() {
     const selectedId = this.dialogs.selectedVpn?.id;
-    [this.dashboard.vpns, this.dashboard.routeApplyStatus, this.dashboard.prerequisites] = await Promise.all([
-      this.client.vpns(),
-      this.client.routeApplyStatus(),
-      this.client.prerequisites()
-    ]);
-    this.dialogs.selectedVpn = this.dashboard.vpns.find((vpn) => vpn.id === selectedId) ?? null;
+    await this.statusSync.refreshVpns(true);
+    if (this.dialogs.selectedVpn?.id === selectedId) {
+      this.dialogs.selectedVpn = this.dashboard.vpns.find((vpn) => vpn.id === selectedId) ?? null;
+    }
   }
 
   applyRoutesFromOverlaps() {

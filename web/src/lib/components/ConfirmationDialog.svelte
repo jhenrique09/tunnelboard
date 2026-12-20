@@ -4,7 +4,7 @@
 
   import { X } from '@lucide/svelte';
   import { t } from '#lib/i18n.ts';
-  import { dialogFocus } from '#lib/dialogFocus.ts';
+  import { dialogEscape, dialogFocus } from '#lib/dialogFocus.ts';
 
   let {
     eyebrow = t('confirmation_eyebrow'),
@@ -25,12 +25,10 @@
   } = $props();
 </script>
 
-<svelte:window onkeydown={(event) => event.key === 'Escape' && onclose()} />
-
 <div class="scrim" role="presentation">
   <div
     class="dialog"
-    role="alertdialog" {@attach dialogFocus}
+    role="alertdialog" {@attach dialogFocus} {@attach dialogEscape(() => onclose())}
     aria-modal="true"
     aria-labelledby="confirmation-title"
     aria-describedby="confirmation-message"

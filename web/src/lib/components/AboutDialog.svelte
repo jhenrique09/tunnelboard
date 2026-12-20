@@ -4,7 +4,7 @@
 
   import { X } from '@lucide/svelte';
   import { t } from '#lib/i18n.ts';
-  import { dialogFocus } from '#lib/dialogFocus.ts';
+  import { dialogEscape, dialogFocus } from '#lib/dialogFocus.ts';
 
   let {
     applicationVersion,
@@ -25,10 +25,8 @@
   } = $props();
 </script>
 
-<svelte:window onkeydown={(event) => event.key === 'Escape' && onclose()} />
-
 <div class="scrim" role="presentation">
-  <div class="dialog" role="dialog" {@attach dialogFocus} aria-modal="true" aria-labelledby="about-title">
+  <div class="dialog" role="dialog" {@attach dialogFocus} {@attach dialogEscape(() => onclose())} aria-modal="true" aria-labelledby="about-title">
     <header>
       <div>
         <p class="eyebrow">{t('about_eyebrow')}</p>

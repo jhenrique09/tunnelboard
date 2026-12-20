@@ -22,11 +22,11 @@
   import ConnectionsWorkspace from '#lib/components/ConnectionsWorkspace.svelte';
   import WorkspaceBar from '#lib/components/WorkspaceBar.svelte';
   import OperationProgressBanner from '#lib/components/OperationProgressBanner.svelte';
-  import { openExternalUrl } from '#lib/api/pywebviewTransport.ts';
   import { userFacingError } from '#lib/userError.ts';
   import { credentialSaveNotices } from '#lib/vpnTypes.ts';
   import { applyLocale, formatMessage, formatPlural, t, type MessageId } from '#lib/i18n.ts';
   import { initializeTheme } from '#lib/theme.ts';
+  import { hasOpenDialog } from '#lib/dialogFocus.ts';
   import { DashboardState, serviceStateFrom } from '#lib/dashboard/dashboardState.svelte.ts';
   import { StatusSync } from '#lib/dashboard/statusSync.svelte.ts';
   import { DialogState } from '#lib/dashboard/dialogState.svelte.ts';
@@ -53,18 +53,12 @@
         dashboard.noticeTitle = t('credential_saved_title');
         dashboard.notice = t('credential_saved', { name: item.name });
       } else {
-        dashboard.failureTitle = t('credential_save_failed_title');
-        dashboard.setFailure(t('credential_save_failed', { name: item.name }));
+        dashboard.reportFailure(t('credential_save_failed_title'), t('credential_save_failed', { name: item.name }));
       }
     }
   });
   let rememberedWindowControls = $state<SystemInfo['window_controls'] | null>(
-    typeof window !== 'undefined' &&
-    (window.location.hash.includes('tunnelboard_transport=pywebview') ||
-      new URLSearchParams(window.location.search).get('tunnelboard_transport') === 'pywebview') &&
-    window.__TUNNELBOARD_WINDOW_PLATFORM__
-      ? { enabled: true, platform: window.__TUNNELBOARD_WINDOW_PLATFORM__ }
-      : null
+    typeof window !== 'undefined' ? client.rememberedWindowControls() : null
   );
   initializeTheme();
   const settings = new ApplicationSettings(dashboard, statusSync, dialogs, client);
@@ -80,15 +74,9 @@
     const anchor = event.target instanceof Element
       ? event.target.closest<HTMLAnchorElement>('a[target="_blank"]')
       : null;
-    if (!anchor?.href) return;
-    const desktopRequested =
-      new URLSearchParams(window.location.search).get('tunnelboard_transport') === 'pywebview' ||
-      window.location.hash.includes('tunnelboard_transport=pywebview');
-    if (!desktopRequested) {
-      return;
-    }
+    if (!anchor?.href || !client.opensLinksExternally()) return;
     event.preventDefault();
-    void openExternalUrl(anchor.href);
+    void client.openExternal(anchor.href).catch(() => undefined);
   }
 
   const windowControls = $derived(
@@ -112,14 +100,16 @@
     try {
       return await client.windowAction(action);
     } catch (reason) {
-      dashboard.failureTitle = t('window_action_failed_title');
-      dashboard.setFailure(userFacingError(reason, t('window_action_failed')));
+      dashboard.reportFailure(t('window_action_failed_title'), userFacingError(reason, t('window_action_failed')));
       return null;
     }
   }
 
   function clearFocusedVpnOutside(event: MouseEvent) {
     const target = event.target;
+    // A click on a modal's backdrop must not unmount the details panel, which
+    // would take a dialog it opened (and the operator's input) with it.
+    if (hasOpenDialog()) return;
     if (
       !(target instanceof Element) ||
       !target.closest('#dashboard') ||
@@ -130,15 +120,16 @@
 
   async function load() {
     dashboard.loading = true;
-    dashboard.setFailure('');
+    dashboard.clearFailure();
     const preferencesRequest = settings.refresh(false);
     try {
       const nextSystemInfo = await client.system();
       dashboard.systemInfo = nextSystemInfo;
       if (nextSystemInfo.window_controls.enabled && nextSystemInfo.window_controls.platform) {
         rememberedWindowControls = nextSystemInfo.window_controls;
-        window.__TUNNELBOARD_WINDOW_PLATFORM__ = nextSystemInfo.window_controls.platform;
+        client.rememberWindowControls(nextSystemInfo.window_controls);
       }
+      const sequence = dashboard.beginSnapshot();
       const [nextPrerequisites, vpnSnapshot, nextDrivers, nextHostTun, nextRouteStatus] = await Promise.all([
         client.prerequisites(),
         client.vpnSnapshot(),
@@ -147,15 +138,12 @@
         client.routeApplyStatus()
       ]);
       dashboard.prerequisites = nextPrerequisites;
-      dashboard.vpns = vpnSnapshot.items;
-      dashboard.organizationRevision = vpnSnapshot.organization_revision;
-      dashboard.containerRuntime = vpnSnapshot.runtime;
+      dashboard.applySnapshot(sequence, vpnSnapshot);
       dashboard.drivers = nextDrivers;
       dashboard.hostTun = nextHostTun;
       dashboard.routeApplyStatus = nextRouteStatus;
     } catch (reason) {
-      dashboard.failureTitle = t('page_api_unavailable');
-      dashboard.setFailure(userFacingError(reason, t('page_open_failed')), load);
+      dashboard.reportFailure(t('page_api_unavailable'), userFacingError(reason, t('page_open_failed')), load);
     } finally {
       await preferencesRequest;
       if (settings.preferences) {
@@ -185,10 +173,10 @@
       // the card turns green — but a connection that stopped waiting looks exactly
       // the same from here unless it is said out loud.
       if (connection && (connection.status === 'stopped' || connection.status === 'failed')) {
-        dashboard.failureTitle = t('page_sign_in_incomplete');
         // The driver's own reason when it has one — it knows whether the window
         // expired, the credential was refused, or the client stopped.
-        dashboard.setFailure(
+        dashboard.reportFailure(
+          t('page_sign_in_incomplete'),
           (connection.error_code ? formatMessage(`driver.error.${connection.error_code}`) : null) ??
           t('page_sign_in_stopped', { name: connection.name })
         );
@@ -200,7 +188,9 @@
   });
 
   async function vpnCreated(_name: string) {
-    await load();
+    // A refresh, not load(): reloading remounts the workspace and refetches the
+    // drivers, system information and preferences that did not change.
+    await statusSync.refreshVpns(true);
   }
 
   async function connectionsImported(operation: OperationRecord) {
@@ -292,7 +282,7 @@
           {#if dashboard.failureRetry}
             <button class="button secondary" onclick={() => dashboard.retryFailedRead()}>{t('common_retry')}</button>
           {:else}
-            <button class="button secondary" onclick={() => dashboard.setFailure('')}>{t('common_dismiss')}</button>
+            <button class="button secondary" onclick={() => dashboard.clearFailure()}>{t('common_dismiss')}</button>
           {/if}
         </div>
       {/if}
@@ -409,6 +399,7 @@
   savingPreferences={settings.saving}
   settingsFailure={settings.failure}
   unavailablePage={settings.unavailablePage}
+  unavailablePageLoad={settings.unavailablePageLoad}
   certificateBusy={settings.certificateBusy}
   handlers={{
     applyReviewedRoutes: (force, review) => void routing.performRouteApply(force, review),
@@ -428,6 +419,7 @@
     prepareApplicationUninstall: () => settings.prepareUninstall(),
     installUnavailablePageCertificate: () => settings.installCertificate(),
     removeUnavailablePageCertificate: () => settings.removeCertificate(),
+    refreshUnavailablePage: () => void settings.refreshUnavailablePage(),
     closeApplicationSettings: () => settings.close()
   }}
 />

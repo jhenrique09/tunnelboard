@@ -8,7 +8,7 @@
   import type { ComposeLogs } from '#lib/api/types.ts';
   import { userFacingError } from '#lib/userError.ts';
   import { formatNumber, t } from '#lib/i18n.ts';
-  import { dialogFocus } from '#lib/dialogFocus.ts';
+  import { dialogEscape, dialogFocus } from '#lib/dialogFocus.ts';
 
   let {
     vpnName,
@@ -57,10 +57,8 @@
   });
 </script>
 
-<svelte:window onkeydown={(event) => event.key === 'Escape' && onclose()} />
-
 <div class="scrim" role="presentation">
-  <div class="dialog" class:with-failure={Boolean(reason)} role="dialog" {@attach dialogFocus} aria-modal="true" aria-labelledby="compose-logs-title">
+  <div class="dialog" class:with-failure={Boolean(reason)} role="dialog" {@attach dialogFocus} {@attach dialogEscape(() => onclose())} aria-modal="true" aria-labelledby="compose-logs-title">
     <header>
       <div>
         <p class="eyebrow">{t('logs_compose_eyebrow')}</p>

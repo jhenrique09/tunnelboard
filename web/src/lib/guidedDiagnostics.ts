@@ -35,15 +35,6 @@ export function needsSeparatePort(value: string): boolean {
   return !/^https?:\/\//i.test(value.trim());
 }
 
-export function guidedKeyboardAction(
-  event: Pick<KeyboardEvent, 'key' | 'shiftKey'>,
-  canRun: boolean
-): 'run' | 'close' | null {
-  if (event.key === 'Escape') return 'close';
-  if (event.key === 'Enter' && !event.shiftKey && canRun) return 'run';
-  return null;
-}
-
 export function showsDiagnosticEvidence(stage: DestinationDiagnosticStage): boolean {
   return stage.id !== 'input';
 }

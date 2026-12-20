@@ -1,26 +1,27 @@
 // SPDX-FileCopyrightText: 2026 José Henrique
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-const TECHNICAL_MESSAGE_PATTERNS: readonly RegExp[] = [
-  /\bpywebview\b/i,
-  /\bdesktop[_ -]?bridge\b/i,
-  /\bbridge\b.*\b(handshake|injected|invoke|ready)\b/i,
-  /\btransport\b/i,
-  /\bwebsocket\b/i,
-  /failed to fetch/i,
-  /networkerror/i,
-  /load failed/i,
-  /cannot read (?:properties|property)/i,
-  /\bis not a function\b/i,
-  /^[a-z][a-z0-9]*(?:_[a-z0-9]+)+$/
-];
+import { ApiError } from '#lib/api/transport.ts';
+import { hasStructuredMessage } from '#lib/i18n.ts';
+
+/**
+ * An error whose message was written for the operator, already localized. Only
+ * these and coded backend errors reach the UI; anything else is engine or
+ * transport wording (which differs between V8 and WebKit) and is replaced.
+ */
+export class OperatorError extends Error {}
 
 /** Keep implementation and connectivity details out of operator-facing status UI. */
 export function userFacingError(reason: unknown, fallback: string): string {
-  if (!(reason instanceof Error)) return fallback;
-  const message = reason.message.trim();
-  if (!message || TECHNICAL_MESSAGE_PATTERNS.some((pattern) => pattern.test(message))) {
-    return fallback;
+  if (reason instanceof ApiError) {
+    // A code the SPA has no wording for would only show the generic text.
+    return hasStructuredMessage(reason.body.code) && reason.body.code !== 'error.generic'
+      ? reason.message
+      : fallback;
   }
-  return message;
+  if (reason instanceof OperatorError) {
+    const message = reason.message.trim();
+    return message || fallback;
+  }
+  return fallback;
 }

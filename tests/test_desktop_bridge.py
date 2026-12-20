@@ -189,6 +189,41 @@ class DesktopBridgeTestCase(unittest.TestCase):
         self.assertEqual(result["result"], {"text": "example-archive-key"})
         reader.assert_called_once_with()
 
+    def test_clipboard_write_requires_valid_session_origin_and_bounded_text(self):
+        writer = Mock(return_value=True)
+        self.bridge._clipboard_writer = writer
+        with redirect_stderr(io.StringIO()):
+            invalid_session = self.bridge.write_clipboard(
+                "invalid-token", self.correlation, "example-archive-key"
+            )
+            self.bridge.origin_checker = lambda: False
+            invalid_origin = self.bridge.write_clipboard(
+                self.session.token, self.correlation, "example-archive-key"
+            )
+            self.bridge.origin_checker = lambda: True
+            refused = [
+                self.bridge.write_clipboard(self.session.token, self.correlation, value)
+                for value in ("", "x" * 65537, None, 42, ["example-archive-key"])
+            ]
+        self.assertFalse(invalid_session["ok"])
+        self.assertFalse(invalid_origin["ok"])
+        self.assertTrue(all(not item["ok"] for item in refused))
+        self.assertNotIn("x" * 64, str(refused))
+        writer.assert_not_called()
+
+        result = self.bridge.write_clipboard(
+            self.session.token, self.correlation, "example-archive-key"
+        )
+        self.assertEqual(result["result"], {"written": True})
+        writer.assert_called_once_with("example-archive-key")
+
+    def test_clipboard_write_without_native_support_defers_to_the_browser(self):
+        self.bridge._clipboard_writer = Mock(return_value=False)
+        result = self.bridge.write_clipboard(
+            self.session.token, self.correlation, "example-archive-key"
+        )
+        self.assertEqual(result["result"], {"written": False})
+
     def test_clipboard_without_native_reader_defers_to_the_browser(self):
         result = self.bridge.read_clipboard(self.session.token, self.correlation)
         self.assertEqual(result["result"], {"text": None})
@@ -219,7 +254,7 @@ class DesktopBridgeTestCase(unittest.TestCase):
         functions = json.loads(declaration)
         self.assertEqual({item["func"] for item in functions}, {
             "handshake", "invoke", "open_external", "save_connection_archive", "read_clipboard",
-            "upload_begin", "upload_chunk", "upload_cancel", "shell_open",
+            "write_clipboard", "upload_begin", "upload_chunk", "upload_cancel", "shell_open",
             "shell_read", "shell_write", "shell_resize", "shell_close",
         })
         api = window._js_api

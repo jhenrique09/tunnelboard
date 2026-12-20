@@ -1,13 +1,14 @@
 // SPDX-FileCopyrightText: 2026 José Henrique
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import type { SystemInfo } from './types';
+import type { ApiErrorBody, SystemInfo } from './types';
 import {
   ApiError,
   type ApplicationTransport,
   type LegacyTransport,
   type OperationName,
-  type OperationPayload
+  type OperationPayload,
+  type SavedFileContent
 } from './transport';
 
 type HttpRequest = { path: string; init?: RequestInit };
@@ -129,9 +130,14 @@ export function httpRequest(
   }
 }
 
-export async function saveBrowserFile(filename: string, content: string): Promise<boolean> {
+export async function saveBrowserFile(
+  filename: string,
+  content: SavedFileContent,
+  contentType = 'application/json'
+): Promise<boolean> {
   if (typeof document === 'undefined') return false;
-  const url = URL.createObjectURL(new Blob([content], { type: 'application/json' }));
+  const part = typeof content === 'string' ? content : content.slice().buffer;
+  const url = URL.createObjectURL(new Blob([part], { type: contentType }));
   const link = document.createElement('a');
   link.href = url;
   link.download = filename;
@@ -141,6 +147,19 @@ export async function saveBrowserFile(filename: string, content: string): Promis
   link.remove();
   globalThis.setTimeout(() => URL.revokeObjectURL(url), 0);
   return true;
+}
+
+/** The parsed body, or undefined when it is not JSON; never throws on the body. */
+async function readJson(response: Response): Promise<unknown> {
+  try {
+    return JSON.parse(await response.text());
+  } catch {
+    return undefined;
+  }
+}
+
+function isErrorBody(value: unknown): value is ApiErrorBody {
+  return typeof value === 'object' && value !== null && typeof (value as { code?: unknown }).code === 'string';
 }
 
 function withoutClient(payload: OperationPayload): OperationPayload {
@@ -153,11 +172,28 @@ function withoutServiceReference(payload: OperationPayload): OperationPayload {
   return body;
 }
 
+/** Clipboard and link handling shared by the browser transports. */
+export function writeBrowserClipboard(text: string): Promise<void> {
+  return navigator.clipboard.writeText(text);
+}
+
+export async function openBrowserLink(url: string): Promise<void> {
+  window.open(url, '_blank', 'noopener,noreferrer');
+}
+
 export class HttpTransport implements ApplicationTransport, LegacyTransport {
   private csrfToken: string | null = null;
 
   readClipboardText(): Promise<string> {
     return navigator.clipboard.readText();
+  }
+
+  writeClipboardText(text: string): Promise<void> {
+    return writeBrowserClipboard(text);
+  }
+
+  openExternal(url: string): Promise<void> {
+    return openBrowserLink(url);
   }
 
   async request<T>(operation: OperationName, payload: OperationPayload = {}): Promise<T> {
@@ -167,25 +203,37 @@ export class HttpTransport implements ApplicationTransport, LegacyTransport {
     return result;
   }
 
-  async send<T>(path: string, init: RequestInit = {}): Promise<T> {
+  async send<T>(path: string, init: RequestInit = {}, csrfRetry = true): Promise<T> {
     const method = (init.method ?? 'GET').toUpperCase();
     const headers = new Headers(init.headers);
     const isFormData = typeof FormData !== 'undefined' && init.body instanceof FormData;
     if (init.body && !isFormData && !headers.has('Content-Type')) {
       headers.set('Content-Type', 'application/json');
     }
-    if (!['GET', 'HEAD', 'OPTIONS'].includes(method)) {
+    const mutation = !['GET', 'HEAD', 'OPTIONS'].includes(method);
+    if (mutation) {
       if (!this.csrfToken) await this.request<SystemInfo>('system');
       headers.set('X-TunnelBoard-CSRF', this.csrfToken ?? '');
     }
     const response = await fetch(path, { ...init, method, headers });
-    const body = await response.json();
-    if (!response.ok) throw new ApiError(response.status, body);
+    const body = await readJson(response);
+    if (!response.ok) {
+      const error = isErrorBody(body) ? body : { code: 'error.internal' };
+      // A restarted backend issues a new token; the rejected request was not
+      // processed, so fetch the new token and send it once more.
+      if (mutation && csrfRetry && response.status === 403 && error.code === 'error.invalid_csrf') {
+        this.csrfToken = null;
+        return this.send<T>(path, init, false);
+      }
+      throw new ApiError(response.status, error);
+    }
+    // A success status whose body is not JSON (a proxy page, a truncated reply).
+    if (body === undefined) throw new ApiError(response.status, { code: 'error.internal' });
     return body as T;
   }
 
-  saveFile(filename: string, content: string): Promise<boolean> {
-    return saveBrowserFile(filename, content);
+  saveFile(filename: string, content: SavedFileContent, contentType?: string): Promise<boolean> {
+    return saveBrowserFile(filename, content, contentType);
   }
 }
 
@@ -196,12 +244,20 @@ export class LegacyTransportAdapter implements ApplicationTransport {
     return navigator.clipboard.readText();
   }
 
+  writeClipboardText(text: string): Promise<void> {
+    return writeBrowserClipboard(text);
+  }
+
+  openExternal(url: string): Promise<void> {
+    return openBrowserLink(url);
+  }
+
   request<T>(operation: OperationName, payload: OperationPayload = {}): Promise<T> {
     const request = httpRequest(operation, payload);
     return this.legacy.send<T>(request.path, request.init);
   }
 
-  saveFile(filename: string, content: string): Promise<boolean> {
-    return saveBrowserFile(filename, content);
+  saveFile(filename: string, content: SavedFileContent, contentType?: string): Promise<boolean> {
+    return saveBrowserFile(filename, content, contentType);
   }
 }

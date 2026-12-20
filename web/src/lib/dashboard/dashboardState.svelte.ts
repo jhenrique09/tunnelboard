@@ -12,6 +12,7 @@ import type {
   RouteApplyStatus,
   SystemInfo,
   VpnRouteOverlap,
+  VpnSnapshot,
   VpnSummary
 } from '#lib/api/types.ts';
 import { t } from '#lib/i18n.ts';
@@ -178,15 +179,45 @@ export class DashboardState {
     )
   );
 
-  setFailure(message: string, retry: (() => Promise<void>) | null = null) {
-    // A failed operation must not inherit the recovery action of an earlier read.
+  // Plain counters: snapshot requests can finish out of order, and a slow, older
+  // response must not replace the connections a newer one already showed.
+  private snapshotsRequested = 0;
+  private snapshotApplied = 0;
+
+  /** Numbers a connection snapshot request; call it before sending the request. */
+  beginSnapshot(): number {
+    return ++this.snapshotsRequested;
+  }
+
+  /** Shows a snapshot unless one requested after it is already on screen. */
+  applySnapshot(sequence: number, snapshot: VpnSnapshot): boolean {
+    if (sequence < this.snapshotApplied) return false;
+    this.snapshotApplied = sequence;
+    this.vpns = snapshot.items;
+    this.organizationRevision = snapshot.organization_revision;
+    this.containerRuntime = snapshot.runtime;
+    return true;
+  }
+
+  /**
+   * Shows a failure. The title is required so a failure never inherits the title of
+   * an earlier, unrelated one.
+   */
+  reportFailure(title: string, message: string, retry: (() => Promise<void>) | null = null) {
+    this.failureTitle = title;
     this.failure = message;
+    // A failed operation must not inherit the recovery action of an earlier read.
     this.failureRetry = retry;
+  }
+
+  clearFailure() {
+    this.failure = '';
+    this.failureRetry = null;
   }
 
   retryFailedRead() {
     const retry = this.failureRetry;
-    this.setFailure('');
+    this.clearFailure();
     void retry?.();
   }
 

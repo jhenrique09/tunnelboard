@@ -3,7 +3,6 @@
 
 import type { TunnelBoardClient } from '#lib/api/client.ts';
 import type { FavoriteService, FavoriteServiceInput, VpnSummary } from '#lib/api/types.ts';
-import { openExternalUrl } from '#lib/api/pywebviewTransport.ts';
 import type { ConnectionActions, FavoriteServiceCommand, LifecycleAction } from '#lib/connectionActions.ts';
 import { formatMessage, t, type MessageId } from '#lib/i18n.ts';
 import { userFacingError } from '#lib/userError.ts';
@@ -79,14 +78,20 @@ export class ConnectionController implements ConnectionActions {
     this.dialogs.vpnToRemove = vpn;
   }
 
-  async saveService(vpn: VpnSummary, service: FavoriteService | null, value: FavoriteServiceInput) {
+  async saveService(
+    vpn: VpnSummary,
+    service: FavoriteService | null,
+    value: FavoriteServiceInput
+  ): Promise<string | null> {
     try {
       if (service) await this.client.editFavoriteService(vpn.id, service.id, value);
       else await this.client.addFavoriteService(vpn.id, value);
-      await this.statusSync.refreshVpns();
     } catch (reason) {
-      this.dashboard.setFailure(userFacingError(reason, t('services_save_failed')));
+      // The dialog stays open with the operator's input and shows this message.
+      return userFacingError(reason, t('services_save_failed'));
     }
+    await this.statusSync.refreshVpns();
+    return null;
   }
 
   async removeService(vpn: VpnSummary, service: FavoriteService) {
@@ -94,16 +99,23 @@ export class ConnectionController implements ConnectionActions {
       await this.client.removeFavoriteService(vpn.id, service.id);
       await this.statusSync.refreshVpns();
     } catch (reason) {
-      this.dashboard.setFailure(userFacingError(reason, t('services_remove_failed')));
+      this.dashboard.reportFailure(t('services_remove_failed'), userFacingError(reason, t('services_remove_failed')));
     }
   }
 
   async testService(vpn: VpnSummary, service: FavoriteService) {
+    // Mark the connection busy before the request so a second click (on this or
+    // another service) cannot start an overlapping operation in the gap.
+    if (this.dashboard.vpnActionBusy(vpn.id)) return;
+    this.dashboard.pendingVpnActions = { ...this.dashboard.pendingVpnActions, [vpn.id]: true };
     try {
       const operation = await this.client.testFavoriteService(vpn.id, service.id);
       await this.statusSync.waitForVpnOperation(vpn.id, operation, t('services_test_failed'));
     } catch (reason) {
-      this.dashboard.setFailure(userFacingError(reason, t('services_test_failed')));
+      this.dashboard.reportFailure(t('services_test_failed'), userFacingError(reason, t('services_test_failed')));
+    } finally {
+      const { [vpn.id]: _finished, ...remaining } = this.dashboard.pendingVpnActions;
+      this.dashboard.pendingVpnActions = remaining;
     }
   }
 
@@ -111,14 +123,14 @@ export class ConnectionController implements ConnectionActions {
     try {
       const result = await this.client.favoriteServiceAction(vpn.id, service.id, action);
       if (result.action === 'copy') {
-        await navigator.clipboard.writeText(result.value);
+        await this.client.writeClipboardText(result.value);
         this.dashboard.noticeTitle = t('services_copy');
         this.dashboard.notice = t('services_copied');
-      } else if (!(await openExternalUrl(result.value))) {
-        window.open(result.value, '_blank', 'noopener,noreferrer');
+      } else {
+        await this.client.openExternal(result.value);
       }
     } catch (reason) {
-      this.dashboard.setFailure(userFacingError(reason, t('services_action_failed')));
+      this.dashboard.reportFailure(t('services_action_failed'), userFacingError(reason, t('services_action_failed')));
     }
   }
 
@@ -145,12 +157,12 @@ export class ConnectionController implements ConnectionActions {
             await this.client.convertLegacyServices(vpn.id);
             await this.statusSync.refreshVpns(true);
           } catch (reason) {
-            this.dashboard.setFailure(userFacingError(reason, t('services_convert_failed')));
+            this.dashboard.reportFailure(t('services_convert_failed'), userFacingError(reason, t('services_convert_failed')));
           }
         })()
       });
     } catch (reason) {
-      this.dashboard.setFailure(userFacingError(reason, t('services_convert_failed')));
+      this.dashboard.reportFailure(t('services_convert_failed'), userFacingError(reason, t('services_convert_failed')));
     }
   }
 
@@ -161,8 +173,7 @@ export class ConnectionController implements ConnectionActions {
       this.dashboard.organizationRevision = result.revision;
       await this.statusSync.refreshVpns();
     } catch (reason) {
-      this.dashboard.failureTitle = t('organization_update_failed');
-      this.dashboard.setFailure(userFacingError(reason, t('organization_update_failed')));
+      this.dashboard.reportFailure(t('organization_update_failed'), userFacingError(reason, t('organization_update_failed')));
     } finally {
       this.dashboard.organizationBusy = false;
     }
@@ -193,7 +204,7 @@ export class ConnectionController implements ConnectionActions {
   ) {
     if (this.dashboard.vpnActionBusy(vpn.id)) return;
     this.dashboard.pendingVpnActions = { ...this.dashboard.pendingVpnActions, [vpn.id]: true };
-    this.dashboard.setFailure('');
+    this.dashboard.clearFailure();
     try {
       await this.statusSync.waitForVpnOperation(
         vpn.id,
@@ -201,8 +212,7 @@ export class ConnectionController implements ConnectionActions {
         actionFailureTitle(vpn, action)
       );
     } catch (reason) {
-      this.dashboard.failureTitle = actionFailureTitle(vpn, action);
-      this.dashboard.setFailure(userFacingError(reason, t('page_container_action_failed')));
+      this.dashboard.reportFailure(actionFailureTitle(vpn, action), userFacingError(reason, t('page_container_action_failed')));
     } finally {
       const { [vpn.id]: _finished, ...remaining } = this.dashboard.pendingVpnActions;
       this.dashboard.pendingVpnActions = remaining;
@@ -225,7 +235,7 @@ export class ConnectionController implements ConnectionActions {
     if (interrupted) {
       this.dashboard.interruptedVpnOperations = { ...this.dashboard.interruptedVpnOperations, [vpn.id]: true };
     }
-    this.dashboard.setFailure('');
+    this.dashboard.clearFailure();
     try {
       const pending = pendingOperatorSignIn(vpn);
       if (pending) {
@@ -238,8 +248,7 @@ export class ConnectionController implements ConnectionActions {
           operation = await this.client.operation(operation.id);
         }
         if (operation.status === 'failed') {
-          this.dashboard.failureTitle = actionFailureTitle(vpn, 'stop');
-          this.dashboard.setFailure(formatMessage(operation.error_code, operation.error_arguments));
+          this.dashboard.reportFailure(actionFailureTitle(vpn, 'stop'), formatMessage(operation.error_code, operation.error_arguments));
         }
       }
       await this.statusSync.refreshVpns();
@@ -248,8 +257,7 @@ export class ConnectionController implements ConnectionActions {
         const { [vpn.id]: _restored, ...remaining } = this.dashboard.interruptedVpnOperations;
         this.dashboard.interruptedVpnOperations = remaining;
       }
-      this.dashboard.failureTitle = actionFailureTitle(vpn, 'stop');
-      this.dashboard.setFailure(userFacingError(reason, t('sign_in_cancel_failed')));
+      this.dashboard.reportFailure(actionFailureTitle(vpn, 'stop'), userFacingError(reason, t('sign_in_cancel_failed')));
     } finally {
       const { [vpn.id]: _finished, ...remaining } = this.dashboard.cancellingVpns;
       this.dashboard.cancellingVpns = remaining;
@@ -259,7 +267,7 @@ export class ConnectionController implements ConnectionActions {
   async removeVpn(vpn: VpnSummary, confirmationText: string) {
     if (this.dashboard.vpnActionBusy(vpn.id)) return;
     this.dashboard.pendingVpnActions = { ...this.dashboard.pendingVpnActions, [vpn.id]: true };
-    this.dashboard.setFailure('');
+    this.dashboard.clearFailure();
     try {
       const operation = await this.client.removeVpn(vpn.id, confirmationText);
       this.dialogs.vpnToRemove = null;
@@ -269,8 +277,7 @@ export class ConnectionController implements ConnectionActions {
         t('page_vpn_removal_failed', { name: vpn.name })
       );
     } catch (reason) {
-      this.dashboard.failureTitle = t('page_vpn_removal_failed', { name: vpn.name });
-      this.dashboard.setFailure(userFacingError(reason, t('page_connection_remove_failed')));
+      this.dashboard.reportFailure(t('page_vpn_removal_failed', { name: vpn.name }), userFacingError(reason, t('page_connection_remove_failed')));
     } finally {
       const { [vpn.id]: _finished, ...remaining } = this.dashboard.pendingVpnActions;
       this.dashboard.pendingVpnActions = remaining;
@@ -278,8 +285,7 @@ export class ConnectionController implements ConnectionActions {
         this.dashboard.prerequisites = await this.client.prerequisites();
       } catch (reason) {
         if (!this.dashboard.failure) {
-          this.dashboard.failureTitle = t('page_troubleshooting_refresh_failed');
-          this.dashboard.setFailure(userFacingError(reason, t('page_troubleshooting_refresh_description')), () => this.statusSync.refreshVpns(true));
+          this.dashboard.reportFailure(t('page_troubleshooting_refresh_failed'), userFacingError(reason, t('page_troubleshooting_refresh_description')), () => this.statusSync.refreshVpns(true));
         }
       }
     }
