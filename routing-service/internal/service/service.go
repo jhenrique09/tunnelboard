@@ -93,7 +93,13 @@ func New(paths Paths, manager *supervisor.Manager, resolver Resolver, owner stri
 	return &Engine{paths: paths, supervisor: manager, resolver: resolver, owner: owner}
 }
 
-func (engine *Engine) Initialize(ctx context.Context) error {
+// Initialize starts the daemon with routing stopped. A routing intent left by an
+// earlier daemon is never restored: after the machine or the service restarts,
+// sing-box runs again only when TunnelBoard applies routing, so host routes never
+// outlive the application that shows and explains them. Resolver state that
+// survived a reboot is cleared, and the intent is recorded as stopped rather than
+// failed.
+func (engine *Engine) Initialize(_ context.Context) error {
 	engine.mutex.Lock()
 	defer engine.mutex.Unlock()
 	current, err := state.Read(engine.paths.State)
@@ -101,32 +107,13 @@ func (engine *Engine) Initialize(ctx context.Context) error {
 		return err
 	}
 	engine.current = current
+	resolverError := engine.resolver.Clear()
 	if !current.Enabled {
-		return engine.resolver.Clear()
+		return resolverError
 	}
-	raw, err := os.ReadFile(engine.paths.Config)
-	if err != nil {
-		return engine.disableSafely("missing_config")
-	}
-	metadata, err := serviceconfig.Validate(raw)
-	if err != nil || metadata.SHA256 != current.ConfigSHA256 {
-		return engine.disableSafely("invalid_config")
-	}
-	if err := engine.supervisor.Validate(ctx, engine.paths.Config); err != nil {
-		return engine.disableSafely("sing_box_validation")
-	}
-	if err := engine.supervisor.Start(metadata.InterfaceName, metadata.TUNAddress, metadata.Controller); err != nil {
-		return engine.disableSafely("sing_box_start")
-	}
-	if err := engine.resolver.Apply(metadata); err != nil {
-		category := "resolver_apply"
-		var resolverError *ResolverError
-		if errors.As(err, &resolverError) {
-			category = resolverError.Code
-		}
-		return engine.disableSafely(category)
-	}
-	return nil
+	engine.current.Enabled = false
+	engine.current.LastExitCategory = ""
+	return errors.Join(resolverError, state.Write(engine.paths.State, engine.current))
 }
 
 func (engine *Engine) disableSafely(category string) error {
@@ -277,9 +264,9 @@ func (engine *Engine) Stop() (Status, error) {
 }
 
 // Shutdown releases resources owned by this daemon without changing the
-// persisted routing intent. A replacement daemon can therefore restore the
-// active configuration, while the current sing-box child never outlives its
-// supervisor during a service stop or update.
+// persisted routing intent, so the current sing-box child never outlives its
+// supervisor during a service stop or update. The next daemon starts with routing
+// stopped (see Initialize); TunnelBoard applies routing again after an update.
 func (engine *Engine) Shutdown() error {
 	engine.mutex.Lock()
 	defer engine.mutex.Unlock()

@@ -376,3 +376,67 @@ func TestShutdownStopsChildWithoutDiscardingPersistedRoutingIntent(t *testing.T)
 		t.Fatalf("daemon shutdown changed persisted routing intent: %#v", engine.current)
 	}
 }
+
+func TestInitializeNeverRestoresAnEarlierRoutingIntent(t *testing.T) {
+	directory := t.TempDir()
+	paths := Paths{
+		Config: filepath.Join(directory, "config.json"),
+		State:  filepath.Join(directory, "state.json"),
+	}
+	if err := os.WriteFile(paths.Config, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	previous := state.RoutingState{
+		Enabled:          true,
+		ConfigSHA256:     "previous",
+		LastExitCategory: "sing_box_exit",
+	}
+	if err := state.Write(paths.State, previous); err != nil {
+		t.Fatal(err)
+	}
+	child := &shutdownChild{}
+	manager := supervisor.New(
+		&shutdownRunner{child: child}, paths.Config, directory, "log", time.Second,
+	)
+	resolver := &fakeResolver{applied: true}
+	engine := New(paths, manager, resolver, "501")
+
+	if err := engine.Initialize(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	if manager.Running() || child.running {
+		t.Fatal("a restarted daemon started sing-box without an apply request")
+	}
+	if resolver.applied {
+		t.Fatal("a restarted daemon kept resolver state from before the restart")
+	}
+	stored, err := state.Read(paths.State)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.Enabled || stored.LastExitCategory != "" || stored.ConfigSHA256 != "previous" {
+		t.Fatalf("a restarted daemon did not record routing as stopped: %#v", stored)
+	}
+	if status := engine.Status(); status.RoutingState == "active" {
+		t.Fatalf("a restarted daemon reports active routing: %#v", status)
+	}
+}
+
+func TestInitializeKeepsAStoppedIntentStopped(t *testing.T) {
+	directory := t.TempDir()
+	paths := Paths{State: filepath.Join(directory, "state.json")}
+	resolver := &fakeResolver{applied: true}
+	engine := New(paths, supervisor.New(&shutdownRunner{child: &shutdownChild{}}, "config", directory, "log", time.Second), resolver, "501")
+
+	if err := engine.Initialize(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	if resolver.applied {
+		t.Fatal("initialization left resolver state active")
+	}
+	if _, err := os.Stat(paths.State); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a stopped intent was rewritten: %v", err)
+	}
+}

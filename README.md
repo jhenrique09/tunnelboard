@@ -307,6 +307,13 @@ managed resolver state without an automatic restart loop. Install this service
 update explicitly through the application; existing orphaned processes still need
 the administrator recovery described above.
 
+Routing Service 20 starts with routing stopped. It never restores the routing it
+had before the machine or the service restarted, and clears resolver state left
+from before; sing-box runs again only when TunnelBoard applies routing, which the
+desktop application does when it starts. Routes therefore never outlive the
+application that shows them. Install this update explicitly through the
+application.
+
 Every source-checkout launcher first runs the shared native-resource preparation
 step. It compiles Routing Service v1 with Go and stages the checksum-verified pinned
 sing-box under the ignored `native/routing-service/` directory. The step is skipped
