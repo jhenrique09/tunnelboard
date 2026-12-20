@@ -1243,6 +1243,9 @@ class TunnelBoardApplication:
                         observations[client.name], client
                     ),
                     "routes": [route.to_dict() for route in client_routes(client)],
+                    # Lets guided setup prefill the saved server instead of
+                    # sending "unchanged" for a field the operator never saw.
+                    "internal_dns": client.internal_dns,
                     "routes_pending_apply": client.name in pending_clients,
                     "favorite": client.favorite,
                     "group": client.group,

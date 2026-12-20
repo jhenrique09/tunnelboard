@@ -568,6 +568,11 @@ class ApiTestCase(unittest.IsolatedAsyncioTestCase):
         document = json.loads(self.config.read_text(encoding="utf-8"))
         beta = document["clients"][1]
         self.assertEqual(beta["internal_dns"], "192.0.2.53")
+        listed = {
+            item["id"]: item for item in (await self.client.get("/api/v1/vpns")).json()["items"]
+        }
+        self.assertEqual(listed["beta"]["internal_dns"], "192.0.2.53")
+        self.assertIsNone(listed["alpha"]["internal_dns"])
         self.assertEqual(beta["routes"], [{"type": "domain", "value": "app.example.com"}])
         self.assertEqual(beta["resource_setup"]["destination"]["port"], 443)
         self.assertEqual(beta["services"][0]["name"], "Operations portal")
