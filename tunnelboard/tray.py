@@ -1121,10 +1121,13 @@ class TrayPresentationController:
         on_action: Callable[[str, str], None],
         on_open_details: Callable[[str], None],
     ) -> None:
+        # Callers pass bound methods, which are new objects on every access:
+        # compare them by equality so an unchanged status poll does not rebuild
+        # (and, on some backends, destroy) an open menu.
         if (
             connections == self._connections
-            and on_action is self._connection_action
-            and on_open_details is self._open_details
+            and on_action == self._connection_action
+            and on_open_details == self._open_details
         ):
             return
         self._connections = connections
@@ -1135,6 +1138,9 @@ class TrayPresentationController:
 
     def _rebuild_menu(self) -> None:
         if self.icon is None:
+            return
+        if not self.is_idle():
+            # The exit flow hides the menu; _cancel_exit restores a fresh one.
             return
         self.create_menu()
         self.icon.menu = self.menu
@@ -1430,6 +1436,7 @@ class TrayPresentationController:
         if self.exit_animation is not None:
             self.exit_animation.stop(restore=True)
         if selected is not None:
+            self.create_menu()
             selected.menu = self.menu
         self._set_busy(False)
         self._refresh_icon()

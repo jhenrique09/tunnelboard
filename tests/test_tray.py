@@ -1337,3 +1337,56 @@ class TrayApplicationTestCase(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TrayMenuRebuildTestCase(unittest.TestCase):
+    class Owner:
+        def action(self, _target, _action):
+            return None
+
+        def details(self, _name):
+            return None
+
+    def presentation(self, scheduled):
+        presentation = TrayPresentationController(
+            lifecycle_adapter=SimpleNamespace(schedule=scheduled.append),
+            autostart=SimpleNamespace(enabled=lambda: False),
+        )
+        presentation.icon = SimpleNamespace(menu="menu", update_menu=lambda: None)
+        return presentation
+
+    def items(self, status="connected"):
+        return (
+            TrayConnectionMenuItem(
+                "customer-a", status, False, None, ("stop", "restart"), False
+            ),
+        )
+
+    def test_unchanged_connections_with_fresh_bound_methods_do_not_rebuild(self):
+        scheduled = []
+        presentation = self.presentation(scheduled)
+        owner = self.Owner()
+
+        presentation.set_connections(
+            self.items(), on_action=owner.action, on_open_details=owner.details
+        )
+        presentation.set_connections(
+            self.items(), on_action=owner.action, on_open_details=owner.details
+        )
+
+        self.assertEqual(len(scheduled), 1)
+
+    def test_a_rebuild_during_exit_keeps_the_menu_hidden(self):
+        scheduled = []
+        presentation = self.presentation(scheduled)
+        owner = self.Owner()
+        presentation._busy = True
+        presentation.icon.menu = None
+
+        presentation.set_connections(
+            self.items(), on_action=owner.action, on_open_details=owner.details
+        )
+        for callback in scheduled:
+            callback()
+
+        self.assertIsNone(presentation.icon.menu)
