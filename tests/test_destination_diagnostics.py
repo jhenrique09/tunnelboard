@@ -145,6 +145,19 @@ class RouteIntentInspectorTestCase(unittest.TestCase):
                 self.assertIs(result.client, self.alpha)
                 self.assertEqual(result.match, match)
 
+    def test_an_ip_literal_in_a_url_is_routed_by_address(self):
+        for value in ("http://10.10.0.5:8080/", "https://[2001:db8::5]/"):
+            with self.subTest(value=value):
+                inspector_settings = SimpleNamespace(
+                    clients=(
+                        client(subnets=("10.10.0.0/16", "2001:db8::/32")),
+                    )
+                )
+                result = self.inspector.inspect(
+                    inspector_settings, parse_destination(value)
+                )
+                self.assertEqual(result.match, "ip_route")
+
     def test_reports_final_direct_and_private_fallbacks(self):
         self.assertEqual(
             self.inspector.inspect(self.settings, parse_destination("public.example.net")).match,
@@ -337,6 +350,16 @@ class DestinationDiagnosticServiceTestCase(unittest.TestCase):
         self.assertEqual(result.owner_client, "customer-a")
         self.assertEqual(result.outcome, "degraded")
         self.assertEqual(result.primary_action.kind, "open_connection")
+
+    def test_an_ip_url_skips_every_dns_stage(self):
+        result = self.service().diagnose(
+            self.settings, self.selected, "http://10.20.0.5:8080/"
+        )
+        stages = {stage.id: stage for stage in result.stages}
+
+        self.assertEqual(stages["container_dns"].message_code, "diagnostics.stage.dns.not_needed")
+        self.assertEqual(stages["host_dns"].message_code, "diagnostics.stage.dns.not_needed")
+        self.assertEqual(result.outcome, "reachable")
 
     def test_portless_diagnosis_is_inconclusive_after_dns_and_ownership(self):
         result = self.service().diagnose(self.settings, self.selected, "service.example.com")

@@ -62,6 +62,19 @@ class DestinationSpec:
     def to_dict(self) -> dict[str, object]:
         return asdict(self)
 
+    @property
+    def host_is_address(self) -> bool:
+        """Whether the host is an IP literal, whatever form the input took.
+
+        ``input_kind`` records the input form: ``http://10.20.0.5:8080/`` is a
+        ``url`` whose host is an address, routed by CIDR and never resolved.
+        """
+        try:
+            ipaddress.ip_address(self.host)
+        except ValueError:
+            return False
+        return True
+
 
 @dataclass(frozen=True)
 class DiagnosticAction:
@@ -277,7 +290,7 @@ def _normalize_host(value: str) -> str:
 
 class DefaultRouteIntentInspector:
     def inspect(self, settings: Settings, destination: DestinationSpec) -> RouteOwnership:
-        if destination.input_kind != "ip":
+        if not destination.host_is_address:
             host = destination.host
             for client in settings.clients:
                 for alias in client.aliases:
@@ -550,7 +563,7 @@ class DestinationDiagnosticService:
             action = DiagnosticAction(
                 "open_route_editor",
                 selected.name,
-                "ip" if destination.input_kind == "ip" else "domain",
+                "ip" if destination.host_is_address else "domain",
                 destination.host,
             )
             stages.append(self._instant("configured_ownership", "failed", "diagnostics.stage.ownership.direct", {}, "configured", action))
@@ -589,7 +602,7 @@ class DestinationDiagnosticService:
             and provider_details.get("controller_ready") is True
             and provider_details.get("endpoint_ready") is True
         )
-        if destination.input_kind != "ip" and provider_details.get("resolver_warning_code"):
+        if not destination.host_is_address and provider_details.get("resolver_warning_code"):
             provider_ready = False
         if not provider_ready:
             stages.append(self._stage("host_routing_provider", "failed", "diagnostics.stage.provider.not_ready", {}, "installed", provider_started, DiagnosticAction("open_routing_setup")))
@@ -612,7 +625,7 @@ class DestinationDiagnosticService:
         stages.append(self._stage("connection", "passed", "diagnostics.stage.connection.ready", {"client": owner.name}, "observed", connection_started))
         self._check(cancellation, deadline)
 
-        if destination.input_kind != "ip":
+        if not destination.host_is_address:
             if owner.internal_dns:
                 dns_started = self.clock()
                 try:
@@ -648,7 +661,7 @@ class DestinationDiagnosticService:
         stages.append(self._stage("container_tcp", "passed", "diagnostics.stage.container_tcp.ready", {"port": destination.port}, "observed", container_tcp_started))
         self._check(cancellation, deadline)
 
-        if destination.input_kind != "ip":
+        if not destination.host_is_address:
             host_dns_started = self.clock()
             try:
                 host_dns = self.host.dns(destination.host, self._timeout(deadline))
