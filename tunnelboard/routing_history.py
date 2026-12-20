@@ -100,6 +100,7 @@ def canonical_snapshot(document: dict[str, object]) -> tuple[dict[str, Any], ...
                         "kind": route.type,
                         "value": route.value,
                         **({"alias": route.alias} if route.alias else {}),
+                        **({"origin": route.origin} if route.origin else {}),
                     }
                     for route in client.routes
                 ],

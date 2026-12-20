@@ -215,6 +215,7 @@ class RouteChangeReviewService:
                 {
                     "type": route["kind"], "value": route["value"],
                     **({"alias": route["alias"]} if route.get("alias") else {}),
+                    **({"origin": route["origin"]} if route.get("origin") else {}),
                 }
                 for route in historical["routes"]
             ]

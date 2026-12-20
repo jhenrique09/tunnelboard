@@ -450,6 +450,20 @@ opens a row's actions. Route entries persist an explicit type:
 {"type": "network", "value": "10.20.0.0/16"}
 ```
 
+A network route may also carry `"origin": "vpn"`, which marks it as a network the
+connection's own VPN offered and the operator accepted in review:
+
+```json
+{"type": "network", "value": "10.20.0.0/16", "origin": "vpn"}
+```
+
+`origin` is accepted only on `network` routes and only with the value `vpn`; a route
+without it was added by the operator. It never reaches the generated sing-box
+configuration, so a change that only affects `origin` needs no route activation.
+Editing a route in the route dialog makes it a route added by you. Every other route
+change, routing-history restore, export, and import keeps `origin` unchanged.
+`clients.example.json` stays an empty template, so it has no route example.
+
 Use only neutral example identifiers in tracked artifacts. Real profiles and every
 referenced certificate or key must remain below `clients/<client>/` and must never be
 forced into Git.

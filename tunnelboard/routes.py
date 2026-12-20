@@ -352,7 +352,13 @@ class RouteService:
             }
             if route.alias:
                 entry["alias"] = route.alias
-            if entry not in values:
+            # An equal stored route counts as present whatever its origin, so an
+            # existing route is never duplicated and its origin is left as it is.
+            if not any(
+                isinstance(existing, dict)
+                and {key: item for key, item in existing.items() if key != "origin"} == entry
+                for existing in values
+            ):
                 values.append(entry)
 
     @staticmethod
@@ -417,8 +423,15 @@ class RouteService:
                     ):
                         remaining.append(existing)
                     elif requested_network.subnet_of(existing_network):
+                        # The remaining pieces keep the source route's origin, so a
+                        # split never changes ownership semantics of what stays.
+                        origin = existing.get("origin")
                         remaining.extend(
-                            {"type": "network", "value": str(network)}
+                            {
+                                "type": "network",
+                                "value": str(network),
+                                **({"origin": origin} if origin is not None else {}),
+                            }
                             for network in existing_network.address_exclude(requested_network)
                         )
                 routes[:] = remaining

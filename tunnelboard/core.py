@@ -150,6 +150,11 @@ class ConfiguredRoute:
     type: str
     value: str
     alias: str | None = None
+    origin: str | None = None
+
+
+ROUTE_ORIGIN_VPN = "vpn"
+"""The only accepted ``origin``: a network route managed by the connection's VPN offer."""
 
 
 @dataclass(frozen=True)
@@ -692,7 +697,7 @@ def parse_clients(items: list[Any]) -> tuple[Client, ...]:
         for offset, raw_route in enumerate(route_items):
             route_label = f"{label}.routes[{offset}]"
             route = require_object(raw_route, route_label)
-            unsupported = set(route) - {"type", "value", "alias"}
+            unsupported = set(route) - {"type", "value", "alias", "origin"}
             if unsupported:
                 raise TunnelBoardError(
                     f"{route_label} contains unsupported fields: "
@@ -701,6 +706,13 @@ def parse_clients(items: list[Any]) -> tuple[Client, ...]:
             route_type = require_string(route.get("type"), f"{route_label}.type")
             route_value = require_string(route.get("value"), f"{route_label}.value")
             alias_value = route.get("alias")
+            origin_value = route.get("origin")
+            if "origin" in route and route_type != "network":
+                raise TunnelBoardError(
+                    f"{route_label}.origin is supported only for network routes"
+                )
+            if "origin" in route and origin_value != ROUTE_ORIGIN_VPN:
+                raise TunnelBoardError(f"{route_label}.origin must be {ROUTE_ORIGIN_VPN}")
             if route_type == "domain":
                 if alias_value is not None:
                     raise TunnelBoardError(f"{route_label}.alias is supported only for IP routes")
@@ -750,7 +762,9 @@ def parse_clients(items: list[Any]) -> tuple[Client, ...]:
             except ValueError as error:
                 raise TunnelBoardError(f"invalid {route_label}.value: {error}") from error
             subnets.append(subnet)
-            configured_routes.append(ConfiguredRoute("network", str(subnet)))
+            configured_routes.append(
+                ConfiguredRoute("network", str(subnet), None, origin_value)
+            )
 
         domains = tuple(parsed_domains)
         if len(domains) != len(set(domains)):
