@@ -225,7 +225,7 @@ describe('authPrompt', () => {
 
   it('preserves gateway prompts for typed challenges', () => {
     expect(authPrompt(challenge('otp', 'driver.auth.otp_required'))).toBe(
-      'The gateway is asking for a one-time code'
+      'Waiting for a one-time code'
     );
   });
 });
