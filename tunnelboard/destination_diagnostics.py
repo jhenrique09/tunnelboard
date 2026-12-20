@@ -364,8 +364,9 @@ class DefaultSocksProbe:
             raise TunnelBoardError("Container DNS query failed") from failures[0]
         unique_addresses = tuple(dict.fromkeys(addresses))
         unique_cnames = tuple(dict.fromkeys(cnames))[:MAX_CNAME_RESULTS]
+        # A CNAME chain that ends without an address cannot be connected to.
         return DnsProbeResult(
-            "answered" if unique_addresses or unique_cnames else "no_records",
+            "answered" if unique_addresses else "no_records",
             len(unique_addresses),
             unique_cnames,
         )

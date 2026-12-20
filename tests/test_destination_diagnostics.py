@@ -122,6 +122,47 @@ class NetworkProbeTestCase(unittest.TestCase):
         self.assertEqual(aliases, ["canonical.example.com"])
 
 
+class DnsAnswerTestCase(unittest.TestCase):
+    name = b"\x07service\x07example\x03com\x00"
+
+    def response(self, flags, answers=b"", count=0):
+        header = struct.pack("!HHHHHH", 7, flags, 1, count, 0, 0)
+        return header + self.name + struct.pack("!HH", 1, 1) + answers
+
+    def test_nxdomain_is_an_empty_answer_not_a_failure(self):
+        from tunnelboard.network_probes import parse_dns_response
+
+        self.assertEqual(parse_dns_response(self.response(0x8183), 7), ([], []))
+        with self.assertRaisesRegex(TunnelBoardError, "response code 2"):
+            parse_dns_response(self.response(0x8182), 7)
+
+    def test_a_malformed_label_is_a_typed_dns_error(self):
+        from tunnelboard.network_probes import parse_dns_response
+
+        bad = b"\x03\xff\xfe\xfd\x00"
+        answer = b"\xc0\x0c" + struct.pack("!HHIH", 5, 1, 60, len(bad)) + bad
+        with self.assertRaisesRegex(TunnelBoardError, "DNS name is invalid"):
+            parse_dns_response(self.response(0x8180, answer, 1), 7)
+
+    def test_an_invalid_socks_hostname_is_a_typed_error(self):
+        stream = FakeSocket(b"\x05\x00")
+        with patch("tunnelboard.network_probes.socket.create_connection", return_value=stream):
+            with self.assertRaisesRegex(TunnelBoardError, "hostname is invalid"):
+                socks5_connect(1081, "a" * 64 + ".example.com", 443, timeout=1)
+
+    def test_a_cname_without_addresses_is_not_an_answer(self):
+        from tunnelboard.destination_diagnostics import DefaultSocksProbe
+
+        with patch(
+            "tunnelboard.destination_diagnostics.dns_query_via_socks_endpoint",
+            return_value=([], ["canonical.example.com"]),
+        ):
+            result = DefaultSocksProbe().dns(client(), "service.example.com", 1)
+
+        self.assertEqual(result.category, "no_records")
+        self.assertEqual(result.cnames, ("canonical.example.com",))
+
+
 class RouteIntentInspectorTestCase(unittest.TestCase):
     def setUp(self):
         self.alpha = client(
