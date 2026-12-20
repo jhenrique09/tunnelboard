@@ -53,6 +53,16 @@ class NativePackageMetadataTestCase(unittest.TestCase):
         with self.assertRaisesRegex(TunnelBoardError, "stable semantic version"):
             windows_package_version("1.2.3-rc.1", unsigned=False)
 
+    def test_hyphenated_prerelease_and_build_identifiers_are_valid_linux_versions(self):
+        for version in ("1.2.0-rc-1", "1.2.0-rc.1+build-7"):
+            with self.subTest(version=version):
+                rpm = rpm_package_version(version)
+                deb = debian_package_version(version)
+                self.assertNotIn("-", rpm)
+                self.assertNotIn("-", deb)
+                self.assertEqual(rpm, deb)
+        self.assertEqual(rpm_package_version("1.2.0-rc-1"), "1.2.0~rc.1")
+
     def test_formats_are_strictly_bound_to_native_targets(self):
         self.assertEqual(package_architecture("linux-x86_64", "deb"), "amd64")
         self.assertEqual(package_architecture("linux-arm64", "rpm"), "aarch64")
@@ -834,3 +844,47 @@ class RpmSignatureVerificationTestCase(unittest.TestCase):
 
         with self.assertRaisesRegex(TunnelBoardError, "exactly one signing key"):
             self.verify(runner)
+
+
+class RpmArtifactPublicationTestCase(unittest.TestCase):
+    def test_a_package_that_fails_validation_never_reaches_the_output(self):
+        import tunnelboard.native_packages as native
+
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary) / "out"
+            output.mkdir()
+
+            def run_checked(arguments, *, cwd, environment=None):
+                if "-bb" in arguments:
+                    top = Path(arguments[arguments.index("--define") + 1].split(" ", 1)[1])
+                    built = top / "RPMS/x86_64/tunnelboard-1.2.3-1.x86_64.rpm"
+                    built.parent.mkdir(parents=True)
+                    built.write_bytes(b"rpm")
+
+            def run_captured(arguments, *, cwd):
+                if "--requires" in arguments:
+                    return "libtiff.so.6(LIBTIFF_4.0)(64bit)\n"
+                return ""
+
+            with (
+                patch.object(native.shutil, "which", return_value="/usr/bin/tool"),
+                patch.object(native, "stage_linux_tree", return_value=[]),
+                patch.object(native, "_linux_metadata_checks"),
+                patch.object(native, "_source_archive", return_value=Path("source.tar.gz")),
+                patch.object(native, "validate_rpm_payload_digests"),
+                patch.object(native, "run_checked", side_effect=run_checked),
+                patch.object(native, "run_captured", side_effect=run_captured),
+                patch.object(native, "RPM_PRIVATE_SYMBOL_REQUIRES", r"libtiff.*"),
+            ):
+                with self.assertRaisesRegex(TunnelBoardError, "private bundled library"):
+                    native.build_rpm(
+                        root=ROOT,
+                        bundle=Path(temporary) / "bundle",
+                        output_directory=output,
+                        version="1.2.3",
+                        target="linux-x86_64",
+                        source_commit="0" * 40,
+                        unsigned=True,
+                    )
+
+            self.assertEqual(list(output.iterdir()), [])

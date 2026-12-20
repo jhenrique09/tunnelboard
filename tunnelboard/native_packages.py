@@ -165,24 +165,28 @@ def semantic_version(value: str) -> re.Match[str]:
     return match
 
 
-def debian_package_version(value: str) -> str:
+def linux_package_version(value: str) -> str:
+    """Map a semantic version onto a version valid for both dpkg and RPM.
+
+    ``~`` sorts a prerelease before its release in both. Neither an RPM
+    Version nor a Debian upstream version without a revision may contain
+    ``-``, which semantic identifiers allow, so it becomes ``.``.
+    """
     match = semantic_version(value)
     result = ".".join(match.group(name) for name in ("major", "minor", "patch"))
     if match.group("prerelease"):
-        result += "~" + match.group("prerelease")
+        result += "~" + match.group("prerelease").replace("-", ".")
     if match.group("build"):
-        result += "+" + match.group("build")
+        result += "+" + match.group("build").replace("-", ".")
     return result
+
+
+def debian_package_version(value: str) -> str:
+    return linux_package_version(value)
 
 
 def rpm_package_version(value: str) -> str:
-    match = semantic_version(value)
-    result = ".".join(match.group(name) for name in ("major", "minor", "patch"))
-    if match.group("prerelease"):
-        result += "~" + match.group("prerelease")
-    if match.group("build"):
-        result += "+" + match.group("build")
-    return result
+    return linux_package_version(value)
 
 
 def windows_package_version(value: str, *, unsigned: bool) -> str:
@@ -791,10 +795,12 @@ def build_rpm(
         built = sorted((top / "RPMS").rglob("tunnelboard-*.rpm"))
         if len(built) != 1:
             raise TunnelBoardError("RPM build did not produce exactly one binary package")
-        artifact = output_directory / (
+        # Validate and sign the package where rpmbuild left it; only a package
+        # that passed every check is moved to its published name.
+        artifact = built[0]
+        published = output_directory / (
             f"tunnelboard-{rpm_package_version(version)}-1.{architecture}.rpm"
         )
-        shutil.copy2(built[0], artifact)
         digest_inventory = run_captured(
             [
                 rpm,
@@ -838,9 +844,10 @@ def build_rpm(
         run_checked([rpm, "-K", str(artifact)], cwd=root)
         if signed:
             verify_rpm_signature(rpm=rpm, artifact=artifact, signer=signer, root=root)
+        os.replace(artifact, published)
     return NativePackageResult(
         "rpm",
-        artifact,
+        published,
         architecture,
         rpm_package_version(version),
         signed,
