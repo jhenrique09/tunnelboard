@@ -61,8 +61,8 @@ line by line: what is dropped stays in the file as a comment.
   fails and OpenVPN treats that as fatal. The container is the sandbox.
 - `daemon`, `log`, `status`, every `management-*`: the driver supervises the process
   and owns the control channel.
-- `up`, `down`, `tls-verify`, `client-connect`, `script-security` and the rest of the
-  imported script hooks: a profile that arrives from outside must not be able to run
+- `up`, `down`, `tls-verify`, `client-connect`, `script-security`, OpenVPN 2.7's
+  `dns-updown`, and the rest of the imported script hooks: a profile that arrives from outside must not be able to run
   a program. The derived profile enables only the image-owned `tunnelboard-dns-hook`,
   which validates DNS addresses exposed by OpenVPN and changes only the isolated
   container resolver. Compose mounts that file from the private generated tree as

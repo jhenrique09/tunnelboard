@@ -121,6 +121,8 @@ class RuntimeProfileTest(unittest.TestCase):
             "plugin /tunnelboard/config/SECURITY_TEST_SENTINEL.so",
             "iproute /tunnelboard/config/SECURITY_TEST_SENTINEL",
             "tls-crypt-v2-verify /tunnelboard/config/SECURITY_TEST_SENTINEL",
+            "dns-updown /tunnelboard/config/SECURITY_TEST_SENTINEL",
+            "client-crresponse /tunnelboard/config/SECURITY_TEST_SENTINEL",
             "pkcs11-providers /tunnelboard/config/SECURITY_TEST_SENTINEL.so",
             "setenv PYTHONPATH /tunnelboard/config",
         )
@@ -146,7 +148,7 @@ class RuntimeProfileTest(unittest.TestCase):
             self.assertIn(directive, rendered_profile(ROUTED_PROFILE + directive + "\n").splitlines())
 
     def test_option_prefix_cannot_bypass_driver_owned_directives(self):
-        for directive in ("up", "route-up", "config", "plugin", "management"):
+        for directive in ("up", "route-up", "dns-updown", "config", "plugin", "management"):
             for prefix in ("--", "setenv opt ", "--setenv opt "):
                 with self.subTest(directive=directive, prefix=prefix):
                     option = f"{prefix}{directive} SECURITY_TEST_SENTINEL"
