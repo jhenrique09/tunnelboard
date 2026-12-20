@@ -320,7 +320,7 @@ class IntegratedWebServerTestCase(unittest.TestCase):
             root / "packaging/licenses/THIRD_PARTY_NOTICES.txt"
         ).read_text(encoding="utf-8")
 
-        self.assertEqual(package["dependencies"]["@lucide/svelte"], "1.33.0")
+        self.assertEqual(package["dependencies"]["@lucide/svelte"], "1.94.0")
         self.assertIn("from '@lucide/svelte'", sources)
         self.assertNotIn("<svg", sources)
         self.assertNotIn(">×</button>", sources)
