@@ -1070,6 +1070,22 @@ class TunnelBoardTestCase(unittest.TestCase):
         with self.assertRaisesRegex(vpn.TunnelBoardError, "HTTPS URL"):
             self.write_config(data)
 
+    def test_resolver_and_listener_addresses_are_validated_strictly(self):
+        for value, message in (
+            ("https://1.1.1.1:70000/dns-query", "invalid port"),
+            ("https://dns.example.com/dns-query", "by IP address"),
+        ):
+            with self.subTest(value=value), self.assertRaisesRegex(vpn.TunnelBoardError, message):
+                vpn.parse_public_dns(value)
+        self.assertEqual(
+            vpn.parse_public_dns("https://[2606:4700:4700::1111]:443/dns-query"),
+            "https://[2606:4700:4700::1111]:443/dns-query",
+        )
+        for value in ("127.0.0.1:9_090", "127.0.0.1: 9090", "127.0.0.1:+90", "127.0.0.1:９０９０"):
+            with self.subTest(value=value), self.assertRaisesRegex(vpn.TunnelBoardError, "invalid port"):
+                vpn.parse_host_port(value, "sing_box.clash_api")
+        self.assertEqual(vpn.parse_host_port("127.0.0.1:9090", "sing_box.clash_api"), "127.0.0.1:9090")
+
 
 
 class RunProcessTimeoutTestCase(unittest.TestCase):

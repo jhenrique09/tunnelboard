@@ -386,6 +386,19 @@ def parse_public_dns(value: Any) -> str:
         raise TunnelBoardError("sing_box.public_dns must be an HTTPS URL without credentials")
     if parsed.query or parsed.fragment:
         raise TunnelBoardError("sing_box.public_dns must not contain a query or fragment")
+    try:
+        parsed.port
+    except ValueError as error:
+        raise TunnelBoardError("sing_box.public_dns has an invalid port") from error
+    try:
+        ipaddress.ip_address(parsed.hostname)
+    except ValueError as error:
+        # The public resolver is what resolves names; naming it by hostname would
+        # need another resolver just to find it.
+        raise TunnelBoardError(
+            "sing_box.public_dns must name its server by IP address, for example "
+            "https://1.1.1.1/dns-query"
+        ) from error
     return url
 
 
@@ -394,10 +407,10 @@ def parse_host_port(value: Any, label: str) -> str:
     host, separator, port_text = raw.rpartition(":")
     if not separator or host not in {"127.0.0.1", "localhost"}:
         raise TunnelBoardError(f"{label} must bind to 127.0.0.1 or localhost")
-    try:
-        port = int(port_text)
-    except ValueError as error:
-        raise TunnelBoardError(f"{label} has an invalid port") from error
+    # int() would also accept " 9090", "+90" and "9_090".
+    if not (port_text.isascii() and port_text.isdigit()):
+        raise TunnelBoardError(f"{label} has an invalid port")
+    port = int(port_text)
     if not 1 <= port <= 65535:
         raise TunnelBoardError(f"{label} port must be between 1 and 65535")
     return raw
