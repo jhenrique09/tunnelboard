@@ -1,8 +1,16 @@
 // SPDX-FileCopyrightText: 2026 José Henrique
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { ApiError, type ApplicationTransport, type OperationName, type OperationPayload } from './transport';
+import {
+  ApiError,
+  type ApplicationTransport,
+  type OperationName,
+  type OperationPayload,
+  type SavedFileContent
+} from './transport';
+import { saveBrowserFile } from './httpTransport';
 import { t } from '#lib/i18n.ts';
+import type { DesktopWindowPlatform } from './types';
 import { OperatorError } from '#lib/userError.ts';
 
 interface BridgeEnvelope<T> {
@@ -18,6 +26,7 @@ interface BridgeEnvelope<T> {
 
 interface DesktopBridgeApi {
   read_clipboard(token: string, correlation: string): Promise<BridgeEnvelope<{ text: string | null }>>;
+  write_clipboard(token: string, correlation: string, text: string): Promise<BridgeEnvelope<{ written: boolean }>>;
   handshake(correlation: string): Promise<BridgeEnvelope<{ token: string }>>;
   open_external(token: string, correlation: string, url: string): Promise<BridgeEnvelope<{ opened: boolean }>>;
   save_connection_archive(token: string, correlation: string, filename: string, content: string): Promise<BridgeEnvelope<{ saved: boolean }>>;
@@ -33,6 +42,7 @@ interface DesktopBridgeApi {
 }
 
 const CHUNK_SIZE = 192 * 1024;
+const CONNECTION_ARCHIVE_NAME = 'tunnelboard-connections.json';
 const BRIDGE_READY_TIMEOUT_MS = 10_000;
 
 export interface DesktopBootstrap {
@@ -101,7 +111,22 @@ export class PyWebViewTransport implements ApplicationTransport {
     }
   }
 
-  async saveFile(filename: string, content: string): Promise<boolean> {
+  async writeClipboardText(text: string): Promise<void> {
+    const result = unwrap(await this.desktop.api.write_clipboard(this.desktop.token, correlation(), text));
+    // Platforms without a native writer leave the copy to the web view.
+    if (!result.written) await navigator.clipboard.writeText(text);
+  }
+
+  async openExternal(url: string): Promise<void> {
+    unwrap(await this.desktop.api.open_external(this.desktop.token, correlation(), url));
+  }
+
+  async saveFile(filename: string, content: SavedFileContent, contentType?: string): Promise<boolean> {
+    // The native save dialog accepts only the connection archive; other files keep
+    // the web view's own download handling.
+    if (filename !== CONNECTION_ARCHIVE_NAME || typeof content !== 'string') {
+      return saveBrowserFile(filename, content, contentType);
+    }
     return unwrap(
       await this.desktop.api.save_connection_archive(
         this.desktop.token,
@@ -152,10 +177,7 @@ export function resolveDesktopBootstrap(): Promise<DesktopBootstrap | null> {
   const current = desktopBootstrap();
   if (current) return Promise.resolve(current);
   if (bootstrapPromise) return bootstrapPromise;
-  const desktopRequested =
-    new URLSearchParams(window.location.search).get('tunnelboard_transport') === 'pywebview' ||
-    window.location.hash.includes('tunnelboard_transport=pywebview');
-  if (!desktopRequested) return Promise.resolve(null);
+  if (!desktopTransportRequested()) return Promise.resolve(null);
   bootstrapPromise = new Promise((resolve, reject) => {
     let connecting = false;
     let timeout: number | undefined;
@@ -194,11 +216,25 @@ export function resolveDesktopBootstrap(): Promise<DesktopBootstrap | null> {
   return bootstrapPromise;
 }
 
-export async function openExternalUrl(url: string): Promise<boolean> {
-  const desktop = await resolveDesktopBootstrap();
-  if (!desktop) return false;
-  unwrap(await desktop.api.open_external(desktop.token, correlation(), url));
-  return true;
+/** Whether the page was opened by the desktop shell, decided before the bridge is ready. */
+export function desktopTransportRequested(): boolean {
+  return typeof window !== 'undefined' && (
+    new URLSearchParams(window.location.search).get('tunnelboard_transport') === 'pywebview' ||
+    window.location.hash.includes('tunnelboard_transport=pywebview')
+  );
+}
+
+/**
+ * Window controls the desktop shell reported earlier in this document, so the title
+ * bar can render before the system information request returns.
+ */
+export function rememberedDesktopWindowControls(): { enabled: true; platform: DesktopWindowPlatform } | null {
+  const platform = typeof window !== 'undefined' ? window.__TUNNELBOARD_WINDOW_PLATFORM__ : undefined;
+  return desktopTransportRequested() && platform ? { enabled: true, platform } : null;
+}
+
+export function rememberDesktopWindowPlatform(platform: DesktopWindowPlatform) {
+  window.__TUNNELBOARD_WINDOW_PLATFORM__ = platform;
 }
 
 export { bytesToBase64, correlation, unwrap };

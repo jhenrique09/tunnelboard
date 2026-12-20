@@ -3,7 +3,6 @@
 
 import type { TunnelBoardClient } from '#lib/api/client.ts';
 import type { FavoriteService, FavoriteServiceInput, VpnSummary } from '#lib/api/types.ts';
-import { openExternalUrl } from '#lib/api/pywebviewTransport.ts';
 import type { ConnectionActions, FavoriteServiceCommand, LifecycleAction } from '#lib/connectionActions.ts';
 import { formatMessage, t, type MessageId } from '#lib/i18n.ts';
 import { userFacingError } from '#lib/userError.ts';
@@ -125,11 +124,11 @@ export class ConnectionController implements ConnectionActions {
     try {
       const result = await this.client.favoriteServiceAction(vpn.id, service.id, action);
       if (result.action === 'copy') {
-        await navigator.clipboard.writeText(result.value);
+        await this.client.writeClipboardText(result.value);
         this.dashboard.noticeTitle = t('services_copy');
         this.dashboard.notice = t('services_copied');
-      } else if (!(await openExternalUrl(result.value))) {
-        window.open(result.value, '_blank', 'noopener,noreferrer');
+      } else {
+        await this.client.openExternal(result.value);
       }
     } catch (reason) {
       this.dashboard.setFailure(userFacingError(reason, t('services_action_failed')));

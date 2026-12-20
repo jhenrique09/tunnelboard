@@ -71,7 +71,7 @@
     if (!revealedKey) return;
     error = '';
     try {
-      await navigator.clipboard.writeText(revealedKey);
+      await client.writeClipboardText(revealedKey);
       keyCopied = true;
     } catch {
       keyCopied = false;

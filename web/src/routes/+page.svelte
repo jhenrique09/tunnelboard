@@ -22,7 +22,6 @@
   import ConnectionsWorkspace from '#lib/components/ConnectionsWorkspace.svelte';
   import WorkspaceBar from '#lib/components/WorkspaceBar.svelte';
   import OperationProgressBanner from '#lib/components/OperationProgressBanner.svelte';
-  import { openExternalUrl } from '#lib/api/pywebviewTransport.ts';
   import { userFacingError } from '#lib/userError.ts';
   import { credentialSaveNotices } from '#lib/vpnTypes.ts';
   import { applyLocale, formatMessage, formatPlural, t, type MessageId } from '#lib/i18n.ts';
@@ -60,12 +59,7 @@
     }
   });
   let rememberedWindowControls = $state<SystemInfo['window_controls'] | null>(
-    typeof window !== 'undefined' &&
-    (window.location.hash.includes('tunnelboard_transport=pywebview') ||
-      new URLSearchParams(window.location.search).get('tunnelboard_transport') === 'pywebview') &&
-    window.__TUNNELBOARD_WINDOW_PLATFORM__
-      ? { enabled: true, platform: window.__TUNNELBOARD_WINDOW_PLATFORM__ }
-      : null
+    typeof window !== 'undefined' ? client.rememberedWindowControls() : null
   );
   initializeTheme();
   const settings = new ApplicationSettings(dashboard, statusSync, dialogs, client);
@@ -81,15 +75,9 @@
     const anchor = event.target instanceof Element
       ? event.target.closest<HTMLAnchorElement>('a[target="_blank"]')
       : null;
-    if (!anchor?.href) return;
-    const desktopRequested =
-      new URLSearchParams(window.location.search).get('tunnelboard_transport') === 'pywebview' ||
-      window.location.hash.includes('tunnelboard_transport=pywebview');
-    if (!desktopRequested) {
-      return;
-    }
+    if (!anchor?.href || !client.opensLinksExternally()) return;
     event.preventDefault();
-    void openExternalUrl(anchor.href);
+    void client.openExternal(anchor.href).catch(() => undefined);
   }
 
   const windowControls = $derived(
@@ -141,7 +129,7 @@
       dashboard.systemInfo = nextSystemInfo;
       if (nextSystemInfo.window_controls.enabled && nextSystemInfo.window_controls.platform) {
         rememberedWindowControls = nextSystemInfo.window_controls;
-        window.__TUNNELBOARD_WINDOW_PLATFORM__ = nextSystemInfo.window_controls.platform;
+        client.rememberWindowControls(nextSystemInfo.window_controls);
       }
       const sequence = dashboard.beginSnapshot();
       const [nextPrerequisites, vpnSnapshot, nextDrivers, nextHostTun, nextRouteStatus] = await Promise.all([

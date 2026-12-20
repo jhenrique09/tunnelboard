@@ -7,7 +7,8 @@ import {
   type ApplicationTransport,
   type LegacyTransport,
   type OperationName,
-  type OperationPayload
+  type OperationPayload,
+  type SavedFileContent
 } from './transport';
 
 type HttpRequest = { path: string; init?: RequestInit };
@@ -129,9 +130,14 @@ export function httpRequest(
   }
 }
 
-export async function saveBrowserFile(filename: string, content: string): Promise<boolean> {
+export async function saveBrowserFile(
+  filename: string,
+  content: SavedFileContent,
+  contentType = 'application/json'
+): Promise<boolean> {
   if (typeof document === 'undefined') return false;
-  const url = URL.createObjectURL(new Blob([content], { type: 'application/json' }));
+  const part = typeof content === 'string' ? content : content.slice().buffer;
+  const url = URL.createObjectURL(new Blob([part], { type: contentType }));
   const link = document.createElement('a');
   link.href = url;
   link.download = filename;
@@ -166,11 +172,28 @@ function withoutServiceReference(payload: OperationPayload): OperationPayload {
   return body;
 }
 
+/** Clipboard and link handling shared by the browser transports. */
+export function writeBrowserClipboard(text: string): Promise<void> {
+  return navigator.clipboard.writeText(text);
+}
+
+export async function openBrowserLink(url: string): Promise<void> {
+  window.open(url, '_blank', 'noopener,noreferrer');
+}
+
 export class HttpTransport implements ApplicationTransport, LegacyTransport {
   private csrfToken: string | null = null;
 
   readClipboardText(): Promise<string> {
     return navigator.clipboard.readText();
+  }
+
+  writeClipboardText(text: string): Promise<void> {
+    return writeBrowserClipboard(text);
+  }
+
+  openExternal(url: string): Promise<void> {
+    return openBrowserLink(url);
   }
 
   async request<T>(operation: OperationName, payload: OperationPayload = {}): Promise<T> {
@@ -209,8 +232,8 @@ export class HttpTransport implements ApplicationTransport, LegacyTransport {
     return body as T;
   }
 
-  saveFile(filename: string, content: string): Promise<boolean> {
-    return saveBrowserFile(filename, content);
+  saveFile(filename: string, content: SavedFileContent, contentType?: string): Promise<boolean> {
+    return saveBrowserFile(filename, content, contentType);
   }
 }
 
@@ -221,12 +244,20 @@ export class LegacyTransportAdapter implements ApplicationTransport {
     return navigator.clipboard.readText();
   }
 
+  writeClipboardText(text: string): Promise<void> {
+    return writeBrowserClipboard(text);
+  }
+
+  openExternal(url: string): Promise<void> {
+    return openBrowserLink(url);
+  }
+
   request<T>(operation: OperationName, payload: OperationPayload = {}): Promise<T> {
     const request = httpRequest(operation, payload);
     return this.legacy.send<T>(request.path, request.init);
   }
 
-  saveFile(filename: string, content: string): Promise<boolean> {
-    return saveBrowserFile(filename, content);
+  saveFile(filename: string, content: SavedFileContent, contentType?: string): Promise<boolean> {
+    return saveBrowserFile(filename, content, contentType);
   }
 }

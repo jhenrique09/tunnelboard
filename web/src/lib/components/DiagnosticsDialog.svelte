@@ -242,16 +242,18 @@
     if (guidedResult) onaction?.(action, guidedResult);
   }
 
-  function downloadResponse() {
+  async function downloadResponse() {
     if (!result?.download_base64) return;
     const bytes = Uint8Array.from(atob(result.download_base64), (character) => character.charCodeAt(0));
-    const blob = new Blob([bytes], { type: result.content_type ?? 'application/octet-stream' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = result.download_name ?? 'response.bin';
-    link.click();
-    URL.revokeObjectURL(url);
+    try {
+      await client.saveFile(
+        result.download_name ?? 'response.bin',
+        bytes,
+        result.content_type ?? 'application/octet-stream'
+      );
+    } catch (reason) {
+      error = userFacingError(reason, t('diagnostics_command_failed'));
+    }
   }
 
   function close() {
