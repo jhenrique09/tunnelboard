@@ -1,0 +1,467 @@
+// SPDX-FileCopyrightText: 2026 José Henrique
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package unavailable
+
+import (
+	"bufio"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	serviceconfig "github.com/jhenrique09/tunnelboard/routing-service/internal/config"
+)
+
+type selection struct{ selector, member string }
+
+type fakeController struct {
+	mutex   sync.Mutex
+	calls   []selection
+	failing map[string]bool
+}
+
+func (controller *fakeController) Select(_, selector, member string) error {
+	controller.mutex.Lock()
+	defer controller.mutex.Unlock()
+	if controller.failing[selector] {
+		return errors.New("controller unavailable")
+	}
+	controller.calls = append(controller.calls, selection{selector, member})
+	return nil
+}
+
+func (controller *fakeController) take() []selection {
+	controller.mutex.Lock()
+	defer controller.mutex.Unlock()
+	calls := controller.calls
+	controller.calls = nil
+	return calls
+}
+
+type clock struct {
+	mutex sync.Mutex
+	value time.Time
+}
+
+func (current *clock) now() time.Time {
+	current.mutex.Lock()
+	defer current.mutex.Unlock()
+	return current.value
+}
+
+func (current *clock) advance(duration time.Duration) {
+	current.mutex.Lock()
+	defer current.mutex.Unlock()
+	current.value = current.value.Add(duration)
+}
+
+func fixtureMetadata(t *testing.T) serviceconfig.Metadata {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("..", "..", "testdata", "conformance", "accepted", "generated-unavailable-page.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	metadata, err := serviceconfig.Validate(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	metadata.UnavailablePage = "127.0.0.1:0"
+	return metadata
+}
+
+func newManager(t *testing.T) (*Manager, *fakeController, *clock) {
+	t.Helper()
+	controller := &fakeController{failing: map[string]bool{}}
+	manager := NewManager(filepath.Join(t.TempDir(), "unavailable-page"), controller)
+	current := &clock{value: time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)}
+	manager.now = current.now
+	manager.authority.now = current.now
+	manager.logf = func(string, ...any) {}
+	t.Cleanup(manager.Deactivate)
+	return manager, controller, current
+}
+
+func lease(t *testing.T, manager *Manager, document string) Status {
+	t.Helper()
+	status, err := manager.UpdateLease([]byte(document))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return status
+}
+
+func contains(calls []selection, wanted selection) bool {
+	for _, call := range calls {
+		if call == wanted {
+			return true
+		}
+	}
+	return false
+}
+
+// connect performs a SOCKS5 CONNECT and returns the reply code.
+func connect(t *testing.T, address, host string, port int) (net.Conn, byte) {
+	t.Helper()
+	connection, err := net.DialTimeout("tcp", address, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = connection.SetDeadline(time.Now().Add(5 * time.Second))
+	if _, err := connection.Write([]byte{5, 1, 0}); err != nil {
+		t.Fatal(err)
+	}
+	greeting := make([]byte, 2)
+	if _, err := io.ReadFull(connection, greeting); err != nil || greeting[1] != 0 {
+		t.Fatalf("greeting failed: %v %v", greeting, err)
+	}
+	request := []byte{5, 1, 0}
+	if address, err := netip.ParseAddr(host); err == nil && address.Is4() {
+		raw := address.As4()
+		request = append(append(request, 1), raw[:]...)
+	} else {
+		request = append(append(request, 3, byte(len(host))), host...)
+	}
+	request = binary.BigEndian.AppendUint16(request, uint16(port))
+	if _, err := connection.Write(request); err != nil {
+		t.Fatal(err)
+	}
+	reply := make([]byte, 10)
+	if _, err := io.ReadFull(connection, reply); err != nil {
+		t.Fatal(err)
+	}
+	return connection, reply[1]
+}
+
+func get(t *testing.T, stream io.ReadWriter, method, host, accept string) *http.Response {
+	t.Helper()
+	request, _ := http.NewRequest(method, "http://"+host+"/path?q=1", nil)
+	if accept != "" {
+		request.Header.Set("Accept", accept)
+	}
+	if err := request.Write(stream); err != nil {
+		t.Fatal(err)
+	}
+	response, err := http.ReadResponse(bufio.NewReader(stream), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return response
+}
+
+func TestLeaseAcceptsOnlyTheDocumentedShape(t *testing.T) {
+	now := time.Now()
+	valid := `{"ttl_seconds":30,"locale":"pt-BR","https":true,"parked":{"vpn-customer-a":"code_required"}}`
+	parsed, err := ParseLease([]byte(valid), now)
+	if err != nil || parsed.Parked["vpn-customer-a"] != "code_required" || parsed.Locale != "pt-BR" || !parsed.HTTPS || !parsed.Expires.Equal(now.Add(30*time.Second)) {
+		t.Fatalf("valid lease rejected: %#v %v", parsed, err)
+	}
+	for _, document := range []string{
+		`{"ttl_seconds":30,"locale":"pt-BR","https":true}`,
+		`{"ttl_seconds":4,"locale":"en","https":false,"parked":{}}`,
+		`{"ttl_seconds":121,"locale":"en","https":false,"parked":{}}`,
+		`{"ttl_seconds":30,"locale":"fr","https":false,"parked":{}}`,
+		`{"ttl_seconds":30,"locale":"en","https":false,"parked":{"socks-customer-a":"stopped"}}`,
+		`{"ttl_seconds":30,"locale":"en","https":false,"parked":{"vpn-customer-a":"<script>"}}`,
+		`{"ttl_seconds":30,"locale":"en","https":false,"parked":{},"extra":1}`,
+		`{"ttl_seconds":30,"locale":"en","https":false,"parked":{}} {}`,
+	} {
+		if _, err := ParseLease([]byte(document), now); err == nil {
+			t.Fatalf("invalid lease accepted: %s", document)
+		}
+	}
+}
+
+func TestActivationHoldsEverySelectorOnItsConnection(t *testing.T) {
+	manager, controller, _ := newManager(t)
+	manager.Activate(fixtureMetadata(t))
+	calls := controller.take()
+	if len(calls) != 2 || !contains(calls, selection{"vpn-customer-a", "socks-customer-a"}) || !contains(calls, selection{"vpn-customer-b", "socks-customer-b"}) {
+		t.Fatalf("activation must reset the cached selection: %#v", calls)
+	}
+	status := manager.Status()
+	if status.State != "listening" || status.Address == "" || len(status.Parked) != 0 {
+		t.Fatalf("unexpected status: %#v", status)
+	}
+	connection, code := connect(t, status.Address, "internal.example.org", 80)
+	connection.Close()
+	if code != socksRefused {
+		t.Fatalf("a destination without a lease must be refused, got %d", code)
+	}
+}
+
+func TestParkedWebRequestsReceiveThePageAndOtherPortsAreRefused(t *testing.T) {
+	manager, controller, _ := newManager(t)
+	manager.Activate(fixtureMetadata(t))
+	controller.take()
+	status := lease(t, manager, `{"ttl_seconds":30,"locale":"pt-BR","https":false,"parked":{"vpn-customer-a":"code_required"}}`)
+	if calls := controller.take(); len(calls) != 1 || calls[0] != (selection{"vpn-customer-a", serviceconfig.UnavailablePageOutbound}) {
+		t.Fatalf("only the parked selector may move: %#v", calls)
+	}
+	if len(status.Parked) != 1 || status.Parked[0] != "vpn-customer-a" {
+		t.Fatalf("unexpected parked status: %#v", status)
+	}
+	address := manager.Status().Address
+
+	connection, code := connect(t, address, "internal.example.org", 80)
+	if code != socksSucceeded {
+		t.Fatalf("parked port 80 must be answered, got %d", code)
+	}
+	response := get(t, connection, http.MethodGet, "internal.example.org", "text/html,application/xhtml+xml")
+	body, _ := io.ReadAll(response.Body)
+	connection.Close()
+	if response.StatusCode != http.StatusServiceUnavailable || response.Header.Get(MarkerHeader) != "1" || response.Header.Get("Cache-Control") != "no-store, max-age=0" || response.Header.Get("Strict-Transport-Security") != "" {
+		t.Fatalf("unexpected response headers: %d %#v", response.StatusCode, response.Header)
+	}
+	page := string(body)
+	for _, expected := range []string{`lang="pt-BR"`, "Este endereço usa a VPN customer-a", "código de uso único", "internal.example.org", "Tentar novamente"} {
+		if !strings.Contains(page, expected) {
+			t.Fatalf("page misses %q", expected)
+		}
+	}
+	if !strings.Contains(response.Header.Get("Content-Security-Policy"), "default-src 'none'") {
+		t.Fatal("the page must carry a restrictive policy")
+	}
+
+	for _, test := range []struct {
+		host string
+		port int
+	}{
+		{"10.20.4.5", 22},             // a parked network on another port
+		{"internal.example.org", 443}, // HTTPS without a trusted authority
+		{"portal.example.net", 80},    // a connection that is not parked
+		{"10.30.0.1", 80},             // its network
+		{"www.example.com", 80},       // nothing routed at all
+		{"sp.v2.udp-over-tcp.arpa", 0},
+	} {
+		connection, code := connect(t, address, test.host, test.port)
+		connection.Close()
+		if code != socksRefused {
+			t.Fatalf("%s:%d must be refused, got %d", test.host, test.port, code)
+		}
+	}
+
+	connection, code = connect(t, address, "10.20.4.5", 80)
+	if code != socksSucceeded {
+		t.Fatalf("a parked network must be answered on port 80, got %d", code)
+	}
+	head := get(t, connection, http.MethodHead, "10.20.4.5", "*/*")
+	connection.Close()
+	if head.StatusCode != http.StatusServiceUnavailable || head.Header.Get(MarkerHeader) != "1" {
+		t.Fatalf("unexpected HEAD response: %#v", head)
+	}
+
+	connection, _ = connect(t, address, "web.apps.example.org", 80)
+	api := get(t, connection, http.MethodGet, "web.apps.example.org", "application/json")
+	var document map[string]string
+	decodeError := json.NewDecoder(api.Body).Decode(&document)
+	connection.Close()
+	if err := decodeError; err != nil || document["error"] != "vpn_not_connected" || document["connection"] != "customer-a" || document["reason"] != "code_required" {
+		t.Fatalf("unexpected JSON answer: %#v %v", document, err)
+	}
+}
+
+func TestHTTPSIsIssuedOnlyForRoutedNames(t *testing.T) {
+	manager, _, _ := newManager(t)
+	manager.Activate(fixtureMetadata(t))
+	result, err := manager.Authority("create")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM([]byte(result["certificate"].(string))) {
+		t.Fatal("the authority certificate is not PEM")
+	}
+	lease(t, manager, `{"ttl_seconds":30,"locale":"en","https":true,"parked":{"vpn-customer-a":"stopped"}}`)
+	address := manager.Status().Address
+
+	handshake := func(host, serverName string, verifyIP bool) (*tls.Conn, error) {
+		connection, code := connect(t, address, host, 443)
+		if code != socksSucceeded {
+			connection.Close()
+			return nil, errors.New("refused")
+		}
+		config := &tls.Config{RootCAs: pool, ServerName: serverName, NextProtos: []string{"h2", "http/1.1"}}
+		if verifyIP {
+			config.ServerName = ""
+			config.InsecureSkipVerify = true
+			config.VerifyPeerCertificate = func(raw [][]byte, _ [][]*x509.Certificate) error {
+				leaf, err := x509.ParseCertificate(raw[0])
+				if err != nil {
+					return err
+				}
+				_, err = leaf.Verify(x509.VerifyOptions{Roots: pool, DNSName: host})
+				return err
+			}
+		}
+		client := tls.Client(connection, config)
+		if err := client.Handshake(); err != nil {
+			connection.Close()
+			return nil, err
+		}
+		return client, nil
+	}
+
+	client, err := handshake("internal.example.org", "internal.example.org", false)
+	if err != nil {
+		t.Fatalf("a routed name must verify: %v", err)
+	}
+	if client.ConnectionState().NegotiatedProtocol != "http/1.1" {
+		t.Fatal("the page must not negotiate HTTP/2")
+	}
+	response := get(t, client, http.MethodGet, "internal.example.org", "text/html")
+	client.Close()
+	if response.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("unexpected HTTPS status %d", response.StatusCode)
+	}
+	if client, err := handshake("web.apps.example.org", "web.apps.example.org", false); err != nil {
+		t.Fatalf("a routed suffix must verify: %v", err)
+	} else {
+		client.Close()
+	}
+	if client, err := handshake("10.20.30.40", "", true); err != nil {
+		t.Fatalf("a routed address must verify by IP: %v", err)
+	} else {
+		client.Close()
+	}
+	if client, err := handshake("internal.example.org", "bank.example.com", false); err == nil {
+		client.Close()
+		t.Fatal("a certificate was issued for a name outside the parked connection")
+	}
+	if client, err := handshake("internal.example.org", "portal.example.net", false); err == nil {
+		client.Close()
+		t.Fatal("a certificate was issued for another connection's name")
+	}
+
+	if _, err := manager.Authority("remove"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := handshake("internal.example.org", "internal.example.org", false); err == nil {
+		t.Fatal("HTTPS must stop once the authority is removed")
+	}
+}
+
+func TestAnExpiredLeaseReturnsEveryConnection(t *testing.T) {
+	manager, controller, current := newManager(t)
+	manager.Activate(fixtureMetadata(t))
+	lease(t, manager, `{"ttl_seconds":10,"locale":"en","https":false,"parked":{"vpn-customer-a":"stopped","vpn-customer-b":"failed"}}`)
+	controller.take()
+	current.advance(9 * time.Second)
+	manager.Tick()
+	if calls := controller.take(); len(calls) != 0 {
+		t.Fatalf("a live lease must not move selectors: %#v", calls)
+	}
+	current.advance(2 * time.Second)
+	manager.Tick()
+	calls := controller.take()
+	if len(calls) != 2 || !contains(calls, selection{"vpn-customer-a", "socks-customer-a"}) || !contains(calls, selection{"vpn-customer-b", "socks-customer-b"}) {
+		t.Fatalf("expiry must release every selector: %#v", calls)
+	}
+	if status := manager.Status(); status.LeaseActive || len(status.Parked) != 0 {
+		t.Fatalf("unexpected status after expiry: %#v", status)
+	}
+}
+
+func TestAFailedSwitchIsRetried(t *testing.T) {
+	manager, controller, current := newManager(t)
+	manager.Activate(fixtureMetadata(t))
+	controller.take()
+	controller.failing["vpn-customer-a"] = true
+	status := lease(t, manager, `{"ttl_seconds":30,"locale":"en","https":false,"parked":{"vpn-customer-a":"stopped"}}`)
+	if status.LastError == "" || len(status.Parked) != 0 {
+		t.Fatalf("a failed switch must be reported: %#v", status)
+	}
+	controller.failing["vpn-customer-a"] = false
+	manager.Tick()
+	if calls := controller.take(); len(calls) != 0 {
+		t.Fatalf("a retry must wait: %#v", calls)
+	}
+	current.advance(3 * time.Second)
+	manager.Tick()
+	if calls := controller.take(); len(calls) != 1 || calls[0] != (selection{"vpn-customer-a", serviceconfig.UnavailablePageOutbound}) {
+		t.Fatalf("the switch was not retried: %#v", calls)
+	}
+	if status := manager.Status(); status.LastError != "" || len(status.Parked) != 1 {
+		t.Fatalf("unexpected status after retry: %#v", status)
+	}
+}
+
+func TestNothingIsParkedWithoutAListener(t *testing.T) {
+	manager, controller, _ := newManager(t)
+	manager.listen = func(string, lookupFunc, leafFunc) (*Server, error) {
+		return nil, errors.New("address in use")
+	}
+	manager.Activate(fixtureMetadata(t))
+	lease(t, manager, `{"ttl_seconds":30,"locale":"en","https":false,"parked":{"vpn-customer-a":"stopped"}}`)
+	for _, call := range controller.take() {
+		if call.member == serviceconfig.UnavailablePageOutbound {
+			t.Fatalf("a selector was parked on a listener that does not exist: %#v", call)
+		}
+	}
+	if status := manager.Status(); status.State != "failed" || status.LastError == "" {
+		t.Fatalf("unexpected status: %#v", status)
+	}
+}
+
+func TestTheHTTPControllerSwitchesOneSelector(t *testing.T) {
+	var method, path, body string
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		raw, _ := io.ReadAll(request.Body)
+		method, path, body = request.Method, request.URL.EscapedPath(), string(raw)
+		writer.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+	address := strings.TrimPrefix(server.URL, "http://")
+	if err := NewHTTPController().Select(address, "vpn-customer-a", serviceconfig.UnavailablePageOutbound); err != nil {
+		t.Fatal(err)
+	}
+	if method != http.MethodPut || path != "/proxies/vpn-customer-a" || body != `{"name":"tunnelboard-unavailable"}` {
+		t.Fatalf("unexpected request: %s %s %s", method, path, body)
+	}
+}
+
+func TestCataloguesShareTheirKeys(t *testing.T) {
+	english, portuguese := catalogues["en"], catalogues["pt-BR"]
+	if len(english) != len(portuguese) {
+		t.Fatal("catalogues differ in size")
+	}
+	for key := range english {
+		if portuguese[key] == "" {
+			t.Fatalf("pt-BR misses %s", key)
+		}
+	}
+}
+
+func TestTheAuthorityKeyIsPrivate(t *testing.T) {
+	directory := filepath.Join(t.TempDir(), "unavailable-page")
+	authority := NewAuthority(directory, nil)
+	if _, err := authority.Certificate(true); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(filepath.Join(directory, authorityKeyFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS != "windows" && info.Mode().Perm()&0o077 != 0 {
+		t.Fatalf("the key is readable by others: %v", info.Mode())
+	}
+	reloaded := NewAuthority(directory, nil)
+	first, _ := authority.Certificate(false)
+	second, err := reloaded.Certificate(false)
+	if err != nil || string(first) != string(second) {
+		t.Fatal("the authority did not survive a restart")
+	}
+}

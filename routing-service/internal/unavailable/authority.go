@@ -1,0 +1,250 @@
+// SPDX-FileCopyrightText: 2026 José Henrique
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package unavailable
+
+import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/hex"
+	"encoding/pem"
+	"errors"
+	"fmt"
+	"math/big"
+	"net"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"github.com/jhenrique09/tunnelboard/routing-service/internal/state"
+)
+
+const (
+	authorityCertificateFile = "authority.pem"
+	authorityKeyFile         = "authority-key.pem"
+	authorityLifetime        = 10 * 365 * 24 * time.Hour
+	leafLifetime             = 24 * time.Hour
+	leafRenewBefore          = time.Hour
+	maxCachedLeaves          = 256
+)
+
+// Authority is the per-installation certificate authority of the page. Its key
+// never leaves the protected service directory; only the certificate is returned
+// to the application, which asks the operator to trust it for SSL in the user's
+// own keychain.
+type Authority struct {
+	directory string
+	now       func() time.Time
+
+	mutex       sync.Mutex
+	certificate *x509.Certificate
+	key         *ecdsa.PrivateKey
+	pem         []byte
+	leaves      map[string]*tls.Certificate
+}
+
+func NewAuthority(directory string, now func() time.Time) *Authority {
+	if now == nil {
+		now = time.Now
+	}
+	return &Authority{directory: directory, now: now, leaves: map[string]*tls.Certificate{}}
+}
+
+// Certificate returns the authority certificate in PEM form, creating the
+// authority first when create is set. It returns nil when none exists.
+func (authority *Authority) Certificate(create bool) ([]byte, error) {
+	authority.mutex.Lock()
+	defer authority.mutex.Unlock()
+	if err := authority.loadLocked(); err != nil {
+		return nil, err
+	}
+	if authority.certificate == nil && create {
+		if err := authority.createLocked(); err != nil {
+			return nil, err
+		}
+	}
+	if authority.certificate == nil {
+		return nil, nil
+	}
+	return append([]byte(nil), authority.pem...), nil
+}
+
+// Remove deletes the authority and every issued certificate.
+func (authority *Authority) Remove() error {
+	authority.mutex.Lock()
+	defer authority.mutex.Unlock()
+	authority.certificate, authority.key, authority.pem = nil, nil, nil
+	authority.leaves = map[string]*tls.Certificate{}
+	var result error
+	for _, name := range []string{authorityKeyFile, authorityCertificateFile} {
+		if err := os.Remove(filepath.Join(authority.directory, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			result = errors.Join(result, err)
+		}
+	}
+	return result
+}
+
+// Available reports whether an authority exists without creating one.
+func (authority *Authority) Available() bool {
+	authority.mutex.Lock()
+	defer authority.mutex.Unlock()
+	return authority.loadLocked() == nil && authority.certificate != nil
+}
+
+func (authority *Authority) loadLocked() error {
+	if authority.certificate != nil {
+		return nil
+	}
+	certificatePEM, certificateError := os.ReadFile(filepath.Join(authority.directory, authorityCertificateFile))
+	keyPEM, keyError := os.ReadFile(filepath.Join(authority.directory, authorityKeyFile))
+	if errors.Is(certificateError, os.ErrNotExist) && errors.Is(keyError, os.ErrNotExist) {
+		return nil
+	}
+	if certificateError != nil || keyError != nil {
+		return errors.New("the unavailable-page authority is incomplete")
+	}
+	certificateBlock, _ := pem.Decode(certificatePEM)
+	keyBlock, _ := pem.Decode(keyPEM)
+	if certificateBlock == nil || keyBlock == nil || certificateBlock.Type != "CERTIFICATE" || keyBlock.Type != "PRIVATE KEY" {
+		return errors.New("the unavailable-page authority is invalid")
+	}
+	certificate, err := x509.ParseCertificate(certificateBlock.Bytes)
+	if err != nil || !certificate.IsCA {
+		return errors.New("the unavailable-page authority is invalid")
+	}
+	parsed, err := x509.ParsePKCS8PrivateKey(keyBlock.Bytes)
+	key, ok := parsed.(*ecdsa.PrivateKey)
+	if err != nil || !ok || !key.PublicKey.Equal(certificate.PublicKey) {
+		return errors.New("the unavailable-page authority key does not match its certificate")
+	}
+	authority.certificate, authority.key, authority.pem = certificate, key, certificatePEM
+	return nil
+}
+
+func (authority *Authority) createLocked() error {
+	if err := os.MkdirAll(authority.directory, 0o700); err != nil {
+		return err
+	}
+	if err := os.Chmod(authority.directory, 0o700); err != nil {
+		return err
+	}
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return err
+	}
+	identifier := make([]byte, 6)
+	if _, err := rand.Read(identifier); err != nil {
+		return err
+	}
+	now := authority.now()
+	template := &x509.Certificate{
+		SerialNumber: randomSerial(),
+		Subject: pkix.Name{
+			CommonName:         "TunnelBoard Local Unavailable Page",
+			Organization:       []string{"TunnelBoard"},
+			OrganizationalUnit: []string{"Installation " + hex.EncodeToString(identifier)},
+		},
+		NotBefore:             now.Add(-time.Hour),
+		NotAfter:              now.Add(authorityLifetime),
+		IsCA:                  true,
+		BasicConstraintsValid: true,
+		MaxPathLen:            0,
+		MaxPathLenZero:        true,
+		KeyUsage:              x509.KeyUsageCertSign,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	if err != nil {
+		return err
+	}
+	certificate, err := x509.ParseCertificate(der)
+	if err != nil {
+		return err
+	}
+	keyDER, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		return err
+	}
+	certificatePEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+	if err := state.AtomicWrite(filepath.Join(authority.directory, authorityKeyFile), pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER}), 0o600); err != nil {
+		return err
+	}
+	if err := state.AtomicWrite(filepath.Join(authority.directory, authorityCertificateFile), certificatePEM, 0o644); err != nil {
+		_ = os.Remove(filepath.Join(authority.directory, authorityKeyFile))
+		return err
+	}
+	authority.certificate, authority.key, authority.pem = certificate, key, certificatePEM
+	authority.leaves = map[string]*tls.Certificate{}
+	return nil
+}
+
+// Leaf issues, or returns from memory, a short-lived server certificate for one
+// host name or one address. The caller decides whether the name is routed by
+// the parked connection; this function never sees a name it was not given.
+func (authority *Authority) Leaf(name string, address netip.Addr) (*tls.Certificate, error) {
+	authority.mutex.Lock()
+	defer authority.mutex.Unlock()
+	if err := authority.loadLocked(); err != nil {
+		return nil, err
+	}
+	if authority.certificate == nil {
+		return nil, errors.New("no unavailable-page authority is installed")
+	}
+	key := "dns:" + name
+	if name == "" {
+		if !address.IsValid() {
+			return nil, errors.New("a certificate needs a name or an address")
+		}
+		key = "ip:" + address.String()
+	}
+	now := authority.now()
+	if cached := authority.leaves[key]; cached != nil && cached.Leaf != nil && now.Before(cached.Leaf.NotAfter.Add(-leafRenewBefore)) {
+		return cached, nil
+	}
+	leafKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return nil, err
+	}
+	template := &x509.Certificate{
+		SerialNumber: randomSerial(),
+		NotBefore:    now.Add(-time.Hour),
+		NotAfter:     now.Add(leafLifetime),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
+	if name != "" {
+		template.Subject = pkix.Name{CommonName: name}
+		template.DNSNames = []string{name}
+	} else {
+		template.Subject = pkix.Name{CommonName: address.String()}
+		template.IPAddresses = []net.IP{net.IP(address.Unmap().AsSlice())}
+	}
+	der, err := x509.CreateCertificate(rand.Reader, template, authority.certificate, &leafKey.PublicKey, authority.key)
+	if err != nil {
+		return nil, fmt.Errorf("issue unavailable-page certificate: %w", err)
+	}
+	leaf, err := x509.ParseCertificate(der)
+	if err != nil {
+		return nil, err
+	}
+	issued := &tls.Certificate{Certificate: [][]byte{der}, PrivateKey: leafKey, Leaf: leaf}
+	if len(authority.leaves) >= maxCachedLeaves {
+		authority.leaves = map[string]*tls.Certificate{}
+	}
+	authority.leaves[key] = issued
+	return issued, nil
+}
+
+func randomSerial() *big.Int {
+	limit := new(big.Int).Lsh(big.NewInt(1), 127)
+	serial, err := rand.Int(rand.Reader, limit)
+	if err != nil {
+		panic(err)
+	}
+	return serial.Add(serial, big.NewInt(1))
+}

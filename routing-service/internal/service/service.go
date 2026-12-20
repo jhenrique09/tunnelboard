@@ -21,6 +21,7 @@ import (
 	"github.com/jhenrique09/tunnelboard/routing-service/internal/protocol"
 	"github.com/jhenrique09/tunnelboard/routing-service/internal/state"
 	"github.com/jhenrique09/tunnelboard/routing-service/internal/supervisor"
+	"github.com/jhenrique09/tunnelboard/routing-service/internal/unavailable"
 )
 
 const (
@@ -36,6 +37,8 @@ type Paths struct {
 	Runtime           string
 	RoutingServiceLog string
 	SingBoxLog        string
+	// UnavailablePage holds the page's certificate authority, root-only.
+	UnavailablePage string
 }
 
 type Resolver interface {
@@ -65,6 +68,7 @@ type Engine struct {
 	supervisor *supervisor.Manager
 	resolver   Resolver
 	owner      string
+	page       *unavailable.Manager
 
 	mutex       sync.Mutex
 	current     state.RoutingState
@@ -87,10 +91,16 @@ type Status struct {
 	LastExitCategory    string `json:"last_exit_category,omitempty"`
 	LastError           string `json:"last_error,omitempty"`
 	PID                 int    `json:"pid,omitempty"`
+	UnavailablePage     string `json:"unavailable_page_state"`
 }
 
 func New(paths Paths, manager *supervisor.Manager, resolver Resolver, owner string) *Engine {
-	return &Engine{paths: paths, supervisor: manager, resolver: resolver, owner: owner}
+	return NewWithPage(paths, manager, resolver, owner, unavailable.NewManager(paths.UnavailablePage, unavailable.NewHTTPController()))
+}
+
+// NewWithPage lets tests supply the unavailable-page manager.
+func NewWithPage(paths Paths, manager *supervisor.Manager, resolver Resolver, owner string, page *unavailable.Manager) *Engine {
+	return &Engine{paths: paths, supervisor: manager, resolver: resolver, owner: owner, page: page}
 }
 
 // Initialize starts the daemon with routing stopped. A routing intent left by an
@@ -117,6 +127,7 @@ func (engine *Engine) Initialize(_ context.Context) error {
 }
 
 func (engine *Engine) disableSafely(category string) error {
+	engine.page.Deactivate()
 	resolverError := engine.resolver.Clear()
 	stopError := engine.supervisor.Stop()
 	engine.current.Enabled = false
@@ -161,6 +172,23 @@ func (engine *Engine) Handle(ctx context.Context, request protocol.Request) prot
 			return publicError(err)
 		}
 		return protocol.Success(logs)
+	case "unavailable-lease":
+		if len(request.Lease) == 0 {
+			return protocol.Failure("invalid_lease", "the unavailable-page lease is missing", "Update TunnelBoard if the service and application versions do not match.")
+		}
+		status, err := engine.page.UpdateLease(request.Lease)
+		if err != nil {
+			return protocol.Failure("invalid_lease", err.Error(), "Update TunnelBoard if the service and application versions do not match.")
+		}
+		return protocol.Success(status)
+	case "unavailable-status":
+		return protocol.Success(engine.page.Status())
+	case "unavailable-certificate":
+		result, err := engine.page.Authority(request.Operation)
+		if err != nil {
+			return protocol.Failure("unavailable_certificate", "the unavailable-page certificate could not be prepared", "Review routing-service logs and retry.")
+		}
+		return protocol.Success(result)
 	default:
 		return protocol.Failure("unsupported_action", "the routing service does not support this action", "Update TunnelBoard if the service and application versions do not match.")
 	}
@@ -188,6 +216,7 @@ func (engine *Engine) Apply(ctx context.Context, raw []byte) (Status, error) {
 	if err := engine.resolver.Clear(); err != nil {
 		return Status{}, &codedError{"resolver_cleanup", "the routing service could not clear its resolver state", "Retry after the operating system resolver becomes available.", err}
 	}
+	engine.page.Deactivate()
 	if err := engine.supervisor.Stop(); err != nil {
 		engine.current.LastExitCategory = "sing_box_stop"
 		persistError := state.Write(engine.paths.State, engine.current)
@@ -197,6 +226,7 @@ func (engine *Engine) Apply(ctx context.Context, raw []byte) (Status, error) {
 		return Status{}, err
 	}
 	rollback := func(category, message, remediation string, cause error) (Status, error) {
+		engine.page.Deactivate()
 		_ = engine.resolver.Clear()
 		_ = engine.supervisor.Stop()
 		if previousConfigError == nil {
@@ -205,6 +235,7 @@ func (engine *Engine) Apply(ctx context.Context, raw []byte) (Status, error) {
 				if previousMetadata, validationError := serviceconfig.Validate(previousConfig); validationError == nil {
 					if startError := engine.supervisor.Start(previousMetadata.InterfaceName, previousMetadata.TUNAddress, previousMetadata.Controller); startError == nil {
 						_ = engine.resolver.Apply(previousMetadata)
+						engine.page.Activate(previousMetadata)
 					}
 				}
 			}
@@ -239,6 +270,9 @@ func (engine *Engine) Apply(ctx context.Context, raw []byte) (Status, error) {
 	if err := state.Write(engine.paths.State, engine.current); err != nil {
 		return rollback("state_commit", "routing activation failed and the previous safe state was restored", "Review routing-service logs and retry.", err)
 	}
+	// The page never decides whether routing activates: a listener that cannot
+	// bind leaves every selector on its connection, which is the previous behavior.
+	engine.page.Activate(metadata)
 	engine.lastError = ""
 	engine.lastErrorAt = time.Time{}
 	return engine.statusLocked(), nil
@@ -247,6 +281,7 @@ func (engine *Engine) Apply(ctx context.Context, raw []byte) (Status, error) {
 func (engine *Engine) Stop() (Status, error) {
 	engine.mutex.Lock()
 	defer engine.mutex.Unlock()
+	engine.page.Deactivate()
 	resolverError := engine.resolver.Clear()
 	stopError := engine.supervisor.Stop()
 	engine.current.Enabled = false
@@ -270,6 +305,7 @@ func (engine *Engine) Stop() (Status, error) {
 func (engine *Engine) Shutdown() error {
 	engine.mutex.Lock()
 	defer engine.mutex.Unlock()
+	engine.page.Deactivate()
 	return errors.Join(engine.resolver.Clear(), engine.supervisor.Stop())
 }
 
@@ -291,6 +327,7 @@ func (engine *Engine) Monitor(ctx context.Context) {
 			return
 		case <-ticker.C:
 			engine.reconcileChildExit()
+			engine.page.Tick()
 		}
 	}
 }
@@ -334,6 +371,7 @@ func (engine *Engine) statusLocked() Status {
 		ResolverState: choose(resolverReady, "ready", "inactive"), ConfigSHA256: engine.current.ConfigSHA256,
 		TUNReady: tunReady, ControllerReady: controllerReady, EndpointReady: active,
 		LastExitCategory: engine.current.LastExitCategory, LastError: engine.lastError, PID: engine.supervisor.PID(),
+		UnavailablePage: engine.page.Status().State,
 	}
 	if engine.current.Enabled && !running && status.LastExitCategory == "" {
 		status.LastExitCategory = "sing_box_exit"

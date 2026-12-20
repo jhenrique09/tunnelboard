@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -39,6 +40,7 @@ func (layout Layout) ServicePaths() service.Paths {
 		Runtime:           layout.Runtime,
 		RoutingServiceLog: layout.ServiceLog,
 		SingBoxLog:        layout.SingBoxLog,
+		UnavailablePage:   filepath.Join(filepath.Dir(layout.State), "unavailable-page"),
 	}
 }
 

@@ -5,9 +5,12 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -17,6 +20,7 @@ import (
 	"github.com/jhenrique09/tunnelboard/routing-service/internal/protocol"
 	"github.com/jhenrique09/tunnelboard/routing-service/internal/state"
 	"github.com/jhenrique09/tunnelboard/routing-service/internal/supervisor"
+	"github.com/jhenrique09/tunnelboard/routing-service/internal/unavailable"
 )
 
 type fakeResolver struct {
@@ -438,5 +442,84 @@ func TestInitializeKeepsAStoppedIntentStopped(t *testing.T) {
 	}
 	if _, err := os.Stat(paths.State); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("a stopped intent was rewritten: %v", err)
+	}
+}
+
+type recordingController struct {
+	mutex sync.Mutex
+	calls []string
+}
+
+func (controller *recordingController) Select(_, selector, member string) error {
+	controller.mutex.Lock()
+	defer controller.mutex.Unlock()
+	controller.calls = append(controller.calls, selector+"="+member)
+	return nil
+}
+
+func (controller *recordingController) take() []string {
+	controller.mutex.Lock()
+	defer controller.mutex.Unlock()
+	calls := controller.calls
+	controller.calls = nil
+	return calls
+}
+
+func freeLoopbackPort(t *testing.T) int {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	return listener.Addr().(*net.TCPAddr).Port
+}
+
+func TestApplyActivatesTheUnavailablePageAndStopReleasesIt(t *testing.T) {
+	directory := t.TempDir()
+	raw, err := os.ReadFile(filepath.Join("..", "..", "testdata", "conformance", "accepted", "generated-unavailable-page.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := freeLoopbackPort(t)
+	raw = []byte(strings.Replace(string(raw), `"server_port":9091`, `"server_port":`+strconv.Itoa(port), 1))
+	child := &shutdownChild{}
+	manager := supervisor.New(&shutdownRunner{child: child}, filepath.Join(directory, "config.json"), filepath.Join(directory, "runtime"), filepath.Join(directory, "sing-box.log"), time.Second)
+	controller := &recordingController{}
+	page := unavailable.NewManager(filepath.Join(directory, "unavailable-page"), controller)
+	engine := NewWithPage(Paths{
+		Config: filepath.Join(directory, "config.json"), State: filepath.Join(directory, "state.json"), Runtime: filepath.Join(directory, "runtime"),
+	}, manager, &fakeResolver{}, "owner", page)
+
+	status, err := engine.Apply(context.Background(), raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status.UnavailablePage != "listening" {
+		t.Fatalf("the page did not start: %#v", status)
+	}
+	if calls := controller.take(); len(calls) != 2 {
+		t.Fatalf("every selector must be reset after a start: %#v", calls)
+	}
+	lease := json.RawMessage(`{"ttl_seconds":30,"locale":"en","https":false,"parked":{"vpn-customer-b":"stopped"}}`)
+	response := engine.Handle(context.Background(), protocol.Request{Action: "unavailable-lease", Lease: lease})
+	if !response.OK {
+		t.Fatalf("lease rejected: %#v", response.Error)
+	}
+	if calls := controller.take(); len(calls) != 1 || calls[0] != "vpn-customer-b=tunnelboard-unavailable" {
+		t.Fatalf("unexpected switch: %#v", calls)
+	}
+	if invalid := engine.Handle(context.Background(), protocol.Request{Action: "unavailable-lease", Lease: json.RawMessage(`{"parked":{}}`)}); invalid.OK {
+		t.Fatal("an incomplete lease was accepted")
+	}
+	if _, err := engine.Stop(); err != nil {
+		t.Fatal(err)
+	}
+	if engine.Status().UnavailablePage != "inactive" {
+		t.Fatal("the page outlived routing")
+	}
+	if connection, err := net.DialTimeout("tcp", "127.0.0.1:"+strconv.Itoa(port), 200*time.Millisecond); err == nil {
+		connection.Close()
+		t.Fatal("the listener is still open after Stop")
 	}
 }

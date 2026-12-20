@@ -19,9 +19,11 @@ var (
 )
 
 type Request struct {
-	Action string          `json:"action"`
-	Config json.RawMessage `json:"config,omitempty"`
-	Tail   *int            `json:"tail,omitempty"`
+	Action    string          `json:"action"`
+	Config    json.RawMessage `json:"config,omitempty"`
+	Tail      *int            `json:"tail,omitempty"`
+	Lease     json.RawMessage `json:"lease,omitempty"`
+	Operation string          `json:"operation,omitempty"`
 }
 
 type Error struct {
