@@ -10,10 +10,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jhenrique09/tunnelboard/routing-service/internal/buildinfo"
@@ -49,6 +51,13 @@ type Resolver interface {
 	Ready(serviceconfig.Metadata) bool
 }
 
+// StaleResolver is implemented by resolvers whose Clear only undoes state this
+// daemon applied. ClearStale also removes what an earlier daemon left after an
+// unclean exit, from the persisted routing state, and runs once at start.
+type StaleResolver interface {
+	ClearStale(previous serviceconfig.Metadata) error
+}
+
 type ResolverError struct {
 	Code        string
 	Message     string
@@ -70,10 +79,72 @@ type Engine struct {
 	owner      string
 	page       *unavailable.Manager
 
-	mutex       sync.Mutex
-	current     state.RoutingState
+	// operations counts Apply and Stop calls in progress or waiting for the
+	// mutex; status answers from cachedStatus while it is non-zero instead of
+	// waiting behind a long activation.
+	operations   atomic.Int32
+	cachedStatus atomic.Pointer[Status]
+
+	mutex   sync.Mutex
+	current state.RoutingState
+	// readiness and policy cache the resolver checks status repeats on every
+	// poll: on Windows each one starts PowerShell, on Linux resolvectl.
+	readiness cachedReadiness
+	policy    cachedPolicy
+	// running is the metadata of the configuration sing-box runs now, so the
+	// page can be restored when a stop fails and sing-box keeps routing.
+	running     serviceconfig.Metadata
 	lastError   string
 	lastErrorAt time.Time
+}
+
+const (
+	// readinessCacheTTL bounds how stale the resolver readiness in status may be.
+	readinessCacheTTL = 5 * time.Second
+	// policyCacheTTL bounds how stale the resolver policy state may be.
+	policyCacheTTL = 30 * time.Second
+)
+
+type cachedReadiness struct {
+	key   string
+	at    time.Time
+	ready bool
+}
+
+type cachedPolicy struct {
+	at    time.Time
+	state string
+}
+
+func readinessKey(metadata serviceconfig.Metadata) string {
+	return metadata.SHA256 + "\x00" + metadata.ResolverAddress + "\x00" + metadata.InterfaceName + "\x00" + strings.Join(metadata.ResolverDomains, ",")
+}
+
+// resolverReadyLocked answers status from a short-lived cache. Apply and stop
+// invalidate it, and activation always checks the resolver directly.
+func (engine *Engine) resolverReadyLocked(metadata serviceconfig.Metadata) bool {
+	key := readinessKey(metadata)
+	now := time.Now()
+	if engine.readiness.key == key && now.Sub(engine.readiness.at) < readinessCacheTTL {
+		return engine.readiness.ready
+	}
+	ready := engine.resolver.Ready(metadata)
+	engine.readiness = cachedReadiness{key: key, at: now, ready: ready}
+	return ready
+}
+
+func (engine *Engine) resolverPolicyLocked() string {
+	now := time.Now()
+	if engine.policy.state != "" && now.Sub(engine.policy.at) < policyCacheTTL {
+		return engine.policy.state
+	}
+	engine.policy = cachedPolicy{at: now, state: engine.resolver.PolicyState()}
+	return engine.policy.state
+}
+
+func (engine *Engine) invalidateResolverCacheLocked() {
+	engine.readiness = cachedReadiness{}
+	engine.policy = cachedPolicy{}
 }
 
 type Status struct {
@@ -92,6 +163,9 @@ type Status struct {
 	LastError           string `json:"last_error,omitempty"`
 	PID                 int    `json:"pid,omitempty"`
 	UnavailablePage     string `json:"unavailable_page_state"`
+	// OperationInProgress marks a status answered from the last snapshot while
+	// an apply or stop is running; the application waits for its result.
+	OperationInProgress bool `json:"operation_in_progress,omitempty"`
 }
 
 func New(paths Paths, manager *supervisor.Manager, resolver Resolver, owner string) *Engine {
@@ -113,11 +187,27 @@ func (engine *Engine) Initialize(_ context.Context) error {
 	engine.mutex.Lock()
 	defer engine.mutex.Unlock()
 	current, err := state.Read(engine.paths.State)
-	if err != nil {
+	if errors.Is(err, state.ErrCorrupt) {
+		// A torn or damaged state file must not crash-loop the service. Routing
+		// starts stopped anyway, so the state is treated as empty and rewritten.
+		log.Printf("routing service: %v; starting with routing stopped", err)
+		current = state.RoutingState{}
+		if writeErr := state.Write(engine.paths.State, current); writeErr != nil {
+			return errors.Join(err, writeErr)
+		}
+	} else if err != nil {
 		return err
 	}
 	engine.current = current
-	resolverError := engine.resolver.Clear()
+	var resolverError error
+	if stale, ok := engine.resolver.(StaleResolver); ok {
+		resolverError = stale.ClearStale(serviceconfig.Metadata{
+			ResolverDomains: current.ResolverDomains, ResolverAddress: current.ResolverAddress,
+			Controller: current.Controller, InterfaceName: current.InterfaceName,
+		})
+	} else {
+		resolverError = engine.resolver.Clear()
+	}
 	if !current.Enabled {
 		return resolverError
 	}
@@ -127,12 +217,35 @@ func (engine *Engine) Initialize(_ context.Context) error {
 }
 
 func (engine *Engine) disableSafely(category string) error {
+	engine.invalidateResolverCacheLocked()
 	engine.page.Deactivate()
-	resolverError := engine.resolver.Clear()
 	stopError := engine.supervisor.Stop()
+	resolverError := engine.resolver.Clear()
+	engine.running = serviceconfig.Metadata{}
 	engine.current.Enabled = false
 	engine.current.LastExitCategory = category
 	return errors.Join(resolverError, stopError, state.Write(engine.paths.State, engine.current))
+}
+
+// stopRouting stops sing-box before anything it depends on is released. The
+// page first returns every parked selector, keeping its listener bound; when the
+// stop fails, sing-box keeps routing with its resolver and page intact. Only a
+// confirmed stop clears the resolver, and the listener is closed unless keep is
+// set, which Apply uses so the port stays owned until the next start.
+func (engine *Engine) stopRouting(keepListener bool) (stopError, resolverError error) {
+	engine.invalidateResolverCacheLocked()
+	engine.page.Suspend()
+	if err := engine.supervisor.Stop(); err != nil {
+		if engine.supervisor.Running() {
+			engine.page.Reactivate(engine.running)
+		}
+		return err, nil
+	}
+	engine.running = serviceconfig.Metadata{}
+	if !keepListener {
+		engine.page.Deactivate()
+	}
+	return nil, engine.resolver.Clear()
 }
 
 func (engine *Engine) Handle(ctx context.Context, request protocol.Request) protocol.Response {
@@ -194,9 +307,19 @@ func (engine *Engine) Handle(ctx context.Context, request protocol.Request) prot
 	}
 }
 
-func (engine *Engine) Apply(ctx context.Context, raw []byte) (Status, error) {
+// beginOperation marks a state-changing operation before it waits for the
+// engine mutex, so status never queues behind it.
+func (engine *Engine) beginOperation() func() {
+	engine.operations.Add(1)
 	engine.mutex.Lock()
-	defer engine.mutex.Unlock()
+	return func() {
+		engine.mutex.Unlock()
+		engine.operations.Add(-1)
+	}
+}
+
+func (engine *Engine) Apply(ctx context.Context, raw []byte) (Status, error) {
+	defer engine.beginOperation()()
 	metadata, err := serviceconfig.Validate(raw)
 	if err != nil {
 		return Status{}, err
@@ -213,29 +336,31 @@ func (engine *Engine) Apply(ctx context.Context, raw []byte) (Status, error) {
 	}
 	previousConfig, previousConfigError := os.ReadFile(engine.paths.Config)
 	previousState := engine.current
-	if err := engine.resolver.Clear(); err != nil {
-		return Status{}, &codedError{"resolver_cleanup", "the routing service could not clear its resolver state", "Retry after the operating system resolver becomes available.", err}
-	}
-	engine.page.Deactivate()
-	if err := engine.supervisor.Stop(); err != nil {
+	stopError, clearError := engine.stopRouting(true)
+	if stopError != nil {
 		engine.current.LastExitCategory = "sing_box_stop"
 		persistError := state.Write(engine.paths.State, engine.current)
-		return Status{}, &codedError{"sing_box_stop", "the previous routing process did not stop; its configuration was not replaced", "Review routing-service logs before retrying.", errors.Join(err, persistError)}
-	}
-	if err := state.AtomicWrite(engine.paths.Config, raw, 0o600); err != nil {
-		return Status{}, err
+		return Status{}, &codedError{"sing_box_stop", "the previous routing process did not stop; its configuration was not replaced", "Review routing-service logs before retrying.", errors.Join(stopError, persistError)}
 	}
 	rollback := func(category, message, remediation string, cause error) (Status, error) {
-		engine.page.Deactivate()
-		_ = engine.resolver.Clear()
-		_ = engine.supervisor.Stop()
+		if stopError, _ := engine.stopRouting(false); stopError != nil {
+			// The new configuration keeps running; never start a second child
+			// or replace the configuration it runs.
+			engine.current.LastExitCategory = category
+			_ = state.Write(engine.paths.State, engine.current)
+			return Status{}, &codedError{category, message, remediation, errors.Join(cause, stopError)}
+		}
 		if previousConfigError == nil {
 			_ = state.AtomicWrite(engine.paths.Config, previousConfig, 0o600)
 			if previousState.Enabled {
 				if previousMetadata, validationError := serviceconfig.Validate(previousConfig); validationError == nil {
+					engine.page.Prepare(previousMetadata)
 					if startError := engine.supervisor.Start(previousMetadata.InterfaceName, previousMetadata.TUNAddress, previousMetadata.Controller); startError == nil {
-						_ = engine.resolver.Apply(previousMetadata)
+						engine.running = previousMetadata
 						engine.page.Activate(previousMetadata)
+						_ = engine.resolver.Apply(previousMetadata)
+					} else {
+						engine.page.Deactivate()
 					}
 				}
 			}
@@ -250,9 +375,23 @@ func (engine *Engine) Apply(ctx context.Context, raw []byte) (Status, error) {
 		_ = state.Write(engine.paths.State, engine.current)
 		return Status{}, &codedError{category, message, remediation, cause}
 	}
+	if clearError != nil {
+		return rollback("resolver_cleanup", "the routing service could not clear its resolver state", "Retry after the operating system resolver becomes available.", clearError)
+	}
+	if err := state.AtomicWrite(engine.paths.Config, raw, 0o600); err != nil {
+		return rollback("config_write", "the routing configuration could not be installed and the previous safe state was restored", "Review routing-service logs and retry.", err)
+	}
+	// The listener is bound before sing-box can select it, and selectors are
+	// reconciled as soon as it runs, because the cache file restores the
+	// selection of the previous run.
+	engine.page.Prepare(metadata)
 	if err := engine.supervisor.Start(metadata.InterfaceName, metadata.TUNAddress, metadata.Controller); err != nil {
 		return rollback("sing_box_start", "routing activation failed and the previous safe state was restored", "Review routing-service logs and retry.", err)
 	}
+	engine.running = metadata
+	// The page never decides whether routing activates: a listener that cannot
+	// bind leaves every selector on its connection, which is the previous behavior.
+	engine.page.Activate(metadata)
 	if err := engine.resolver.Apply(metadata); err != nil {
 		var resolverError *ResolverError
 		if errors.As(err, &resolverError) {
@@ -270,20 +409,15 @@ func (engine *Engine) Apply(ctx context.Context, raw []byte) (Status, error) {
 	if err := state.Write(engine.paths.State, engine.current); err != nil {
 		return rollback("state_commit", "routing activation failed and the previous safe state was restored", "Review routing-service logs and retry.", err)
 	}
-	// The page never decides whether routing activates: a listener that cannot
-	// bind leaves every selector on its connection, which is the previous behavior.
-	engine.page.Activate(metadata)
 	engine.lastError = ""
 	engine.lastErrorAt = time.Time{}
+	engine.invalidateResolverCacheLocked()
 	return engine.statusLocked(), nil
 }
 
 func (engine *Engine) Stop() (Status, error) {
-	engine.mutex.Lock()
-	defer engine.mutex.Unlock()
-	engine.page.Deactivate()
-	resolverError := engine.resolver.Clear()
-	stopError := engine.supervisor.Stop()
+	defer engine.beginOperation()()
+	stopError, resolverError := engine.stopRouting(false)
 	engine.current.Enabled = false
 	engine.current.LastExitCategory = ""
 	if err := state.Write(engine.paths.State, engine.current); err != nil {
@@ -305,11 +439,24 @@ func (engine *Engine) Stop() (Status, error) {
 func (engine *Engine) Shutdown() error {
 	engine.mutex.Lock()
 	defer engine.mutex.Unlock()
-	engine.page.Deactivate()
-	return errors.Join(engine.resolver.Clear(), engine.supervisor.Stop())
+	stopError, resolverError := engine.stopRouting(false)
+	if stopError != nil {
+		// The daemon exits anyway; never leave the listener or resolver behind it.
+		engine.page.Deactivate()
+		resolverError = engine.resolver.Clear()
+	}
+	return errors.Join(resolverError, stopError)
 }
 
 func (engine *Engine) Status() Status {
+	if engine.operations.Load() > 0 {
+		status := Status{InstallationState: "ready", DaemonState: "ready", RoutingState: "inactive", SingBoxState: "stopped", ResolverState: "inactive", UnavailablePage: "inactive"}
+		if cached := engine.cachedStatus.Load(); cached != nil {
+			status = *cached
+		}
+		status.OperationInProgress = true
+		return status
+	}
 	engine.mutex.Lock()
 	defer engine.mutex.Unlock()
 	return engine.statusLocked()
@@ -360,13 +507,13 @@ func (engine *Engine) statusLocked() Status {
 	controllerReady := false
 	if engine.current.Enabled {
 		metadata := serviceconfig.Metadata{SHA256: engine.current.ConfigSHA256, ResolverDomains: engine.current.ResolverDomains, ResolverAddress: engine.current.ResolverAddress, Controller: engine.current.Controller, InterfaceName: engine.current.InterfaceName}
-		resolverReady = engine.resolver.Ready(metadata)
+		resolverReady = engine.resolverReadyLocked(metadata)
 		tunReady, controllerReady = engine.supervisor.Readiness()
 	}
 	active := engine.current.Enabled && running && resolverReady && tunReady && controllerReady
 	status := Status{
 		InstallationState: "ready", DaemonState: "ready", ResolverMode: engine.resolver.Mode(),
-		ResolverPolicyState: engine.resolver.PolicyState(),
+		ResolverPolicyState: engine.resolverPolicyLocked(),
 		RoutingState:        choose(active, "active", "inactive"), SingBoxState: choose(running, "running", "stopped"),
 		ResolverState: choose(resolverReady, "ready", "inactive"), ConfigSHA256: engine.current.ConfigSHA256,
 		TUNReady: tunReady, ControllerReady: controllerReady, EndpointReady: active,
@@ -377,6 +524,8 @@ func (engine *Engine) statusLocked() Status {
 		status.LastExitCategory = "sing_box_exit"
 		status.LastError = "The supervised sing-box process exited unexpectedly. Review routing-service logs and apply routes again."
 	}
+	cached := status
+	engine.cachedStatus.Store(&cached)
 	return status
 }
 

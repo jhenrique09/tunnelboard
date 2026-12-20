@@ -33,7 +33,6 @@ env:
 
 jobs:
   prepare:
-    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-22.04
     outputs:
       drivers: ${{ steps.matrix.outputs.drivers }}
@@ -55,6 +54,8 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
@@ -76,9 +77,14 @@ jobs:
       - run: npm --prefix web run build
       - run: go test -race ./...
         working-directory: routing-service
+      - name: Vet the routing service for every target platform
+        working-directory: routing-service
+        run: |
+          for goos in linux windows darwin; do
+            GOOS="$goos" go vet ./...
+          done
 
   driver-images:
-    if: github.event_name == 'workflow_dispatch'
     needs: [prepare, validate]
     strategy:
       fail-fast: false
@@ -103,8 +109,7 @@ jobs:
           retention-days: 1
 
   desktop-bundle:
-    if: github.event_name == 'workflow_dispatch'
-    needs: [prepare, validate, driver-images]
+    needs: [prepare, driver-images]
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.prepare.outputs.desktop) }}
@@ -198,8 +203,8 @@ jobs:
           retention-days: 1
 
   rpm-package:
-    if: github.event_name == 'workflow_dispatch' && needs.prepare.outputs.has_rpm == 'true'
-    needs: [prepare, validate, driver-images]
+    if: needs.prepare.outputs.has_rpm == 'true'
+    needs: [prepare, driver-images]
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.prepare.outputs.rpm) }}

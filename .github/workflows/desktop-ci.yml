@@ -16,6 +16,11 @@ on:
       - "scripts/build-driver-bundles.py"
       - "scripts/ci/**"
       - "scripts/verify-desktop-artifact.py"
+      - "scripts/native_resources.py"
+      - "scripts/check-rpm.py"
+      - "tests/**"
+      - "tunnelboard.py"
+      - "clients.example.json"
       - "pyproject.toml"
       - ".gitlab-ci.yml"
       - ".github/workflows/desktop-*.yml"
@@ -32,14 +37,19 @@ env:
   PYTHON_VERSION: "3.14"
   NODE_VERSION: "26"
 
+# A pull request from a branch of this repository is already validated by its
+# push run; only pull requests from forks need their own run.
 jobs:
   validate:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
@@ -60,4 +70,22 @@ jobs:
       - run: npm --prefix web test
       - run: npm --prefix web run build
       - run: go test -race ./...
+        working-directory: routing-service
+      - name: Vet the routing service for every target platform
+        working-directory: routing-service
+        run: |
+          for goos in linux windows darwin; do
+            GOOS="$goos" go vet ./...
+          done
+
+  routing-service-windows:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: routing-service/go.mod
+          cache-dependency-path: routing-service/go.sum
+      - run: go test ./...
         working-directory: routing-service

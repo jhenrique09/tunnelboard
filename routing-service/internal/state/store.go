@@ -21,6 +21,9 @@ type RoutingState struct {
 	LastExitCategory string   `json:"last_exit_category,omitempty"`
 }
 
+// ErrCorrupt marks a state file that exists but cannot be decoded.
+var ErrCorrupt = errors.New("protected state is corrupt")
+
 func Read(path string) (RoutingState, error) {
 	raw, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
@@ -31,7 +34,7 @@ func Read(path string) (RoutingState, error) {
 	}
 	var result RoutingState
 	if err := json.Unmarshal(raw, &result); err != nil {
-		return RoutingState{}, fmt.Errorf("decode protected state: %w", err)
+		return RoutingState{}, fmt.Errorf("decode protected state: %w: %w", ErrCorrupt, err)
 	}
 	return result, nil
 }

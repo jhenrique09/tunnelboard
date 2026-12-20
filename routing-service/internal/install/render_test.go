@@ -29,6 +29,35 @@ func TestSystemdUnitHasRequiredHardening(t *testing.T) {
 	}
 }
 
+func TestSystemdUnitWritesTheServiceLogTheApplicationReads(t *testing.T) {
+	result := string(SystemdUnit("/usr/local/libexec/tunnelboard/tunnelboard-routing-service", "1000"))
+	for _, expected := range []string{
+		"StandardOutput=append:/var/log/tunnelboard/routing-service.log\n",
+		"StandardError=append:/var/log/tunnelboard/routing-service.log\n",
+	} {
+		if !strings.Contains(result, expected) {
+			t.Fatalf("unit is missing %q", expected)
+		}
+	}
+}
+
+func TestSystemdUnitLetsTheOwnerReachTheSocket(t *testing.T) {
+	result := string(SystemdUnit("/usr/local/libexec/tunnelboard/tunnelboard-routing-service", "1000"))
+	// The daemon hands the socket to the owner with chown, which needs CAP_CHOWN
+	// inside the bounding set, and the owner must traverse /run/tunnelboard.
+	for _, expected := range []string{
+		"CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_BIND_SERVICE CAP_CHOWN\n",
+		"RuntimeDirectoryMode=0711\n",
+	} {
+		if !strings.Contains(result, expected) {
+			t.Fatalf("unit is missing %q", expected)
+		}
+	}
+	if strings.Contains(result, "RuntimeDirectoryMode=0700") {
+		t.Fatal("the runtime directory is not traversable by the owner")
+	}
+}
+
 func TestWindowsCommandsAreLocalAndFixed(t *testing.T) {
 	commands := WindowsRegistrationCommands(`C:\Program Files\TunnelBoard\RoutingService\tunnelboard-routing-service.exe`, "S-1-5-21-1", false)
 	if len(commands) != 4 || commands[0][1] != "create" || commands[0][2] != WindowsService {
@@ -45,8 +74,8 @@ func TestWindowsCommandsAreLocalAndFixed(t *testing.T) {
 }
 
 func TestWindowsACLCommandsGrantOnlyTheServiceSID(t *testing.T) {
-	commands := WindowsACLCommands("S-1-5-80-1", `C:\Program Files\TunnelBoard\RoutingService`, `C:\ProgramData\TunnelBoard\RoutingService`, `C:\ProgramData\TunnelBoard\Logs`)
-	if len(commands) != 3 {
+	commands := WindowsACLCommands("S-1-5-80-1", `C:\Program Files\TunnelBoard\RoutingService`)
+	if len(commands) != 1 {
 		t.Fatalf("unexpected ACL commands: %#v", commands)
 	}
 	for index, command := range commands {
@@ -67,5 +96,19 @@ func TestWindowsUpdateConfiguresExistingService(t *testing.T) {
 	commands := WindowsRegistrationCommands(`C:\Program Files\TunnelBoard\RoutingService\tunnelboard-routing-service.exe`, "S-1-5-21-1", true)
 	if commands[0][1] != "config" {
 		t.Fatalf("update operation = %q", commands[0][1])
+	}
+}
+
+func TestWindowsToolsFollowTheSystemDirectory(t *testing.T) {
+	previous := WindowsSystemDirectory
+	t.Cleanup(func() { WindowsSystemDirectory = previous })
+	WindowsSystemDirectory = `D:\Windows\System32\`
+	if got := WindowsStartCommand()[0]; got != `D:\Windows\System32\sc.exe` {
+		t.Fatalf("unexpected tool path: %s", got)
+	}
+	for _, command := range append(WindowsRegistrationCommands(`D:\Program Files\TunnelBoard\RoutingService\tunnelboard-routing-service.exe`, "S-1-5-21-1", false), WindowsACLCommands("S-1-5-80-1", `D:\Program Files\TunnelBoard\RoutingService`)...) {
+		if !strings.HasPrefix(command[0], `D:\Windows\System32\`) {
+			t.Fatalf("a tool ignores the system directory: %#v", command)
+		}
 	}
 }

@@ -10,13 +10,16 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"os/signal"
+	"runtime"
 	"syscall"
 	"time"
 
 	"github.com/jhenrique09/tunnelboard/routing-service/internal/buildinfo"
 	serviceconfig "github.com/jhenrique09/tunnelboard/routing-service/internal/config"
+	"github.com/jhenrique09/tunnelboard/routing-service/internal/logfile"
 	"github.com/jhenrique09/tunnelboard/routing-service/internal/platform"
 	"github.com/jhenrique09/tunnelboard/routing-service/internal/service"
 	"github.com/jhenrique09/tunnelboard/routing-service/internal/supervisor"
@@ -119,6 +122,8 @@ func serviceMode(arguments []string) error {
 		return err
 	}
 	layout := platform.DefaultLayout()
+	closeLog := serviceLog(layout.ServiceLog)
+	defer closeLog()
 	marker, err := platform.ReadMarker(layout.Marker)
 	if err != nil || marker.Owner != *owner {
 		return errors.New("service owner does not match the protected installation marker")
@@ -136,6 +141,24 @@ func serviceMode(arguments []string) error {
 	cancel()
 	<-healthDone
 	return errors.Join(serveError, engine.Shutdown())
+}
+
+// serviceLog keeps routing-service.log bounded. launchd and systemd append the
+// service's standard output and error to it, so it is trimmed in place at start;
+// Windows services have no standard output, so the log is written directly.
+func serviceLog(path string) func() {
+	if runtime.GOOS != "windows" {
+		if err := logfile.TrimInPlace(path, logfile.MaxBytes); err != nil {
+			log.Printf("routing service log could not be trimmed: %v", err)
+		}
+		return func() {}
+	}
+	writer, err := logfile.Open(path, logfile.MaxBytes)
+	if err != nil {
+		return func() {}
+	}
+	log.SetOutput(writer)
+	return func() { _ = writer.Close() }
 }
 
 func safeOwnerHint(owner string) string {

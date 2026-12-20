@@ -8,6 +8,7 @@ package platform
 import (
 	"context"
 	"errors"
+	"fmt"
 	"runtime"
 	"strings"
 	"sync"
@@ -15,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jhenrique09/tunnelboard/routing-service/internal/install"
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/svc"
 )
@@ -150,5 +152,28 @@ func TestWindowsUpdateWaitsUntilTheExistingServiceStops(t *testing.T) {
 	}
 	if probes != len(states) {
 		t.Fatalf("unexpected service state probes: %d", probes)
+	}
+}
+
+func TestWindowsUninstallTreatsAnAlreadyDeletedServiceAsDone(t *testing.T) {
+	for _, err := range []error{windows.ERROR_SERVICE_DOES_NOT_EXIST, windows.ERROR_SERVICE_MARKED_FOR_DELETE, fmt.Errorf("open: %w", windows.ERROR_SERVICE_DOES_NOT_EXIST)} {
+		if !serviceAlreadyGone(err) {
+			t.Fatalf("%v was not treated as an absent service", err)
+		}
+	}
+	for _, err := range []error{nil, windows.ERROR_ACCESS_DENIED, errors.New("other")} {
+		if serviceAlreadyGone(err) {
+			t.Fatalf("%v was treated as an absent service", err)
+		}
+	}
+}
+
+func TestWindowsToolsComeFromTheSystemDirectory(t *testing.T) {
+	directory, err := windows.GetSystemDirectory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if install.WindowsSystemDirectory != directory || !strings.HasPrefix(windowsPowerShell(), directory) {
+		t.Fatalf("tools do not come from %s: %s %s", directory, install.WindowsSystemDirectory, windowsPowerShell())
 	}
 }

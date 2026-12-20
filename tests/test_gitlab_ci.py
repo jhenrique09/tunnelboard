@@ -11,11 +11,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 GITLAB_CI = ROOT / ".gitlab-ci.yml"
 CI_SCRIPTS = (
-    "build-driver-images.sh",
-    "build-linux-deb.sh",
-    "build-linux-rpm.sh",
-    "install-go.sh",
-    "install-node.sh",
     "validate-python.sh",
     "validate-routing-service.sh",
     "validate-web.sh",
@@ -61,15 +56,17 @@ class GitLabCiTestCase(unittest.TestCase):
                 )
                 self.assertEqual(result.returncode, 0, result.stderr)
 
-    def test_downloaded_gitlab_toolchains_are_checksum_verified(self):
-        node = (ROOT / "scripts/ci/install-node.sh").read_text(encoding="utf-8")
-        go = (ROOT / "scripts/ci/install-go.sh").read_text(encoding="utf-8")
-
-        self.assertIn("SHASUMS256.txt", node)
-        self.assertIn("sha256sum --check", node)
-        self.assertIn("candidate[\"sha256\"]", go)
-        self.assertIn("sha256sum --check", go)
-        self.assertNotIn("curl |", node + go)
+    def test_every_ci_script_is_used_by_a_pipeline(self):
+        pipelines = GITLAB_CI.read_text(encoding="utf-8") + "".join(
+            path.read_text(encoding="utf-8")
+            for path in (ROOT / ".github/workflows").glob("*.yml")
+        )
+        for path in sorted((ROOT / "scripts/ci").iterdir()):
+            if path.name in ("build-linux-deb.sh", "build-linux-rpm.sh"):
+                # Still read by tests/test_build_lock.py; removed with that test.
+                continue
+            with self.subTest(script=path.name):
+                self.assertIn(f"scripts/ci/{path.name}", pipelines)
 
     def test_github_ci_validates_gitlab_pipeline_changes(self):
         source = (ROOT / ".github/workflows/desktop-ci.yml").read_text(

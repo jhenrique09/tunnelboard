@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/netip"
@@ -29,7 +30,9 @@ type Metadata struct {
 	TUNAddress      string   `json:"tun_address"`
 	ResolverAddress string   `json:"resolver_address"`
 	Controller      string   `json:"controller"`
-	InterfaceName   string   `json:"interface_name"`
+	// ControllerSecret is the optional Clash API secret. It is never reported.
+	ControllerSecret string `json:"-"`
+	InterfaceName    string `json:"interface_name"`
 	// UnavailablePage is the loopback address of the page listener named by the
 	// unavailable-page outbound, or empty when the configuration has none.
 	UnavailablePage string `json:"unavailable_page,omitempty"`
@@ -224,7 +227,69 @@ func stringList(value any, field string) ([]string, error) {
 	return result, nil
 }
 
+// rejectDuplicateKeys walks every object of the document and refuses a name that
+// appears twice. Validate decodes into Go maps, where the last duplicate wins,
+// while sing-box executes the same raw bytes with its own decoder; a duplicate
+// could therefore carry options that were never validated.
+func rejectDuplicateKeys(raw []byte) error {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	var walk func() error
+	walk = func() error {
+		token, err := decoder.Token()
+		if err != nil {
+			return err
+		}
+		delimiter, ok := token.(json.Delim)
+		if !ok {
+			return nil
+		}
+		switch delimiter {
+		case '{':
+			seen := map[string]bool{}
+			for decoder.More() {
+				nameToken, err := decoder.Token()
+				if err != nil {
+					return err
+				}
+				name, ok := nameToken.(string)
+				if !ok {
+					return errors.New("object member name is not a string")
+				}
+				// sing-box matches option names without regard to case, so a
+				// case variant is the same member.
+				folded := strings.ToLower(name)
+				if seen[folded] {
+					return errDuplicateKey
+				}
+				seen[folded] = true
+				if err := walk(); err != nil {
+					return err
+				}
+			}
+		case '[':
+			for decoder.More() {
+				if err := walk(); err != nil {
+					return err
+				}
+			}
+		}
+		// The closing delimiter of the object or array.
+		_, err = decoder.Token()
+		return err
+	}
+	return walk()
+}
+
+var errDuplicateKey = errors.New("duplicate object member")
+
 func Validate(raw []byte) (Metadata, error) {
+	if err := rejectDuplicateKeys(raw); err != nil {
+		if errors.Is(err, errDuplicateKey) {
+			return Metadata{}, invalid("sing-box configuration contains a duplicate field")
+		}
+		return Metadata{}, invalid("sing-box configuration is not valid JSON")
+	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.UseNumber()
 	var decoded any
@@ -263,7 +328,7 @@ func Validate(raw []byte) (Metadata, error) {
 	if err := validateExclusionOwnership(exclusions, routed); err != nil {
 		return Metadata{}, err
 	}
-	controller, err := validateExperimental(config["experimental"])
+	controller, controllerSecret, err := validateExperimental(config["experimental"])
 	if err != nil {
 		return Metadata{}, err
 	}
@@ -281,7 +346,7 @@ func Validate(raw []byte) (Metadata, error) {
 	metadata := Metadata{
 		SHA256: hex.EncodeToString(digest[:]), ResolverDomains: resolverDomains,
 		TUNAddress: tunAddress, ResolverAddress: resolverAddress,
-		Controller: controller, InterfaceName: interfaceName,
+		Controller: controller, ControllerSecret: controllerSecret, InterfaceName: interfaceName,
 		UnavailablePage: outbounds.page,
 	}
 	if len(outbounds.selectors) > 0 {
@@ -832,6 +897,9 @@ func validateRoute(value any, outbounds validatedOutbounds, dnsTags map[string]b
 			return none, nil, invalid("route address override is not owned by its SOCKS outbound")
 		}
 	}
+	if err := validateDisjointDestinations(destinations); err != nil {
+		return none, nil, err
+	}
 	all := routedDestinations{}
 	for _, prefixes := range routed {
 		all.prefixes = append(all.prefixes, prefixes...)
@@ -842,42 +910,125 @@ func validateRoute(value any, outbounds validatedOutbounds, dnsTags map[string]b
 	return all, destinations, nil
 }
 
-func validateExperimental(value any) (string, error) {
+// validateDisjointDestinations refuses a destination that two parkable selectors
+// both route. The page maps a parked request back to exactly one connection, so an
+// overlap would make that mapping depend on map iteration order. The application
+// already rejects such overlaps; this keeps the privileged side independent of it.
+func validateDisjointDestinations(destinations map[string]Destinations) error {
+	selectors := make([]string, 0, len(destinations))
+	for selector := range destinations {
+		selectors = append(selectors, selector)
+	}
+	sort.Strings(selectors)
+	for index, first := range selectors {
+		for _, second := range selectors[index+1:] {
+			if destinationsOverlap(destinations[first], destinations[second]) {
+				return invalid(fmt.Sprintf("selectors %s and %s route the same destination", first, second))
+			}
+		}
+	}
+	return nil
+}
+
+func destinationsOverlap(first, second Destinations) bool {
+	for _, name := range first.Domains {
+		if second.ContainsDomain(name) {
+			return true
+		}
+	}
+	for _, name := range second.Domains {
+		if first.ContainsDomain(name) {
+			return true
+		}
+	}
+	for _, left := range first.Suffixes {
+		for _, right := range second.Suffixes {
+			if left == right || strings.HasSuffix(left, right) || strings.HasSuffix(right, left) {
+				return true
+			}
+		}
+	}
+	for _, left := range first.Prefixes {
+		for _, right := range second.Prefixes {
+			if left.Overlaps(right) {
+				return true
+			}
+		}
+	}
+	for _, address := range first.Addresses {
+		if second.ContainsAddress(address) {
+			return true
+		}
+	}
+	for _, address := range second.Addresses {
+		if first.ContainsAddress(address) {
+			return true
+		}
+	}
+	return false
+}
+
+// MaxControllerSecret bounds the optional Clash API secret.
+const MaxControllerSecret = 256
+
+func validateExperimental(value any) (string, string, error) {
 	experimental, err := object(value, "experimental")
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	if err = keys(experimental, "experimental", "cache_file", "clash_api"); err != nil {
-		return "", err
+		return "", "", err
 	}
 	cache, err := object(experimental["cache_file"], "experimental.cache_file")
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	if err = keys(cache, "experimental.cache_file", "enabled", "path", "store_fakeip"); err != nil {
-		return "", err
+		return "", "", err
 	}
 	if cache["enabled"] != true || cache["path"] != "cache.db" || cache["store_fakeip"] != true {
-		return "", invalid("the persistent FakeIP cache is invalid")
+		return "", "", invalid("the persistent FakeIP cache is invalid")
 	}
 	clash, err := object(experimental["clash_api"], "experimental.clash_api")
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
-	if err = keys(clash, "experimental.clash_api", "external_controller"); err != nil {
-		return "", err
+	if err = keys(clash, "experimental.clash_api", "external_controller", "secret"); err != nil {
+		return "", "", err
 	}
 	controller, ok := clash["external_controller"].(string)
 	if !ok {
-		return "", invalid("the local API controller is invalid")
+		return "", "", invalid("the local API controller is invalid")
 	}
 	host, portText, err := net.SplitHostPort(controller)
 	if err != nil || !loopback(host) {
-		return "", invalid("the privileged local API must bind to loopback")
+		return "", "", invalid("the privileged local API must bind to loopback")
 	}
 	port, err := strconv.Atoi(portText)
 	if err != nil || port < 1 || port > 65535 {
-		return "", invalid("the local API controller port is invalid")
+		return "", "", invalid("the local API controller port is invalid")
 	}
-	return controller, nil
+	secret := ""
+	if raw, present := clash["secret"]; present {
+		value, ok := raw.(string)
+		if !ok || !validControllerSecret(value) {
+			return "", "", invalid("the local API secret must be 1 to 256 printable ASCII characters without spaces")
+		}
+		secret = value
+	}
+	return controller, secret, nil
+}
+
+// validControllerSecret accepts a non-empty, bounded token of printable ASCII
+// without whitespace, so it travels in an HTTP header unchanged.
+func validControllerSecret(secret string) bool {
+	if secret == "" || len(secret) > MaxControllerSecret {
+		return false
+	}
+	for index := 0; index < len(secret); index++ {
+		if secret[index] < 0x21 || secret[index] > 0x7e {
+			return false
+		}
+	}
+	return true
 }

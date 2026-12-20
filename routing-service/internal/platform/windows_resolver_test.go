@@ -257,3 +257,31 @@ func TestWindowsDNSPolicyProbeUsesTheNativeReadOnlySurface(t *testing.T) {
 		t.Fatalf("unexpected policy state: %s", result.PolicyState)
 	}
 }
+
+func TestWindowsResolverClearsRulesLeftByAnEarlierDaemon(t *testing.T) {
+	runner := &fakeWindowsDNSRunner{results: map[string]windowsDNSResult{}}
+	resolver := newWindowsResolver(runner)
+	if err := resolver.ClearStale(windowsMetadata()); err != nil {
+		t.Fatal(err)
+	}
+	if len(runner.requests) != 1 || runner.requests[0].Action != "clear" || runner.requests[0].InterfaceName != "tunnelboard0" || runner.requests[0].ResolverAddress != "172.19.0.2" || runner.requests[0].Uninstall {
+		t.Fatalf("stale rules were not cleared: %#v", runner.requests)
+	}
+	var _ service.StaleResolver = resolver
+}
+
+func TestWindowsUninstallClearsRulesAsAnAdministrator(t *testing.T) {
+	runner := &fakeWindowsDNSRunner{results: map[string]windowsDNSResult{}}
+	if err := clearForUninstall(runner); err != nil {
+		t.Fatal(err)
+	}
+	if len(runner.requests) != 1 || runner.requests[0].Action != "clear" || !runner.requests[0].Uninstall {
+		t.Fatalf("uninstall did not clear owned rules: %#v", runner.requests)
+	}
+	if !strings.Contains(windowsDNSScript, "Assert-ServiceIdentity ([bool]$request.uninstall)") || !strings.Contains(windowsDNSScript, "Assert-ServiceIdentity $false") {
+		t.Fatal("only the uninstall clear may run as an elevated administrator")
+	}
+	if !strings.Contains(windowsDNSScript, "WindowsBuiltInRole]::Administrator") {
+		t.Fatal("the uninstall clear does not check administrator membership")
+	}
+}

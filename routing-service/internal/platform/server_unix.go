@@ -67,21 +67,34 @@ func serveEndpoint(ctx context.Context, owner string, engine *service.Engine) er
 		semaphore <- struct{}{}
 		go func() {
 			defer func() { <-semaphore }()
-			defer connection.Close()
-			_ = connection.SetDeadline(time.Now().Add(10 * time.Second))
-			peer, credentialErr := peerUID(connection)
-			if credentialErr != nil || (peer != 0 && peer != uid) {
-				_ = protocol.Write(connection, protocol.Failure("unauthorized", "the routing service client is not authorized", "Run TunnelBoard as the user that installed the routing service."))
-				return
-			}
-			request, readErr := protocol.Read(connection)
-			if readErr != nil {
-				_ = protocol.Write(connection, protocol.Failure("invalid_request", "the routing service request is invalid", "Retry with a compatible TunnelBoard build."))
-				return
-			}
-			_ = protocol.Write(connection, engine.Handle(ctx, request))
+			serveUnixClient(ctx, connection, uid, engine, requestReadTimeout, responseWriteTimeout)
 		}()
 	}
+}
+
+// requestHandler answers one decoded request.
+type requestHandler interface {
+	Handle(context.Context, protocol.Request) protocol.Response
+}
+
+func serveUnixClient(ctx context.Context, connection *net.UnixConn, uid int, handler requestHandler, readTimeout, writeTimeout time.Duration) {
+	defer connection.Close()
+	_ = connection.SetReadDeadline(time.Now().Add(readTimeout))
+	peer, credentialErr := peerUID(connection)
+	if credentialErr != nil || (peer != 0 && peer != uid) {
+		_ = connection.SetWriteDeadline(time.Now().Add(writeTimeout))
+		_ = protocol.Write(connection, protocol.Failure("unauthorized", "the routing service client is not authorized", "Run TunnelBoard as the user that installed the routing service."))
+		return
+	}
+	request, readErr := protocol.Read(connection)
+	if readErr != nil {
+		_ = connection.SetWriteDeadline(time.Now().Add(writeTimeout))
+		_ = protocol.Write(connection, protocol.Failure("invalid_request", "the routing service request is invalid", "Retry with a compatible TunnelBoard build."))
+		return
+	}
+	response := handler.Handle(ctx, request)
+	_ = connection.SetWriteDeadline(time.Now().Add(writeTimeout))
+	_ = protocol.Write(connection, response)
 }
 
 func requestEndpoint(endpoint string, request protocol.Request) (protocol.Response, error) {
