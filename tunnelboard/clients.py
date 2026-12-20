@@ -9,7 +9,9 @@ import json
 import os
 import shutil
 import tempfile
+import sys
 import threading
+import time
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -103,7 +105,15 @@ def _safe_bundle_filename(filename: str) -> str:
 
 def next_client_index(document: ConfigDocument) -> int:
     clients = parse_clients(document.get("clients", []))
-    used = {client.index for client in clients}
+    # A disabled entry is not parsed, but it keeps its index for when it is
+    # enabled again.
+    used = {
+        item["index"]
+        for item in document.get("clients", [])
+        if isinstance(item, dict)
+        and isinstance(item.get("index"), int)
+        and not isinstance(item.get("index"), bool)
+    }
     sing_box = document.get("sing_box")
     reserved = reserved_host_ports(clients)
     if isinstance(sing_box, dict):
@@ -116,6 +126,24 @@ def next_client_index(document: ConfigDocument) -> int:
         if index not in used and port <= 65535 and port not in reserved:
             return index
     raise TunnelBoardError("no client index is available")
+
+
+def _rollback(*steps: Callable[[], object]) -> None:
+    """Run every rollback step even when an earlier one fails.
+
+    A rollback that stopped at its first failure left the later steps, such as
+    restoring the previous bundle, undone. Failures are logged; the caller then
+    raises the error that caused the rollback.
+    """
+    for step in steps:
+        try:
+            step()
+        except Exception as error:
+            print(f"Connection change rollback step failed: {error}", file=sys.stderr)
+
+
+# Abandoned staging and trash entries older than this are removed at startup.
+STALE_FILE_SECONDS = 24 * 60 * 60
 
 
 class ClientFileStore:
@@ -323,6 +351,31 @@ class ClientFileStore:
         if target.exists() or target.is_symlink():
             raise TunnelBoardError(f"cannot restore client directory because it exists: {name}")
         os.replace(quarantine, target)
+
+    def sweep(self, max_age: float = STALE_FILE_SECONDS) -> int:
+        """Remove abandoned staging and trash entries; returns how many went.
+
+        An interrupted import, update or generation can leave a directory behind,
+        and nothing else ever removes it. Only entries older than ``max_age`` are
+        touched, so work in progress is never swept.
+        """
+        removed = 0
+        cutoff = time.time() - max_age
+        for root in (self.staging_root, self.trash_root):
+            if root.is_symlink() or not root.is_dir():
+                continue
+            for entry in root.iterdir():
+                try:
+                    if entry.lstat().st_mtime > cutoff:
+                        continue
+                    if entry.is_dir() and not entry.is_symlink():
+                        shutil.rmtree(entry)
+                    else:
+                        entry.unlink()
+                    removed += 1
+                except OSError:
+                    continue
+        return removed
 
     def purge(self, quarantine: Path) -> None:
         if quarantine.parent.resolve() != self.trash_root.resolve():
@@ -538,13 +591,13 @@ class ClientService:
                 self.repository.replace(without)
                 created, warnings = self._create_locked(imported)
             except Exception as operation_error:
-                self.repository.replace(original)
-                if quarantine is not None and quarantine.exists():
-                    self.files.restore(imported.name, quarantine)
-                try:
-                    self._generate()
-                except Exception:
-                    pass
+                _rollback(
+                    lambda: self.repository.replace(original),
+                    lambda: quarantine is not None
+                    and quarantine.exists()
+                    and self.files.restore(imported.name, quarantine),
+                    self._generate,
+                )
                 raise operation_error
             warnings = list(warnings)
             if quarantine is not None:
@@ -773,23 +826,35 @@ class ClientService:
                     self.repository.replace(candidate)
                     warnings = self._generate()
                 except Exception as operation_error:
-                    self.repository.replace(original)
-                    if replacement_committed:
-                        failed_bundle = self.files.quarantine(update.name)
-                        if failed_bundle is not None:
-                            self.files.purge(failed_bundle)
-                    elif replacement_staging.exists():
-                        self.files.discard(replacement_staging)
-                    if previous_bundle is not None and previous_bundle.exists():
-                        self.files.restore(current_name, previous_bundle)
-                    try:
-                        self._generate()
-                    except Exception:
-                        pass
+
+                    def remove_replacement() -> None:
+                        if replacement_committed:
+                            failed_bundle = self.files.quarantine(update.name)
+                            if failed_bundle is not None:
+                                self.files.purge(failed_bundle)
+                        elif replacement_staging.exists():
+                            self.files.discard(replacement_staging)
+
+                    _rollback(
+                        lambda: self.repository.replace(original),
+                        remove_replacement,
+                        lambda: previous_bundle is not None
+                        and previous_bundle.exists()
+                        and self.files.restore(current_name, previous_bundle),
+                        self._generate,
+                    )
                     compensate_vault()
                     raise operation_error
                 if previous_bundle is not None:
-                    self.files.purge(previous_bundle)
+                    # The change is committed; leftover trash is not a failed change.
+                    try:
+                        self.files.purge(previous_bundle)
+                    except Exception:
+                        warnings = [
+                            *warnings,
+                            f"the previous files of {update.name} could not be removed "
+                            "from the local trash",
+                        ]
                 return updated, warnings
 
             renamed = current_name != update.name
@@ -949,9 +1014,12 @@ class ClientService:
                 self.repository.replace(candidate)
                 warnings = self._generate()
             except Exception as operation_error:
-                self.repository.replace(original)
-                if quarantine is not None and quarantine.exists():
-                    self.files.restore(name, quarantine)
+                _rollback(
+                    lambda: self.repository.replace(original),
+                    lambda: quarantine is not None
+                    and quarantine.exists()
+                    and self.files.restore(name, quarantine),
+                )
                 if credential_deleted:
                     self._restore_credential(
                         selected.credential_ref,
@@ -965,5 +1033,12 @@ class ClientService:
                         )
                 raise operation_error
             if quarantine is not None:
-                self.files.purge(quarantine)
+                # The removal is committed; leftover trash is not a failed change.
+                try:
+                    self.files.purge(quarantine)
+                except Exception:
+                    warnings = [
+                        *warnings,
+                        f"the files of {name} could not be removed from the local trash",
+                    ]
             return selected, warnings

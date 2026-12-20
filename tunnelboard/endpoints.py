@@ -122,6 +122,8 @@ def profile_endpoints(profile: Path) -> tuple[tuple[str, int, str], ...]:
         text = profile.read_text(encoding="utf-8-sig")
     except FileNotFoundError as error:
         raise TunnelBoardError(f"OpenVPN profile not found: {profile}") from error
+    except (OSError, UnicodeDecodeError) as error:
+        raise TunnelBoardError(f"OpenVPN profile is unreadable or not UTF-8: {profile}") from error
     global_options: dict[str, str] = {}
     global_remotes: list[list[str]] = []
     blocks: list[tuple[dict[str, str], list[list[str]]]] = []
@@ -186,6 +188,8 @@ def azure_endpoints(profile: Path) -> tuple[tuple[str, int, str], ...]:
         raw = profile.read_text(encoding="utf-8-sig")
     except FileNotFoundError as error:
         raise TunnelBoardError(f"Azure profile not found: {profile}") from error
+    except (OSError, UnicodeDecodeError) as error:
+        raise TunnelBoardError(f"Azure profile is unreadable or not UTF-8: {profile}") from error
     match = AZURE_FQDN_RE.search(raw)
     if not match or not match.group(1).strip():
         raise TunnelBoardError(f"Azure profile has no <fqdn>: {profile}")

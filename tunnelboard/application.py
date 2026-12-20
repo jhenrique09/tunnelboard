@@ -542,6 +542,21 @@ class TunnelBoardApplication:
             name="tunnelboard-diagnostics-cleanup",
             daemon=True,
         ).start()
+        threading.Thread(
+            target=self.sweep_abandoned_files,
+            name="tunnelboard-staging-cleanup",
+            daemon=True,
+        ).start()
+
+    def sweep_abandoned_files(self) -> None:
+        """Remove staging and trash entries an interrupted change left behind."""
+        sweep = getattr(getattr(self.clients, "files", None), "sweep", None)
+        if sweep is None:
+            return
+        try:
+            sweep()
+        except Exception:
+            pass
 
     def _organization_changed(self) -> None:
         if self.organization_sink is not None:

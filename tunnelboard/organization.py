@@ -81,7 +81,10 @@ class ConnectionOrganizationService:
             ],
         }
         if connection is not None:
-            selected = next(client for client in clients if client.name == connection)
+            selected = next((client for client in clients if client.name == connection), None)
+            if selected is None:
+                # The raw entry exists but is disabled, so it was never parsed.
+                raise TunnelBoardError(f"connection {connection} is disabled")
             result["connection"] = {
                 "name": selected.name,
                 "favorite": selected.favorite,

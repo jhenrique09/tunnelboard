@@ -771,6 +771,51 @@ class ClientServiceTestCase(unittest.TestCase):
             self.assertFalse((root / "generated/clients/alpha").exists())
             self.assertIsNone(service.credentials.get(reference))
 
+    def test_a_committed_removal_reports_leftover_trash_as_a_warning(self):
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as temporary:
+            _root, config, service = self.make_service(temporary)
+            service.create(ClientImport("alpha", "alpha.ovpn", PROFILE, "alice", "secret"))
+            with patch.object(service.files, "purge", side_effect=OSError("busy")):
+                removed, warnings = service.remove("alpha")
+            self.assertEqual(removed.name, "alpha")
+            self.assertIn("local trash", warnings[-1])
+            self.assertEqual(json.loads(config.read_text())["clients"], [])
+
+    def test_abandoned_staging_and_trash_are_swept(self):
+        import os
+        import time as time_module
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root, _config, service = self.make_service(temporary)
+            old = root / "data/staging/alpha-old"
+            fresh = root / "data/trash/beta-fresh"
+            old.mkdir(parents=True)
+            fresh.mkdir(parents=True)
+            (old / "profile.ovpn").write_text("x", encoding="utf-8")
+            stale = time_module.time() - 3 * 24 * 60 * 60
+            os.utime(old, (stale, stale))
+            self.assertEqual(service.files.sweep(), 1)
+            self.assertFalse(old.exists())
+            self.assertTrue(fresh.exists())
+
+    def test_disabled_entries_keep_their_index_and_fail_cleanly(self):
+        from tunnelboard.clients import next_client_index
+        from tunnelboard.organization import ConnectionOrganizationService
+
+        with tempfile.TemporaryDirectory() as temporary:
+            _root, config, _service = self.make_service(temporary)
+            document = json.loads(config.read_text())
+            document["clients"] = [
+                {"name": "alpha", "index": 1, "enabled": False, "driver": "openvpn", "config": "alpha.ovpn", "routes": []}
+            ]
+            config.write_text(json.dumps(document), encoding="utf-8")
+            self.assertEqual(next_client_index(document), 2)
+            organization = ConnectionOrganizationService(ConfigRepository(config))
+            with self.assertRaisesRegex(TunnelBoardError, "disabled"):
+                organization.set_favorite("alpha", True, organization.snapshot()["revision"])
+
     def test_remove_rolls_back_registration_and_files_when_generation_fails(self):
         calls = 0
 

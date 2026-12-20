@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -468,6 +469,28 @@ class TransportExclusionCoordinatorTestCase(unittest.TestCase):
         self.assertEqual(result["kept_fallback_restarts"], [])
         self.assertEqual(result["kept_connections"], ["alpha"])
         self.assertEqual([event for event in events if event == ("health", "alpha")], [("health", "alpha")])
+
+    def test_a_failed_batched_stop_is_counted_once_per_connection(self):
+        run, events, _progress, _outcomes, _route_apply = self.make(
+            plan_keeping("alpha", "beta"),
+            {
+                "alpha": [observation(), observation(status="degraded")],
+                "beta": [observation(), observation(status="degraded")],
+            },
+        )
+        original = FakeContainers.stop_named_many
+
+        def stop(self, settings, clients):
+            if clients:
+                raise TunnelBoardError("daemon busy")
+            return original(self, settings, clients)
+
+        self.enterContext(patch.object(FakeContainers, "stop_named_many", stop))
+
+        result = run()
+
+        self.assertEqual(result["restart_failure_count"], 1)
+        self.assertEqual(result["restarted_connections"], 0)
 
     def test_health_requires_a_stable_window(self):
         flapping = [observation()] + [observation(), observation(status="degraded")] * 10

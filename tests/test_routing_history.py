@@ -290,6 +290,13 @@ class RoutingHistoryTestCase(unittest.TestCase):
                 self.assertEqual(history.latest().id, current.id)
             self.assertEqual(path.read_bytes(), before)
             preview = service.restore_preview(current.id)
+            self.assertEqual(preview["cleared_connections"], [])
+            repository.replace(
+                configuration([client("beta", 2), {**client("gamma", 3), "test_hosts": []}]),
+                action="connection_created",
+            )
+            # A connection newer than the revision is cleared by a restore (D4).
+            self.assertEqual(service.restore_preview(current.id)["cleared_connections"], ["gamma"])
             self.assertEqual(preview["revision"]["id"], current.id)
             self.assertEqual(preview["current_revision_id"], current.id)
             self.assertEqual(preview["changes"]["added"], [])

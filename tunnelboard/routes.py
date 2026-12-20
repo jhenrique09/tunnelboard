@@ -202,7 +202,9 @@ def _conflict(requested: str, owner: str, existing: str) -> dict[str, str]:
 def _validate_target_alias(
     clients: tuple[Client, ...], target: str, requested: Iterable[RouteValue]
 ) -> None:
-    selected = next(client for client in clients if client.name == target)
+    selected = next((client for client in clients if client.name == target), None)
+    if selected is None:
+        raise TunnelBoardError(f"connection {target} is unknown or disabled")
     for route in requested:
         if not route.alias:
             continue

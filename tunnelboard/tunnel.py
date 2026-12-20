@@ -171,9 +171,9 @@ def prepare_runtime_configuration(
     must open holes for the addresses that are current *now*.
     """
     destination = write_client_runtime(settings, client) / "config"
-    warnings = list(prepare_openvpn_runtime_profile(settings, client))
-    # One answer per name, shared by the kill switch and the transport record, so
-    # the record names exactly the addresses this container's transport may use.
+    # One answer per name, shared by the runtime profile, the kill switch and the
+    # transport record: two lookups of a round-robin name could give the profile
+    # an address the kill switch never opened.
     answers: dict[str, tuple[str, ...]] = {}
 
     def remembered(host: str) -> tuple[str, ...]:
@@ -181,6 +181,7 @@ def prepare_runtime_configuration(
             answers[host] = tuple(resolver(host))
         return answers[host]
 
+    warnings = list(prepare_openvpn_runtime_profile(settings, client, remembered))
     endpoints = resolve_endpoints(settings, client, remembered)
     if not endpoints:
         raise TunnelBoardError(

@@ -486,6 +486,41 @@ class RuntimePreparationTest(unittest.TestCase):
             [{"address": "203.0.113.10", "port": 443, "protocol": "tcp"}],
         )
 
+    def test_the_openvpn_profile_and_kill_switch_share_one_lookup(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (root / "clients/alpha").mkdir(parents=True)
+        (root / "clients/alpha/alpha.ovpn").write_text(
+            "client\nremote vpn.example.com 1194 udp\n", encoding="utf-8"
+        )
+        (root / "clients.json").write_text(
+            json.dumps(
+                {
+                    "sing_box": {
+                        "version": "1.14.10",
+                        "tun_address": "172.19.0.1/30",
+                        "public_dns": "https://1.1.1.1/dns-query",
+                        "clash_api": "127.0.0.1:9090",
+                    },
+                    "clients": [
+                        {"name": "alpha", "index": 1, "driver": "openvpn", "config": "alpha.ovpn", "routes": []}
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+        settings = load_settings(root / "clients.json")
+        (root / "generated/clients/alpha/config").mkdir(parents=True)
+        answers = iter((["203.0.113.10"], ["203.0.113.99"]))
+
+        prepare_runtime_configuration(settings, settings.clients[0], lambda _host: next(answers))
+
+        config = root / "generated/clients/alpha/config"
+        self.assertIn("remote 203.0.113.10 1194 udp", (config / "alpha.ovpn").read_text())
+        self.assertEqual(
+            json.loads((config / "driver.json").read_text())["endpoints"],
+            [{"address": "203.0.113.10", "port": 1194, "protocol": "udp"}],
+        )
+
     def test_the_transport_record_matches_the_kill_switch_answers(self):
         answers = iter((["203.0.113.10"], ["203.0.113.99"]))
 

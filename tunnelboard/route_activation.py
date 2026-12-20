@@ -232,9 +232,11 @@ class RouteActivationCoordinator:
                 ) from stale_error
             raise stale_error
 
-        restart_failures = self._restart(settings, stopped, update)
+        failed_names: list[str] = []
+        restart_failures = self._restart(settings, stopped, update, failed_names)
         kept_outcome = self._verify_kept(settings, kept, baseline, update)
         restart_failures.extend(kept_outcome["failures"])
+        failed_names.extend(kept_outcome["failed_names"])
         exclusion_outcome: dict[str, object] = {}
         if plan is not None:
             exclusion_outcome = {
@@ -259,7 +261,9 @@ class RouteActivationCoordinator:
             if activation_recorder is not None:
                 result = applied.to_dict() if applied is not None else {}
                 result.update({
-                    "restarted_connections": restarted_count - len(restart_failures),
+                    # One failure line can cover several connections (a batched
+                    # stop), so the count is by name.
+                    "restarted_connections": restarted_count - len(set(failed_names)),
                     "reconnection_partial": True,
                     "restart_failure_count": len(restart_failures),
                 })
@@ -352,7 +356,12 @@ class RouteActivationCoordinator:
         for a sign-in, is left alone: waiting for it to become healthy stalled the
         activation and the fallback restart discarded the pending sign-in.
         """
-        outcome: dict[str, list[str]] = {"restarted": [], "reconnected": [], "failures": []}
+        outcome: dict[str, list[str]] = {
+            "restarted": [],
+            "reconnected": [],
+            "failures": [],
+            "failed_names": [],
+        }
         kept = tuple(
             client for client in kept if baseline.get(client.name, (None, None))[1] is not False
         )
@@ -407,8 +416,11 @@ class RouteActivationCoordinator:
             for name in names:
                 self.reconnect_cancellation(name)
             outcome["failures"].append(f"{', '.join(names)}: {error}")
+            outcome["failed_names"].extend(names)
             return outcome
-        outcome["failures"].extend(self._restart(settings, unhealthy, update))
+        outcome["failures"].extend(
+            self._restart(settings, unhealthy, update, outcome["failed_names"])
+        )
         return outcome
 
     def _restart(
@@ -416,6 +428,7 @@ class RouteActivationCoordinator:
         settings: Settings,
         clients: list[Client],
         update: Callable[..., None],
+        failed_names: list[str] | None = None,
     ) -> list[str]:
         if clients:
             update(
@@ -430,6 +443,8 @@ class RouteActivationCoordinator:
             except Exception as error:
                 self.reconnect_cancellation(client.name)
                 failures.append(f"{client.name}: {error}")
+                if failed_names is not None:
+                    failed_names.append(client.name)
         return failures
 
     @staticmethod
