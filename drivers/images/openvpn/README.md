@@ -88,4 +88,6 @@ container starts rather than failing obscurely later.
 Password, one-time code and certificate, all answered over the management interface
 rather than from a file — which is what lets a renegotiation an hour in be answered
 without the operator, and a gateway's own challenge be answered at all. A profile's
-`static-challenge` and a gateway-issued `CRV1` challenge are both supported.
+`static-challenge` and a gateway-issued `CRV1` challenge are both supported, including
+the `concat` format of OpenVPN 2.7, which appends the code to the password instead
+of encoding both as `SCRV1`.

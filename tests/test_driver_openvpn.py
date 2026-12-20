@@ -305,6 +305,20 @@ class CredentialTest(unittest.IsolatedAsyncioTestCase):
         # A one-time code is spent on use; the next prompt asks for a new one.
         self.assertIsNone(driver._response)
 
+    async def test_a_concatenated_static_challenge_appends_the_code(self):
+        for flag in ("2", "3"):
+            with self.subTest(flag=flag):
+                driver = self.driver()
+                driver._username, driver._password = "ana", "s3cret"
+                await driver._on_password(
+                    f"Need 'Auth' username/password SC:{flag},Enter your token"
+                )
+                await driver.submit_auth(
+                    ChallengeResponse(driver._challenge.id, {"otp": "123456"})
+                )
+                self.assertIn('"s3cret123456"', self.sent[-1])
+                self.assertNotIn("SCRV1", self.sent[-1])
+
     async def test_a_gateway_challenge_replaces_the_password_entirely(self):
         driver = self.driver()
         driver._username, driver._password = "ana", "s3cret"
@@ -375,6 +389,20 @@ class ProtocolParsingTest(unittest.TestCase):
         request = parse_password_request("Need 'Auth' username/password SC:0,")
         self.assertTrue(request.static_challenge)
         self.assertFalse(request.echo)
+
+    def test_the_static_challenge_flag_is_a_bitmask(self):
+        expected = {"0": (False, False), "1": (True, False), "2": (False, True), "3": (True, True)}
+        for flag, (echo, concat) in expected.items():
+            with self.subTest(flag=flag):
+                request = parse_password_request(
+                    f"Need 'Auth' username/password SC:{flag},Enter your token"
+                )
+                self.assertEqual(request.static_challenge, "Enter your token")
+                self.assertEqual((request.echo, request.concat), (echo, concat))
+
+    def test_an_undocumented_static_challenge_flag_keeps_the_encoded_format(self):
+        request = parse_password_request("Need 'Auth' username/password SC:7,Code")
+        self.assertEqual((request.echo, request.concat), (False, False))
 
     def test_a_notice_that_is_not_a_request_is_not_one(self):
         self.assertIsNone(parse_password_request("Verification Failed: 'Auth'"))
