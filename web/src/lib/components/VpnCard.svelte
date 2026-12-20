@@ -50,6 +50,12 @@
     stopped: 'status_stopped', unknown: 'status_unknown'
   };
   const operatorChallenge = $derived(pendingOperatorSignIn(vpn));
+  const tone = $derived(
+    vpn.status === 'connected' ? 'connected'
+      : vpn.status === 'connecting' || vpn.status === 'auth_required' || vpn.status === 'degraded' ? 'warning'
+        : vpn.status === 'failed' || vpn.status === 'untrusted' ? 'error'
+          : ''
+  );
 
   function elapsed(timestamp: string | null): string {
     if (!timestamp) return '—';
@@ -109,17 +115,14 @@
   }}
 >
   <button class="selection" aria-pressed={selected} onclick={() => actions.select(vpn)}>
+    <span class:connected={vpn.status === 'connected'} class:connecting={vpn.status === 'connecting'} class:reconnecting={isReconnecting(vpn)} class="state-dot"></span>
     <span class="identity">
-      <span class:connected={vpn.status === 'connected'} class:connecting={vpn.status === 'connecting'} class:reconnecting={isReconnecting(vpn)} class="state-dot"></span>
-      <span class="identity-copy">
-        <strong>{vpn.name}{#if vpn.favorite}<span class="favorite-mark" title={t('organization_favorite')}><Star size={11} strokeWidth={2} /></span>{/if}</strong>
-        <small>{vpn.group ? `${vpn.group} · ${vpn.driver_label}` : vpn.driver_label}</small>
-      </span>
+      <strong class="name" title={vpn.name}>{vpn.name}</strong>
+      {#if vpn.favorite}<span class="favorite-mark" title={t('organization_favorite')}><Star size={11} strokeWidth={2} /></span>{/if}
+      <small class="meta">{vpn.group ? `${vpn.group} · ${vpn.driver_label}` : vpn.driver_label}</small>
     </span>
-    <span class="state-copy">
-      <strong class:connected={vpn.status === 'connected'} class:warning={vpn.status === 'connecting' || vpn.status === 'auth_required' || vpn.status === 'degraded'} class:error={vpn.status === 'failed' || vpn.status === 'untrusted'}>{statusCopy()}</strong>
-      <small>{routeCopy()}</small>
-    </span>
+    <span class={['state-label', tone]} title={statusCopy()}>{statusCopy()}</span>
+    <small class="route-state" title={routeCopy()}>{routeCopy()}</small>
   </button>
 
   <div class="row-actions">
@@ -174,31 +177,33 @@
 </article>
 
 <style>
-  article { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) 14rem; align-items: center; gap: 1rem; min-height: 4.25rem; padding: 0.72rem 0.85rem; border-radius: 10px; background: transparent; }
+  /* One line per connection (decision I3): 44 px with 32 px controls. */
+  article { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0.75rem; min-height: 2.75rem; padding: 0.375rem 0.5rem 0.375rem 0.625rem; border-radius: 8px; background: transparent; }
   article:hover { background: var(--sunk); }
   article.selected { background: var(--card); box-shadow: 0 0 0 1px var(--line); }
   article.runtime-unavailable { opacity: 0.58; }
-  .selection { display: grid; min-width: 0; grid-template-columns: minmax(0, 1fr) minmax(16rem, 24rem); align-items: center; gap: 1rem; padding: 0; border: 0; color: var(--ink); background: transparent; text-align: left; }
-  .identity { display: flex; min-width: 0; align-items: center; gap: 0.58rem; }
+  .selection { display: grid; min-width: 0; grid-template-columns: auto minmax(0, 1fr) minmax(8rem, 16rem) minmax(0, 10rem); align-items: center; gap: 0.75rem; min-height: 2rem; padding: 0; border: 0; color: var(--ink); background: transparent; text-align: left; }
   .state-dot { width: 7px; height: 7px; flex: 0 0 auto; border-radius: 50%; background: transparent; }
   .state-dot.connected { background: var(--ok); }
   .state-dot.connecting { background: var(--acc); animation: pulse 1.6s ease-in-out infinite; }
   .state-dot.reconnecting { background: var(--warn); animation: pulse 1.2s ease-in-out infinite; }
-  .identity-copy, .state-copy { display: flex; min-width: 0; flex-direction: column; gap: 0.2rem; }
-  .identity-copy strong { display: flex; overflow: hidden; align-items: center; gap: .35rem; font-size: 0.94rem; font-weight: 500; letter-spacing: -0.005em; text-overflow: ellipsis; white-space: nowrap; }
-  .favorite-mark { display: inline-grid; width: 1.2rem; height: 1.2rem; flex: 0 0 auto; place-items: center; border: 1px solid color-mix(in srgb, var(--acc) 36%, var(--line)); border-radius: 50%; color: var(--acc); background: var(--acc-soft); }
-  .identity-copy small, .state-copy small { overflow: hidden; color: var(--ink3); font-size: 0.78rem; font-weight: 400; text-overflow: ellipsis; white-space: nowrap; }
-  .state-copy strong { color: var(--ink2); font-size: 0.82rem; font-weight: 400; line-height: 1.4; overflow-wrap: anywhere; }
-  .state-copy strong.connected { color: var(--ok); }
-  .state-copy strong.warning { color: var(--warn); }
-  .state-copy strong.error { color: var(--danger); }
+  .identity { display: flex; min-width: 0; align-items: baseline; gap: 0.5rem; }
+  /* The group and driver give way before the name does. */
+  .name { min-width: 0; flex: 0 1 auto; overflow: hidden; font-size: 0.875rem; font-weight: 500; letter-spacing: -0.005em; text-overflow: ellipsis; white-space: nowrap; }
+  .favorite-mark { display: inline-grid; width: 1.1rem; height: 1.1rem; flex: 0 0 auto; align-self: center; place-items: center; border: 1px solid color-mix(in srgb, var(--acc) 36%, var(--line)); border-radius: 50%; color: var(--acc); background: var(--acc-soft); }
+  .meta { min-width: 0; flex: 0 1000 auto; overflow: hidden; color: var(--ink3); font-size: 0.75rem; text-overflow: ellipsis; white-space: nowrap; }
+  .state-label { min-width: 0; overflow: hidden; color: var(--ink2); font-size: 0.8125rem; text-overflow: ellipsis; white-space: nowrap; }
+  .state-label.connected { color: var(--ok); }
+  .state-label.warning { color: var(--warn); }
+  .state-label.error { color: var(--danger); }
+  .route-state { min-width: 0; overflow: hidden; color: var(--ink3); font-size: 0.75rem; text-overflow: ellipsis; white-space: nowrap; }
   .row-actions { display: flex; align-items: center; justify-content: flex-end; gap: 0.25rem; }
-  .primary-action, .route-action { display: inline-flex; height: 1.9rem; align-items: center; justify-content: center; gap: 0.4rem; padding: 0 0.72rem; border: 1px solid var(--line2); border-radius: 8px; color: var(--ink); background: var(--card); font-size: 0.8rem; font-weight: 500; white-space: nowrap; }
+  .primary-action, .route-action { display: inline-flex; height: 2rem; align-items: center; justify-content: center; gap: 0.4rem; padding: 0 0.72rem; border: 1px solid var(--line2); border-radius: 8px; color: var(--ink); background: var(--card); font-size: 0.8rem; font-weight: 500; white-space: nowrap; }
   .primary-action:hover:not(:disabled), .route-action:hover:not(:disabled) { border-color: var(--ink3); }
-  .cancel-action { display: inline-grid; width: 1.9rem; height: 1.9rem; flex: 0 0 auto; place-items: center; padding: 0; border: 1px solid var(--line2); border-radius: 8px; color: var(--ink2); background: var(--card); }
+  .cancel-action { display: inline-grid; width: 2rem; height: 2rem; flex: 0 0 auto; place-items: center; padding: 0; border: 1px solid var(--line2); border-radius: 8px; color: var(--ink2); background: var(--card); }
   .cancel-action:hover:not(:disabled) { border-color: var(--danger); color: var(--danger); }
   .settings-menu { position: relative; }
-  .settings-menu summary { display: grid; width: 1.9rem; height: 1.9rem; place-items: center; border: 0; border-radius: 8px; color: var(--ink3); background: transparent; cursor: pointer; list-style: none; }
+  .settings-menu summary { display: grid; width: 2rem; height: 2rem; place-items: center; border: 0; border-radius: 8px; color: var(--ink3); background: transparent; cursor: pointer; list-style: none; }
   .settings-menu summary::-webkit-details-marker { display: none; }
   .settings-menu summary:hover, .settings-menu[open] summary { color: var(--ink); background: var(--sunk); }
   .menu { position: absolute; z-index: 15; top: calc(100% + 0.4rem); right: 0; display: grid; width: 16.75rem; padding: 0.375rem; border-radius: 12px; background: var(--card); box-shadow: 0 0 0 1px var(--line), 0 16px 44px rgba(20, 22, 25, 0.2); }
@@ -209,6 +214,6 @@
   .menu .danger-item { color: var(--danger); }
   .menu button:not(.danger-item) + .danger-item { margin-top: 0.3rem; border-top: 1px solid var(--line); border-radius: 0 0 8px 8px; }
   .credential-warning { grid-column: 1 / -1; margin: 0; padding: 0.55rem 0.7rem; border-radius: 8px; color: var(--warn); background: var(--sunk); font-size: 0.76rem; line-height: 1.4; }
-  @media (max-width: 760px) { article { grid-template-columns: minmax(0, 1fr) auto; } .selection { grid-template-columns: 1fr; gap: 0.35rem; } .state-copy { padding-left: 1rem; } }
-  @media (max-width: 520px) { article { grid-template-columns: minmax(0, 1fr) auto; padding-inline: 0.65rem; } .primary-action, .cancel-action { display: none; } .route-action { width: 1.9rem; padding: 0; } .route-action span { display: none; } .row-actions { align-self: start; } }
+  @media (max-width: 760px) { .selection { grid-template-columns: auto minmax(0, 1fr) minmax(0, 9rem); } .route-state { display: none; } }
+  @media (max-width: 520px) { article { padding-inline: 0.5rem; } .primary-action, .cancel-action { display: none; } .route-action { width: 2rem; padding: 0; } .route-action span { display: none; } }
 </style>
