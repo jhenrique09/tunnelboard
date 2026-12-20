@@ -240,6 +240,21 @@ func (authority *Authority) Leaf(name string, address netip.Addr) (*tls.Certific
 	return issued, nil
 }
 
+// ProbeName is the one name issued outside a parked connection, and only through
+// the protected service channel, never by the listener. It is reserved by RFC 6761,
+// so the probe can never be presented by a real destination; the application
+// verifies it with the operating system to learn whether the authority is trusted.
+const ProbeName = "trust-check.tunnelboard.invalid"
+
+// Probe returns the PEM of a leaf issued for ProbeName.
+func (authority *Authority) Probe() ([]byte, error) {
+	leaf, err := authority.Leaf(ProbeName, netip.Addr{})
+	if err != nil {
+		return nil, err
+	}
+	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: leaf.Certificate[0]}), nil
+}
+
 func randomSerial() *big.Int {
 	limit := new(big.Int).Lsh(big.NewInt(1), 127)
 	serial, err := rand.Int(rand.Reader, limit)

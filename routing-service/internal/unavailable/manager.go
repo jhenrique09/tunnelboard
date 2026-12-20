@@ -192,6 +192,14 @@ func (manager *Manager) Authority(operation string) (map[string]any, error) {
 		certificate, err = manager.authority.Certificate(false)
 	case "create":
 		certificate, err = manager.authority.Certificate(true)
+	case "probe":
+		certificate, err = manager.authority.Certificate(false)
+		if err == nil && certificate != nil {
+			var probe []byte
+			if probe, err = manager.authority.Probe(); err == nil {
+				return map[string]any{"certificate": string(certificate), "probe": string(probe), "probe_name": ProbeName}, nil
+			}
+		}
 	case "remove":
 		err = manager.authority.Remove()
 	default:

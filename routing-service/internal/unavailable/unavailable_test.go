@@ -9,6 +9,7 @@ import (
 	"crypto/x509"
 	"encoding/binary"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"io"
 	"net"
@@ -463,5 +464,33 @@ func TestTheAuthorityKeyIsPrivate(t *testing.T) {
 	second, err := reloaded.Certificate(false)
 	if err != nil || string(first) != string(second) {
 		t.Fatal("the authority did not survive a restart")
+	}
+}
+
+func TestTheProbeIsIssuedOnlyThroughTheServiceChannel(t *testing.T) {
+	manager, _, _ := newManager(t)
+	if result, err := manager.Authority("probe"); err != nil || result["certificate"] != nil {
+		t.Fatalf("a probe without an authority must return nothing: %#v %v", result, err)
+	}
+	created, err := manager.Authority("create")
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := manager.Authority("probe")
+	if err != nil || result["probe_name"] != ProbeName {
+		t.Fatalf("unexpected probe: %#v %v", result, err)
+	}
+	pool := x509.NewCertPool()
+	pool.AppendCertsFromPEM([]byte(created["certificate"].(string)))
+	block, _ := pem.Decode([]byte(result["probe"].(string)))
+	leaf, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := leaf.Verify(x509.VerifyOptions{Roots: pool, DNSName: ProbeName}); err != nil {
+		t.Fatalf("the probe does not verify: %v", err)
+	}
+	if (serviceconfig.Destinations{}).ContainsDomain(ProbeName) {
+		t.Fatal("the probe name must never be routed")
 	}
 }
