@@ -5,7 +5,7 @@
   import { tick } from 'svelte';
   import type { FavoriteServiceProtocol, OperationRecord, ResourceSetupPreview, ResourceSetupRequest, ResourceTestResult, RouteChangeReview, RouteKind, VpnSummary } from '#lib/api/types.ts';
   import { TunnelBoardClient } from '#lib/api/client.ts';
-  import { formatMessage, t } from '#lib/i18n.ts';
+  import { formatMessage, t, tDynamic } from '#lib/i18n.ts';
   import { userFacingError } from '#lib/userError.ts';
   import { canApplyResource, canSaveResource, initialResourceSetupStep, resourceSetupRequest, type ResourceDestinationChoice } from '#lib/resourceSetup.ts';
   import { dialogFocus } from '#lib/dialogFocus.ts';
@@ -268,7 +268,7 @@
           <p><strong>{t('resource_setup_applied_state')}</strong><span>{vpn.routes_pending_apply ? t('resource_setup_pending') : t('resource_setup_active')}</span></p>
           <p><strong>{t('resource_setup_test_target')}</strong><span>{savedDestination?.display_target ?? t('resource_setup_routing_only')}</span></p>
         </div>
-        {#if result}<div class:success={result.diagnosis.outcome === 'reachable'} class="test-result" role="status"><strong>{t(`resource_setup_outcome_${result.diagnosis.outcome}` as Parameters<typeof t>[0])}</strong><ul>{#each result.diagnosis.stages as stage}<li>{formatMessage(stage.message_code, stage.message_arguments)}</li>{/each}</ul></div>{/if}
+        {#if result}<div class:success={result.diagnosis.outcome === 'reachable'} class="test-result" role="status"><strong>{tDynamic(`resource_setup_outcome_${result.diagnosis.outcome}`, 'resource_setup_outcome_unreachable')}</strong><ul>{#each result.diagnosis.stages as stage}<li>{formatMessage(stage.message_code, stage.message_arguments)}</li>{/each}</ul></div>{/if}
         {#if !canTest}<div class="routing-ready" role="status"><strong>{t('resource_setup_routing_ready_status')}</strong><p>{t('resource_setup_no_test_port')}</p></div>{/if}
       {/if}
       {#if error}<p class="error" role="alert">{error}</p>{/if}
