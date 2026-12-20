@@ -449,6 +449,26 @@ class TunnelBoardTestCase(unittest.TestCase):
         data["sing_box"]["unavailable_page"] = "127.0.0.1:9191"
         self.assertEqual(self.write_config(data).unavailable_page, "127.0.0.1:9191")
 
+    def test_an_absent_unavailable_page_never_fails_a_configuration(self):
+        data = base_config([valid_client()])
+        data["sing_box"]["clash_api"] = "127.0.0.1:9091"
+        data["sing_box"].pop("unavailable_page", None)
+        self.assertEqual(self.write_config(data).unavailable_page, "127.0.0.1:9092")
+        data = base_config([valid_client()])
+        data["sing_box"].pop("unavailable_page", None)
+        self.assertEqual(self.write_config(data).unavailable_page, "127.0.0.1:9091")
+
+    def test_unavailable_page_must_not_use_a_sign_in_callback_port(self):
+        from dataclasses import replace
+
+        settings = self.write_config(base_config([valid_client()]))
+        client = replace(settings.clients[0], authentication=vpn.AuthMethod.OIDC)
+        with self.assertRaisesRegex(vpn.TunnelBoardError, "callback port"):
+            vpn.parse_unavailable_page("127.0.0.1:2023", settings.clash_api, (client,))
+        self.assertEqual(
+            vpn.default_unavailable_page("127.0.0.1:9091", (client,)), "127.0.0.1:9092"
+        )
+
     @unittest.skipUnless(shutil.which("docker"), "Docker CLI is not installed")
     def test_generated_compose_is_accepted_by_docker_compose(self):
         self.write_client_files()

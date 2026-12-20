@@ -141,8 +141,11 @@ service's unavailable-destination page, `tunnelboard-unavailable`. The selector
 defaults to the connection and interrupts existing connections whenever it
 switches, so the routing service can park a connection that is not healthy without
 reloading sing-box. The page listens on `sing_box.unavailable_page`, a loopback
-`127.0.0.1:<port>` address that defaults to `127.0.0.1:9091` and must not share the
-`clash_api` port or a connection's SOCKS5 port. Routing Service version 21 or newer
+`127.0.0.1:<port>` address that must not share the `clash_api` port, a
+connection's SOCKS5 port or a sign-in callback port. When the key is absent it
+defaults to `127.0.0.1:9091`, or the next port that is none of those. A port
+already in use is a prerequisite warning, checked only while the page is on in
+Settings, and never blocks a connection. Routing Service version 21 or newer
 is required to accept the selectors; update the service and apply the regenerated
 routes once.
 Internal DNS is sent over TCP through the same client SOCKS5 outbound. Public

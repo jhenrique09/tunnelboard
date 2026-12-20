@@ -25,6 +25,7 @@ from .core import (
 from .app_paths import ApplicationPaths, DEFAULT_PATHS, RuntimeEnvironment
 from .credentials import CredentialStore, CredentialStoreReadiness, create_credential_store
 from .errors import TunnelBoardError
+from .preferences import unavailable_page_enabled as read_unavailable_page_preference
 from .localization import effective_locale, localize, message
 from .runtime import RuntimeAdapter, inspect_runtime_availability, resolve_runtime
 from .routing_service import verify_resources
@@ -173,6 +174,7 @@ def check_prerequisites(
     runtime_resolver: RuntimeResolver | None = None,
     credential_store: CredentialStore | None = None,
     paths: ApplicationPaths | None = None,
+    unavailable_page_enabled: bool | None = None,
 ) -> PrerequisiteReport:
     checks: list[CheckResult] = []
     project_root = config_path.resolve().parent
@@ -378,9 +380,6 @@ def check_prerequisites(
     if settings:
         host, port_text = settings.clash_api.rsplit(":", 1)
         ports = [("clash_api", host, int(port_text), None)]
-        if settings.clients:
-            page_host, page_port = settings.unavailable_page.rsplit(":", 1)
-            ports.append(("unavailable_page", page_host, int(page_port), None))
         ports.extend(
             (
                 f"socks_{client.name}",
@@ -396,7 +395,7 @@ def check_prerequisites(
             binding = f"{name}={port_host}:{port}"
             if _port_available(port_host, port):
                 continue
-            if name in {"clash_api", "unavailable_page"} and native_service_running:
+            if name == "clash_api" and native_service_running:
                 managed.append(binding)
             elif (
                 runtime is not None
@@ -425,6 +424,33 @@ def check_prerequisites(
                 },
             )
         )
+        if unavailable_page_enabled is None:
+            unavailable_page_enabled = read_unavailable_page_preference(
+                selected_paths.preferences
+            )
+        if settings.clients and unavailable_page_enabled:
+            # The page is a courtesy, so its port is a warning and never blocks:
+            # without it routed websites keep their previous behavior.
+            page_host, page_port_text = settings.unavailable_page.rsplit(":", 1)
+            page_port = int(page_port_text)
+            page_free = _port_available(page_host, page_port) or native_service_running
+            checks.append(
+                CheckResult(
+                    "unavailable_page_port",
+                    "ready" if page_free else "warning",
+                    False,
+                    (
+                        f"The unavailable page port {page_port} is available"
+                        if page_free
+                        else f"The unavailable page port {page_port} is already in use"
+                    ),
+                    None
+                    if page_free
+                    else "Stop the conflicting process, set sing_box.unavailable_page "
+                    "to a free port, or turn the unavailable page off in Settings.",
+                    details={"binding": settings.unavailable_page},
+                )
+            )
         interface_networks = local_interface_networks()
         overlaps = []
         for network in interface_networks:

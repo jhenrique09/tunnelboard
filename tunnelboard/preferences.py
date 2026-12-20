@@ -38,6 +38,20 @@ class ApplicationPreferences:
         return asdict(self)
 
 
+def unavailable_page_enabled(path: Path) -> bool:
+    """Read only the unavailable-page preference, defaulting to on.
+
+    For read-only callers such as the prerequisite check, which must not fail
+    because the preference file is missing or was written by another release.
+    """
+    try:
+        document = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError):
+        return True
+    value = document.get("unavailable_page", True) if isinstance(document, dict) else True
+    return value if isinstance(value, bool) else True
+
+
 class PreferenceService:
     """Store app-owned preferences and delegate OS login entries explicitly."""
 

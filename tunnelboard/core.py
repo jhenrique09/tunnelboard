@@ -495,8 +495,10 @@ def load_settings(config_path: Path) -> Settings:
         raise TunnelBoardError("sing_box.install_path must be absolute when provided")
 
     clients = parse_clients(require_list(root.get("clients"), "clients"))
-    unavailable_page = parse_unavailable_page(
-        sing_box.get("unavailable_page", DEFAULT_UNAVAILABLE_PAGE), clash_api, clients
+    unavailable_page = (
+        parse_unavailable_page(sing_box["unavailable_page"], clash_api, clients)
+        if "unavailable_page" in sing_box
+        else default_unavailable_page(clash_api, clients)
     )
     return Settings(
         source=source,
@@ -518,6 +520,24 @@ DEFAULT_UNAVAILABLE_PAGE = "127.0.0.1:9091"
 UNAVAILABLE_PAGE_OUTBOUND = "tunnelboard-unavailable"
 
 
+def default_unavailable_page(clash_api: str, clients: Sequence["Client"]) -> str:
+    """The page address used when the operator did not choose one.
+
+    The default port is 9091; a configuration that never named the page must keep
+    loading when that port is already its clash_api, a SOCKS5 port or a sign-in
+    callback port, so the next free port is used instead (owner decision D5).
+    """
+    taken = {int(clash_api.rsplit(":", 1)[1])}
+    for client in clients:
+        taken.add(client.socks_port)
+        taken.update(driver_callback_ports(client))
+    host, port_text = DEFAULT_UNAVAILABLE_PAGE.rsplit(":", 1)
+    port = int(port_text)
+    while port in taken:
+        port += 1
+    return f"{host}:{port}"
+
+
 def parse_unavailable_page(
     value: Any, clash_api: str, clients: Sequence["Client"]
 ) -> str:
@@ -531,6 +551,10 @@ def parse_unavailable_page(
         raise TunnelBoardError("sing_box.unavailable_page must not use the clash_api port")
     if any(client.socks_port == port for client in clients):
         raise TunnelBoardError("sing_box.unavailable_page must not use a connection SOCKS5 port")
+    if any(port in driver_callback_ports(client) for client in clients):
+        raise TunnelBoardError(
+            "sing_box.unavailable_page must not use a sign-in callback port"
+        )
     return raw
 
 

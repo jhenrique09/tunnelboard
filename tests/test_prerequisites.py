@@ -6,6 +6,8 @@ import json
 import subprocess
 import tempfile
 import unittest
+
+from tunnelboard.errors import TunnelBoardError
 from pathlib import Path
 from unittest.mock import patch
 
@@ -337,6 +339,41 @@ class PrerequisiteTestCase(unittest.TestCase):
             check.details["conflicts"], ["socks_alpha=127.0.0.1:1081"]
         )
 
+
+    def test_the_unavailable_page_port_is_a_warning_skipped_while_the_page_is_off(self):
+        runtime = RuntimeAdapter("docker", "docker", "docker-engine")
+        with tempfile.TemporaryDirectory() as temporary:
+            config = self.make_project_with_client(temporary)
+            with (
+                patch("tunnelboard.prerequisites.local_interface_networks", return_value=()),
+                patch(
+                    "tunnelboard.prerequisites._port_available",
+                    side_effect=lambda _host, port: port != 9091,
+                ),
+                patch(
+                    "tunnelboard.prerequisites.native_service_manager",
+                    side_effect=TunnelBoardError("no service here"),
+                ),
+            ):
+                enabled = check_prerequisites(
+                    config,
+                    runner=RecordingRunner(),
+                    runtime_resolver=lambda _preference: runtime,
+                    unavailable_page_enabled=True,
+                )
+                disabled = check_prerequisites(
+                    config,
+                    runner=RecordingRunner(),
+                    runtime_resolver=lambda _preference: runtime,
+                    unavailable_page_enabled=False,
+                )
+
+        ports = next(item for item in enabled.checks if item.id == "local_ports")
+        self.assertEqual(ports.status, "ready")
+        page = next(item for item in enabled.checks if item.id == "unavailable_page_port")
+        self.assertEqual(page.status, "warning")
+        self.assertFalse(page.required)
+        self.assertNotIn("unavailable_page_port", [item.id for item in disabled.checks])
 
 if __name__ == "__main__":
     unittest.main()
