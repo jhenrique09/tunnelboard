@@ -468,6 +468,35 @@ Use only neutral example identifiers in tracked artifacts. Real profiles and eve
 referenced certificate or key must remain below `clients/<client>/` and must never be
 forced into Git.
 
+### Networks offered by the VPN
+
+Every registered driver reports which networks its gateway installed on the tunnel
+interface inside the connection's own container. The agent reads them from the
+kernel routing table (`/proc/net/route` and `/proc/net/ipv6_route`), drops default,
+loopback, link-local, multicast, and endpoint routes, reports the tunnel's own
+address pool separately, and lets a driver mark its own control-plane addresses as
+infrastructure. The offer is `settling` until two reads at least 10 seconds apart
+agree, and it is bounded to 512 networks. The status observation carries only a
+count, flags, and a fingerprint; the host fetches the list with
+`tunnelboard-driver routes --json` once per new fingerprint, from a verified
+container only, and validates and re-filters every value itself.
+
+TunnelBoard then compares the offer with the connection's saved routes and shows
+route updates for review. Accepted networks are saved as routes with
+`"origin": "vpn"` ("From VPN"); every other route is "Added by you" and route
+synchronization never adds, edits, removes, or reorders one. Saves go through the
+same revision-aware path as every route change, so routing history and restore cover
+them, and nothing is activated until the operator applies routes. By default a
+connection notifies once per changed offer (`notify`); `off` disables route updates
+and `sync_automatically` saves conflict-free additions at once and removes networks
+the VPN stopped offering after the offer has been stable for 5 minutes, still
+without activating them. Notifications, operation records, and route-update events
+contain counts only, never network values. A connection whose image predates this
+feature reports route updates as unavailable until its image is rebuilt.
+
+Reviewed import of what a gateway already installs is not dynamic route discovery:
+DNS-assisted discovery and importing pushed DNS search domains remain out of scope.
+
 ### Experimental transport endpoint exclusion
 
 The optional `sing_box.transport_endpoint_exclusion` boolean lists VPN gateways'
@@ -523,6 +552,11 @@ python3 tunnelboard.py auth submit CLIENT CHALLENGE_ID
 python3 tunnelboard.py auth cancel CLIENT CHALLENGE_ID
 python3 tunnelboard.py host-tun
 python3 tunnelboard.py transport-exclusion [--resolve]
+python3 tunnelboard.py routes list CLIENT
+python3 tunnelboard.py routes offered CLIENT [--check]
+python3 tunnelboard.py routes sync CLIENT [--add CIDR ...] [--remove CIDR ...]
+python3 tunnelboard.py routes keep CLIENT CIDR | routes keep --all
+python3 tunnelboard.py routes manage CLIENT CIDR
 python3 tunnelboard.py install
 python3 tunnelboard.py reload
 python3 tunnelboard.py deactivate
@@ -545,6 +579,18 @@ python3 -m unittest discover -s tests -v
 python3 -m py_compile tunnelboard.py
 python3 tunnelboard.py gen --skip-host-checks
 ```
+
+The route-sync network-namespace scenarios in `tests/test_route_sync_netns.py` run
+with the suite on Linux, inside an unprivileged user and network namespace with
+`dummy` links and no TUN device. On macOS and other hosts, run them in a throwaway
+container of the locally built `tunnelboard/base` image, which never pulls or
+builds:
+
+```bash
+python3 scripts/run-netns-tests.py
+```
+
+CI sets `TUNNELBOARD_REQUIRE_NETNS_TESTS=1`, which turns their skip into a failure.
 
 Frontend validation:
 
