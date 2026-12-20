@@ -86,3 +86,17 @@ func TestWindowsUpdateConfiguresExistingService(t *testing.T) {
 		t.Fatalf("update operation = %q", commands[0][1])
 	}
 }
+
+func TestWindowsToolsFollowTheSystemDirectory(t *testing.T) {
+	previous := WindowsSystemDirectory
+	t.Cleanup(func() { WindowsSystemDirectory = previous })
+	WindowsSystemDirectory = `D:\Windows\System32\`
+	if got := WindowsStartCommand()[0]; got != `D:\Windows\System32\sc.exe` {
+		t.Fatalf("unexpected tool path: %s", got)
+	}
+	for _, command := range append(WindowsRegistrationCommands(`D:\Program Files\TunnelBoard\RoutingService\tunnelboard-routing-service.exe`, "S-1-5-21-1", false), WindowsACLCommands("S-1-5-80-1", `D:\Program Files\TunnelBoard\RoutingService`)...) {
+		if !strings.HasPrefix(command[0], `D:\Windows\System32\`) {
+			t.Fatalf("a tool ignores the system directory: %#v", command)
+		}
+	}
+}
