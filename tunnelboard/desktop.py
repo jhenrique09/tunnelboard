@@ -409,6 +409,7 @@ class DesktopApplication:
         self._hidden_tray: DesktopTrayController | None = None
         self.monitor: DesktopMonitor | None = None
         self._quitting = False
+        self._session_started = False
         self._quit_lock = threading.Lock()
         self._tray_start_lock = threading.Lock()
         self._tray_start_scheduled = False
@@ -630,12 +631,6 @@ class DesktopApplication:
         except (OSError, TunnelBoardError):
             pass
 
-    def quit(self) -> None:
-        """End the desktop presentation without changing the network state."""
-        if not self._begin_quit():
-            return
-        self._destroy_window()
-
     def _begin_tray_quit(self) -> None:
         """Hide the desktop window as soon as tray exit begins."""
         if not self._begin_quit():
@@ -678,6 +673,9 @@ class DesktopApplication:
         application = self.application
         if application is None:
             return
+        # From here the user can reach connections, so leaving the application
+        # stops them. A startup that fails earlier leaves running tunnels alone.
+        self._session_started = True
         try:
             application.reconcile_autostart_at_startup()
         except Exception:
@@ -1177,7 +1175,7 @@ class DesktopApplication:
 
     def _cleanup(self) -> None:
         self._stop_monitor()
-        if self.exit_cleanup is not None:
+        if self.exit_cleanup is not None and self._session_started:
             self.exit_cleanup.ensure_stopped()
         if self.bridge is not None:
             self.bridge.close()

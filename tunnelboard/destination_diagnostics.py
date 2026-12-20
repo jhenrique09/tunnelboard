@@ -12,7 +12,6 @@ import socket
 import sys
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -386,19 +385,31 @@ class SocketHostConnection:
 
 class DefaultHostProbe:
     def dns(self, hostname: str, timeout: float) -> HostDnsResult:
-        executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="destination-dns")
-        try:
-            future = executor.submit(
-                socket.getaddrinfo, hostname, None, 0, socket.SOCK_STREAM
-            )
-            answers = future.result(timeout=timeout)
-        except FutureTimeoutError as error:
-            future.cancel()
-            raise TunnelBoardError("Host DNS resolution timed out") from error
-        except (OSError, socket.gaierror) as error:
+        # getaddrinfo cannot be cancelled. A daemon thread lets a lookup that
+        # outlives its timeout finish on its own without holding interpreter exit,
+        # which a ThreadPoolExecutor worker would.
+        outcome: dict[str, Any] = {}
+        finished = threading.Event()
+
+        def lookup() -> None:
+            try:
+                outcome["answers"] = socket.getaddrinfo(
+                    hostname, None, 0, socket.SOCK_STREAM
+                )
+            except Exception as error:  # reported to the waiting caller
+                outcome["error"] = error
+            finally:
+                finished.set()
+
+        threading.Thread(target=lookup, name="destination-dns", daemon=True).start()
+        if not finished.wait(timeout):
+            raise TunnelBoardError("Host DNS resolution timed out")
+        error = outcome.get("error")
+        if isinstance(error, (OSError, socket.gaierror)):
             raise TunnelBoardError("Host DNS resolution failed") from error
-        finally:
-            executor.shutdown(wait=False, cancel_futures=True)
+        if error is not None:
+            raise error
+        answers = outcome.get("answers") or []
         addresses = {answer[4][0] for answer in answers if answer[4]}
         return HostDnsResult(min(len(addresses), 32))
 

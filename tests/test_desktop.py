@@ -381,6 +381,7 @@ class DesktopApplicationTestCase(unittest.TestCase):
             ensure_stopped=lambda: order.append("network")
         )
         application.monitor = SimpleNamespace(stop=lambda: order.append("monitor"))
+        application._session_started = True
 
         application._cleanup()
 
@@ -397,6 +398,19 @@ class DesktopApplicationTestCase(unittest.TestCase):
         cleanup.ensure_stopped()
 
         self.assertEqual(order, ["monitor", "network"])
+
+    def test_a_startup_that_never_reached_the_window_leaves_tunnels_alone(self):
+        application, webview = self.application()
+
+        def failing_start(_callback, **_options):
+            raise RuntimeError("no GUI backend")
+
+        webview.start = failing_start
+
+        with self.assertRaisesRegex(RuntimeError, "no GUI backend"):
+            application.run()
+
+        self.assertEqual(self.lifecycle.calls, 0)
 
     def test_a_stop_made_from_the_tray_is_not_repeated_at_exit(self):
         cleanup = ExitNetworkCleanup(self.lifecycle)
@@ -860,7 +874,8 @@ class DesktopApplicationTestCase(unittest.TestCase):
 
         self.assertFalse(application._on_closing())
         application.open_window()
-        application.quit()
+        application._begin_quit()
+        application._destroy_window()
 
         self.assertEqual(application.window.hidden, 1)
         self.assertEqual(application.window.shown, 1)

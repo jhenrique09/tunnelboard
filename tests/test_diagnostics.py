@@ -193,6 +193,30 @@ class DiagnosticServiceTestCase(unittest.TestCase):
         self.assertEqual(self.commands[0][0][-1], "http://example.com/")
         self.assertEqual(len(self.fake.removals()), 1)
 
+    def test_traceroute_sends_one_probe_per_hop_to_fit_its_timeout(self):
+        service = self.service_with(subprocess.CompletedProcess([], 0, b"", b""))
+        service.run(self.settings, self.client, "traceroute", "10.0.0.1")
+        command = self.commands[0][0]
+        index = command.index("traceroute")
+        self.assertEqual(command[index:index + 9], [
+            "traceroute", "-n", "-q", "1", "-m", "20", "-w", "2", "10.0.0.1",
+        ])
+
+    def test_an_oversized_curl_body_is_cut_and_reported(self):
+        from tunnelboard.diagnostics import MAX_CURL_BODY
+
+        service = self.service_with(
+            subprocess.CompletedProcess(
+                [], 0, b"\x00" * (MAX_CURL_BODY + 1),
+                b"__TUNNELBOARD_CURL_METADATA__200\tapplication/octet-stream",
+            )
+        )
+        result = service.run(self.settings, self.client, "curl", "https://example.com/big.bin")
+
+        self.assertEqual(result.body_bytes, MAX_CURL_BODY)
+        self.assertTrue(result.body_truncated)
+        self.assertIn("size limit", result.output)
+
     def test_curl_returns_non_text_bytes_for_explicit_download(self):
         service = self.service_with(
             subprocess.CompletedProcess(
@@ -471,3 +495,27 @@ class DiagnosticCleanupTestCase(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BoundedBinaryRunnerTestCase(unittest.TestCase):
+    def test_captured_output_is_bounded_while_the_tool_runs(self):
+        from tunnelboard.diagnostics import run_binary
+
+        result = run_binary(
+            [sys.executable, "-c", "import sys; sys.stdout.buffer.write(b'x' * 300000)"],
+            10,
+            max_output=1000,
+        )
+
+        self.assertEqual(len(result.stdout), 1001)
+
+    def test_a_timeout_keeps_partial_output(self):
+        from tunnelboard.diagnostics import run_binary
+
+        result = run_binary(
+            [sys.executable, "-c", "import sys, time; print('hop 1', flush=True); time.sleep(5)"],
+            0.5,
+        )
+
+        self.assertEqual(result.returncode, 124)
+        self.assertIn(b"hop 1", result.stdout)

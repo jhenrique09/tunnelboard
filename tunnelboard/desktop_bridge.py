@@ -172,11 +172,6 @@ class DesktopBridge:
         after = self._integer(payload.get("after"), "after", 0, 0, 2_147_483_647)
         return self.application.wait_for_status_change(after)
 
-    @property
-    def session_token(self) -> str:
-        """Used by the trusted desktop bootstrap, never persisted or logged."""
-        return self._session.token
-
     def invoke(
         self,
         token: object,
@@ -207,6 +202,13 @@ class DesktopBridge:
                 correlation,
                 400,
                 {"code": "error.invalid_request", "arguments": {}},
+            )
+        except Exception as error:
+            report_exception(error, context=f"[desktop request {correlation}] failed")
+            return self._failure(
+                correlation,
+                500,
+                {"code": "error.internal", "arguments": {}},
             )
 
     def open_external(
@@ -403,6 +405,7 @@ class DesktopBridge:
                 },
             )
         except (TypeError, ValueError) as error:
+            report_exception(error, context=f"[desktop request {correlation}] rejected")
             return self._failure(
                 correlation,
                 422,

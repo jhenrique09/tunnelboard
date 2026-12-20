@@ -47,17 +47,27 @@ class DesktopShellManager:
     def __init__(self, opener: Callable[[str], Any]) -> None:
         self.opener = opener
         self._sessions: dict[str, DesktopShellSession] = {}
+        self._opening = 0
         self._lock = threading.Lock()
 
     def open(self, client: str, owner: str) -> str:
         if not isinstance(client, str) or not client:
             raise TunnelBoardError("client must be a non-empty string")
+        # Reserve the slot before the slow open, so concurrent opens cannot all
+        # pass the check and exceed the limit.
         with self._lock:
-            if len(self._sessions) >= MAX_SHELL_SESSIONS:
+            if len(self._sessions) + self._opening >= MAX_SHELL_SESSIONS:
                 raise TunnelBoardError("too many desktop terminal sessions are open")
-        process = self.opener(client)
+            self._opening += 1
+        try:
+            process = self.opener(client)
+        except BaseException:
+            with self._lock:
+                self._opening -= 1
+            raise
         identifier = secrets.token_urlsafe(32)
         with self._lock:
+            self._opening -= 1
             self._sessions[identifier] = DesktopShellSession(
                 identifier, owner, process
             )
@@ -118,13 +128,6 @@ class DesktopShellManager:
             ]
             for session in selected:
                 self._sessions.pop(session.identifier, None)
-        for session in selected:
-            session.close()
-
-    def close_all(self) -> None:
-        with self._lock:
-            selected = list(self._sessions.values())
-            self._sessions.clear()
         for session in selected:
             session.close()
 

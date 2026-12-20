@@ -163,6 +163,27 @@ class DnsAnswerTestCase(unittest.TestCase):
         self.assertEqual(result.cnames, ("canonical.example.com",))
 
 
+class HostDnsProbeTestCase(unittest.TestCase):
+    def test_a_timed_out_lookup_never_blocks_interpreter_exit(self):
+        from tunnelboard.destination_diagnostics import DefaultHostProbe
+
+        release = threading.Event()
+        self.addCleanup(release.set)
+        with patch(
+            "tunnelboard.destination_diagnostics.socket.getaddrinfo",
+            side_effect=lambda *_args: release.wait(5) and [],
+        ):
+            with self.assertRaisesRegex(TunnelBoardError, "timed out"):
+                DefaultHostProbe().dns("service.example.com", 0.05)
+            lookups = [
+                thread for thread in threading.enumerate()
+                if thread.name.startswith("destination-dns")
+            ]
+
+        self.assertTrue(lookups)
+        self.assertTrue(all(thread.daemon for thread in lookups))
+
+
 class RouteIntentInspectorTestCase(unittest.TestCase):
     def setUp(self):
         self.alpha = client(
