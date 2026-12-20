@@ -16,7 +16,7 @@ import math
 import re
 from dataclasses import asdict, dataclass, field
 from enum import Enum
-from typing import Any, Mapping, Sequence
+from typing import Any, Mapping
 
 
 CONTRACT_VERSION = "1"
@@ -134,6 +134,14 @@ def _require_str(value: Any, label: str, pattern: re.Pattern[str] | None = None)
 def _require_port(value: Any, label: str) -> int:
     if not isinstance(value, int) or isinstance(value, bool) or not 1 <= value <= 65535:
         raise ContractError(f"{label} must be a port between 1 and 65535")
+    return value
+
+
+def _require_int(value: Any, label: str, minimum: int = 0) -> int:
+    # Exactly an integer: `int()` would accept "2", True and 1.5, and raise a plain
+    # ValueError for "many" that a caller catching ContractError does not expect.
+    if not isinstance(value, int) or isinstance(value, bool) or value < minimum:
+        raise ContractError(f"{label} must be an integer of at least {minimum}")
     return value
 
 
@@ -462,7 +470,7 @@ class Challenge:
             prompt_arguments=_require_message_arguments(
                 data.get("prompt_arguments", {}), f"{label}.prompt_arguments"
             ),
-            expires_in=int(data.get("expires_in", 300)),
+            expires_in=_require_int(data.get("expires_in", 300), f"{label}.expires_in", 1),
             callback_port=_require_port(port, f"{label}.callback_port")
             if port is not None
             else None,
@@ -622,7 +630,9 @@ class Observation:
             proxy_listening=bool(data.get("proxy_listening", False)),
             tunnel_interface=data.get("tunnel_interface") or None,
             connected_since=data.get("connected_since") or None,
-            restart_count=int(data.get("restart_count", 0)),
+            restart_count=_require_int(
+                data.get("restart_count", 0), f"{label}.restart_count"
+            ),
             last_health_at=data.get("last_health_at") or None,
             error_code=error_code,
             message_code=_require_message_code(
@@ -647,16 +657,3 @@ class Observation:
                 data.get("contract_version"), f"{label}.contract_version"
             ),
         )
-
-
-def parse_auth_methods(values: Sequence[str], label: str) -> tuple[AuthMethod, ...]:
-    """Parse a declared method list, rejecting anything outside the closed set."""
-    methods: list[AuthMethod] = []
-    for offset, value in enumerate(values):
-        try:
-            methods.append(AuthMethod(value))
-        except ValueError as error:
-            raise ContractError(
-                f"{label}[{offset}] is not a known authentication method: {value!r}"
-            ) from error
-    return tuple(methods)

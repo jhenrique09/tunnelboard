@@ -35,6 +35,23 @@ CHALLENGE_ID_BYTES = 24
 MAX_PRE_TUNNEL_DNS_SERVERS = 8
 
 
+class UnsupportedProfile(ValueError):
+    """The supplied vendor profile is one this driver cannot run.
+
+    Raised from `validate` or `prepare`. Any other `ValueError` there means the
+    configuration itself is invalid.
+    """
+
+
+class InvalidResponse(ValueError):
+    """The answer is malformed or no longer applies; it was not a rejection.
+
+    Raised from `submit_auth` for a missing field, a value the vendor cannot carry,
+    or a question the vendor is no longer asking. The challenge stays answerable.
+    A plain `ValueError` there means the answer itself was refused.
+    """
+
+
 def new_challenge_id() -> str:
     """An unpredictable, single-use identifier for one authentication request."""
     return secrets.token_urlsafe(CHALLENGE_ID_BYTES)
@@ -80,6 +97,11 @@ class PluginContext:
     # A vendor that must resolve server-issued transport hostnames before its
     # tunnel exists may request narrowly scoped access to a literal DNS server.
     pre_tunnel_dns: list[str] = field(default_factory=list)
+    # Rewrites the container resolver to the host's default. A plugin calls it
+    # before it relaunches a vendor client that died, because that client never
+    # restored the resolver it changed. The agent supplies the real one; a plugin
+    # built without an agent, as in tests, gets a no-op.
+    reset_resolver: Callable[[], None] = field(default=lambda: None)
 
     def request_inbound_port(self, port: int) -> None:
         if port not in self.inbound_ports:
@@ -100,7 +122,13 @@ class PluginContext:
 
 
 class TunnelPlugin:
-    """Base class for a vendor implementation. Satisfies `TunnelDriver`."""
+    """Base class for a vendor implementation.
+
+    The agent, not the plugin, presents the host-facing behaviour that
+    `tunnelboard_tunnel_contract.TunnelDriver` describes; a plugin reports vendor
+    state and the agent turns it into observations. Cancelling a challenge is an
+    ordered agent shutdown that ends in `stop()`, so plugins need no cancel hook.
+    """
 
     kind: str = ""
     auth_methods: tuple[AuthMethod, ...] = ()
@@ -142,14 +170,14 @@ class TunnelPlugin:
         raise NotImplementedError
 
     async def submit_auth(self, response: ChallengeResponse) -> None:
-        """Answer the active challenge. Raise `ValueError` on a rejected answer."""
+        """Answer the active challenge.
+
+        Raise `InvalidResponse` for an answer that cannot be used as given, and a
+        plain `ValueError` only for one that was refused.
+        """
         raise NotImplementedError(
             f"{self.kind} declared an interactive method but cannot accept a response"
         )
-
-    async def cancel_auth(self, challenge_id: str) -> None:
-        """Abandon the pending login. The default is to stop the vendor client."""
-        await self.stop()
 
     async def recover(self) -> bool:
         """Request one in-process recovery after an established tunnel is lost.

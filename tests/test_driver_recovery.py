@@ -38,8 +38,16 @@ from tunnelboard_tunnel_contract import (  # noqa: E402
 )
 
 
+async def settle(driver) -> None:
+    """Wait for an Azure renewal the last cycle started in the background."""
+    renewal = getattr(driver, "_renewal", None)
+    if renewal is not None:
+        await renewal
+
+
 class RecoveryTest(unittest.IsolatedAsyncioTestCase):
     async def connected(self, kind, *, authentication=None, persistent_interval=5):
+        self.resets: list[str] = []
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         module = f"tunnelboard_tunnel_{kind}.driver"
         auth = authentication or (AuthMethod.OIDC if kind == "azure" else AuthMethod.PASSWORD)
@@ -52,6 +60,7 @@ class RecoveryTest(unittest.IsolatedAsyncioTestCase):
             config, {"openvpn": OpenvpnPlugin, "fortinet": FortinetPlugin, "azure": AzurePlugin}[kind],
             firewall=fixtures.RecordingFirewall(), proxy=fixtures.FakeProxy(),
             control=fixtures.FakeControl(), log_sink=lambda _line: None,
+            resolver_reset=lambda: self.resets.append(kind) or True,
         )
         driver = agent.plugin
         driver.prepare = AsyncMock()
@@ -116,7 +125,12 @@ class RecoveryTest(unittest.IsolatedAsyncioTestCase):
                 original.running = False
                 interface.return_value = None
 
+                resets_before = len(self.resets)
+                resets_at_launch: list[int] = []
+
                 async def launch(*_args, **_kwargs):
+                    # A killed client never restored the resolver it changed.
+                    resets_at_launch.append(len(self.resets) - resets_before)
                     driver._process = Mock(running=True, stop=AsyncMock())
 
                 callback = AsyncMock(side_effect=launch)
@@ -130,6 +144,7 @@ class RecoveryTest(unittest.IsolatedAsyncioTestCase):
                 driver._recovery.clock.return_value = 5
                 await agent._cycle()
                 callback.assert_awaited_once()
+                self.assertEqual(resets_at_launch, [1])
                 original.stop.assert_awaited_once()
                 self.assertIsNot(driver._process, original)
                 self.assertEqual(driver._tokens if kind == "azure" else driver._password, credentials)
@@ -278,13 +293,16 @@ class RecoveryTest(unittest.IsolatedAsyncioTestCase):
         driver._management.send.reset_mock()
         await driver._answer_password("Need 'Auth' username/password")
         driver._management.send.assert_not_awaited()
+        await settle(driver)
         await agent._cycle()
+        await settle(driver)
         driver._entra.refresh.assert_called_once()
         self.assertFalse(agent.proxy.listening)
         driver._clock.return_value = 4005
         driver._entra.refresh.side_effect = None
         driver._entra.refresh.return_value = Tokens("new-access", "new-refresh", 7605, "operator@example.com")
         await agent._cycle()
+        await settle(driver)
         self.assertEqual(driver._tokens.refresh_token, "new-refresh")
         sent = [call.args[0] for call in driver._management.send.call_args_list]
         self.assertEqual(sent[-3:], ['password "Auth"', base64.b64encode(b"new-access").decode("ascii"), "END"])
@@ -297,6 +315,8 @@ class RecoveryTest(unittest.IsolatedAsyncioTestCase):
                 agent, driver, _interface = await self.connected("azure")
                 driver._clock.return_value = 4000
                 driver._entra.refresh.side_effect = error
+                await agent._cycle()
+                await settle(driver)
                 await agent._cycle()
                 self.assertIs(agent.observation().state, TunnelState.FAILED)
                 self.assertIs(agent.observation().error_code, code)
@@ -316,14 +336,17 @@ class RecoveryTest(unittest.IsolatedAsyncioTestCase):
         driver._entra.refresh.side_effect = EntraError("unavailable")
         driver._clock.return_value = 4000
         await driver._answer_password("Need 'Auth' username/password")
+        await settle(driver)
         now = 4000
         for count, delay in enumerate((5, 10, 20, 40, 60, 60), start=1):
             driver._clock.return_value = now + delay - 1
             await agent._cycle()
+            await settle(driver)
             self.assertEqual(driver._entra.refresh.call_count, count)
             now += delay
             driver._clock.return_value = now
             await agent._cycle()
+            await settle(driver)
             self.assertEqual(driver._entra.refresh.call_count, count + 1)
             self.assertTrue(driver._password_requested)
             self.assertFalse(agent.proxy.listening)
@@ -346,6 +369,76 @@ class RecoveryTest(unittest.IsolatedAsyncioTestCase):
             await task
         self.assertIsNone(driver._tokens)
         self.assertIs((await driver.observe()).state, TunnelState.STOPPED)
+
+    async def test_azure_first_gateway_rejection_forces_one_token_refresh(self):
+        agent, driver, interface = await self.connected("azure")
+        interface.return_value = None
+        driver._management.state = "RECONNECTING"
+        driver._entra.refresh.return_value = Tokens(
+            "fresh-access", "fresh-refresh", 7200, "operator@example.com"
+        )
+        driver._management.send.reset_mock()
+        await driver._management._handle(">PASSWORD:Verification Failed: 'Auth'")
+        await driver._answer_password("Need 'Auth' username/password")
+        await settle(driver)
+        await agent._cycle()
+        await settle(driver)
+
+        self.assertIsNot(agent.observation().state, TunnelState.FAILED)
+        driver._entra.refresh.assert_called_once()
+        sent = [call.args[0] for call in driver._management.send.call_args_list]
+        # Only the refreshed token was sent; the rejected one was not replayed.
+        self.assertEqual(
+            sent[-3:],
+            ['password "Auth"', base64.b64encode(b"fresh-access").decode("ascii"), "END"],
+        )
+        self.assertNotIn(base64.b64encode(b"access-placeholder").decode("ascii"), sent)
+
+    async def test_azure_second_gateway_rejection_is_terminal(self):
+        agent, driver, interface = await self.connected("azure")
+        interface.return_value = None
+        driver._management.state = "RECONNECTING"
+        driver._entra.refresh.return_value = Tokens(
+            "fresh-access", "fresh-refresh", 7200, "operator@example.com"
+        )
+        await driver._management._handle(">PASSWORD:Verification Failed: 'Auth'")
+        await driver._answer_password("Need 'Auth' username/password")
+        await settle(driver)
+        await driver._management._handle(">PASSWORD:Verification Failed: 'Auth'")
+        await agent._cycle()
+        self.assertIs(agent.observation().error_code, ErrorCode.CREDENTIALS_REJECTED)
+        driver._entra.refresh.assert_called_once()
+
+    async def test_azure_supervision_does_not_wait_for_a_slow_renewal(self):
+        agent, driver, _interface = await self.connected("azure")
+        driver._clock.return_value = 4000
+        release = asyncio.Event()
+
+        async def slow(*_args):
+            await release.wait()
+            return Tokens("new-access", "new-refresh", 8000, "operator@example.com")
+
+        with patch("tunnelboard_tunnel_azure.driver.asyncio.to_thread", new=slow):
+            await asyncio.wait_for(agent._cycle(), 0.5)
+            self.assertTrue(agent.observation().healthy)
+            release.set()
+            await settle(driver)
+        self.assertEqual(driver._tokens.access_token, "new-access")
+
+    async def test_azure_renewal_that_never_answers_is_a_temporary_failure(self):
+        _agent, driver, _interface = await self.connected("azure")
+        driver._clock.return_value = 4000
+
+        async def hung(*_args):
+            await asyncio.Event().wait()
+
+        with (
+            patch("tunnelboard_tunnel_azure.driver.asyncio.to_thread", new=hung),
+            patch("tunnelboard_tunnel_azure.driver.RENEWAL_TIMEOUT", 0.05),
+        ):
+            await driver._renew_if_expiring()
+        self.assertIsNone(driver._failure)
+        self.assertEqual(driver._refresh_retry_at, 4005)
 
     def test_entra_certificate_errors_are_not_classified_as_temporary_network_failures(self):
         client = EntraClient("https://login.example.com/token", "scope", opener=Mock(

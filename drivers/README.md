@@ -153,6 +153,13 @@ still reports connected; a restart already in progress is left to OpenVPN. A pas
 Fortinet connection restarts only `openfortivpn` with its in-memory credentials;
 interactive sign-ins are never replayed automatically.
 
+The generated `resolv.conf` is a writable bind mount that outlives the container,
+while the DNS hook's backup of it lives on the `/run` tmpfs and does not. After an
+unclean stop the file can therefore still name the previous tunnel's nameservers,
+which are unreachable before the tunnel exists. The agent writes the host's default
+resolver before the vendor client starts, and a plugin does the same before it
+relaunches a client that died. A restore that cannot write the file keeps its backup.
+
 ## What every driver owes the host
 
 Stated at the level of the seam, because it is what makes carrying several vendors cheap:

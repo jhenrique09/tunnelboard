@@ -164,7 +164,7 @@ class EntraClient:
         scope: str,
         *,
         opener=urllib.request.urlopen,
-        clock=time.monotonic,
+        clock=time.time,
     ) -> None:
         self.token_endpoint = token_endpoint
         self.scope = scope
@@ -240,10 +240,16 @@ class EntraClient:
         expires_in = payload.get("expires_in")
         lifetime = float(expires_in) if isinstance(expires_in, (int, float)) else 3600.0
         refresh_token = payload.get("refresh_token")
+        # Wall-clock time, so a host that slept does not keep a token it believes
+        # is fresh; and the token's own `exp` wins when it is the earlier of the two.
+        expires_at = self._clock() + lifetime
+        expiry_claim = claims(access_token).get("exp")
+        if isinstance(expiry_claim, (int, float)) and not isinstance(expiry_claim, bool):
+            expires_at = min(expires_at, float(expiry_claim))
         return Tokens(
             access_token=access_token,
             refresh_token=refresh_token if isinstance(refresh_token, str) else None,
-            expires_at=self._clock() + lifetime,
+            expires_at=expires_at,
             username=username_from(access_token),
         )
 

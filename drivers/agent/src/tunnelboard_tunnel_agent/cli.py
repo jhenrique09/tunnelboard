@@ -16,6 +16,11 @@ import contextlib
 import json
 import signal
 import sys
+
+try:
+    import resource
+except ImportError:  # pragma: no cover - not available off POSIX
+    resource = None  # type: ignore[assignment]
 from pathlib import Path
 
 from tunnelboard_tunnel_contract import (
@@ -34,6 +39,7 @@ from tunnelboard_tunnel_contract import (
 
 from .agent import DriverAgent
 from .control import ControlError, request
+from .dns_hook import reset_resolver
 from .registry import RegistryError, resolve, sole
 
 
@@ -44,6 +50,9 @@ MAX_RESPONSE_BYTES = 32 * 1024
 EXIT_OK = 0
 EXIT_ERROR = 1
 EXIT_UNAVAILABLE = 2
+# Each relayed SOCKS5 session holds two descriptors. Container runtimes commonly
+# start PID 1 with a soft limit of 1024 and a much higher hard limit.
+OPEN_FILE_TARGET = 65536
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -125,10 +134,24 @@ def read_response_fields() -> dict[str, str]:
     return fields
 
 
+def raise_open_file_limit() -> None:
+    """Raise the soft descriptor limit towards the hard one. Best effort."""
+    if resource is None:
+        return
+    try:
+        soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+        target = OPEN_FILE_TARGET if hard == resource.RLIM_INFINITY else min(OPEN_FILE_TARGET, hard)
+        if soft != resource.RLIM_INFINITY and soft < target:
+            resource.setrlimit(resource.RLIMIT_NOFILE, (target, hard))
+    except (OSError, ValueError):
+        pass
+
+
 async def serve(config_path: Path) -> int:
+    raise_open_file_limit()
     config = load_config(config_path)
     plugin_class = resolve(config.kind)
-    agent = DriverAgent(config, plugin_class)
+    agent = DriverAgent(config, plugin_class, resolver_reset=reset_resolver)
     loop = asyncio.get_running_loop()
     for number in (signal.SIGTERM, signal.SIGINT):
         with contextlib.suppress(NotImplementedError):
@@ -153,9 +176,9 @@ def command_health(socket_path: str) -> int:
     try:
         response = request({"command": "health"}, path=socket_path)
     except ControlError:
-        # The driver is not answering at all. Distinct from "answering, unhealthy",
-        # because a container runtime treats them the same but an operator must not.
-        return EXIT_UNAVAILABLE
+        # The driver is not answering at all. Docker reserves health check status
+        # 2, so this is reported as unhealthy; `status` still tells the two apart.
+        return EXIT_ERROR
     return EXIT_OK if response.get("healthy") is True else EXIT_ERROR
 
 

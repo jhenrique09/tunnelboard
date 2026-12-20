@@ -36,7 +36,13 @@ from tunnelboard_tunnel_contract import (
 
 from .control import ControlServer
 from .firewall import Firewall, FirewallError, FirewallPolicy
-from .plugin import PluginContext, TunnelPlugin, VendorState
+from .plugin import (
+    InvalidResponse,
+    PluginContext,
+    TunnelPlugin,
+    UnsupportedProfile,
+    VendorState,
+)
 from .redact import redact_line
 from .socks import ProxyError, Socks5Proxy
 
@@ -72,6 +78,14 @@ OPERATOR_ACTION_ERRORS = frozenset(
 )
 
 
+class _StartupRejected(Exception):
+    """Startup ended with a typed reason the host can act on."""
+
+    def __init__(self, error_code: ErrorCode, message: str) -> None:
+        super().__init__(message)
+        self.error_code = error_code
+
+
 def _now() -> str:
     return datetime.now(UTC).isoformat()
 
@@ -103,16 +117,22 @@ class DriverAgent:
         proxy_port: int = CONTAINER_SOCKS_PORT,
         clock=asyncio.get_running_loop,
         log_sink: Callable[[str], None] | None = None,
+        resolver_reset: Callable[[], bool] | None = None,
     ) -> None:
         self.config = config
         self._sink = log_sink or _print_line
-        self.context = PluginContext(config=config, log=self._log)
+        # The container entrypoint passes the real `dns_hook.reset_resolver`. The
+        # default does nothing, so an agent built outside a container never
+        # rewrites the resolver of the machine it runs on.
+        self._reset_resolver: Callable[[], bool] = resolver_reset or (lambda: True)
+        self.context = PluginContext(
+            config=config, log=self._log, reset_resolver=self._reset_container_resolver
+        )
         self.plugin = plugin_class(self.context)
         self.firewall = firewall or Firewall()
         self.proxy = proxy or Socks5Proxy(port=proxy_port, logger=self._log)
         self.control = control or ControlServer(self._handle_control)
         self._clock = clock
-        self._logs: list[str] = []
         self._state = TunnelState.STOPPED
         self._error_code = ErrorCode.NONE
         self._message_code = "driver.state.stopped"
@@ -127,8 +147,8 @@ class DriverAgent:
         self._recovery_attempted = False
         self._vendor_retrying = False
         self._restart_count = 0
+        self._startup_deadline = float("inf")
         self._stopping = asyncio.Event()
-        self._fatal: str | None = None
         self._transport_endpoints: tuple[Endpoint, ...] = tuple(config.endpoints)
         self._gateway_certificate_sha256: str | None = None
 
@@ -141,8 +161,12 @@ class DriverAgent:
         # Diagnostics only. The control socket is the protocol; this is for a human
         # reading `compose logs`.
         self._sink(f"[{self.config.kind}] {line}")
-        self._logs.append(line)
-        del self._logs[:-200]
+
+    def _reset_container_resolver(self) -> None:
+        if not self._reset_resolver():
+            # Not fatal: the vendor may still reach its gateway by address, and its
+            # own failure then says more than this would.
+            self._log("could not reset the container resolver to its default")
 
     # ------------------------------------------------------------- observation
 
@@ -190,6 +214,14 @@ class DriverAgent:
         message_code: str = "driver.state.unknown",
         message_arguments: dict[str, str | int | float | bool] | None = None,
     ) -> None:
+        if self._state is TunnelState.FAILED and state not in {
+            TunnelState.STOPPING,
+            TunnelState.STOPPED,
+        }:
+            # A failure is terminal and its reason is what the host must see. A
+            # vendor report later in the same cycle, or a second failure that is
+            # only its consequence, must not replace it.
+            return
         if state is not self._state:
             # With the reason, always. A driver that logs `auth_required -> failed` and
             # then exits leaves nothing to diagnose from: the observation carrying the
@@ -202,6 +234,13 @@ class DriverAgent:
             elif message_code:
                 detail = f" ({message_code})"
             self._log(f"state {self._state.value} -> {state.value}{detail}")
+        if (
+            self._state is TunnelState.AUTH_REQUIRED
+            and state is not TunnelState.AUTH_REQUIRED
+        ):
+            # The operator's time is not the tunnel's. The bound restarts once the
+            # answer is in, so a slow answer is not spent on an immediate failure.
+            self._startup_deadline = self._clock().time() + STARTUP_TIMEOUT
         self._state = state
         self._error_code = error_code
         self._message_code = message_code
@@ -213,20 +252,27 @@ class DriverAgent:
         """Serve one connection. Returns the process exit status."""
         await self.control.start()
         try:
-            await self._startup()
-            await self._supervise()
-            if self._state is TunnelState.FAILED and self._needs_explicit_retry():
+            try:
+                await self._startup()
+            except _StartupRejected as error:
+                self._fail(error.error_code, str(error))
+            except FirewallError as error:
+                self._fail(ErrorCode.KILLSWITCH_FAILED, str(error))
+            else:
+                await self._supervise()
+            if self._state is TunnelState.FAILED:
                 # Keep the typed final observation reachable briefly. The host can
-                # then surface a certificate fingerprint or rejected credential
-                # instead of reducing a clean, non-restarting exit to "container
-                # stopped". A termination signal changes the state and cuts this
-                # grace short on the next small tick.
+                # then surface a certificate fingerprint, a rejected credential or
+                # an invalid configuration instead of reducing the exit to
+                # "container stopped", whether or not Compose restarts it next. A
+                # termination signal changes the state and cuts this grace short
+                # on the next small tick.
                 deadline = self._clock().time() + OPERATOR_FAILURE_GRACE
                 while (
                     self._state is TunnelState.FAILED
                     and self._clock().time() < deadline
                 ):
-                    await asyncio.sleep(0.1)
+                    await asyncio.sleep(min(0.1, OPERATOR_FAILURE_GRACE))
         except asyncio.CancelledError:
             raise
         except Exception as error:  # noqa: BLE001 - every failure must fail closed
@@ -253,8 +299,15 @@ class DriverAgent:
 
     async def _startup(self) -> None:
         self._enter(TunnelState.STARTING, message_code="driver.state.validating")
-        self.plugin.validate(self.config)
-        await self.plugin.prepare()
+        try:
+            self.plugin.validate(self.config)
+            await self.plugin.prepare()
+        except UnsupportedProfile as error:
+            raise _StartupRejected(ErrorCode.UNSUPPORTED_PROFILE, str(error)) from error
+        except ValueError as error:
+            # The configuration is immutable for the life of this container, so a
+            # restart would only reach the same verdict. Say so, typed.
+            raise _StartupRejected(ErrorCode.CONFIG_INVALID, str(error)) from error
 
         if not self.firewall.available():
             raise FirewallError(
@@ -274,6 +327,9 @@ class DriverAgent:
         self._log("default-deny policy installed; only approved endpoints are reachable")
 
         self._enter(TunnelState.CONNECTING, message_code="driver.state.starting")
+        # An unclean stop can leave the previous tunnel's nameservers in the
+        # resolver file, which outlives the container. Start from the default.
+        self._reset_container_resolver()
         await self.plugin.start()
 
     def _pre_tunnel_dns(self) -> tuple[str, ...]:
@@ -287,7 +343,7 @@ class DriverAgent:
         return tuple(str(server) for server in servers) if isinstance(servers, list) else ()
 
     async def _supervise(self) -> None:
-        deadline = self._clock().time() + STARTUP_TIMEOUT
+        self._startup_deadline = self._clock().time() + STARTUP_TIMEOUT
         while not self._stopping.is_set():
             await self._cycle()
             if self._state is TunnelState.FAILED:
@@ -296,7 +352,7 @@ class DriverAgent:
                 self._connected_since is None
                 and self._state
                 not in {TunnelState.CONNECTED, TunnelState.AUTH_REQUIRED}
-                and self._clock().time() > deadline
+                and self._clock().time() > self._startup_deadline
                 and not self._vendor_retrying
             ):
                 self._fail(
@@ -336,6 +392,8 @@ class DriverAgent:
             return
 
         self._record_challenge(vendor)
+        if self._state is TunnelState.FAILED:
+            return
         self._vendor_retrying = vendor.retrying and vendor.state in {
             TunnelState.CONNECTING, TunnelState.DEGRADED,
         } and vendor.challenge is None
@@ -356,6 +414,19 @@ class DriverAgent:
                 # Reachability through the tunnel is part of health, so a failed
                 # probe keeps the endpoint closed rather than publishing a tunnel
                 # that cannot carry the traffic it was created for.
+                if self._connected_since is not None:
+                    # Before the first connection the startup deadline bounds
+                    # this; afterwards the reconnect bound does, or a tunnel that
+                    # never reaches its target would stay degraded for good.
+                    now = self._clock().time()
+                    if self._reconnect_started_at is None:
+                        self._reconnect_started_at = now
+                    elif now - self._reconnect_started_at >= RECONNECT_TIMEOUT:
+                        self._fail(
+                            ErrorCode.TUNNEL_SETUP_FAILED,
+                            "the internal target stayed unreachable through the tunnel",
+                        )
+                        return
                 self._enter(
                     TunnelState.DEGRADED,
                     error_code=ErrorCode.TUNNEL_SETUP_FAILED,
@@ -467,9 +538,8 @@ class DriverAgent:
         return True
 
     def _fail(self, error_code: ErrorCode, message: str = "") -> None:
-        self._fatal = redact_line(message)
-        if self._fatal:
-            self._log(self._fatal)
+        if message:
+            self._log(message)
         self._enter(
             TunnelState.FAILED,
             error_code=error_code,
@@ -523,15 +593,28 @@ class DriverAgent:
         if active.answered:
             return {"ok": False, "code": "control.auth.already_answered", "arguments": {}}
         if self._clock().time() > active.deadline:
-            self._challenge = None
+            # The challenge stays recorded: the next cycle fails it as a timeout.
+            # Dropping it here would let the vendor's still-pending question be
+            # recorded again with a fresh window.
             return {"ok": False, "code": "control.auth.expired", "arguments": {}}
         active.answered = True
         try:
             await self.plugin.submit_auth(response)
+        except InvalidResponse as error:
+            # Not a refusal: nothing reached the gateway, so the operator may
+            # correct the answer within the same window.
+            active.answered = False
+            self._log(str(error))
+            return {"ok": False, "code": "control.auth.invalid_response", "arguments": {}}
         except ValueError as error:
             self._auth_rejected = True
             self._fail(ErrorCode.CREDENTIALS_REJECTED, str(error))
             return {"ok": False, "code": "control.auth.rejected", "arguments": {}}
+        except Exception as error:  # noqa: BLE001 - an answer may be half-delivered
+            # Whether the vendor consumed the answer is unknown, so it cannot be
+            # offered again; fail closed with a reason that is not a rejection.
+            self._fail(ErrorCode.VENDOR_PROCESS_FAILED, str(error))
+            return {"ok": False, "code": "control.auth.failed", "arguments": {}}
         self._enter(TunnelState.CONNECTING, message_code="driver.state.completing_sign_in")
         return {"ok": True}
 

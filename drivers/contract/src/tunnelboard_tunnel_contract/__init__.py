@@ -24,7 +24,6 @@ from .models import (
     Observation,
     TunnelState,
     ValidationWarning,
-    parse_auth_methods,
 )
 from .protocol import (
     COMMAND_AUTH_CANCEL,
@@ -72,5 +71,4 @@ __all__ = [
     "TunnelDriver",
     "TunnelState",
     "ValidationWarning",
-    "parse_auth_methods",
 ]
