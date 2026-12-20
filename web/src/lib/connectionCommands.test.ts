@@ -72,6 +72,15 @@ describe('connection commands', () => {
     expect(danger).toEqual(['remove-container', 'remove-connection']);
   });
 
+  it('say what each removal keeps', () => {
+    const commands = connectionCommands(vpn('stopped', { container_identity: 'ours' }), ready);
+    const container = commands.find((command) => command.id === 'remove-container');
+    const connection = commands.find((command) => command.id === 'remove-connection');
+    expect(container?.hint).toBeTruthy();
+    expect(connection?.hint).toBeTruthy();
+    expect(container?.hint).not.toBe(connection?.hint);
+  });
+
   it('disable runtime commands without a container runtime and everything while busy', () => {
     const target = vpn('stopped', { container_identity: 'ours' });
     const offline = connectionCommands(target, { ...ready, runtimeAvailable: false });

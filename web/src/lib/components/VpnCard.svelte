@@ -2,7 +2,7 @@
   // SPDX-FileCopyrightText: 2026 José Henrique
   // SPDX-License-Identifier: GPL-3.0-or-later
 
-  import { FileText, FolderPlus, EllipsisVertical, KeyRound, Pencil, Play, RotateCw, Route as RouteIcon, Square, Star, Stethoscope, Trash, Wrench, X } from '@lucide/svelte';
+  import { FileText, FolderPlus, EllipsisVertical, KeyRound, PackageX, Pencil, Play, RotateCw, Route as RouteIcon, Square, Star, Stethoscope, Trash, Wrench, X } from '@lucide/svelte';
   import type { VpnSummary } from '#lib/api/types.ts';
   import type { ConnectionActions } from '#lib/connectionActions.ts';
   import {
@@ -12,7 +12,7 @@
     isReconnecting,
     pendingOperatorSignIn
   } from '#lib/vpnTypes.ts';
-  import { shouldOpenDropdownAbove } from '#lib/dropdownMenus.ts';
+  import { shouldOpenDropdownAbove, visibleBand } from '#lib/dropdownMenus.ts';
   import { formatMessage, formatRelativeDuration, t, type MessageId } from '#lib/i18n.ts';
   import { tick } from 'svelte';
   import { statusPresentation } from '#lib/statusPresentation.ts';
@@ -52,7 +52,7 @@
   const commandIcons: Record<ConnectionCommandId, typeof Play> = {
     'sign-in': KeyRound, 'cancel-sign-in': X, recreate: RotateCw, cancel: Square, stop: Square, start: Play,
     restart: RotateCw, 'finish-setup': Wrench, edit: Pencil, favorite: Star, group: FolderPlus,
-    logs: FileText, debug: Stethoscope, 'remove-container': Trash, 'remove-connection': Trash
+    logs: FileText, debug: Stethoscope, 'remove-container': PackageX, 'remove-connection': Trash
   };
   const menuCommands = $derived(
     connectionCommands(vpn, { runtimeAvailable, busy, cancelling }).map((command) => ({ ...command, icon: commandIcons[command.id] }))
@@ -96,12 +96,15 @@
     const menu = details.querySelector<HTMLElement>('.menu');
     if (!details.open || !trigger || !menu) return;
 
+    // Measure against the scrolling area the menu lives in: above it, the
+    // workspace bar would cover the menu.
     const triggerBounds = trigger.getBoundingClientRect();
+    const band = visibleBand(details, document.documentElement.clientHeight);
     menuAbove = shouldOpenDropdownAbove({
-      triggerTop: triggerBounds.top,
-      triggerBottom: triggerBounds.bottom,
+      triggerTop: triggerBounds.top - band.top,
+      triggerBottom: triggerBounds.bottom - band.top,
       menuHeight: menu.getBoundingClientRect().height,
-      viewportHeight: document.documentElement.clientHeight
+      viewportHeight: band.bottom - band.top
     });
   }
 </script>
@@ -168,7 +171,7 @@
             disabled={!command.enabled}
             title={command.disabledReason}
             onclick={(event) => { closeMenu(event); command.run(actions, vpn); }}
-          ><command.icon size={15} fill={command.id === 'favorite' && vpn.favorite ? 'currentColor' : 'none'} /> {command.label}</button>
+          ><command.icon size={15} fill={command.id === 'favorite' && vpn.favorite ? 'currentColor' : 'none'} /> <span class="item-text">{command.label}{#if command.hint}<small>{command.hint}</small>{/if}</span></button>
         {/each}
       </div>
     </details>
@@ -207,12 +210,15 @@
   .settings-menu summary { display: grid; width: 2rem; height: 2rem; place-items: center; border: 0; border-radius: 8px; color: var(--ink3); background: transparent; cursor: pointer; list-style: none; }
   .settings-menu summary::-webkit-details-marker { display: none; }
   .settings-menu summary:hover, .settings-menu[open] summary { color: var(--ink); background: var(--sunk); }
-  .menu { position: absolute; z-index: 15; top: calc(100% + 0.4rem); right: 0; display: grid; width: 16.75rem; padding: 0.375rem; border-radius: 12px; background: var(--card); box-shadow: 0 0 0 1px var(--line), 0 16px 44px rgba(20, 22, 25, 0.2); }
+  .menu { position: absolute; z-index: 15; top: calc(100% + 0.4rem); right: 0; display: grid; width: max-content; min-width: 16.75rem; max-width: 22rem; padding: 0.375rem; border-radius: 12px; background: var(--card); box-shadow: 0 0 0 1px var(--line), 0 16px 44px rgba(20, 22, 25, 0.2); }
   .settings-menu.menu-above .menu { top: auto; bottom: calc(100% + 0.4rem); }
   .menu button { display: flex; min-height: 2rem; align-items: center; gap: 0.7rem; padding: 0.4rem 0.7rem; border: 0; border-radius: 8px; color: var(--ink); background: transparent; font-size: 0.82rem; text-align: left; }
   .menu button:hover:not(:disabled) { background: var(--sunk); }
   .menu button:disabled { color: var(--ink3); }
   .menu .danger-item { color: var(--danger); }
+  .menu button :global(svg) { flex: 0 0 auto; }
+  .item-text { display: grid; min-width: 0; }
+  .item-text small { color: var(--ink3); font-size: 0.72rem; line-height: 1.3; white-space: nowrap; }
   .menu-separator { height: 1px; margin: 0.2rem 0.35rem; background: var(--line); }
   .credential-warning { grid-column: 1 / -1; margin: 0; padding: 0.55rem 0.7rem; border-radius: 8px; color: var(--warn); background: var(--sunk); font-size: 0.76rem; line-height: 1.4; }
   @media (max-width: 760px) { .route-state { display: none; } }

@@ -1,9 +1,9 @@
 // SPDX-FileCopyrightText: 2026 José Henrique
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { closeDropdownMenusOutside, shouldOpenDropdownAbove } from './dropdownMenus';
+import { closeDropdownMenusOutside, shouldOpenDropdownAbove, visibleBand } from './dropdownMenus';
 
 function menu(containedTarget: Node | null = null) {
   return {
@@ -60,5 +60,27 @@ describe('dropdown menus', () => {
 
     expect(active.open).toBe(true);
     expect(other.open).toBe(false);
+  });
+});
+
+describe('visible band for a menu', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  function node(overflowY: string, top: number, bottom: number, parentElement: unknown = null) {
+    return { overflowY, parentElement, getBoundingClientRect: () => ({ top, bottom }) };
+  }
+
+  it('uses the nearest scrolling ancestor, so a bar above it does not cover the menu', () => {
+    vi.stubGlobal('getComputedStyle', (element: { overflowY: string }) => ({ overflowY: element.overflowY }));
+    const content = node('auto', 60, 900);
+    const group = node('visible', 200, 500, content);
+    const menu = { parentElement: group } as unknown as Element;
+    expect(visibleBand(menu, 820)).toEqual({ top: 60, bottom: 820 });
+  });
+
+  it('falls back to the viewport', () => {
+    vi.stubGlobal('getComputedStyle', (element: { overflowY: string }) => ({ overflowY: element.overflowY }));
+    const menu = { parentElement: node('hidden', 0, 100) } as unknown as Element;
+    expect(visibleBand(menu, 820)).toEqual({ top: 0, bottom: 820 });
   });
 });

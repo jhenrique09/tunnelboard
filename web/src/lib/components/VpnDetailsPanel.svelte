@@ -111,7 +111,7 @@
       <button disabled={!runtimeAvailable || busy || !vpn.container_running} title={!vpn.container_running ? t('card_debug_running_only') : undefined} onclick={() => actions.debug(vpn)}><Stethoscope size={15} /><span>{t('card_debug_short')}</span></button>
     </div>
     <div class="danger-zone">
-      <button class="danger" disabled={!runtimeAvailable || busy} onclick={() => actions.remove(vpn)}><Trash size={14} /><span>{t('card_remove_short')}</span></button>
+      <button class="danger" disabled={!runtimeAvailable || busy} title={t('card_remove_connection_deletes')} onclick={() => actions.remove(vpn)}><Trash size={14} /><span>{t('card_remove_connection')}</span></button>
     </div>
   </div>
 

@@ -36,6 +36,8 @@ export interface ConnectionCommand {
   id: ConnectionCommandId;
   section: ConnectionCommandSection;
   label: string;
+  /** A second line that says what the command keeps or deletes. */
+  hint?: string;
   enabled: boolean;
   /** Why the command is disabled, when that helps; shown as its tooltip. */
   disabledReason?: string;
@@ -126,6 +128,7 @@ export function connectionCommands(vpn: VpnSummary, availability: LifecycleAvail
     id: 'remove-container',
     section: 'container-removal',
     label: t('card_delete_container'),
+    hint: t('card_delete_container_keeps'),
     enabled: runtimeAvailable && !busy && canRemoveContainer(vpn),
     danger: true,
     run: (actions, target) => actions.lifecycle(target, 'remove-container')
@@ -134,6 +137,7 @@ export function connectionCommands(vpn: VpnSummary, availability: LifecycleAvail
     id: 'remove-connection',
     section: 'connection-removal',
     label: t('card_remove_connection'),
+    hint: t('card_remove_connection_deletes'),
     enabled: runtimeAvailable && !busy,
     danger: true,
     run: (actions, target) => actions.remove(target)
