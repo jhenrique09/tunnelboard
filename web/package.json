@@ -3,6 +3,9 @@
   "private": true,
   "version": "dev",
   "type": "module",
+  "imports": {
+    "#lib/*": "./src/lib/*"
+  },
   "scripts": {
     "dev": "vite --host 127.0.0.1",
     "i18n:compile": "paraglide-js compile --project ./project.inlang --outdir ./src/lib/paraglide --strategy globalVariable localStorage preferredLanguage baseLocale --silent",
@@ -14,8 +17,8 @@
     "@inlang/paraglide-js": "2.24.1",
     "@inlang/plugin-m-function-matcher": "2.4.6",
     "@inlang/plugin-message-format": "4.6.4",
-    "@sveltejs/adapter-static": "3.0.10",
-    "@sveltejs/kit": "2.70.4",
+    "@sveltejs/adapter-static": "4.0.1",
+    "@sveltejs/kit": "3.5.3",
     "@sveltejs/vite-plugin-svelte": "7.3.3",
     "@types/node": "26.6.12",
     "svelte": "5.62.0",
@@ -23,9 +26,6 @@
     "typescript": "6.0.3",
     "vite": "8.4.4",
     "vitest": "4.1.12"
-  },
-  "overrides": {
-    "cookie": "0.7.2"
   },
   "dependencies": {
     "@fontsource-variable/dm-sans": "5.3.1",

@@ -1,8 +1,8 @@
 <script lang="ts">
   import { Star, X } from '@lucide/svelte';
-  import { t } from '$lib/i18n';
-  import type { VpnSummary } from '$lib/api/types';
-  import { canonicalGroupName, normalizeGroupName } from '$lib/connectionGroups';
+  import { t } from '#lib/i18n.ts';
+  import type { VpnSummary } from '#lib/api/types.ts';
+  import { canonicalGroupName, normalizeGroupName } from '#lib/connectionGroups.ts';
 
   let { vpn, groups, busy = false, onclose, onsave }: {
     vpn: VpnSummary;

@@ -3,9 +3,9 @@
   // SPDX-License-Identifier: GPL-3.0-or-later
 
   import { onMount } from 'svelte';
-  import { windowDragRegion } from '$lib/windowDragRegion';
+  import { windowDragRegion } from '#lib/windowDragRegion.ts';
   import { ChevronDown, ChevronRight, Download, Folder, FolderCog, Info, Inbox, Network, Play, Plus, RefreshCw, RotateCw, Route as RouteIcon, Search, Settings, Square, Star, Upload, Wrench, X } from '@lucide/svelte';
-  import { TunnelBoardClient } from '$lib/api/client';
+  import { TunnelBoardClient } from '#lib/api/client.ts';
   import type {
     AuthChallenge,
     ApplicationPreferences,
@@ -27,51 +27,51 @@
     VpnRouteOverlap,
     VpnSummary,
     SystemInfo
-  } from '$lib/api/types';
-  import AboutDialog from '$lib/components/AboutDialog.svelte';
-  import ApplicationSettingsDialog from '$lib/components/ApplicationSettingsDialog.svelte';
-  import AuthChallengeDialog from '$lib/components/AuthChallengeDialog.svelte';
-  import PrerequisitePanel from '$lib/components/PrerequisitePanel.svelte';
-  import ComposeLogsDialog from '$lib/components/ComposeLogsDialog.svelte';
-  import ConfirmationDialog from '$lib/components/ConfirmationDialog.svelte';
-  import ConnectionSettingsDialog from '$lib/components/ConnectionSettingsDialog.svelte';
-  import ConnectionOrganizationDialog from '$lib/components/ConnectionOrganizationDialog.svelte';
-  import ConnectionGroupManager from '$lib/components/ConnectionGroupManager.svelte';
-  import ConnectionTransferDialog from '$lib/components/ConnectionTransferDialog.svelte';
-  import GatewayCertificateDialog from '$lib/components/GatewayCertificateDialog.svelte';
-  import DiagnosticsDialog from '$lib/components/DiagnosticsDialog.svelte';
-  import ConnectionWizard from '$lib/components/ConnectionWizard.svelte';
-  import RouteDialog from '$lib/components/RouteDialog.svelte';
-  import RouteOverlapDialog from '$lib/components/RouteOverlapDialog.svelte';
-  import RouteChangeReviewDialog from '$lib/components/RouteChangeReviewDialog.svelte';
-  import RoutingHistoryDialog from '$lib/components/RoutingHistoryDialog.svelte';
-  import RemoveVpnDialog from '$lib/components/RemoveVpnDialog.svelte';
-  import ServiceLogsDialog from '$lib/components/ServiceLogsDialog.svelte';
-  import VpnCard from '$lib/components/VpnCard.svelte';
-  import VpnDetailsPanel from '$lib/components/VpnDetailsPanel.svelte';
-  import WindowControls from '$lib/components/WindowControls.svelte';
-  import OperationProgressBanner from '$lib/components/OperationProgressBanner.svelte';
+  } from '#lib/api/types.ts';
+  import AboutDialog from '#lib/components/AboutDialog.svelte';
+  import ApplicationSettingsDialog from '#lib/components/ApplicationSettingsDialog.svelte';
+  import AuthChallengeDialog from '#lib/components/AuthChallengeDialog.svelte';
+  import PrerequisitePanel from '#lib/components/PrerequisitePanel.svelte';
+  import ComposeLogsDialog from '#lib/components/ComposeLogsDialog.svelte';
+  import ConfirmationDialog from '#lib/components/ConfirmationDialog.svelte';
+  import ConnectionSettingsDialog from '#lib/components/ConnectionSettingsDialog.svelte';
+  import ConnectionOrganizationDialog from '#lib/components/ConnectionOrganizationDialog.svelte';
+  import ConnectionGroupManager from '#lib/components/ConnectionGroupManager.svelte';
+  import ConnectionTransferDialog from '#lib/components/ConnectionTransferDialog.svelte';
+  import GatewayCertificateDialog from '#lib/components/GatewayCertificateDialog.svelte';
+  import DiagnosticsDialog from '#lib/components/DiagnosticsDialog.svelte';
+  import ConnectionWizard from '#lib/components/ConnectionWizard.svelte';
+  import RouteDialog from '#lib/components/RouteDialog.svelte';
+  import RouteOverlapDialog from '#lib/components/RouteOverlapDialog.svelte';
+  import RouteChangeReviewDialog from '#lib/components/RouteChangeReviewDialog.svelte';
+  import RoutingHistoryDialog from '#lib/components/RoutingHistoryDialog.svelte';
+  import RemoveVpnDialog from '#lib/components/RemoveVpnDialog.svelte';
+  import ServiceLogsDialog from '#lib/components/ServiceLogsDialog.svelte';
+  import VpnCard from '#lib/components/VpnCard.svelte';
+  import VpnDetailsPanel from '#lib/components/VpnDetailsPanel.svelte';
+  import WindowControls from '#lib/components/WindowControls.svelte';
+  import OperationProgressBanner from '#lib/components/OperationProgressBanner.svelte';
   import {
     VPN_STATUS_POLL_INTERVAL_MS,
     shouldPollVpnStatus,
     shouldRefreshTroubleshooting,
     visibleDashboardFailure
-  } from '$lib/statusPolling';
-  import { openExternalUrl } from '$lib/api/pywebviewTransport';
-  import { userFacingError } from '$lib/userError';
-  import { canRestart, canStart, canStop, credentialSaveNotices, hostRoutingGuidance, identityWarning, pendingOperatorSignIn, reconnectedVpnNames } from '$lib/vpnTypes';
-  import { applyLocale, formatMessage, formatPlural, formatTime, t, type MessageId } from '$lib/i18n';
-  import { applyThemePreference, initializeTheme, themePreference, type ThemePreference } from '$lib/theme';
+  } from '#lib/statusPolling.ts';
+  import { openExternalUrl } from '#lib/api/pywebviewTransport.ts';
+  import { userFacingError } from '#lib/userError.ts';
+  import { canRestart, canStart, canStop, credentialSaveNotices, hostRoutingGuidance, identityWarning, pendingOperatorSignIn, reconnectedVpnNames } from '#lib/vpnTypes.ts';
+  import { applyLocale, formatMessage, formatPlural, formatTime, t, type MessageId } from '#lib/i18n.ts';
+  import { applyThemePreference, initializeTheme, themePreference, type ThemePreference } from '#lib/theme.ts';
   import {
     DEFAULT_VPN_GROUP_VISIBILITY,
     parseVpnGroupVisibility,
     serializeVpnGroupVisibility,
     type CollapsibleVpnGroup,
     type VpnGroupVisibility
-  } from '$lib/groupVisibility';
-  import { closeDropdownMenusOutside } from '$lib/dropdownMenus';
-  import { connectionOperationBusy, newestOperation, pendingOperation, visibleOperations } from '$lib/operationProgress';
-  import { organizedConnections, searchConnections, type StatusFilter } from '$lib/connectionSearch';
+  } from '#lib/groupVisibility.ts';
+  import { closeDropdownMenusOutside } from '#lib/dropdownMenus.ts';
+  import { connectionOperationBusy, newestOperation, pendingOperation, visibleOperations } from '#lib/operationProgress.ts';
+  import { organizedConnections, searchConnections, type StatusFilter } from '#lib/connectionSearch.ts';
 
   const INFORMATION_BANNER_TIMEOUT_MS = 5_000;
   const VPN_GROUP_VISIBILITY_KEY = 'TUNNELBOARD_VPN_GROUP_VISIBILITY';

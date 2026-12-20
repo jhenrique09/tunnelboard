@@ -3,8 +3,8 @@
   // SPDX-License-Identifier: GPL-3.0-or-later
 
   import { RotateCcwClock, X } from '@lucide/svelte';
-  import type { RouteChangeReview, RouteValue } from '$lib/api/types';
-  import { t } from '$lib/i18n';
+  import type { RouteChangeReview, RouteValue } from '#lib/api/types.ts';
+  import { t } from '#lib/i18n.ts';
 
   let { review, force, busy = false, onclose, onconfirm, onhistory }: {
     review: RouteChangeReview;

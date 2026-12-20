@@ -3,11 +3,11 @@
   // SPDX-License-Identifier: GPL-3.0-or-later
 
   import { X } from '@lucide/svelte';
-  import { TunnelBoardClient } from '$lib/api/client';
-  import type { AuthChallenge } from '$lib/api/types';
-  import { formatCountdown } from '$lib/vpnTypes';
-  import { t } from '$lib/i18n';
-  import { userFacingError } from '$lib/userError';
+  import { TunnelBoardClient } from '#lib/api/client.ts';
+  import type { AuthChallenge } from '#lib/api/types.ts';
+  import { formatCountdown } from '#lib/vpnTypes.ts';
+  import { t } from '#lib/i18n.ts';
+  import { userFacingError } from '#lib/userError.ts';
 
   let {
     challenge,

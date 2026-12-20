@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 José Henrique
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import type { FavoriteService } from '$lib/api/types';
-import type { MessageId } from '$lib/i18n';
+import type { FavoriteService } from '#lib/api/types.ts';
+import type { MessageId } from '#lib/i18n.ts';
 
 export function serviceAvailabilityMessage(service: FavoriteService): MessageId {
   if (!service.routing_complete) return 'services_routing_incomplete';

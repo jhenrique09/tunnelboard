@@ -2,8 +2,8 @@
   // SPDX-FileCopyrightText: 2026 José Henrique
   // SPDX-License-Identifier: GPL-3.0-or-later
   import { X } from '@lucide/svelte';
-  import type { FavoriteService, FavoriteServiceInput } from '$lib/api/types';
-  import { t } from '$lib/i18n';
+  import type { FavoriteService, FavoriteServiceInput } from '#lib/api/types.ts';
+  import { t } from '#lib/i18n.ts';
 
   let { service = null, busy = false, onclose, onsave }: {
     service?: FavoriteService | null;

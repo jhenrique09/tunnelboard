@@ -59,8 +59,9 @@ class IntegratedWebServerTestCase(unittest.TestCase):
 
     def test_terminal_renderer_has_its_bounded_style_policy_and_control_key(self):
         root = Path(__file__).resolve().parent.parent
-        svelte_config = (root / "web/svelte.config.js").read_text(encoding="utf-8")
+        # SvelteKit 3 reads its configuration from the Vite plugin options.
         vite_config = (root / "web/vite.config.ts").read_text(encoding="utf-8")
+        self.assertFalse((root / "web/svelte.config.js").exists())
         diagnostics = (
             root / "web/src/lib/components/DiagnosticsDialog.svelte"
         ).read_text(encoding="utf-8")
@@ -68,12 +69,12 @@ class IntegratedWebServerTestCase(unittest.TestCase):
             root / "web/src/lib/api/shellTransport.ts"
         ).read_text(encoding="utf-8")
 
-        self.assertIn("'style-src': ['self', 'unsafe-inline']", svelte_config)
+        self.assertIn("'style-src': ['self', 'unsafe-inline']", vite_config)
         self.assertIn(
-            "process.env.TUNNELBOARD_FRONTEND_MODE === 'desktop'", svelte_config
+            "process.env.TUNNELBOARD_FRONTEND_MODE === 'desktop'", vite_config
         )
         self.assertIn(
-            "desktopFrontend ? ['self', 'unsafe-eval'] : ['self']", svelte_config
+            "desktopFrontend ? ['self', 'unsafe-eval'] : ['self']", vite_config
         )
         self.assertIn("attachCustomKeyEventHandler(handleTerminalKey)", diagnostics)
         self.assertIn("shell?.write(Uint8Array.of(3))", diagnostics)

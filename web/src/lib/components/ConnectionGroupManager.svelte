@@ -1,8 +1,8 @@
 <script lang="ts">
   import { ChevronDown, ChevronRight, Pencil, Trash, X } from '@lucide/svelte';
-  import { t } from '$lib/i18n';
-  import type { ConnectionGroup, VpnSummary } from '$lib/api/types';
-  import { duplicatesExistingGroup, groupNamesEqual, normalizeGroupName } from '$lib/connectionGroups';
+  import { t } from '#lib/i18n.ts';
+  import type { ConnectionGroup, VpnSummary } from '#lib/api/types.ts';
+  import { duplicatesExistingGroup, groupNamesEqual, normalizeGroupName } from '#lib/connectionGroups.ts';
 
   let { groups, connections, busy = false, onclose, onrename, onremove, onmembership }: {
     groups: ConnectionGroup[];

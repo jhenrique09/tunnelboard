@@ -4,9 +4,9 @@
 
   import { untrack } from 'svelte';
   import { X } from '@lucide/svelte';
-  import type { ApplicationPreferences } from '$lib/api/types';
-  import { t } from '$lib/i18n';
-  import type { ThemePreference } from '$lib/theme';
+  import type { ApplicationPreferences } from '#lib/api/types.ts';
+  import { t } from '#lib/i18n.ts';
+  import type { ThemePreference } from '#lib/theme.ts';
 
   let {
     preferences,

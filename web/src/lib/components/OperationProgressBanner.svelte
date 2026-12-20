@@ -2,8 +2,8 @@
   // SPDX-FileCopyrightText: 2026 José Henrique
   // SPDX-License-Identifier: GPL-3.0-or-later
 
-  import type { OperationRecord } from '$lib/api/types';
-  import { formatMessage } from '$lib/i18n';
+  import type { OperationRecord } from '#lib/api/types.ts';
+  import { formatMessage } from '#lib/i18n.ts';
 
   let {
     operation,

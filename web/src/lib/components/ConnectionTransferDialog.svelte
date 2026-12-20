@@ -4,10 +4,10 @@
 
   import { Check, ClipboardPaste, Copy, Download, Upload, X } from '@lucide/svelte';
   import { untrack } from 'svelte';
-  import { ApiError, type TunnelBoardClient } from '$lib/api/client';
-  import type { ConnectionArchiveInspection, OperationRecord, VpnSummary } from '$lib/api/types';
-  import { t } from '$lib/i18n';
-  import { userFacingError } from '$lib/userError';
+  import { ApiError, type TunnelBoardClient } from '#lib/api/client.ts';
+  import type { ConnectionArchiveInspection, OperationRecord, VpnSummary } from '#lib/api/types.ts';
+  import { t } from '#lib/i18n.ts';
+  import { userFacingError } from '#lib/userError.ts';
 
   let {
     mode,

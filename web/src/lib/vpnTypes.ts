@@ -5,8 +5,8 @@
 //
 // Everything renderable arrives as data, so a backend that gains a driver is usable
 // before the frontend is taught anything about it.
-import type { AuthChallenge, AuthMethod, DriverInfo, OperationRecord, VpnSummary } from '$lib/api/types';
-import { formatMessage, isSilentOperationStep, t, type MessageId } from '$lib/i18n';
+import type { AuthChallenge, AuthMethod, DriverInfo, OperationRecord, VpnSummary } from '#lib/api/types.ts';
+import { formatMessage, isSilentOperationStep, t, type MessageId } from '#lib/i18n.ts';
 
 const AUTH_LABELS: Record<AuthMethod, MessageId> = {
   password: 'auth_password',

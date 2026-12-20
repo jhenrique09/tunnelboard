@@ -3,10 +3,10 @@
   // SPDX-License-Identifier: GPL-3.0-or-later
 
   import { onDestroy } from 'svelte';
-  import { TunnelBoardClient } from '$lib/api/client';
-  import type { AuthChallenge, AuthMethod, DriverInfo, OperationRecord, VpnSummary } from '$lib/api/types';
-  import { userFacingError } from '$lib/userError';
-  import { formatList, formatMessage, formatNumber, t } from '$lib/i18n';
+  import { TunnelBoardClient } from '#lib/api/client.ts';
+  import type { AuthChallenge, AuthMethod, DriverInfo, OperationRecord, VpnSummary } from '#lib/api/types.ts';
+  import { userFacingError } from '#lib/userError.ts';
+  import { formatList, formatMessage, formatNumber, t } from '#lib/i18n.ts';
   import {
     authLabel,
     connectionSetupStatus,
@@ -14,7 +14,7 @@
     isBrowserSignIn,
     profileAccept,
     profileSelectionError
-  } from '$lib/vpnTypes';
+  } from '#lib/vpnTypes.ts';
   import AuthChallengeDialog from './AuthChallengeDialog.svelte';
   import ComposeLogsDialog from './ComposeLogsDialog.svelte';
   import ResourceSetupDialog from './ResourceSetupDialog.svelte';

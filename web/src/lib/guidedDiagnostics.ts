@@ -6,8 +6,8 @@ import type {
   DestinationDiagnosticOutcome,
   DestinationEvidence,
   DestinationDiagnosticStage
-} from '$lib/api/types';
-import type { MessageId } from '$lib/i18n';
+} from '#lib/api/types.ts';
+import type { MessageId } from '#lib/i18n.ts';
 
 export const outcomeMessages: Record<DestinationDiagnosticOutcome, MessageId> = {
   reachable: 'diagnostics_outcome_reachable',

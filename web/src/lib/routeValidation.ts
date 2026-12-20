@@ -6,8 +6,8 @@ import type {
   RouteInput,
   RouteValue,
   VpnSummary
-} from '$lib/api/types';
-import { t } from '$lib/i18n';
+} from '#lib/api/types.ts';
+import { t } from '#lib/i18n.ts';
 
 const DOMAIN_PATTERN = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 

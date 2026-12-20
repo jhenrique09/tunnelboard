@@ -3,8 +3,8 @@
   // SPDX-License-Identifier: GPL-3.0-or-later
 
   import { X } from '@lucide/svelte';
-  import type { VpnSummary } from '$lib/api/types';
-  import { t } from '$lib/i18n';
+  import type { VpnSummary } from '#lib/api/types.ts';
+  import { t } from '#lib/i18n.ts';
 
   let {
     vpn,

@@ -3,12 +3,12 @@
   // SPDX-License-Identifier: GPL-3.0-or-later
 
   import { onMount } from 'svelte';
-  import { ApiError, TunnelBoardClient } from '$lib/api/client';
-  import type { RouteConflict, RouteKind, RouteValue, VpnSummary } from '$lib/api/types';
-  import { validateRouteOwnership } from '$lib/routeValidation';
-  import { userFacingError } from '$lib/userError';
+  import { ApiError, TunnelBoardClient } from '#lib/api/client.ts';
+  import type { RouteConflict, RouteKind, RouteValue, VpnSummary } from '#lib/api/types.ts';
+  import { validateRouteOwnership } from '#lib/routeValidation.ts';
+  import { userFacingError } from '#lib/userError.ts';
   import ConfirmationDialog from './ConfirmationDialog.svelte';
-  import { formatList, t } from '$lib/i18n';
+  import { formatList, t } from '#lib/i18n.ts';
 
   let {
     vpn,

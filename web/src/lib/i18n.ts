@@ -1,12 +1,12 @@
 // SPDX-FileCopyrightText: 2026 José Henrique
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { m } from '$lib/paraglide/messages.js';
+import { m } from '#lib/paraglide/messages.js';
 import {
   getLocale,
   setLocale,
   type Locale
-} from '$lib/paraglide/runtime.js';
+} from '#lib/paraglide/runtime.js';
 
 export type MessageId = keyof typeof m;
 export type MessageArguments = Record<string, string | number | boolean | null>;

@@ -4,10 +4,10 @@
 
   import { onMount } from 'svelte';
   import { Check, Info, X } from '@lucide/svelte';
-  import type { TunnelBoardClient } from '$lib/api/client';
-  import type { RoutingHistoryRevision, RoutingRevisionDiff } from '$lib/api/types';
-  import { t } from '$lib/i18n';
-  import { userFacingError } from '$lib/userError';
+  import type { TunnelBoardClient } from '#lib/api/client.ts';
+  import type { RoutingHistoryRevision, RoutingRevisionDiff } from '#lib/api/types.ts';
+  import { t } from '#lib/i18n.ts';
+  import { userFacingError } from '#lib/userError.ts';
 
   let { client, onclose, onrestored }: {
     client: TunnelBoardClient;

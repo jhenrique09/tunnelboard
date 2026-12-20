@@ -2,7 +2,7 @@
   // SPDX-FileCopyrightText: 2026 José Henrique
   // SPDX-License-Identifier: GPL-3.0-or-later
 
-  import { t, type MessageId } from '$lib/i18n';
+  import { t, type MessageId } from '#lib/i18n.ts';
 
   const statusMessages: Record<string, MessageId> = {
     ready: 'status_ready', stopped: 'status_stopped', warning: 'status_warning',

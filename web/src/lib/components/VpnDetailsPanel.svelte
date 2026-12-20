@@ -3,12 +3,12 @@
   // SPDX-License-Identifier: GPL-3.0-or-later
 
   import { FolderPlus, ScrollText, Settings, Stethoscope, Trash, X } from '@lucide/svelte';
-  import type { FavoriteService, FavoriteServiceInput, VpnSummary } from '$lib/api/types';
-  import { authPrompt, healthLabel, isReconnecting, pendingOperatorSignIn } from '$lib/vpnTypes';
-  import { formatClockDuration, formatMessage, formatNumber, formatTime, t, type MessageId } from '$lib/i18n';
+  import type { FavoriteService, FavoriteServiceInput, VpnSummary } from '#lib/api/types.ts';
+  import { authPrompt, healthLabel, isReconnecting, pendingOperatorSignIn } from '#lib/vpnTypes.ts';
+  import { formatClockDuration, formatMessage, formatNumber, formatTime, t, type MessageId } from '#lib/i18n.ts';
   import FavoriteServiceDialog from './FavoriteServiceDialog.svelte';
-  import { canCopyService, canOpenService, serviceAvailabilityMessage } from '$lib/favoriteServices';
-  import { needsResourceSetup } from '$lib/resourceSetup';
+  import { canCopyService, canOpenService, serviceAvailabilityMessage } from '#lib/favoriteServices.ts';
+  import { needsResourceSetup } from '#lib/resourceSetup.ts';
 
   let {
     vpn,

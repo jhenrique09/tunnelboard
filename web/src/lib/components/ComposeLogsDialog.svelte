@@ -4,10 +4,10 @@
 
   import { onMount, tick } from 'svelte';
   import { ArrowDownToLine, X } from '@lucide/svelte';
-  import type { TunnelBoardClient } from '$lib/api/client';
-  import type { ComposeLogs } from '$lib/api/types';
-  import { userFacingError } from '$lib/userError';
-  import { formatNumber, t } from '$lib/i18n';
+  import type { TunnelBoardClient } from '#lib/api/client.ts';
+  import type { ComposeLogs } from '#lib/api/types.ts';
+  import { userFacingError } from '#lib/userError.ts';
+  import { formatNumber, t } from '#lib/i18n.ts';
 
   let {
     vpnName,

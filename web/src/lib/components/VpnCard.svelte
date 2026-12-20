@@ -3,7 +3,7 @@
   // SPDX-License-Identifier: GPL-3.0-or-later
 
   import { FileText, FolderPlus, EllipsisVertical, Pencil, Play, RotateCw, Route as RouteIcon, Square, Star, Stethoscope, Trash, Wrench, X } from '@lucide/svelte';
-  import type { VpnSummary } from '$lib/api/types';
+  import type { VpnSummary } from '#lib/api/types.ts';
   import {
     authPrompt,
     canCancelConnecting,
@@ -17,10 +17,10 @@
     isContainerRunning,
     isReconnecting,
     pendingOperatorSignIn
-  } from '$lib/vpnTypes';
-  import { shouldOpenDropdownAbove } from '$lib/dropdownMenus';
-  import { needsResourceSetup } from '$lib/resourceSetup';
-  import { formatMessage, formatRelativeDuration, t, type MessageId } from '$lib/i18n';
+  } from '#lib/vpnTypes.ts';
+  import { shouldOpenDropdownAbove } from '#lib/dropdownMenus.ts';
+  import { needsResourceSetup } from '#lib/resourceSetup.ts';
+  import { formatMessage, formatRelativeDuration, t, type MessageId } from '#lib/i18n.ts';
   import { tick } from 'svelte';
 
   let {
