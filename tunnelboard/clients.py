@@ -24,6 +24,7 @@ from .core import (
     normalize_openvpn_profile,
     normalize_group_name,
     parse_clients,
+    reserved_host_ports,
 )
 from .drivers import DriverDescriptor, driver_for, parse_authentication, resolve_driver_kind
 from .credentials import (
@@ -103,8 +104,16 @@ def _safe_bundle_filename(filename: str) -> str:
 def next_client_index(document: ConfigDocument) -> int:
     clients = parse_clients(document.get("clients", []))
     used = {client.index for client in clients}
+    sing_box = document.get("sing_box")
+    reserved = reserved_host_ports(clients)
+    if isinstance(sing_box, dict):
+        for key in ("clash_api", "unavailable_page"):
+            value = sing_box.get(key)
+            if isinstance(value, str) and value.rsplit(":", 1)[-1].isdigit():
+                reserved.add(int(value.rsplit(":", 1)[-1]))
     for index in range(1, 64001):
-        if index not in used and 1080 + index <= 65535:
+        port = 1080 + index
+        if index not in used and port <= 65535 and port not in reserved:
             return index
     raise TunnelBoardError("no client index is available")
 

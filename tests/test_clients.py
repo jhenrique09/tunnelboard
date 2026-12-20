@@ -149,6 +149,14 @@ class ClientServiceTestCase(unittest.TestCase):
                 self.assertTrue((directory / stored).read_bytes())
                 self.assertEqual(list((root / "data/staging").iterdir()), [])
 
+    def test_next_index_skips_ports_other_listeners_need(self):
+        from tunnelboard.clients import next_client_index
+
+        document = {**BASE_CONFIG, "sing_box": {**BASE_CONFIG["sing_box"], "clash_api": "127.0.0.1:1081"}}
+        self.assertEqual(next_client_index(document), 2)
+        document["sing_box"]["unavailable_page"] = "127.0.0.1:1082"
+        self.assertEqual(next_client_index(document), 3)
+
     def test_azure_profile_without_a_gateway_is_rejected_at_import(self):
         with tempfile.TemporaryDirectory() as temporary:
             root, config, service = self.make_service(temporary)

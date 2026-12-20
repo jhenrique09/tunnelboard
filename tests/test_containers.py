@@ -145,6 +145,39 @@ class ContainerServiceTestCase(unittest.TestCase):
             "untimestamped diagnostic",
         )
 
+    def test_sign_in_callback_ports_are_checked_before_start(self):
+        from types import SimpleNamespace
+
+        from tunnelboard.core import parse_clients, validate_reserved_ports
+
+        def azure(name, index):
+            return {
+                "name": name,
+                "index": index,
+                "driver": "azure",
+                "config": "azurevpnconfig.xml",
+                "routes": [],
+            }
+
+        clients = parse_clients([azure("alpha", 1), azure("beta", 2)])
+        settings = SimpleNamespace(clients=clients)
+        service = ContainerService(RecordingRunner(), lambda _preference: None)
+        service.running_names = lambda _settings, selected: tuple(
+            client.name for client in selected if client.name == "alpha"
+        )
+        with self.assertRaisesRegex(TunnelBoardError, "alpha is running .* port 2023"):
+            service._require_free_callback_ports(settings, clients[1])
+        service._require_free_callback_ports(settings, clients[0])
+
+        # SOCKS5 port 2023 (index 943) is the Entra redirect port of another client.
+        with self.assertRaisesRegex(TunnelBoardError, "sign-in callback port of client alpha"):
+            validate_reserved_ports(
+                parse_clients([azure("alpha", 1), {**azure("beta", 943), "driver": "openvpn", "config": "beta.ovpn"}]),
+                "127.0.0.1:9090",
+            )
+        with self.assertRaisesRegex(TunnelBoardError, "clash_api port"):
+            validate_reserved_ports(parse_clients([azure("alpha", 8010)]), "127.0.0.1:9090")
+
     def test_start_uses_runtime_compose_command(self):
         with tempfile.TemporaryDirectory() as temporary:
             settings, client = self.make_settings(temporary)

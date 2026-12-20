@@ -22,6 +22,7 @@ from .core import (
     CONTAINER_RESOLV_CONF_NAME,
     Client,
     Settings,
+    driver_callback_ports,
     driver_state_volume_name,
     reset_container_resolver,
     socks5_reachable,
@@ -475,10 +476,35 @@ class ContainerService:
         if not running:
             reset_container_resolver(settings, client)
 
+    def _require_free_callback_ports(self, settings: Settings, client: Client) -> None:
+        """Refuse to start beside a running connection publishing the same callback port.
+
+        The sign-in callback port is published for the container's lifetime, and
+        Entra's is fixed by its application registration, so two such connections
+        cannot run together; the runtime's own error names neither of them.
+        """
+        ports = set(driver_callback_ports(client))
+        if not ports:
+            return
+        shared = {
+            other.name: min(ports & set(driver_callback_ports(other)))
+            for other in settings.clients
+            if other.name != client.name and ports & set(driver_callback_ports(other))
+        }
+        if not shared:
+            return
+        sharing = [other for other in settings.clients if other.name in shared]
+        for name in self.running_names(settings, sharing):
+            raise TunnelBoardError(
+                f"connection {name} is running and already uses sign-in callback "
+                f"port {shared[name]}; stop it before starting {client.name}"
+            )
+
     def start(self, settings: Settings, client: Client) -> None:
         self.invalidate_runtime_cache()
         self._invalidate_socks_probe(client)
         self._require_trusted_image(settings, client)
+        self._require_free_callback_ports(settings, client)
         self._reset_resolver_unless_running(settings, client)
         self.profile_preparer(settings, client)
         self._compose_action(
@@ -495,6 +521,7 @@ class ContainerService:
         self.invalidate_runtime_cache()
         self._invalidate_socks_probe(client)
         self._require_trusted_image(settings, client)
+        self._require_free_callback_ports(settings, client)
         # The container is recreated: whatever DNS the old one wrote is stale.
         reset_container_resolver(settings, client)
         self.profile_preparer(settings, client)

@@ -532,6 +532,7 @@ def _parse_settings(source: Path, content: bytes) -> Settings:
         raise TunnelBoardError("sing_box.install_path must be absolute when provided")
 
     clients = parse_clients(require_list(root.get("clients"), "clients"))
+    validate_reserved_ports(clients, clash_api)
     unavailable_page = (
         parse_unavailable_page(sing_box["unavailable_page"], clash_api, clients)
         if "unavailable_page" in sing_box
@@ -573,6 +574,46 @@ def default_unavailable_page(clash_api: str, clients: Sequence["Client"]) -> str
     while port in taken:
         port += 1
     return f"{host}:{port}"
+
+
+def reserved_host_ports(clients: Sequence["Client"], clash_api: str | None = None) -> set[int]:
+    """Loopback ports a connection's SOCKS5 endpoint must never take."""
+    reserved = {ENTRA_REDIRECT_PORT, DEFAULT_FORTINET_SAML_PORT}
+    for client in clients:
+        reserved.update(driver_callback_ports(client))
+    if clash_api is not None:
+        reserved.add(int(clash_api.rsplit(":", 1)[1]))
+    return reserved
+
+
+def validate_reserved_ports(clients: Sequence["Client"], clash_api: str) -> None:
+    """Refuse a SOCKS5 port that another listener needs on the same loopback.
+
+    A connection's SOCKS5 port is 1080 plus its index, so index 943 lands on the
+    Entra redirect port and index 6940 on Fortinet's default SAML port; the
+    second container to publish the port would fail at start with a runtime
+    error that names neither connection.
+    """
+    clash_port = int(clash_api.rsplit(":", 1)[1])
+    owners: dict[int, str] = {}
+    for client in clients:
+        for port in driver_callback_ports(client):
+            owners.setdefault(port, client.name)
+            if port == clash_port:
+                raise TunnelBoardError(
+                    f"sign-in callback port {port} of client {client.name} is the clash_api port"
+                )
+    for client in clients:
+        if client.socks_port == clash_port:
+            raise TunnelBoardError(
+                f"SOCKS5 port {client.socks_port} of client {client.name} is the "
+                "clash_api port; choose another index"
+            )
+        if client.socks_port in owners:
+            raise TunnelBoardError(
+                f"SOCKS5 port {client.socks_port} of client {client.name} is the sign-in "
+                f"callback port of client {owners[client.socks_port]}; choose another index"
+            )
 
 
 def parse_unavailable_page(
