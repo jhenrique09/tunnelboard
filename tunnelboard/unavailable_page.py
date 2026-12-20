@@ -104,6 +104,91 @@ def parked_reason(status: str, observation: Any, runtime_ready: bool) -> str | N
     return "failed"
 
 
+# Consecutive unhealthy observations before a connection last seen healthy is
+# parked. Parking resets every live session through the selector, so one failed
+# poll (a busy runtime, an unanswered driver status) must never cause it.
+PARK_AFTER_UNHEALTHY_OBSERVATIONS = 3
+# Consecutive inconclusive observations after which their reason is believed.
+INCONCLUSIVE_OBSERVATION_LIMIT = 10
+
+
+def inconclusive(observation: Any) -> bool:
+    """Whether an observation cannot confirm the connection's state.
+
+    Either the runtime did not answer for the container on this poll, or the
+    container is ours and running but its driver did not report, so the health
+    conjunction could not be evaluated.
+    """
+    if getattr(observation, "inspection_failed", False):
+        return True
+    return bool(
+        getattr(observation, "container_running", False)
+        and getattr(observation, "identity", None) == "ours"
+        and getattr(observation, "driver_state", None) is None
+    )
+
+
+class ParkingTracker:
+    """Decide which connections to park from successive observations.
+
+    A connection is unparked as soon as it is healthy. One that was last healthy
+    is parked only after several consecutive confirmed unhealthy observations; an
+    inconclusive observation keeps the previous decision.
+    """
+
+    def __init__(
+        self,
+        *,
+        threshold: int = PARK_AFTER_UNHEALTHY_OBSERVATIONS,
+        inconclusive_limit: int = INCONCLUSIVE_OBSERVATION_LIMIT,
+    ) -> None:
+        self.threshold = threshold
+        self.inconclusive_limit = inconclusive_limit
+        self._lock = threading.Lock()
+        # tag -> [parked reason, last healthy, unhealthy count, inconclusive count]
+        self._entries: dict[str, list[Any]] = {}
+
+    def reset(self) -> None:
+        with self._lock:
+            self._entries.clear()
+
+    def reasons(
+        self,
+        clients: Sequence[Any],
+        statuses: Mapping[str, Any],
+        observations: Mapping[str, Any],
+        *,
+        runtime_ready: bool,
+    ) -> dict[str, str]:
+        parked: dict[str, str] = {}
+        entries: dict[str, list[Any]] = {}
+        with self._lock:
+            for client in clients:
+                state = statuses.get(client.name)
+                observation = observations.get(client.name)
+                if state is None or observation is None:
+                    continue
+                entry = self._entries.get(client.tag) or [None, False, 0, 0]
+                reason = parked_reason(str(state.status), observation, runtime_ready)
+                if reason is None:
+                    entry = [None, True, 0, 0]
+                elif (
+                    runtime_ready
+                    and inconclusive(observation)
+                    and entry[3] + 1 < self.inconclusive_limit
+                ):
+                    entry = [entry[0], entry[1], entry[2], entry[3] + 1]
+                elif entry[0] is None and entry[1] and entry[2] + 1 < self.threshold:
+                    entry = [None, True, entry[2] + 1, 0]
+                else:
+                    entry = [reason, False, 0, 0]
+                entries[client.tag] = entry
+                if entry[0] is not None:
+                    parked[client.tag] = entry[0]
+            self._entries = entries
+        return parked
+
+
 def lease_document(
     clients: Sequence[Any],
     statuses: Mapping[str, Any],
@@ -113,9 +198,14 @@ def lease_document(
     locale: str,
     https: bool,
     enabled: bool,
+    tracker: ParkingTracker | None = None,
 ) -> dict[str, Any]:
     parked: dict[str, str] = {}
-    if enabled:
+    if enabled and tracker is not None:
+        parked = tracker.reasons(
+            clients, statuses, observations, runtime_ready=runtime_ready
+        )
+    elif enabled:
         for client in clients:
             state = statuses.get(client.name)
             observation = observations.get(client.name)
@@ -124,6 +214,8 @@ def lease_document(
             reason = parked_reason(str(state.status), observation, runtime_ready)
             if reason is not None:
                 parked[client.tag] = reason
+    elif tracker is not None:
+        tracker.reset()
     return {
         "ttl_seconds": LEASE_TTL_SECONDS,
         "locale": locale if locale in {"en", "pt-BR"} else "en",

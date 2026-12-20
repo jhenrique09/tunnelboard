@@ -10,9 +10,11 @@ from types import SimpleNamespace
 from tunnelboard.errors import TunnelBoardError
 from tunnelboard.unavailable_page import (
     LEASE_TTL_SECONDS,
+    PARK_AFTER_UNHEALTHY_OBSERVATIONS,
     REASONS,
     RENEW_INTERVAL_SECONDS,
     UNAVAILABLE_RETRY_SECONDS,
+    ParkingTracker,
     UnavailablePagePublisher,
     UnavailablePageTrust,
     lease_document,
@@ -32,6 +34,8 @@ def observation(**values):
         "container_running": True,
         "challenge": None,
         "driver_message_code": None,
+        "driver_state": "connected",
+        "inspection_failed": False,
     }
     defaults.update(values)
     return SimpleNamespace(**defaults)
@@ -105,6 +109,63 @@ class LeaseDocumentTestCase(unittest.TestCase):
         self.assertEqual(document["parked"], {})
         self.assertFalse(document["https"])
         self.assertEqual(document["locale"], "en")
+
+
+class ParkingTrackerTestCase(unittest.TestCase):
+    def setUp(self):
+        self.clients = [SimpleNamespace(name="customer-a", tag="vpn-customer-a")]
+        self.tracker = ParkingTracker()
+
+    def observe(self, status, observed, runtime_ready=True):
+        return self.tracker.reasons(
+            self.clients,
+            {"customer-a": SimpleNamespace(status=status)},
+            {"customer-a": observed},
+            runtime_ready=runtime_ready,
+        )
+
+    def test_a_connection_down_at_the_first_observation_is_parked_at_once(self):
+        stopped = observation(status="stopped", container_running=False, identity="missing")
+        self.assertEqual(self.observe("stopped", stopped), {"vpn-customer-a": "stopped"})
+
+    def test_a_healthy_connection_is_parked_only_after_consecutive_failures(self):
+        self.assertEqual(self.observe("connected", observation()), {})
+        stopped = observation(status="stopped", container_running=False, identity="missing")
+        for _poll in range(PARK_AFTER_UNHEALTHY_OBSERVATIONS - 1):
+            self.assertEqual(self.observe("stopped", stopped), {})
+        self.assertEqual(self.observe("stopped", stopped), {"vpn-customer-a": "stopped"})
+        # Unparked at once.
+        self.assertEqual(self.observe("connected", observation()), {})
+
+    def test_one_runtime_hiccup_never_parks_a_healthy_connection(self):
+        self.assertEqual(self.observe("connected", observation()), {})
+        self.assertEqual(self.observe("connected", observation(), runtime_ready=False), {})
+        self.assertEqual(self.observe("connected", observation()), {})
+        self.assertEqual(self.observe("connected", observation(), runtime_ready=False), {})
+
+    def test_an_inconclusive_observation_keeps_the_previous_decision(self):
+        self.assertEqual(self.observe("connected", observation()), {})
+        unanswered = observation(killswitch_active=None, driver_state=None)
+        failed_batch = observation(status="unknown", identity="unknown", inspection_failed=True)
+        for _poll in range(PARK_AFTER_UNHEALTHY_OBSERVATIONS + 2):
+            self.assertEqual(self.observe("connected", unanswered), {})
+            self.assertEqual(self.observe("unknown", failed_batch), {})
+        stopped = observation(status="stopped", container_running=False, identity="missing")
+        for _poll in range(PARK_AFTER_UNHEALTHY_OBSERVATIONS):
+            parked = self.observe("stopped", stopped)
+        self.assertEqual(parked, {"vpn-customer-a": "stopped"})
+        self.assertEqual(self.observe("unknown", failed_batch), {"vpn-customer-a": "stopped"})
+
+    def test_a_disabled_page_resets_the_tracker(self):
+        stopped = observation(status="stopped", container_running=False, identity="missing")
+        self.observe("stopped", stopped)
+        document = lease_document(
+            self.clients, {"customer-a": SimpleNamespace(status="stopped")},
+            {"customer-a": stopped}, runtime_ready=True, locale="en", https=False,
+            enabled=False, tracker=self.tracker,
+        )
+        self.assertEqual(document["parked"], {})
+        self.assertEqual(self.observe("connected", observation()), {})
 
 
 class FakeClient:

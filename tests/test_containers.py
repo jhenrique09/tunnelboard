@@ -889,6 +889,51 @@ class ContainerServiceTestCase(unittest.TestCase):
             service.inspect_all_with_runtime(settings)
             self.assertEqual(len(resolved), 2)
 
+    def test_a_failed_batch_repeats_the_last_confirmed_observation_for_a_bounded_time(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            settings = self.make_batch_settings(temporary)
+            stopped = {"Status": "exited", "Running": False, "ExitCode": 0}
+            confirmed = subprocess.CompletedProcess(
+                [], 0,
+                "\n".join(self.batch_line(name, stopped) for name in ("alpha", "beta", "gamma")),
+                "",
+            )
+            failed = subprocess.CompletedProcess(
+                [], 1, "", "Cannot connect to the Docker daemon.\n"
+            )
+            runner = RecordingRunner([confirmed] + [failed] * 4)
+            runtime = RuntimeAdapter("docker", "docker", "docker-engine")
+            service = ContainerService(runner, lambda _preference: runtime)
+
+            _availability, first = service.inspect_all_with_runtime(settings)
+            self.assertEqual(first["alpha"].identity, "ours")
+            self.assertFalse(first["alpha"].inspection_failed)
+            for _poll in range(3):
+                _availability, repeated = service.inspect_all_with_runtime(settings)
+                self.assertTrue(repeated["alpha"].inspection_failed)
+                self.assertEqual(repeated["alpha"].identity, "ours")
+                self.assertEqual(repeated["alpha"].status, "stopped")
+            _availability, exhausted = service.inspect_all_with_runtime(settings)
+            self.assertEqual(exhausted["alpha"].status, "unknown")
+            self.assertTrue(exhausted["alpha"].inspection_failed)
+            self.assertNotEqual(exhausted["alpha"].identity, "missing")
+
+    def test_a_failed_batch_with_nothing_confirmed_is_unknown_not_missing(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            settings = self.make_batch_settings(temporary)
+            runner = RecordingRunner(
+                [subprocess.CompletedProcess([], 1, "", "Cannot connect to the Docker daemon.\n")]
+            )
+            runtime = RuntimeAdapter("docker", "docker", "docker-engine")
+            service = ContainerService(runner, lambda _preference: runtime)
+
+            _availability, observations = service.inspect_all_with_runtime(settings)
+
+            for name in ("alpha", "beta", "gamma"):
+                self.assertEqual(observations[name].status, "unknown")
+                self.assertEqual(observations[name].identity, "unknown")
+                self.assertTrue(observations[name].inspection_failed)
+
     def test_missing_names_alone_keep_the_cached_runtime(self):
         with tempfile.TemporaryDirectory() as temporary:
             settings = self.make_batch_settings(temporary)

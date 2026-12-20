@@ -88,7 +88,7 @@ from .routing_history import RoutingHistoryError, RoutingHistoryStore, Unavailab
 from .routes import RouteService, client_routes
 from .service_probes import ServiceProbeScheduler, ServiceProbeStateStore, default_service_probe_service
 from .routing_service import RoutingServiceClient, routing_service_config_sha256
-from .unavailable_page import UnavailablePagePublisher, UnavailablePageTrust, lease_document
+from .unavailable_page import ParkingTracker, UnavailablePagePublisher, UnavailablePageTrust, lease_document
 from .runtime import (
     ContainerRuntimeUnavailableError,
     RuntimeUnavailableError,
@@ -251,6 +251,9 @@ def _pending_credential_verdict(
     """Save once the tunnel is up, discard once the answer clearly failed."""
     if observation is None:
         return "discard"
+    if getattr(observation, "inspection_failed", False):
+        # The runtime did not answer on this poll: decide on a confirmed one.
+        return "discard" if now >= pending.expires_at else None
     if observation.status == "connected":
         return "save"
     if now >= pending.expires_at:
@@ -423,6 +426,7 @@ class TunnelBoardApplication:
             if unavailable_page_client_factory is not None
             else None
         )
+        self.unavailable_parking = ParkingTracker()
         self.unavailable_trust = unavailable_page_trust or (
             UnavailablePageTrust(unavailable_page_client_factory)
             if unavailable_page_client_factory is not None
@@ -622,6 +626,7 @@ class TunnelBoardApplication:
                 locale=effective_locale(preferences.locale),
                 https=https,
                 enabled=enabled,
+                tracker=self.unavailable_parking,
             )
             self.unavailable_page.publish(settings, document)
         except Exception:

@@ -11,7 +11,7 @@ import secrets
 import subprocess
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, tzinfo
 from pathlib import Path
 from typing import Callable, Mapping, Sequence
@@ -62,6 +62,10 @@ RUNTIME_CACHE_TTL = SOCKS_PROBE_CACHE_TTL
 # How many consecutive inspections may fail before a container is called gone. One
 # failure can be a busy daemon; several in a row is an absent container.
 MISSING_TOLERANCE = 3
+# How many consecutive failed batch inspections may repeat a connection's last
+# confirmed observation before it is reported as unknown. A failed batch is not
+# evidence that a container stopped.
+FAILED_INSPECTION_TOLERANCE = 3
 COMPOSE_LOG_TIMESTAMP_RE = re.compile(
     r"^(?P<prefix>.*?\|\s*)"
     r"(?P<date>\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})"
@@ -167,6 +171,10 @@ class ContainerObservation:
     # Runtime process state is kept separate from tunnel health. A container may be
     # running while it connects, waits for authentication, or reports degraded.
     container_running: bool = False
+    # Set when the runtime could not answer for this container on this poll, so the
+    # observation is a repeat of the last confirmed one or carries no information.
+    # Nothing that acts on a connection may treat it as a confirmed state.
+    inspection_failed: bool = False
 
     @property
     def ours(self) -> bool:
@@ -334,6 +342,9 @@ class ContainerService:
         ) = None
         self._runtime_cache_generation = 0
         self._runtime_cache_lock = threading.Lock()
+        # client name -> (last confirmed batch observation, consecutive reuses)
+        self._confirmed_observations: dict[str, tuple[ContainerObservation, int]] = {}
+        self._confirmed_observations_lock = threading.Lock()
 
     def _invalidate_socks_probe(self, client: Client) -> None:
         with self._socks_probe_lock:
@@ -1069,7 +1080,11 @@ class ContainerService:
         observations: dict[str, ContainerObservation] = {}
         for name, client in names.items():
             if name not in batch.containers:
-                observations[client.name] = self._missing_observation(client)
+                observations[client.name] = (
+                    self._unconfirmed_observation(client)
+                    if batch.failed
+                    else self._missing_observation(client)
+                )
                 continue
             inspected = batch.containers[name]
             if inspected is None:
@@ -1087,4 +1102,37 @@ class ContainerService:
                 inspected.labels,
                 inspected.restart_count,
             )
+        with self._confirmed_observations_lock:
+            for name, observation in observations.items():
+                if not observation.inspection_failed:
+                    self._confirmed_observations[name] = (observation, 0)
+            for name in tuple(self._confirmed_observations):
+                if name not in observations:
+                    del self._confirmed_observations[name]
         return observations
+
+    def _unconfirmed_observation(self, client: Client) -> ContainerObservation:
+        """What to report for a connection a failed batch inspection did not cover.
+
+        A failed batch says nothing about the container: reporting it as missing
+        published false "stopped" transitions, reset uptime, discarded pending
+        credential saves and parked healthy connections. The last confirmed
+        observation is repeated, marked as unconfirmed, for a bounded number of
+        polls; after that, or with nothing to repeat, the state is unknown.
+        """
+        with self._confirmed_observations_lock:
+            confirmed = self._confirmed_observations.get(client.name)
+            if confirmed is not None and confirmed[1] < FAILED_INSPECTION_TOLERANCE:
+                self._confirmed_observations[client.name] = (confirmed[0], confirmed[1] + 1)
+                return replace(confirmed[0], inspection_failed=True)
+        return ContainerObservation(
+            "unknown",
+            None,
+            False,
+            None,
+            0,
+            "the container runtime could not inspect this container",
+            driver=client.driver,
+            identity="unknown",
+            inspection_failed=True,
+        )
