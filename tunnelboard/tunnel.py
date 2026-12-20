@@ -64,6 +64,22 @@ from .runtime import RuntimeAdapter, resolve_runtime, runtime_command_timeout
 
 STATUS_TIMEOUT = 15.0
 AUTH_TIMEOUT = 30.0
+# The answers a driver may give to a sign-in submission or cancellation that the
+# operator can act on. Each is also a catalogue key, so it reaches the interface as
+# a localized message. A driver's code is untrusted input: any other value stays
+# the generic error and never becomes a message key.
+DRIVER_AUTH_ERROR_CODES = frozenset(
+    {
+        "control.auth.already_answered",
+        "control.auth.challenge_mismatch",
+        "control.auth.expired",
+        "control.auth.failed",
+        "control.auth.invalid_response",
+        "control.auth.not_pending",
+        "control.auth.rejected",
+        "control.auth.retry_required",
+    }
+)
 MAX_ADDRESSES_PER_HOST = 8
 # How long a resolved runtime is reused for driver commands. Resolving it costs
 # several runtime processes; doing that before every status poll of every running
@@ -376,9 +392,8 @@ class TunnelAdapter:
         )
         del payload
         if result.returncode != 0:
-            raise TunnelBoardError(
-                _sanitize(result.stderr or result.stdout)
-                or "the driver rejected the authentication response"
+            raise _driver_auth_error(
+                result, "the driver rejected the authentication response"
             )
 
     def cancel_auth(self, settings: Settings, client: Client, challenge_id: str) -> None:
@@ -386,10 +401,7 @@ class TunnelAdapter:
             settings, client, [COMMAND_AUTH_CANCEL, "--challenge", challenge_id]
         )
         if result.returncode != 0:
-            raise TunnelBoardError(
-                _sanitize(result.stderr or result.stdout)
-                or "the driver could not cancel the sign-in"
-            )
+            raise _driver_auth_error(result, "the driver could not cancel the sign-in")
 
     def stop(self, settings: Settings, client: Client) -> None:
         """Ask the driver to close the endpoint and stop the tunnel, in that order."""
@@ -470,6 +482,17 @@ def operator_message(observation: Observation) -> str:
         ErrorCode.INTERNAL: "The driver failed unexpectedly.",
     }
     return explanations.get(observation.error_code, "The driver failed unexpectedly.")
+
+
+def _driver_auth_error(
+    result: subprocess.CompletedProcess[str], fallback: str
+) -> TunnelBoardError:
+    """A refused sign-in request, carrying the driver's code when it is known."""
+    detail = _sanitize(result.stderr or result.stdout) or fallback
+    operator_message = (
+        Message(detail, {}) if detail in DRIVER_AUTH_ERROR_CODES else None
+    )
+    return TunnelBoardError(detail, operator_message=operator_message)
 
 
 def _sanitize(value: str | None) -> str:

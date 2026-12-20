@@ -21,10 +21,11 @@ from tunnelboard.core import (
     parse_clients,
     render_driver_compose,
 )
-from tunnelboard.errors import TunnelBoardError
+from tunnelboard.errors import TunnelBoardError, operator_message_of
 from tunnelboard.images import record_store
 from tunnelboard.runtime import RuntimeAdapter
 from tunnelboard.tunnel import (
+    DRIVER_AUTH_ERROR_CODES,
     TunnelAdapter,
     container_status_from_driver,
     operator_message,
@@ -981,6 +982,75 @@ class TunnelAdapterTest(unittest.TestCase):
         with self.assertRaises(TunnelBoardError) as raised:
             adapter.submit_auth(self.settings(), self.client(), "c" * 22, {"password": "x"})
         self.assertEqual(str(raised.exception), "control.auth.expired")
+
+    def test_a_known_driver_refusal_carries_its_code_to_the_operator(self):
+        for code in ("control.auth.invalid_response", "control.auth.failed"):
+            with self.subTest(code=code):
+                adapter = self.adapter(
+                    returncode=1, stderr=json.dumps({"code": code, "arguments": {}})
+                )
+                with self.assertRaises(TunnelBoardError) as raised:
+                    adapter.submit_auth(
+                        self.settings(), self.client(), "c" * 22, {"password": "x"}
+                    )
+                message = operator_message_of(raised.exception)
+                self.assertIsNotNone(message)
+                self.assertEqual(message.code, code)
+                self.assertEqual(dict(message.arguments), {})
+
+    def test_a_cancellation_refusal_carries_its_code_to_the_operator(self):
+        adapter = self.adapter(
+            returncode=1, stderr='{"code": "control.auth.not_pending", "arguments": {}}'
+        )
+        with self.assertRaises(TunnelBoardError) as raised:
+            adapter.cancel_auth(self.settings(), self.client(), "c" * 22)
+        self.assertEqual(
+            operator_message_of(raised.exception).code, "control.auth.not_pending"
+        )
+
+    def test_an_unknown_driver_code_stays_the_generic_error(self):
+        for stderr in (
+            '{"code": "control.auth.unheard_of", "arguments": {}}',
+            '{"code": "error.internal", "arguments": {}}',
+            "a free-form vendor complaint",
+            "",
+        ):
+            with self.subTest(stderr=stderr):
+                adapter = self.adapter(returncode=1, stderr=stderr)
+                with self.assertRaises(TunnelBoardError) as raised:
+                    adapter.submit_auth(
+                        self.settings(), self.client(), "c" * 22, {"password": "x"}
+                    )
+                self.assertIsNone(operator_message_of(raised.exception))
+
+    def test_every_allowlisted_auth_code_is_localized_and_emitted_by_the_agent(self):
+        root = Path(__file__).resolve().parents[1]
+        catalogues = {
+            locale: json.loads(
+                (root / "tunnelboard/localization/catalogues" / f"{locale}.json").read_text(
+                    encoding="utf-8"
+                )
+            )
+            for locale in ("en", "pt-BR")
+        }
+        web = {
+            locale: json.loads(
+                (root / "web/messages" / f"{locale}.json").read_text(encoding="utf-8")
+            )
+            for locale in ("en", "pt-BR")
+        }
+        mapping = (root / "web/src/lib/i18n.ts").read_text(encoding="utf-8")
+        agent = (
+            root / "drivers/agent/src/tunnelboard_tunnel_agent/agent.py"
+        ).read_text(encoding="utf-8")
+        for code in sorted(DRIVER_AUTH_ERROR_CODES):
+            with self.subTest(code=code):
+                key = code.replace(".", "_")
+                for locale in ("en", "pt-BR"):
+                    self.assertTrue(catalogues[locale].get(code))
+                    self.assertTrue(web[locale].get(key))
+                self.assertIn(f"'{code}': '{key}',", mapping)
+                self.assertIn(f'"code": "{code}"', agent)
 
     def test_an_empty_answer_is_refused_before_it_reaches_the_container(self):
         adapter = self.adapter()

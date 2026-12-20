@@ -151,6 +151,26 @@ class DesktopBridgeTestCase(unittest.TestCase):
         )
         self.assertFalse(refused["ok"])
 
+    def test_a_known_driver_refusal_of_a_sign_in_answer_returns_its_code(self):
+        from tunnelboard.localization import Message
+
+        def refuse(*_arguments, **_options):
+            raise TunnelBoardError(
+                "control.auth.failed", operator_message=Message("control.auth.failed", {})
+            )
+
+        self.application.submit_auth = refuse
+        with redirect_stderr(io.StringIO()):
+            response = self.bridge.invoke(
+                self.session.token,
+                self.correlation,
+                "submit_auth",
+                {"client": "customer-a", "challenge": "c" * 22, "fields": {"password": "x"}},
+            )
+        self.assertFalse(response["ok"])
+        self.assertEqual(response["error"]["status"], 400)
+        self.assertEqual(response["error"]["code"], "control.auth.failed")
+
     def test_allowlisted_read_and_domain_error_use_one_envelope(self):
         success = self.bridge.invoke(
             self.session.token, self.correlation, "system", {}
