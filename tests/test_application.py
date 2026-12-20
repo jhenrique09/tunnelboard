@@ -962,6 +962,26 @@ class TunnelBoardApplicationTestCase(unittest.TestCase):
             [{"show_in_tray": False, "start_at_login": True, "locale": "pt-BR", "unavailable_page": True}],
         )
 
+    def test_a_sign_in_countdown_does_not_publish_a_status_change(self):
+        application = TunnelBoardApplication(self.config, operation_executor=self.executor)
+        client = SimpleNamespace(name="customer-a", credential_ref=None)
+        settings = SimpleNamespace(clients=(client,))
+
+        def observed(expires_in, challenge_id="c" * 22):
+            return ContainerObservation(
+                "auth_required", None, False, None, 0, driver="fortinet",
+                driver_state="auth_required",
+                challenge={"id": challenge_id, "method": "saml", "expires_in": expires_in},
+                container_running=True,
+            )
+
+        application._observe_statuses(settings, {"customer-a": observed(300)})
+        revision = application._status_revision
+        application._observe_statuses(settings, {"customer-a": observed(299)})
+        self.assertEqual(application._status_revision, revision)
+        application._observe_statuses(settings, {"customer-a": observed(298, "d" * 22)})
+        self.assertEqual(application._status_revision, revision + 1)
+
     def test_status_revisions_wake_transport_waiters_without_busy_polling(self):
         application = TunnelBoardApplication(
             self.config,

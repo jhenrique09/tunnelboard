@@ -856,10 +856,16 @@ class TunnelBoardApplication:
                 "consecutive_failures",
             ):
                 state_document.pop(internal_field, None)
-            signatures[client.name] = {
-                **state_document,
-                **observations[client.name].driver_details(),
-            }
+            signature_details = observations[client.name].driver_details()
+            challenge = signature_details.get("challenge")
+            if isinstance(challenge, dict) and "expires_in" in challenge:
+                # The remaining time changes every second; counting it as a change
+                # turned the long-poll into a full refresh per second during a
+                # sign-in. The interface counts down from the value it last read.
+                signature_details["challenge"] = {
+                    key: value for key, value in challenge.items() if key != "expires_in"
+                }
+            signatures[client.name] = {**state_document, **signature_details}
             if transition is not None and self.notification_sink is not None:
                 notifications.append((client, transition, observations[client.name]))
         with self._desired_connections_lock:
