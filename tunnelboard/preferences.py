@@ -38,6 +38,20 @@ class ApplicationPreferences:
         return asdict(self)
 
 
+def unavailable_page_enabled(path: Path) -> bool:
+    """Read only the unavailable-page preference, defaulting to on.
+
+    For read-only callers such as the prerequisite check, which must not fail
+    because the preference file is missing or was written by another release.
+    """
+    try:
+        document = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError):
+        return True
+    value = document.get("unavailable_page", True) if isinstance(document, dict) else True
+    return value if isinstance(value, bool) else True
+
+
 class PreferenceService:
     """Store app-owned preferences and delegate OS login entries explicitly."""
 
@@ -110,8 +124,9 @@ class PreferenceService:
             document.get("show_in_tray"), bool
         ):
             raise TunnelBoardError("application preferences are invalid")
-        keys = set(document)
-        if keys == {"show_in_tray"}:
+        # Keys another release added are ignored rather than refused (owner
+        # decision D3): refusing them broke monitoring after a downgrade.
+        if "start_at_login" not in document:
             return (
                 ApplicationPreferences(
                     show_in_tray=document["show_in_tray"],
@@ -119,19 +134,45 @@ class PreferenceService:
                 ),
                 True,
             )
-        if keys == {"show_in_tray", "start_at_login"} and isinstance(
-            document["start_at_login"], bool
-        ):
-            return ApplicationPreferences(**document), True
-        current = {"show_in_tray", "start_at_login", "locale"}
-        if (
-            keys not in (current, current | {"unavailable_page"})
-            or not isinstance(document["start_at_login"], bool)
-            or document["locale"] not in SUPPORTED_PREFERENCES
-            or not isinstance(document.get("unavailable_page", True), bool)
-        ):
+        if not isinstance(document["start_at_login"], bool):
             raise TunnelBoardError("application preferences are invalid")
-        return ApplicationPreferences(**document), keys == current
+        if "locale" not in document:
+            return (
+                ApplicationPreferences(
+                    show_in_tray=document["show_in_tray"],
+                    start_at_login=document["start_at_login"],
+                ),
+                True,
+            )
+        unavailable_page = document.get("unavailable_page", True)
+        if not isinstance(unavailable_page, bool):
+            raise TunnelBoardError("application preferences are invalid")
+        locale = document["locale"]
+        if locale not in SUPPORTED_PREFERENCES:
+            # A language added by a newer release falls back to the system one.
+            locale = "system"
+        # A missing unavailable_page means its default; the file is not rewritten
+        # just to add it, so an older release can still read it.
+        return (
+            ApplicationPreferences(
+                show_in_tray=document["show_in_tray"],
+                start_at_login=document["start_at_login"],
+                locale=locale,
+                unavailable_page=unavailable_page,
+            ),
+            False,
+        )
+
+    def _unknown_entries(self) -> dict[str, object]:
+        """Entries another release wrote, kept so a round trip does not drop them."""
+        try:
+            document = json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, json.JSONDecodeError):
+            return {}
+        if not isinstance(document, dict):
+            return {}
+        known = {field for field in ApplicationPreferences.__dataclass_fields__}
+        return {key: value for key, value in document.items() if key not in known}
 
     def _write(
         self,
@@ -148,11 +189,13 @@ class PreferenceService:
         temporary = self.path.with_name(
             f".{self.path.name}.tunnelboard-{os.getpid()}-{secrets.token_hex(4)}"
         )
+        unknown = self._unknown_entries() if self.path.is_file() else {}
         descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         try:
             with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
                 json.dump(
                     {
+                        **unknown,
                         "show_in_tray": show_in_tray,
                         "start_at_login": start_at_login,
                         "locale": locale,

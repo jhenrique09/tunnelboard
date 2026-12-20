@@ -25,6 +25,8 @@ from .application_models import CreateVpnInput, FavoriteServiceInput, FirstResou
 from .clients import MAX_BUNDLE_BYTES, MAX_PROFILE_BYTES, MAX_SUPPORT_FILES
 from .containers import DEFAULT_LOG_TAIL, MAX_LOG_TAIL, ContainerService
 from .core import DEFAULT_CONFIG
+from .credentials import CredentialStoreError, CredentialStoreReadiness
+from .diagnostic_logging import report_exception
 from .diagnostics import ContainerDiagnosticService
 from .destination_diagnostics import DestinationDiagnosticService
 from .errors import (
@@ -32,6 +34,7 @@ from .errors import (
     RouteConflictError,
     RouteReviewStaleError,
     TunnelBoardError,
+    operator_message_of,
 )
 from .monitoring import VpnStateStore
 from .operations import OperationExecutor
@@ -292,7 +295,14 @@ def create_app(
     activity_sink=None,
     preference_service: PreferenceService | None = None,
     host_tun_provider_factory=None,
+    monitor_connections: bool = False,
 ) -> FastAPI:
+    """Build the local API.
+
+    ``monitor_connections`` polls connections even without a notification or
+    status sink: the browser server has neither, and without the poll the status
+    long-poll never advanced and the unavailable-page lease was never published.
+    """
     token = csrf_token or secrets.token_urlsafe(32)
     owns_application = application is None
     options = {
@@ -321,7 +331,11 @@ def create_app(
         domain.start_background_services()
         if domain.abandoned_operations:
             print(f"{domain.abandoned_operations} operation(s) left running by a previous process were marked as interrupted")
-        monitor = asyncio.create_task(domain.monitor_connections()) if notification_sink is not None or status_sink is not None else None
+        monitor = (
+            asyncio.create_task(domain.monitor_connections())
+            if monitor_connections or notification_sink is not None or status_sink is not None
+            else None
+        )
         try:
             yield
         finally:
@@ -387,12 +401,27 @@ def create_app(
 
     @app.exception_handler(TunnelBoardError)
     async def vpn_hub_error_handler(_request: Request, error: TunnelBoardError):
-        operator_message = error.operator_message
+        operator_message = operator_message_of(error)
+        if isinstance(error, CredentialStoreError) and error.outcome in {
+            CredentialStoreReadiness.SERVICE_UNAVAILABLE,
+            CredentialStoreReadiness.LOCKED_OR_DENIED,
+            CredentialStoreReadiness.DEPENDENCY_MISSING,
+        }:
+            # The request was valid; the vault could not serve it right now.
+            status_code = 503
+        else:
+            status_code = 400
         return _error(
-            400,
+            status_code,
             operator_message.code if operator_message else "error.invalid_request",
             dict(operator_message.arguments) if operator_message else None,
         )
+
+    @app.exception_handler(Exception)
+    async def unexpected_error_handler(_request: Request, error: Exception):
+        # A JSON body the interface can localize, never a traceback.
+        report_exception(error, context="unexpected API error")
+        return _error(500, "error.internal")
 
     @app.exception_handler(RequestValidationError)
     async def validation_error_handler(_request: Request, error: RequestValidationError):
@@ -577,7 +606,8 @@ def create_app(
             return
         await websocket.accept(subprotocol="tunnelboard")
         try:
-            process = domain.open_shell(client)
+            # Opening a shell inspects the runtime and spawns a process.
+            process = await asyncio.to_thread(domain.open_shell, client)
         except (OSError, TunnelBoardError) as error:
             localized = getattr(domain, "operator_text", None)
             text = (
@@ -631,9 +661,16 @@ def create_app(
             except (EOFError, OSError):
                 pass
 
-    for action, path, method in (("start", "start", "POST"), ("stop", "stop", "POST"), ("restart", "restart", "POST"), ("test", "test", "POST"), ("remove_container", "container", "DELETE")):
-        def endpoint(client: str, selected_action=action):
+    def lifecycle_endpoint(selected_action: str):
+        # A closure, not a default argument: FastAPI exposes every parameter of an
+        # endpoint, so a default would let a query string choose the action.
+        def endpoint(client: str):
             return domain.lifecycle(client, selected_action)
+
+        return endpoint
+
+    for action, path, method in (("start", "start", "POST"), ("stop", "stop", "POST"), ("restart", "restart", "POST"), ("test", "test", "POST"), ("remove_container", "container", "DELETE")):
+        endpoint = lifecycle_endpoint(action)
         app.add_api_route(f"/api/{API_VERSION}/vpns/{{client}}/{path}", endpoint, methods=[method], status_code=status.HTTP_202_ACCEPTED)
 
     @app.post(f"/api/{API_VERSION}/vpns/{{client}}/auth/{{challenge}}/submit")
@@ -666,7 +703,9 @@ def create_app(
     @app.post(f"/api/{API_VERSION}/vpns", status_code=status.HTTP_202_ACCEPTED)
     async def create_vpn(name: str = Form(min_length=1, max_length=63), username: str = Form(default="", max_length=1024), password: str = Form(default="", max_length=4096), driver: str = Form(default="openvpn", max_length=63), authentication: str = Form(default="", max_length=32), driver_config: str = Form(default="{}", max_length=MAX_DRIVER_CONFIG_BYTES), profile: UploadFile | None = File(default=None), support_files: list[UploadFile] | None = File(default=None)):
         primary, files = await _uploads(profile, support_files)
-        return domain.create_vpn(CreateVpnInput(name=name, username=username, password=password, driver=driver, authentication=authentication, driver_config=_driver_options(driver_config), profile=primary, support_files=files))
+        # Creation validates, stores the profile and writes the vault before it
+        # queues the start; none of that may run on the event loop.
+        return await asyncio.to_thread(domain.create_vpn, CreateVpnInput(name=name, username=username, password=password, driver=driver, authentication=authentication, driver_config=_driver_options(driver_config), profile=primary, support_files=files))
 
     @app.get(f"/api/{API_VERSION}/vpns/{{client}}/routes")
     def list_routes(client: str):
@@ -811,4 +850,4 @@ def create_app_data_development_app() -> FastAPI:
         raise TunnelBoardError(
             f"platform AppData configuration not found: {paths.config}"
         )
-    return create_app(paths.config)
+    return create_app(paths.config, monitor_connections=True)

@@ -43,15 +43,24 @@ class HostTunProviderInfo:
         return self.state == "ready"
 
     def to_dict(self) -> dict[str, Any]:
+        # Every catalogue key named here exists: an unsupported platform has its
+        # own label and state message rather than routing-service ones.
+        unsupported = self.kind == "unsupported"
         return {
             "kind": self.kind,
-            "label_code": "host_tun.routing_service.label",
+            "label_code": (
+                "host_tun.unsupported.label" if unsupported else "host_tun.routing_service.label"
+            ),
             "state": self.state,
-            "message_code": f"host_tun.routing_service.{self.state}",
+            "message_code": (
+                "host_tun.state.unsupported"
+                if unsupported
+                else f"host_tun.routing_service.{self.state}"
+            ),
             "message_arguments": {},
             "fallback": self.message,
             "remediation_code": (
-                "host_tun.routing_service.remediation"
+                ("host_tun.remediation" if unsupported else "host_tun.routing_service.remediation")
                 if self.remediation
                 else None
             ),
@@ -87,7 +96,7 @@ def _capabilities(system: str) -> HostTunCapabilities:
         "Windows": "windows-nrpt",
     }
     return HostTunCapabilities(
-        manages_system_resolver=system in {"Darwin", "Linux", "Windows"},
+        manages_system_resolver=True,
         can_install=True,
         can_update=True,
         can_uninstall=True,
@@ -126,9 +135,7 @@ class RoutingServiceProvider:
         except TunnelBoardError as error:
             inspection = NativeServiceInspection("failed", str(error), None, {})
         details = dict(inspection.details)
-        if not self.capabilities.manages_system_resolver:
-            details["resolver_warning_code"] = "host_tun.resolver.unmanaged"
-        elif self.system == "Windows" and (
+        if self.system == "Windows" and (
             details.get("resolver_policy_state") == "blocked"
             or details.get("last_exit_category") == "resolver_policy"
         ):

@@ -62,6 +62,20 @@ class RoutingHistoryTestCase(unittest.TestCase):
         repository.initialize_history()
         return path, history, repository
 
+    def test_a_current_revision_is_read_while_an_activation_holds_the_lock(self):
+        with tempfile.TemporaryDirectory() as root:
+            _path, _history, repository = self.make_repository(root, [])
+            expected = repository.initialize_history()
+            answered = []
+            with repository.locked():
+                reader = threading.Thread(
+                    target=lambda: answered.append(repository.initialize_history())
+                )
+                reader.start()
+                reader.join(2)
+                self.assertFalse(reader.is_alive())
+            self.assertEqual(answered[0].id, expected.id)
+
     def test_snapshot_is_deterministic_and_excludes_non_routing_fields(self):
         document = configuration([
             client("alpha", 1, ({"type": "domain", "value": "internal.example.com"},))
@@ -99,6 +113,37 @@ class RoutingHistoryTestCase(unittest.TestCase):
             self.assertEqual(activated.id, baseline.id)
             self.assertEqual(activated.activation_state, "activated")
             self.assertEqual(activated.outcome, {"stage": "baseline_verified"})
+
+    def test_a_clock_that_steps_back_never_reorders_revisions(self):
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as root:
+            with patch("tunnelboard.routing_history.utc_now", return_value="2099-01-01T00:00:00+00:00"):
+                _path, history, repository = self.make_repository(root, [client("alpha", 1)])
+            baseline = history.latest()
+            with patch("tunnelboard.routing_history.utc_now", return_value="2026-01-01T00:00:00+00:00"):
+                RouteService(repository).add("alpha", "domain", "internal.example.com")
+                latest = history.latest()
+                self.assertEqual(latest.action, "route_added")
+                # No poll keeps inserting revisions while real time catches up.
+                self.assertEqual(repository.initialize_history().id, latest.id)
+                self.assertEqual(repository.initialize_history().id, latest.id)
+                history.mark_activation(baseline.id, "activated")
+            with patch("tunnelboard.routing_history.utc_now", return_value="2025-01-01T00:00:00+00:00"):
+                history.mark_activation(latest.id, "activated")
+            self.assertEqual(history.last_activated().id, latest.id)
+
+    def test_a_failed_reapply_keeps_the_installed_revision_activated(self):
+        with tempfile.TemporaryDirectory() as root:
+            _path, history, _repository = self.make_repository(root, [client("alpha", 1)])
+            baseline = history.latest()
+            history.mark_activation(baseline.id, "activated", {"stage": "verified"})
+            history.mark_activation(baseline.id, "failed", {"stage": "apply"})
+            revision = history.get(baseline.id)
+            self.assertEqual(revision.activation_state, "activated")
+            self.assertEqual(history.last_activated().id, baseline.id)
+            self.assertEqual(revision.outcome["stage"], "verified")
+            self.assertEqual(revision.outcome["last_failed_attempt"]["outcome"], {"stage": "apply"})
 
     def test_failed_replace_discards_prepared_revision(self):
         with tempfile.TemporaryDirectory() as root:
@@ -245,6 +290,13 @@ class RoutingHistoryTestCase(unittest.TestCase):
                 self.assertEqual(history.latest().id, current.id)
             self.assertEqual(path.read_bytes(), before)
             preview = service.restore_preview(current.id)
+            self.assertEqual(preview["cleared_connections"], [])
+            repository.replace(
+                configuration([client("beta", 2), {**client("gamma", 3), "test_hosts": []}]),
+                action="connection_created",
+            )
+            # A connection newer than the revision is cleared by a restore (D4).
+            self.assertEqual(service.restore_preview(current.id)["cleared_connections"], ["gamma"])
             self.assertEqual(preview["revision"]["id"], current.id)
             self.assertEqual(preview["current_revision_id"], current.id)
             self.assertEqual(preview["changes"]["added"], [])
@@ -307,6 +359,42 @@ class RoutingHistoryTestCase(unittest.TestCase):
             provider_info=lambda: {"ready": True},
             route_status=lambda: {"pending": True},
         )
+
+
+
+
+class ReplaceFileTestCase(unittest.TestCase):
+    def test_a_briefly_held_target_is_replaced_on_windows_and_never_elsewhere(self):
+        from unittest.mock import patch
+
+        from tunnelboard.storage import replace_file
+
+        real_replace = __import__("os").replace
+        attempts = []
+
+        def held_twice(source, destination):
+            attempts.append(destination)
+            if len(attempts) <= 2:
+                raise PermissionError(32, "The process cannot access the file")
+            real_replace(source, destination)
+
+        with tempfile.TemporaryDirectory() as root:
+            source = Path(root) / "new.json"
+            target = Path(root) / "clients.json"
+            source.write_text("{}", encoding="utf-8")
+            with patch("tunnelboard.storage.os.replace", side_effect=held_twice), patch(
+                "tunnelboard.storage.time.sleep"
+            ):
+                replace_file(source, target, windows=True)
+            self.assertEqual(len(attempts), 3)
+            self.assertEqual(target.read_text(encoding="utf-8"), "{}")
+
+            attempts.clear()
+            source.write_text("{}", encoding="utf-8")
+            with patch("tunnelboard.storage.os.replace", side_effect=held_twice):
+                with self.assertRaises(PermissionError):
+                    replace_file(source, target, windows=False)
+            self.assertEqual(len(attempts), 1)
 
 
 if __name__ == "__main__":

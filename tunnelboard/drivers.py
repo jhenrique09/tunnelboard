@@ -272,10 +272,6 @@ class ImageRecord:
         return tuple(sorted(name for name, value in self.build_args.items() if value))
 
 
-# Kept as the historical name while callers migrate.
-ImagePins = ImageRecord
-
-
 class LocalImage(Protocol):
     """Anything built from one directory under `drivers/images/`."""
 

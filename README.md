@@ -141,10 +141,20 @@ service's unavailable-destination page, `tunnelboard-unavailable`. The selector
 defaults to the connection and interrupts existing connections whenever it
 switches, so the routing service can park a connection that is not healthy without
 reloading sing-box. The page listens on `sing_box.unavailable_page`, a loopback
-`127.0.0.1:<port>` address that defaults to `127.0.0.1:9091` and must not share the
-`clash_api` port or a connection's SOCKS5 port. Routing Service version 21 or newer
+`127.0.0.1:<port>` address that must not share the `clash_api` port, a
+connection's SOCKS5 port or a sign-in callback port. When the key is absent it
+defaults to `127.0.0.1:9091`, or the next port that is none of those. A port
+already in use is a prerequisite warning, checked only while the page is on in
+Settings, and never blocks a connection. Routing Service version 21 or newer
 is required to accept the selectors; update the service and apply the regenerated
 routes once.
+The template's `sing_box.tun_address` is `172.16.255.253/30`, outside Docker's
+default address pools (`172.17.0.0/16` to `172.31.0.0/16`, and `192.168.0.0/16`):
+every connection is its own Compose project with its own bridge network, and on
+Linux the second one used to take `172.19.0.1`, the previous default. A
+configuration that already exists keeps its address; change it only if it
+overlaps a local network. The prerequisite check compares it with the host's
+networks on macOS and Linux, and reports it as not checked on Windows.
 Internal DNS is sent over TCP through the same client SOCKS5 outbound. Public
 gateway and authentication endpoints receive exact direct bootstrap rules so a
 wildcard route cannot capture the connection that must establish the tunnel.
@@ -205,9 +215,8 @@ or the local database.
 
 ## Requirements
 
-- Python 3.10 or newer for the standard-library CLI, and Python 3.11 or newer for
-  the `browser`, `desktop`, and `credentials` extras, whose pinned dependencies no
-  longer support 3.10;
+- Python 3.11 or newer, for the standard-library CLI and for the `browser`,
+  `desktop`, and `credentials` extras;
 - Docker Compose v2, Docker-compatible OrbStack, or a validated Podman setup;
 - Node.js 26 LTS and npm for frontend development (22.17 or a later 22.x release,
   and 24, also satisfy SvelteKit 3 and Vitest 5);

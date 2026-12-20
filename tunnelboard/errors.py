@@ -16,6 +16,22 @@ class TunnelBoardError(RuntimeError):
         self.operator_message = operator_message
 
 
+def operator_message_of(error: BaseException) -> Message | None:
+    """The operator message of an error, or of the error it wraps.
+
+    Wrapping an error in a more specific TunnelBoardError must not lose the
+    localized message its cause already carried.
+    """
+    seen: set[int] = set()
+    current: BaseException | None = error
+    while current is not None and id(current) not in seen and len(seen) < 16:
+        seen.add(id(current))
+        if isinstance(current, TunnelBoardError) and current.operator_message is not None:
+            return current.operator_message
+        current = current.__cause__ or current.__context__
+    return None
+
+
 class ServiceSetupError(TunnelBoardError):
     """A native service setup failed before the new configuration was applied.
 

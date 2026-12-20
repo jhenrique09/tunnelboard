@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -103,6 +104,65 @@ class RouteActivationCoordinatorTestCase(unittest.TestCase):
         self.assertEqual(containers.running, {"alpha", "beta"})
         self.assertEqual(result["restarted_connections"], 2)
         self.assertFalse(result["pending"])
+
+    def test_the_configuration_lock_is_held_only_for_checks_and_installation(self):
+        coordinator, containers, events = self.make_coordinator()
+        held = []
+
+        class Lock:
+            def __enter__(self):
+                held.append(True)
+                events.append(("lock", None))
+
+            def __exit__(self, *_exc):
+                held.pop()
+                events.append(("unlock", None))
+
+        checks = []
+        coordinator.apply(
+            Path("clients.json"),
+            precondition=lambda active: checks.append((tuple(active), bool(held))),
+            configuration_lock=Lock,
+        )
+
+        self.assertEqual(checks, [(("alpha", "beta"), True)] * 2)
+        self.assertEqual(
+            events,
+            [
+                ("lock", None),
+                ("inspect", "alpha"),
+                ("inspect", "beta"),
+                ("unlock", None),
+                ("stop_many", ("alpha", "beta")),
+                ("wait_stopped", ("alpha", "beta")),
+                ("lock", None),
+                ("apply", None),
+                ("unlock", None),
+                ("start", "alpha"),
+                ("start", "beta"),
+            ],
+        )
+
+    def test_a_change_saved_while_connections_stopped_is_never_installed(self):
+        coordinator, containers, events = self.make_coordinator()
+        calls = []
+        outcomes = []
+
+        def precondition(_active):
+            calls.append(True)
+            if len(calls) > 1:
+                raise TunnelBoardError("the reviewed revision is no longer current")
+
+        with self.assertRaisesRegex(TunnelBoardError, "no longer current"):
+            coordinator.apply(
+                Path("clients.json"),
+                precondition=precondition,
+                activation_recorder=lambda state, outcome: outcomes.append(state),
+            )
+
+        self.assertNotIn(("apply", None), events)
+        self.assertEqual(containers.running, {"alpha", "beta"})
+        self.assertEqual(outcomes, ["failed"])
 
     def test_stopped_connections_are_not_started(self):
         coordinator, containers, events = self.make_coordinator(running=("beta",))
@@ -395,6 +455,42 @@ class TransportExclusionCoordinatorTestCase(unittest.TestCase):
             progress,
         )
         self.assertEqual(outcomes[-1][1]["kept_fallback_restarts"], 1)
+
+    def test_a_kept_connection_unhealthy_before_activation_is_left_alone(self):
+        # Waiting for a sign-in, for instance: restarting it would discard that.
+        run, events, _progress, _outcomes, _route_apply = self.make(
+            plan_keeping("alpha"),
+            {"alpha": [observation(status="auth_required", socks=False)]},
+        )
+
+        result = run()
+
+        self.assertNotIn(("start", "alpha"), events)
+        self.assertEqual(result["kept_fallback_restarts"], [])
+        self.assertEqual(result["kept_connections"], ["alpha"])
+        self.assertEqual([event for event in events if event == ("health", "alpha")], [("health", "alpha")])
+
+    def test_a_failed_batched_stop_is_counted_once_per_connection(self):
+        run, events, _progress, _outcomes, _route_apply = self.make(
+            plan_keeping("alpha", "beta"),
+            {
+                "alpha": [observation(), observation(status="degraded")],
+                "beta": [observation(), observation(status="degraded")],
+            },
+        )
+        original = FakeContainers.stop_named_many
+
+        def stop(self, settings, clients):
+            if clients:
+                raise TunnelBoardError("daemon busy")
+            return original(self, settings, clients)
+
+        self.enterContext(patch.object(FakeContainers, "stop_named_many", stop))
+
+        result = run()
+
+        self.assertEqual(result["restart_failure_count"], 1)
+        self.assertEqual(result["restarted_connections"], 0)
 
     def test_health_requires_a_stable_window(self):
         flapping = [observation()] + [observation(), observation(status="degraded")] * 10

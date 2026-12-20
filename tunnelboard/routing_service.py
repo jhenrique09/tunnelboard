@@ -17,6 +17,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 from typing import Any, Callable, Iterator, Mapping, Protocol, Sequence
@@ -89,6 +90,36 @@ end run
 """.strip()
 
 
+# Actions that legitimately take longer than the client's default timeout. The
+# effective timeout of a request is the larger of the two.
+ACTION_MINIMUM_TIMEOUTS: dict[str, float] = {
+    # The service may switch one selector per parked connection, each bounded
+    # by its own Clash API timeout.
+    "unavailable-lease": 10.0,
+    # Activation starts sing-box, configures the resolver and waits for the TUN
+    # and controller; stopping waits for the process and restores the resolver.
+    # Five seconds recorded a slow but successful activation as a failure.
+    "apply": 60.0,
+    "stop": 60.0,
+}
+
+
+class RoutingServiceRequestError(TunnelBoardError):
+    """The routing service answered and rejected the request with a code."""
+
+    def __init__(self, code: str | None, message: str) -> None:
+        super().__init__(f"{code}: {message}" if code else message)
+        self.code = code
+
+
+class RoutingServiceTimeoutError(TunnelBoardError):
+    """The request reached the service, which did not answer in time.
+
+    The action may still have completed; callers that change state confirm the
+    outcome from `status` before reporting a failure.
+    """
+
+
 class ServiceSettings(Protocol):
     source: Path
     sing_box_version: str
@@ -139,9 +170,7 @@ def service_target(
         ) from error
 
 
-def service_endpoint(
-    *, system: str | None = None, uid: int | None = None
-) -> str:
+def service_endpoint(*, system: str | None = None) -> str:
     selected = system or platform.system()
     if selected == "Darwin":
         return "/var/run/tunnelboard-routing-service.sock"
@@ -189,9 +218,43 @@ def _read_exact(stream, length: int) -> bytes:
 class _WindowsPipeConnection:
     """Synchronous Win32 named-pipe transport without a CRT descriptor."""
 
-    def __init__(self, handle: int, kernel32) -> None:
+    def __init__(self, handle: int, kernel32, deadline: float | None = None) -> None:
         self.handle = handle
         self.kernel32 = kernel32
+        # A synchronous ReadFile on a pipe has no timeout of its own: a service
+        # that accepts a request and never answers would block the caller forever.
+        # Past the deadline a watchdog cancels the pending I/O on the handle.
+        self.deadline = deadline
+        self._expired = threading.Event()
+
+    def _bounded(self, operation: Callable[[], Any]) -> Any:
+        if self.deadline is None:
+            return operation()
+        remaining = self.deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("the routing service did not answer in time")
+        self._expired.clear()
+
+        def cancel() -> None:
+            self._expired.set()
+            cancel_io = getattr(self.kernel32, "CancelIoEx", None)
+            if cancel_io is not None and self.handle is not None:
+                cancel_io(self.handle, None)
+
+        watchdog = threading.Timer(remaining, cancel)
+        watchdog.daemon = True
+        watchdog.start()
+        try:
+            return operation()
+        finally:
+            watchdog.cancel()
+
+    def _failed(self) -> OSError:
+        if self._expired.is_set():
+            return TimeoutError("the routing service did not answer in time")
+        import ctypes
+
+        return ctypes.WinError(ctypes.get_last_error())
 
     def __enter__(self):
         return self
@@ -215,14 +278,16 @@ class _WindowsPipeConnection:
             remaining = data[total:]
             buffer = ctypes.create_string_buffer(remaining, len(remaining))
             written = ctypes.wintypes.DWORD()
-            if not self.kernel32.WriteFile(
-                self.handle,
-                buffer,
-                len(remaining),
-                ctypes.byref(written),
-                None,
+            if not self._bounded(
+                lambda: self.kernel32.WriteFile(
+                    self.handle,
+                    buffer,
+                    len(remaining),
+                    ctypes.byref(written),
+                    None,
+                )
             ):
-                raise ctypes.WinError(ctypes.get_last_error())
+                raise self._failed()
             if written.value == 0:
                 raise OSError("the routing-service pipe accepted no data")
             total += written.value
@@ -233,14 +298,16 @@ class _WindowsPipeConnection:
 
         buffer = ctypes.create_string_buffer(length)
         received = ctypes.wintypes.DWORD()
-        if not self.kernel32.ReadFile(
-            self.handle,
-            buffer,
-            length,
-            ctypes.byref(received),
-            None,
+        if not self._bounded(
+            lambda: self.kernel32.ReadFile(
+                self.handle,
+                buffer,
+                length,
+                ctypes.byref(received),
+                None,
+            )
         ):
-            raise ctypes.WinError(ctypes.get_last_error())
+            raise self._failed()
         return buffer.raw[: received.value]
 
     def flush(self) -> None:
@@ -296,6 +363,8 @@ def _open_windows_pipe(endpoint: str, timeout: float):
         ctypes.wintypes.LPVOID,
     )
     kernel32.ReadFile.restype = ctypes.wintypes.BOOL
+    kernel32.CancelIoEx.argtypes = (ctypes.wintypes.HANDLE, ctypes.wintypes.LPVOID)
+    kernel32.CancelIoEx.restype = ctypes.wintypes.BOOL
 
     started = time.monotonic()
     deadline = started + timeout
@@ -339,7 +408,7 @@ def _open_windows_pipe(endpoint: str, timeout: float):
                 continue
             raise ctypes.WinError(wait_error)
 
-    return _WindowsPipeConnection(handle, kernel32)
+    return _WindowsPipeConnection(handle, kernel32, deadline)
 
 
 def _encode_message(value: Mapping[str, Any]) -> bytes:
@@ -366,12 +435,16 @@ class RoutingServiceClient:
         self.paths = paths or DEFAULT_PATHS
         self.endpoint = service_endpoint(system=self.system)
 
-    def _connect(self):
+    def _timeout(self, action: str) -> float:
+        return max(self.timeout, ACTION_MINIMUM_TIMEOUTS.get(action, 0.0))
+
+    def _connect(self, timeout: float | None = None):
+        timeout = self.timeout if timeout is None else timeout
         if self.system == "Windows":
-            return _open_windows_pipe(self.endpoint, self.timeout)
+            return _open_windows_pipe(self.endpoint, timeout)
         connection = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         try:
-            connection.settimeout(self.timeout)
+            connection.settimeout(timeout)
             connection.connect(self.endpoint)
         except Exception:
             connection.close()
@@ -379,23 +452,36 @@ class RoutingServiceClient:
         return connection
 
     def request(self, action: str, **payload: Any) -> dict[str, Any]:
+        return self._request(action, self._timeout(action), payload)
+
+    def _request(
+        self, action: str, timeout: float, payload: Mapping[str, Any]
+    ) -> dict[str, Any]:
         request = _encode_message({"action": action, **payload})
         if not 0 < len(request) <= MAX_MESSAGE_BYTES:
             raise TunnelBoardError("routing-service request is too large")
+        sent = False
         try:
-            with self._connect() as connection:
+            with self._connect(timeout) as connection:
                 message = struct.pack("!I", len(request)) + request
                 if hasattr(connection, "sendall"):
                     connection.sendall(message)
                 else:
                     connection.write(message)
                     connection.flush()
+                sent = True
                 size = struct.unpack("!I", _read_exact(connection, 4))[0]
                 if not 0 < size <= MAX_MESSAGE_BYTES:
                     raise TunnelBoardError(
                         "routing service returned an invalid response size"
                     )
                 response = json.loads(_read_exact(connection, size))
+        except (TimeoutError, socket.timeout) as error:
+            if sent:
+                raise RoutingServiceTimeoutError(
+                    f"the routing service did not answer the {action} request in time"
+                ) from error
+            raise TunnelBoardError("the routing service is not available") from error
         except (
             FileNotFoundError,
             ConnectionRefusedError,
@@ -412,7 +498,9 @@ class RoutingServiceClient:
             code = error.get("code") if isinstance(error, dict) else None
             message = error.get("message") if isinstance(error, dict) else None
             safe = str(message or "the routing service rejected the request")
-            raise TunnelBoardError(f"{code}: {safe}" if code else safe)
+            raise RoutingServiceRequestError(
+                str(code) if code else None, safe
+            )
         result = response.get("result")
         if not isinstance(result, dict):
             raise TunnelBoardError("the routing service returned an invalid response")
@@ -447,10 +535,37 @@ class RoutingServiceClient:
         return self.request("status")
 
     def apply(self, config: Mapping[str, Any]) -> dict[str, Any]:
-        return self.request("apply", config=config)
+        try:
+            return self.request("apply", config=config)
+        except RoutingServiceTimeoutError:
+            # The service handles one request at a time, so `status` answers
+            # once the activation has finished; it decides what happened.
+            status = self._status_after_timeout()
+            if (
+                status.get("config_sha256") == routing_service_config_sha256(config)
+                and status.get("routing_state") == "active"
+            ):
+                return status
+            raise
 
     def stop(self) -> dict[str, Any]:
-        return self.request("stop")
+        try:
+            return self.request("stop")
+        except RoutingServiceTimeoutError:
+            status = self._status_after_timeout()
+            if (
+                status.get("routing_state") == "inactive"
+                and status.get("sing_box_state") == "stopped"
+            ):
+                return status
+            raise
+
+    def _status_after_timeout(self) -> dict[str, Any]:
+        try:
+            # Long enough to wait behind the request that timed out.
+            return self._request("status", ACTION_MINIMUM_TIMEOUTS["apply"], {})
+        except TunnelBoardError:
+            return {}
 
     def logs(self, tail: int) -> dict[str, Any]:
         return self.request("logs", tail=tail)

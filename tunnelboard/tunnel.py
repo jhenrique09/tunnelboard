@@ -15,9 +15,9 @@ from __future__ import annotations
 import contextlib
 import ipaddress
 import json
-import socket
 import subprocess
 import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
@@ -43,24 +43,32 @@ from .core import (
     write_client_runtime,
     write_driver_config,
 )
+from .core import resolve_host as core_resolve_host
 from .endpoints import (
     DEFAULT_FORTINET_PORT,
     azure_endpoint,
     azure_endpoints,
     configured_endpoint,
+    endpoint_host,
+    endpoint_port,
     profile_endpoints,
     profile_gateways,
+    url_host,
 )
 from .errors import TunnelBoardError
 from .localization import Message
 from .transport_exclusion import write_runtime_record
-from .images import expected_image_id, identify_container, record_store
-from .runtime import RuntimeAdapter, resolve_runtime
+from .images import accepted_image_ids, identify_container, record_store
+from .runtime import RuntimeAdapter, resolve_runtime, runtime_command_timeout
 
 
 STATUS_TIMEOUT = 15.0
 AUTH_TIMEOUT = 30.0
 MAX_ADDRESSES_PER_HOST = 8
+# How long a resolved runtime is reused for driver commands. Resolving it costs
+# several runtime processes; doing that before every status poll of every running
+# connection made each observation scale with the number of connections.
+RUNTIME_REUSE_SECONDS = 10.0
 MAX_ENDPOINTS = 16
 # Fortinet gateways dictate the browser redirect target from their own /remote/info,
 # so two connections whose gateways both use the common 8020 cannot sign in at the
@@ -78,6 +86,8 @@ def run_command(
     stdin: str | None = None,
     timeout: float | None = None,
 ) -> subprocess.CompletedProcess[str]:
+    if timeout is None:
+        timeout = runtime_command_timeout(arguments)
     try:
         return subprocess.run(
             list(arguments),
@@ -99,26 +109,7 @@ def run_command(
 
 def resolve_host(hostname: str) -> tuple[str, ...]:
     """Resolve one endpoint name, preferring broadly supported IPv4 addresses."""
-    try:
-        results = socket.getaddrinfo(hostname, None, type=socket.SOCK_STREAM)
-    except socket.gaierror as error:
-        raise TunnelBoardError(
-            f"could not resolve VPN endpoint {hostname!r}: {error}",
-            operator_message=Message("error.endpoint_unresolved", {"host": hostname}),
-        ) from error
-    addresses: list[str] = []
-    for result in results:
-        address = result[4][0]
-        if address not in addresses:
-            addresses.append(address)
-    if not addresses:
-        raise TunnelBoardError(
-            f"could not resolve VPN endpoint {hostname!r}",
-            operator_message=Message("error.endpoint_unresolved", {"host": hostname}),
-        )
-    return tuple(
-        sorted(addresses, key=lambda item: ipaddress.ip_address(item).version)
-    )[:MAX_ADDRESSES_PER_HOST]
+    return core_resolve_host(hostname)[:MAX_ADDRESSES_PER_HOST]
 
 
 def resolve_endpoints(
@@ -180,9 +171,9 @@ def prepare_runtime_configuration(
     must open holes for the addresses that are current *now*.
     """
     destination = write_client_runtime(settings, client) / "config"
-    warnings = list(prepare_openvpn_runtime_profile(settings, client))
-    # One answer per name, shared by the kill switch and the transport record, so
-    # the record names exactly the addresses this container's transport may use.
+    # One answer per name, shared by the runtime profile, the kill switch and the
+    # transport record: two lookups of a round-robin name could give the profile
+    # an address the kill switch never opened.
     answers: dict[str, tuple[str, ...]] = {}
 
     def remembered(host: str) -> tuple[str, ...]:
@@ -190,6 +181,7 @@ def prepare_runtime_configuration(
             answers[host] = tuple(resolver(host))
         return answers[host]
 
+    warnings = list(prepare_openvpn_runtime_profile(settings, client, remembered))
     endpoints = resolve_endpoints(settings, client, remembered)
     if not endpoints:
         raise TunnelBoardError(
@@ -228,13 +220,36 @@ class TunnelAdapter:
         self,
         runner: Runner = run_command,
         runtime_resolver: Callable[[str], RuntimeAdapter] = resolve_runtime,
-        release_image_ids: Mapping[str, str] | None = None,
+        release_image_ids: Mapping[str, str | tuple[str, ...]] | None = None,
     ) -> None:
         self.runner = runner
         self.runtime_resolver = runtime_resolver
         self.release_image_ids = (
             dict(release_image_ids) if release_image_ids is not None else None
         )
+        self.clock = time.monotonic
+        self._runtime_memo: tuple[str, float, RuntimeAdapter] | None = None
+        self._runtime_memo_lock = threading.Lock()
+
+    def _runtime(self, settings: Settings) -> RuntimeAdapter:
+        """The runtime for a driver command, reused for a few seconds."""
+        preference = settings.container_runtime
+        with self._runtime_memo_lock:
+            memo = self._runtime_memo
+            if (
+                memo is not None
+                and memo[0] == preference
+                and 0 <= self.clock() - memo[1] < RUNTIME_REUSE_SECONDS
+            ):
+                return memo[2]
+        runtime = self.runtime_resolver(preference)
+        with self._runtime_memo_lock:
+            self._runtime_memo = (preference, self.clock(), runtime)
+        return runtime
+
+    def forget_runtime(self) -> None:
+        with self._runtime_memo_lock:
+            self._runtime_memo = None
 
     def _identify(
         self, settings: Settings, client: Client, runtime: RuntimeAdapter
@@ -254,7 +269,7 @@ class TunnelAdapter:
             document = json.loads(result.stdout)
         except json.JSONDecodeError:
             return identify_container(name, None, None, None)
-        expected = expected_image_id(
+        expected = accepted_image_ids(
             client.driver,
             record_store(settings.source.parent),
             self.release_image_ids,
@@ -273,11 +288,22 @@ class TunnelAdapter:
         *,
         stdin: str | None = None,
         timeout: float = STATUS_TIMEOUT,
+        runtime: RuntimeAdapter | None = None,
+        identified: bool = False,
     ) -> subprocess.CompletedProcess[str]:
-        runtime = self.runtime_resolver(settings.container_runtime)
-        identity = self._identify(settings, client, runtime)
-        if not identity.ours:
-            raise TunnelBoardError(identity.reason or "the container could not be identified")
+        """Run one driver command inside the connection's container.
+
+        `identified` skips the identity inspection only when the caller has just
+        identified this container as ours from the same runtime; it is accepted for
+        the read-only status command alone, never for one that carries input.
+        """
+        runtime = runtime or self._runtime(settings)
+        if not identified or stdin is not None:
+            identity = self._identify(settings, client, runtime)
+            if not identity.ours:
+                raise TunnelBoardError(
+                    identity.reason or "the container could not be identified"
+                )
         arguments = runtime.exec_command(
             f"tunnelboard-{client.name}",
             [DRIVER_ENTRYPOINT, *command],
@@ -286,13 +312,32 @@ class TunnelAdapter:
         )
         return self.runner(arguments, stdin=stdin, timeout=timeout)
 
-    def status(self, settings: Settings, client: Client) -> DriverStatus:
-        """Ask the running driver what it is doing. Bounded, typed JSON only."""
+    def status(
+        self,
+        settings: Settings,
+        client: Client,
+        *,
+        runtime: RuntimeAdapter | None = None,
+        identified: bool = False,
+    ) -> DriverStatus:
+        """Ask the running driver what it is doing. Bounded, typed JSON only.
+
+        An observation that already resolved the runtime and identified the
+        container passes both, so a poll costs one `exec` per running connection.
+        """
         try:
-            result = self._exec(settings, client, [COMMAND_STATUS, "--json"])
+            result = self._exec(
+                settings,
+                client,
+                [COMMAND_STATUS, "--json"],
+                runtime=runtime,
+                identified=identified,
+            )
         except TunnelBoardError as error:
             return DriverStatus(None, str(error))
         if result.returncode != 0:
+            if runtime is None:
+                self.forget_runtime()
             return DriverStatus(
                 None,
                 _sanitize(result.stderr or result.stdout)
@@ -365,10 +410,14 @@ class TunnelAdapter:
         gateway = str(client.driver_options.get("gateway", "")).strip()
         if not gateway:
             return None
-        port = client.driver_options.get("port", DEFAULT_FORTINET_PORT)
-        if not isinstance(port, int) or isinstance(port, bool):
-            port = DEFAULT_FORTINET_PORT
-        return f"https://{gateway}:{port}/remote/saml/start?redirect=1"
+        try:
+            host = endpoint_host(gateway, "driver_config.gateway")
+            port = endpoint_port(
+                client.driver_options.get("port"), DEFAULT_FORTINET_PORT, "driver_config.port"
+            )
+        except TunnelBoardError:
+            return None
+        return f"https://{url_host(host)}:{port}/remote/saml/start?redirect=1"
 
 
 def interactive_sign_in_lock() -> threading.Lock:

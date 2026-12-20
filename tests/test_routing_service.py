@@ -8,7 +8,10 @@ import os
 import shlex
 import shutil
 import subprocess
+import struct
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -20,6 +23,7 @@ from tunnelboard.errors import ServiceSetupError, TunnelBoardError
 from tunnelboard.routing_service import (
     MACOS_INSTALL_SCRIPT,
     RoutingServiceClient,
+    RoutingServiceTimeoutError,
     _WindowsPipeConnection,
     _install_sources,
     _macos_signing_requirement,
@@ -227,6 +231,98 @@ class RoutingServiceClientTestCase(unittest.TestCase):
             self.assertIs(client._connect(), expected)
 
         opener.assert_called_once_with(r"\\.\pipe\TunnelBoardRoutingService", 3.5)
+
+    def silent_service(self, client, answers):
+        """A service that takes each request and answers only from `answers`."""
+
+        class Connection:
+            def __init__(self, action_answer):
+                self.answer = action_answer
+                self.buffer = b""
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_exc):
+                return None
+
+            def sendall(self, message):
+                action = json.loads(message[4:])["action"]
+                answer = answers.get(action)
+                if answer is not None:
+                    body = json.dumps({"ok": True, "result": answer}).encode()
+                    self.buffer = struct.pack("!I", len(body)) + body
+
+            def recv(self, length):
+                if not self.buffer:
+                    raise TimeoutError("timed out")
+                chunk, self.buffer = self.buffer[:length], self.buffer[length:]
+                return chunk
+
+        timeouts = []
+
+        def connect(timeout=None):
+            timeouts.append(timeout)
+            return Connection(None)
+
+        client._connect = connect
+        return timeouts
+
+    def test_a_slow_activation_is_confirmed_from_status_before_it_is_called_failed(self):
+        from tunnelboard.routing_service import routing_service_config_sha256
+
+        client = RoutingServiceClient(self.settings, system="Darwin")
+        config = {"route": {"rules": []}}
+        status = {
+            "routing_state": "active",
+            "config_sha256": routing_service_config_sha256(config),
+        }
+        timeouts = self.silent_service(client, {"status": status})
+
+        self.assertEqual(client.apply(config), status)
+        self.assertGreaterEqual(timeouts[0], 60)
+        self.assertGreaterEqual(timeouts[1], 60)
+
+        self.silent_service(
+            client, {"status": {**status, "config_sha256": "0" * 64}}
+        )
+        with self.assertRaises(RoutingServiceTimeoutError):
+            client.apply(config)
+
+    def test_a_slow_stop_is_confirmed_from_status(self):
+        client = RoutingServiceClient(self.settings, system="Darwin")
+        stopped = {"routing_state": "inactive", "sing_box_state": "stopped"}
+        timeouts = self.silent_service(client, {"status": stopped})
+        self.assertEqual(client.stop(), stopped)
+        self.assertGreaterEqual(timeouts[0], 60)
+
+        self.silent_service(client, {"status": {**stopped, "sing_box_state": "running"}})
+        with self.assertRaises(RoutingServiceTimeoutError):
+            client.stop()
+
+    def test_a_windows_pipe_read_is_cancelled_at_the_deadline(self):
+        class Kernel32:
+            def __init__(self):
+                self.cancelled = threading.Event()
+
+            def ReadFile(self, *_arguments):
+                self.cancelled.wait(5)
+                return False
+
+            def CancelIoEx(self, handle, _overlapped):
+                self.cancelled.set()
+                return True
+
+            def CloseHandle(self, _handle):
+                return True
+
+        kernel32 = Kernel32()
+        started = time.monotonic()
+        with _WindowsPipeConnection(42, kernel32, time.monotonic() + 0.05) as connection:
+            with self.assertRaises(TimeoutError):
+                connection.read(4)
+        self.assertTrue(kernel32.cancelled.is_set())
+        self.assertLess(time.monotonic() - started, 2)
 
     def test_windows_pipe_connection_uses_native_io_and_closes_the_handle(self):
         class Kernel32:

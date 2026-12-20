@@ -4,6 +4,7 @@
 import asyncio
 import io
 import json
+from contextlib import redirect_stderr
 import tempfile
 import threading
 import time
@@ -19,6 +20,7 @@ from starlette.websockets import WebSocketDisconnect
 from tunnelboard.api import create_app
 from tunnelboard.clients import ClientFileStore, ClientService
 from tunnelboard.credentials import MemoryCredentialStore
+from tunnelboard.errors import TunnelBoardError
 from tunnelboard.containers import ContainerObservation
 from tunnelboard.operations import OperationExecutor, OperationStore
 from tunnelboard.prerequisites import CheckResult, PrerequisiteReport
@@ -1279,6 +1281,24 @@ class OnboardingApiTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(stopped.json()["status"], "succeeded")
         self.assertIn(("stop", "alpha"), self.containers.calls)
 
+    async def test_a_query_string_cannot_choose_the_lifecycle_action(self):
+        lifecycle_routes = [
+            route
+            for route in self.client._transport.app.routes
+            if getattr(route, "path", "") in {
+                f"/api/v1/vpns/{{client}}/{action}"
+                for action in ("start", "stop", "restart", "test", "container")
+            }
+            and getattr(route, "endpoint", None) is not None
+            and getattr(route.endpoint, "__name__", "") == "endpoint"
+        ]
+        self.assertGreaterEqual(len(lifecycle_routes), 5)
+        for route in lifecycle_routes:
+            with self.subTest(path=route.path):
+                self.assertEqual(
+                    [parameter.name for parameter in route.dependant.query_params], []
+                )
+
     async def test_compose_logs_include_all_services_after_the_container_stops(self):
         create = await self.client.post(
             "/api/v1/vpns",
@@ -1458,6 +1478,137 @@ class FakeDiagnosticService:
     def open_shell(self, _settings, _client):
         self.process = FakeShellProcess()
         return self.process
+
+
+class ErrorMappingTestCase(unittest.TestCase):
+    def test_errors_keep_their_cause_and_unexpected_ones_answer_json(self):
+        from tunnelboard.credentials import CredentialStoreError, CredentialStoreReadiness
+
+        failures = {}
+
+        class Domain:
+            abandoned_operations = 0
+
+            def start_background_services(self):
+                pass
+
+            def application_preferences(self):
+                raise failures["next"]
+
+        with tempfile.TemporaryDirectory() as temporary:
+            config = Path(temporary) / "clients.json"
+            config.write_text(json.dumps(configuration()), encoding="utf-8")
+            app = create_app(config, static_directory=None, csrf_token="t", application=Domain())
+            with TestClient(
+                app, base_url="http://127.0.0.1:8844", raise_server_exceptions=False
+            ) as client, redirect_stderr(io.StringIO()):
+                try:
+                    raise CredentialStoreError(CredentialStoreReadiness.LOCKED_OR_DENIED, "get")
+                except CredentialStoreError as cause:
+                    try:
+                        raise TunnelBoardError("could not read preferences") from cause
+                    except TunnelBoardError as wrapped:
+                        failures["next"] = wrapped
+                response = client.get("/api/v1/preferences")
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(response.json()["code"], "error.credential_store.locked_or_denied")
+
+                failures["next"] = CredentialStoreError(
+                    CredentialStoreReadiness.SERVICE_UNAVAILABLE, "get"
+                )
+                response = client.get("/api/v1/preferences")
+                self.assertEqual(response.status_code, 503)
+
+                failures["next"] = KeyError("bug")
+                response = client.get("/api/v1/preferences")
+                self.assertEqual(response.status_code, 500)
+                self.assertEqual(response.json(), {"code": "error.internal", "arguments": {}})
+
+
+class ConnectionMonitorTestCase(unittest.TestCase):
+    def test_the_browser_server_monitors_connections_without_sinks(self):
+        monitored = threading.Event()
+
+        class Domain:
+            abandoned_operations = 0
+
+            def start_background_services(self):
+                pass
+
+            async def monitor_connections(self):
+                monitored.set()
+                await asyncio.Event().wait()
+
+        with tempfile.TemporaryDirectory() as temporary:
+            config = Path(temporary) / "clients.json"
+            config.write_text(json.dumps(configuration()), encoding="utf-8")
+            for enabled in (False, True):
+                monitored.clear()
+                app = create_app(
+                    config,
+                    static_directory=None,
+                    csrf_token="t",
+                    application=Domain(),
+                    monitor_connections=enabled,
+                )
+                with TestClient(app, base_url="http://127.0.0.1:8844"):
+                    time.sleep(0.05)
+                self.assertEqual(monitored.is_set(), enabled)
+
+
+class BlockingFacadeTestCase(unittest.IsolatedAsyncioTestCase):
+    async def test_create_and_shell_never_run_the_facade_on_the_event_loop(self):
+        on_loop = {}
+
+        def running_on_loop():
+            try:
+                asyncio.get_running_loop()
+            except RuntimeError:
+                return False
+            return True
+
+        class Domain:
+            abandoned_operations = 0
+
+            def start_background_services(self):
+                pass
+
+            def create_vpn(self, _payload):
+                on_loop["create"] = running_on_loop()
+                return {"operation": {"id": "op"}}
+
+            def open_shell(self, _client):
+                on_loop["shell"] = running_on_loop()
+                raise OSError("no shell here")
+
+        with tempfile.TemporaryDirectory() as temporary:
+            config = Path(temporary) / "clients.json"
+            config.write_text(json.dumps(configuration()), encoding="utf-8")
+            app = create_app(
+                config, static_directory=None, csrf_token="t", application=Domain()
+            )
+            async with AsyncClient(
+                transport=ASGITransport(app=app), base_url="http://127.0.0.1:8844"
+            ) as client:
+                response = await client.post(
+                    "/api/v1/vpns",
+                    data={"name": "alpha"},
+                    files={"profile": ("alpha.ovpn", b"client\nremote 192.0.2.1\n")},
+                    headers={"Origin": "http://127.0.0.1:8844", "X-TunnelBoard-CSRF": "t"},
+                )
+            self.assertEqual(response.status_code, 202, response.text)
+
+        def shell():
+            with TestClient(app, base_url="http://127.0.0.1:8844") as client:
+                with client.websocket_connect(
+                    "/api/v1/vpns/alpha/shell",
+                    headers={"Host": "127.0.0.1:8844", "Origin": "http://127.0.0.1:8844"},
+                    subprotocols=["tunnelboard", "t"],
+                ) as websocket:
+                    websocket.receive_text()
+
+        await asyncio.to_thread(shell)
+        self.assertEqual(on_loop, {"create": False, "shell": False})
 
 
 class ShellWebSocketTestCase(unittest.TestCase):

@@ -32,6 +32,21 @@ class ConnectionArchiveCryptographyTestCase(unittest.TestCase):
                 },
             )
 
+    def test_missing_encryption_support_is_not_reported_as_a_wrong_key(self):
+        from unittest.mock import patch
+
+        from tunnelboard.errors import TunnelBoardError
+
+        unavailable = TunnelBoardError("connection archive encryption support is unavailable")
+        with patch("tunnelboard.connection_archives._aesgcm", side_effect=unavailable):
+            with self.assertRaises(TunnelBoardError) as raised:
+                decrypt_password(
+                    "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+                    "alpha",
+                    {"algorithm": "AES-256-GCM", "nonce": "AAECAwQFBgcICQoL", "ciphertext": "AA" * 12},
+                )
+        self.assertIs(raised.exception, unavailable)
+
 
 if __name__ == "__main__":
     unittest.main()

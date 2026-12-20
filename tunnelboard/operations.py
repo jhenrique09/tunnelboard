@@ -10,13 +10,12 @@ import sqlite3
 import threading
 import uuid
 from contextlib import closing
-from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import asdict, dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Callable
 
-from .errors import TunnelBoardError
+from .errors import TunnelBoardError, operator_message_of
 from .diagnostic_logging import report_exception
 from .localization import Message, message
 
@@ -43,6 +42,11 @@ class OperationRecord:
         return asdict(self)
 
 
+# Settled operations are history for the interface, not an audit log.
+OPERATION_RETENTION_DAYS = 30
+OPERATION_RETENTION_COUNT = 500
+
+
 class OperationStore:
     def __init__(self, path: Path) -> None:
         self.path = path.resolve()
@@ -50,6 +54,7 @@ class OperationStore:
         self.path.touch(mode=0o600, exist_ok=True)
         self.path.chmod(0o600)
         self._initialize()
+        self.prune()
 
     def _connect(self) -> sqlite3.Connection:
         connection = sqlite3.connect(self.path, timeout=10)
@@ -94,6 +99,33 @@ class OperationStore:
                         connection.execute(
                             f"ALTER TABLE operations ADD COLUMN {name} {declaration}"
                         )
+
+    def prune(
+        self,
+        *,
+        retention_days: int = OPERATION_RETENTION_DAYS,
+        keep: int = OPERATION_RETENTION_COUNT,
+    ) -> int:
+        """Delete settled operations that are old, or beyond the newest ``keep``."""
+        cutoff = (datetime.now(UTC) - timedelta(days=retention_days)).isoformat()
+        with closing(self._connect()) as connection:
+            with connection:
+                cursor = connection.execute(
+                    """
+                    DELETE FROM operations
+                    WHERE status IN ('succeeded', 'failed')
+                      AND (
+                        updated_at < ?
+                        OR id NOT IN (
+                            SELECT id FROM operations
+                            WHERE status IN ('succeeded', 'failed')
+                            ORDER BY updated_at DESC LIMIT ?
+                        )
+                      )
+                    """,
+                    (cutoff, keep),
+                )
+        return cursor.rowcount
 
     def abandon_running(self) -> int:
         """Fail the operations a departed process left behind, and say why.
@@ -251,19 +283,71 @@ class OperationExecutor:
         self, store: OperationStore, max_workers: int = DEFAULT_OPERATION_WORKERS
     ) -> None:
         self.store = store
-        self._executor = ThreadPoolExecutor(
-            max_workers=max_workers, thread_name_prefix="tunnelboard-operation"
-        )
-        self._futures: dict[str, Future[None]] = {}
+        # Daemon threads bounded by a semaphore rather than a thread pool: a pool's
+        # workers are joined at interpreter exit, so quitting waited for a pending
+        # sign-in for minutes. An operation cut short by the exit is marked
+        # interrupted by the next process (`abandon_running`).
+        self._slots = threading.BoundedSemaphore(max_workers)
+        self._active: set[str] = set()
         self._lock = threading.Lock()
+        self._stopping = threading.Event()
 
     def submit(self, kind: str, work: OperationWork) -> OperationRecord:
+        if self._stopping.is_set():
+            raise TunnelBoardError("TunnelBoard is shutting down")
         operation = self.store.create(kind)
-        future = self._executor.submit(self._run, operation.id, kind, work)
         with self._lock:
-            self._futures[operation.id] = future
-        future.add_done_callback(lambda _future: self._forget(operation.id))
+            self._active.add(operation.id)
+        thread = threading.Thread(
+            target=self._worker,
+            args=(operation.id, kind, work),
+            name=f"tunnelboard-operation-{kind}",
+            daemon=True,
+        )
+        try:
+            thread.start()
+        except RuntimeError as error:
+            self._settle_failed(operation.id, message("operation.interrupted"))
+            with self._lock:
+                self._active.discard(operation.id)
+            raise TunnelBoardError("the operation could not be started") from error
         return operation
+
+    def active(self) -> bool:
+        """Whether any submitted operation has not settled yet."""
+        with self._lock:
+            return bool(self._active)
+
+    def _worker(self, operation_id: str, kind: str, work: OperationWork) -> None:
+        try:
+            with self._slots:
+                if self._stopping.is_set():
+                    # Never started: settled rather than left queued.
+                    self._settle_failed(operation_id, message("operation.interrupted"))
+                    return
+                self._run(operation_id, kind, work)
+        finally:
+            with self._lock:
+                self._active.discard(operation_id)
+
+    def _settle_failed(self, operation_id: str, operator_error: Message) -> None:
+        """Mark an operation failed; retried once, because it must not stay running."""
+        for attempt in range(2):
+            try:
+                self.store.update(
+                    operation_id,
+                    status="failed",
+                    step="failed",
+                    operator_message=message("operation.failed"),
+                    operator_error=operator_error if attempt == 0 else message("error.internal"),
+                    challenge=None,
+                )
+                return
+            except Exception as error:
+                if attempt == 1:
+                    report_exception(
+                        error, context=f"[operation {operation_id}] could not be settled"
+                    )
 
     def _run(self, operation_id: str, kind: str, work: OperationWork) -> None:
         current_step = "queued"
@@ -299,28 +383,19 @@ class OperationExecutor:
                 challenge=None,
             )
         except Exception as error:
-            operator_error = (
-                error.operator_message
+            # An unexpected exception is not the operator's request being
+            # invalid; a wrapped cause keeps its own message.
+            operator_error = operator_message_of(error) or message(
+                "error.invalid_request"
                 if isinstance(error, TunnelBoardError)
-                and error.operator_message is not None
-                else message("error.invalid_request")
+                else "error.internal"
             )
-            self.store.update(
-                operation_id,
-                status="failed",
-                step="failed",
-                operator_message=message("operation.failed"),
-                operator_error=operator_error,
-                challenge=None,
-            )
+            self._settle_failed(operation_id, operator_error)
             report_exception(
                 error,
                 context=f"[operation {operation_id}] {kind} failed (last step: {current_step})",
             )
 
-    def _forget(self, operation_id: str) -> None:
-        with self._lock:
-            self._futures.pop(operation_id, None)
-
     def shutdown(self) -> None:
-        self._executor.shutdown(wait=False, cancel_futures=False)
+        """Accept no new operations; queued ones settle as interrupted."""
+        self._stopping.set()

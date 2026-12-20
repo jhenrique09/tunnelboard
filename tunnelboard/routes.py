@@ -16,6 +16,8 @@ from .core import (
     normalized_domain,
     normalized_domain_pattern,
     parse_clients,
+    service_route_is_covered,
+    validate_route_network,
 )
 from .errors import RouteConflictError, TunnelBoardError
 from .storage import ConfigDocument, ConfigRepository
@@ -62,6 +64,7 @@ def normalize_routes(
                 address = ipaddress.ip_address(raw_address)
         except ValueError as error:
             raise TunnelBoardError(f"route.value is not a valid IP address: {value!r}") from error
+        validate_route_network(ipaddress.ip_network(address), raw_address, "route.value")
         normalized_alias = (
             normalized_domain(alias, "route.alias") if alias is not None else None
         )
@@ -74,11 +77,14 @@ def normalize_routes(
             end_address = ipaddress.ip_address(end.strip())
             if start_address.version != end_address.version or start_address > end_address:
                 raise ValueError("range endpoints must use the same family and be ordered")
-            networks = ipaddress.summarize_address_range(start_address, end_address)
+            networks = tuple(ipaddress.summarize_address_range(start_address, end_address))
+            for network in networks:
+                validate_route_network(network, f"{value}-{end}", "route.value")
             return tuple(RouteValue("network", str(network)) for network in networks)
         network = ipaddress.ip_network(value.strip(), strict=True)
     except ValueError as error:
         raise TunnelBoardError(f"route range is invalid: {error}") from error
+    validate_route_network(network, value.strip(), "route.value")
     return (RouteValue("network", str(network)),)
 
 
@@ -105,8 +111,12 @@ def _conflicts(
         for client in clients:
             if client.name == target:
                 continue
+            routed_names = (
+                *client_routing_domains(client),
+                *(alias.name for alias in client.aliases),
+            )
             if route.kind == "domain":
-                for existing in (*client.domains, *(alias.name for alias in client.aliases)):
+                for existing in routed_names:
                     if domain_patterns_overlap(route.value, existing):
                         found.append(_conflict(route.value, client.name, existing))
             else:
@@ -115,13 +125,69 @@ def _conflicts(
                     if left.version == existing.version and left.overlaps(existing):
                         found.append(_conflict(route.value, client.name, str(existing)))
                 if route.alias:
-                    for existing in (
-                        *client.domains,
-                        *(alias.name for alias in client.aliases),
-                    ):
+                    for existing in routed_names:
                         if domain_patterns_overlap(route.alias, existing):
                             found.append(_conflict(route.alias, client.name, existing))
     return tuple(found)
+
+
+def _entry_coverage(entry: dict[str, object]) -> tuple[list[str], list]:
+    domains: list[str] = []
+    subnets: list = []
+    routes = entry.get("routes", [])
+    for route in routes if isinstance(routes, list) else ():
+        if not isinstance(route, dict) or not isinstance(route.get("value"), str):
+            continue
+        try:
+            if route.get("type") == "domain":
+                domains.append(str(route["value"]).lower().rstrip("."))
+            elif route.get("type") in {"ip", "network"}:
+                subnets.append(ipaddress.ip_network(str(route["value"]).strip()))
+        except ValueError:
+            continue
+    return domains, subnets
+
+
+def mark_uncovered_services(entry: object) -> list[tuple[dict[str, object], object]]:
+    """Flag favorite services a route change left unrouted as routing_pending.
+
+    Removing, editing or transferring the route a service depends on must not
+    be refused: the service waits for routing instead, exactly as a service
+    added before its route does. Returns each flagged service with its previous
+    value, so a later step that covers it again can undo the flag.
+    """
+    if not isinstance(entry, dict):
+        return []
+    services = entry.get("services", [])
+    if not isinstance(services, list):
+        return []
+    domains, subnets = _entry_coverage(entry)
+    flagged: list[tuple[dict[str, object], object]] = []
+    for service in services:
+        if not isinstance(service, dict) or service.get("routing_pending") is True:
+            continue
+        host = service.get("host")
+        if not isinstance(host, str) or service_route_is_covered(host, domains, subnets):
+            continue
+        flagged.append((service, service.get("routing_pending", _ABSENT)))
+        service["routing_pending"] = True
+    return flagged
+
+
+_ABSENT = object()
+
+
+def _unflag_covered(entry: object, flagged: list[tuple[dict[str, object], object]]) -> None:
+    if not isinstance(entry, dict):
+        return
+    domains, subnets = _entry_coverage(entry)
+    for service, previous in flagged:
+        host = service.get("host")
+        if isinstance(host, str) and service_route_is_covered(host, domains, subnets):
+            if previous is _ABSENT:
+                service.pop("routing_pending", None)
+            else:
+                service["routing_pending"] = previous
 
 
 def _conflict(requested: str, owner: str, existing: str) -> dict[str, str]:
@@ -136,7 +202,9 @@ def _conflict(requested: str, owner: str, existing: str) -> dict[str, str]:
 def _validate_target_alias(
     clients: tuple[Client, ...], target: str, requested: Iterable[RouteValue]
 ) -> None:
-    selected = next(client for client in clients if client.name == target)
+    selected = next((client for client in clients if client.name == target), None)
+    if selected is None:
+        raise TunnelBoardError(f"connection {target} is unknown or disabled")
     for route in requested:
         if not route.alias:
             continue
@@ -254,6 +322,9 @@ class RouteService:
                 raise TunnelBoardError("clients must be a JSON array")
             owner = self._owner(document, target)
             self._remove_owned_route(owner, original, target)
+            # The half-edited document must still parse: a service that only the
+            # original route covered waits for routing until the new one covers it.
+            flagged = mark_uncovered_services(owner)
             conflicts = _conflicts(document, target, requested)
             if conflicts and not transfer:
                 conflict = conflicts[0]
@@ -263,6 +334,7 @@ class RouteService:
             if transfer:
                 self._remove_conflicts(clients, target, requested)
             self._add_owned_routes(owner, target, kind, requested, alias)
+            _unflag_covered(owner, flagged)
             parse_clients(clients)
             return document
 
@@ -279,6 +351,7 @@ class RouteService:
                 raise TunnelBoardError("clients must be a JSON array")
             owner = self._owner(document, target)
             self._remove_owned_route(owner, route, target)
+            mark_uncovered_services(owner)
             parse_clients(clients)
             return document
 
@@ -422,3 +495,4 @@ class RouteService:
                             for network in existing_network.address_exclude(requested_network)
                         )
                 routes[:] = remaining
+            mark_uncovered_services(item)

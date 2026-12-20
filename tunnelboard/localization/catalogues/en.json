@@ -135,6 +135,7 @@
   "cli.driver_authentication": "  authentication: {methods}; configuration: {configuration}",
   "cli.driver_fields": "fields",
   "cli.test_dns": "{target}: internal DNS returned {addresses}; CNAME {aliases}",
+  "cli.test_dns_not_checked": "{target}: DNS not checked; the connection has no internal DNS, so the name is resolved inside the tunnel",
   "cli.no_addresses": "no addresses",
   "cli.test_tcp": "{target}: TCP {address}:{port} reachable through {name} ({milliseconds} ms)",
   "driver.openvpn.description": "OpenVPN 2 in an isolated container, with its own kill switch and local SOCKS5 endpoint.",
@@ -172,6 +173,13 @@
   "error.generic": "Something went wrong.",
   "error.invalid_request": "The request could not be completed.",
   "error.validation": "The submitted values are invalid.",
+  "error.credential_store.available": "The system credential vault could not complete the request.",
+  "error.credential_store.dependency_missing": "The system credential vault support is not installed.",
+  "error.credential_store.service_unavailable": "The system credential vault is unavailable.",
+  "error.credential_store.locked_or_denied": "The system credential vault is locked or access was denied.",
+  "error.credential_store.operation_failed": "The system credential vault could not complete the request.",
+  "error.credential_store.not_found": "The saved credential was not found in the system credential vault.",
+  "error.credential_store.corrupt": "The saved credential in the system credential vault is unreadable.",
   "error.internal": "The operation failed unexpectedly.",
   "error.service_setup_failed": "The routing service setup did not finish. The installer's output is in today's application log.",
   "error.archive_key_invalid": "The secret key is invalid for this connection archive.",
@@ -318,5 +326,6 @@
   "tray.status.failed": "Failed",
   "tray.status.stopped": "Stopped",
   "tray.status.unknown": "Unknown",
-  "operation.service.probing": "Testing favorite service availability"
+  "operation.service.probing": "Testing favorite service availability",
+  "error.operation_in_progress": "Another operation is still running. Wait for it to finish, then try again."
 }

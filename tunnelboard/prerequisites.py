@@ -20,11 +20,13 @@ from typing import Callable, Sequence
 from .core import (
     Settings,
     load_settings,
+    interface_networks_inspectable,
     local_interface_networks,
 )
 from .app_paths import ApplicationPaths, DEFAULT_PATHS, RuntimeEnvironment
 from .credentials import CredentialStore, CredentialStoreReadiness, create_credential_store
 from .errors import TunnelBoardError
+from .preferences import unavailable_page_enabled as read_unavailable_page_preference
 from .localization import effective_locale, localize, message
 from .runtime import RuntimeAdapter, inspect_runtime_availability, resolve_runtime
 from .routing_service import verify_resources
@@ -116,6 +118,11 @@ def command_runner(arguments: Sequence[str]) -> subprocess.CompletedProcess[str]
 def _port_available(host: str, port: int) -> bool:
     family = socket.AF_INET6 if ":" in host else socket.AF_INET
     with socket.socket(family, socket.SOCK_STREAM) as stream:
+        if os.name != "nt":
+            # A port whose last connection is in TIME_WAIT is free for a listener,
+            # which sets this option too. Linux refuses the bind without it. On
+            # Windows the option would let the bind take a port in use.
+            stream.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
             stream.bind((host, port))
             return True
@@ -173,6 +180,7 @@ def check_prerequisites(
     runtime_resolver: RuntimeResolver | None = None,
     credential_store: CredentialStore | None = None,
     paths: ApplicationPaths | None = None,
+    unavailable_page_enabled: bool | None = None,
 ) -> PrerequisiteReport:
     checks: list[CheckResult] = []
     project_root = config_path.resolve().parent
@@ -221,16 +229,16 @@ def check_prerequisites(
         )
 
     python_version = ".".join(str(part) for part in sys.version_info[:3])
-    python_ready = sys.version_info >= (3, 10)
+    python_ready = sys.version_info >= (3, 11)
     checks.append(
         CheckResult(
             "python",
             "ready" if python_ready else "incompatible",
             True,
             f"Python {python_version} detected",
-            None if python_ready else "Install Python 3.10 or newer.",
+            None if python_ready else "Install Python 3.11 or newer.",
             detected_version=python_version,
-            expected_version=">=3.10",
+            expected_version=">=3.11",
         )
     )
 
@@ -378,9 +386,6 @@ def check_prerequisites(
     if settings:
         host, port_text = settings.clash_api.rsplit(":", 1)
         ports = [("clash_api", host, int(port_text), None)]
-        if settings.clients:
-            page_host, page_port = settings.unavailable_page.rsplit(":", 1)
-            ports.append(("unavailable_page", page_host, int(page_port), None))
         ports.extend(
             (
                 f"socks_{client.name}",
@@ -396,7 +401,7 @@ def check_prerequisites(
             binding = f"{name}={port_host}:{port}"
             if _port_available(port_host, port):
                 continue
-            if name in {"clash_api", "unavailable_page"} and native_service_running:
+            if name == "clash_api" and native_service_running:
                 managed.append(binding)
             elif (
                 runtime is not None
@@ -425,74 +430,119 @@ def check_prerequisites(
                 },
             )
         )
-        interface_networks = local_interface_networks()
-        overlaps = []
-        for network in interface_networks:
-            if (
-                network.version == settings.tun_address.network.version
-                and network.overlaps(settings.tun_address.network)
+        if unavailable_page_enabled is None:
+            unavailable_page_enabled = read_unavailable_page_preference(
+                selected_paths.preferences
+            )
+        if settings.clients and unavailable_page_enabled:
+            # The page is a courtesy, so its port is a warning and never blocks:
+            # without it routed websites keep their previous behavior.
+            page_host, page_port_text = settings.unavailable_page.rsplit(":", 1)
+            page_port = int(page_port_text)
+            page_free = _port_available(page_host, page_port) or native_service_running
+            checks.append(
+                CheckResult(
+                    "unavailable_page_port",
+                    "ready" if page_free else "warning",
+                    False,
+                    (
+                        f"The unavailable page port {page_port} is available"
+                        if page_free
+                        else f"The unavailable page port {page_port} is already in use"
+                    ),
+                    None
+                    if page_free
+                    else "Stop the conflicting process, set sing_box.unavailable_page "
+                    "to a free port, or turn the unavailable page off in Settings.",
+                    details={"binding": settings.unavailable_page},
+                )
+            )
+        if not interface_networks_inspectable():
+            # Windows (and a host without the listing tool) cannot be inspected
+            # here. Saying "ready" would claim a check that never ran.
+            for check_id, subject in (
+                ("tun_network", f"TUN network {settings.tun_address.network}"),
+                ("vpn_route_networks", "VPN routes"),
             ):
-                if (
-                    system == "Darwin"
-                    and native_service_running
-                    and network.subnet_of(settings.tun_address.network)
-                ):
-                    continue
-                overlaps.append(str(network))
-        checks.append(
-            CheckResult(
-                "tun_network",
-                "ready" if not overlaps else "incompatible",
-                True,
-                f"TUN network {settings.tun_address.network} is available" if not overlaps else f"TUN network overlaps {', '.join(overlaps)}",
-                None if not overlaps else "Choose a non-overlapping sing_box.tun_address.",
-            )
-        )
-        route_overlaps = [
-            {
-                "client": client.name,
-                "route": str(route),
-                "local_network": str(network),
-            }
-            for client in settings.clients
-            for route in client.subnets
-            for network in interface_networks
-            if route.version == network.version and route.overlaps(network)
-        ]
-        overlapping_route_count = len(
-            {(overlap["client"], overlap["route"]) for overlap in route_overlaps}
-        )
-        if overlapping_route_count == 1:
-            route_overlap_message = (
-                "1 VPN route overlaps a network attached to this host"
-            )
-        elif overlapping_route_count:
-            route_overlap_message = (
-                f"{overlapping_route_count} VPN routes overlap networks attached "
-                "to this host"
-            )
+                checks.append(
+                    CheckResult(
+                        check_id,
+                        "not_checked",
+                        False,
+                        f"{subject} could not be compared with this host's networks",
+                        "Confirm that no local network overlaps it.",
+                    )
+                )
         else:
-            route_overlap_message = (
-                "VPN routes do not overlap networks attached to this host"
+            interface_networks = local_interface_networks()
+            overlaps = []
+            for network in interface_networks:
+                if (
+                    network.version == settings.tun_address.network.version
+                    and network.overlaps(settings.tun_address.network)
+                ):
+                    if (
+                        system == "Darwin"
+                        and native_service_running
+                        and network.subnet_of(settings.tun_address.network)
+                    ):
+                        continue
+                    overlaps.append(str(network))
+            checks.append(
+                CheckResult(
+                    "tun_network",
+                    "ready" if not overlaps else "incompatible",
+                    True,
+                    f"TUN network {settings.tun_address.network} is available" if not overlaps else f"TUN network overlaps {', '.join(overlaps)}",
+                    None if not overlaps else "Choose a non-overlapping sing_box.tun_address.",
+                )
             )
-        checks.append(
-            CheckResult(
-                "vpn_route_networks",
-                "warning" if route_overlaps else "ready",
-                False,
-                route_overlap_message,
-                (
-                    "Use a local DNS alias for an exact TCP destination, or a domain "
-                    "route when available. Direct IP ranges cannot be disambiguated."
-                    if route_overlaps
-                    else None
-                ),
-                details={
-                    "local_networks": sorted({str(network) for network in interface_networks}),
-                    "overlaps": route_overlaps,
-                },
+            route_overlaps = [
+                {
+                    "client": client.name,
+                    "route": str(route),
+                    "local_network": str(network),
+                }
+                for client in settings.clients
+                for route in client.subnets
+                for network in interface_networks
+                if route.version == network.version and route.overlaps(network)
+            ]
+            overlapping_route_count = len(
+                {(overlap["client"], overlap["route"]) for overlap in route_overlaps}
             )
-        )
+            if overlapping_route_count == 1:
+                route_overlap_message = (
+                    "1 VPN route overlaps a network attached to this host"
+                )
+            elif overlapping_route_count:
+                route_overlap_message = (
+                    f"{overlapping_route_count} VPN routes overlap networks attached "
+                    "to this host"
+                )
+            else:
+                route_overlap_message = (
+                    "VPN routes do not overlap networks attached to this host"
+                )
+            checks.append(
+                CheckResult(
+                    "vpn_route_networks",
+                    "warning" if route_overlaps else "ready",
+                    False,
+                    route_overlap_message,
+                    (
+                        "Use a local DNS alias for an exact TCP destination, or a domain "
+                        "route when available. Direct IP ranges cannot be disambiguated."
+                        if route_overlaps
+                        else None
+                    ),
+                    details={
+                        "local_networks": sorted({str(network) for network in interface_networks}),
+                        "overlaps": route_overlaps,
+                    },
+                )
+            )
+
 
     return PrerequisiteReport(
         platform=system,

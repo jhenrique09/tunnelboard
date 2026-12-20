@@ -20,13 +20,14 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unicodedata
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path, PurePosixPath
 from string import Template
-from typing import Any, Callable, Mapping, Sequence
+from typing import Any, Callable, Iterator, Mapping, Sequence
 from urllib.parse import urlparse
 
 from tunnelboard_tunnel_contract import AuthMethod, DriverConfig, Endpoint
@@ -48,7 +49,7 @@ from .errors import TunnelBoardError
 from .credentials import REFERENCE_RE
 from .endpoints import configured_endpoint, profile_gateways
 from .host_tun import host_tun_provider
-from .localization import localize, message, system_locale
+from .localization import Message, localize, message, system_locale
 from .network_probes import (
     decode_dns_name,
     dns_query_via_socks_endpoint,
@@ -58,7 +59,12 @@ from .network_probes import (
     socks5_connect,
     socks5_reachable,
 )
-from .runtime import RuntimeAdapter, default_runner, resolve_runtime
+from .runtime import (
+    RuntimeAdapter,
+    default_runner,
+    resolve_runtime,
+    runtime_command_timeout,
+)
 from .services import native_service_manager, uninstall_native_service
 from .singbox import PINNED_SING_BOX_VERSION
 from .app_paths import DEFAULT_PATHS
@@ -207,6 +213,8 @@ class Settings:
     transport_endpoint_exclusion: bool | None = None
     # Loopback address of the routing service's unavailable-destination page.
     unavailable_page: str = "127.0.0.1:9091"
+    # SHA-256 of the exact bytes these settings were parsed from.
+    source_sha256: str | None = None
 
 
 def require_object(value: Any, label: str) -> dict[str, Any]:
@@ -232,10 +240,30 @@ def default_install_path(project_root: Path = ROOT) -> Path:
     return project_root.resolve() / "data/runtime/sing-box/config.json"
 
 
+# The routing service issues its trust probe certificate for a name under this
+# domain; a route there could let the page answer for the probe.
+RESERVED_PROBE_DOMAIN = "tunnelboard.invalid"
+
+
+def _ascii_domain(value: str) -> str:
+    """Encode an internationalized name the way DNS carries it (IDNA)."""
+    if value.isascii():
+        return value
+    try:
+        return ".".join(
+            label.encode("idna").decode("ascii") if label and not label.isascii() else label
+            for label in value.split(".")
+        )
+    except UnicodeError:
+        return value
+
+
 def normalized_domain(value: Any, label: str) -> str:
-    domain = require_string(value, label).lower().rstrip(".")
+    domain = _ascii_domain(require_string(value, label).strip().lower()).rstrip(".")
     if not DOMAIN_RE.fullmatch(domain):
         raise TunnelBoardError(f"{label} is not a valid domain: {value!r}")
+    if domain == RESERVED_PROBE_DOMAIN or domain.endswith("." + RESERVED_PROBE_DOMAIN):
+        raise TunnelBoardError(f"{label} uses a domain reserved by TunnelBoard: {value!r}")
     return domain
 
 
@@ -331,8 +359,47 @@ def service_route_is_covered(
     return any(address.version == subnet.version and address in subnet for subnet in subnets)
 
 
+def validate_route_network(
+    network: ipaddress.IPv4Network | ipaddress.IPv6Network, raw: str, label: str
+) -> None:
+    """Refuse a route that parses but cannot work through a tunnel."""
+    if "%" in raw:
+        raise TunnelBoardError(f"{label} must not carry an IPv6 zone id: {raw!r}")
+    if network.prefixlen == 0:
+        raise TunnelBoardError(f"{label} must not route every address: {raw!r}")
+    if isinstance(network, ipaddress.IPv6Network) and network.subnet_of(
+        ipaddress.ip_network("::ffff:0:0/96")
+    ):
+        raise TunnelBoardError(f"{label} is an IPv4-mapped address; use its IPv4 form: {raw!r}")
+    for kind in ("loopback", "multicast", "link_local", "unspecified"):
+        if getattr(network.network_address, f"is_{kind}") and getattr(
+            network.broadcast_address, f"is_{kind}"
+        ):
+            raise TunnelBoardError(
+                f"{label} is a {kind.replace('_', '-')} range that cannot be routed: {raw!r}"
+            )
+    for reserved in FAKEIP_RANGES:
+        if network.version == reserved.version and network.overlaps(reserved):
+            raise TunnelBoardError(
+                f"{label} overlaps the range sing-box uses for FakeIP ({reserved}): {raw!r}"
+            )
+
+
+def validate_routes_outside_tun(
+    clients: Sequence["Client"], tun_address: ipaddress.IPv4Interface
+) -> None:
+    """A route into the TUN interface's own network would loop back into it."""
+    for client in clients:
+        for subnet in client.subnets:
+            if subnet.version == 4 and subnet.overlaps(tun_address.network):
+                raise TunnelBoardError(
+                    f"client {client.name} routes {subnet}, which overlaps "
+                    f"sing_box.tun_address {tun_address.network}"
+                )
+
+
 def normalized_domain_pattern(value: Any, label: str) -> str:
-    pattern = require_string(value, label).lower().rstrip(".")
+    pattern = _ascii_domain(require_string(value, label).strip().lower()).rstrip(".")
     wildcard = pattern.startswith("*.")
     domain = normalized_domain(pattern[2:] if wildcard else pattern, label)
     return f"*.{domain}" if wildcard else domain
@@ -373,6 +440,19 @@ def parse_public_dns(value: Any) -> str:
         raise TunnelBoardError("sing_box.public_dns must be an HTTPS URL without credentials")
     if parsed.query or parsed.fragment:
         raise TunnelBoardError("sing_box.public_dns must not contain a query or fragment")
+    try:
+        parsed.port
+    except ValueError as error:
+        raise TunnelBoardError("sing_box.public_dns has an invalid port") from error
+    try:
+        ipaddress.ip_address(parsed.hostname)
+    except ValueError as error:
+        # The public resolver is what resolves names; naming it by hostname would
+        # need another resolver just to find it.
+        raise TunnelBoardError(
+            "sing_box.public_dns must name its server by IP address, for example "
+            "https://1.1.1.1/dns-query"
+        ) from error
     return url
 
 
@@ -381,10 +461,10 @@ def parse_host_port(value: Any, label: str) -> str:
     host, separator, port_text = raw.rpartition(":")
     if not separator or host not in {"127.0.0.1", "localhost"}:
         raise TunnelBoardError(f"{label} must bind to 127.0.0.1 or localhost")
-    try:
-        port = int(port_text)
-    except ValueError as error:
-        raise TunnelBoardError(f"{label} has an invalid port") from error
+    # int() would also accept " 9090", "+90" and "9_090".
+    if not (port_text.isascii() and port_text.isdigit()):
+        raise TunnelBoardError(f"{label} has an invalid port")
+    port = int(port_text)
     if not 1 <= port <= 65535:
         raise TunnelBoardError(f"{label} port must be between 1 and 65535")
     return raw
@@ -435,13 +515,40 @@ def ensure_local_config(
 
 
 
+# Parsed settings by (resolved path, content digest). Settings are immutable and
+# parsing depends only on the file's content, while one status poll used to load
+# and fully validate the same unchanged file many times.
+_SETTINGS_CACHE: dict[tuple[str, str], Settings] = {}
+_SETTINGS_CACHE_LIMIT = 8
+_SETTINGS_CACHE_LOCK = threading.Lock()
+# Serialises replacing the generated tree with the writers that update one
+# client's files inside it, so neither writes into a tree being swapped out.
+GENERATED_TREE_LOCK = threading.RLock()
+
+
 def load_settings(config_path: Path) -> Settings:
     ensure_local_config(config_path)
     source = config_path.resolve()
     try:
-        data = json.loads(source.read_text(encoding="utf-8"))
+        content = source.read_bytes()
     except FileNotFoundError as error:
         raise TunnelBoardError(f"configuration file not found: {source}") from error
+    key = (str(source), hashlib.sha256(content).hexdigest())
+    with _SETTINGS_CACHE_LOCK:
+        cached = _SETTINGS_CACHE.get(key)
+    if cached is not None:
+        return cached
+    settings = _parse_settings(source, content)
+    with _SETTINGS_CACHE_LOCK:
+        if len(_SETTINGS_CACHE) >= _SETTINGS_CACHE_LIMIT:
+            _SETTINGS_CACHE.pop(next(iter(_SETTINGS_CACHE)))
+        _SETTINGS_CACHE[key] = settings
+    return settings
+
+
+def _parse_settings(source: Path, content: bytes) -> Settings:
+    try:
+        data = json.loads(content.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as error:
         raise TunnelBoardError(f"invalid JSON in {source}: {error}") from error
 
@@ -495,8 +602,12 @@ def load_settings(config_path: Path) -> Settings:
         raise TunnelBoardError("sing_box.install_path must be absolute when provided")
 
     clients = parse_clients(require_list(root.get("clients"), "clients"))
-    unavailable_page = parse_unavailable_page(
-        sing_box.get("unavailable_page", DEFAULT_UNAVAILABLE_PAGE), clash_api, clients
+    validate_reserved_ports(clients, clash_api)
+    validate_routes_outside_tun(clients, tun_address)
+    unavailable_page = (
+        parse_unavailable_page(sing_box["unavailable_page"], clash_api, clients)
+        if "unavailable_page" in sing_box
+        else default_unavailable_page(clash_api, clients)
     )
     return Settings(
         source=source,
@@ -511,11 +622,70 @@ def load_settings(config_path: Path) -> Settings:
         clients=clients,
         transport_endpoint_exclusion=transport_endpoint_exclusion,
         unavailable_page=unavailable_page,
+        source_sha256=hashlib.sha256(content).hexdigest(),
     )
 
 
 DEFAULT_UNAVAILABLE_PAGE = "127.0.0.1:9091"
 UNAVAILABLE_PAGE_OUTBOUND = "tunnelboard-unavailable"
+
+
+def default_unavailable_page(clash_api: str, clients: Sequence["Client"]) -> str:
+    """The page address used when the operator did not choose one.
+
+    The default port is 9091; a configuration that never named the page must keep
+    loading when that port is already its clash_api, a SOCKS5 port or a sign-in
+    callback port, so the next free port is used instead (owner decision D5).
+    """
+    taken = {int(clash_api.rsplit(":", 1)[1])}
+    for client in clients:
+        taken.add(client.socks_port)
+        taken.update(driver_callback_ports(client))
+    host, port_text = DEFAULT_UNAVAILABLE_PAGE.rsplit(":", 1)
+    port = int(port_text)
+    while port in taken:
+        port += 1
+    return f"{host}:{port}"
+
+
+def reserved_host_ports(clients: Sequence["Client"], clash_api: str | None = None) -> set[int]:
+    """Loopback ports a connection's SOCKS5 endpoint must never take."""
+    reserved = {ENTRA_REDIRECT_PORT, DEFAULT_FORTINET_SAML_PORT}
+    for client in clients:
+        reserved.update(driver_callback_ports(client))
+    if clash_api is not None:
+        reserved.add(int(clash_api.rsplit(":", 1)[1]))
+    return reserved
+
+
+def validate_reserved_ports(clients: Sequence["Client"], clash_api: str) -> None:
+    """Refuse a SOCKS5 port that another listener needs on the same loopback.
+
+    A connection's SOCKS5 port is 1080 plus its index, so index 943 lands on the
+    Entra redirect port and index 6940 on Fortinet's default SAML port; the
+    second container to publish the port would fail at start with a runtime
+    error that names neither connection.
+    """
+    clash_port = int(clash_api.rsplit(":", 1)[1])
+    owners: dict[int, str] = {}
+    for client in clients:
+        for port in driver_callback_ports(client):
+            owners.setdefault(port, client.name)
+            if port == clash_port:
+                raise TunnelBoardError(
+                    f"sign-in callback port {port} of client {client.name} is the clash_api port"
+                )
+    for client in clients:
+        if client.socks_port == clash_port:
+            raise TunnelBoardError(
+                f"SOCKS5 port {client.socks_port} of client {client.name} is the "
+                "clash_api port; choose another index"
+            )
+        if client.socks_port in owners:
+            raise TunnelBoardError(
+                f"SOCKS5 port {client.socks_port} of client {client.name} is the sign-in "
+                f"callback port of client {owners[client.socks_port]}; choose another index"
+            )
 
 
 def parse_unavailable_page(
@@ -531,6 +701,10 @@ def parse_unavailable_page(
         raise TunnelBoardError("sing_box.unavailable_page must not use the clash_api port")
     if any(client.socks_port == port for client in clients):
         raise TunnelBoardError("sing_box.unavailable_page must not use a connection SOCKS5 port")
+    if any(port in driver_callback_ports(client) for client in clients):
+        raise TunnelBoardError(
+            "sing_box.unavailable_page must not use a sign-in callback port"
+        )
     return raw
 
 
@@ -539,7 +713,6 @@ def parse_clients(items: list[Any]) -> tuple[Client, ...]:
     names: set[str] = set()
     indices: set[int] = set()
     ports: set[int] = set()
-    domain_owners: dict[str, str] = {}
     service_ids: set[str] = set()
     credential_references: set[str] = set()
     group_names: dict[str, str] = {}
@@ -616,6 +789,12 @@ def parse_clients(items: list[Any]) -> tuple[Client, ...]:
         config: str | None = None
         if descriptor.needs_profile:
             config = validate_relative_path(config_value, f"{label}.config")
+            if "/" in config:
+                # The driver opens the profile by its plain name in the mounted
+                # bundle; a nested profile would be copied but never found.
+                raise TunnelBoardError(
+                    f"{label}.config must be a file directly in the client directory"
+                )
             expected_suffix = descriptor.profile_suffix
             if PurePosixPath(config).suffix.lower() != expected_suffix:
                 raise TunnelBoardError(
@@ -636,8 +815,9 @@ def parse_clients(items: list[Any]) -> tuple[Client, ...]:
                 raise TunnelBoardError(
                     f"{label}.driver_config.{required} is required by {driver_kind}"
                 )
+        gateway_host: str | None = None
         if descriptor.endpoint_option:
-            configured_endpoint(descriptor, driver_options)
+            gateway_host = configured_endpoint(descriptor, driver_options)[0]
         if driver_kind == "fortinet":
             trusted_certificate = driver_options.get("trusted_cert")
             if trusted_certificate is not None and (
@@ -720,6 +900,9 @@ def parse_clients(items: list[Any]) -> tuple[Client, ...]:
                         address = ipaddress.ip_address(raw_address)
                 except ValueError as error:
                     raise TunnelBoardError(f"invalid {route_label}.value: {error}") from error
+                validate_route_network(
+                    ipaddress.ip_network(address), raw_address, f"{route_label}.value"
+                )
                 alias_name = (
                     normalized_domain(alias_value, f"{route_label}.alias")
                     if alias_value is not None
@@ -749,17 +932,23 @@ def parse_clients(items: list[Any]) -> tuple[Client, ...]:
                 subnet = ipaddress.ip_network(route_value.strip(), strict=True)
             except ValueError as error:
                 raise TunnelBoardError(f"invalid {route_label}.value: {error}") from error
+            validate_route_network(subnet, route_value.strip(), f"{route_label}.value")
             subnets.append(subnet)
             configured_routes.append(ConfiguredRoute("network", str(subnet)))
 
+        if gateway_host is not None and is_ip_address(gateway_host):
+            gateway_address = ipaddress.ip_address(gateway_host)
+            if any(gateway_address in subnet for subnet in subnets):
+                # The tunnel's own traffic to its gateway would be routed into
+                # the tunnel.
+                raise TunnelBoardError(
+                    f"{label}.routes must not include the connection's own gateway "
+                    f"{gateway_host}"
+                )
         domains = tuple(parsed_domains)
         if len(domains) != len(set(domains)):
             raise TunnelBoardError(f"{label}.domains contains duplicates")
-        for domain in domains:
-            previous = domain_owners.get(domain)
-            if previous:
-                raise TunnelBoardError(f"domain {domain} is assigned to both {previous} and {name}")
-            domain_owners[domain] = name
+        # The same domain on two clients is refused by validate_domain_overlap.
 
         dns_value = item.get("internal_dns")
         internal_dns: str | None = None
@@ -949,21 +1138,72 @@ def validate_resource_setup(value: object, label: str) -> None:
         )
 
 
+def _domain_base(pattern: str) -> str:
+    return pattern[2:] if pattern.startswith("*.") else pattern
+
+
+def _ancestors_or_self(domain: str) -> Iterator[str]:
+    """The domain and every parent domain, from longest to shortest."""
+    labels = domain.split(".")
+    for offset in range(len(labels)):
+        yield ".".join(labels[offset:])
+
+
+def _first_overlap(
+    entries: Sequence[tuple[str, str]],
+    candidates: Sequence[tuple[str, str]],
+    overlaps: Callable[[str, str], bool],
+    *,
+    same_list: bool,
+    distinct_owners: bool = True,
+) -> tuple[int, int] | None:
+    """The first conflicting pair, in the order a nested loop would find it.
+
+    Two patterns can overlap only when one base domain is the other or a parent
+    of it, so each entry is compared only with candidates filed under its own
+    base or a parent of it, instead of with every candidate.
+    """
+    by_base: dict[str, list[int]] = {}
+    for index, (_owner, pattern) in enumerate(candidates):
+        by_base.setdefault(_domain_base(pattern), []).append(index)
+    first: tuple[int, int] | None = None
+
+    def consider(left: int, right: int) -> None:
+        nonlocal first
+        pair = (min(left, right), max(left, right)) if same_list else (left, right)
+        if first is None or pair < first:
+            first = pair
+
+    for index, (owner, pattern) in enumerate(entries):
+        for base in _ancestors_or_self(_domain_base(pattern)):
+            for other in by_base.get(base, ()):
+                if same_list and other == index:
+                    continue
+                other_owner, other_pattern = candidates[other]
+                if distinct_owners and other_owner == owner:
+                    continue
+                if overlaps(pattern, other_pattern):
+                    consider(index, other)
+    return first
+
+
 def validate_domain_overlap(clients: Sequence[Client]) -> None:
     entries = [
         (client.name, domain)
         for client in clients
         for domain in client_routing_domains(client)
     ]
-    for offset, (left_name, left) in enumerate(entries):
-        for right_name, right in entries[offset + 1 :]:
-            if left_name == right_name:
-                continue
-            if domain_patterns_overlap(left, right):
-                raise TunnelBoardError(
-                    f"ambiguous domain overlap: {left_name} {left} conflicts with "
-                    f"{right_name} {right}"
-                )
+    found = _first_overlap(entries, entries, domain_patterns_overlap, same_list=True)
+    if found is not None:
+        (left_name, left), (right_name, right) = entries[found[0]], entries[found[1]]
+        raise TunnelBoardError(
+            f"ambiguous domain overlap: {left_name} {left} conflicts with "
+            f"{right_name} {right}"
+        )
+
+
+def _aliases_overlap(first: str, second: str) -> bool:
+    return first == second or first.endswith(f".{second}") or second.endswith(f".{first}")
 
 
 def validate_alias_overlap(clients: Sequence[Client]) -> None:
@@ -977,37 +1217,92 @@ def validate_alias_overlap(clients: Sequence[Client]) -> None:
         for client in clients
         for alias in client.aliases
     ]
-    for alias_owner, alias_name in aliases:
-        for domain_owner, domain in routed_domains:
-            if domain_patterns_overlap(alias_name, domain):
-                raise TunnelBoardError(
-                    f"local alias overlap: {alias_owner} {alias_name} conflicts with "
-                    f"{domain_owner} {domain}"
-                )
-    for offset, (left_owner, left) in enumerate(aliases):
-        for right_owner, right in aliases[offset + 1 :]:
-            if left == right or left.endswith(f".{right}") or right.endswith(f".{left}"):
-                raise TunnelBoardError(
-                    f"local alias overlap: {left_owner} {left} conflicts with "
-                    f"{right_owner} {right}"
-                )
+    # An alias conflicts with a routed domain of its parent, and with a routed
+    # domain under it; the second is found from the domain's side.
+    first: tuple[int, int] | None = None
+    forward = _first_overlap(
+        aliases,
+        routed_domains,
+        domain_patterns_overlap,
+        same_list=False,
+        distinct_owners=False,
+    )
+    if forward is not None:
+        first = forward
+    backward = _first_overlap(
+        routed_domains,
+        aliases,
+        lambda domain, alias: domain_patterns_overlap(alias, domain),
+        same_list=False,
+        distinct_owners=False,
+    )
+    if backward is not None:
+        pair = (backward[1], backward[0])
+        if first is None or pair < first:
+            first = pair
+    if first is not None:
+        (alias_owner, alias_name), (domain_owner, domain) = (
+            aliases[first[0]],
+            routed_domains[first[1]],
+        )
+        raise TunnelBoardError(
+            f"local alias overlap: {alias_owner} {alias_name} conflicts with "
+            f"{domain_owner} {domain}"
+        )
+    found = _first_overlap(
+        aliases, aliases, _aliases_overlap, same_list=True, distinct_owners=False
+    )
+    if found is not None:
+        (left_owner, left), (right_owner, right) = aliases[found[0]], aliases[found[1]]
+        raise TunnelBoardError(
+            f"local alias overlap: {left_owner} {left} conflicts with "
+            f"{right_owner} {right}"
+        )
 
 
 def validate_cidr_overlap(clients: Sequence[Client]) -> None:
+    """Reject networks of different clients that overlap.
+
+    Two networks overlap only when one contains the other, so after sorting by
+    first address (larger networks first) each network is compared only with the
+    networks that still contain it, instead of with every other network.
+    """
     entries = [
         (client.name, subnet)
         for client in clients
         for subnet in client.subnets
     ]
-    for offset, (left_name, left) in enumerate(entries):
-        for right_name, right in entries[offset + 1 :]:
-            if left_name == right_name or left.version != right.version:
-                continue
-            if left.overlaps(right):
-                raise TunnelBoardError(
-                    f"ambiguous CIDR overlap: {left_name} {left} overlaps "
-                    f"{right_name} {right}"
-                )
+    order = sorted(
+        range(len(entries)),
+        key=lambda index: (
+            entries[index][1].version,
+            int(entries[index][1].network_address),
+            entries[index][1].prefixlen,
+        ),
+    )
+    first: tuple[int, int] | None = None
+    open_networks: list[int] = []
+    for index in order:
+        name, network = entries[index]
+        while open_networks:
+            outer = entries[open_networks[-1]][1]
+            if outer.version == network.version and int(network.network_address) <= int(
+                outer.broadcast_address
+            ):
+                break
+            open_networks.pop()
+        for other in open_networks:
+            if entries[other][0] != name:
+                pair = (min(index, other), max(index, other))
+                if first is None or pair < first:
+                    first = pair
+        open_networks.append(index)
+    if first is not None:
+        (left_name, left), (right_name, right) = entries[first[0]], entries[first[1]]
+        raise TunnelBoardError(
+            f"ambiguous CIDR overlap: {left_name} {left} overlaps "
+            f"{right_name} {right}"
+        )
 
 
 def json_fragment(value: Any) -> str:
@@ -1164,6 +1459,75 @@ def early_tcp_route_rules(settings: Settings) -> list[dict[str, Any]]:
     ]
 
 
+CLASH_API_SECRET_RE = re.compile(r"^[A-Za-z0-9_-]{32,128}$")
+# Emit the secret in the generated configuration. Routing Service releases that
+# do not accept `experimental.clash_api.secret` reject such a configuration, so
+# this is switched on together with the service release that accepts it and
+# authenticates its own selector calls.
+CLASH_API_SECRET_IN_CONFIG = False
+
+
+def clash_api_secret_path(settings: Settings) -> Path:
+    """Where the generated Clash API secret lives, beside the routing runtime."""
+    return settings.source.parent / "data" / "runtime" / "sing-box" / "clash-api-secret"
+
+
+def _read_clash_api_secret(path: Path) -> str | None:
+    if path.is_symlink() or not path.is_file():
+        return None
+    try:
+        value = path.read_text(encoding="ascii").strip()
+    except (OSError, UnicodeError):
+        return None
+    return value if CLASH_API_SECRET_RE.fullmatch(value) else None
+
+
+def clash_api_secret(settings: Settings, *, create: bool = True) -> str | None:
+    """The secret every Clash API client must present (owner decision D7).
+
+    Generated once and kept readable only by the operator, so a local process
+    cannot move a selector through the controller. Returns None when it does not
+    exist yet and ``create`` is false.
+    """
+    path = clash_api_secret_path(settings)
+    existing = _read_clash_api_secret(path)
+    if existing is not None or not create:
+        return existing
+    if path.is_symlink() or (path.exists() and not path.is_file()):
+        raise TunnelBoardError(f"the Clash API secret path is invalid: {path}")
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    value = secrets.token_urlsafe(32)
+    temporary = path.with_name(f".{path.name}.{os.getpid()}-{secrets.token_hex(4)}")
+    descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        with os.fdopen(descriptor, "w", encoding="ascii") as stream:
+            stream.write(value + "\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        if os.name != "nt":
+            os.chmod(temporary, 0o600)
+        try:
+            # Never replace a secret another process wrote in the meantime.
+            os.link(temporary, path)
+        except FileExistsError:
+            pass
+        except OSError:
+            if not path.exists():
+                os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
+    stored = _read_clash_api_secret(path)
+    if stored is None:
+        raise TunnelBoardError(f"the Clash API secret could not be stored: {path}")
+    return stored
+
+
+def clash_api_headers(settings: Settings) -> dict[str, str]:
+    """HTTP headers that authenticate a request to the local Clash API."""
+    secret = clash_api_secret(settings, create=False)
+    return {"Authorization": f"Bearer {secret}"} if secret else {}
+
+
 def build_sing_box_config(
     settings: Settings,
     *,
@@ -1220,6 +1584,9 @@ def build_sing_box_config(
             }
         )
 
+    # Domains before CIDRs across every client: a name of one client that resolves
+    # into another client's network must still use its own tunnel.
+    cidr_rules: list[dict[str, Any]] = []
     for client in settings.clients:
         domains = client_routing_domains(client)
         outbounds.append(
@@ -1292,13 +1659,14 @@ def build_sing_box_config(
                 {**domain_rule, "action": "route", "outbound": client.tag}
             )
         if client.subnets:
-            route_rules.append(
+            cidr_rules.append(
                 {
                     "ip_cidr": [str(subnet) for subnet in client.subnets],
                     "action": "route",
                     "outbound": client.tag,
                 }
             )
+    route_rules.extend(cidr_rules)
 
     dns_rules.append({"action": "route", "server": "dns-public"})
     route_rules.append(
@@ -1319,6 +1687,8 @@ def build_sing_box_config(
         config = json.loads(rendered)
     except json.JSONDecodeError as error:
         raise TunnelBoardError(f"the sing-box template produced invalid JSON: {error}") from error
+    if CLASH_API_SECRET_IN_CONFIG:
+        config["experimental"]["clash_api"]["secret"] = clash_api_secret(settings)
     if (system or platform.system()) == "Darwin":
         config["inbounds"][0].pop("interface_name", None)
     if transport_exclusions:
@@ -1387,7 +1757,10 @@ def normalize_openvpn_profile(
     for line_number, raw_line in enumerate(original.splitlines(), start=1):
         stripped = raw_line.strip()
         if stripped.startswith("<") and not stripped.startswith("</") and stripped.endswith(">"):
-            inline_block = stripped[1:-1].strip().lower()
+            block = stripped[1:-1].strip().lower()
+            # A <connection> block holds directives, such as its own remote, that
+            # are read like global ones; every other block is inline content.
+            inline_block = None if block == "connection" else block
             output_lines.append(raw_line)
             continue
         if stripped.startswith("</") and stripped.endswith(">"):
@@ -1440,13 +1813,20 @@ def normalize_openvpn_profile(
                             f"{hostname!r}; it will be resolved before the container starts"
                         )
         if directive in OPENVPN_PATH_DIRECTIVES and len(parts) >= 2:
-            referenced = Path(parts[1])
-            if referenced.is_absolute() or ".." in referenced.parts:
+            # Profiles are read inside a Linux container: POSIX semantics on every
+            # host, and a Windows drive or separator is never portable.
+            referenced = PurePosixPath(parts[1])
+            if (
+                referenced.is_absolute()
+                or ".." in referenced.parts
+                or "\\" in parts[1]
+                or re.match(r"^[A-Za-z]:", parts[1])
+            ):
                 raise TunnelBoardError(
                     f"{source_profile}:{line_number} references non-portable path {parts[1]!r}; "
                     "place the file under the client directory and use a relative path"
                 )
-            referenced_source = source_root / referenced
+            referenced_source = source_root.joinpath(*referenced.parts)
             if not referenced_source.is_file():
                 raise TunnelBoardError(
                     f"{source_profile}:{line_number} references missing file {parts[1]!r}"
@@ -1455,7 +1835,9 @@ def normalize_openvpn_profile(
                 parts[1] = f"{mount_prefix}/{referenced.as_posix()}"
                 line_changed = True
         if line_changed:
-            raw_line = " ".join(shlex.quote(part) for part in parts)
+            # Only the argument is replaced: re-quoting the whole line turned a
+            # trailing comment such as "# primary" into quoted arguments.
+            raw_line = _replace_second_token(raw_line, parts[1])
         output_lines.append(raw_line)
 
     if remote_count == 0:
@@ -1470,25 +1852,53 @@ def normalize_openvpn_profile(
     return warnings
 
 
-def resolve_openvpn_remote(hostname: str) -> tuple[str, ...]:
-    """Resolve an OpenVPN endpoint, preferring broadly supported IPv4 addresses."""
+def _replace_second_token(line: str, value: str) -> str:
+    """Replace a directive's first argument in place, keeping the rest verbatim."""
+    position = len(line) - len(line.lstrip())
+    while position < len(line) and not line[position].isspace():
+        position += 1
+    while position < len(line) and line[position].isspace():
+        position += 1
+    start = end = position
+    quote = line[start] if start < len(line) and line[start] in "\"'" else None
+    if quote is not None:
+        end = line.find(quote, start + 1)
+        end = len(line) if end < 0 else end + 1
+    else:
+        while end < len(line) and not line[end].isspace():
+            end += 1
+    return line[:start] + shlex.quote(value) + line[end:]
+
+
+def resolve_host(hostname: str) -> tuple[str, ...]:
+    """Resolve one endpoint name, preferring broadly supported IPv4 addresses.
+
+    Shared by the kill-switch endpoint resolution and the OpenVPN runtime
+    profile, so both see the same addresses in the same order.
+    """
     try:
         results = socket.getaddrinfo(hostname, None, type=socket.SOCK_STREAM)
     except socket.gaierror as error:
         raise TunnelBoardError(
-            f"could not resolve OpenVPN remote hostname {hostname!r}: {error}"
+            f"could not resolve VPN endpoint {hostname!r}: {error}",
+            operator_message=Message("error.endpoint_unresolved", {"host": hostname}),
         ) from error
-
     addresses: list[str] = []
     for result in results:
         address = result[4][0]
         if address not in addresses:
             addresses.append(address)
     if not addresses:
-        raise TunnelBoardError(f"could not resolve OpenVPN remote hostname {hostname!r}")
+        raise TunnelBoardError(
+            f"could not resolve VPN endpoint {hostname!r}",
+            operator_message=Message("error.endpoint_unresolved", {"host": hostname}),
+        )
     return tuple(
         sorted(addresses, key=lambda address: ipaddress.ip_address(address).version)
     )
+
+
+resolve_openvpn_remote = resolve_host
 
 
 def prepare_openvpn_runtime_profile(
@@ -1750,6 +2160,22 @@ def ensure_container_resolver(destination: Path) -> Path:
     return target
 
 
+def reset_container_resolver(settings: Settings, client: Client) -> Path:
+    """Write the default resolver for a container that is not running.
+
+    The driver points this file at the tunnel's nameservers while it runs. After
+    an unclean stop those nameservers are left behind, and a container started on
+    them cannot resolve its own gateway. Only called while no container mounts
+    the file with live tunnel DNS.
+    """
+    target = ensure_container_resolver(client_output_directory(settings, client))
+    if target.read_text(encoding="utf-8") != DEFAULT_CONTAINER_RESOLV_CONF:
+        # In place, so the inode a container would mount stays the same.
+        with target.open("w", encoding="utf-8", newline="\n") as stream:
+            stream.write(DEFAULT_CONTAINER_RESOLV_CONF)
+    return target
+
+
 def write_client_compose(settings: Settings, client: Client) -> Path:
     """Render this client's Compose file, and return where it was written.
 
@@ -1759,12 +2185,13 @@ def write_client_compose(settings: Settings, client: Client) -> Path:
     once: a generated tree that was never created, and one written by an older build
     whose capabilities or published ports no longer match this code.
     """
-    output = client_output_directory(settings, client)
-    ensure_container_resolver(output)
-    compose = output / "compose.yaml"
-    compose.write_text(
-        render_driver_compose(client), encoding="utf-8", newline="\n"
-    )
+    with GENERATED_TREE_LOCK:
+        output = client_output_directory(settings, client)
+        ensure_container_resolver(output)
+        compose = output / "compose.yaml"
+        compose.write_text(
+            render_driver_compose(client), encoding="utf-8", newline="\n"
+        )
     return compose
 
 
@@ -1779,11 +2206,19 @@ def write_client_runtime(settings: Settings, client: Client) -> Path:
     the profile with a resolver, which reports the same findings with the addresses
     it actually resolved.
     """
-    output = client_output_directory(settings, client)
-    copy_client_bundle(client, settings.source.parent, output / "config")
-    write_driver_config(output / "config", client)
-    write_client_compose(settings, client)
+    with GENERATED_TREE_LOCK:
+        output = client_output_directory(settings, client)
+        copy_client_bundle(client, settings.source.parent, output / "config")
+        write_driver_config(output / "config", client)
+        write_client_compose(settings, client)
     return output
+
+
+def generation_staging_root(project_root: Path) -> Path:
+    """Where a new generated tree is assembled: ignored, beside the bundle staging."""
+    root = project_root / "data" / "staging"
+    root.mkdir(parents=True, exist_ok=True)
+    return root
 
 
 def generate(
@@ -1814,7 +2249,13 @@ def generate(
             if exclusion_enabled(settings)
             else ()
         )
-    staging = Path(tempfile.mkdtemp(prefix=".tunnelboard-generated-", dir=project_root))
+    # Staged under the ignored data directory: the tree holds copies of customer
+    # profiles, and an interrupted run must not leave them in the project root.
+    staging = Path(
+        tempfile.mkdtemp(
+            prefix=".tunnelboard-generated-", dir=generation_staging_root(project_root)
+        )
+    )
     try:
         sing_box_dir = staging / "sing-box"
         sing_box_dir.mkdir(parents=True)
@@ -1849,7 +2290,10 @@ def generate(
         manifest = {
             "schema_version": 1,
             "source": settings.source.name,
-            "source_sha256": sha256_file(settings.source),
+            # The bytes the generated tree was built from: hashing the file now
+            # would vouch for an edit saved while generation ran.
+            "source_sha256": getattr(settings, "source_sha256", None)
+            or sha256_file(settings.source),
             "sing_box_version": settings.sing_box_version,
             "host_checks_passed": not skip_host_checks,
             "clients": [client.name for client in settings.clients],
@@ -1858,23 +2302,30 @@ def generate(
         (staging / "manifest.json").write_text(
             json.dumps(manifest, indent=2) + "\n", encoding="utf-8", newline="\n"
         )
-    except Exception:
-        if staging.exists():
-            shutil.rmtree(staging)
+    except BaseException:
+        shutil.rmtree(staging, ignore_errors=True)
         raise
-    moved = carry_runtime_state(settings, target, staging, preserve_runtime)
-    try:
-        replace_generated_directory(staging, target, project_root)
-    except Exception:
-        restore_runtime_state(target, staging, moved)
-        if staging.exists():
-            shutil.rmtree(staging)
-        raise
+    moved: list[str] = []
+    with GENERATED_TREE_LOCK:
+        try:
+            carry_runtime_state(settings, target, staging, preserve_runtime, moved=moved)
+            replace_generated_directory(staging, target, project_root)
+        except BaseException:
+            # Includes an interrupted or failed carry: whatever was already moved
+            # into the new tree goes back before that tree is discarded.
+            restore_runtime_state(target, staging, moved)
+            shutil.rmtree(staging, ignore_errors=True)
+            raise
     return warnings
 
 
 def carry_runtime_state(
-    settings: Settings, target: Path, staging: Path, preserve: Sequence[str]
+    settings: Settings,
+    target: Path,
+    staging: Path,
+    preserve: Sequence[str],
+    *,
+    moved: list[str] | None = None,
 ) -> tuple[str, ...]:
     """Keep host-side runtime state that describes containers still running.
 
@@ -1885,7 +2336,9 @@ def carry_runtime_state(
     """
     from .transport_exclusion import RUNTIME_RECORD_NAME
 
-    moved: list[str] = []
+    # The caller's list is updated as each directory moves, so a failure part
+    # way through can still be undone.
+    moved = [] if moved is None else moved
     old_clients = target / "clients"
     if target.is_symlink() or not old_clients.is_dir() or old_clients.is_symlink():
         return ()
@@ -1924,8 +2377,22 @@ def replace_generated_directory(staging: Path, target: Path, project_root: Path)
     if target.exists():
         if target.is_symlink() or not target.is_dir():
             raise TunnelBoardError(f"refusing to replace unsafe generated path: {target}")
-        shutil.rmtree(target)
-    os.replace(staging, target)
+    else:
+        os.replace(staging, target)
+        return
+    # Swapped by renames: the old tree stays whole until the new one is in place,
+    # so a failure or an interruption never leaves no generated tree at all.
+    retired_root = Path(tempfile.mkdtemp(prefix=".tunnelboard-retired-", dir=staging.parent))
+    retired = retired_root / "generated"
+    try:
+        os.replace(target, retired)
+        try:
+            os.replace(staging, target)
+        except BaseException:
+            os.replace(retired, target)
+            raise
+    finally:
+        shutil.rmtree(retired_root, ignore_errors=True)
 
 
 def parse_sing_box_version(output: str) -> str:
@@ -1943,7 +2410,9 @@ def validate_host(settings: Settings, generated_config: Path) -> None:
         raise TunnelBoardError(
             f"bundled sing-box {settings.sing_box_version} is required; found {bundled_version}"
         )
-    version_result = run_process([binary, "version"], capture=True)
+    version_result = run_process(
+        [binary, "version"], capture=True, timeout=LOCAL_QUERY_TIMEOUT
+    )
     actual = parse_sing_box_version(version_result.stdout)
     if actual != settings.sing_box_version:
         raise TunnelBoardError(
@@ -1957,14 +2426,34 @@ def validate_host(settings: Settings, generated_config: Path) -> None:
         settings.tun_address.network,
         allow_active_tun=allow_active_tun,
     )
-    run_process([binary, "check", "-c", str(generated_config)], capture=True)
+    run_process(
+        [binary, "check", "-c", str(generated_config)],
+        capture=True,
+        timeout=LOCAL_QUERY_TIMEOUT,
+    )
+
+
+def interface_networks_inspectable() -> bool:
+    """Whether `local_interface_networks` can list this host's networks.
+
+    It cannot on Windows, or without `ip` on Linux or `ifconfig` on macOS; an
+    empty answer there means "not inspected", never "no networks".
+    """
+    system = platform.system()
+    if system == "Linux":
+        return shutil.which("ip") is not None
+    if system == "Darwin":
+        return shutil.which("ifconfig") is not None
+    return False
 
 
 def local_interface_networks() -> tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...]:
     system = platform.system()
     networks: list[ipaddress.IPv4Network | ipaddress.IPv6Network] = []
     if system == "Linux" and shutil.which("ip"):
-        result = run_process(["ip", "-j", "address", "show"], capture=True)
+        result = run_process(
+            ["ip", "-j", "address", "show"], capture=True, timeout=LOCAL_QUERY_TIMEOUT
+        )
         for interface in json.loads(result.stdout):
             if interface.get("ifname") == "tunnelboard0":
                 continue
@@ -1974,17 +2463,26 @@ def local_interface_networks() -> tuple[ipaddress.IPv4Network | ipaddress.IPv6Ne
                 if local is not None and prefix is not None:
                     networks.append(ipaddress.ip_interface(f"{local}/{prefix}").network)
     elif system == "Darwin" and shutil.which("ifconfig"):
-        result = run_process(["ifconfig"], capture=True)
+        result = run_process(["ifconfig"], capture=True, timeout=LOCAL_QUERY_TIMEOUT)
         interface = ""
         for line in result.stdout.splitlines():
             if line and not line[0].isspace() and ":" in line:
                 interface = line.split(":", 1)[0]
             if interface == "tunnelboard0":
                 continue
-            match = re.search(r"\binet\s+(\d+(?:\.\d+){3})\s+netmask\s+(0x[0-9a-f]+)", line, re.I)
+            # A point-to-point interface (utun) prints its peer between the local
+            # address and the netmask: "inet 10.8.0.2 --> 10.8.0.1 netmask ...".
+            match = re.search(
+                r"\binet\s+(\d+(?:\.\d+){3})(?:\s+-->\s+(\d+(?:\.\d+){3}))?"
+                r"\s+netmask\s+(0x[0-9a-f]+)",
+                line,
+                re.I,
+            )
             if match:
-                prefix = bin(int(match.group(2), 16)).count("1")
+                prefix = bin(int(match.group(3), 16)).count("1")
                 networks.append(ipaddress.ip_interface(f"{match.group(1)}/{prefix}").network)
+                if match.group(2) is not None:
+                    networks.append(ipaddress.ip_network(f"{match.group(2)}/32"))
             match6 = re.search(r"\binet6\s+([^%\s]+)(?:%\S+)?\s+prefixlen\s+(\d+)", line)
             if match6:
                 networks.append(ipaddress.ip_interface(f"{match6.group(1)}/{match6.group(2)}").network)
@@ -2005,9 +2503,18 @@ def validate_tun_collision(
             )
 
 
+# Bound for a short local query (an interface listing, a version, a check).
+LOCAL_QUERY_TIMEOUT = 60.0
+
+
 def run_process(
-    arguments: Sequence[str], *, capture: bool = False, check: bool = True
+    arguments: Sequence[str],
+    *,
+    capture: bool = False,
+    check: bool = True,
+    timeout: float | None = None,
 ) -> subprocess.CompletedProcess[str]:
+    """Run a command; `timeout` bounds it, None only for interactive or build work."""
     try:
         return subprocess.run(
             list(arguments),
@@ -2015,7 +2522,12 @@ def run_process(
             text=True,
             stdout=subprocess.PIPE if capture else None,
             stderr=subprocess.PIPE if capture else None,
+            timeout=timeout,
         )
+    except subprocess.TimeoutExpired as error:
+        raise TunnelBoardError(
+            f"command did not finish within {timeout:g} seconds: {arguments[0]}"
+        ) from error
     except FileNotFoundError as error:
         raise TunnelBoardError(f"required command not found: {arguments[0]}") from error
     except subprocess.CalledProcessError as error:
@@ -2049,18 +2561,42 @@ def run_compose(settings: Settings, client: Client, action: str) -> None:
     arguments = settings_runtime(settings).compose_command(
         f"tunnelboard-{client.name}", compose
     )
-    if action == "up":
-        prepare_openvpn_runtime_profile(settings, client)
-        arguments.extend(["up", "--detach", "--remove-orphans"])
-    elif action == "down":
+    if action == "down":
         arguments.extend(["down", "--remove-orphans"])
     else:
         raise TunnelBoardError(f"unsupported Compose action: {action}")
-    run_process(arguments)
+    run_process(arguments, timeout=runtime_command_timeout(arguments))
+
+
+def running_client_names(settings: Settings) -> tuple[str, ...]:
+    """Connections whose container is up, so generation leaves their runtime alone.
+
+    A connection whose state cannot be read is treated as running: regenerating
+    the files a live container mounts is the harm this prevents. A runtime that is
+    not available runs nothing.
+    """
+    from .containers import ContainerService
+    from .runtime import RuntimeUnavailableError
+
+    containers = ContainerService()
+    names: list[str] = []
+    for client in settings.clients:
+        try:
+            if containers.is_running(settings, client):
+                names.append(client.name)
+        except RuntimeUnavailableError:
+            return ()
+        except (OSError, TunnelBoardError):
+            names.append(client.name)
+    return tuple(names)
 
 
 def command_gen(settings: Settings, skip_host_checks: bool) -> None:
-    warnings = generate(settings, skip_host_checks=skip_host_checks)
+    warnings = generate(
+        settings,
+        skip_host_checks=skip_host_checks,
+        preserve_runtime=running_client_names(settings),
+    )
     print(_cli_text("cli.generated", path=str(settings.source.parent / "generated")))
     if skip_host_checks:
         print(_cli_text("cli.host_checks_skipped"))
@@ -2069,13 +2605,28 @@ def command_gen(settings: Settings, skip_host_checks: bool) -> None:
 
 
 def command_up(settings: Settings, names: Sequence[str]) -> None:
+    """Start connections through the same path as the application.
+
+    The image is built or verified first, the runtime configuration (including
+    the endpoints the kill switch needs) is prepared, and Compose never pulls.
+    Connections already running keep the runtime files their containers mount.
+    """
+    from .build import ensure_image
+    from .containers import ContainerService
+
     clients = selected_clients(settings, names)
-    warnings = generate(settings, skip_host_checks=False)
+    warnings = generate(
+        settings,
+        skip_host_checks=False,
+        preserve_runtime=running_client_names(settings),
+    )
     for warning in warnings:
         print(_cli_warning(warning), file=sys.stderr)
+    containers = ContainerService()
     for client in clients:
         print(_cli_text("cli.connection_starting", name=client.name))
-        run_compose(settings, client, "up")
+        ensure_image(settings, client, paths=DEFAULT_PATHS)
+        containers.start(settings, client)
         complete_sign_in(settings, client)
 
 
@@ -2237,21 +2788,29 @@ def socket_reachable(host: str, port: int, timeout: float = 1.0) -> bool:
 def container_state(client: Client, runtime: RuntimeAdapter | None = None) -> str:
     try:
         runtime = runtime or resolve_runtime("auto")
+        arguments = runtime.inspect_command(f"tunnelboard-{client.name}")
         result = run_process(
-            runtime.inspect_command(f"tunnelboard-{client.name}"),
+            arguments,
             capture=True,
             check=False,
+            timeout=runtime_command_timeout(arguments),
         )
     except TunnelBoardError as error:
         return str(error)
     if result.returncode != 0:
         return "not_created"
-    try:
-        state = json.loads(result.stdout)
-    except json.JSONDecodeError:
+    # Imported here: the container service depends on this module.
+    from .containers import parse_inspection
+
+    # The composite inspect output nests the runtime state under "state".
+    state, _image, _labels = parse_inspection(result.stdout)
+    if not isinstance(state, dict) or not state:
         return "unknown"
-    status = state.get("Status", "unknown")
-    health = state.get("Health", {}).get("Status")
+    status = state.get("Status")
+    if not isinstance(status, str) or not status:
+        return "unknown"
+    health = state.get("Health")
+    health = health.get("Status") if isinstance(health, dict) else None
     return f"{status}, health={health}" if health else status
 
 
@@ -2273,7 +2832,9 @@ def tun_interface_state(*, system: str | None = None) -> str:
             else ["ip", "link", "show", "tunnelboard0"]
         )
         try:
-            result = run_process(command, capture=True, check=False)
+            result = run_process(
+                command, capture=True, check=False, timeout=LOCAL_QUERY_TIMEOUT
+            )
         except TunnelBoardError:
             return "inspection_unavailable"
         return "present" if result.returncode == 0 else "absent"
@@ -2315,6 +2876,10 @@ def command_status(settings: Settings) -> None:
             state=_cli_value(provider.state),
         )
     )
+    # One adapter and the configured runtime for every connection: a fresh adapter
+    # per client resolved the runtime again each time, and a missing runtime fell
+    # back to "auto" instead of the configured preference.
+    adapter = _tunnel_adapter()
     for client in settings.clients:
         reachable = socks5_reachable("127.0.0.1", client.socks_port)
         print(
@@ -2322,12 +2887,18 @@ def command_status(settings: Settings) -> None:
                 "cli.status_connection",
                 name=client.name,
                 driver=client.driver,
-                container=_cli_container_state(container_state(client, runtime)),
+                container=_cli_container_state(
+                    container_state(client, runtime) if runtime is not None else "unknown"
+                ),
                 port=client.socks_port,
                 endpoint=_cli_value("reachable" if reachable else "unreachable"),
             )
         )
-        status = _tunnel_adapter().status(settings, client)
+        status = (
+            adapter.status(settings, client, runtime=runtime)
+            if runtime is not None
+            else adapter.status(settings, client)
+        )
         if status.observation is None:
             print(
                 _cli_text(
@@ -2542,10 +3113,11 @@ def command_driver_capabilities(kind: str) -> None:
 
 def command_host_tun(settings: Settings) -> None:
     info = host_tun_provider(settings).inspect()
+    document = info.to_dict()
     print(
         _cli_text(
             "cli.host_tun_provider",
-            label=_cli_text(f"host_tun.{info.kind.replace('-', '_')}.label"),
+            label=_cli_text(document["label_code"]),
             kind=info.kind,
         )
     )
@@ -2553,7 +3125,7 @@ def command_host_tun(settings: Settings) -> None:
         _cli_text(
             "cli.host_tun_state",
             state=info.state,
-            detail=_cli_text("host_tun.state." + info.state),
+            detail=_cli_text(document["message_code"]),
         )
     )
     print(
@@ -2580,8 +3152,8 @@ def command_host_tun(settings: Settings) -> None:
             else _cli_text("cli.no"),
         )
     )
-    if info.remediation:
-        print(_cli_text("cli.next_step", detail=_cli_text("host_tun.remediation")))
+    if document["remediation_code"]:
+        print(_cli_text("cli.next_step", detail=_cli_text(document["remediation_code"])))
     warning_code = info.details.get("resolver_warning_code")
     if isinstance(warning_code, str):
         print(_cli_text("cli.warning_indented", detail=_cli_text(warning_code)))
@@ -2649,7 +3221,9 @@ def command_shell(settings: Settings, name: str) -> None:
         interactive=sys.stdin.isatty() and sys.stdout.isatty(),
     )
     try:
-        run_process(arguments)
+        # The shell's exit status is the operator's last command, not a
+        # TunnelBoard failure.
+        run_process(arguments, check=False)
     finally:
         containers.remove_diagnostic_container(settings, container)
 
@@ -2659,6 +3233,47 @@ def dns_query_via_socks(client: Client, hostname: str, query_type: int) -> tuple
         raise TunnelBoardError(f"client {client.name} has no internal DNS server")
     return dns_query_via_socks_endpoint(
         client.socks_port, client.internal_dns, hostname, query_type
+    )
+
+
+def _test_dns(client: Client, target: str, hostname: str, failures: list[str]) -> list[str]:
+    """Resolve one name through the client's internal DNS and print the answer."""
+    addresses: list[str] = []
+    aliases: list[str] = []
+    for query_type in (1, 28):
+        try:
+            found, found_aliases = dns_query_via_socks(client, hostname, query_type)
+            addresses.extend(found)
+            aliases.extend(found_aliases)
+        except (TunnelBoardError, OSError) as error:
+            # A socket timeout is a failed check, not the end of the run.
+            failures.append(f"{target} DNS: {error}")
+    addresses = list(dict.fromkeys(addresses))
+    aliases = list(dict.fromkeys(aliases))
+    print(
+        _cli_text(
+            "cli.test_dns",
+            target=target,
+            addresses=", ".join(addresses) if addresses else _cli_text("cli.no_addresses"),
+            aliases=", ".join(aliases) if aliases else "-",
+        )
+    )
+    return addresses
+
+
+def _test_tcp(client: Client, target: str, host: str, port: int) -> None:
+    started = time.monotonic()
+    with socks5_connect(client.socks_port, host, port):
+        elapsed_ms = (time.monotonic() - started) * 1000
+    print(
+        _cli_text(
+            "cli.test_tcp",
+            target=target,
+            address=host,
+            port=port,
+            name=client.name,
+            milliseconds=round(elapsed_ms),
+        )
     )
 
 
@@ -2674,92 +3289,33 @@ def command_test(settings: Settings, name: str) -> None:
     for hostname in client.test_hosts:
         if hostname in database_hosts:
             continue
-        addresses: list[str] = []
-        aliases: list[str] = []
-        for query_type in (1, 28):
-            try:
-                found, found_aliases = dns_query_via_socks(client, hostname, query_type)
-                addresses.extend(found)
-                aliases.extend(found_aliases)
-            except TunnelBoardError as error:
-                failures.append(f"{hostname} DNS: {error}")
-        addresses = list(dict.fromkeys(addresses))
-        aliases = list(dict.fromkeys(aliases))
-        print(
-            _cli_text(
-                "cli.test_dns",
-                target=hostname,
-                addresses=", ".join(addresses)
-                if addresses
-                else _cli_text("cli.no_addresses"),
-                aliases=", ".join(aliases) if aliases else "-",
-            )
-        )
-        if not addresses:
+        if not client.internal_dns:
+            print(_cli_text("cli.test_dns_not_checked", target=hostname))
+            continue
+        if not _test_dns(client, hostname, hostname, failures):
             failures.append(f"{hostname}: internal DNS returned no A or AAAA address")
     for database in client.databases:
-        addresses: list[str]
-        if is_ip_address(database.host):
+        if is_ip_address(database.host) or not client.internal_dns:
+            # Without an internal DNS server the name is handed to the SOCKS5
+            # endpoint, which resolves it inside the tunnel.
+            if not is_ip_address(database.host):
+                print(_cli_text("cli.test_dns_not_checked", target=database.name))
             addresses = [database.host]
         else:
-            addresses = []
-            aliases: list[str] = []
-            for query_type in (1, 28):
-                try:
-                    found, found_aliases = dns_query_via_socks(client, database.host, query_type)
-                    addresses.extend(found)
-                    aliases.extend(found_aliases)
-                except TunnelBoardError as error:
-                    failures.append(f"{database.name} DNS: {error}")
-            addresses = list(dict.fromkeys(addresses))
-            aliases = list(dict.fromkeys(aliases))
-            print(
-                _cli_text(
-                    "cli.test_dns",
-                    target=database.name,
-                    addresses=", ".join(addresses)
-                    if addresses
-                    else _cli_text("cli.no_addresses"),
-                    aliases=", ".join(aliases) if aliases else "-",
-                )
-            )
+            addresses = _test_dns(client, database.name, database.host, failures)
         connected = False
         for address in addresses:
             try:
-                started = time.monotonic()
-                with socks5_connect(client.socks_port, address, database.port):
-                    elapsed_ms = (time.monotonic() - started) * 1000
-                print(
-                    _cli_text(
-                        "cli.test_tcp",
-                        target=database.name,
-                        address=address,
-                        port=database.port,
-                        name=client.name,
-                        milliseconds=round(elapsed_ms),
-                    )
-                )
+                _test_tcp(client, database.name, address, database.port)
                 connected = True
                 break
             except (OSError, TunnelBoardError) as error:
                 failures.append(f"{database.name} TCP {address}:{database.port}: {error}")
         if not connected and not addresses:
             failures.append(f"{database.name}: no address available for TCP test")
-    for service in client.services:
+    for service in getattr(client, "services", ()):
         try:
-            started = time.monotonic()
-            with socks5_connect(client.socks_port, service.host, service.port):
-                elapsed_ms = (time.monotonic() - started) * 1000
-            print(
-                _cli_text(
-                    "cli.test_tcp",
-                    target=service.name,
-                    address=service.host,
-                    port=service.port,
-                    name=client.name,
-                    milliseconds=round(elapsed_ms),
-                )
-            )
+            _test_tcp(client, service.name, service.host, service.port)
         except (OSError, TunnelBoardError):
             failures.append(f"{service.id}: service TCP test failed")
     if failures:

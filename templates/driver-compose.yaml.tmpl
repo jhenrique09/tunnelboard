@@ -3,6 +3,8 @@ name: tunnelboard-$client_name
 services:
   tunnel:
     image: $driver_image
+    # Driver images are built or imported locally and never pulled.
+    pull_policy: never
     container_name: tunnelboard-$client_name
     hostname: $container_hostname
     environment:
@@ -38,4 +40,7 @@ $state_volume_mount
       start_period: 30s
       retries: 3
     restart: "on-failure:3"
+    # The agent restores DNS, unloads the kill switch and stops the vendor
+    # client on SIGTERM, which can take about 35 seconds.
+    stop_grace_period: 40s
 $state_volume_definition

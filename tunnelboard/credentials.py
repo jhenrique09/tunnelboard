@@ -22,6 +22,7 @@ from enum import Enum
 from typing import Protocol
 
 from .errors import TunnelBoardError
+from .localization import Message
 
 
 SERVICE_NAME = "app.tunnelboard.credentials"
@@ -66,7 +67,10 @@ class CredentialStoreError(TunnelBoardError):
         self.outcome = outcome
         self.operation = operation
         self.reference_hint = _reference_hint(reference)
-        super().__init__(f"credential store {outcome.value} during {operation}")
+        super().__init__(
+            f"credential store {outcome.value} during {operation}",
+            operator_message=Message(f"error.credential_store.{outcome.value}", {}),
+        )
 
     def __repr__(self) -> str:
         return (
@@ -267,12 +271,24 @@ class SystemCredentialStore:
             with self._lock:
                 backend.delete_password(SERVICE_NAME, reference)
         except Exception as error:
-            if type(error).__name__ == "PasswordDeleteError":
+            # The macOS backend raises PasswordDeleteError for any failure, not
+            # only for a missing item, so absence is confirmed with a read.
+            if type(error).__name__ == "PasswordDeleteError" and self._absent(
+                backend, reference
+            ):
                 self._readiness = CredentialStoreReadiness.AVAILABLE
                 return
             self._readiness = _classify_backend_error(error)
             raise CredentialStoreError(self._readiness, "delete", reference) from error
         self._readiness = CredentialStoreReadiness.AVAILABLE
+
+
+    def _absent(self, backend: object, reference: str) -> bool:
+        try:
+            with self._lock:
+                return backend.get_password(SERVICE_NAME, reference) is None
+        except Exception:
+            return False
 
 
 class MemoryCredentialStore:

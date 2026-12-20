@@ -133,6 +133,31 @@ class EmbeddedImagesTestCase(unittest.TestCase):
         self.assertEqual(record["origin"], "bundled_release")
         self.assertEqual(record["release_version"], "1.2.3")
 
+    def test_a_classic_store_configuration_digest_is_accepted_when_the_release_names_it(self):
+        config_id = "sha256:" + "c" * 64
+        self.catalogue["images"][0]["config_image_id"] = config_id
+        self.paths.driver_images_manifest.write_text(
+            json.dumps(self.catalogue), encoding="utf-8"
+        )
+        # Podman spells the same digest without its prefix.
+        _commands, runner = self.runner(image_id="c" * 64)
+
+        entry = import_embedded_image(
+            "openvpn", self.paths, self.runtime, runner, self.store, catalogue=self.catalogue
+        )
+
+        self.assertEqual(entry.accepted_image_ids, (IMAGE_ID, config_id))
+        self.assertEqual(self.store.entry("openvpn")["image_id"], config_id)
+
+        del self.catalogue["images"][0]["config_image_id"]
+        self.paths.driver_images_manifest.write_text(
+            json.dumps(self.catalogue), encoding="utf-8"
+        )
+        with self.assertRaisesRegex(TunnelBoardError, "does not match"):
+            import_embedded_image(
+                "openvpn", self.paths, self.runtime, runner, self.store, catalogue=self.catalogue
+            )
+
     def test_one_load_imports_and_verifies_every_image_in_the_archive(self):
         commands, runner = self.runner()
 

@@ -1,6 +1,6 @@
 {
   "sing_box": {
-    "tun_address": "172.19.0.1/30",
+    "tun_address": "172.16.255.253/30",
     "tun_mtu": 1500,
     "public_dns": "https://1.1.1.1/dns-query",
     "clash_api": "127.0.0.1:9090",

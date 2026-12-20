@@ -12,6 +12,7 @@ from tunnelboard.group_operations import ConnectionGroupCoordinator
 from tunnelboard.organization import ConnectionOrganizationService
 from tunnelboard.storage import ConfigRepository
 from tunnelboard.connection_archives import ConnectionArchiveService
+from tunnelboard.localization import Message
 from tunnelboard.credentials import MemoryCredentialStore
 from tunnelboard.clients import ClientFileStore, ClientImport, ClientService
 
@@ -111,6 +112,22 @@ class ConnectionOrganizationTest(unittest.TestCase):
         self.assertTrue(restored["favorite"])
         self.assertEqual(restored["group"], "Development")
 
+    def test_export_skips_hidden_files_and_reports_missing_credentials(self):
+        document = json.loads(self.path.read_text(encoding="utf-8"))
+        document["clients"][0]["credential_ref"] = "vpn_" + "a" * 32
+        self.path.write_text(json.dumps(document), encoding="utf-8")
+        bundle = Path(self.temporary.name) / "clients/customer-a"
+        bundle.mkdir(parents=True)
+        (bundle / ".DS_Store").write_bytes(b"finder")
+        (bundle / "ca.crt").write_bytes(b"certificate")
+        archive = ConnectionArchiveService(
+            ConfigRepository(self.path), Path(self.temporary.name) / "clients", MemoryCredentialStore()
+        )
+        exported = archive.export(("customer-a",), True)
+        self.assertEqual(exported["omitted_credentials"], ["customer-a"])
+        parsed = archive.parse(exported["content"].encode("utf-8"))
+        self.assertEqual([name for name, _content in parsed.connections[0].files], ["ca.crt"])
+
     def test_import_reuses_an_existing_group_spelling(self):
         revision = self.service.snapshot()["revision"]
         self.service.assign_group("customer-a", "Development", revision)
@@ -160,7 +177,13 @@ class ConnectionGroupCoordinatorTest(unittest.TestCase):
         def restart(_settings, member, _update):
             calls.append(member.name)
             if member.name == "customer-a":
-                raise TunnelBoardError("authentication challenge expired")
+                raise TunnelBoardError(
+                    "the sign-in was not completed",
+                    operator_message=Message("driver.error.auth_timeout", {}),
+                )
+            if member.name == "customer-c":
+                # Classified by its code, not by words in its text.
+                raise TunnelBoardError("could not cancel the expired container")
 
         coordinator = ConnectionGroupCoordinator(
             start=lambda *_args: None,
@@ -168,11 +191,28 @@ class ConnectionGroupCoordinatorTest(unittest.TestCase):
             restart=restart,
             cleanup=lambda *_args: None,
         )
-        members = [type("Member", (), {"name": name})() for name in ("customer-a", "customer-b")]
+        members = [type("Member", (), {"name": name})() for name in ("customer-a", "customer-b", "customer-c")]
         result = coordinator.run(None, members, "restart", lambda *_args: None)
-        self.assertEqual(calls, ["customer-a", "customer-b"])
+        self.assertEqual(calls, ["customer-a", "customer-b", "customer-c"])
         self.assertEqual(result["counts"]["authentication_cancelled"], 1)
         self.assertEqual(result["counts"]["succeeded"], 1)
+        self.assertEqual(result["counts"]["failed"], 1)
+
+    def test_members_already_in_the_requested_state_are_skipped(self):
+        calls = []
+        coordinator = ConnectionGroupCoordinator(
+            start=lambda _settings, member, _update: calls.append(("start", member.name)),
+            stop=lambda _settings, member: calls.append(("stop", member.name)),
+            restart=lambda *_args: None,
+            cleanup=lambda *_args: None,
+            running=lambda _settings, _members: ("customer-a",),
+        )
+        members = [type("Member", (), {"name": name})() for name in ("customer-a", "customer-b")]
+        started = coordinator.run(None, members, "start", lambda *_args: None)
+        stopped = coordinator.run(None, members, "stop", lambda *_args: None)
+        self.assertEqual(calls, [("start", "customer-b"), ("stop", "customer-a")])
+        self.assertEqual(started["counts"]["skipped"], 1)
+        self.assertEqual(stopped["counts"]["skipped"], 1)
 
     def test_results_are_bounded_without_losing_aggregate_counts(self):
         coordinator = ConnectionGroupCoordinator(

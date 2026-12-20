@@ -16,6 +16,7 @@ rebuild rather than an outage, so there is no reason to be lenient about it.
 from __future__ import annotations
 
 import subprocess
+import threading
 from pathlib import Path
 from typing import Callable, Sequence
 
@@ -32,6 +33,7 @@ from .drivers import (
 from .errors import TunnelBoardError
 from .images import ImageTrust, inspect_image_id, record_store
 from .images import verify as verify_image
+from .runtime import RUNTIME_QUERY_TIMEOUT, RuntimeAdapter
 
 
 Runner = Callable[[Sequence[str]], subprocess.CompletedProcess[str]]
@@ -39,7 +41,9 @@ Progress = Callable[..., None]
 BUILD_TIMEOUT = 3600.0
 
 
-def build_runner(timeout: float = BUILD_TIMEOUT) -> Runner:
+def build_runner(
+    timeout: float = BUILD_TIMEOUT, *, timeout_message: str = "the image build timed out"
+) -> Runner:
     """Run a build. Long, but bounded: an image build is not an unbounded wait."""
 
     def run(arguments: Sequence[str]) -> subprocess.CompletedProcess[str]:
@@ -53,13 +57,19 @@ def build_runner(timeout: float = BUILD_TIMEOUT) -> Runner:
                 timeout=timeout,
             )
         except subprocess.TimeoutExpired:
-            return subprocess.CompletedProcess(
-                list(arguments), 124, "", "the image build timed out"
-            )
+            return subprocess.CompletedProcess(list(arguments), 124, "", timeout_message)
         except OSError as error:
             return subprocess.CompletedProcess(list(arguments), 127, "", str(error))
 
     return run
+
+
+def inspect_runner() -> Runner:
+    """Run an image inspection, bounded like any other runtime query."""
+    return build_runner(
+        RUNTIME_QUERY_TIMEOUT,
+        timeout_message="the container runtime did not answer an image inspection",
+    )
 
 
 def image_trust(
@@ -68,14 +78,22 @@ def image_trust(
     runner: Runner | None = None,
     *,
     paths: ApplicationPaths | None = None,
+    runtime: RuntimeAdapter | None = None,
 ) -> ImageTrust:
-    """Ask whether this image is the one this machine built or the release carries."""
+    """Ask whether this image is the one this machine built or the release carries.
+
+    `runtime` is the runtime the caller already resolved for this operation;
+    resolving it costs several runtime processes, so an operation does it once.
+    """
     store = record_store(settings.source.parent)
     reference = local_image_reference(driver.kind)
-    runtime = None
-    try:
-        runtime = settings_runtime(settings)
-    except TunnelBoardError:
+    runner = runner or inspect_runner()
+    if runtime is None:
+        try:
+            runtime = settings_runtime(settings)
+        except TunnelBoardError:
+            runtime = None
+    if runtime is None:
         current = verify_image(driver.kind, reference, store)
     else:
         current = verify_image(
@@ -83,7 +101,7 @@ def image_trust(
             reference,
             store,
             runtime,
-            runner or build_runner(),
+            runner,
         )
     if paths is not None and paths.bundled:
         from .embedded_images import parse_catalogue
@@ -92,13 +110,14 @@ def image_trust(
         if entry is not None:
             record = store.entry(driver.kind)
             present = (
-                inspect_image_id(runtime, runner or build_runner(), reference)
+                inspect_image_id(runtime, runner, reference)
                 if runtime is not None
                 else None
             )
+            accepted = entry.accepted_image_ids
             provenance_matches = bool(
                 record
-                and record.get("image_id") == entry.image_id
+                and record.get("image_id") in accepted
                 and record.get("origin") == "bundled_release"
                 # The desktop version identifies the app, not the image. An
                 # app-only release can legitimately carry the exact same verified
@@ -107,18 +126,18 @@ def image_trust(
             )
             state = (
                 "trusted"
-                if present == entry.image_id and provenance_matches
+                if present in accepted and provenance_matches
                 else "absent"
                 if present is None and record is not None
                 else "unbuilt"
-                if present in {None, entry.image_id}
+                if present is None or present in accepted
                 else "replaced"
             )
             return ImageTrust(
                 driver.kind,
                 state,
                 reference,
-                entry.image_id,
+                present if present in accepted else entry.image_id,
                 record.get("built_at") if record else None,
                 origin="bundled_release",
                 release_version=entry.release_version,
@@ -126,7 +145,24 @@ def image_trust(
     return current
 
 
+# One image preparation at a time in this process: two concurrent starts would
+# otherwise build or import the shared base and retag it under each other.
+_ENSURE_IMAGE_LOCK = threading.RLock()
+
+
 def ensure_image(
+    settings: Settings,
+    client: Client,
+    update: Progress | None = None,
+    *,
+    runner: Runner | None = None,
+    paths: ApplicationPaths | None = None,
+) -> ImageTrust:
+    with _ENSURE_IMAGE_LOCK:
+        return _ensure_image(settings, client, update, runner=runner, paths=paths)
+
+
+def _ensure_image(
     settings: Settings,
     client: Client,
     update: Progress | None = None,
@@ -153,9 +189,20 @@ def ensure_image(
     if driver.image_path is None:  # pragma: no cover - every driver builds one today
         return image_trust(settings, driver, runner, paths=paths)
 
+    # Inspections are bounded like runtime queries; only a build or an import
+    # gets the long build timeout. A caller-supplied runner serves both.
+    trust_runner = runner or inspect_runner()
     runner = runner or build_runner()
-    current = image_trust(settings, driver, runner, paths=paths)
-    diagnostics = image_trust(settings, DIAGNOSTICS_IMAGE, runner, paths=paths)
+    try:
+        resolved: RuntimeAdapter | None = settings_runtime(settings)
+    except TunnelBoardError:
+        resolved = None
+
+    def trust(image: LocalImage) -> ImageTrust:
+        return image_trust(settings, image, trust_runner, paths=paths, runtime=resolved)
+
+    current = trust(driver)
+    diagnostics = trust(DIAGNOSTICS_IMAGE)
     if current.trusted and diagnostics.trusted:
         return current
 
@@ -170,22 +217,23 @@ def ensure_image(
 
         # The release carries every image in one archive, so this explicit action
         # imports and verifies all of them, the diagnostics image included.
-        runtime = settings_runtime(settings)
+        runtime = resolved or settings_runtime(settings)
+        resolved = runtime
         import_embedded_image(
             driver.kind,
             paths,
             runtime,
             runner,
-            record_store(paths.data_root),
+            # The store beside the configuration in use, which every verification
+            # reads; the AppData store differs when --config points elsewhere.
+            record_store(settings.source.parent),
         )
-        imported = image_trust(settings, driver, runner, paths=paths)
+        imported = trust(driver)
         if not imported.trusted or imported.origin != "bundled_release":
             raise TunnelBoardError(
                 f"the bundled {driver.kind} image was imported but cannot be verified"
             )
-        imported_diagnostics = image_trust(
-            settings, DIAGNOSTICS_IMAGE, runner, paths=paths
-        )
+        imported_diagnostics = trust(DIAGNOSTICS_IMAGE)
         if not imported_diagnostics.trusted:
             raise TunnelBoardError(
                 "the bundled diagnostics image was imported but cannot be verified"
@@ -200,21 +248,37 @@ def ensure_image(
             "operation.image.building",
             {"driver": driver.label},
         )
-    runtime = settings_runtime(settings)
+    runtime = resolved or settings_runtime(settings)
+    resolved = runtime
     store = record_store(settings.source.parent)
     # One base for both. Rebuilding it can produce a new base when the distribution
     # moved, which makes an image built on the old one stale, so trust is asked
     # again after the base build rather than reused from before it.
-    base = build_base_image(runtime, runner, store=store)
-    if not image_trust(settings, driver, runner, paths=paths).trusted:
+    try:
+        base = build_base_image(runtime, runner, store=store)
+    except (TunnelBoardError, OSError, subprocess.SubprocessError):
+        if not current.trusted:
+            raise
+        # Only the diagnostics image was missing. A failed base build records
+        # nothing, so the trusted driver image is still current and starts.
+        if update is not None:
+            update(
+                "diagnostics_unavailable",
+                "operation.image.diagnostics_unavailable",
+                {},
+            )
+        return current
+    if not trust(driver).trusted:
         build_local_image(driver, runtime, runner, store=store, base=base)
-    rebuilt = image_trust(settings, driver, runner, paths=paths)
+    rebuilt = trust(driver)
     if not rebuilt.trusted:
         raise TunnelBoardError(
             f"the {driver.kind} image was built but still cannot be verified: "
             f"{rebuilt.reason}"
         )
-    if not _prepare_checkout_diagnostics(settings, runtime, runner, store, base, paths):
+    if not _prepare_checkout_diagnostics(
+        settings, runtime, runner, store, base, paths, trust_runner
+    ):
         if update is not None:
             update(
                 "diagnostics_unavailable",
@@ -231,16 +295,26 @@ def _prepare_checkout_diagnostics(
     store,
     base,
     paths: ApplicationPaths | None,
+    trust_runner: Runner | None = None,
 ) -> bool:
     """Build the checkout's diagnostics image if needed; report whether it is trusted.
 
     Only build failures are absorbed here. The diagnostics image is never trusted
     unless it verifies, so a failure leaves it unavailable rather than unverified.
     """
-    if image_trust(settings, DIAGNOSTICS_IMAGE, runner, paths=paths).trusted:
+    def trusted() -> bool:
+        return image_trust(
+            settings,
+            DIAGNOSTICS_IMAGE,
+            trust_runner or runner,
+            paths=paths,
+            runtime=runtime,
+        ).trusted
+
+    if trusted():
         return True
     try:
         build_local_image(DIAGNOSTICS_IMAGE, runtime, runner, store=store, base=base)
     except (TunnelBoardError, OSError, subprocess.SubprocessError):
         return False
-    return image_trust(settings, DIAGNOSTICS_IMAGE, runner, paths=paths).trusted
+    return trusted()
