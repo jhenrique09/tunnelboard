@@ -17,7 +17,8 @@ tunnel needs `NET_ADMIN` and nothing else.
 
 | Component | Why it is here |
 | --- | --- |
-| `openvpn` | The client, from the distribution's own suite |
+| `openvpn` 2.7.10 | The client, built from the upstream release with a verified checksum and signature; only the stripped executable ships |
+| `libssl3t64`, `liblzo2-2`, `liblz4-1`, `libcap-ng0` | The libraries it links, from the base suite |
 | plugin wheel | Built offline in the builder stage |
 | shared base | Ubuntu 26.04, `python3`, `tini` (reaps whatever the client leaves behind), `nftables` for the default-deny policy, `iproute2`, `ca-certificates` for profiles that verify the gateway against public roots, `tzdata`, the contract and the agent; see `../base/` |
 
@@ -47,10 +48,44 @@ That works as-is; nothing has to be filled in first. The build passes only the
 overrides `digests.lock` actually sets, and records what it produced so the host can
 tell a driver that was never built from one that is ready.
 
-Pinning the exact package version is available there, and pinning the distribution
-image in `../base/digests.lock`, but neither is required. For a published image it would be worth the cost; for one
-built on the machine that runs it, freezing the base means deliberately building on
-an Ubuntu that no longer carries this week's security fixes.
+OpenVPN is compiled from the release tarball by the shared recipe in
+`../base/openvpn-source/`. The build requires both the tarball's SHA-256 and a good
+signature from the OpenVPN security key committed beside the recipe; either failure
+stops the build. Overriding `OPENVPN_VERSION` in `digests.lock` requires overriding
+`OPENVPN_SHA256` with it. The primary key expires on 2027-02-07 and has to be
+refreshed from `https://swupdate.openvpn.net/community/keys/security.key.asc` before
+then.
+
+The configure step keeps LZO and LZ4, so compressed traffic a gateway still sends can
+be decoded, and turns off data channel offload, plugins, PAM, and the default
+`dns-updown` script. Without offload the tunnel is always the `/dev/net/tun` interface
+the kill switch and the endpoint are validated against, even on a kernel that has the
+`ovpn` module.
+
+Pinning the distribution image in `../base/digests.lock` is available but not
+required. For a published image it would be worth the cost; for one built on the
+machine that runs it, freezing the base means deliberately building on an Ubuntu that
+no longer carries this week's security fixes.
+
+## Profiles that change on OpenVPN 2.7
+
+Reviewed on 2026-12-20 against 2.7.10. The driver accepted the same profiles on the
+2.6 package before this upgrade; these behave differently now:
+
+- `secret` (static key mode) is refused unless the profile also sets
+  `allow-deprecated-insecure-static-crypto`. The driver does not add it.
+- `no-replay` is a fatal error.
+- Compression is decoded but never applied on send, and `allow-compression yes` now
+  means `asym`.
+- Only the first eligible pushed `dns server` group reaches the DNS hook. Servers that
+  use DNS over TLS or HTTPS, `dnssec` other than `no`, or a port other than 53 are
+  skipped, so a gateway that pushes only such servers leaves the container resolver
+  unchanged.
+- `static-challenge` gained the `concat` format, which the driver now answers.
+- Certificates with a NUL byte in a name or a serial number longer than 40 bytes are
+  rejected.
+- PKCS#11 is not built in. It could not work before either, because the profile
+  filter drops `pkcs11-providers`.
 
 ## What the driver changes about an imported profile
 
@@ -62,8 +97,8 @@ line by line: what is dropped stays in the file as a comment.
 - `daemon`, `log`, `status`, every `management-*`: the driver supervises the process
   and owns the control channel.
 - `up`, `down`, `tls-verify`, `client-connect`, `script-security`, OpenVPN 2.7's
-  `dns-updown`, and the rest of the imported script hooks: a profile that arrives from outside must not be able to run
-  a program. The derived profile enables only the image-owned `tunnelboard-dns-hook`,
+  `dns-updown`, and the rest of the imported script hooks: a profile that arrives
+  from outside must not be able to run a program. The derived profile enables only the image-owned `tunnelboard-dns-hook`,
   which validates DNS addresses exposed by OpenVPN and changes only the isolated
   container resolver. Compose mounts that file from the private generated tree as
   the sole writable path outside the runtime `tmpfs`; the image root remains

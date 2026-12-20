@@ -17,6 +17,11 @@ It has no vendor client, no entry point and no health check, and it is never sta
 on its own. Each driver image adds its vendor client, its plugin wheel, its labels,
 its entry point and its health check.
 
+`openvpn-source/` is not part of this image. It holds the builder-stage recipe that
+compiles OpenVPN 2 from a release tarball, with the release signing key, for the
+driver images that build OpenVPN themselves. It lives here because every driver
+image's source fingerprint already covers this directory.
+
 ## How it is built and trusted
 
 The host builds it before any driver, in the same build path:

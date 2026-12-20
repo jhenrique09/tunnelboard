@@ -443,6 +443,36 @@ class DependencyDirectionTest(unittest.TestCase):
             with self.subTest(forbidden=forbidden):
                 self.assertNotIn(forbidden, lowered)
 
+    def test_openvpn_image_builds_verified_upstream_source_without_azure_patches(self):
+        dockerfile = (ROOT / "drivers/images/openvpn/Dockerfile").read_text(encoding="utf-8")
+        builder, runtime = dockerfile.split(" AS runtime", 1)
+        self.assertRegex(builder, r"\nARG OPENVPN_VERSION=\d+\.\d+\.\d+\n")
+        self.assertRegex(builder, r"\nARG OPENVPN_SHA256=[0-9a-f]{64}\n")
+        self.assertIn("COPY images/base/openvpn-source/ /src/openvpn-source/", builder)
+        self.assertIn('openvpn-source.sh fetch \\\n      "${OPENVPN_VERSION}" "${OPENVPN_SHA256}"', builder)
+        for flag in ("--disable-dco", "--disable-plugins", "--disable-dns-updown-by-default"):
+            with self.subTest(flag=flag):
+                self.assertIn(flag, builder)
+        # Compression stays decodable: the 2.6 package this replaced had both.
+        self.assertNotIn("--disable-lz4", builder)
+        self.assertNotIn("--disable-lzo", builder)
+        self.assertNotIn("images/azure/patches", dockerfile)
+        self.assertNotIn("patch -p1", dockerfile)
+        self.assertIn("COPY --from=builder /opt/openvpn/sbin/openvpn /usr/sbin/openvpn", runtime)
+        self.assertNotIn('"openvpn${', runtime)
+
+    def test_openvpn_source_recipe_requires_checksum_and_release_signature(self):
+        recipe_dir = ROOT / "drivers/images/base/openvpn-source"
+        recipe = (recipe_dir / "openvpn-source.sh").read_text(encoding="utf-8")
+        self.assertIn("sha256sum --check --strict -", recipe)
+        self.assertIn("gpgv --status-fd 3", recipe)
+        self.assertIn("OPENVPN_SIGNING_KEY=F554A3687412CFFEBDEFE0A312F5F7B42F2B01E7", recipe)
+        self.assertIn('VALIDSIG .* ${OPENVPN_SIGNING_KEY}', recipe)
+        self.assertIn("--proto '=https'", recipe)
+        self.assertNotIn("if [ -n", recipe)
+        key = (recipe_dir / "openvpn-security-key.asc").read_text(encoding="utf-8")
+        self.assertTrue(key.startswith("-----BEGIN PGP PUBLIC KEY BLOCK-----"))
+
     def test_azure_image_enlarges_every_entra_credential_buffer(self):
         image = ROOT / "drivers/images/azure"
         patches = "\n".join(

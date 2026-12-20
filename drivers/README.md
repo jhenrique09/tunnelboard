@@ -79,9 +79,12 @@ dependency upgrade. Measured for `linux/arm64`:
 The `fortinet` path on `pppd` 2.5 has not been validated against a live gateway yet;
 that is part of the owner's acceptance for this move.
 
+The `openvpn` driver no longer installs that package: it builds the latest upstream
+release from verified source, as described in `images/openvpn/`.
+
 | Driver | Client | Auth methods | Image |
 | --- | --- | --- | --- |
-| `openvpn` | OpenVPN 2, over the client's own management interface | password, certificate, otp | `images/openvpn/` |
+| `openvpn` | OpenVPN 2.7.10 built from source, over the client's own management interface | password, certificate, otp | `images/openvpn/` |
 | `fortinet` | `openfortivpn` 1.24.2 built from source, with `pppd` | password, otp, saml | `images/fortinet/` |
 | `pangolin` | Official Pangolin CLI 0.24.3, release assets verified by SHA-256 | device | `images/pangolin/` |
 | `azure` | Released OpenVPN 2.7.6 with Entra credential buffers patched | oidc | `images/azure/` |
