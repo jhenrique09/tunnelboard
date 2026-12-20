@@ -33,7 +33,9 @@ from tunnelboard.tray import (
     configure_macos_application,
     desktop_exec,
     install_macos_termination_handler,
+    in_app_route_review_client,
     safe_browser_action_url,
+    safe_notification_action,
     set_macos_application_icon,
     TRAY_STATUS_COLORS,
     tray_exit_frames,
@@ -845,6 +847,57 @@ class TrayApplicationTestCase(unittest.TestCase):
         )
         self.assertIsNone(safe_browser_action_url("javascript:alert(1)"))
         self.assertIsNone(safe_browser_action_url("file:///tmp/profile"))
+
+    def test_route_review_action_is_accepted_only_for_a_valid_connection(self):
+        action = "tunnelboard-action:route-review/customer-a"
+        self.assertEqual(safe_notification_action(action), action)
+        self.assertEqual(in_app_route_review_client(action), "customer-a")
+        for invalid in (
+            "tunnelboard-action:route-review/",
+            "tunnelboard-action:route-review/../etc",
+            "tunnelboard-action:route-review/Customer A",
+            "tunnelboard-action:other/customer-a",
+            "javascript:alert(1)",
+        ):
+            with self.subTest(invalid=invalid):
+                self.assertIsNone(safe_notification_action(invalid))
+        self.assertEqual(
+            safe_notification_action("https://login.example/authorize"),
+            "https://login.example/authorize",
+        )
+
+    def test_route_review_action_opens_in_the_application_not_a_browser(self):
+        opened = []
+        browsed = []
+        tray = DesktopTrayController(
+            on_open=lambda: None,
+            on_quit=lambda: None,
+            lifecycle=SimpleNamespace(),
+            autostart=SimpleNamespace(enabled=lambda: False),
+            browser_opener=browsed.append,
+            in_app_action_opener=opened.append,
+            exit_delay=0,
+        )
+        tray.presentation.open_notification_action(
+            "tunnelboard-action:route-review/customer-a"
+        )
+        tray.presentation.open_notification_action("https://login.example/authorize")
+        tray.presentation.open_notification_action("file:///tmp/profile")
+        self.assertEqual(opened, ["customer-a"])
+        self.assertEqual(browsed, ["https://login.example/authorize"])
+
+    def test_browser_shell_opens_the_review_through_the_spa_address(self):
+        browsed = []
+        server = SimpleNamespace(should_exit=False, force_exit=False)
+        application = TrayApplication(
+            Path("clients.json"),
+            server_factory=lambda *_args, **_kwargs: server,
+            browser_opener=browsed.append,
+        )
+        application.presentation.open_notification_action(
+            "tunnelboard-action:route-review/customer-a"
+        )
+        self.assertEqual(browsed, ["http://127.0.0.1:8844/#/route-review/customer-a"])
 
     def test_authentication_notification_uses_its_direct_browser_action(self):
         delivered = []

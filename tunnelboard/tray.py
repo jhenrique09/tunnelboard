@@ -10,6 +10,7 @@ import functools
 import os
 import platform
 import plistlib
+import re
 import secrets
 import subprocess
 import sys
@@ -90,6 +91,25 @@ def safe_browser_action_url(value: str | None) -> str | None:
     except ValueError:
         return None
     return value if parsed.scheme in {"http", "https"} and parsed.hostname else None
+
+
+IN_APP_ROUTE_REVIEW_PREFIX = "tunnelboard-action:route-review/"
+_IN_APP_CLIENT_RE = re.compile(r"^[a-z][a-z0-9-]{0,62}$")
+
+
+def in_app_route_review_client(value: str | None) -> str | None:
+    """The connection an in-application route-review action names, if valid."""
+    if not value or not value.startswith(IN_APP_ROUTE_REVIEW_PREFIX):
+        return None
+    name = value[len(IN_APP_ROUTE_REVIEW_PREFIX):]
+    return name if _IN_APP_CLIENT_RE.fullmatch(name) else None
+
+
+def safe_notification_action(value: str | None) -> str | None:
+    """Accept a browser URL or the in-application route-review action only."""
+    if in_app_route_review_client(value) is not None:
+        return value
+    return safe_browser_action_url(value)
 
 
 def notification_content_icon_path(paths: ApplicationPaths) -> Path | None:
@@ -918,7 +938,11 @@ class MacOSActionNotificationCenter:
             notification.setHasActionButton_(True)
             notification.setActionButtonTitle_(
                 localize(
-                    message("notification.open_sign_in"),
+                    message(
+                        "notification.open_route_review"
+                        if in_app_route_review_client(action_url)
+                        else "notification.open_sign_in"
+                    ),
                     effective_locale(self.locale_preference),
                 )
             )
@@ -1093,11 +1117,13 @@ class TrayPresentationController:
         action_notification_factory=MacOSActionNotificationCenter,
         exit_delay: float = EXIT_ANIMATION_MINIMUM_SECONDS,
         locale_preference: str = "system",
+        in_app_action_opener: Callable[[str], Any] | None = None,
     ) -> None:
         self.lifecycle_adapter = lifecycle_adapter
         self.autostart = autostart
         self.paths = paths
         self.browser_opener = browser_opener
+        self.in_app_action_opener = in_app_action_opener
         self.action_notification_factory = action_notification_factory
         self.exit_delay = exit_delay
         self.locale_preference = locale_preference
@@ -1283,7 +1309,7 @@ class TrayPresentationController:
         if macos_application is not None:
             try:
                 self.action_notifications = self.action_notification_factory(
-                    self.browser_opener,
+                    self.open_notification_action,
                     icon_path=notification_content_icon_path(self.paths),
                     locale_preference=self.locale_preference,
                 )
@@ -1328,8 +1354,19 @@ class TrayPresentationController:
         if stop_icon is not None:
             stop_icon()
 
+    def open_notification_action(self, action_url: str) -> None:
+        """Route a notification action: in-application review or a browser URL."""
+        client = in_app_route_review_client(action_url)
+        if client is not None:
+            if self.in_app_action_opener is not None:
+                self.in_app_action_opener(client)
+            return
+        safe = safe_browser_action_url(action_url)
+        if safe is not None:
+            self.browser_opener(safe)
+
     def notify(self, title: str, message: str, action_url: str | None = None) -> None:
-        safe_action = safe_browser_action_url(action_url)
+        safe_action = safe_notification_action(action_url)
         if self.action_notifications is not None:
             try:
                 self.action_notifications.notify(title, message, safe_action)
@@ -1461,6 +1498,7 @@ class DesktopTrayController:
         exit_delay: float = EXIT_ANIMATION_MINIMUM_SECONDS,
         quit_scheduler: Callable[[Callable[[], None]], None] | None = None,
         locale_preference: str = "system",
+        in_app_action_opener: Callable[[str], Any] | None = None,
     ) -> None:
         scheduler = quit_scheduler or (lambda callback: callback())
         self.lifecycle_adapter = DesktopTrayLifecycleAdapter(
@@ -1480,6 +1518,7 @@ class DesktopTrayController:
             browser_opener=browser_opener,
             exit_delay=exit_delay,
             locale_preference=locale_preference,
+            in_app_action_opener=in_app_action_opener,
         )
 
     @property
@@ -1601,6 +1640,10 @@ class TrayApplication:
             browser_opener=self.browser_opener,
             action_notification_factory=self.action_notification_factory,
             exit_delay=self.exit_delay,
+            # The browser shell opens the review through the SPA's own address.
+            in_app_action_opener=lambda client: self.browser_opener(
+                f"{self.url}#/route-review/{client}"
+            ),
         )
         self.server_thread: threading.Thread | None = None
         self._tray_status: TrayStatus = "standby"

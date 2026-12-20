@@ -462,6 +462,12 @@ class DesktopApplication:
             return
         self._show_window()
 
+    def _open_route_review(self, client: str) -> None:
+        """A route-update notification action: show the window and open the review."""
+        if self.application is not None:
+            self.application.request_ui_action("route_review", client)
+        self.open_window()
+
     def _show_window(self) -> None:
         if self.window is None:
             return
@@ -760,6 +766,7 @@ class DesktopApplication:
             autostart=autostart,
             paths=self.paths,
             quit_scheduler=self.desktop_scheduler,
+            in_app_action_opener=self._open_route_review,
             locale_preference=(
                 str(self.application.application_preferences().get("locale", "system"))
                 if self.application is not None
