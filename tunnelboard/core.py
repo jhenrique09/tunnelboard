@@ -454,6 +454,9 @@ def ensure_local_config(
 _SETTINGS_CACHE: dict[tuple[str, str], Settings] = {}
 _SETTINGS_CACHE_LIMIT = 8
 _SETTINGS_CACHE_LOCK = threading.Lock()
+# Serialises replacing the generated tree with the writers that update one
+# client's files inside it, so neither writes into a tree being swapped out.
+GENERATED_TREE_LOCK = threading.RLock()
 
 
 def load_settings(config_path: Path) -> Settings:
@@ -2061,12 +2064,13 @@ def write_client_compose(settings: Settings, client: Client) -> Path:
     once: a generated tree that was never created, and one written by an older build
     whose capabilities or published ports no longer match this code.
     """
-    output = client_output_directory(settings, client)
-    ensure_container_resolver(output)
-    compose = output / "compose.yaml"
-    compose.write_text(
-        render_driver_compose(client), encoding="utf-8", newline="\n"
-    )
+    with GENERATED_TREE_LOCK:
+        output = client_output_directory(settings, client)
+        ensure_container_resolver(output)
+        compose = output / "compose.yaml"
+        compose.write_text(
+            render_driver_compose(client), encoding="utf-8", newline="\n"
+        )
     return compose
 
 
@@ -2081,11 +2085,19 @@ def write_client_runtime(settings: Settings, client: Client) -> Path:
     the profile with a resolver, which reports the same findings with the addresses
     it actually resolved.
     """
-    output = client_output_directory(settings, client)
-    copy_client_bundle(client, settings.source.parent, output / "config")
-    write_driver_config(output / "config", client)
-    write_client_compose(settings, client)
+    with GENERATED_TREE_LOCK:
+        output = client_output_directory(settings, client)
+        copy_client_bundle(client, settings.source.parent, output / "config")
+        write_driver_config(output / "config", client)
+        write_client_compose(settings, client)
     return output
+
+
+def generation_staging_root(project_root: Path) -> Path:
+    """Where a new generated tree is assembled: ignored, beside the bundle staging."""
+    root = project_root / "data" / "staging"
+    root.mkdir(parents=True, exist_ok=True)
+    return root
 
 
 def generate(
@@ -2116,7 +2128,13 @@ def generate(
             if exclusion_enabled(settings)
             else ()
         )
-    staging = Path(tempfile.mkdtemp(prefix=".tunnelboard-generated-", dir=project_root))
+    # Staged under the ignored data directory: the tree holds copies of customer
+    # profiles, and an interrupted run must not leave them in the project root.
+    staging = Path(
+        tempfile.mkdtemp(
+            prefix=".tunnelboard-generated-", dir=generation_staging_root(project_root)
+        )
+    )
     try:
         sing_box_dir = staging / "sing-box"
         sing_box_dir.mkdir(parents=True)
@@ -2160,23 +2178,30 @@ def generate(
         (staging / "manifest.json").write_text(
             json.dumps(manifest, indent=2) + "\n", encoding="utf-8", newline="\n"
         )
-    except Exception:
-        if staging.exists():
-            shutil.rmtree(staging)
+    except BaseException:
+        shutil.rmtree(staging, ignore_errors=True)
         raise
-    moved = carry_runtime_state(settings, target, staging, preserve_runtime)
-    try:
-        replace_generated_directory(staging, target, project_root)
-    except Exception:
-        restore_runtime_state(target, staging, moved)
-        if staging.exists():
-            shutil.rmtree(staging)
-        raise
+    moved: list[str] = []
+    with GENERATED_TREE_LOCK:
+        try:
+            carry_runtime_state(settings, target, staging, preserve_runtime, moved=moved)
+            replace_generated_directory(staging, target, project_root)
+        except BaseException:
+            # Includes an interrupted or failed carry: whatever was already moved
+            # into the new tree goes back before that tree is discarded.
+            restore_runtime_state(target, staging, moved)
+            shutil.rmtree(staging, ignore_errors=True)
+            raise
     return warnings
 
 
 def carry_runtime_state(
-    settings: Settings, target: Path, staging: Path, preserve: Sequence[str]
+    settings: Settings,
+    target: Path,
+    staging: Path,
+    preserve: Sequence[str],
+    *,
+    moved: list[str] | None = None,
 ) -> tuple[str, ...]:
     """Keep host-side runtime state that describes containers still running.
 
@@ -2187,7 +2212,9 @@ def carry_runtime_state(
     """
     from .transport_exclusion import RUNTIME_RECORD_NAME
 
-    moved: list[str] = []
+    # The caller's list is updated as each directory moves, so a failure part
+    # way through can still be undone.
+    moved = [] if moved is None else moved
     old_clients = target / "clients"
     if target.is_symlink() or not old_clients.is_dir() or old_clients.is_symlink():
         return ()
@@ -2226,8 +2253,22 @@ def replace_generated_directory(staging: Path, target: Path, project_root: Path)
     if target.exists():
         if target.is_symlink() or not target.is_dir():
             raise TunnelBoardError(f"refusing to replace unsafe generated path: {target}")
-        shutil.rmtree(target)
-    os.replace(staging, target)
+    else:
+        os.replace(staging, target)
+        return
+    # Swapped by renames: the old tree stays whole until the new one is in place,
+    # so a failure or an interruption never leaves no generated tree at all.
+    retired_root = Path(tempfile.mkdtemp(prefix=".tunnelboard-retired-", dir=staging.parent))
+    retired = retired_root / "generated"
+    try:
+        os.replace(target, retired)
+        try:
+            os.replace(staging, target)
+        except BaseException:
+            os.replace(retired, target)
+            raise
+    finally:
+        shutil.rmtree(retired_root, ignore_errors=True)
 
 
 def parse_sing_box_version(output: str) -> str:

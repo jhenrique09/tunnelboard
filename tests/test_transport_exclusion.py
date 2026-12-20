@@ -831,6 +831,53 @@ class GenerationPreservationTestCase(TransportExclusionTestCase):
 
         self.assertEqual(kept.stat().st_ino, inode)
         self.assertFalse(list(self.root.glob(".tunnelboard-generated-*")))
+        self.assertFalse(list((self.root / "data/staging").glob(".tunnelboard-generated-*")))
+
+    def test_an_interrupted_generation_leaves_no_staged_copy_behind(self):
+        self.write_profile("customer-a", ["203.0.113.10 1194"])
+        settings = self.load(base_config([openvpn_client()]))
+        core.generate(settings, skip_host_checks=True)
+        kept = self.root / "generated" / "clients" / "customer-a"
+        inode = kept.stat().st_ino
+
+        for patched, failure in (
+            ("write_driver_config", KeyboardInterrupt()),
+            ("carry_runtime_state", OSError("disk full")),
+        ):
+            original = getattr(core, patched)
+
+            def interrupt(*arguments, original=original, failure=failure, **options):
+                original(*arguments, **options)
+                raise failure
+
+            with self.subTest(patched=patched), patch.object(core, patched, interrupt):
+                with self.assertRaises(type(failure)):
+                    core.generate(
+                        settings, skip_host_checks=True, preserve_runtime=("customer-a",)
+                    )
+                self.assertEqual(kept.stat().st_ino, inode, "the running container's files return")
+                self.assertEqual(list((self.root / "data/staging").iterdir()), [])
+                self.assertFalse(list(self.root.glob(".tunnelboard-*")))
+
+    def test_the_old_tree_stays_whole_when_installing_the_new_one_fails(self):
+        self.write_profile("customer-a", ["203.0.113.10 1194"])
+        settings = self.load(base_config([openvpn_client()]))
+        core.generate(settings, skip_host_checks=True)
+        manifest = (self.root / "generated" / "manifest.json").read_bytes()
+        original = core.os.replace
+        calls = []
+
+        def replace(source, destination):
+            calls.append((Path(source).name, Path(destination).name))
+            if len(calls) == 2:
+                raise OSError("rename refused")
+            return original(source, destination)
+
+        with patch.object(core.os, "replace", replace):
+            with self.assertRaisesRegex(OSError, "rename refused"):
+                core.generate(settings, skip_host_checks=True)
+        self.assertEqual((self.root / "generated" / "manifest.json").read_bytes(), manifest)
+        self.assertEqual(list((self.root / "data/staging").iterdir()), [])
 
 
 if __name__ == "__main__":
