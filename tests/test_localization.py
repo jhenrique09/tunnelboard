@@ -2,17 +2,54 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 import unittest
+from unittest.mock import patch
 
+from tunnelboard import localization
 from tunnelboard.localization import (
     LocalizationError,
     LocalizationService,
     Message,
+    clear_system_locale_cache,
     effective_locale,
     message,
     normalize_locale,
     parse_accept_language,
     system_locale,
 )
+
+
+class SystemLocaleCacheTestCase(unittest.TestCase):
+    def setUp(self):
+        clear_system_locale_cache()
+        self.addCleanup(clear_system_locale_cache)
+
+    def test_the_host_locale_is_detected_once_per_cache_period(self):
+        now = [1000.0]
+        with patch.object(
+            localization, "_detect_system_locale", side_effect=["pt-BR", "en"]
+        ) as detect, patch.object(localization.time, "monotonic", lambda: now[0]):
+            self.assertEqual(system_locale(), "pt-BR")
+            now[0] += localization.SYSTEM_LOCALE_CACHE_SECONDS - 0.1
+            self.assertEqual(system_locale(), "pt-BR")
+            self.assertEqual(detect.call_count, 1)
+            now[0] += 0.1
+            self.assertEqual(system_locale(), "en")
+            self.assertEqual(detect.call_count, 2)
+
+    def test_an_explicit_system_is_never_answered_from_the_cache(self):
+        with patch.object(localization, "_macos_locale", return_value="pt-BR") as macos:
+            system_locale(system="Darwin")
+            system_locale(system="Darwin")
+        self.assertEqual(macos.call_count, 2)
+
+    def test_clearing_the_cache_detects_the_locale_again(self):
+        with patch.object(
+            localization, "_detect_system_locale", side_effect=["pt-BR", "en"]
+        ) as detect:
+            self.assertEqual(system_locale(), "pt-BR")
+            clear_system_locale_cache()
+            self.assertEqual(system_locale(), "en")
+        self.assertEqual(detect.call_count, 2)
 
 
 class LocalizationTestCase(unittest.TestCase):
