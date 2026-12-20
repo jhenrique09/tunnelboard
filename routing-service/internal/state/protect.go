@@ -25,7 +25,16 @@ const (
 // Administrators, with a DACL that does not inherit from ProgramData and grants
 // full control only to SYSTEM, the service SID when known, and, for
 // AdministratorsAndService, Administrators. Standard users receive nothing.
-func ProtectedDescriptor(access Access, serviceSID string) string {
+//
+// A ServiceOnly directory is created only by the routing service process, so
+// processSID, the user of that process, is the service identity and is granted
+// too. The service runs as LocalSystem, whose SYSTEM entry is already present;
+// naming the process keeps the directory usable by the process that protects
+// it instead of assuming that process is SYSTEM. AdministratorsAndService never
+// grants the process user: the elevated installer reaches the directory through
+// Administrators, and granting its user SID would also admit that user's
+// non-elevated sessions.
+func ProtectedDescriptor(access Access, serviceSID, processSID string) string {
 	var descriptor strings.Builder
 	descriptor.WriteString("O:BAG:SYD:PAI(A;OICI;FA;;;SY)")
 	if access == AdministratorsAndService {
@@ -34,5 +43,11 @@ func ProtectedDescriptor(access Access, serviceSID string) string {
 	if serviceSID != "" {
 		descriptor.WriteString("(A;OICI;FA;;;" + serviceSID + ")")
 	}
+	if access == ServiceOnly && processSID != "" && processSID != systemSID && processSID != serviceSID {
+		descriptor.WriteString("(A;OICI;FA;;;" + processSID + ")")
+	}
 	return descriptor.String()
 }
+
+// systemSID is LocalSystem, the account the routing service runs as.
+const systemSID = "S-1-5-18"
