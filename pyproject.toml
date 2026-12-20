@@ -92,8 +92,12 @@ desktop = [
   "zipp==4.1.2; python_version < '3.12'",
   "Pillow==13.0.0",
   "pystray==0.19.5",
-  "pywebview @ git+https://github.com/r0x0r/pywebview.git@2949408f0028511acc4cdd219d6cd4f08283d2d2 ; sys_platform != 'linux'",
-  "pywebview[gtk] @ git+https://github.com/r0x0r/pywebview.git@2949408f0028511acc4cdd219d6cd4f08283d2d2 ; sys_platform == 'linux'",
+  # No pywebview release after 6.2.1 carries the macOS multi-monitor window
+  # coordinate fix (PR #1828). This master commit also carries the asset server's
+  # Host check and its fallback when port 42001 is taken. Use the 7.0 tag once it
+  # is released.
+  "pywebview @ git+https://github.com/r0x0r/pywebview.git@3b5606715bb35467d96a3d831de37b920af4e993 ; sys_platform != 'linux'",
+  "pywebview[gtk] @ git+https://github.com/r0x0r/pywebview.git@3b5606715bb35467d96a3d831de37b920af4e993 ; sys_platform == 'linux'",
   "ptyprocess==0.7.0; sys_platform != 'win32'",
   "pywinpty==3.1.2; sys_platform == 'win32'",
 ]
