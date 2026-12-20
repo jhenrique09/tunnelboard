@@ -63,7 +63,7 @@ from .errors import TunnelBoardError
 from .favorite_services import FavoriteServiceService, service_copy_value, service_to_dict, service_url
 from .host_tun import host_tun_provider
 from .images import record_store
-from .localization import effective_locale, localize, message
+from .localization import Message, effective_locale, localize, message
 from .monitoring import VpnState, VpnStateStore
 from .operations import OperationExecutor, OperationStore
 from .organization import ConnectionOrganizationService
@@ -514,6 +514,8 @@ class TunnelBoardApplication:
         self._credential_saves: dict[str, dict[str, object]] = {}
         self._credential_save_sequence = 0
         self._pending_credentials_lock = threading.Lock()
+        self._operation_claims: dict[str, list[str]] = {}
+        self._operation_claims_lock = threading.Lock()
         self._shutdown = False
         self.organization_sink: Callable[[], None] | None = None
 
@@ -563,6 +565,48 @@ class TunnelBoardApplication:
             self.activity_sink(visible)
         except Exception:
             pass
+
+    def _claim_operation(self, key: str, exclusive: bool) -> None:
+        """Refuse an operation that would race another on the same subject.
+
+        Lifecycle actions on one connection share it, so stop can still end a
+        start that waits for a sign-in. Removing, editing or replacing a
+        connection, and routing changes, need it alone.
+        """
+        with self._operation_claims_lock:
+            held = self._operation_claims.setdefault(key, [])
+            if (exclusive and held) or (not exclusive and "exclusive" in held):
+                raise TunnelBoardError(
+                    "another operation is still running for this subject",
+                    operator_message=Message("error.operation_in_progress", {}),
+                )
+            held.append("exclusive" if exclusive else "shared")
+
+    def _release_operation(self, key: str, exclusive: bool) -> None:
+        with self._operation_claims_lock:
+            held = self._operation_claims.get(key, [])
+            mode = "exclusive" if exclusive else "shared"
+            if mode in held:
+                held.remove(mode)
+            if not held:
+                self._operation_claims.pop(key, None)
+
+    def _submit_claimed_operation(
+        self, key: str, exclusive: bool, kind, work, *, tray_activity: bool = False
+    ):
+        self._claim_operation(key, exclusive)
+
+        def claimed_work(update):
+            try:
+                return work(update)
+            finally:
+                self._release_operation(key, exclusive)
+
+        try:
+            return self._submit_operation(kind, claimed_work, tray_activity=tray_activity)
+        except Exception:
+            self._release_operation(key, exclusive)
+            raise
 
     def _submit_operation(self, kind, work, *, tray_activity: bool = False):
         operation_active = False
@@ -1662,11 +1706,32 @@ class TunnelBoardApplication:
                 "warnings": warnings,
             }
 
-        return {
-            "operation": self._submit_operation(
-                "import_connections", work, tray_activity=True
-            ).to_dict()
-        }
+        claimed: list[str] = []
+        try:
+            for name in selected_names:
+                self._claim_operation(f"connection:{name}", True)
+                claimed.append(name)
+        except Exception:
+            for name in claimed:
+                self._release_operation(f"connection:{name}", True)
+            raise
+
+        def claimed_work(update):
+            try:
+                return work(update)
+            finally:
+                for name in claimed:
+                    self._release_operation(f"connection:{name}", True)
+
+        try:
+            operation = self._submit_operation(
+                "import_connections", claimed_work, tray_activity=True
+            )
+        except Exception:
+            for name in claimed:
+                self._release_operation(f"connection:{name}", True)
+            raise
+        return {"operation": operation.to_dict()}
 
     @staticmethod
     def _validate_uploads(profile, uploads) -> None:
@@ -1787,6 +1852,8 @@ class TunnelBoardApplication:
         self.require_container_runtime(settings)
 
         def work(update):
+            # The connection may have changed between the request and this worker.
+            settings, selected = self.selected_client(client_name)
             if action == "start":
                 self._set_connection_expected(selected.name, True)
                 self._start_existing_connection(settings, selected, update)
@@ -1822,7 +1889,9 @@ class TunnelBoardApplication:
             return {"client": client_name, "action": action}
 
         return {
-            "operation": self._submit_operation(
+            "operation": self._submit_claimed_operation(
+                f"connection:{selected.name}",
+                False,
                 action,
                 work,
                 tray_activity=action in {"start", "stop", "restart"},
@@ -1924,6 +1993,7 @@ class TunnelBoardApplication:
             raise TunnelBoardError("confirm_name must exactly match the client name")
 
         def work(update):
+            settings, selected = self.selected_client(client)
             update("removing_container", "operation.container.removing")
             self.containers.remove(settings, selected, purge_state=True)
             update(
@@ -1944,9 +2014,20 @@ class TunnelBoardApplication:
             self.service_probe_scheduler.refresh()
             return {"client": removed.name, "warnings": warnings}
 
-        return {"operation": self._submit_operation("remove_vpn", work).to_dict()}
+        return {
+            "operation": self._submit_claimed_operation(
+                f"connection:{selected.name}", True, "remove_vpn", work
+            ).to_dict()
+        }
 
     def update_vpn_configuration(self, client: str, input_value: UpdateVpnInput):
+        self._claim_operation(f"connection:{client}", True)
+        try:
+            return self._update_vpn_configuration(client, input_value)
+        finally:
+            self._release_operation(f"connection:{client}", True)
+
+    def _update_vpn_configuration(self, client: str, input_value: UpdateVpnInput):
         settings, selected = self.selected_client(client)
         self.require_container_runtime(settings)
         if self.containers.is_running(settings, selected):
@@ -2112,7 +2193,9 @@ class TunnelBoardApplication:
                 ) from error
 
         return {
-            "operation": self._submit_operation("setup_routing_service", work).to_dict()
+            "operation": self._submit_claimed_operation(
+                "routing", True, "setup_routing_service", work
+            ).to_dict()
         }
 
     def _trust_unavailable_page_after_service_install(self, settings, update) -> str:
@@ -2148,7 +2231,9 @@ class TunnelBoardApplication:
             return {"state": sing_box_service_state(settings)}
 
         return {
-            "operation": self._submit_operation("stop_routing_service", work).to_dict()
+            "operation": self._submit_claimed_operation(
+                "routing", True, "stop_routing_service", work
+            ).to_dict()
         }
 
     def uninstall_routing_service(self):
@@ -2267,7 +2352,9 @@ class TunnelBoardApplication:
 
         kind = "reapply_all_routes" if force else "apply_routes"
         return {
-            "operation": self._submit_operation(
+            "operation": self._submit_claimed_operation(
+                "routing",
+                True,
                 kind,
                 work,
                 tray_activity=True,

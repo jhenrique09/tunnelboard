@@ -318,5 +318,6 @@
   "tray.status.failed": "Failed",
   "tray.status.stopped": "Stopped",
   "tray.status.unknown": "Unknown",
-  "operation.service.probing": "Testing favorite service availability"
+  "operation.service.probing": "Testing favorite service availability",
+  "error.operation_in_progress": "Another operation is still running. Wait for it to finish, then try again."
 }

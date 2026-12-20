@@ -53,6 +53,40 @@ class TunnelBoardApplicationTestCase(unittest.TestCase):
         self.executor.shutdown()
         self.temporary.cleanup()
 
+    def test_operations_on_one_connection_are_excluded_where_they_would_race(self):
+        application = TunnelBoardApplication(
+            self.config, operation_executor=self.executor, container_service=SimpleNamespace()
+        )
+        release = threading.Event()
+        started = threading.Event()
+
+        def slow(update):
+            started.set()
+            release.wait(5)
+            return {}
+
+        application._submit_claimed_operation("connection:customer-a", False, "start", slow)
+        self.assertTrue(started.wait(5))
+        # Lifecycle actions share the connection: stop can still end a start.
+        application._claim_operation("connection:customer-a", False)
+        application._release_operation("connection:customer-a", False)
+        with self.assertRaises(TunnelBoardError) as raised:
+            application._claim_operation("connection:customer-a", True)
+        self.assertEqual(raised.exception.operator_message.code, "error.operation_in_progress")
+        # Another connection and routing are independent subjects.
+        application._claim_operation("connection:customer-b", True)
+        application._release_operation("connection:customer-b", True)
+        release.set()
+        for _ in range(100):
+            if not application._operation_claims:
+                break
+            time.sleep(0.01)
+        application._claim_operation("connection:customer-a", True)
+        with self.assertRaises(TunnelBoardError):
+            application._claim_operation("connection:customer-a", False)
+        application._release_operation("connection:customer-a", True)
+        application.shutdown()
+
     def test_transport_inputs_have_secret_free_representations(self):
         profile = UploadedFile("alpha.ovpn", b"private profile")
         created = CreateVpnInput(

@@ -318,5 +318,6 @@
   "tray.status.failed": "Falhou",
   "tray.status.stopped": "Parada",
   "tray.status.unknown": "Desconhecida",
-  "operation.service.probing": "Testando a disponibilidade do serviço favorito"
+  "operation.service.probing": "Testando a disponibilidade do serviço favorito",
+  "error.operation_in_progress": "Outra operação ainda está em andamento. Aguarde a conclusão e tente novamente."
 }
