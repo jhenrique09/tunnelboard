@@ -169,8 +169,10 @@ class IntegratedWebServerTestCase(unittest.TestCase):
         self.assertNotIn("critical-actions", card)
         self.assertNotIn("Leak protection", card)
         self.assertNotIn("Tunnel <b", card)
-        page = (root / "web/src/routes/+page.svelte").read_text(encoding="utf-8")
-        self.assertIn(":has(:global(.settings-menu[open]))", page)
+        workspace = (
+            root / "web/src/lib/components/ConnectionsWorkspace.svelte"
+        ).read_text(encoding="utf-8")
+        self.assertIn(":has(:global(.settings-menu[open]))", workspace)
 
     def test_clicking_outside_a_connection_card_clears_its_details(self):
         root = Path(__file__).resolve().parent.parent
