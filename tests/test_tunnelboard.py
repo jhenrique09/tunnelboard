@@ -383,8 +383,19 @@ class TunnelBoardTestCase(unittest.TestCase):
         self.assertEqual(internal_dns["type"], "tcp")
         self.assertEqual(internal_dns["detour"], "vpn-acme")
         route_rules = generated["route"]["rules"]
-        domain_position = next(i for i, rule in enumerate(route_rules) if "domain" in rule)
-        cidr_position = next(i for i, rule in enumerate(route_rules) if "ip_cidr" in rule)
+        # Ahead of the first sniff, only TCP to the client's own private network.
+        sniff_position = route_rules.index({"action": "sniff"})
+        self.assertEqual(
+            route_rules[:sniff_position],
+            [
+                {"network": "tcp", "port": 53, "action": "sniff"},
+                {"protocol": "dns", "action": "hijack-dns"},
+                {"network": "tcp", "ip_cidr": ["10.20.0.0/24"], "action": "route", "outbound": "vpn-acme"},
+            ],
+        )
+        sniffed = list(enumerate(route_rules))[sniff_position:]
+        domain_position = next(i for i, rule in sniffed if "domain" in rule)
+        cidr_position = next(i for i, rule in sniffed if "ip_cidr" in rule)
         private_position = next(i for i, rule in enumerate(route_rules) if rule.get("ip_is_private"))
         self.assertLess(domain_position, cidr_position)
         self.assertLess(cidr_position, private_position)
@@ -463,6 +474,61 @@ class TunnelBoardTestCase(unittest.TestCase):
         second["internal_dns"] = "10.30.0.10"
         with self.assertRaisesRegex(vpn.TunnelBoardError, "ambiguous domain overlap"):
             self.write_config(base_config([first, second]))
+
+    def early_tcp_rules(self, clients):
+        settings = self.write_config(base_config(clients))
+        rules = vpn.build_sing_box_config(settings)["route"]["rules"]
+        return rules[: rules.index({"action": "sniff"})]
+
+    def test_tcp_to_a_private_network_is_routed_before_sniffing_so_a_refusal_reaches_the_caller(self):
+        client = valid_client()
+        client["internal_dns"] = None
+        client["routes"].append({"type": "network", "value": "9.9.9.0/24"})
+
+        early = self.early_tcp_rules([client])
+
+        # The public network keeps the sniffed path: a public name may resolve there.
+        self.assertEqual(
+            early[2:],
+            [{"network": "tcp", "ip_cidr": ["10.20.0.0/24"], "action": "route", "outbound": "vpn-acme"}],
+        )
+        # DNS over TCP is still sniffed and hijacked before any early route.
+        self.assertEqual(
+            early[:2],
+            [{"network": "tcp", "port": 53, "action": "sniff"}, {"protocol": "dns", "action": "hijack-dns"}],
+        )
+
+    def test_another_clients_internal_dns_domains_keep_sniffing_first(self):
+        # beta's internal DNS may answer with an address inside alpha's network; the
+        # domain must still win, and only a sniffed connection carries the domain.
+        alpha = valid_client("alpha", 1)
+        alpha["internal_dns"] = None
+        alpha["routes"] = [{"type": "network", "value": "10.20.0.0/24"}]
+        beta = valid_client("beta", 2)
+        beta["routes"] = [
+            {"type": "domain", "value": "internal.beta.example"},
+            {"type": "network", "value": "10.30.0.0/24"},
+        ]
+        beta["internal_dns"] = "10.30.0.10"
+        beta["databases"] = []
+
+        early = self.early_tcp_rules([alpha, beta])
+
+        self.assertEqual(
+            [rule for rule in early if "ip_cidr" in rule],
+            [{"network": "tcp", "ip_cidr": ["10.30.0.0/24"], "action": "route", "outbound": "vpn-beta"}],
+        )
+
+    def test_no_early_rules_without_an_eligible_private_network(self):
+        client = valid_client()
+        client["internal_dns"] = None
+        client["routes"] = [
+            {"type": "domain", "value": "service.example.com"},
+            {"type": "network", "value": "9.9.9.0/24"},
+        ]
+        client["databases"] = []
+
+        self.assertEqual(self.early_tcp_rules([client]), [])
 
     def test_domain_route_uses_fakeip_without_a_manual_internal_resolver(self):
         client = valid_client()

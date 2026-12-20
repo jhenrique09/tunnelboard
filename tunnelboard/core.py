@@ -1073,6 +1073,65 @@ def build_public_dns_server(url: str) -> dict[str, Any]:
     }
 
 
+FAKEIP_RANGES = (
+    ipaddress.ip_network("198.18.0.0/15"),
+    ipaddress.ip_network("fc00::/18"),
+)
+
+
+def early_tcp_route_rules(settings: Settings) -> list[dict[str, Any]]:
+    """Route TCP to a client's private networks before sniffing, where no domain competes.
+
+    Sniffing reads the first bytes of a TCP connection, so the TUN stack has to
+    complete the handshake before routing. Every routed address then looked open:
+    a connection to a stopped VPN was accepted and closed rather than refused.
+    sing-box evaluates the rules ahead of the first sniff before the handshake,
+    and a SOCKS dial that fails there is answered with a reset, so these rules
+    make a refusal from the network, or a stopped VPN, reach the application as one.
+
+    Domains still take precedence over CIDRs wherever a domain can claim the
+    address. A FakeIP domain resolves only inside the FakeIP ranges, and a public
+    name does not resolve into private space, so the remaining competitor is a
+    domain answered by another client's internal DNS: while any client has one, no
+    other client gets an early rule. TCP port 53 is sniffed and hijacked first,
+    exactly as before, so DNS over TCP keeps its UDP answers. UDP is unchanged.
+    """
+    internal_dns_domains = {
+        client.name
+        for client in settings.clients
+        if client.internal_dns and client_routing_domains(client)
+    }
+    early: list[dict[str, Any]] = []
+    for client in settings.clients:
+        if internal_dns_domains - {client.name}:
+            continue
+        networks = [
+            str(subnet)
+            for subnet in client.subnets
+            if subnet.is_private
+            and not any(
+                subnet.version == fakeip.version and subnet.overlaps(fakeip)
+                for fakeip in FAKEIP_RANGES
+            )
+        ]
+        if networks:
+            early.append(
+                {
+                    "network": "tcp",
+                    "ip_cidr": networks,
+                    "action": "route",
+                    "outbound": client.tag,
+                }
+            )
+    if not early:
+        return []
+    return [
+        {"network": "tcp", "port": 53, "action": "sniff"},
+        {"protocol": "dns", "action": "hijack-dns"},
+        *early,
+    ]
+
+
 def build_sing_box_config(
     settings: Settings,
     *,
@@ -1088,7 +1147,8 @@ def build_sing_box_config(
     dns_servers: list[dict[str, Any]] = [build_public_dns_server(settings.public_dns)]
     dns_rules: list[dict[str, Any]] = []
     outbounds: list[dict[str, Any]] = [{"type": "direct", "tag": "direct"}]
-    route_rules: list[dict[str, Any]] = [
+    route_rules: list[dict[str, Any]] = early_tcp_route_rules(settings)
+    route_rules += [
         {"action": "sniff"},
         {"protocol": "dns", "action": "hijack-dns"},
     ]
@@ -1111,8 +1171,8 @@ def build_sing_box_config(
             {
                 "type": "fakeip",
                 "tag": "dns-vpn-domains",
-                "inet4_range": "198.18.0.0/15",
-                "inet6_range": "fc00::/18",
+                "inet4_range": str(FAKEIP_RANGES[0]),
+                "inet6_range": str(FAKEIP_RANGES[1]),
             }
         )
 

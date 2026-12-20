@@ -83,7 +83,10 @@ evidence; it belongs to the future desktop shell, under its own review.
 - Never expose credentials, VPN profiles, private keys, or generated bundles to Git.
 - Do not share Docker networks between client Compose projects.
 - Send internal DNS over TCP through the client SOCKS5 outbound.
-- Route domains before CIDRs and keep the direct/private fallback rules last.
+- Route domains before CIDRs and keep the direct/private fallback rules last. The
+  one exception is TCP to a client's private networks, routed ahead of sniffing so
+  a refused or stopped destination is refused rather than accepted; it is emitted
+  only while no other client routes domains through its internal DNS.
 - Reject ambiguous CIDR overlap across clients.
 - Do not use `FIREWALL_OUTBOUND_SUBNETS` for networks that must be reached through
   the VPN; that option routes those networks outside the tunnel.

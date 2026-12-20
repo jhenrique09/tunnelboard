@@ -118,7 +118,15 @@ sing-box 1.14.10 (native TUN, auto_route)
 ```
 
 Domain rules are evaluated before CIDRs, and direct/private fallback rules stay
-last. TCP connections and UDP datagrams use the same loopback SOCKS5 endpoint.
+last. One exception keeps port checks honest: sniffing reads the first bytes of a
+connection, so the TUN has to accept every TCP handshake before it can route, and
+`nc -z` reported any routed address as open, even with its VPN stopped. TCP to a
+client's private networks is therefore routed before sniffing, where sing-box
+decides before the handshake: a stopped VPN or a closed remote port is refused.
+DNS over TCP on port 53 is still sniffed and hijacked first, UDP is unchanged, and
+no early rule is emitted while another client routes domains through its internal
+DNS, because such a domain may resolve into the network and must keep precedence.
+Apply the regenerated routes once for the change to take effect. TCP connections and UDP datagrams use the same loopback SOCKS5 endpoint.
 Generated SOCKS outbounds enable `"udp_over_tcp": {"enabled": true, "version": 2}`;
 the agent decodes SagerNet UoT v2 inside the isolated container. It publishes no UDP
 relay port, accepts replies only from requested peers, bounds each session to 64
