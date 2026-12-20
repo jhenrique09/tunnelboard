@@ -2192,23 +2192,23 @@ class TunnelBoardApplication:
                     settings, update
                 )
             try:
-                with self.repository.locked():
-                    revision = self.repository.initialize_history()
-                    if revision is None:
-                        raise TunnelBoardError("routing history is unavailable")
-                    result = self.route_activation.apply(
-                        self.config_path,
-                        update,
-                        precondition=lambda active: self.route_review.validate_apply(
-                            revision.id, None, active_connections=active
-                        ),
-                        activation_recorder=lambda state, outcome: self.routing_history.mark_activation(
-                            revision.id, state, outcome
-                        ),
-                    )
-                    result["routing_revision_id"] = revision.id
-                    result["unavailable_page_certificate"] = certificate
-                    return result
+                revision = self.repository.initialize_history()
+                if revision is None:
+                    raise TunnelBoardError("routing history is unavailable")
+                result = self.route_activation.apply(
+                    self.config_path,
+                    update,
+                    precondition=lambda active: self.route_review.validate_apply(
+                        revision.id, None, active_connections=active
+                    ),
+                    activation_recorder=lambda state, outcome: self.routing_history.mark_activation(
+                        revision.id, state, outcome
+                    ),
+                    configuration_lock=self.repository.locked,
+                )
+                result["routing_revision_id"] = revision.id
+                result["unavailable_page_certificate"] = certificate
+                return result
             except Exception as error:
                 raise TunnelBoardError(
                     f"the routing service is ready, but routing activation failed: {error}"
@@ -2356,21 +2356,24 @@ class TunnelBoardApplication:
         reviewed_interruptions = acknowledged_connections
 
         def work(update):
-            with self.repository.locked():
-                result = self.route_activation.apply(
-                    self.config_path,
-                    update,
-                    precondition=lambda active: self.route_review.validate_apply(
-                        reviewed_revision,
-                        reviewed_interruptions,
-                        active_connections=active,
-                    ),
-                    activation_recorder=lambda state, outcome: self.routing_history.mark_activation(
-                        reviewed_revision, state, outcome
-                    ),
-                )
-                result["routing_revision_id"] = reviewed_revision
-                return result
+            # The configuration lock covers only the checks and the installation;
+            # holding it through connection restarts and verification blocked the
+            # dashboard snapshot and every edit for minutes.
+            result = self.route_activation.apply(
+                self.config_path,
+                update,
+                precondition=lambda active: self.route_review.validate_apply(
+                    reviewed_revision,
+                    reviewed_interruptions,
+                    active_connections=active,
+                ),
+                activation_recorder=lambda state, outcome: self.routing_history.mark_activation(
+                    reviewed_revision, state, outcome
+                ),
+                configuration_lock=self.repository.locked,
+            )
+            result["routing_revision_id"] = reviewed_revision
+            return result
 
         kind = "reapply_all_routes" if force else "apply_routes"
         return {

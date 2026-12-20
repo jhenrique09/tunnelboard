@@ -62,6 +62,20 @@ class RoutingHistoryTestCase(unittest.TestCase):
         repository.initialize_history()
         return path, history, repository
 
+    def test_a_current_revision_is_read_while_an_activation_holds_the_lock(self):
+        with tempfile.TemporaryDirectory() as root:
+            _path, _history, repository = self.make_repository(root, [])
+            expected = repository.initialize_history()
+            answered = []
+            with repository.locked():
+                reader = threading.Thread(
+                    target=lambda: answered.append(repository.initialize_history())
+                )
+                reader.start()
+                reader.join(2)
+                self.assertFalse(reader.is_alive())
+            self.assertEqual(answered[0].id, expected.id)
+
     def test_snapshot_is_deterministic_and_excludes_non_routing_fields(self):
         document = configuration([
             client("alpha", 1, ({"type": "domain", "value": "internal.example.com"},))

@@ -57,8 +57,21 @@ class ConfigRepository:
             yield
 
     def initialize_history(self):
+        """The revision describing the saved configuration, recording one if needed.
+
+        When the newest revision already describes the file on disk, nothing has
+        to be written and it is returned without taking the repository lock, so a
+        dashboard snapshot never waits behind a long route activation. Writes
+        replace the file atomically, so the file read here is always whole.
+        """
         if self.history is None:
             return None
+        try:
+            latest = self.history.latest()
+            if latest is not None and latest.source_sha256 == self.source_sha256():
+                return latest
+        except (RoutingHistoryError, TunnelBoardError):
+            pass
         with self._lock:
             return self.history.ensure_current(self.read(), self.source_sha256())
 

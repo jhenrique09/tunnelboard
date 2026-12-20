@@ -5,9 +5,10 @@
 
 from __future__ import annotations
 
+import contextlib
 import time
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, ContextManager
 
 from .containers import ContainerService
 from .core import Client, Settings, load_settings
@@ -102,22 +103,36 @@ class RouteActivationCoordinator:
         *,
         precondition: Callable[[tuple[str, ...]], None] | None = None,
         activation_recorder: Callable[[str, dict[str, object]], None] | None = None,
+        configuration_lock: Callable[[], ContextManager[object]] = contextlib.nullcontext,
     ) -> dict[str, object]:
-        settings = self.settings_loader(config_path)
-        update("checking_connections", "operation.routes.checking_connections")
-        batched = getattr(self.containers, "running_names", None)
-        if callable(batched):
-            # One runtime inspection for every connection, not one per connection.
-            running = set(batched(settings))
-            active = tuple(client for client in settings.clients if client.name in running)
-        else:
-            active = tuple(
-                client
-                for client in settings.clients
-                if self.containers.is_running(settings, client)
-            )
-        if precondition is not None:
-            precondition(tuple(client.name for client in active))
+        """Activate the saved routes around the running connections.
+
+        `configuration_lock` is held only while the precondition is checked and
+        while the configuration is generated and installed. Stopping, restarting
+        and verifying connections can take minutes and run without it, so the
+        dashboard and unrelated edits are not blocked behind them; the
+        precondition is checked again under the lock right before installation, so
+        a routing change saved meanwhile is never installed unreviewed.
+        """
+        with configuration_lock():
+            settings = self.settings_loader(config_path)
+            update("checking_connections", "operation.routes.checking_connections")
+            batched = getattr(self.containers, "running_names", None)
+            if callable(batched):
+                # One runtime inspection for every connection, not one per connection.
+                running = set(batched(settings))
+                active = tuple(
+                    client for client in settings.clients if client.name in running
+                )
+            else:
+                active = tuple(
+                    client
+                    for client in settings.clients
+                    if self.containers.is_running(settings, client)
+                )
+            active_names = tuple(client.name for client in active)
+            if precondition is not None:
+                precondition(active_names)
 
         plan: ExclusionPlan | None = None
         planning_failed = False
@@ -183,18 +198,39 @@ class RouteActivationCoordinator:
 
         applied = None
         apply_error: Exception | None = None
-        try:
-            if plan is None:
-                applied = self.route_apply.apply(config_path, update)
+        stale_error: Exception | None = None
+        with configuration_lock():
+            try:
+                if precondition is not None:
+                    precondition(active_names)
+            except Exception as error:
+                # Saved while connections were stopping: nothing is installed, and
+                # the operator reviews the new change first.
+                stale_error = error
             else:
-                applied = self.route_apply.apply(
-                    config_path,
-                    update,
-                    transport_exclusions=plan.addresses,
-                    preserve_runtime=tuple(client.name for client in kept),
-                )
-        except Exception as error:
-            apply_error = error
+                try:
+                    if plan is None:
+                        applied = self.route_apply.apply(config_path, update)
+                    else:
+                        applied = self.route_apply.apply(
+                            config_path,
+                            update,
+                            transport_exclusions=plan.addresses,
+                            preserve_runtime=tuple(client.name for client in kept),
+                        )
+                except Exception as error:
+                    apply_error = error
+        if stale_error is not None:
+            if activation_recorder is not None:
+                activation_recorder("failed", {"stage": "revalidating"})
+            restart_failures = self._restart(settings, stopped, update)
+            if restart_failures:
+                raise TunnelBoardError(
+                    f"routes were not activated ({stale_error}); previously active "
+                    "connections also could not all be restarted"
+                    f"{self._failure_detail(restart_failures)}"
+                ) from stale_error
+            raise stale_error
 
         restart_failures = self._restart(settings, stopped, update)
         kept_outcome = self._verify_kept(settings, kept, baseline, update)

@@ -104,6 +104,65 @@ class RouteActivationCoordinatorTestCase(unittest.TestCase):
         self.assertEqual(result["restarted_connections"], 2)
         self.assertFalse(result["pending"])
 
+    def test_the_configuration_lock_is_held_only_for_checks_and_installation(self):
+        coordinator, containers, events = self.make_coordinator()
+        held = []
+
+        class Lock:
+            def __enter__(self):
+                held.append(True)
+                events.append(("lock", None))
+
+            def __exit__(self, *_exc):
+                held.pop()
+                events.append(("unlock", None))
+
+        checks = []
+        coordinator.apply(
+            Path("clients.json"),
+            precondition=lambda active: checks.append((tuple(active), bool(held))),
+            configuration_lock=Lock,
+        )
+
+        self.assertEqual(checks, [(("alpha", "beta"), True)] * 2)
+        self.assertEqual(
+            events,
+            [
+                ("lock", None),
+                ("inspect", "alpha"),
+                ("inspect", "beta"),
+                ("unlock", None),
+                ("stop_many", ("alpha", "beta")),
+                ("wait_stopped", ("alpha", "beta")),
+                ("lock", None),
+                ("apply", None),
+                ("unlock", None),
+                ("start", "alpha"),
+                ("start", "beta"),
+            ],
+        )
+
+    def test_a_change_saved_while_connections_stopped_is_never_installed(self):
+        coordinator, containers, events = self.make_coordinator()
+        calls = []
+        outcomes = []
+
+        def precondition(_active):
+            calls.append(True)
+            if len(calls) > 1:
+                raise TunnelBoardError("the reviewed revision is no longer current")
+
+        with self.assertRaisesRegex(TunnelBoardError, "no longer current"):
+            coordinator.apply(
+                Path("clients.json"),
+                precondition=precondition,
+                activation_recorder=lambda state, outcome: outcomes.append(state),
+            )
+
+        self.assertNotIn(("apply", None), events)
+        self.assertEqual(containers.running, {"alpha", "beta"})
+        self.assertEqual(outcomes, ["failed"])
+
     def test_stopped_connections_are_not_started(self):
         coordinator, containers, events = self.make_coordinator(running=("beta",))
 
