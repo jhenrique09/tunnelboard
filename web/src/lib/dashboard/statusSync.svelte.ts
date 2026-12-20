@@ -1,0 +1,288 @@
+// SPDX-FileCopyrightText: 2026 José Henrique
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import type { TunnelBoardClient } from '#lib/api/client.ts';
+import type { OperationRecord, PrerequisiteReport } from '#lib/api/types.ts';
+import { formatMessage, t } from '#lib/i18n.ts';
+import { newestOperation, pendingOperation } from '#lib/operationProgress.ts';
+import {
+  VPN_STATUS_POLL_INTERVAL_MS,
+  shouldPollVpnStatus,
+  shouldRefreshTroubleshooting
+} from '#lib/statusPolling.ts';
+import { userFacingError } from '#lib/userError.ts';
+import { reconnectedVpnNames } from '#lib/vpnTypes.ts';
+import { serviceStateFrom, type DashboardState } from './dashboardState.svelte.ts';
+
+export type StatusClient = Pick<
+  TunnelBoardClient,
+  'vpnSnapshot' | 'routeApplyStatus' | 'hostTunProvider' | 'prerequisites' | 'operation' | 'waitForVpnStatus'
+>;
+
+export const OPERATION_POLL_INTERVAL_MS = 650;
+export const STATUS_EVENT_RETRY_MS = 1_000;
+
+export interface StatusSyncOptions {
+  sleep?: (milliseconds: number) => Promise<void>;
+}
+
+export interface StatusPollingEnvironment {
+  /** Whether the wizard is open; polling pauses while it is. */
+  wizardOpen: () => boolean;
+  visibilityState?: () => DocumentVisibilityState;
+  setInterval?: (callback: () => void, milliseconds: number) => number;
+  clearInterval?: (handle: number) => void;
+  addVisibilityListener?: (listener: () => void) => void;
+  removeVisibilityListener?: (listener: () => void) => void;
+}
+
+/**
+ * Keeps the dashboard state in step with the host.
+ *
+ * Three things feed it: a periodic poll while the page is visible and idle, a
+ * long-poll on the host's status revision, and the operation records the dashboard
+ * is waiting on. Overlapping refresh requests are coalesced into one more pass.
+ */
+export class StatusSync {
+  // Plain, not reactive: only whether one more refresh pass is owed.
+  private refreshRequested = false;
+  private readonly sleep: (milliseconds: number) => Promise<void>;
+
+  constructor(
+    private readonly state: DashboardState,
+    private readonly client: StatusClient,
+    options: StatusSyncOptions = {}
+  ) {
+    this.sleep = options.sleep ?? ((milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds)));
+  }
+
+  async refreshVpns(refreshTroubleshooting = false) {
+    const state = this.state;
+    if (state.statusRefreshSuspended) return;
+    if (state.refreshingVpns) {
+      this.refreshRequested = true;
+      return;
+    }
+    state.refreshingVpns = true;
+    try {
+      do {
+        this.refreshRequested = false;
+        const previousRuntimeState = state.containerRuntime?.state ?? null;
+        const previousVpns = state.vpns;
+        const [vpnSnapshot, nextRouteStatus, nextHostTun] = await Promise.all([
+          this.client.vpnSnapshot(),
+          this.client.routeApplyStatus(),
+          this.client.hostTunProvider()
+        ]);
+        // Reconcile progress before showing the status snapshot. A connection
+        // event can arrive before the next scheduled operation poll.
+        await this.refreshOperationProgress();
+        state.vpns = vpnSnapshot.items;
+        state.organizationRevision = vpnSnapshot.organization_revision;
+        state.containerRuntime = vpnSnapshot.runtime;
+        state.routeApplyStatus = nextRouteStatus;
+        const latestServiceState = nextHostTun.state === 'ready' ? 'running'
+          : nextHostTun.state === 'missing' ? 'not_configured' : nextHostTun.state;
+        const routingChanged = serviceStateFrom(state.prerequisites) !== latestServiceState;
+        state.hostTun = nextHostTun;
+        const reconnected = reconnectedVpnNames(previousVpns, vpnSnapshot.items);
+        if (reconnected.length > 0) {
+          state.noticeTitle = t('page_reconnected_title');
+          state.notice = reconnected.length === 1
+            ? t('page_reconnected_one', { name: reconnected[0] })
+            : t('page_reconnected_other', { count: reconnected.length });
+        }
+        if (
+          refreshTroubleshooting || routingChanged ||
+          shouldRefreshTroubleshooting(previousRuntimeState, vpnSnapshot.runtime.state)
+        ) {
+          state.prerequisites = await this.client.prerequisites();
+        }
+        refreshTroubleshooting = false;
+      } while (this.refreshRequested);
+    } catch (reason) {
+      if (!state.statusRefreshSuspended) {
+        state.failureTitle = t('page_status_refresh_failed');
+        state.setFailure(userFacingError(reason, t('page_connection_refresh_failed')), () => this.refreshVpns(true));
+      }
+    } finally {
+      state.refreshingVpns = false;
+    }
+  }
+
+  async refreshRoutingState(): Promise<PrerequisiteReport> {
+    const state = this.state;
+    const [nextPrerequisites, vpnSnapshot, nextHostTun, nextRouteStatus] = await Promise.all([
+      this.client.prerequisites(),
+      this.client.vpnSnapshot(),
+      this.client.hostTunProvider(),
+      this.client.routeApplyStatus()
+    ]);
+    state.prerequisites = nextPrerequisites;
+    state.vpns = vpnSnapshot.items;
+    state.organizationRevision = vpnSnapshot.organization_revision;
+    state.containerRuntime = vpnSnapshot.runtime;
+    state.hostTun = nextHostTun;
+    state.routeApplyStatus = nextRouteStatus;
+    return nextPrerequisites;
+  }
+
+  acceptOperationProgress(incoming: OperationRecord) {
+    const state = this.state;
+    if (state.activeOperation?.id === incoming.id) {
+      state.activeOperation = newestOperation(state.activeOperation, incoming);
+    }
+    for (const [name, current] of Object.entries(state.vpnOperations)) {
+      if (current.id === incoming.id) {
+        state.vpnOperations = { ...state.vpnOperations, [name]: newestOperation(current, incoming) };
+      }
+    }
+  }
+
+  async refreshOperationProgress() {
+    const state = this.state;
+    const operations = [state.activeOperation, ...Object.values(state.vpnOperations)]
+      .filter((operation): operation is OperationRecord => pendingOperation([operation]) !== null);
+    const updates = await Promise.allSettled(
+      operations.map((operation) => this.client.operation(operation.id))
+    );
+    for (const update of updates) {
+      if (update.status === 'fulfilled') this.acceptOperationProgress(update.value);
+      // The owning operation poll reports read failures through its usual error UI.
+    }
+  }
+
+  async waitForOperation(
+    operation: OperationRecord,
+    operationFailureTitle = t('operation_failed'),
+    onfailure?: (message: string) => void | Promise<void>,
+    refreshAfterSuccess = true
+  ): Promise<OperationRecord | null> {
+    const state = this.state;
+    state.activeOperation = operation;
+    for (;;) {
+      this.acceptOperationProgress(await this.client.operation(operation.id));
+      const current = state.activeOperation as OperationRecord;
+      // An operation that pauses for a sign-in carries the challenge on its own
+      // record, so polling it is all the UI needs to know to ask. A challenge the
+      // operator hid is not asked again until they ask for it from the connection.
+      const pending = current.challenge ?? null;
+      if (!pending) {
+        state.presentChallenge(null);
+      } else if (pending.id !== state.hiddenChallenge) {
+        state.presentChallenge(pending);
+      }
+      if (current.status === 'succeeded') {
+        state.presentChallenge(null);
+        if (refreshAfterSuccess) await this.refreshVpns();
+        state.activeOperation = null;
+        return current;
+      }
+      if (current.status === 'failed') {
+        state.presentChallenge(null);
+        const operationError = formatMessage(
+          current.error_code,
+          current.error_arguments
+        );
+        state.failureTitle = operationFailureTitle;
+        state.setFailure(operationError);
+        state.activeOperation = null;
+        await onfailure?.(operationError);
+        return null;
+      }
+      await this.sleep(OPERATION_POLL_INTERVAL_MS);
+    }
+  }
+
+  async waitForVpnOperation(
+    vpnName: string,
+    operation: OperationRecord,
+    operationFailureTitle: string,
+    onfailure?: (message: string) => void | Promise<void>
+  ) {
+    const state = this.state;
+    state.vpnOperations = { ...state.vpnOperations, [vpnName]: operation };
+    try {
+      for (;;) {
+        this.acceptOperationProgress(await this.client.operation(operation.id));
+        const current = state.vpnOperations[vpnName];
+        const pending = current.challenge ?? null;
+        if (!pending) {
+          if (state.visibleChallenge?.client === vpnName) state.presentChallenge(null);
+        } else if (pending.id !== state.hiddenChallenge) {
+          state.presentChallenge(pending);
+        }
+        if (current.status === 'succeeded') {
+          if (state.visibleChallenge?.client === vpnName) state.presentChallenge(null);
+          await this.refreshVpns();
+          return;
+        }
+        if (current.status === 'failed') {
+          if (state.visibleChallenge?.client === vpnName) state.presentChallenge(null);
+          if (!state.interruptedVpnOperations[vpnName]) {
+            const operationError = formatMessage(current.error_code, current.error_arguments);
+            state.failureTitle = operationFailureTitle;
+            state.setFailure(operationError);
+            await onfailure?.(operationError);
+          }
+          return;
+        }
+        await this.sleep(OPERATION_POLL_INTERVAL_MS);
+      }
+    } finally {
+      const { [vpnName]: _finished, ...remaining } = state.vpnOperations;
+      state.vpnOperations = remaining;
+      const { [vpnName]: _interrupted, ...uninterrupted } = state.interruptedVpnOperations;
+      state.interruptedVpnOperations = uninterrupted;
+    }
+  }
+
+  /**
+   * Poll while the page is visible and idle, and follow the host's status revision.
+   * Returns the function that stops both.
+   */
+  start(environment: StatusPollingEnvironment): () => void {
+    const state = this.state;
+    const visibility = environment.visibilityState ?? (() => document.visibilityState);
+    const every = environment.setInterval ?? ((callback, milliseconds) => window.setInterval(callback, milliseconds));
+    const cancel = environment.clearInterval ?? ((handle) => window.clearInterval(handle));
+    const listen = environment.addVisibilityListener ?? ((listener) => document.addEventListener('visibilitychange', listener));
+    const unlisten = environment.removeVisibilityListener ?? ((listener) => document.removeEventListener('visibilitychange', listener));
+    let disposed = false;
+    const refreshWhenVisible = () => {
+      if (shouldPollVpnStatus(
+        visibility(),
+        environment.wizardOpen(),
+        state.activeOperation !== null || state.hasVpnOperations,
+        state.statusRefreshSuspended
+      )) {
+        void this.refreshVpns();
+      }
+    };
+    const polling = every(() => {
+      refreshWhenVisible();
+    }, VPN_STATUS_POLL_INTERVAL_MS);
+    const watchVpnStatus = async () => {
+      let revision = 0;
+      while (!disposed) {
+        try {
+          const event = await this.client.waitForVpnStatus(revision);
+          if (disposed) return;
+          if (event.revision > revision) {
+            revision = event.revision;
+            if (!state.statusRefreshSuspended) await this.refreshVpns();
+          }
+        } catch {
+          await this.sleep(STATUS_EVENT_RETRY_MS);
+        }
+      }
+    };
+    void watchVpnStatus();
+    listen(refreshWhenVisible);
+    return () => {
+      disposed = true;
+      cancel(polling);
+      unlisten(refreshWhenVisible);
+    };
+  }
+}

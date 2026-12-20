@@ -7,24 +7,17 @@
   import { ChevronDown, ChevronRight, Download, Folder, FolderCog, Info, Inbox, Network, Play, Plus, RefreshCw, RotateCw, Route as RouteIcon, Search, Settings, Square, Star, Upload, Wrench, X } from '@lucide/svelte';
   import { TunnelBoardClient } from '#lib/api/client.ts';
   import type {
-    AuthChallenge,
     ApplicationPreferences,
-    ConnectionGroup,
     ConnectionGroupOperationResult,
-    ContainerRuntimeStatus,
     DesktopWindowAction,
     DesktopWindowActionResult,
-    DriverInfo,
     DestinationDiagnosis,
     DestinationDiagnosticAction,
     FavoriteService,
     FavoriteServiceInput,
     HostTunProvider,
     OperationRecord,
-    PrerequisiteReport,
-    RouteApplyStatus,
     RouteChangeReview,
-    VpnRouteOverlap,
     VpnSummary,
     SystemInfo
   } from '#lib/api/types.ts';
@@ -51,38 +44,22 @@
   import VpnDetailsPanel from '#lib/components/VpnDetailsPanel.svelte';
   import WindowControls from '#lib/components/WindowControls.svelte';
   import OperationProgressBanner from '#lib/components/OperationProgressBanner.svelte';
-  import {
-    VPN_STATUS_POLL_INTERVAL_MS,
-    shouldPollVpnStatus,
-    shouldRefreshTroubleshooting,
-    visibleDashboardFailure
-  } from '#lib/statusPolling.ts';
   import { openExternalUrl } from '#lib/api/pywebviewTransport.ts';
   import { userFacingError } from '#lib/userError.ts';
-  import { credentialSaveNotices, groupActionCounts, type GroupActionCounts, hostRoutingGuidance, identityWarning, pendingOperatorSignIn, reconnectedVpnNames } from '#lib/vpnTypes.ts';
+  import { credentialSaveNotices, groupActionCounts, type GroupActionCounts, pendingOperatorSignIn } from '#lib/vpnTypes.ts';
   import { applyLocale, formatMessage, formatPlural, formatTime, t, type MessageId } from '#lib/i18n.ts';
   import { applyThemePreference, initializeTheme, themePreference, type ThemePreference } from '#lib/theme.ts';
-  import {
-    DEFAULT_VPN_GROUP_VISIBILITY,
-    parseVpnGroupVisibility,
-    serializeVpnGroupVisibility,
-    type CollapsibleVpnGroup,
-    type VpnGroupVisibility
-  } from '#lib/groupVisibility.ts';
   import { closeDropdownMenusOutside } from '#lib/dropdownMenus.ts';
-  import { connectionOperationBusy, newestOperation, pendingOperation, visibleOperations } from '#lib/operationProgress.ts';
   import { organizedConnections, searchConnections, type StatusFilter } from '#lib/connectionSearch.ts';
+  import { DashboardState, serviceStateFrom } from '#lib/dashboard/dashboardState.svelte.ts';
+  import { StatusSync } from '#lib/dashboard/statusSync.svelte.ts';
 
   const INFORMATION_BANNER_TIMEOUT_MS = 5_000;
-  const VPN_GROUP_VISIBILITY_KEY = 'TUNNELBOARD_VPN_GROUP_VISIBILITY';
   const client = new TunnelBoardClient();
-  let prerequisites = $state<PrerequisiteReport | null>(null);
-  let vpns = $state<VpnSummary[]>([]);
-  let containerRuntime = $state<ContainerRuntimeStatus | null>(null);
-  let routeApplyStatus = $state<RouteApplyStatus | null>(null);
+  const dashboard = new DashboardState();
+  const statusSync = new StatusSync(dashboard, client);
   let selectedVpn = $state<VpnSummary | null>(null);
   let routeCandidate = $state<{ kind: 'domain' | 'ip' | 'network'; value: string } | null>(null);
-  let focusedVpnId = $state('');
   let routeOverlapDialogOpen = $state(false);
   let routeReview = $state<RouteChangeReview | null>(null);
   let routeReviewForce = $state(false);
@@ -92,11 +69,6 @@
   let vpnToConfigure = $state<VpnSummary | null>(null);
   let vpnToOrganize = $state<VpnSummary | null>(null);
   let groupManagerOpen = $state(false);
-  let organizationRevision = $state('');
-  let organizationBusy = $state(false);
-  let searchQuery = $state('');
-  let statusFilter = $state<StatusFilter>('all');
-  let collapsedOrganizationGroups = $state<Record<string, boolean>>({});
   let debugSessionVpn = $state<VpnSummary | null>(null);
   let diagnosticsOpen = $state(false);
   let diagnosticPrefill = $state<{ destination: string; port: number } | null>(null);
@@ -106,47 +78,21 @@
   let showWizard = $state(false);
   let resourceSetupVpn = $state<VpnSummary | null>(null);
   let transferMode = $state<'export' | 'import' | null>(null);
-  let drivers = $state<DriverInfo[]>([]);
-  let hostTun = $state<HostTunProvider | null>(null);
-  let challenge = $state<AuthChallenge | null>(null);
-  let certificateChallenge = $state<AuthChallenge | null>(null);
-  // Cancellation takes a poll to reach the operation record. Remember that specific
-  // challenge meanwhile so the dialog does not reopen between the click and the
-  // driver's stopped observation. A new request has a new id and is still shown.
-  let hiddenChallenge = $state<string | null>(null);
-  let loading = $state(true);
-  let checking = $state(false);
-  let activeOperation = $state<OperationRecord | null>(null);
-  let vpnOperations = $state<Record<string, OperationRecord>>({});
-  let pendingVpnActions = $state<Record<string, boolean>>({});
-  let interruptedVpnOperations = $state<Record<string, boolean>>({});
-  let cancellingVpns = $state<Record<string, boolean>>({});
   // Plain, not reactive: it only remembers which save outcomes were announced.
   let seenCredentialSaves: Record<string, number> | null = null;
   $effect(() => {
-    const { seen, notices } = credentialSaveNotices(seenCredentialSaves, vpns);
+    const { seen, notices } = credentialSaveNotices(seenCredentialSaves, dashboard.vpns);
     seenCredentialSaves = seen;
     for (const item of notices) {
       if (item.outcome === 'saved') {
-        noticeTitle = t('credential_saved_title');
-        notice = t('credential_saved', { name: item.name });
+        dashboard.noticeTitle = t('credential_saved_title');
+        dashboard.notice = t('credential_saved', { name: item.name });
       } else {
-        failureTitle = t('credential_save_failed_title');
-        setFailure(t('credential_save_failed', { name: item.name }));
+        dashboard.failureTitle = t('credential_save_failed_title');
+        dashboard.setFailure(t('credential_save_failed', { name: item.name }));
       }
     }
   });
-  let failure = $state('');
-  let failureRetry = $state<(() => Promise<void>) | null>(null);
-  let failureTitle = $state(t('error_generic'));
-  let notice = $state('');
-  let noticeTitle = $state(t('page_routes_activated'));
-  let refreshingVpns = $state(false);
-  let refreshVpnsRequested = false;
-  let statusRefreshSuspended = $state(false);
-  let uptimeNow = $state(Date.now());
-  let activeTab = $state<'connections' | 'troubleshooting'>('connections');
-  let systemInfo = $state<SystemInfo | null>(null);
   let rememberedWindowControls = $state<SystemInfo['window_controls'] | null>(
     typeof window !== 'undefined' &&
     (window.location.hash.includes('tunnelboard_transport=pywebview') ||
@@ -163,10 +109,6 @@
   let loadingPreferences = $state(false);
   let settingsFailure = $state('');
   let preferencesRequest: Promise<void> | null = null;
-  const displayedFailure = $derived(
-    visibleDashboardFailure(failure, statusRefreshSuspended)
-  );
-  let vpnGroupVisibility = $state<VpnGroupVisibility>({ ...DEFAULT_VPN_GROUP_VISIBILITY });
   initializeTheme();
   let currentThemePreference = $state<ThemePreference>(themePreference());
   let confirmation = $state<{
@@ -178,22 +120,10 @@
     action: () => void;
   } | null>(null);
 
-  function setFailure(message: string, retry: (() => Promise<void>) | null = null) {
-    // A failed operation must not inherit the recovery action of an earlier read.
-    failure = message;
-    failureRetry = retry;
-  }
-
-  function retryFailedRead() {
-    const retry = failureRetry;
-    setFailure('');
-    void retry?.();
-  }
-
   $effect(() => {
-    if (!notice) return;
+    if (!dashboard.notice) return;
     const timer = window.setTimeout(() => {
-      notice = '';
+      dashboard.notice = '';
     }, INFORMATION_BANNER_TIMEOUT_MS);
     return () => window.clearTimeout(timer);
   });
@@ -222,58 +152,13 @@
       )
     );
   }
-  const singBoxServiceReady = $derived(
-    prerequisites?.checks.find((check) => check.id === 'sing_box_service')?.status === 'ready'
-  );
-  function serviceStateFrom(report: PrerequisiteReport | null): string {
-    return String(
-      report?.checks.find((check) => check.id === 'sing_box_service')?.details.service_state
-        ?? 'not_configured'
-    );
-  }
-  const routingServiceState = $derived(serviceStateFrom(prerequisites));
-  const routingServiceUpdateRequired = $derived(
-    prerequisites?.checks.find((check) => check.id === 'sing_box_service')?.details.service_state === 'outdated'
-  );
-  const containerRuntimeReady = $derived(containerRuntime?.ready === true);
-  const routingResourcesReady = $derived(
-    prerequisites?.checks.find((check) => check.id === 'routing_service_resources')?.status === 'ready'
-  );
-  const pendingRouteGuidance = $derived(
-    hostRoutingGuidance(routingResourcesReady, routingServiceUpdateRequired)
-  );
-  const focusedVpn = $derived(vpns.find((vpn) => vpn.id === focusedVpnId) ?? null);
   const windowControls = $derived(
-    systemInfo?.window_controls.enabled && systemInfo.window_controls.platform
-      ? systemInfo.window_controls
+    dashboard.systemInfo?.window_controls.enabled && dashboard.systemInfo.window_controls.platform
+      ? dashboard.systemInfo.window_controls
       : rememberedWindowControls
   );
-  const attentionVpns = $derived(vpns.filter((vpn) =>
-    pendingOperatorSignIn(vpn) !== null ||
-    vpn.status === 'failed' || vpn.status === 'untrusted' || vpn.status === 'degraded' ||
-    Boolean(vpn.operator_error_code) || Boolean(identityWarning(vpn))
-  ));
-  const runningVpns = $derived(vpns.filter((vpn) =>
-    !attentionVpns.includes(vpn) && vpn.status !== 'stopped' && vpn.status !== 'unknown'
-  ));
-  const idleVpns = $derived(vpns.filter((vpn) =>
-    !attentionVpns.includes(vpn) && !runningVpns.includes(vpn)
-  ));
-  const vpnGroups = $derived([
-    { key: 'attention' as const, label: 'page_attention_section' as const, items: attentionVpns },
-    { key: 'running' as const, label: 'page_running_section' as const, items: runningVpns },
-    { key: 'idle' as const, label: 'page_idle_section' as const, items: idleVpns }
-  ]);
-  const attentionIds = $derived(new Set(attentionVpns.map((vpn) => vpn.id)));
-  const runningIds = $derived(new Set(runningVpns.map((vpn) => vpn.id)));
-  const organizationGroups = $derived.by(() => {
-    const counts = new Map<string, number>();
-    for (const vpn of vpns) if (vpn.group) counts.set(vpn.group, (counts.get(vpn.group) ?? 0) + 1);
-    return [...counts].map(([name, count]) => ({ name, count } as ConnectionGroup))
-      .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
-  });
   const organizedVpnGroups = $derived(
-    organizedConnections(vpns, statusFilter, attentionIds, runningIds)
+    organizedConnections(dashboard.vpns, dashboard.statusFilter, dashboard.attentionIds, dashboard.runningIds)
   );
   // Counted from each group's full membership, which is what a group action acts on.
   const groupCounts = $derived(
@@ -287,13 +172,8 @@
     organizedVpnGroups.flatMap((group) => group.items).filter(
       (vpn, index, items) => items.findIndex((candidate) => candidate.id === vpn.id) === index
     ),
-    searchQuery
+    dashboard.searchQuery
   ));
-  const latestVpnUpdate = $derived.by(() => {
-    const timestamps = vpns.map((vpn) => new Date(vpn.updated_at).getTime()).filter(Number.isFinite);
-    return timestamps.length ? new Date(Math.max(...timestamps)) : null;
-  });
-
   function hostProviderLabel(provider: HostTunProvider): string {
     const labels: Record<string, MessageId> = {
       'macos-launchd': 'host_provider_macos',
@@ -310,74 +190,11 @@
     try {
       return await client.windowAction(action);
     } catch (reason) {
-      failureTitle = t('window_action_failed_title');
-      setFailure(userFacingError(reason, t('window_action_failed')));
+      dashboard.failureTitle = t('window_action_failed_title');
+      dashboard.setFailure(userFacingError(reason, t('window_action_failed')));
       return null;
     }
   }
-  const hasPendingRoutes = $derived(
-    routeApplyStatus?.route_changes_pending ??
-      vpns.some((vpn) => vpn.routes_pending_apply)
-  );
-  const localNetworks = $derived.by(() => {
-    const reported = prerequisites?.checks.find(
-      (check) => check.id === 'vpn_route_networks'
-    )?.details.local_networks;
-    return Array.isArray(reported) && reported.every((value) => typeof value === 'string')
-      ? reported
-      : [];
-  });
-  const routeOverlaps = $derived.by(() => {
-    const reported = prerequisites?.checks.find(
-      (check) => check.id === 'vpn_route_networks'
-    )?.details.overlaps;
-    if (!Array.isArray(reported)) return [];
-    return reported.filter((item): item is VpnRouteOverlap =>
-      typeof item === 'object' && item !== null &&
-      typeof item.client === 'string' &&
-      typeof item.route === 'string' &&
-      typeof item.local_network === 'string'
-    );
-  });
-  const hasVpnOperations = $derived(Object.keys(vpnOperations).length > 0);
-  const hasPendingVpnActions = $derived(Object.keys(pendingVpnActions).length > 0);
-  const connectionActionsBusy = $derived(
-    activeOperation !== null || hasVpnOperations || hasPendingVpnActions
-  );
-  function vpnActionBusy(vpnName: string): boolean {
-    return connectionOperationBusy(vpnName, activeOperation, vpnOperations, pendingVpnActions);
-  }
-  const displayedOperations = $derived(visibleOperations(activeOperation, vpnOperations));
-  const visibleChallenge = $derived(certificateChallenge ?? challenge);
-  const attentionCount = $derived.by(() => {
-    if (!prerequisites) return 0;
-    const visibleCheckIds = new Set([
-      'container_runtime',
-      'routing_service_resources',
-      'sing_box_service',
-      'tun_network',
-      'vpn_route_networks'
-    ]);
-    let count = prerequisites.checks.filter((check) =>
-      visibleCheckIds.has(check.id) &&
-      check.status !== 'ready'
-    ).length;
-    if (hostTun && (
-      !hostTun.intercepts_host_applications ||
-      !hostTun.capabilities.manages_system_resolver ||
-      Boolean(hostTun.details.resolver_warning_code)
-    )) {
-      count += 1;
-    }
-    return count;
-  });
-  const unavailableServiceCount = $derived(
-    vpns.reduce(
-      (count, vpn) => count + vpn.services.filter((service) => service.probe?.status === 'unavailable' && !service.probe.stale).length,
-      0
-    )
-  );
-
   const actionFailureTitles: Record<'start' | 'stop' | 'restart' | 'remove-container', MessageId> = {
     start: 'page_start_failed',
     stop: 'page_stop_failed',
@@ -397,22 +214,6 @@
     { key: 'idle', label: 'organization_filter_idle' }
   ];
 
-  function presentChallenge(pending: AuthChallenge | null) {
-    if (!pending) {
-      challenge = null;
-      certificateChallenge = null;
-      return;
-    }
-    if (pending.id === hiddenChallenge) return;
-    if (pending.gateway_certificate_sha256) {
-      challenge = null;
-      certificateChallenge = pending;
-    } else {
-      certificateChallenge = null;
-      challenge = pending;
-    }
-  }
-
   function openDiagnostics(vpn: VpnSummary) {
     debugSessionVpn = vpn;
     diagnosticPrefill = null;
@@ -423,27 +224,27 @@
     try {
       if (service) await client.editFavoriteService(vpn.id, service.id, value);
       else await client.addFavoriteService(vpn.id, value);
-      await refreshVpns();
+      await statusSync.refreshVpns();
     } catch (reason) {
-      setFailure(userFacingError(reason, t('services_save_failed')));
+      dashboard.setFailure(userFacingError(reason, t('services_save_failed')));
     }
   }
 
   async function removeFavoriteService(vpn: VpnSummary, service: FavoriteService) {
     try {
       await client.removeFavoriteService(vpn.id, service.id);
-      await refreshVpns();
+      await statusSync.refreshVpns();
     } catch (reason) {
-      setFailure(userFacingError(reason, t('services_remove_failed')));
+      dashboard.setFailure(userFacingError(reason, t('services_remove_failed')));
     }
   }
 
   async function testFavoriteService(vpn: VpnSummary, service: FavoriteService) {
     try {
       const operation = await client.testFavoriteService(vpn.id, service.id);
-      await waitForVpnOperation(vpn.id, operation, t('services_test_failed'));
+      await statusSync.waitForVpnOperation(vpn.id, operation, t('services_test_failed'));
     } catch (reason) {
-      setFailure(userFacingError(reason, t('services_test_failed')));
+      dashboard.setFailure(userFacingError(reason, t('services_test_failed')));
     }
   }
 
@@ -452,13 +253,13 @@
       const result = await client.favoriteServiceAction(vpn.id, service.id, action);
       if (result.action === 'copy') {
         await navigator.clipboard.writeText(result.value);
-        noticeTitle = t('services_copy');
-        notice = t('services_copied');
+        dashboard.noticeTitle = t('services_copy');
+        dashboard.notice = t('services_copied');
       } else if (!(await openExternalUrl(result.value))) {
         window.open(result.value, '_blank', 'noopener,noreferrer');
       }
     } catch (reason) {
-      setFailure(userFacingError(reason, t('services_action_failed')));
+      dashboard.setFailure(userFacingError(reason, t('services_action_failed')));
     }
   }
 
@@ -485,14 +286,14 @@
         action: () => void (async () => {
           try {
             await client.convertLegacyServices(vpn.id);
-            await refreshVpns(true);
+            await statusSync.refreshVpns(true);
           } catch (reason) {
-            setFailure(userFacingError(reason, t('services_convert_failed')));
+            dashboard.setFailure(userFacingError(reason, t('services_convert_failed')));
           }
         })()
       });
     } catch (reason) {
-      setFailure(userFacingError(reason, t('services_convert_failed')));
+      dashboard.setFailure(userFacingError(reason, t('services_convert_failed')));
     }
   }
 
@@ -506,14 +307,14 @@
     action: DestinationDiagnosticAction,
     _result: DestinationDiagnosis
   ) {
-    const target = vpns.find((item) => item.id === (action.client ?? debugSessionVpn?.id));
+    const target = dashboard.vpns.find((item) => item.id === (action.client ?? debugSessionVpn?.id));
     diagnosticsOpen = false;
     if (action.kind === 'open_route_editor' && target && action.route_kind && action.route_value) {
       openRoutes(target, { kind: action.route_kind, value: action.route_value });
     } else if (action.kind === 'apply_routes') {
       applyRoutes();
     } else if (action.kind === 'open_connection' && target) {
-      focusedVpnId = target.id;
+      dashboard.focusedVpnId = target.id;
     } else if (action.kind === 'open_routing_setup') {
       setupSingBoxService();
     }
@@ -526,7 +327,7 @@
       !target.closest('#dashboard') ||
       target.closest('[data-vpn-card], [data-vpn-details], [role="dialog"]')
     ) return;
-    focusedVpnId = '';
+    dashboard.focusedVpnId = '';
   }
 
   function refreshApplicationPreferences(reportFailure = true): Promise<void> {
@@ -536,12 +337,12 @@
       try {
         preferences = await client.applicationPreferences();
         const previousLocale = document.documentElement.lang;
-        const nextLocale = applyLocale(preferences.locale, systemInfo?.effective_locale);
+        const nextLocale = applyLocale(preferences.locale, dashboard.systemInfo?.effective_locale);
         if (previousLocale && previousLocale !== nextLocale) window.location.reload();
       } catch (reason) {
         if (reportFailure) {
-          failureTitle = t('page_settings_unavailable');
-          setFailure(userFacingError(reason, t('page_settings_load_failed')), openApplicationSettings);
+          dashboard.failureTitle = t('page_settings_unavailable');
+          dashboard.setFailure(userFacingError(reason, t('page_settings_load_failed')), openApplicationSettings);
         }
       } finally {
         loadingPreferences = false;
@@ -557,18 +358,18 @@
     if (preferences) {
       settingsOpen = true;
     } else {
-      failureTitle = t('page_settings_unavailable');
-      setFailure(t('page_settings_load_failed'), openApplicationSettings);
+      dashboard.failureTitle = t('page_settings_unavailable');
+      dashboard.setFailure(t('page_settings_load_failed'), openApplicationSettings);
     }
   }
 
   async function load() {
-    loading = true;
-    setFailure('');
+    dashboard.loading = true;
+    dashboard.setFailure('');
     const preferencesRequest = refreshApplicationPreferences(false);
     try {
       const nextSystemInfo = await client.system();
-      systemInfo = nextSystemInfo;
+      dashboard.systemInfo = nextSystemInfo;
       if (nextSystemInfo.window_controls.enabled && nextSystemInfo.window_controls.platform) {
         rememberedWindowControls = nextSystemInfo.window_controls;
         window.__TUNNELBOARD_WINDOW_PLATFORM__ = nextSystemInfo.window_controls.platform;
@@ -580,34 +381,34 @@
         client.hostTunProvider(),
         client.routeApplyStatus()
       ]);
-      prerequisites = nextPrerequisites;
-      vpns = vpnSnapshot.items;
-      organizationRevision = vpnSnapshot.organization_revision;
-      containerRuntime = vpnSnapshot.runtime;
-      drivers = nextDrivers;
-      hostTun = nextHostTun;
-      routeApplyStatus = nextRouteStatus;
+      dashboard.prerequisites = nextPrerequisites;
+      dashboard.vpns = vpnSnapshot.items;
+      dashboard.organizationRevision = vpnSnapshot.organization_revision;
+      dashboard.containerRuntime = vpnSnapshot.runtime;
+      dashboard.drivers = nextDrivers;
+      dashboard.hostTun = nextHostTun;
+      dashboard.routeApplyStatus = nextRouteStatus;
     } catch (reason) {
-      failureTitle = t('page_api_unavailable');
-      setFailure(userFacingError(reason, t('page_open_failed')), load);
+      dashboard.failureTitle = t('page_api_unavailable');
+      dashboard.setFailure(userFacingError(reason, t('page_open_failed')), load);
     } finally {
       await preferencesRequest;
       if (preferences) {
         const previousLocale = document.documentElement.lang;
-        const nextLocale = applyLocale(preferences.locale, systemInfo?.effective_locale);
+        const nextLocale = applyLocale(preferences.locale, dashboard.systemInfo?.effective_locale);
         if (previousLocale && previousLocale !== nextLocale) window.location.reload();
       }
-      loading = false;
+      dashboard.loading = false;
     }
   }
 
   async function saveApplicationPreferences(nextPreferences: ApplicationPreferences, nextTheme: ThemePreference) {
     savingPreferences = true;
-    setFailure('');
+    dashboard.setFailure('');
     try {
       const localeChanged = preferences?.locale !== nextPreferences.locale;
       preferences = await client.updateApplicationPreferences(nextPreferences);
-      applyLocale(preferences.locale, systemInfo?.effective_locale);
+      applyLocale(preferences.locale, dashboard.systemInfo?.effective_locale);
       currentThemePreference = nextTheme;
       applyThemePreference(nextTheme);
       settingsOpen = false;
@@ -615,11 +416,11 @@
         window.location.reload();
         return;
       }
-      noticeTitle = t('page_settings_saved');
-      notice = t('page_settings_saved_description');
+      dashboard.noticeTitle = t('page_settings_saved');
+      dashboard.notice = t('page_settings_saved_description');
     } catch (reason) {
-      failureTitle = t('page_settings_update_failed');
-      setFailure(userFacingError(reason, t('page_settings_save_failed')));
+      dashboard.failureTitle = t('page_settings_update_failed');
+      dashboard.setFailure(userFacingError(reason, t('page_settings_save_failed')));
     } finally {
       savingPreferences = false;
     }
@@ -638,12 +439,12 @@
   }
 
   async function performApplicationUninstallPreparation() {
-    statusRefreshSuspended = true;
+    dashboard.statusRefreshSuspended = true;
     savingPreferences = true;
-    setFailure('');
+    dashboard.setFailure('');
     settingsFailure = '';
     try {
-      const completed = await waitForOperation(
+      const completed = await statusSync.waitForOperation(
         await client.prepareUninstall(),
         t('settings_uninstall_failed'),
         (message) => {
@@ -654,110 +455,91 @@
         false
       );
       if (!completed) {
-        statusRefreshSuspended = false;
+        dashboard.statusRefreshSuspended = false;
         return;
       }
-      setFailure('');
+      dashboard.setFailure('');
       settingsOpen = false;
-      noticeTitle = t('settings_uninstall_ready_title');
-      const platform = systemInfo?.window_controls.platform
-        ?? (systemInfo?.build_target?.startsWith('macos-')
+      dashboard.noticeTitle = t('settings_uninstall_ready_title');
+      const platform = dashboard.systemInfo?.window_controls.platform
+        ?? (dashboard.systemInfo?.build_target?.startsWith('macos-')
           ? 'macos'
-          : systemInfo?.build_target?.startsWith('windows-')
+          : dashboard.systemInfo?.build_target?.startsWith('windows-')
             ? 'windows'
             : 'linux');
-      notice = t(`settings_uninstall_ready_description_${platform}`);
+      dashboard.notice = t(`settings_uninstall_ready_description_${platform}`);
     } catch (reason) {
-      statusRefreshSuspended = false;
-      activeOperation = null;
-      failureTitle = t('settings_uninstall_failed');
-      setFailure(userFacingError(reason, t('settings_uninstall_failed')));
-      settingsFailure = failure;
+      dashboard.statusRefreshSuspended = false;
+      dashboard.activeOperation = null;
+      dashboard.failureTitle = t('settings_uninstall_failed');
+      dashboard.setFailure(userFacingError(reason, t('settings_uninstall_failed')));
+      settingsFailure = dashboard.failure;
     } finally {
       await refreshApplicationPreferences(false);
       savingPreferences = false;
     }
   }
 
-  function toggleVpnGroup(group: CollapsibleVpnGroup) {
-    vpnGroupVisibility = {
-      ...vpnGroupVisibility,
-      [group]: !vpnGroupVisibility[group]
-    };
-    localStorage.setItem(
-      VPN_GROUP_VISIBILITY_KEY,
-      serializeVpnGroupVisibility(vpnGroupVisibility)
-    );
-  }
-
-  function toggleOrganizationGroup(group: string) {
-    collapsedOrganizationGroups = {
-      ...collapsedOrganizationGroups,
-      [group]: !collapsedOrganizationGroups[group]
-    };
-    localStorage.setItem('TUNNELBOARD_ORGANIZATION_COLLAPSE', JSON.stringify(collapsedOrganizationGroups));
-  }
-
   async function saveOrganization(vpn: VpnSummary, favorite: boolean, group: string | null) {
-    organizationBusy = true;
-    setFailure('');
+    dashboard.organizationBusy = true;
+    dashboard.setFailure('');
     try {
-      let result = await client.setFavorite(vpn.id, favorite, organizationRevision);
-      organizationRevision = result.revision;
-      result = await client.assignGroup(vpn.id, group, organizationRevision);
-      organizationRevision = result.revision;
+      let result = await client.setFavorite(vpn.id, favorite, dashboard.organizationRevision);
+      dashboard.organizationRevision = result.revision;
+      result = await client.assignGroup(vpn.id, group, dashboard.organizationRevision);
+      dashboard.organizationRevision = result.revision;
       vpnToOrganize = null;
-      await refreshVpns();
+      await statusSync.refreshVpns();
     } catch (reason) {
-      failureTitle = t('organization_update_failed');
-      setFailure(userFacingError(reason, t('organization_update_failed')));
-      await refreshVpns();
+      dashboard.failureTitle = t('organization_update_failed');
+      dashboard.setFailure(userFacingError(reason, t('organization_update_failed')));
+      await statusSync.refreshVpns();
     } finally {
-      organizationBusy = false;
+      dashboard.organizationBusy = false;
     }
   }
 
   async function toggleFavorite(vpn: VpnSummary) {
-    organizationBusy = true;
+    dashboard.organizationBusy = true;
     try {
-      const result = await client.setFavorite(vpn.id, !vpn.favorite, organizationRevision);
-      organizationRevision = result.revision;
-      await refreshVpns();
+      const result = await client.setFavorite(vpn.id, !vpn.favorite, dashboard.organizationRevision);
+      dashboard.organizationRevision = result.revision;
+      await statusSync.refreshVpns();
     } catch (reason) {
-      failureTitle = t('organization_update_failed');
-      setFailure(userFacingError(reason, t('organization_update_failed')));
+      dashboard.failureTitle = t('organization_update_failed');
+      dashboard.setFailure(userFacingError(reason, t('organization_update_failed')));
     } finally {
-      organizationBusy = false;
+      dashboard.organizationBusy = false;
     }
   }
 
   async function renameGroup(group: string, replacement: string) {
-    organizationBusy = true;
+    dashboard.organizationBusy = true;
     try {
-      const result = await client.renameGroup(group, replacement.trim(), organizationRevision);
-      organizationRevision = result.revision;
-      await refreshVpns();
+      const result = await client.renameGroup(group, replacement.trim(), dashboard.organizationRevision);
+      dashboard.organizationRevision = result.revision;
+      await statusSync.refreshVpns();
     } catch (reason) {
-      failureTitle = t('organization_update_failed');
-      setFailure(userFacingError(reason, t('organization_update_failed')));
-    } finally { organizationBusy = false; }
+      dashboard.failureTitle = t('organization_update_failed');
+      dashboard.setFailure(userFacingError(reason, t('organization_update_failed')));
+    } finally { dashboard.organizationBusy = false; }
   }
 
   async function updateGroupMembership(connection: string, group: string | null) {
-    organizationBusy = true;
+    dashboard.organizationBusy = true;
     try {
-      const result = await client.assignGroup(connection, group, organizationRevision);
-      organizationRevision = result.revision;
-      await refreshVpns();
+      const result = await client.assignGroup(connection, group, dashboard.organizationRevision);
+      dashboard.organizationRevision = result.revision;
+      await statusSync.refreshVpns();
     } catch (reason) {
-      failureTitle = t('organization_update_failed');
-      setFailure(userFacingError(reason, t('organization_update_failed')));
-      await refreshVpns();
-    } finally { organizationBusy = false; }
+      dashboard.failureTitle = t('organization_update_failed');
+      dashboard.setFailure(userFacingError(reason, t('organization_update_failed')));
+      await statusSync.refreshVpns();
+    } finally { dashboard.organizationBusy = false; }
   }
 
   function clearGroup(group: string) {
-    const count = organizationGroups.find((item) => item.name === group)?.count ?? 0;
+    const count = dashboard.organizationGroups.find((item) => item.name === group)?.count ?? 0;
     confirmAction({
       eyebrow: t('organization_eyebrow'),
       title: t('organization_clear_group'),
@@ -769,21 +551,21 @@
   }
 
   async function performClearGroup(group: string) {
-    organizationBusy = true;
+    dashboard.organizationBusy = true;
     try {
-      const result = await client.removeGroup(group, organizationRevision);
-      organizationRevision = result.revision;
-      await refreshVpns();
+      const result = await client.removeGroup(group, dashboard.organizationRevision);
+      dashboard.organizationRevision = result.revision;
+      await statusSync.refreshVpns();
     } catch (reason) {
-      failureTitle = t('organization_update_failed');
-      setFailure(userFacingError(reason, t('organization_update_failed')));
-    } finally { organizationBusy = false; }
+      dashboard.failureTitle = t('organization_update_failed');
+      dashboard.setFailure(userFacingError(reason, t('organization_update_failed')));
+    } finally { dashboard.organizationBusy = false; }
   }
 
   async function runGroupAction(group: string, action: 'start' | 'stop' | 'restart') {
-    if (connectionActionsBusy) return;
+    if (dashboard.connectionActionsBusy) return;
     try {
-      const completed = await waitForOperation(
+      const completed = await statusSync.waitForOperation(
         await client.groupLifecycle(group, action),
         t('organization_group_action_failed')
       );
@@ -795,15 +577,15 @@
         skipped: result.counts.skipped
       }) : '';
       if (result?.partial_failure) {
-        failureTitle = t('organization_group_action_partial');
-        setFailure(summary);
+        dashboard.failureTitle = t('organization_group_action_partial');
+        dashboard.setFailure(summary);
       } else if (result) {
-        noticeTitle = t('organization_group_action_complete');
-        notice = summary;
+        dashboard.noticeTitle = t('organization_group_action_complete');
+        dashboard.notice = summary;
       }
     } catch (reason) {
-      failureTitle = t('organization_group_action_failed');
-      setFailure(userFacingError(reason, t('organization_group_action_failed')));
+      dashboard.failureTitle = t('organization_group_action_failed');
+      dashboard.setFailure(userFacingError(reason, t('organization_group_action_failed')));
     }
   }
 
@@ -821,75 +603,6 @@
     return value as unknown as ConnectionGroupOperationResult;
   }
 
-  async function refreshVpns(refreshTroubleshooting = false) {
-    if (statusRefreshSuspended) return;
-    if (refreshingVpns) {
-      refreshVpnsRequested = true;
-      return;
-    }
-    refreshingVpns = true;
-    try {
-      do {
-        refreshVpnsRequested = false;
-        const previousRuntimeState = containerRuntime?.state ?? null;
-        const previousVpns = vpns;
-        const [vpnSnapshot, nextRouteStatus, nextHostTun] = await Promise.all([
-          client.vpnSnapshot(),
-          client.routeApplyStatus(),
-          client.hostTunProvider()
-        ]);
-        // Reconcile progress before showing the status snapshot. A connection
-        // event can arrive before the next scheduled operation poll.
-        await refreshOperationProgress();
-        vpns = vpnSnapshot.items;
-        organizationRevision = vpnSnapshot.organization_revision;
-        containerRuntime = vpnSnapshot.runtime;
-        routeApplyStatus = nextRouteStatus;
-        const latestServiceState = nextHostTun.state === 'ready' ? 'running'
-          : nextHostTun.state === 'missing' ? 'not_configured' : nextHostTun.state;
-        const routingChanged = serviceStateFrom(prerequisites) !== latestServiceState;
-        hostTun = nextHostTun;
-        const reconnected = reconnectedVpnNames(previousVpns, vpnSnapshot.items);
-        if (reconnected.length > 0) {
-          noticeTitle = t('page_reconnected_title');
-          notice = reconnected.length === 1
-            ? t('page_reconnected_one', { name: reconnected[0] })
-            : t('page_reconnected_other', { count: reconnected.length });
-        }
-        if (
-          refreshTroubleshooting || routingChanged ||
-          shouldRefreshTroubleshooting(previousRuntimeState, vpnSnapshot.runtime.state)
-        ) {
-          prerequisites = await client.prerequisites();
-        }
-        refreshTroubleshooting = false;
-      } while (refreshVpnsRequested);
-    } catch (reason) {
-      if (!statusRefreshSuspended) {
-        failureTitle = t('page_status_refresh_failed');
-        setFailure(userFacingError(reason, t('page_connection_refresh_failed')), () => refreshVpns(true));
-      }
-    } finally {
-      refreshingVpns = false;
-    }
-  }
-
-  async function refreshRoutingState() {
-    const [nextPrerequisites, vpnSnapshot, nextHostTun, nextRouteStatus] = await Promise.all([
-      client.prerequisites(),
-      client.vpnSnapshot(),
-      client.hostTunProvider(),
-      client.routeApplyStatus()
-    ]);
-    prerequisites = nextPrerequisites;
-    vpns = vpnSnapshot.items;
-    organizationRevision = vpnSnapshot.organization_revision;
-    containerRuntime = vpnSnapshot.runtime;
-    hostTun = nextHostTun;
-    routeApplyStatus = nextRouteStatus;
-    return nextPrerequisites;
-  }
-
   // A dialog opened from a card carries whatever challenge that poll reported, and the
   // driver can issue a new one underneath it: a restart, an expiry, a cancelled
   // attempt. The link in a stale dialog is then refused every single time it is
@@ -899,43 +612,43 @@
   // Only while no operation is running: its record owns the challenge even when
   // a connection event refreshes the dashboard during that operation.
   $effect(() => {
-    if (!visibleChallenge || activeOperation || vpnOperations[visibleChallenge.client]) return;
-    const connection = vpns.find((item) => item.id === visibleChallenge?.client);
+    if (!dashboard.visibleChallenge || dashboard.activeOperation || dashboard.vpnOperations[dashboard.visibleChallenge.client]) return;
+    const connection = dashboard.vpns.find((item) => item.id === dashboard.visibleChallenge?.client);
     const current = connection?.challenge ?? null;
     if (!current) {
-      presentChallenge(null);
+      dashboard.presentChallenge(null);
       // Closing the dialog is not an explanation. A completed sign-in needs none —
       // the card turns green — but a connection that stopped waiting looks exactly
       // the same from here unless it is said out loud.
       if (connection && (connection.status === 'stopped' || connection.status === 'failed')) {
-        failureTitle = t('page_sign_in_incomplete');
+        dashboard.failureTitle = t('page_sign_in_incomplete');
         // The driver's own reason when it has one — it knows whether the window
         // expired, the credential was refused, or the client stopped.
-        setFailure(
+        dashboard.setFailure(
           (connection.error_code ? formatMessage(`driver.error.${connection.error_code}`) : null) ??
           t('page_sign_in_stopped', { name: connection.name })
         );
       }
-    } else if (current.id !== visibleChallenge.id) {
-      hiddenChallenge = null;
-      presentChallenge(current);
+    } else if (current.id !== dashboard.visibleChallenge.id) {
+      dashboard.hiddenChallenge = null;
+      dashboard.presentChallenge(current);
     }
   });
 
   async function check() {
-    checking = true;
-    setFailure('');
+    dashboard.checking = true;
+    dashboard.setFailure('');
     try {
-      prerequisites = await client.checkPrerequisites();
+      dashboard.prerequisites = await client.checkPrerequisites();
       const vpnSnapshot = await client.vpnSnapshot();
-      vpns = vpnSnapshot.items;
-      organizationRevision = vpnSnapshot.organization_revision;
-      containerRuntime = vpnSnapshot.runtime;
+      dashboard.vpns = vpnSnapshot.items;
+      dashboard.organizationRevision = vpnSnapshot.organization_revision;
+      dashboard.containerRuntime = vpnSnapshot.runtime;
     } catch (reason) {
-      failureTitle = t('page_system_check_failed');
-      setFailure(userFacingError(reason, t('page_health_refresh_failed')), check);
+      dashboard.failureTitle = t('page_system_check_failed');
+      dashboard.setFailure(userFacingError(reason, t('page_health_refresh_failed')), check);
     } finally {
-      checking = false;
+      dashboard.checking = false;
     }
   }
 
@@ -950,23 +663,23 @@
   }
 
   async function applyRoutes(force = false) {
-    setFailure('');
+    dashboard.setFailure('');
     try {
       routeReview = await client.routeChangeReview();
       routeReviewForce = force;
     } catch (reason) {
-      failureTitle = t('page_route_activation_failed');
-      setFailure(userFacingError(reason, t('route_review_load_failed')));
+      dashboard.failureTitle = t('page_route_activation_failed');
+      dashboard.setFailure(userFacingError(reason, t('route_review_load_failed')));
     }
   }
 
   async function performRouteApply(force: boolean, review: RouteChangeReview) {
     routeReview = null;
-    setFailure('');
-    notice = '';
-    noticeTitle = t('page_routes_activated');
+    dashboard.setFailure('');
+    dashboard.notice = '';
+    dashboard.noticeTitle = t('page_routes_activated');
     try {
-      const completed = await waitForOperation(
+      const completed = await statusSync.waitForOperation(
         await client.applyRoutes(review, force),
         t('page_route_activation_failed')
       );
@@ -976,7 +689,7 @@
         const activation = force
           ? t('page_routes_reapplied')
           : t('page_routes_applied');
-        notice = partial
+        dashboard.notice = partial
           ? t('page_routes_applied_reconnection_partial', {
               count: Number(completed.result?.restart_failure_count ?? 0)
             })
@@ -995,9 +708,9 @@
         routeReviewForce = force;
       }
     } catch (reason) {
-      activeOperation = null;
-      failureTitle = t('page_route_activation_failed');
-      setFailure(userFacingError(reason, t('page_routes_apply_failed')));
+      dashboard.activeOperation = null;
+      dashboard.failureTitle = t('page_route_activation_failed');
+      dashboard.setFailure(userFacingError(reason, t('page_routes_apply_failed')));
       try {
         routeReview = await client.routeChangeReview();
         routeReviewForce = force;
@@ -1006,7 +719,7 @@
       }
     } finally {
       try {
-        prerequisites = await client.prerequisites();
+        dashboard.prerequisites = await client.prerequisites();
       } catch {
         // Preserve the activation result; the next explicit check can retry diagnostics.
       }
@@ -1015,19 +728,19 @@
 
   async function routingRevisionRestored() {
     routingHistoryOpen = false;
-    routeApplyStatus = await client.routeApplyStatus();
+    dashboard.routeApplyStatus = await client.routeApplyStatus();
     await applyRoutes(false);
   }
 
   function setupSingBoxService() {
-    const action = routingServiceState === 'outdated'
+    const action = dashboard.routingServiceState === 'outdated'
       ? 'update'
-      : routingServiceState === 'failed'
+      : dashboard.routingServiceState === 'failed'
         ? 'repair'
-        : routingServiceState === 'stopped'
+        : dashboard.routingServiceState === 'stopped'
           ? 'start'
           : 'install';
-    const authorization = String(hostTun?.details.authorization ?? 'unsupported');
+    const authorization = String(dashboard.hostTun?.details.authorization ?? 'unsupported');
     const authorizationMessages: Record<string, MessageId> = {
       macos_administrator: 'page_service_authorization_macos',
       polkit: 'page_service_authorization_linux',
@@ -1058,59 +771,59 @@
   }
 
   async function performRoutingServiceSetup() {
-    const updatedService = routingServiceUpdateRequired;
+    const updatedService = dashboard.routingServiceUpdateRequired;
     let completed: OperationRecord | null = null;
-    checking = true;
-    setFailure('');
-    notice = '';
+    dashboard.checking = true;
+    dashboard.setFailure('');
+    dashboard.notice = '';
     try {
-      completed = await waitForOperation(
+      completed = await statusSync.waitForOperation(
         await client.setupRoutingService(),
         t('page_routing_setup_failed'),
         undefined,
         false
       );
     } catch (reason) {
-      activeOperation = null;
-      failureTitle = t('page_routing_setup_failed');
-      setFailure(userFacingError(reason, t('page_routing_setup_failed')));
+      dashboard.activeOperation = null;
+      dashboard.failureTitle = t('page_routing_setup_failed');
+      dashboard.setFailure(userFacingError(reason, t('page_routing_setup_failed')));
     } finally {
       try {
-        const refreshedPrerequisites = await refreshRoutingState();
+        const refreshedPrerequisites = await statusSync.refreshRoutingState();
         const refreshedServiceState = serviceStateFrom(refreshedPrerequisites);
-        if (failure && updatedService && refreshedServiceState !== 'outdated') {
-          failureTitle = t('page_route_activation_failed');
-          setFailure(t('page_route_activation_failed'));
+        if (dashboard.failure && updatedService && refreshedServiceState !== 'outdated') {
+          dashboard.failureTitle = t('page_route_activation_failed');
+          dashboard.setFailure(t('page_route_activation_failed'));
         } else if (completed && refreshedServiceState !== 'running') {
-          failureTitle = t('page_routing_setup_failed');
-          setFailure(t('page_routing_not_active_after_setup'));
+          dashboard.failureTitle = t('page_routing_setup_failed');
+          dashboard.setFailure(t('page_routing_not_active_after_setup'));
         } else if (completed && refreshedServiceState === 'running') {
           const restarted = Number(completed.result?.restarted_connections ?? 0);
-          noticeTitle = updatedService ? t('page_service_updated') : t('page_routing_ready');
-          notice = updatedService
+          dashboard.noticeTitle = updatedService ? t('page_service_updated') : t('page_routing_ready');
+          dashboard.notice = updatedService
             ? t('page_service_updated_description')
             : t('page_routing_ready_description');
           if (restarted > 0) {
-            notice = formatPlural(
+            dashboard.notice = formatPlural(
               restarted,
               {
                 one: 'page_one_connection_restarted_notice',
                 other: 'page_connections_restarted_notice'
               },
-              { summary: notice }
+              { summary: dashboard.notice }
             );
           }
         }
       } catch (reason) {
-        if (!failure) {
-          failureTitle = t('page_status_refresh_failed');
-          setFailure(userFacingError(
+        if (!dashboard.failure) {
+          dashboard.failureTitle = t('page_status_refresh_failed');
+          dashboard.setFailure(userFacingError(
             reason,
             t('page_routing_refresh_failed')
-          ), () => refreshVpns(true));
+          ), () => statusSync.refreshVpns(true));
         }
       }
-      checking = false;
+      dashboard.checking = false;
     }
   }
 
@@ -1126,24 +839,24 @@
   }
 
   async function performRoutingServiceStop() {
-    checking = true;
-    setFailure('');
+    dashboard.checking = true;
+    dashboard.setFailure('');
     try {
-      await waitForOperation(
+      await statusSync.waitForOperation(
         await client.stopRoutingService(),
         t('page_routing_stop_failed')
       );
     } catch (reason) {
-      activeOperation = null;
-      failureTitle = t('page_routing_stop_failed');
-      setFailure(userFacingError(reason, t('page_routing_stop_failed')));
+      dashboard.activeOperation = null;
+      dashboard.failureTitle = t('page_routing_stop_failed');
+      dashboard.setFailure(userFacingError(reason, t('page_routing_stop_failed')));
     } finally {
       try {
-        prerequisites = await client.prerequisites();
+        dashboard.prerequisites = await client.prerequisites();
       } catch {
         // Preserve the operation error; the next explicit check can retry diagnostics.
       }
-      checking = false;
+      dashboard.checking = false;
     }
   }
 
@@ -1159,35 +872,35 @@
   }
 
   async function performRoutingServiceUninstall() {
-    checking = true;
-    setFailure('');
+    dashboard.checking = true;
+    dashboard.setFailure('');
     try {
-      await waitForOperation(
+      await statusSync.waitForOperation(
         await client.uninstallRoutingService(),
         t('page_service_remove_failed')
       );
     } catch (reason) {
-      activeOperation = null;
-      failureTitle = t('page_service_remove_failed');
-      setFailure(userFacingError(reason, t('page_service_remove_failed')));
+      dashboard.activeOperation = null;
+      dashboard.failureTitle = t('page_service_remove_failed');
+      dashboard.setFailure(userFacingError(reason, t('page_service_remove_failed')));
     } finally {
       try {
-        prerequisites = await client.prerequisites();
+        dashboard.prerequisites = await client.prerequisites();
       } catch {
         // Preserve the operation error; the next explicit check can retry diagnostics.
       }
-      checking = false;
+      dashboard.checking = false;
     }
   }
 
   async function routeSaved() {
     const selectedId = selectedVpn?.id;
-    [vpns, routeApplyStatus, prerequisites] = await Promise.all([
+    [dashboard.vpns, dashboard.routeApplyStatus, dashboard.prerequisites] = await Promise.all([
       client.vpns(),
       client.routeApplyStatus(),
       client.prerequisites()
     ]);
-    selectedVpn = vpns.find((vpn) => vpn.id === selectedId) ?? null;
+    selectedVpn = dashboard.vpns.find((vpn) => vpn.id === selectedId) ?? null;
   }
 
   function editOverlappingRoutes(vpn: VpnSummary) {
@@ -1207,7 +920,7 @@
 
   function applyRoutesFromOverlapDialog() {
     routeOverlapDialogOpen = false;
-    applyRoutes(!hasPendingRoutes);
+    applyRoutes(!dashboard.hasPendingRoutes);
   }
 
   async function vpnCreated(_name: string) {
@@ -1215,10 +928,10 @@
   }
 
   async function connectionsImported(operation: OperationRecord) {
-    const completed = await waitForOperation(operation, t('transfer_import_failed'));
+    const completed = await statusSync.waitForOperation(operation, t('transfer_import_failed'));
     if (completed) {
-      noticeTitle = t('transfer_import_complete_title');
-      notice = formatPlural(
+      dashboard.noticeTitle = t('transfer_import_complete_title');
+      dashboard.notice = formatPlural(
         Array.isArray(completed.result?.connections)
           ? completed.result.connections.length
           : 0,
@@ -1231,117 +944,11 @@
     }
   }
 
-  function acceptOperationProgress(incoming: OperationRecord) {
-    if (activeOperation?.id === incoming.id) {
-      activeOperation = newestOperation(activeOperation, incoming);
-    }
-    for (const [name, current] of Object.entries(vpnOperations)) {
-      if (current.id === incoming.id) {
-        vpnOperations = { ...vpnOperations, [name]: newestOperation(current, incoming) };
-      }
-    }
-  }
-
-  async function refreshOperationProgress() {
-    const operations = [activeOperation, ...Object.values(vpnOperations)]
-      .filter((operation): operation is OperationRecord => pendingOperation([operation]) !== null);
-    const updates = await Promise.allSettled(
-      operations.map((operation) => client.operation(operation.id))
-    );
-    for (const update of updates) {
-      if (update.status === 'fulfilled') acceptOperationProgress(update.value);
-      // The owning operation poll reports read failures through its usual error UI.
-    }
-  }
-
-  async function waitForOperation(
-    operation: OperationRecord,
-    operationFailureTitle = t('operation_failed'),
-    onfailure?: (message: string) => void | Promise<void>,
-    refreshAfterSuccess = true
-  ) {
-    activeOperation = operation;
-    for (;;) {
-      acceptOperationProgress(await client.operation(operation.id));
-      // An operation that pauses for a sign-in carries the challenge on its own
-      // record, so polling it is all the UI needs to know to ask. A challenge the
-      // operator hid is not asked again until they ask for it from the connection.
-      const pending = activeOperation.challenge ?? null;
-      if (!pending) {
-        presentChallenge(null);
-      } else if (pending.id !== hiddenChallenge) {
-        presentChallenge(pending);
-      }
-      if (activeOperation.status === 'succeeded') {
-        const completed = activeOperation;
-        presentChallenge(null);
-        if (refreshAfterSuccess) await refreshVpns();
-        activeOperation = null;
-        return completed;
-      }
-      if (activeOperation.status === 'failed') {
-        presentChallenge(null);
-        const operationError = formatMessage(
-          activeOperation.error_code,
-          activeOperation.error_arguments
-        );
-        failureTitle = operationFailureTitle;
-        setFailure(operationError);
-        activeOperation = null;
-        await onfailure?.(operationError);
-        return null;
-      }
-      await new Promise((resolve) => setTimeout(resolve, 650));
-    }
-  }
-
-  async function waitForVpnOperation(
-    vpnName: string,
-    operation: OperationRecord,
-    operationFailureTitle: string,
-    onfailure?: (message: string) => void | Promise<void>
-  ) {
-    vpnOperations = { ...vpnOperations, [vpnName]: operation };
-    try {
-      for (;;) {
-        acceptOperationProgress(await client.operation(operation.id));
-        const current = vpnOperations[vpnName];
-        const pending = current.challenge ?? null;
-        if (!pending) {
-          if (visibleChallenge?.client === vpnName) presentChallenge(null);
-        } else if (pending.id !== hiddenChallenge) {
-          presentChallenge(pending);
-        }
-        if (current.status === 'succeeded') {
-          if (visibleChallenge?.client === vpnName) presentChallenge(null);
-          await refreshVpns();
-          return;
-        }
-        if (current.status === 'failed') {
-          if (visibleChallenge?.client === vpnName) presentChallenge(null);
-          if (!interruptedVpnOperations[vpnName]) {
-            const operationError = formatMessage(current.error_code, current.error_arguments);
-            failureTitle = operationFailureTitle;
-            setFailure(operationError);
-            await onfailure?.(operationError);
-          }
-          return;
-        }
-        await new Promise((resolve) => setTimeout(resolve, 650));
-      }
-    } finally {
-      const { [vpnName]: _finished, ...remaining } = vpnOperations;
-      vpnOperations = remaining;
-      const { [vpnName]: _interrupted, ...uninterrupted } = interruptedVpnOperations;
-      interruptedVpnOperations = uninterrupted;
-    }
-  }
-
   async function runAction(
     vpn: VpnSummary,
     action: 'start' | 'stop' | 'restart' | 'remove-container'
   ) {
-    if (vpnActionBusy(vpn.id)) return;
+    if (dashboard.vpnActionBusy(vpn.id)) return;
     if (action === 'remove-container') {
       confirmAction({
         eyebrow: t('page_disposable_container'),
@@ -1360,21 +967,21 @@
     vpn: VpnSummary,
     action: 'start' | 'stop' | 'restart' | 'remove-container'
   ) {
-    if (vpnActionBusy(vpn.id)) return;
-    pendingVpnActions = { ...pendingVpnActions, [vpn.id]: true };
-    setFailure('');
+    if (dashboard.vpnActionBusy(vpn.id)) return;
+    dashboard.pendingVpnActions = { ...dashboard.pendingVpnActions, [vpn.id]: true };
+    dashboard.setFailure('');
     try {
-      await waitForVpnOperation(
+      await statusSync.waitForVpnOperation(
         vpn.id,
         await client.lifecycle(vpn.id, action),
         actionFailureTitle(vpn, action)
       );
     } catch (reason) {
-      failureTitle = actionFailureTitle(vpn, action);
-      setFailure(userFacingError(reason, t('page_container_action_failed')));
+      dashboard.failureTitle = actionFailureTitle(vpn, action);
+      dashboard.setFailure(userFacingError(reason, t('page_container_action_failed')));
     } finally {
-      const { [vpn.id]: _finished, ...remaining } = pendingVpnActions;
-      pendingVpnActions = remaining;
+      const { [vpn.id]: _finished, ...remaining } = dashboard.pendingVpnActions;
+      dashboard.pendingVpnActions = remaining;
     }
   }
 
@@ -1388,18 +995,18 @@
    * resulting failure is not reported as an error the operator did not cause.
    */
   async function cancelConnection(vpn: VpnSummary) {
-    if (cancellingVpns[vpn.id]) return;
-    cancellingVpns = { ...cancellingVpns, [vpn.id]: true };
-    const interrupted = Boolean(vpnOperations[vpn.id]);
+    if (dashboard.cancellingVpns[vpn.id]) return;
+    dashboard.cancellingVpns = { ...dashboard.cancellingVpns, [vpn.id]: true };
+    const interrupted = Boolean(dashboard.vpnOperations[vpn.id]);
     if (interrupted) {
-      interruptedVpnOperations = { ...interruptedVpnOperations, [vpn.id]: true };
+      dashboard.interruptedVpnOperations = { ...dashboard.interruptedVpnOperations, [vpn.id]: true };
     }
-    setFailure('');
+    dashboard.setFailure('');
     try {
       const pending = pendingOperatorSignIn(vpn);
       if (pending) {
         await client.cancelAuth(vpn.id, pending.id);
-        if (visibleChallenge?.id === pending.id) presentChallenge(null);
+        if (dashboard.visibleChallenge?.id === pending.id) dashboard.presentChallenge(null);
       } else {
         let operation = await client.lifecycle(vpn.id, 'stop');
         while (operation.status !== 'succeeded' && operation.status !== 'failed') {
@@ -1407,48 +1014,48 @@
           operation = await client.operation(operation.id);
         }
         if (operation.status === 'failed') {
-          failureTitle = actionFailureTitle(vpn, 'stop');
-          setFailure(formatMessage(operation.error_code, operation.error_arguments));
+          dashboard.failureTitle = actionFailureTitle(vpn, 'stop');
+          dashboard.setFailure(formatMessage(operation.error_code, operation.error_arguments));
         }
       }
-      await refreshVpns();
+      await statusSync.refreshVpns();
     } catch (reason) {
       if (interrupted) {
-        const { [vpn.id]: _restored, ...remaining } = interruptedVpnOperations;
-        interruptedVpnOperations = remaining;
+        const { [vpn.id]: _restored, ...remaining } = dashboard.interruptedVpnOperations;
+        dashboard.interruptedVpnOperations = remaining;
       }
-      failureTitle = actionFailureTitle(vpn, 'stop');
-      setFailure(userFacingError(reason, t('sign_in_cancel_failed')));
+      dashboard.failureTitle = actionFailureTitle(vpn, 'stop');
+      dashboard.setFailure(userFacingError(reason, t('sign_in_cancel_failed')));
     } finally {
-      const { [vpn.id]: _finished, ...remaining } = cancellingVpns;
-      cancellingVpns = remaining;
+      const { [vpn.id]: _finished, ...remaining } = dashboard.cancellingVpns;
+      dashboard.cancellingVpns = remaining;
     }
   }
 
   async function removeVpn(vpn: VpnSummary, confirmation: string) {
-    if (vpnActionBusy(vpn.id)) return;
-    pendingVpnActions = { ...pendingVpnActions, [vpn.id]: true };
-    setFailure('');
+    if (dashboard.vpnActionBusy(vpn.id)) return;
+    dashboard.pendingVpnActions = { ...dashboard.pendingVpnActions, [vpn.id]: true };
+    dashboard.setFailure('');
     try {
       const operation = await client.removeVpn(vpn.id, confirmation);
       vpnToRemove = null;
-      await waitForVpnOperation(
+      await statusSync.waitForVpnOperation(
         vpn.id,
         operation,
         t('page_vpn_removal_failed', { name: vpn.name })
       );
     } catch (reason) {
-      failureTitle = t('page_vpn_removal_failed', { name: vpn.name });
-      setFailure(userFacingError(reason, t('page_connection_remove_failed')));
+      dashboard.failureTitle = t('page_vpn_removal_failed', { name: vpn.name });
+      dashboard.setFailure(userFacingError(reason, t('page_connection_remove_failed')));
     } finally {
-      const { [vpn.id]: _finished, ...remaining } = pendingVpnActions;
-      pendingVpnActions = remaining;
+      const { [vpn.id]: _finished, ...remaining } = dashboard.pendingVpnActions;
+      dashboard.pendingVpnActions = remaining;
       try {
-        prerequisites = await client.prerequisites();
+        dashboard.prerequisites = await client.prerequisites();
       } catch (reason) {
-        if (!failure) {
-          failureTitle = t('page_troubleshooting_refresh_failed');
-          setFailure(userFacingError(reason, t('page_troubleshooting_refresh_description')), () => refreshVpns(true));
+        if (!dashboard.failure) {
+          dashboard.failureTitle = t('page_troubleshooting_refresh_failed');
+          dashboard.setFailure(userFacingError(reason, t('page_troubleshooting_refresh_description')), () => statusSync.refreshVpns(true));
         }
       }
     }
@@ -1456,35 +1063,22 @@
 
   async function configurationSaved() {
     vpnToConfigure = null;
-    await refreshVpns();
+    await statusSync.refreshVpns();
   }
 
   onMount(() => {
-    vpnGroupVisibility = parseVpnGroupVisibility(
-      localStorage.getItem(VPN_GROUP_VISIBILITY_KEY)
-    );
-    try {
-      const stored = JSON.parse(localStorage.getItem('TUNNELBOARD_ORGANIZATION_COLLAPSE') ?? '{}');
-      if (stored && typeof stored === 'object' && !Array.isArray(stored)) {
-        collapsedOrganizationGroups = Object.fromEntries(
-          Object.entries(stored).filter((entry): entry is [string, boolean] => typeof entry[1] === 'boolean')
-        );
-      }
-    } catch {
-      collapsedOrganizationGroups = {};
-    }
+    dashboard.restoreOrganizationGroups();
     void load();
     document.addEventListener('click', openDesktopLink);
     document.addEventListener('click', closeDropdownMenus);
     const openTrayConnection = (event: Event) => {
       const name = (event as CustomEvent<unknown>).detail;
       if (typeof name === 'string') {
-        activeTab = 'connections';
-        focusedVpnId = name;
+        dashboard.activeTab = 'connections';
+        dashboard.focusedVpnId = name;
       }
     };
     window.addEventListener('tunnelboard:open-connection', openTrayConnection);
-    let disposed = false;
     let uptimeTimer: number | null = null;
     const syncUptimeClock = () => {
       if (uptimeTimer !== null) {
@@ -1492,49 +1086,18 @@
         uptimeTimer = null;
       }
       if (document.visibilityState !== 'visible') return;
-      uptimeNow = Date.now();
+      dashboard.uptimeNow = Date.now();
       uptimeTimer = window.setInterval(() => {
-        uptimeNow = Date.now();
+        dashboard.uptimeNow = Date.now();
       }, 1_000);
     };
-    const refreshWhenVisible = () => {
-      if (shouldPollVpnStatus(
-        document.visibilityState,
-        showWizard,
-        activeOperation !== null || hasVpnOperations,
-        statusRefreshSuspended
-      )) {
-        void refreshVpns();
-      }
-    };
-    const polling = window.setInterval(() => {
-      refreshWhenVisible();
-    }, VPN_STATUS_POLL_INTERVAL_MS);
-    const watchVpnStatus = async () => {
-      let revision = 0;
-      while (!disposed) {
-        try {
-          const event = await client.waitForVpnStatus(revision);
-          if (disposed) return;
-          if (event.revision > revision) {
-            revision = event.revision;
-            if (!statusRefreshSuspended) await refreshVpns();
-          }
-        } catch {
-          await new Promise((resolve) => window.setTimeout(resolve, 1_000));
-        }
-      }
-    };
-    void watchVpnStatus();
     syncUptimeClock();
     document.addEventListener('visibilitychange', syncUptimeClock);
-    document.addEventListener('visibilitychange', refreshWhenVisible);
+    const stopStatusSync = statusSync.start({ wizardOpen: () => showWizard });
     return () => {
-      disposed = true;
-      window.clearInterval(polling);
+      stopStatusSync();
       if (uptimeTimer !== null) window.clearInterval(uptimeTimer);
       document.removeEventListener('visibilitychange', syncUptimeClock);
-      document.removeEventListener('visibilitychange', refreshWhenVisible);
       document.removeEventListener('click', openDesktopLink);
       document.removeEventListener('click', closeDropdownMenus);
       window.removeEventListener('tunnelboard:open-connection', openTrayConnection);
@@ -1562,27 +1125,27 @@
       {/if}
       <div class="brand"><img src="./favicon-32.png" alt="" /><span>{t('app_name')}</span></div>
       <div class="tabs" aria-label={t('page_workspace')} role="tablist">
-        <button role="tab" aria-selected={activeTab === 'connections'} class:active={activeTab === 'connections'} onclick={() => (activeTab = 'connections')}>{t('page_connections')}{#if unavailableServiceCount > 0}<span class="attention" aria-label={t('services_unavailable_count', { count: unavailableServiceCount })}>{unavailableServiceCount}</span>{/if}</button>
-        <button role="tab" aria-selected={activeTab === 'troubleshooting'} class:active={activeTab === 'troubleshooting'} onclick={() => (activeTab = 'troubleshooting')}>
+        <button role="tab" aria-selected={dashboard.activeTab === 'connections'} class:active={dashboard.activeTab === 'connections'} onclick={() => (dashboard.activeTab = 'connections')}>{t('page_connections')}{#if dashboard.unavailableServiceCount > 0}<span class="attention" aria-label={t('services_unavailable_count', { count: dashboard.unavailableServiceCount })}>{dashboard.unavailableServiceCount}</span>{/if}</button>
+        <button role="tab" aria-selected={dashboard.activeTab === 'troubleshooting'} class:active={dashboard.activeTab === 'troubleshooting'} onclick={() => (dashboard.activeTab = 'troubleshooting')}>
           {t('page_troubleshooting')}
-          {#if attentionCount > 0}<span class="attention" aria-label={t('page_attention_count', { count: attentionCount })}>{attentionCount}</span>{/if}
+          {#if dashboard.attentionCount > 0}<span class="attention" aria-label={t('page_attention_count', { count: dashboard.attentionCount })}>{dashboard.attentionCount}</span>{/if}
         </button>
       </div>
       <div class="window-drag-region" aria-hidden="true"></div>
       <div class="workspace-actions">
-        {#if activeTab === 'connections'}
-          {#if hasPendingRoutes}
+        {#if dashboard.activeTab === 'connections'}
+          {#if dashboard.hasPendingRoutes}
             <button
               class="button top-route-action"
-              disabled={connectionActionsBusy || !singBoxServiceReady}
-              title={!singBoxServiceReady ? t('routing_must_run_apply') : undefined}
+              disabled={dashboard.connectionActionsBusy || !dashboard.singBoxServiceReady}
+              title={!dashboard.singBoxServiceReady ? t('routing_must_run_apply') : undefined}
               onclick={() => applyRoutes(false)}
             ><RouteIcon size={15} /> <span>{t('page_apply_route_changes')}</span></button>
           {/if}
           <button
             class="button add-connection"
-            disabled={!containerRuntimeReady || connectionActionsBusy}
-            title={!containerRuntimeReady ? t('error_runtime_unavailable') : undefined}
+            disabled={!dashboard.containerRuntimeReady || dashboard.connectionActionsBusy}
+            title={!dashboard.containerRuntimeReady ? t('error_runtime_unavailable') : undefined}
             onclick={() => (showWizard = true)}
           ><Plus size={15} /> <span>{t('wizard_title')}</span></button>
         {/if}
@@ -1596,21 +1159,21 @@
           </summary>
           <div class="application-menu-popover">
             <button
-              disabled={connectionActionsBusy || !singBoxServiceReady}
-              title={!singBoxServiceReady ? t('page_routing_must_run_reapply') : undefined}
+              disabled={dashboard.connectionActionsBusy || !dashboard.singBoxServiceReady}
+              title={!dashboard.singBoxServiceReady ? t('page_routing_must_run_reapply') : undefined}
               onclick={() => { applicationMenuOpen = false; void applyRoutes(true); }}
             ><span class="menu-label"><RefreshCw size={15} /> {t('page_reapply_action')}</span></button>
             <button onclick={() => { applicationMenuOpen = false; routingHistoryOpen = true; }}><span class="menu-label"><RouteIcon size={15} /> {t('route_history_title')}</span></button>
             <button
-              onclick={() => { applicationMenuOpen = false; activeTab = 'troubleshooting'; }}
+              onclick={() => { applicationMenuOpen = false; dashboard.activeTab = 'troubleshooting'; }}
             ><span class="menu-label"><Wrench size={15} /> {t('page_routing_setup_action')}</span></button>
             <button
               aria-busy={loadingPreferences}
               onclick={openApplicationSettings}
             ><span class="menu-label"><Settings size={15} /> {t('settings_title')}</span></button>
             <div class="menu-separator"></div>
-            <button disabled={vpns.length === 0 || connectionActionsBusy} onclick={() => { applicationMenuOpen = false; transferMode = 'export'; }}><span class="menu-label"><Download size={15} /> {t('transfer_export_title')}</span></button>
-            <button disabled={connectionActionsBusy} onclick={() => { applicationMenuOpen = false; transferMode = 'import'; }}><span class="menu-label"><Upload size={15} /> {t('transfer_import_title')}</span></button>
+            <button disabled={dashboard.vpns.length === 0 || dashboard.connectionActionsBusy} onclick={() => { applicationMenuOpen = false; transferMode = 'export'; }}><span class="menu-label"><Download size={15} /> {t('transfer_export_title')}</span></button>
+            <button disabled={dashboard.connectionActionsBusy} onclick={() => { applicationMenuOpen = false; transferMode = 'import'; }}><span class="menu-label"><Upload size={15} /> {t('transfer_import_title')}</span></button>
             <div class="menu-separator"></div>
             <button disabled title={t('page_updates_future')}><span class="menu-label"><RefreshCw size={15} /> {t('page_check_updates')}</span></button>
             <button onclick={() => { applicationMenuOpen = false; aboutOpen = true; }}><span class="menu-label"><Info size={15} /> {t('about_title')}</span></button>
@@ -1624,60 +1187,60 @@
 
     <div
       class="content"
-      class:empty-workspace={!loading && activeTab === 'connections' && vpns.length === 0}
-      class:troubleshooting-content={activeTab === 'troubleshooting'}
+      class:empty-workspace={!dashboard.loading && dashboard.activeTab === 'connections' && dashboard.vpns.length === 0}
+      class:troubleshooting-content={dashboard.activeTab === 'troubleshooting'}
     >
-      {#if displayedFailure}
+      {#if dashboard.displayedFailure}
         <div class="banner" role="alert">
-          <div><strong>{failureTitle}</strong><p>{displayedFailure}</p></div>
-          {#if failureRetry}
-            <button class="button secondary" onclick={retryFailedRead}>{t('common_retry')}</button>
+          <div><strong>{dashboard.failureTitle}</strong><p>{dashboard.displayedFailure}</p></div>
+          {#if dashboard.failureRetry}
+            <button class="button secondary" onclick={() => dashboard.retryFailedRead()}>{t('common_retry')}</button>
           {:else}
-            <button class="button secondary" onclick={() => setFailure('')}>{t('common_dismiss')}</button>
+            <button class="button secondary" onclick={() => dashboard.setFailure('')}>{t('common_dismiss')}</button>
           {/if}
         </div>
       {/if}
-      {#if notice}
+      {#if dashboard.notice}
         <div class="banner success" role="status">
-          <div><strong>{noticeTitle}</strong><p>{notice}</p></div>
-          <button class="button secondary" onclick={() => (notice = '')}>{t('common_dismiss')}</button>
+          <div><strong>{dashboard.noticeTitle}</strong><p>{dashboard.notice}</p></div>
+          <button class="button secondary" onclick={() => (dashboard.notice = '')}>{t('common_dismiss')}</button>
         </div>
       {/if}
-      {#if activeTab === 'connections'}
-        {#if containerRuntime && !containerRuntimeReady}
+      {#if dashboard.activeTab === 'connections'}
+        {#if dashboard.containerRuntime && !dashboard.containerRuntimeReady}
           <div class="banner runtime" role="status">
             <div>
               <strong>
-                {containerRuntime.state === 'stopped'
+                {dashboard.containerRuntime.state === 'stopped'
                   ? t('page_runtime_not_running')
                   : t('error_runtime_unavailable')}
               </strong>
               <p>{t('page_runtime_unavailable_description')}</p>
             </div>
-            <button class="button secondary" disabled={refreshingVpns} onclick={() => refreshVpns(true)}>
+            <button class="button secondary" disabled={dashboard.refreshingVpns} onclick={() => statusSync.refreshVpns(true)}>
               {t('prerequisite_check_again')}
             </button>
           </div>
         {/if}
-        {#if hostTun && !hostTun.intercepts_host_applications}
+        {#if dashboard.hostTun && !dashboard.hostTun.intercepts_host_applications}
           <div class="banner provider" role="alert">
             <div>
               <strong>{t('page_host_not_intercepted')}</strong>
               <p>
-                {t('page_host_not_intercepted_description', { provider: hostProviderLabel(hostTun) })}
+                {t('page_host_not_intercepted_description', { provider: hostProviderLabel(dashboard.hostTun) })}
               </p>
             </div>
           </div>
-        {:else if hostTun && !hostTun.capabilities.manages_system_resolver}
+        {:else if dashboard.hostTun && !dashboard.hostTun.capabilities.manages_system_resolver}
           <div class="banner provider" role="status">
             <div>
               <strong>{t('page_resolver_missing')}</strong>
               <p>
-                {t('page_resolver_missing_description', { provider: hostProviderLabel(hostTun) })}
+                {t('page_resolver_missing_description', { provider: hostProviderLabel(dashboard.hostTun) })}
               </p>
             </div>
           </div>
-        {:else if hostTun?.details.resolver_warning_code === 'host_tun.resolver.windows_policy'}
+        {:else if dashboard.hostTun?.details.resolver_warning_code === 'host_tun.resolver.windows_policy'}
           <div class="banner provider" role="alert">
             <div>
               <strong>{t('page_resolver_policy_blocked')}</strong>
@@ -1686,9 +1249,9 @@
           </div>
         {/if}
       {/if}
-      {#if displayedOperations.length}
+      {#if dashboard.displayedOperations.length}
         <div class="operation-banners" aria-live="polite">
-          {#each displayedOperations as item (item.operation.id)}
+          {#each dashboard.displayedOperations as item (item.operation.id)}
             <OperationProgressBanner
               operation={item.operation}
               connection={item.connection}
@@ -1697,33 +1260,33 @@
         </div>
       {/if}
 
-      {#if loading}
+      {#if dashboard.loading}
         <section class="loading-state">
           <span></span><p>{t('page_loading')}</p>
         </section>
       {:else}
-        {#if activeTab === 'connections'}
-          {#if vpns.length}
+        {#if dashboard.activeTab === 'connections'}
+          {#if dashboard.vpns.length}
             <div class="connections-workspace">
               <section class="connection-list" aria-label={t('page_connection_summary')}>
                 <div class="overview">
                   <p>
-                    <span class:warning={attentionVpns.length > 0}>
-                      {attentionVpns.length === 0
-                        ? t(runningVpns.length === 0 ? 'page_no_active_connections' : 'page_no_attention')
-                        : t(attentionVpns.length === 1 ? 'page_attention_one' : 'page_attention_other', { count: attentionVpns.length })}
+                    <span class:warning={dashboard.attentionVpns.length > 0}>
+                      {dashboard.attentionVpns.length === 0
+                        ? t(dashboard.runningVpns.length === 0 ? 'page_no_active_connections' : 'page_no_attention')
+                        : t(dashboard.attentionVpns.length === 1 ? 'page_attention_one' : 'page_attention_other', { count: dashboard.attentionVpns.length })}
                     </span>
-                    {#if hasPendingRoutes}
+                    {#if dashboard.hasPendingRoutes}
                       {t('page_pending_routes')}
                     {/if}
                   </p>
                   <div class="overview-actions">
-                    {#if latestVpnUpdate}<small>{t('page_updated_at', { time: formatTime(latestVpnUpdate) })}</small>{/if}
+                    {#if dashboard.latestVpnUpdate}<small>{t('page_updated_at', { time: formatTime(dashboard.latestVpnUpdate) })}</small>{/if}
                   </div>
-                  {#if hasPendingRoutes && !singBoxServiceReady}
+                  {#if dashboard.hasPendingRoutes && !dashboard.singBoxServiceReady}
                     <div class="route-guidance">
-                      {pendingRouteGuidance.message}
-                      <button onclick={() => (activeTab = 'troubleshooting')}>{pendingRouteGuidance.action}</button>
+                      {dashboard.pendingRouteGuidance.message}
+                      <button onclick={() => (dashboard.activeTab = 'troubleshooting')}>{dashboard.pendingRouteGuidance.action}</button>
                     </div>
                   {/if}
                 </div>
@@ -1732,13 +1295,13 @@
                   <label class="search-field">
                     <Search size={15} />
                     <span class="sr-only">{t('organization_search')}</span>
-                    <input bind:value={searchQuery} type="search" placeholder={t('organization_search_placeholder')} />
-                    {#if searchQuery}<button aria-label={t('organization_clear_search')} onclick={() => (searchQuery = '')}><X size={14} /></button>{/if}
+                    <input bind:value={dashboard.searchQuery} type="search" placeholder={t('organization_search_placeholder')} />
+                    {#if dashboard.searchQuery}<button aria-label={t('organization_clear_search')} onclick={() => (dashboard.searchQuery = '')}><X size={14} /></button>{/if}
                   </label>
                   <div class="organization-toolbar-actions">
                     <div class="status-filters" role="group" aria-label={t('organization_status_filter')}>
                       {#each statusFilters as filter}
-                        <button class:active={statusFilter === filter.key} aria-pressed={statusFilter === filter.key} onclick={() => (statusFilter = filter.key)}>{t(filter.label)}</button>
+                        <button class:active={dashboard.statusFilter === filter.key} aria-pressed={dashboard.statusFilter === filter.key} onclick={() => (dashboard.statusFilter = filter.key)}>{t(filter.label)}</button>
                       {/each}
                     </div>
                     <button class="manage-groups" aria-haspopup="dialog" onclick={() => (groupManagerOpen = true)}><FolderCog size={14} /> <span>{t('organization_manage_groups')}</span></button>
@@ -1746,7 +1309,7 @@
                 </div>
 
                 <div class="groups">
-                  {#if searchQuery.trim()}
+                  {#if dashboard.searchQuery.trim()}
                     <p class="result-count" aria-live="polite">{t('organization_result_count', { count: searchMatches.length })}</p>
                     {#if searchMatches.length}
                       <section class="connection-group search-results" aria-labelledby="search-results-heading">
@@ -1757,12 +1320,12 @@
                               {#if match.matchedBy}<small>{t('organization_matched_by', { value: match.matchedBy })}</small>{/if}
                               <VpnCard
                                 vpn={match.vpn}
-                                now={uptimeNow}
-                                selected={focusedVpn?.id === match.vpn.id}
-                                runtimeAvailable={containerRuntimeReady}
-                                busy={vpnActionBusy(match.vpn.id) || organizationBusy}
-                                cancelling={Boolean(cancellingVpns[match.vpn.id])}
-                                onselect={(item) => (focusedVpnId = item.id)}
+                                now={dashboard.uptimeNow}
+                                selected={dashboard.focusedVpn?.id === match.vpn.id}
+                                runtimeAvailable={dashboard.containerRuntimeReady}
+                                busy={dashboard.vpnActionBusy(match.vpn.id) || dashboard.organizationBusy}
+                                cancelling={Boolean(dashboard.cancellingVpns[match.vpn.id])}
+                                onselect={(item) => (dashboard.focusedVpnId = item.id)}
                                 onroutes={openRoutes}
                                 onlogs={(item) => { logVpnName = item.id; logReason = ''; }}
                                 ondebug={openDiagnostics}
@@ -1772,7 +1335,7 @@
                                 onsetup={(item) => (resourceSetupVpn = item)}
                                 onfavorite={toggleFavorite}
                                 onremove={(item) => (vpnToRemove = item)}
-                                onsignin={(item) => { hiddenChallenge = null; presentChallenge(item.challenge); }}
+                                onsignin={(item) => { dashboard.hiddenChallenge = null; dashboard.presentChallenge(item.challenge); }}
                                 oncancel={cancelConnection}
                               />
                             </div>
@@ -1789,15 +1352,15 @@
                         class:ungrouped={group.key === 'ungrouped'}
                         aria-labelledby={`group-${group.key}`}
                       >
-                        <h2 class:open={!collapsedOrganizationGroups[group.key]}>
+                        <h2 class:open={!dashboard.collapsedOrganizationGroups[group.key]}>
                           <button
                             class="group-toggle"
-                            aria-expanded={!collapsedOrganizationGroups[group.key]}
+                            aria-expanded={!dashboard.collapsedOrganizationGroups[group.key]}
                             aria-controls={group.items.length ? `rows-${group.key}` : undefined}
-                            onclick={() => toggleOrganizationGroup(group.key)}
+                            onclick={() => dashboard.toggleOrganizationGroup(group.key)}
                           >
                             <span class="group-chevron" aria-hidden="true">
-                              {#if !collapsedOrganizationGroups[group.key]}<ChevronDown size={15} />{:else}<ChevronRight size={15} />{/if}
+                              {#if !dashboard.collapsedOrganizationGroups[group.key]}<ChevronDown size={15} />{:else}<ChevronRight size={15} />{/if}
                             </span>
                             <span class="group-icon" aria-hidden="true">
                               {#if group.key === 'favorites'}
@@ -1814,28 +1377,28 @@
                           {#if group.key.startsWith('group:') && (countsFor(group.key).start || countsFor(group.key).stop || countsFor(group.key).restart)}
                             <span class="group-actions" role="group" aria-label={t('organization_group_actions', { group: group.label })}>
                               {#if countsFor(group.key).start}
-                                <button class="start" aria-label={t('organization_group_start_available', { group: group.label, count: countsFor(group.key).start })} title={t('organization_group_start_available', { group: group.label, count: countsFor(group.key).start })} disabled={!containerRuntimeReady || connectionActionsBusy} onclick={() => runGroupAction(group.label, 'start')}><Play size={13} /><span>{t('card_start')}</span><small>{countsFor(group.key).start}</small></button>
+                                <button class="start" aria-label={t('organization_group_start_available', { group: group.label, count: countsFor(group.key).start })} title={t('organization_group_start_available', { group: group.label, count: countsFor(group.key).start })} disabled={!dashboard.containerRuntimeReady || dashboard.connectionActionsBusy} onclick={() => runGroupAction(group.label, 'start')}><Play size={13} /><span>{t('card_start')}</span><small>{countsFor(group.key).start}</small></button>
                               {/if}
                               {#if countsFor(group.key).stop}
-                                <button aria-label={t('organization_group_stop_available', { group: group.label, count: countsFor(group.key).stop })} title={t('organization_group_stop_available', { group: group.label, count: countsFor(group.key).stop })} disabled={!containerRuntimeReady || connectionActionsBusy} onclick={() => runGroupAction(group.label, 'stop')}><Square size={12} /><span>{t('card_stop')}</span><small>{countsFor(group.key).stop}</small></button>
+                                <button aria-label={t('organization_group_stop_available', { group: group.label, count: countsFor(group.key).stop })} title={t('organization_group_stop_available', { group: group.label, count: countsFor(group.key).stop })} disabled={!dashboard.containerRuntimeReady || dashboard.connectionActionsBusy} onclick={() => runGroupAction(group.label, 'stop')}><Square size={12} /><span>{t('card_stop')}</span><small>{countsFor(group.key).stop}</small></button>
                               {/if}
                               {#if countsFor(group.key).restart}
-                                <button aria-label={t('organization_group_restart_available', { group: group.label, count: countsFor(group.key).restart })} title={t('organization_group_restart_available', { group: group.label, count: countsFor(group.key).restart })} disabled={!containerRuntimeReady || connectionActionsBusy} onclick={() => runGroupAction(group.label, 'restart')}><RotateCw size={13} /><span>{t('card_restart')}</span><small>{countsFor(group.key).restart}</small></button>
+                                <button aria-label={t('organization_group_restart_available', { group: group.label, count: countsFor(group.key).restart })} title={t('organization_group_restart_available', { group: group.label, count: countsFor(group.key).restart })} disabled={!dashboard.containerRuntimeReady || dashboard.connectionActionsBusy} onclick={() => runGroupAction(group.label, 'restart')}><RotateCw size={13} /><span>{t('card_restart')}</span><small>{countsFor(group.key).restart}</small></button>
                               {/if}
                             </span>
                           {/if}
                         </h2>
-                        {#if !collapsedOrganizationGroups[group.key] && group.items.length}
+                        {#if !dashboard.collapsedOrganizationGroups[group.key] && group.items.length}
                           <div class="rows" id={`rows-${group.key}`}>
                             {#each group.items as vpn (vpn.id)}
                               <VpnCard
                                 {vpn}
-                                now={uptimeNow}
-                                selected={focusedVpn?.id === vpn.id}
-                                runtimeAvailable={containerRuntimeReady}
-                                busy={vpnActionBusy(vpn.id) || organizationBusy}
-                                cancelling={Boolean(cancellingVpns[vpn.id])}
-                                onselect={(item) => (focusedVpnId = item.id)}
+                                now={dashboard.uptimeNow}
+                                selected={dashboard.focusedVpn?.id === vpn.id}
+                                runtimeAvailable={dashboard.containerRuntimeReady}
+                                busy={dashboard.vpnActionBusy(vpn.id) || dashboard.organizationBusy}
+                                cancelling={Boolean(dashboard.cancellingVpns[vpn.id])}
+                                onselect={(item) => (dashboard.focusedVpnId = item.id)}
                                 onroutes={openRoutes}
                                 onlogs={(item) => { logVpnName = item.id; logReason = ''; }}
                                 ondebug={openDiagnostics}
@@ -1845,7 +1408,7 @@
                                 onsetup={(item) => (resourceSetupVpn = item)}
                                 onfavorite={toggleFavorite}
                                 onremove={(item) => (vpnToRemove = item)}
-                                onsignin={(item) => { hiddenChallenge = null; presentChallenge(item.challenge); }}
+                                onsignin={(item) => { dashboard.hiddenChallenge = null; dashboard.presentChallenge(item.challenge); }}
                                 oncancel={cancelConnection}
                               />
                             {/each}
@@ -1858,12 +1421,12 @@
                 </div>
               </section>
 
-              {#if focusedVpn}
+              {#if dashboard.focusedVpn}
                 <VpnDetailsPanel
-                  vpn={focusedVpn}
-                  now={uptimeNow}
-                  runtimeAvailable={containerRuntimeReady}
-                  busy={vpnActionBusy(focusedVpn.id)}
+                  vpn={dashboard.focusedVpn}
+                  now={dashboard.uptimeNow}
+                  runtimeAvailable={dashboard.containerRuntimeReady}
+                  busy={dashboard.vpnActionBusy(dashboard.focusedVpn.id)}
                   onroutes={openRoutes}
                   onlogs={(item) => { logVpnName = item.id; logReason = ''; }}
                   ondebug={openDiagnostics}
@@ -1877,7 +1440,7 @@
                   onserviceaction={runFavoriteServiceAction}
                   onservicediagnose={diagnoseFavoriteService}
                   onlegacyconvert={convertLegacyServices}
-                  onclose={() => (focusedVpnId = '')}
+                  onclose={() => (dashboard.focusedVpnId = '')}
                 />
               {/if}
             </div>
@@ -1886,16 +1449,16 @@
               <div class="empty-mark"><Network size={25} /></div>
               <h3>{t('page_empty_title')}</h3>
               <p>{t('page_empty_description')}</p>
-              <button class="button" disabled={connectionActionsBusy} onclick={() => (showWizard = true)}>{t('page_add_first')}</button>
+              <button class="button" disabled={dashboard.connectionActionsBusy} onclick={() => (showWizard = true)}>{t('page_add_first')}</button>
             </div>
           {/if}
-        {:else if prerequisites}
+        {:else if dashboard.prerequisites}
           <div id="troubleshooting" role="tabpanel">
             <PrerequisitePanel
-              report={prerequisites}
-              provider={hostTun}
-              busy={checking || connectionActionsBusy}
-              {checking}
+              report={dashboard.prerequisites}
+              provider={dashboard.hostTun}
+              busy={dashboard.checking || dashboard.connectionActionsBusy}
+              checking={dashboard.checking}
               oncheck={check}
               onsetup={setupSingBoxService}
               onstop={stopSingBoxService}
@@ -1914,7 +1477,7 @@
   <RouteChangeReviewDialog
     review={routeReview}
     force={routeReviewForce}
-    busy={connectionActionsBusy}
+    busy={dashboard.connectionActionsBusy}
     onclose={() => (routeReview = null)}
     onconfirm={() => performRouteApply(routeReviewForce, routeReview!)}
     onhistory={() => { routeReview = null; routingHistoryOpen = true; }}
@@ -1932,8 +1495,8 @@
 {#if selectedVpn}
   <RouteDialog
     vpn={selectedVpn}
-    {vpns}
-    {localNetworks}
+    vpns={dashboard.vpns}
+    localNetworks={dashboard.localNetworks}
     {client}
     initialRoute={routeCandidate}
     onclose={closeRouteDialog}
@@ -1943,10 +1506,10 @@
 
 {#if routeOverlapDialogOpen}
   <RouteOverlapDialog
-    overlaps={routeOverlaps}
-    {vpns}
-    busy={connectionActionsBusy}
-    canApply={singBoxServiceReady}
+    overlaps={dashboard.routeOverlaps}
+    vpns={dashboard.vpns}
+    busy={dashboard.connectionActionsBusy}
+    canApply={dashboard.singBoxServiceReady}
     onclose={() => (routeOverlapDialogOpen = false)}
     onedit={editOverlappingRoutes}
     onapply={applyRoutesFromOverlapDialog}
@@ -1970,7 +1533,7 @@
 {#if vpnToRemove}
   <RemoveVpnDialog
     vpn={vpnToRemove}
-    busy={vpnActionBusy(vpnToRemove.id)}
+    busy={dashboard.vpnActionBusy(vpnToRemove.id)}
     onclose={() => (vpnToRemove = null)}
     onconfirm={removeVpn}
   />
@@ -1979,8 +1542,8 @@
 {#if vpnToOrganize}
   <ConnectionOrganizationDialog
     vpn={vpnToOrganize}
-    groups={organizationGroups.map((group) => group.name)}
-    busy={organizationBusy}
+    groups={dashboard.organizationGroups.map((group) => group.name)}
+    busy={dashboard.organizationBusy}
     onclose={() => (vpnToOrganize = null)}
     onsave={(favorite, group) => vpnToOrganize && saveOrganization(vpnToOrganize, favorite, group)}
   />
@@ -1988,9 +1551,9 @@
 
 {#if groupManagerOpen}
   <ConnectionGroupManager
-    groups={organizationGroups}
-    connections={vpns}
-    busy={organizationBusy || connectionActionsBusy || Boolean(confirmation)}
+    groups={dashboard.organizationGroups}
+    connections={dashboard.vpns}
+    busy={dashboard.organizationBusy || dashboard.connectionActionsBusy || Boolean(confirmation)}
     onclose={() => (groupManagerOpen = false)}
     onrename={renameGroup}
     onremove={clearGroup}
@@ -1999,7 +1562,7 @@
 {/if}
 
 {#if vpnToConfigure}
-  {@const configurationDriver = drivers.find((driver) => driver.kind === vpnToConfigure?.driver)}
+  {@const configurationDriver = dashboard.drivers.find((driver) => driver.kind === vpnToConfigure?.driver)}
   {#if configurationDriver}
     <ConnectionSettingsDialog
       vpn={vpnToConfigure}
@@ -2115,7 +1678,7 @@
 {#if showWizard || resourceSetupVpn}
   <ConnectionWizard
     {client}
-    {drivers}
+    drivers={dashboard.drivers}
     resumeVpn={resourceSetupVpn}
     onclose={() => { showWizard = false; resourceSetupVpn = null; }}
     oncreated={vpnCreated}
@@ -2125,48 +1688,48 @@
 {#if transferMode}
   <ConnectionTransferDialog
     mode={transferMode}
-    {vpns}
+    vpns={dashboard.vpns}
     {client}
     onclose={() => (transferMode = null)}
     onimported={(operation) => void connectionsImported(operation)}
   />
 {/if}
 
-{#if challenge}
+{#if dashboard.challenge}
   <!-- Keyed, so a challenge replaced underneath gets a fresh dialog rather than one
        still showing what the operator did with the previous request. -->
-  {#key challenge.id}
+  {#key dashboard.challenge.id}
     <AuthChallengeDialog
-      {challenge}
+      challenge={dashboard.challenge}
       {client}
       onclose={(cancelled) => {
-        if (cancelled && vpnOperations[challenge?.client ?? '']) {
-          interruptedVpnOperations = {
-            ...interruptedVpnOperations,
-            [challenge?.client ?? '']: true
+        if (cancelled && dashboard.vpnOperations[dashboard.challenge?.client ?? '']) {
+          dashboard.interruptedVpnOperations = {
+            ...dashboard.interruptedVpnOperations,
+            [dashboard.challenge?.client ?? '']: true
           };
         }
-        hiddenChallenge = challenge?.id ?? null;
-        challenge = null;
+        dashboard.hiddenChallenge = dashboard.challenge?.id ?? null;
+        dashboard.challenge = null;
       }}
     />
   {/key}
 {/if}
 
-{#if certificateChallenge}
-  {#key certificateChallenge.id}
+{#if dashboard.certificateChallenge}
+  {#key dashboard.certificateChallenge.id}
     <GatewayCertificateDialog
-      challenge={certificateChallenge}
+      challenge={dashboard.certificateChallenge}
       {client}
       onclose={(cancelled) => {
-        if (cancelled && vpnOperations[certificateChallenge?.client ?? '']) {
-          interruptedVpnOperations = {
-            ...interruptedVpnOperations,
-            [certificateChallenge?.client ?? '']: true
+        if (cancelled && dashboard.vpnOperations[dashboard.certificateChallenge?.client ?? '']) {
+          dashboard.interruptedVpnOperations = {
+            ...dashboard.interruptedVpnOperations,
+            [dashboard.certificateChallenge?.client ?? '']: true
           };
         }
-        hiddenChallenge = certificateChallenge?.id ?? null;
-        certificateChallenge = null;
+        dashboard.hiddenChallenge = dashboard.certificateChallenge?.id ?? null;
+        dashboard.certificateChallenge = null;
       }}
     />
   {/key}
@@ -2186,12 +1749,12 @@
 
 {#if aboutOpen}
   <AboutDialog
-    applicationVersion={systemInfo?.application_version ?? 'dev'}
-    apiVersion={systemInfo?.api_version ?? 'v1'}
-    buildChannel={systemInfo?.build_channel ?? 'development'}
-    sourceCommit={systemInfo?.source_commit ?? null}
-    buildTarget={systemInfo?.build_target ?? null}
-    packageFormat={systemInfo?.package_format ?? 'checkout'}
+    applicationVersion={dashboard.systemInfo?.application_version ?? 'dev'}
+    apiVersion={dashboard.systemInfo?.api_version ?? 'v1'}
+    buildChannel={dashboard.systemInfo?.build_channel ?? 'development'}
+    sourceCommit={dashboard.systemInfo?.source_commit ?? null}
+    buildTarget={dashboard.systemInfo?.build_target ?? null}
+    packageFormat={dashboard.systemInfo?.package_format ?? 'checkout'}
     onclose={() => (aboutOpen = false)}
   />
 {/if}

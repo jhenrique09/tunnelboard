@@ -222,12 +222,12 @@ class IntegratedWebServerTestCase(unittest.TestCase):
 
         self.assertIn("undefined,\n        false", setup)
         self.assertLess(
-            setup.index("await refreshRoutingState()"),
+            setup.index("await statusSync.refreshRoutingState()"),
             setup.index("noticeTitle = updatedService"),
         )
         self.assertIn("completed && refreshedServiceState === 'running'", setup)
         self.assertIn(
-            "{#if activeTab === 'connections'}\n        {#if containerRuntime",
+            "{#if dashboard.activeTab === 'connections'}\n        {#if dashboard.containerRuntime",
             page,
         )
 

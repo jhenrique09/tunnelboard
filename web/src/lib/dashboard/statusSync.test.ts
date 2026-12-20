@@ -1,0 +1,233 @@
+// SPDX-FileCopyrightText: 2026 José Henrique
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import { describe, expect, it, vi } from 'vitest';
+import type {
+  AuthChallenge,
+  HostTunProvider,
+  OperationRecord,
+  PrerequisiteReport,
+  RouteApplyStatus,
+  VpnSnapshot,
+  VpnStatusEvent
+} from '#lib/api/types.ts';
+import { DashboardState } from './dashboardState.svelte.ts';
+import { StatusSync, type StatusClient } from './statusSync.svelte.ts';
+
+function operation(overrides: Partial<OperationRecord> = {}): OperationRecord {
+  return {
+    id: 'operation-a', kind: 'start', status: 'running', step: 'testing_connection',
+    message_code: 'operation.connection.testing', message_arguments: {}, result: null,
+    error_code: null, error_arguments: null, created_at: '2026-12-20T12:00:00Z',
+    updated_at: '2026-12-20T12:00:01Z', challenge: null,
+    ...overrides
+  };
+}
+
+const snapshot: VpnSnapshot = {
+  runtime: {
+    state: 'ready', kind: 'docker', provider: 'docker-engine', message_code: 'prerequisite.runtime.ready',
+    message_arguments: {}, fallback: null, remediation_code: null, remediation_fallback: null, ready: true
+  },
+  items: [],
+  organization_revision: 'revision-1'
+};
+
+function fakeClient(overrides: Partial<Record<keyof StatusClient, unknown>> = {}) {
+  const client = {
+    vpnSnapshot: vi.fn(async () => snapshot),
+    routeApplyStatus: vi.fn(async () => ({ route_changes_pending: false }) as unknown as RouteApplyStatus),
+    hostTunProvider: vi.fn(async () => ({ state: 'missing' }) as unknown as HostTunProvider),
+    prerequisites: vi.fn(async () => ({ checks: [] }) as unknown as PrerequisiteReport),
+    operation: vi.fn(async (id: string) => operation({ id })),
+    waitForVpnStatus: vi.fn(() => new Promise<VpnStatusEvent>(() => undefined)),
+    ...overrides
+  };
+  return client as typeof client & StatusClient;
+}
+
+const noSleep = () => Promise.resolve();
+
+describe('dashboard status refresh', () => {
+  it('applies a snapshot and coalesces overlapping requests into one more pass', async () => {
+    const state = new DashboardState();
+    let release: () => void = () => undefined;
+    const client = fakeClient({
+      vpnSnapshot: vi.fn()
+        .mockImplementationOnce(() => new Promise<VpnSnapshot>((resolve) => { release = () => resolve(snapshot); }))
+        .mockResolvedValue(snapshot)
+    });
+    const status = new StatusSync(state, client, { sleep: noSleep });
+
+    const first = status.refreshVpns();
+    await status.refreshVpns();
+    await status.refreshVpns();
+    expect(client.vpnSnapshot).toHaveBeenCalledTimes(1);
+    release();
+    await first;
+
+    expect(client.vpnSnapshot).toHaveBeenCalledTimes(2);
+    expect(state.organizationRevision).toBe('revision-1');
+    expect(state.containerRuntimeReady).toBe(true);
+    expect(state.refreshingVpns).toBe(false);
+  });
+
+  it('does nothing while refresh is suspended', async () => {
+    const state = new DashboardState();
+    state.statusRefreshSuspended = true;
+    const client = fakeClient();
+
+    await new StatusSync(state, client, { sleep: noSleep }).refreshVpns();
+
+    expect(client.vpnSnapshot).not.toHaveBeenCalled();
+  });
+
+  it('reports a failed refresh with a retry that also refreshes the checks', async () => {
+    const state = new DashboardState();
+    const client = fakeClient({ vpnSnapshot: vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValue(snapshot) });
+    const status = new StatusSync(state, client, { sleep: noSleep });
+
+    await status.refreshVpns();
+    expect(state.failure).not.toBe('');
+    expect(state.failureRetry).not.toBeNull();
+
+    await state.failureRetry?.();
+    expect(client.prerequisites).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('dashboard operation progress polling', () => {
+  it('shows the sign-in an operation pauses for, then clears it and refreshes on success', async () => {
+    const state = new DashboardState();
+    const challenge = { id: 'challenge-a', client: 'customer-a' } as AuthChallenge;
+    const client = fakeClient({
+      operation: vi.fn()
+        .mockResolvedValueOnce(operation({ challenge }))
+        .mockResolvedValueOnce(operation({ status: 'succeeded', updated_at: '2026-12-20T12:00:02Z' }))
+    });
+    const status = new StatusSync(state, client, { sleep: noSleep });
+    const seen: Array<AuthChallenge | null> = [];
+    const present = state.presentChallenge.bind(state);
+    state.presentChallenge = (pending) => { seen.push(pending); present(pending); };
+
+    const completed = await status.waitForOperation(operation());
+
+    expect(completed?.status).toBe('succeeded');
+    expect(seen[0]).toEqual(challenge);
+    expect(state.challenge).toBeNull();
+    expect(state.activeOperation).toBeNull();
+    expect(client.vpnSnapshot).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports a failed operation under the given title and returns nothing', async () => {
+    const state = new DashboardState();
+    const client = fakeClient({
+      operation: vi.fn().mockResolvedValue(operation({ status: 'failed', error_code: 'error.generic' }))
+    });
+    const onfailure = vi.fn();
+
+    const completed = await new StatusSync(state, client, { sleep: noSleep })
+      .waitForOperation(operation(), 'Title for the failure', onfailure);
+
+    expect(completed).toBeNull();
+    expect(state.failureTitle).toBe('Title for the failure');
+    expect(state.failure).not.toBe('');
+    expect(onfailure).toHaveBeenCalledWith(state.failure);
+    expect(state.activeOperation).toBeNull();
+  });
+
+  it('does not report the failure of an operation the operator interrupted', async () => {
+    const state = new DashboardState();
+    state.interruptedVpnOperations = { 'customer-a': true };
+    const client = fakeClient({
+      operation: vi.fn().mockResolvedValue(operation({ status: 'failed', error_code: 'error.generic' }))
+    });
+
+    await new StatusSync(state, client, { sleep: noSleep })
+      .waitForVpnOperation('customer-a', operation(), 'Start failed');
+
+    expect(state.failure).toBe('');
+    expect(state.vpnOperations).toEqual({});
+    expect(state.interruptedVpnOperations).toEqual({});
+  });
+
+  it('keeps only the newest record of an operation it tracks', () => {
+    const state = new DashboardState();
+    state.activeOperation = operation({ updated_at: '2026-12-20T12:00:05Z', step: 'newer' });
+    const status = new StatusSync(state, fakeClient(), { sleep: noSleep });
+
+    status.acceptOperationProgress(operation({ updated_at: '2026-12-20T12:00:01Z', step: 'older' }));
+
+    expect(state.activeOperation?.step).toBe('newer');
+  });
+});
+
+describe('dashboard status polling', () => {
+  function environment(visible: { value: DocumentVisibilityState }, wizardOpen = false) {
+    const timers: Array<() => void> = [];
+    const listeners: Array<() => void> = [];
+    const cleared: number[] = [];
+    return {
+      timers,
+      listeners,
+      cleared,
+      wizardOpen: () => wizardOpen,
+      visibilityState: () => visible.value,
+      setInterval(callback: () => void) { timers.push(callback); return timers.length; },
+      clearInterval(handle: number) { cleared.push(handle); },
+      addVisibilityListener(listener: () => void) { listeners.push(listener); },
+      removeVisibilityListener(listener: () => void) { listeners.splice(listeners.indexOf(listener), 1); }
+    };
+  }
+
+  it('polls only while the page is visible, the wizard is closed, and nothing runs', async () => {
+    const state = new DashboardState();
+    const client = fakeClient();
+    const visible = { value: 'hidden' as DocumentVisibilityState };
+    const env = environment(visible);
+    const stop = new StatusSync(state, client, { sleep: noSleep }).start(env);
+
+    env.timers[0]();
+    expect(client.vpnSnapshot).not.toHaveBeenCalled();
+    visible.value = 'visible';
+    env.listeners[0]();
+    await vi.waitFor(() => expect(client.vpnSnapshot).toHaveBeenCalledTimes(1));
+    state.activeOperation = operation();
+    env.timers[0]();
+    expect(client.vpnSnapshot).toHaveBeenCalledTimes(1);
+
+    stop();
+    expect(env.cleared).toEqual([1]);
+    expect(env.listeners).toEqual([]);
+  });
+
+  it('pauses polling while the wizard is open', () => {
+    const state = new DashboardState();
+    const client = fakeClient();
+    const env = environment({ value: 'visible' }, true);
+    const stop = new StatusSync(state, client, { sleep: noSleep }).start(env);
+
+    env.timers[0]();
+
+    expect(client.vpnSnapshot).not.toHaveBeenCalled();
+    stop();
+  });
+
+  it('refreshes when the host reports a newer status revision', async () => {
+    const state = new DashboardState();
+    let next: (event: VpnStatusEvent) => void = () => undefined;
+    const client = fakeClient({
+      waitForVpnStatus: vi.fn()
+        .mockResolvedValueOnce({ revision: 3 })
+        .mockImplementation(() => new Promise<VpnStatusEvent>((resolve) => { next = resolve; }))
+    });
+    const stop = new StatusSync(state, client, { sleep: noSleep }).start(environment({ value: 'hidden' }));
+
+    await vi.waitFor(() => expect(client.vpnSnapshot).toHaveBeenCalledTimes(1));
+    expect(client.waitForVpnStatus).toHaveBeenLastCalledWith(3);
+    stop();
+    next({ revision: 4 });
+    await Promise.resolve();
+    expect(client.vpnSnapshot).toHaveBeenCalledTimes(1);
+  });
+});
