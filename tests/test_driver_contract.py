@@ -489,6 +489,12 @@ class DependencyDirectionTest(unittest.TestCase):
                 self.assertIn(requirement, patches)
 
         dockerfile = (image / "Dockerfile").read_text(encoding="utf-8")
+        # The patched source is the same signed release the generic image verifies.
+        builder = dockerfile.split(" AS runtime", 1)[0]
+        self.assertRegex(builder, r"\nARG OPENVPN_SHA256=[0-9a-f]{64}\n")
+        self.assertIn("COPY images/base/openvpn-source/ /src/openvpn-source/", builder)
+        self.assertIn('openvpn-source.sh fetch \\\n      "${OPENVPN_VERSION}" "${OPENVPN_SHA256}"', builder)
+        self.assertNotIn("if [ -n", builder)
         for verification in (
             'grep -q "TLS_CHANNEL_BUF_SIZE 8192"',
             'grep -q "#define USER_PASS_LEN 4096"',

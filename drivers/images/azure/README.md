@@ -92,8 +92,11 @@ python3 tunnelboard.py drivers build azure
 ```
 
 As with the generic image, the build works without overrides and records the image
-it produced locally. `digests.lock` can pin the base, source version and source
-checksum when exact reproduction is required.
+it produced locally. The OpenVPN source goes through the same verified fetch as the
+generic image: the Dockerfile pins the SHA-256 of the release tarball and the build
+requires a good signature from the OpenVPN security key before any patch is applied.
+`digests.lock` can override the source version, and then must override the checksum
+with it.
 
 ## The sign-in, and the port that is not ours to choose
 

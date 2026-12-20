@@ -8,7 +8,8 @@
 # It builds as-is and tracks security updates from the base suite. Build arguments
 # can be overridden from `digests.lock` when a particular build has to be reproduced
 # exactly. OpenVPN itself stays on the released version below until its three patches
-# are reviewed against a newer release.
+# are reviewed against a newer release; its source is verified by checksum and by the
+# release signature, like every other OpenVPN build here.
 #
 # Nothing here is Microsoft's. The gateway speaks stock OpenVPN with the Entra
 # access token as the password, so this builds released OpenVPN source with three
@@ -27,26 +28,25 @@ FROM ${TUNNELBOARD_BASE} AS builder
 # 2.6.12 also builds and also needs the patch; keep it in mind for diagnosis, since
 # 2.6 announces the buffer overflow out loud and 2.7 hits the same wall in silence.
 ARG OPENVPN_VERSION=2.7.6
-# Optional. The release tarball is served over HTTPS from the project's own update
-# host; supply a checksum when a build has to be reproduced exactly.
-ARG OPENVPN_SHA256=
+# The SHA-256 of that release tarball. The shared recipe checks it together with the
+# release signature, so overriding the version in `digests.lock` requires overriding
+# the checksum with it.
+ARG OPENVPN_SHA256=10e24a9385f23cc38cc5cf448f3ca0769f939bc4cbecc4f4647d7e006e52db74
 ENV DEBIAN_FRONTEND=noninteractive PIP_NO_INDEX=1 PIP_DISABLE_PIP_VERSION_CHECK=1
 
 RUN apt-get update \
  && apt-get install --yes --no-install-recommends \
-      build-essential ca-certificates curl patch pkg-config \
+      build-essential ca-certificates curl gpg gpgv patch pkg-config \
       libssl-dev liblzo2-dev libpam0g-dev libcap-ng-dev libnl-genl-3-dev \
       python3-pip python3-setuptools python3-wheel \
  && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /src
-RUN set -eu; \
-    curl --fail --silent --show-error --location -O \
-      "https://swupdate.openvpn.net/community/releases/openvpn-${OPENVPN_VERSION}.tar.gz"; \
-    if [ -n "${OPENVPN_SHA256}" ]; then \
-      echo "${OPENVPN_SHA256}  openvpn-${OPENVPN_VERSION}.tar.gz" | sha256sum --check -; \
-    fi; \
-    tar xzf "openvpn-${OPENVPN_VERSION}.tar.gz"
+# The same verified fetch as the generic OpenVPN image. Only the fetch is shared:
+# the patches below go between it and this image's own build.
+COPY images/base/openvpn-source/ /src/openvpn-source/
+RUN sh /src/openvpn-source/openvpn-source.sh fetch \
+      "${OPENVPN_VERSION}" "${OPENVPN_SHA256}" "/src/openvpn-${OPENVPN_VERSION}"
 
 COPY images/azure/patches/ /src/patches/
 # The build fails if a patch stops applying, and then verifies the constant landed.
