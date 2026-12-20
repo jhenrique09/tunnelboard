@@ -294,6 +294,127 @@ class SchemaTest(unittest.TestCase):
         ).to_dict()
         self.assertEqual(sorted(schema["properties"]), sorted(emitted))
 
+    def test_fully_populated_documents_validate_against_their_schemas(self):
+        # Owner decision D11: the published schemas stay the contract's
+        # reference, so every field each model emits must satisfy them.
+        challenge = Challenge(
+            "a" * 22,
+            AuthMethod.SAML,
+            prompt_code="driver.auth.waiting",
+            prompt_arguments={"port": 8020, "driver": "fortinet"},
+            expires_in=120,
+            callback_port=8020,
+            sign_in_url="https://vpn.example.com/remote/saml/start",
+            gateway_certificate_sha256="b" * 64,
+        )
+        documents = {
+            "capabilities": Capabilities(
+                "openvpn", tuple(AuthMethod)
+            ).to_dict(),
+            "driver-config": DriverConfig(
+                "fortinet",
+                "customer-a",
+                AuthMethod.SAML,
+                endpoints=(
+                    Endpoint("192.0.2.10", 443),
+                    Endpoint("2001:db8::10", 1194, "udp"),
+                ),
+                options={"gateway": "vpn.example.com"},
+                internal_probe=("intranet.example.com", 443),
+            ).to_dict(),
+            "observation": Observation(
+                TunnelState.AUTH_REQUIRED,
+                "fortinet",
+                "customer-a",
+                killswitch_active=True,
+                proxy_listening=True,
+                tunnel_interface="ppp0",
+                connected_since="2026-12-20T10:00:00+00:00",
+                restart_count=2,
+                last_health_at="2026-12-20T10:01:00+00:00",
+                error_code=ErrorCode.AUTH_TIMEOUT,
+                message_code="driver.auth.waiting",
+                message_arguments={"duration": 30},
+                challenge=challenge,
+                gateway_certificate_sha256="c" * 64,
+            ).to_dict(),
+        }
+        for name, document in documents.items():
+            with self.subTest(schema=name):
+                self.assertEqual(_schema_errors(self.schema(name), document, name), [])
+
+        # The validator itself rejects a drifted document.
+        drifted = dict(documents["observation"], unexpected=True, state="sleeping")
+        self.assertEqual(
+            len(_schema_errors(self.schema("observation"), drifted, "observation")), 2
+        )
+
+
+_JSON_TYPES = {
+    "object": dict,
+    "array": list,
+    "string": str,
+    "boolean": bool,
+    "null": type(None),
+}
+
+
+def _schema_type_matches(name: str, value: object) -> bool:
+    if name == "integer":
+        return isinstance(value, int) and not isinstance(value, bool)
+    if name == "number":
+        return isinstance(value, (int, float)) and not isinstance(value, bool)
+    return isinstance(value, _JSON_TYPES[name])
+
+
+def _schema_errors(schema: dict, value: object, path: str) -> list[str]:
+    """Check the JSON Schema subset the contract schemas use, without a dependency."""
+    errors: list[str] = []
+    expected = schema.get("type")
+    if expected is not None:
+        names = expected if isinstance(expected, list) else [expected]
+        if not any(_schema_type_matches(name, value) for name in names):
+            return [f"{path}: {value!r} is not {expected}"]
+    if "const" in schema and value != schema["const"]:
+        errors.append(f"{path}: {value!r} is not {schema['const']!r}")
+    if "enum" in schema and value not in schema["enum"]:
+        errors.append(f"{path}: {value!r} is not one of {schema['enum']}")
+    if isinstance(value, str):
+        if "pattern" in schema and re.search(schema["pattern"], value) is None:
+            errors.append(f"{path}: {value!r} does not match {schema['pattern']}")
+        if len(value) > schema.get("maxLength", len(value)):
+            errors.append(f"{path}: too long")
+        if len(value) < schema.get("minLength", 0):
+            errors.append(f"{path}: too short")
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        if value < schema.get("minimum", value) or value > schema.get("maximum", value):
+            errors.append(f"{path}: {value} is out of range")
+    if isinstance(value, list):
+        if len(value) > schema.get("maxItems", len(value)):
+            errors.append(f"{path}: too many items")
+        for index, item in enumerate(value):
+            errors.extend(_schema_errors(schema.get("items", {}), item, f"{path}[{index}]"))
+    if isinstance(value, dict):
+        properties = schema.get("properties", {})
+        for key in schema.get("required", ()):
+            if key not in value:
+                errors.append(f"{path}: {key} is required")
+        if len(value) > schema.get("maxProperties", len(value)):
+            errors.append(f"{path}: too many properties")
+        names = schema.get("propertyNames", {}).get("enum")
+        for key, item in value.items():
+            if names is not None and key not in names:
+                errors.append(f"{path}: property {key} is not allowed")
+            if key in properties:
+                errors.extend(_schema_errors(properties[key], item, f"{path}.{key}"))
+            elif schema.get("additionalProperties") is False:
+                errors.append(f"{path}: unexpected property {key}")
+            elif isinstance(schema.get("additionalProperties"), dict):
+                errors.extend(
+                    _schema_errors(schema["additionalProperties"], item, f"{path}.{key}")
+                )
+    return errors
+
 
 class DependencyDirectionTest(unittest.TestCase):
     """The host application must never end up inside a privileged container."""
