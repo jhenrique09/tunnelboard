@@ -44,6 +44,7 @@ from .runtime import (
     RuntimeAvailability,
     inspect_runtime_availability,
     resolve_runtime,
+    runtime_command_timeout,
 )
 from .tunnel import (
     TunnelAdapter,
@@ -307,6 +308,9 @@ def parse_batch_inspection(
 def run_command(
     arguments: Sequence[str], *, timeout: float | None = None
 ) -> subprocess.CompletedProcess[str]:
+    """Run one runtime command, bounded by what it does unless told otherwise."""
+    if timeout is None:
+        timeout = runtime_command_timeout(arguments)
     try:
         return subprocess.run(
             list(arguments),

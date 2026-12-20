@@ -55,7 +55,7 @@ from .errors import TunnelBoardError
 from .localization import Message
 from .transport_exclusion import write_runtime_record
 from .images import expected_image_id, identify_container, record_store
-from .runtime import RuntimeAdapter, resolve_runtime
+from .runtime import RuntimeAdapter, resolve_runtime, runtime_command_timeout
 
 
 STATUS_TIMEOUT = 15.0
@@ -78,6 +78,8 @@ def run_command(
     stdin: str | None = None,
     timeout: float | None = None,
 ) -> subprocess.CompletedProcess[str]:
+    if timeout is None:
+        timeout = runtime_command_timeout(arguments)
     try:
         return subprocess.run(
             list(arguments),
