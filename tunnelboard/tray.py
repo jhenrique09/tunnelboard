@@ -27,6 +27,7 @@ from .core import DEFAULT_CONFIG, ROOT, load_settings
 from .errors import TunnelBoardError
 from .host_tun import host_tun_provider
 from .localization import effective_locale, localize, message
+from .runtime import RuntimeUnavailableError
 
 
 AUTOSTART_MARKER = "TunnelBoardManaged"
@@ -175,27 +176,51 @@ class LifecycleController:
         self.provider_factory(settings).deactivate()
         return "Stopped the native sing-box routing service."
 
+    def _running_clients(self, settings: Any, containers: Any) -> list[Any]:
+        """Select the connections whose container is running now.
+
+        Stopping a configured name that was never started fails in the runtime, so
+        only running containers are stopped. A runtime that is not available runs
+        no container; a connection whose state cannot be read is stopped anyway.
+        """
+        running: list[Any] = []
+        for client in settings.clients:
+            try:
+                if containers.is_running(settings, client):
+                    running.append(client)
+            except RuntimeUnavailableError:
+                self._diagnose("The container runtime is unavailable; no VPN container runs.")
+                return []
+            except (OSError, TunnelBoardError):
+                running.append(client)
+        return running
+
     def stop_all(self) -> str:
+        """Stop every running connection, then host routing."""
         settings = self.settings_loader(self.config_path)
         containers = self.container_service_factory()
-        count = len(settings.clients)
+        running = self._running_clients(settings, containers)
+        count = len(running)
         failures: list[str] = []
-        self._diagnose(f"Stopping {count} configured VPN container(s).")
-        try:
-            containers.stop_named_many(settings, settings.clients)
-            self._diagnose("The VPN container stop command completed.")
-        except (OSError, TunnelBoardError) as error:
-            failures.append(f"container stop: {error}")
-            self._diagnose(f"The VPN container stop command failed: {error}")
-        containers_stopped = True
-        try:
-            containers.wait_stopped(settings, settings.clients)
-        except (OSError, TunnelBoardError) as error:
-            containers_stopped = False
-            failures.append(f"container verification: {error}")
-            self._diagnose(f"VPN container shutdown verification failed: {error}")
-        if containers_stopped:
-            self._diagnose("All configured VPN containers are stopped.")
+        if running:
+            self._diagnose(f"Stopping {count} running VPN container(s).")
+            try:
+                containers.stop_named_many(settings, running)
+                self._diagnose("The VPN container stop command completed.")
+            except (OSError, TunnelBoardError) as error:
+                failures.append(f"container stop: {error}")
+                self._diagnose(f"The VPN container stop command failed: {error}")
+            containers_stopped = True
+            try:
+                containers.wait_stopped(settings, running)
+            except (OSError, TunnelBoardError) as error:
+                containers_stopped = False
+                failures.append(f"container verification: {error}")
+                self._diagnose(f"VPN container shutdown verification failed: {error}")
+            if containers_stopped:
+                self._diagnose("All running VPN containers are stopped.")
+        else:
+            self._diagnose("No VPN container is running.")
         try:
             self._diagnose("Stopping the native sing-box routing service.")
             self.provider_factory(settings).deactivate()
@@ -205,7 +230,7 @@ class LifecycleController:
             self._diagnose(f"The native sing-box routing service did not stop: {error}")
         self._raise_failures(failures)
         self._diagnose("Network cleanup completed.")
-        return f"Stopped {count} configured VPN container(s) and sing-box."
+        return f"Stopped {count} running VPN container(s) and sing-box."
 
 
 class AutostartManager:
@@ -768,11 +793,16 @@ def install_macos_termination_handler(
     on_quit: Callable[[], None],
     on_reopen: Callable[[], None] | None = None,
     *,
+    on_terminate_later: Callable[[Callable[[bool], None]], None] | None = None,
     system: str | None = None,
     appkit: Any | None = None,
     foundation: Any | None = None,
 ) -> Any | None:
-    """Let an explicit macOS Quit terminate the app instead of hiding its window."""
+    """Let an explicit macOS Quit terminate the app instead of hiding its window.
+
+    With ``on_terminate_later`` AppKit waits (``NSTerminateLater``) until that
+    callback replies, so work such as stopping the network finishes first.
+    """
     if (system or platform.system()) != "Darwin":
         return None
     if appkit is None or foundation is None:
@@ -785,9 +815,16 @@ def install_macos_termination_handler(
             ) from error
 
     class ApplicationDelegate(appkit.NSObject):
-        def applicationShouldTerminate_(self, _application):
+        def applicationShouldTerminate_(self, application):
             on_quit()
-            return foundation.YES
+            if on_terminate_later is None:
+                return foundation.YES
+            on_terminate_later(
+                lambda allowed: application.replyToApplicationShouldTerminate_(
+                    bool(allowed)
+                )
+            )
+            return getattr(appkit, "NSTerminateLater", 2)
 
         def applicationShouldHandleReopen_hasVisibleWindows_(
             self, _application, has_visible_windows
@@ -1231,12 +1268,13 @@ class TrayPresentationController:
                 checked=lambda _item: self.autostart.enabled(),
             ),
             pystray.Menu.SEPARATOR,
+            # Quitting always stops every running connection and host routing, so
+            # no VPN route outlives the application that explains it.
             pystray.MenuItem(
                 self.text("tray.stop_all_quit"),
                 self.stop_all_connections_and_quit,
                 enabled=self.is_idle,
             ),
-            pystray.MenuItem(self.text("tray.quit"), self.quit, enabled=self.is_idle),
         )
 
     def create(self, *, macos_application: Any | None = None) -> None:

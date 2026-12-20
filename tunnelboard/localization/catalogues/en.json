@@ -278,7 +278,6 @@
   "tray.open": "Open TunnelBoard",
   "tray.start_at_login": "Start automatically at login",
   "tray.stop_all_quit": "Stop all connections and quit",
-  "tray.quit": "Quit",
   "tray.description": "Run the TunnelBoard tray and loopback-only compiled web UI.",
   "tray.open_browser_help": "open the web UI after the tray server starts",
   "desktop.description": "Run TunnelBoard as a pywebview desktop app.",

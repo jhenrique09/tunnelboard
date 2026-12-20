@@ -185,6 +185,48 @@ def run_desktop_startup_task(callback: Callable[[], None]) -> None:
     ).start()
 
 
+def run_desktop_exit_task(callback: Callable[[], None]) -> None:
+    """Stop the network for an AppKit termination without blocking its event loop."""
+    threading.Thread(
+        target=callback,
+        name="tunnelboard-exit-cleanup",
+        daemon=True,
+    ).start()
+
+
+class ExitNetworkCleanup:
+    """Stop every running connection and host routing once when the app quits.
+
+    Every way out of the desktop application ends here: the tray's quit item,
+    AppKit's Quit, and closing the window when there is no tray. Leaving routes or
+    tunnels behind a closed application makes a failing route impossible to
+    explain, so quitting always stops them. The lock lets a late exit path wait for
+    a stop already in progress instead of running a second one.
+    """
+
+    def __init__(self, lifecycle: Any) -> None:
+        self.lifecycle = lifecycle
+        self._lock = threading.Lock()
+        self._attempted = False
+
+    def stop_all(self) -> str:
+        """Stop now and raise a failure, for an exit path that can show it."""
+        with self._lock:
+            self._attempted = True
+            return self.lifecycle.stop_all()
+
+    def ensure_stopped(self) -> None:
+        """Stop unless an exit path already did, reporting a failure on stderr."""
+        with self._lock:
+            if self._attempted:
+                return
+            self._attempted = True
+            try:
+                self.lifecycle.stop_all()
+            except Exception:
+                traceback.print_exc()
+
+
 def run_delayed_desktop_task(callback: Callable[[], None]) -> None:
     """Schedule a short non-blocking check after the native page load event."""
     timer = threading.Timer(FRONTEND_LOAD_CHECK_DELAY_SECONDS, callback)
@@ -254,6 +296,8 @@ class DesktopApplication:
         desktop_scheduler=schedule_desktop_callback,
         routing_start_runner=run_desktop_startup_task,
         delayed_task_runner=run_delayed_desktop_task,
+        lifecycle_factory=LifecycleController,
+        exit_task_runner=run_desktop_exit_task,
     ) -> None:
         self.paths = paths
         self.config_path = config_path or paths.config
@@ -273,6 +317,9 @@ class DesktopApplication:
         self.desktop_scheduler = desktop_scheduler
         self.routing_start_runner = routing_start_runner
         self.delayed_task_runner = delayed_task_runner
+        self.lifecycle_factory = lifecycle_factory
+        self.exit_task_runner = exit_task_runner
+        self.exit_cleanup: ExitNetworkCleanup | None = None
         self.window: Any | None = None
         self.bridge: DesktopBridge | None = None
         self.application: TunnelBoardApplication | None = None
@@ -352,6 +399,7 @@ class DesktopApplication:
                 activity_sink=self._update_tray_activity,
                 preference_sink=self._preferences_changed,
             )
+            self.exit_cleanup = ExitNetworkCleanup(self.lifecycle_factory(self.config_path))
             background_starter = getattr(
                 self.application, "start_background_services", None
             )
@@ -664,6 +712,7 @@ class DesktopApplication:
         self._macos_termination_delegate = self.macos_termination_handler(
             self._on_native_quit,
             self.open_window,
+            on_terminate_later=self._on_native_terminate,
         )
 
     def _schedule_tray_start(self) -> None:
@@ -693,7 +742,9 @@ class DesktopApplication:
     def _create_tray(self) -> None:
         if self.tray is not None:
             return
-        lifecycle = LifecycleController(self.config_path)
+        lifecycle = self.exit_cleanup or ExitNetworkCleanup(
+            self.lifecycle_factory(self.config_path)
+        )
         executable = Path(sys.executable) if bool(getattr(sys, "frozen", False)) else None
         autostart = AutostartManager(
             self.config_path,
@@ -851,6 +902,29 @@ class DesktopApplication:
         """Allow AppKit to complete an explicit Dock/App-menu termination."""
         self._begin_quit()
 
+    def _on_native_terminate(self, reply: Callable[[bool], None]) -> None:
+        """Stop the network before AppKit ends the process.
+
+        AppKit exits without returning to Python, so the stop runs before the
+        reply. A stop already in progress from the tray is awaited, not repeated.
+        """
+        self._begin_quit()
+        if self.window is not None:
+            try:
+                self.window.hide()
+            except Exception:
+                pass
+        cleanup = self.exit_cleanup
+
+        def stop_then_terminate() -> None:
+            try:
+                if cleanup is not None:
+                    cleanup.ensure_stopped()
+            finally:
+                self.desktop_scheduler(lambda: reply(True))
+
+        self.exit_task_runner(stop_then_terminate)
+
     def _on_closing(self) -> bool:
         if self._quitting:
             return True
@@ -908,6 +982,8 @@ class DesktopApplication:
             self._approved_origin = (parsed.scheme, parsed.hostname, parsed.port)
 
     def _cleanup(self) -> None:
+        if self.exit_cleanup is not None:
+            self.exit_cleanup.ensure_stopped()
         if self.monitor is not None:
             self.monitor.stop()
             self.monitor = None

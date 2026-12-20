@@ -278,7 +278,6 @@
   "tray.open": "Abrir o TunnelBoard",
   "tray.start_at_login": "Iniciar automaticamente ao entrar",
   "tray.stop_all_quit": "Parar todas as conexões e sair",
-  "tray.quit": "Sair",
   "tray.description": "Execute a bandeja do TunnelBoard e a interface web compilada restrita ao loopback.",
   "tray.open_browser_help": "abrir a interface web após o servidor da bandeja iniciar",
   "desktop.description": "Execute o TunnelBoard como um aplicativo desktop pywebview.",

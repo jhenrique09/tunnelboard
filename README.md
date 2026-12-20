@@ -314,6 +314,13 @@ desktop application does when it starts. Routes therefore never outlive the
 application that shows them. Install this update explicitly through the
 application.
 
+Quitting the desktop application stops every running connection and then host
+routing, however it quits: the tray's only exit item, Stop all connections and quit;
+the application menu or the Dock; or closing the window while the tray is off.
+Closing the window while the tray is on only hides it. A failure to stop is shown
+in a notification when quitting from the tray, and written to the log otherwise;
+the application still exits.
+
 Every source-checkout launcher first runs the shared native-resource preparation
 step. It compiles Routing Service v1 with Go and stages the checksum-verified pinned
 sing-box under the ignored `native/routing-service/` directory. The step is skipped

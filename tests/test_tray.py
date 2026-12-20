@@ -15,6 +15,7 @@ from PIL import Image
 
 from tunnelboard.app_paths import ApplicationPaths, RuntimeEnvironment
 from tunnelboard.errors import TunnelBoardError
+from tunnelboard.runtime import RuntimeUnavailableError
 from tunnelboard.tray import (
     AutostartManager,
     BrowserTrayLifecycleAdapter,
@@ -46,9 +47,18 @@ class FakeContainers:
     def __init__(self, failing=()):
         self.failing = set(failing)
         self.running = {"alpha", "beta"}
+        self.unreadable = set()
+        self.runtime_unavailable = False
         self.calls = []
         self.stop_many_calls = []
         self.wait_calls = 0
+
+    def is_running(self, _settings, client):
+        if client.name in self.unreadable:
+            raise TunnelBoardError("inspect failed")
+        if self.runtime_unavailable:
+            raise RuntimeUnavailableError(())
+        return client.name in self.running
 
     def stop(self, _settings, client):
         self.calls.append(client.name)
@@ -177,6 +187,45 @@ class LifecycleControllerTestCase(unittest.TestCase):
         self.assertEqual(containers.wait_calls, 1)
         self.assertEqual(provider.calls, 1)
 
+    def test_stop_all_stops_only_running_containers(self):
+        controller, containers, provider = self.make_controller()
+        containers.running = {"beta"}
+
+        message = controller.stop_all()
+
+        self.assertEqual(containers.stop_many_calls, [("beta",)])
+        self.assertEqual(provider.calls, 1)
+        self.assertIn("1 running VPN container", message)
+
+    def test_stop_all_still_stops_routing_when_nothing_runs(self):
+        controller, containers, provider = self.make_controller()
+        containers.running = set()
+
+        controller.stop_all()
+
+        self.assertEqual(containers.stop_many_calls, [])
+        self.assertEqual(containers.wait_calls, 0)
+        self.assertEqual(provider.calls, 1)
+
+    def test_stop_all_treats_an_unavailable_runtime_as_nothing_running(self):
+        controller, containers, provider = self.make_controller()
+        containers.runtime_unavailable = True
+
+        controller.stop_all()
+
+        self.assertEqual(containers.stop_many_calls, [])
+        self.assertEqual(provider.calls, 1)
+
+    def test_stop_all_stops_a_container_whose_state_cannot_be_read(self):
+        controller, containers, provider = self.make_controller()
+        containers.running = set()
+        containers.unreadable = {"alpha"}
+
+        controller.stop_all()
+
+        self.assertEqual(containers.stop_many_calls, [("alpha",)])
+        self.assertEqual(provider.calls, 1)
+
     def test_stop_all_records_each_cleanup_stage(self):
         diagnostics = []
         controller, containers, provider = self.make_controller()
@@ -186,13 +235,13 @@ class LifecycleControllerTestCase(unittest.TestCase):
 
         self.assertEqual(containers.stop_many_calls, [("alpha", "beta")])
         self.assertEqual(provider.calls, 1)
-        self.assertIn("2 configured VPN container", message)
+        self.assertIn("2 running VPN container", message)
         self.assertEqual(
             diagnostics,
             [
-                "Stopping 2 configured VPN container(s).",
+                "Stopping 2 running VPN container(s).",
                 "The VPN container stop command completed.",
-                "All configured VPN containers are stopped.",
+                "All running VPN containers are stopped.",
                 "Stopping the native sing-box routing service.",
                 "The native sing-box routing service is stopped.",
                 "Network cleanup completed.",
@@ -453,7 +502,7 @@ class DesktopTrayControllerTestCase(unittest.TestCase):
 
         self.assertEqual(calls, ["hide", "stop", "quit"])
 
-    def test_desktop_menu_has_only_the_two_explicit_exit_actions(self):
+    def test_desktop_menu_quits_only_by_stopping_everything(self):
         labels = []
 
         class Menu:
@@ -492,7 +541,8 @@ class DesktopTrayControllerTestCase(unittest.TestCase):
         self.assertIsInstance(
             tray.lifecycle_adapter, DesktopTrayLifecycleAdapter
         )
-        self.assertEqual(labels[-2:], ["Stop all connections and quit", "Quit"])
+        self.assertEqual(labels[-1], "Stop all connections and quit")
+        self.assertNotIn("Quit", labels)
         self.assertNotIn("Stop", labels)
 
     def test_connection_menu_groups_favorites_and_current_actions(self):
@@ -651,6 +701,40 @@ class TrayApplicationTestCase(unittest.TestCase):
         self.assertEqual(quit_requests, [True])
         self.assertEqual(reopen_requests, [True])
         self.assertIs(application.delegate, delegate)
+
+    def test_macos_quit_waits_for_the_application_to_reply(self):
+        replies = []
+        pending = []
+        application = SimpleNamespace(delegate=None)
+        application.setDelegate_ = lambda delegate: setattr(application, "delegate", delegate)
+        application.replyToApplicationShouldTerminate_ = replies.append
+
+        class Object:
+            @classmethod
+            def alloc(cls):
+                return cls()
+
+            def init(self):
+                return self
+
+        appkit = SimpleNamespace(
+            NSObject=Object,
+            NSApplication=SimpleNamespace(sharedApplication=lambda: application),
+            NSTerminateLater=2,
+        )
+
+        delegate = install_macos_termination_handler(
+            lambda: None,
+            on_terminate_later=pending.append,
+            system="Darwin",
+            appkit=appkit,
+            foundation=SimpleNamespace(YES=True),
+        )
+
+        self.assertEqual(delegate.applicationShouldTerminate_(application), 2)
+        self.assertEqual(replies, [])
+        pending[0](True)
+        self.assertEqual(replies, [True])
 
     def test_application_icon_uses_each_platform_native_format(self):
         root = Path(__file__).resolve().parent.parent
@@ -960,7 +1044,7 @@ class TrayApplicationTestCase(unittest.TestCase):
         self.assertIn("Open TunnelBoard", captured["labels"])
         self.assertIn("Stop all connections and quit", captured["labels"])
         self.assertNotIn("Stop", captured["labels"])
-        self.assertIn("Quit", captured["labels"])
+        self.assertNotIn("Quit", captured["labels"])
 
     def test_reviewed_tray_icon_selects_the_interface_variant(self):
         root = Path(__file__).resolve().parent.parent

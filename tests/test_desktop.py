@@ -20,6 +20,7 @@ from tunnelboard.app_paths import ApplicationPaths, RuntimeEnvironment
 from tunnelboard.desktop import (
     DesktopApplication,
     DesktopMonitor,
+    ExitNetworkCleanup,
     desktop_window_platform,
     frozen_diagnostics,
     maximize_desktop_window,
@@ -221,6 +222,18 @@ class FakeInstance:
         self.closed += 1
 
 
+class FakeExitLifecycle:
+    def __init__(self, error=None):
+        self.calls = 0
+        self.error = error
+
+    def stop_all(self):
+        self.calls += 1
+        if self.error is not None:
+            raise self.error
+        return "stopped"
+
+
 class DesktopApplicationTestCase(unittest.TestCase):
     def test_connection_monitor_defaults_to_three_seconds(self):
         monitor = DesktopMonitor(SimpleNamespace())
@@ -266,6 +279,7 @@ class DesktopApplicationTestCase(unittest.TestCase):
         self.assertEqual(destination.read_text(encoding="utf-8"), "{}\n")
 
     def setUp(self):
+        self.lifecycle = FakeExitLifecycle()
         self.temporary = tempfile.TemporaryDirectory()
         self.root = Path(self.temporary.name)
         (self.root / "web/build").mkdir(parents=True)
@@ -296,10 +310,12 @@ class DesktopApplicationTestCase(unittest.TestCase):
         webview = FakeWebView(load_count=load_count)
         macos_application = object()
 
-        def install_termination_handler(callback, reopen_callback):
+        def install_termination_handler(callback, reopen_callback, **options):
             if termination_handlers is None:
                 return None
-            termination_handlers.append((callback, reopen_callback))
+            termination_handlers.append(
+                (callback, reopen_callback, options.get("on_terminate_later"))
+            )
             return object()
 
         app = DesktopApplication(
@@ -323,8 +339,52 @@ class DesktopApplicationTestCase(unittest.TestCase):
             desktop_scheduler=lambda callback: callback(),
             routing_start_runner=lambda callback: callback(),
             delayed_task_runner=lambda callback: callback(),
+            lifecycle_factory=lambda _config: self.lifecycle,
+            exit_task_runner=lambda callback: callback(),
         )
         return app, webview
+
+    def test_leaving_the_desktop_application_stops_the_network_once(self):
+        application, _webview = self.application(show_in_tray=False)
+
+        self.assertEqual(application.run(), 0)
+
+        self.assertEqual(self.lifecycle.calls, 1)
+
+    def test_native_quit_stops_the_network_before_letting_appkit_terminate(self):
+        termination_handlers = []
+        application, _webview = self.application(termination_handlers=termination_handlers)
+        application.run()
+        self.lifecycle.calls = 0
+        application.exit_cleanup = ExitNetworkCleanup(self.lifecycle)
+        application.window = FakeWindow("file:///index.html")
+        replies = []
+
+        termination_handlers[0][2](replies.append)
+
+        self.assertEqual(self.lifecycle.calls, 1)
+        self.assertEqual(replies, [True])
+        self.assertEqual(application.window.hidden, 1)
+
+    def test_a_stop_made_from_the_tray_is_not_repeated_at_exit(self):
+        cleanup = ExitNetworkCleanup(self.lifecycle)
+
+        self.assertEqual(cleanup.stop_all(), "stopped")
+        cleanup.ensure_stopped()
+
+        self.assertEqual(self.lifecycle.calls, 1)
+
+    def test_an_exit_stop_failure_is_reported_without_blocking_the_exit(self):
+        lifecycle = FakeExitLifecycle(TunnelBoardError("routing stop failed"))
+        cleanup = ExitNetworkCleanup(lifecycle)
+        output = io.StringIO()
+
+        with redirect_stderr(output):
+            cleanup.ensure_stopped()
+            cleanup.ensure_stopped()
+
+        self.assertEqual(lifecycle.calls, 1)
+        self.assertIn("routing stop failed", output.getvalue())
 
     def test_manual_start_creates_visible_pywebview_and_no_api_server(self):
         application, webview = self.application()
