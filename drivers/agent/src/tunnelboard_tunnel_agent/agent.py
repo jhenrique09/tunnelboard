@@ -58,7 +58,7 @@ RECONNECT_TIMEOUT = 90.0
 RECOVERY_ATTEMPT_DELAY = 15.0
 INTERNAL_PROBE_TIMEOUT = 5.0
 STARTUP_TIMEOUT = 180.0
-# A plugin shutdown must never keep PID 1 alive indefinitely. Vendor supervisors
+# A plugin shutdown must never keep the agent alive indefinitely. Vendor supervisors
 # already have their own bounded process termination, and this outer bound also
 # covers callback bridges and management sockets around that process.
 PLUGIN_STOP_TIMEOUT = 25.0

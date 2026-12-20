@@ -5,7 +5,8 @@
 
 Vendor binaries are invoked as argument arrays, never through a shell, and their
 output is treated as diagnostics rather than as a control protocol. Every wait has
-a bound and every child is reaped, because the agent is PID 1 in its container.
+a bound and every child is reaped, even though tini, PID 1 in the container, reaps
+whatever escapes the agent.
 """
 
 from __future__ import annotations
