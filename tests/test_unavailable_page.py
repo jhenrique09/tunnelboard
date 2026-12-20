@@ -339,6 +339,15 @@ class TrustTestCase(unittest.TestCase):
         verify = [call for call in inner.calls if call[1] == "verify-cert"]
         self.assertEqual(len(verify), 1, "one refresh at a time")
 
+    def test_an_outdated_service_is_reported_as_outdated(self):
+        trust = self.trust(RecordingRunner())
+        self.client.error = RoutingServiceRequestError(
+            "unsupported_action", "the routing service does not support this action"
+        )
+        self.assertTrue(trust.status(None)["service_outdated"])
+        self.client.error = TunnelBoardError("the routing service is not available")
+        self.assertFalse(trust.status(None)["service_outdated"])
+
     def test_an_untrusted_authority_is_reported(self):
         trust = self.trust(RecordingRunner({"verify-cert": 1}))
         self.assertEqual(trust.status(None), {"supported": True, "available": True, "installed": True, "trusted": False})

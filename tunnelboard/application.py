@@ -89,7 +89,11 @@ from .resource_setup import (
 from .routing_history import RoutingHistoryError, RoutingHistoryStore, UnavailableRoutingHistoryStore
 from .routes import RouteService, client_routes
 from .service_probes import ServiceProbeScheduler, ServiceProbeStateStore, default_service_probe_service
-from .routing_service import RoutingServiceClient, routing_service_config_sha256
+from .routing_service import (
+    RoutingServiceClient,
+    RoutingServiceRequestError,
+    routing_service_config_sha256,
+)
 from .unavailable_page import ParkingTracker, UnavailablePagePublisher, UnavailablePageTrust, lease_document
 from .runtime import (
     ContainerRuntimeUnavailableError,
@@ -695,6 +699,11 @@ class TunnelBoardApplication:
             info["parked"] = [
                 str(tag)[4:] for tag in status.get("parked", []) if str(tag).startswith("vpn-")
             ]
+        except RoutingServiceRequestError as error:
+            # A service from before the page answers, but not to this action:
+            # the operator must update it, which is not "set up routing first".
+            if error.code == "unsupported_action":
+                info["service_state"] = "outdated"
         except TunnelBoardError:
             pass
         if self.unavailable_trust is not None:

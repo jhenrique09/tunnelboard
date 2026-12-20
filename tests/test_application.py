@@ -673,6 +673,28 @@ class TunnelBoardApplicationTestCase(unittest.TestCase):
         self.assertEqual(info["parked"], ["alpha"])
         self.assertTrue(info["https"]["trusted"])
 
+    def test_an_outdated_routing_service_is_not_reported_as_missing_routing(self):
+        from tunnelboard.routing_service import RoutingServiceRequestError
+
+        class Client:
+            def __init__(self, error):
+                self.error = error
+
+            def request(self, _action, **_payload):
+                raise self.error
+
+        outdated = Client(RoutingServiceRequestError("unsupported_action", "unsupported"))
+        application = TunnelBoardApplication(
+            self.config,
+            operation_executor=self.executor,
+            unavailable_page_client_factory=lambda _settings: outdated,
+            unavailable_page_trust=None,
+        )
+        application.unavailable_trust = None
+        self.assertEqual(application.unavailable_page_info()["service_state"], "outdated")
+        outdated.error = TunnelBoardError("the routing service is not available")
+        self.assertEqual(application.unavailable_page_info()["service_state"], "unavailable")
+
     def test_installing_the_routing_service_trusts_the_page_certificate(self):
         class Trust:
             supported = True

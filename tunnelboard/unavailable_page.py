@@ -475,8 +475,16 @@ class UnavailablePageTrust:
             return {"supported": False, "installed": False, "trusted": False}
         try:
             installed = self._certificate(settings, "read").get("certificate") is not None
-        except TunnelBoardError:
-            return {"supported": True, "installed": False, "trusted": False, "available": False}
+        except TunnelBoardError as error:
+            return {
+                "supported": True,
+                "installed": False,
+                "trusted": False,
+                "available": False,
+                # Lets the interface ask for a service update rather than for
+                # routing to be set up.
+                "service_outdated": getattr(error, "code", None) == "unsupported_action",
+            }
         return {
             "supported": True,
             "available": True,
