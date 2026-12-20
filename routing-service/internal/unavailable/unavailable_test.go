@@ -774,3 +774,41 @@ func TestAnUnreadRequestBodyDoesNotTruncateThePage(t *testing.T) {
 		}
 	}
 }
+
+func TestAnUnusableAuthorityIsSetAsideAndRecreated(t *testing.T) {
+	for name, damage := range map[string]func(directory string) error{
+		"key without certificate": func(directory string) error {
+			return os.Remove(filepath.Join(directory, authorityCertificateFile))
+		},
+		"corrupt certificate": func(directory string) error {
+			return os.WriteFile(filepath.Join(directory, authorityCertificateFile), []byte("not a certificate"), 0o644)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			directory := filepath.Join(t.TempDir(), "unavailable-page")
+			if _, err := NewAuthority(directory, nil).Certificate(true); err != nil {
+				t.Fatal(err)
+			}
+			if err := damage(directory); err != nil {
+				t.Fatal(err)
+			}
+			authority := NewAuthority(directory, nil)
+			if authority.Available() {
+				t.Fatal("a damaged authority was reported available")
+			}
+			certificate, err := authority.Certificate(true)
+			if err != nil || certificate == nil {
+				t.Fatalf("create did not recover a damaged authority: %v", err)
+			}
+			if reloaded, err := NewAuthority(directory, nil).Certificate(false); err != nil || string(reloaded) != string(certificate) {
+				t.Fatalf("the recreated authority did not persist: %v", err)
+			}
+			if err := authority.Remove(); err != nil {
+				t.Fatal(err)
+			}
+			if certificate, err := NewAuthority(directory, nil).Certificate(false); err != nil || certificate != nil {
+				t.Fatalf("remove left an authority behind: %v", err)
+			}
+		})
+	}
+}

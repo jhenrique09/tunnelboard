@@ -68,7 +68,14 @@ func (authority *Authority) Certificate(create bool) ([]byte, error) {
 	authority.mutex.Lock()
 	defer authority.mutex.Unlock()
 	if err := authority.loadLocked(); err != nil {
-		return nil, err
+		if !create {
+			return nil, err
+		}
+		// An incomplete or corrupt authority, for example after a crash while it
+		// was written, is kept aside for inspection and replaced.
+		if asideErr := authority.setAsideLocked(); asideErr != nil {
+			return nil, errors.Join(err, asideErr)
+		}
 	}
 	if authority.certificate == nil && create {
 		if err := authority.createLocked(); err != nil {
@@ -81,7 +88,8 @@ func (authority *Authority) Certificate(create bool) ([]byte, error) {
 	return append([]byte(nil), authority.pem...), nil
 }
 
-// Remove deletes the authority and every issued certificate.
+// Remove deletes the authority and every issued certificate. It never reads the
+// files first, so a damaged authority can always be removed.
 func (authority *Authority) Remove() error {
 	authority.mutex.Lock()
 	defer authority.mutex.Unlock()
@@ -95,6 +103,17 @@ func (authority *Authority) Remove() error {
 		}
 	}
 	return result
+}
+
+// setAsideLocked renames an unusable authority directory out of the way. The
+// renamed copy stays in the same protected parent directory.
+func (authority *Authority) setAsideLocked() error {
+	aside := fmt.Sprintf("%s.invalid-%d", authority.directory, authority.now().UnixNano())
+	if err := os.Rename(authority.directory, aside); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("set the unusable unavailable-page authority aside: %w", err)
+	}
+	authority.checked, authority.loadError = false, nil
+	return nil
 }
 
 // Available reports whether an authority exists without creating one.
@@ -145,12 +164,6 @@ func (authority *Authority) readLocked() error {
 }
 
 func (authority *Authority) createLocked() error {
-	if err := os.MkdirAll(authority.directory, 0o700); err != nil {
-		return err
-	}
-	if err := os.Chmod(authority.directory, 0o700); err != nil {
-		return err
-	}
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		return err
@@ -188,16 +201,56 @@ func (authority *Authority) createLocked() error {
 		return err
 	}
 	certificatePEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
-	if err := state.AtomicWrite(filepath.Join(authority.directory, authorityKeyFile), pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER}), 0o600); err != nil {
-		return err
-	}
-	if err := state.AtomicWrite(filepath.Join(authority.directory, authorityCertificateFile), certificatePEM, 0o644); err != nil {
-		_ = os.Remove(filepath.Join(authority.directory, authorityKeyFile))
+	if err := authority.installLocked(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER}), certificatePEM); err != nil {
 		return err
 	}
 	authority.certificate, authority.key, authority.pem = certificate, key, certificatePEM
 	authority.leaves = map[string]*tls.Certificate{}
 	authority.checked, authority.loadError = false, nil
+	return nil
+}
+
+// installLocked writes the key and the certificate into a new private
+// directory and renames it into place, so a crash leaves either the previous
+// authority, no authority, or the complete new one, never a key without its
+// certificate.
+func (authority *Authority) installLocked(keyPEM, certificatePEM []byte) error {
+	parent := filepath.Dir(authority.directory)
+	if err := os.MkdirAll(parent, 0o700); err != nil {
+		return err
+	}
+	staging, err := os.MkdirTemp(parent, "."+filepath.Base(authority.directory)+"-*")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(staging)
+	if err := protectDirectory(staging); err != nil {
+		return err
+	}
+	if err := state.AtomicWrite(filepath.Join(staging, authorityKeyFile), keyPEM, 0o600); err != nil {
+		return err
+	}
+	if err := state.AtomicWrite(filepath.Join(staging, authorityCertificateFile), certificatePEM, 0o644); err != nil {
+		return err
+	}
+	previous := ""
+	if _, err := os.Lstat(authority.directory); err == nil {
+		previous = fmt.Sprintf("%s.previous-%d", authority.directory, authority.now().UnixNano())
+		if err := os.Rename(authority.directory, previous); err != nil {
+			return err
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if err := os.Rename(staging, authority.directory); err != nil {
+		if previous != "" {
+			_ = os.Rename(previous, authority.directory)
+		}
+		return err
+	}
+	if previous != "" {
+		_ = os.RemoveAll(previous)
+	}
 	return nil
 }
 
