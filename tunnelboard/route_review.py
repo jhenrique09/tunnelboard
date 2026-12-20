@@ -238,11 +238,20 @@ class RouteChangeReviewService:
         historical_by_identity = {
             (item["name"], item["index"]): item for item in selected.snapshot
         }
+        current_by_snapshot = {
+            (item["name"], item["index"]): item for item in canonical_snapshot(candidate)
+        }
         for entry in clients:
             if not isinstance(entry, dict) or entry.get("enabled", True) is not True:
                 continue
             identity = (entry.get("name"), entry.get("index"))
             historical = historical_by_identity.get(identity)
+            current = current_by_snapshot.get(identity)
+            if historical is not None and current is not None and all(
+                current[key] == historical[key] for key in ("routes", "internal_dns", "services")
+            ):
+                # Outside the restored slice: leave the connection byte for byte.
+                continue
             entry["routes"] = [] if historical is None else [
                 {
                     "type": route["kind"], "value": route["value"],
@@ -251,13 +260,16 @@ class RouteChangeReviewService:
                 }
                 for route in historical["routes"]
             ]
+            # A default value keeps the key the operator's file already had, so a
+            # restore does not rewrite `"internal_dns": null` or `"services": []`.
             if historical is None or historical["internal_dns"] is None:
-                entry.pop("internal_dns", None)
+                if entry.get("internal_dns") is not None:
+                    entry.pop("internal_dns", None)
             else:
                 entry["internal_dns"] = historical["internal_dns"]
             if historical is not None and historical["services"]:
                 entry["services"] = historical["services"]
-            else:
+            elif entry.get("services"):
                 entry.pop("services", None)
         parse_clients(clients)
         return candidate

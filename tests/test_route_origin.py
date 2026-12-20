@@ -203,6 +203,33 @@ class RouteOriginPreservationTestCase(unittest.TestCase):
                 canonical_snapshot(repository.read()), original.snapshot
             )
 
+    def test_restore_leaves_untouched_connections_byte_for_byte(self):
+        with tempfile.TemporaryDirectory() as root:
+            alpha = client("alpha", 1, MIXED_ROUTES)
+            alpha["services"] = []
+            beta = client("beta", 2, [{"type": "network", "value": "10.70.0.0/24"}])
+            beta["services"] = []
+            path, history, repository = self.make(root, [alpha, beta])
+            original = history.latest()
+            before = json.loads(path.read_text(encoding="utf-8"))
+            current = repository.read()
+            current["clients"][0]["routes"] = [{"type": "network", "value": "10.99.0.0/24"}]
+            repository.replace(current, action="route_edited")
+            review = RouteChangeReviewService(
+                repository,
+                history,
+                active_connections=lambda _clients: (),
+                credential_store=MemoryCredentialStore(),
+                provider_info=lambda: {"ready": True},
+                route_status=lambda: {},
+            )
+            review.restore(original.id, history.latest().id)
+            after = json.loads(path.read_text(encoding="utf-8"))
+            # The connection outside the change keeps every key, defaults included,
+            # and the restored one keeps its default-valued keys too.
+            self.assertEqual(after["clients"][1], before["clients"][1])
+            self.assertEqual(after["clients"][0], before["clients"][0])
+
     def test_export_and_archive_parse_preserve_origin(self):
         with tempfile.TemporaryDirectory() as root:
             _path, _history, repository = self.make(root, [client("alpha", 1, MIXED_ROUTES)])
