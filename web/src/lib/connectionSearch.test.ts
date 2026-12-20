@@ -68,11 +68,32 @@ describe('connection search', () => {
       vpn({ id: 'three', name: 'three' })
     ];
     expect(organizedConnections(items, 'all', new Set(), new Set()).map((group) => group.key)).toEqual([
-      'favorites', 'group:development', 'ungrouped'
+      'favorites', 'group:development', 'group:support', 'ungrouped'
     ]);
     const visibleIds = organizedConnections(items, 'all', new Set(), new Set())
       .flatMap((group) => group.items.map((item) => item.id));
-    expect(visibleIds).toEqual(['one', 'two', 'three']);
+    expect(visibleIds).toEqual(['one', 'two', 'one', 'three']);
     expect(organizedConnections(items, 'attention', new Set(['two']), new Set()).flatMap((group) => group.items).map((item) => item.id)).toEqual(['two']);
+  });
+
+  it('lists a favorite in Favorites and in its group', () => {
+    const items = [
+      vpn({ id: 'one', name: 'one', favorite: true, group: 'Support' }),
+      vpn({ id: 'two', name: 'two', group: 'Support' })
+    ];
+    const sections = organizedConnections(items, 'all', new Set(), new Set());
+    const support = sections.find((section) => section.key === 'group:support');
+    expect(sections.find((section) => section.key === 'favorites')?.items.map((item) => item.id)).toEqual(['one']);
+    expect(support?.items.map((item) => item.id)).toEqual(['one', 'two']);
+  });
+
+  it('keeps a group whose members are all favorites', () => {
+    const items = [
+      vpn({ id: 'one', name: 'one', favorite: true, group: 'Support' }),
+      vpn({ id: 'two', name: 'two', favorite: true, group: 'Support' })
+    ];
+    const sections = organizedConnections(items, 'all', new Set(), new Set());
+    expect(sections.map((section) => section.key)).toEqual(['favorites', 'group:support']);
+    expect(sections[1]?.items.map((item) => item.id)).toEqual(['one', 'two']);
   });
 });
