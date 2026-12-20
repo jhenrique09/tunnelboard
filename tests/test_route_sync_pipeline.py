@@ -570,6 +570,29 @@ class RouteSyncPipelineTestCase(unittest.TestCase):
         self.assertEqual(outcomes["http"], outcomes["bridge"])
         self.assertEqual(set(outcomes["http"]), {(422, "error.validation")})
 
+    def test_an_origin_only_change_reports_no_pending_activation(self):
+        from tunnelboard.application_models import RouteInput
+
+        with tempfile.TemporaryDirectory() as directory:
+            harness = Harness(Path(directory), "tun0", "bridge")
+            try:
+                repository = harness.application.repository
+                document = repository.read()
+                owner = next(item for item in document["clients"] if item["name"] == TARGET)
+                owner["routes"].append(
+                    {"type": "network", "value": "192.0.2.0/24", "origin": "vpn"}
+                )
+                repository.replace(document, action="route_added")
+                harness.install_generated()
+                self.assertFalse(harness.application.route_apply_status()["route_changes_pending"])
+                # Adding the same route explicitly only makes it manual.
+                added = harness.application.add_route(TARGET, RouteInput("network", "192.0.2.0/24"))
+                self.assertNotIn("origin", harness.routes()[-1])
+                self.assertFalse(added["pending_apply"])
+                self.assertFalse(harness.application.first_resource_setup.pending())
+            finally:
+                harness.close()
+
     def test_automatic_mode_through_both_transports_is_identical(self):
         http, _outcome = run_scenario("openvpn-progressive", "http", automatic=True)
         bridge, _outcome = run_scenario("openvpn-progressive", "bridge", automatic=True)

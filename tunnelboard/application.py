@@ -502,7 +502,7 @@ class TunnelBoardApplication:
         self.first_resource_setup = first_resource_setup_service or FirstResourceSetupService(
             self.repository,
             self.routing_history,
-            pending=lambda: self.route_apply.status(self.config_path).pending,
+            pending=self._route_changes_pending,
             favorite_services=self.favorite_services,
         )
         self.resource_verifications = (
@@ -1136,7 +1136,15 @@ class TunnelBoardApplication:
             ignore=ignore,
         )
         self._publish_status_change()
-        return {**result, "pending_apply": self.route_apply.status(self.config_path).pending}
+        return {**result, "pending_apply": self._route_changes_pending()}
+
+    def _route_changes_pending(self) -> bool:
+        """Whether a saved change needs activation: generated route slices only.
+
+        The source digest changes with any edit, including one that only changes
+        a route's origin, which never reaches sing-box and needs no activation.
+        """
+        return self.route_apply.status(self.config_path).route_changes_pending
 
     def route_sync_mark_reviewed(self, client: str, expected_fingerprint: str) -> dict[str, object]:
         self.selected_client(client)
@@ -2381,7 +2389,7 @@ class TunnelBoardApplication:
         )
         return {
             "routes": [item.to_dict() for item in added],
-            "pending_apply": self.route_apply.status(self.config_path).pending,
+            "pending_apply": self._route_changes_pending(),
         }
 
     def edit_route(self, client: str, route: RouteEditInput):
@@ -2397,7 +2405,7 @@ class TunnelBoardApplication:
         )
         return {
             "routes": [item.to_dict() for item in updated],
-            "pending_apply": self.route_apply.status(self.config_path).pending,
+            "pending_apply": self._route_changes_pending(),
         }
 
     def remove_route(self, client: str, kind: str, value: str):
@@ -2415,7 +2423,7 @@ class TunnelBoardApplication:
         return {
             "route": removed.to_dict(),
             "ignored": was_vpn,
-            "pending_apply": self.route_apply.status(self.config_path).pending,
+            "pending_apply": self._route_changes_pending(),
         }
 
     def route_apply_status(self):
