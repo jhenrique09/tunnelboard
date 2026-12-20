@@ -9,6 +9,7 @@ import asyncio
 import functools
 import json
 import re
+import subprocess
 import sys
 import threading
 import time
@@ -2038,9 +2039,13 @@ class TunnelBoardApplication:
             update("preparing_service", "operation.service.preparing")
             settings = load_settings(self.config_path)
             provider = self.host_tun_provider_factory(settings)
+            certificate = "unchanged"
             if provider.inspect().state in {"missing", "failed", "outdated"}:
                 update("installing_service", "operation.service.installing")
                 provider.install()
+                certificate = self._trust_unavailable_page_after_service_install(
+                    settings, update
+                )
             try:
                 with self.repository.locked():
                     revision = self.repository.initialize_history()
@@ -2057,6 +2062,7 @@ class TunnelBoardApplication:
                         ),
                     )
                     result["routing_revision_id"] = revision.id
+                    result["unavailable_page_certificate"] = certificate
                     return result
             except Exception as error:
                 raise TunnelBoardError(
@@ -2066,6 +2072,31 @@ class TunnelBoardApplication:
         return {
             "operation": self._submit_operation("setup_routing_service", work).to_dict()
         }
+
+    def _trust_unavailable_page_after_service_install(self, settings, update) -> str:
+        """Trust the page certificate right after the operator installs the service.
+
+        The operator has just approved a native administrator prompt for the
+        service, so the macOS trust confirmation follows in the same action
+        instead of waiting for a separate visit to Settings. A declined or failed
+        trust never fails the service setup: Settings still offers the install.
+        """
+        trust = self.unavailable_trust
+        if trust is None or not trust.supported:
+            return "unsupported"
+        try:
+            if not self.preferences.read().unavailable_page:
+                return "disabled"
+            if trust.trusted(settings, refresh=True):
+                return "trusted"
+            update("trusting_certificate", "operation.unavailable_page.trusting")
+            trust.install(settings)
+        except (TunnelBoardError, OSError, subprocess.SubprocessError):
+            return "declined"
+        finally:
+            if self.unavailable_page is not None:
+                self.unavailable_page.reset()
+        return "installed"
 
     def stop_routing_service(self):
         def work(update):

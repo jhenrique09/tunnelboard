@@ -597,6 +597,79 @@ class TunnelBoardApplicationTestCase(unittest.TestCase):
         self.assertEqual(info["parked"], ["alpha"])
         self.assertTrue(info["https"]["trusted"])
 
+    def test_installing_the_routing_service_trusts_the_page_certificate(self):
+        class Trust:
+            supported = True
+
+            def __init__(self, trusted=False, refuse=False):
+                self.state = trusted
+                self.refuse = refuse
+                self.installs = 0
+
+            def trusted(self, _settings, *, refresh=False):
+                return self.state
+
+            def install(self, _settings):
+                self.installs += 1
+                if self.refuse:
+                    raise TunnelBoardError("the certificate was not trusted")
+                self.state = True
+
+        publisher = SimpleNamespace(resets=0)
+        publisher.reset = lambda: setattr(publisher, "resets", publisher.resets + 1)
+        autostart = SimpleNamespace(
+            enabled=lambda: False, reconcile=lambda: False, enable=lambda: None, disable=lambda: None
+        )
+        application = TunnelBoardApplication(
+            self.config,
+            operation_executor=self.executor,
+            preference_service=PreferenceService(self.root / "data/preferences.json", autostart),
+            host_tun_provider_factory=lambda _settings: None,
+        )
+        application.unavailable_page = publisher
+        updates = []
+        update = lambda *arguments, **_details: updates.append(arguments[0])
+        settings = SimpleNamespace()
+
+        application.unavailable_trust = Trust()
+        self.assertEqual(
+            application._trust_unavailable_page_after_service_install(settings, update),
+            "installed",
+        )
+        self.assertEqual(application.unavailable_trust.installs, 1)
+        self.assertEqual(updates, ["trusting_certificate"])
+        self.assertEqual(publisher.resets, 1, "the next lease must announce HTTPS")
+
+        application.unavailable_trust = Trust(trusted=True)
+        self.assertEqual(
+            application._trust_unavailable_page_after_service_install(settings, update),
+            "trusted",
+        )
+        self.assertEqual(application.unavailable_trust.installs, 0)
+
+        application.unavailable_trust = Trust(refuse=True)
+        self.assertEqual(
+            application._trust_unavailable_page_after_service_install(settings, update),
+            "declined",
+            "a cancelled macOS prompt must not fail the service setup",
+        )
+
+        application.unavailable_trust = SimpleNamespace(supported=False)
+        self.assertEqual(
+            application._trust_unavailable_page_after_service_install(settings, update),
+            "unsupported",
+        )
+
+        application.update_application_preferences(
+            show_in_tray=True, start_at_login=False, locale="system", unavailable_page=False
+        )
+        application.unavailable_trust = Trust()
+        self.assertEqual(
+            application._trust_unavailable_page_after_service_install(settings, update),
+            "disabled",
+        )
+        self.assertEqual(application.unavailable_trust.installs, 0)
+
     def test_tests_never_reach_the_installed_routing_service(self):
         application = TunnelBoardApplication(
             self.config,

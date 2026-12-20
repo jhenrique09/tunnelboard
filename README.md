@@ -184,11 +184,14 @@ connection is back. It is on by default and can be turned off in **Settings**.
 - HTTPS uses a per-installation ECDSA certificate authority whose private key is
   readable only by the routing service. Leaf certificates last 24 hours and are
   issued only for names and addresses routed through a parked connection. On macOS,
-  **Settings → Install certificate** trusts that authority for SSL in the current
-  user's login keychain only; macOS asks for the user's password, never an
-  administrator's. **Remove certificate**, and preparing an uninstall, remove it
-  again. Without that trust, HTTPS websites keep showing a connection error. Other
-  platforms show the page on HTTP only.
+  installing or updating the routing service trusts that authority right after the
+  administrator approval, while the page is turned on, for SSL in the current
+  user's login keychain only. macOS confirms that trust change with its own
+  password prompt, which no administrator approval can skip. If the operator
+  cancels it, the service setup still succeeds and **Settings → Install
+  certificate** offers it again. **Remove certificate**, and preparing an
+  uninstall, remove it. Without that trust, HTTPS websites keep showing a
+  connection error. Other platforms show the page on HTTP only.
 - Websites whose names resolve only through a connection's internal DNS cannot reach
   the page while that connection is down, because the name never resolves; the
   browser shows its usual name-resolution error.

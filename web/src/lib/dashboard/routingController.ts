@@ -163,7 +163,11 @@ export class RoutingController {
       title: t(titles[action]),
       message: action === 'start'
         ? t('page_routing_start_description')
-        : `${t('page_service_install_description')} ${t(authorizationMessages[authorization] ?? authorizationMessages.unsupported)}`,
+        : [
+            t('page_service_install_description'),
+            t(authorizationMessages[authorization] ?? authorizationMessages.unsupported),
+            ...(authorization === 'macos_administrator' ? [t('page_service_certificate_macos')] : [])
+          ].join(' '),
       confirmLabel: t(actions[action]),
       action: () => void this.performRoutingServiceSetup()
     });
@@ -202,6 +206,9 @@ export class RoutingController {
           this.dashboard.notice = updatedService
             ? t('page_service_updated_description')
             : t('page_routing_ready_description');
+          if (completed.result?.unavailable_page_certificate === 'declined') {
+            this.dashboard.notice = t('page_service_certificate_declined', { summary: this.dashboard.notice });
+          }
           if (restarted > 0) {
             this.dashboard.notice = formatPlural(
               restarted,
