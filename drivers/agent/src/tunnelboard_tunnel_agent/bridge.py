@@ -21,11 +21,13 @@ import socket
 from typing import Callable
 
 from .redact import redact_line
+from .streams import abort_connection, abort_server_clients, cancel_sessions
 
 
 RELAY_CHUNK = 32 * 1024
 CONNECT_TIMEOUT = 10.0
 CONNECT_RETRY_INTERVAL = 0.05
+STOP_TIMEOUT = 2.0
 MAX_TRANSFORM_RESPONSE = 256 * 1024
 ResponseTransform = Callable[[bytes], bytes]
 
@@ -68,6 +70,7 @@ class LoopbackBridge:
         self._server: asyncio.AbstractServer | None = None
         self._sessions: set[asyncio.Task[None]] = set()
         self._relayed = False
+        self._generation = 0
 
     @property
     def listening(self) -> bool:
@@ -77,9 +80,17 @@ class LoopbackBridge:
         if self._server is not None:
             return
         address = self._address or container_address()
+        self._generation += 1
+        generation = self._generation
+
+        async def forward(
+            reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+        ) -> None:
+            await self._forward(reader, writer, generation)
+
         try:
             self._server = await asyncio.start_server(
-                self._forward, address, self.port, reuse_address=True
+                forward, address, self.port, reuse_address=True
             )
         except OSError as error:
             raise BridgeError(
@@ -91,18 +102,27 @@ class LoopbackBridge:
         server, self._server = self._server, None
         if server is None:
             return
+        # As in the SOCKS5 endpoint: a connection accepted just before this point
+        # is dropped by its handler, and no wait here depends on a client.
+        self._generation += 1
         server.close()
-        sessions, self._sessions = self._sessions, set()
-        for session in sessions:
-            session.cancel()
-        if sessions:
-            await asyncio.gather(*sessions, return_exceptions=True)
-        await server.wait_closed()
+        abort_server_clients(server)
+        await cancel_sessions(self._sessions)
+        try:
+            await asyncio.wait_for(server.wait_closed(), STOP_TIMEOUT)
+        except asyncio.TimeoutError:
+            await cancel_sessions(self._sessions)
         self._log("sign-in callback bridge closed")
 
     async def _forward(
-        self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+        self,
+        reader: asyncio.StreamReader,
+        writer: asyncio.StreamWriter,
+        generation: int,
     ) -> None:
+        if generation != self._generation or self._server is None:
+            abort_connection(writer)
+            return
         session = asyncio.current_task()
         if session is not None:
             self._sessions.add(session)

@@ -459,6 +459,20 @@ class LoopbackBridgeTest(unittest.IsolatedAsyncioTestCase):
         await auxiliary_writer.wait_closed()
         self.assertFalse(any("session ended" in line for line in self.lines))
 
+    async def test_stopping_drops_a_connection_accepted_just_before_it(self):
+        reader, writer = await asyncio.open_connection("::1", self.port)
+        await asyncio.wait_for(self.bridge.stop(), 1)
+        self.assertFalse(self.bridge.listening)
+        # A vendor listener that appears afterwards must not receive it.
+        self.target = await asyncio.start_server(self._echo, "127.0.0.1", self.port)
+        writer.write(b"late")
+        with contextlib.suppress(OSError):
+            await writer.drain()
+        self.assertTrue(await _dropped(reader))
+        writer.close()
+        with contextlib.suppress(OSError):
+            await writer.wait_closed()
+
     async def test_a_vendor_callback_response_can_be_replaced_after_delivery(self):
         await self.bridge.stop()
         self.bridge = LoopbackBridge(
@@ -533,6 +547,20 @@ class Socks5ProxyTest(unittest.IsolatedAsyncioTestCase):
             pass
         finally:
             writer.close()
+
+    async def test_stopping_drops_a_connection_accepted_just_before_it(self):
+        # The handler task of a just-accepted connection has not run yet, so it is
+        # not tracked. Stopping must neither wait on it nor let it serve afterwards.
+        reader, writer = await asyncio.open_connection("127.0.0.1", self.proxy.port)
+        await asyncio.wait_for(self.proxy.stop(), 1)
+        self.assertFalse(self.proxy.listening)
+        writer.write(b"\x05\x01\x00")
+        with contextlib.suppress(OSError):
+            await writer.drain()
+        self.assertTrue(await _dropped(reader))
+        writer.close()
+        with contextlib.suppress(OSError):
+            await writer.wait_closed()
 
     async def test_a_connect_request_relays_both_directions(self):
         reader, writer = await _socks_connect(
@@ -819,6 +847,14 @@ class FakeProxy:
         if self.listening:
             self.events.append("stop")
         self.listening = False
+
+
+async def _dropped(reader: asyncio.StreamReader) -> bool:
+    """Whether the peer closed or reset the connection without sending anything."""
+    try:
+        return await asyncio.wait_for(reader.read(), 1) == b""
+    except ConnectionResetError:
+        return True
 
 
 class SteppingClock:

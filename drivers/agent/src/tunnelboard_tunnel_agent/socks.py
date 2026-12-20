@@ -25,6 +25,7 @@ from typing import Callable
 from tunnelboard_tunnel_contract import CONTAINER_SOCKS_PORT
 
 from .redact import redact_line
+from .streams import abort_connection, abort_server_clients, cancel_sessions
 from . import uot
 
 
@@ -47,6 +48,7 @@ HANDSHAKE_TIMEOUT = 15.0
 CONNECT_TIMEOUT = 20.0
 RELAY_CHUNK = 64 * 1024
 MAX_DOMAIN_LENGTH = 255
+STOP_TIMEOUT = 2.0
 
 
 class ProxyError(RuntimeError):
@@ -86,6 +88,7 @@ class Socks5Proxy:
         self._server: asyncio.AbstractServer | None = None
         self._sessions: set[asyncio.Task[None]] = set()
         self._connections = 0
+        self._generation = 0
 
     @property
     def listening(self) -> bool:
@@ -99,9 +102,17 @@ class Socks5Proxy:
         """Bind and accept. The caller must have installed the policy already."""
         if self._server is not None:
             return
+        self._generation += 1
+        generation = self._generation
+
+        async def serve(
+            reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+        ) -> None:
+            await self._serve_client(reader, writer, generation)
+
         try:
             self._server = await asyncio.start_server(
-                self._serve_client, self.host, self.port, reuse_address=True
+                serve, self.host, self.port, reuse_address=True
             )
         except OSError as error:
             raise ProxyError(
@@ -118,22 +129,36 @@ class Socks5Proxy:
         server, self._server = self._server, None
         if server is None:
             return
+        # A connection accepted just before this point has a handler task that
+        # has not run yet, so it is not in `_sessions`. Advancing the generation
+        # makes such a handler drop its connection on its first step instead of
+        # serving it after the endpoint is closed.
+        self._generation += 1
         # Stop accepting, then tear down the live sessions, and only then wait for
         # the listener. From Python 3.12 `wait_closed()` also waits for the handler
         # tasks, so waiting before cancelling them would deadlock against the very
         # relays this method exists to sever.
         server.close()
-        sessions, self._sessions = self._sessions, set()
-        for session in sessions:
-            session.cancel()
-        if sessions:
-            await asyncio.gather(*sessions, return_exceptions=True)
-        await server.wait_closed()
+        abort_server_clients(server)
+        await cancel_sessions(self._sessions)
+        # Bounded: the kill-switch-lost path calls this from the supervision loop,
+        # which must never wait on a client.
+        try:
+            await asyncio.wait_for(server.wait_closed(), STOP_TIMEOUT)
+        except asyncio.TimeoutError:
+            await cancel_sessions(self._sessions)
+            self._log("SOCKS5 endpoint closed without waiting for every session")
         self._log("SOCKS5 endpoint closed")
 
     async def _serve_client(
-        self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+        self,
+        reader: asyncio.StreamReader,
+        writer: asyncio.StreamWriter,
+        generation: int,
     ) -> None:
+        if generation != self._generation or self._server is None:
+            abort_connection(writer)
+            return
         session = asyncio.current_task()
         if session is not None:
             self._sessions.add(session)
