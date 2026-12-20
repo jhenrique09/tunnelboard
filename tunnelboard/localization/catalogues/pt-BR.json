@@ -219,6 +219,7 @@
   "operation.routes.restarting_unhealthy_connections": "Reiniciando {count} conexão(ões) VPN que não continuou(aram) íntegra(s) ({names})",
   "operation.image.importing": "Importando a imagem verificada de lançamento do driver {driver}",
   "operation.image.building": "Compilando a imagem do driver {driver}",
+  "operation.image.diagnostics_unavailable": "Não foi possível compilar a imagem de diagnóstico; a conexão inicia sem diagnóstico até o próximo início",
   "image.trust.unbuilt": "A imagem do driver {driver} ainda não está preparada nesta máquina.",
   "image.trust.absent": "A imagem do driver {driver} não está presente no runtime de contêineres.",
   "image.trust.replaced": "A imagem do driver {driver} não corresponde à compilação confiável.",

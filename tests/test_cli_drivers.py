@@ -368,7 +368,7 @@ class ListingTest(unittest.TestCase):
 class EnsureImagesTest(unittest.TestCase):
     """A start in a checkout builds the diagnostics image with the driver image."""
 
-    def ensure(self, trusted: dict[str, list[bool]]):
+    def ensure(self, trusted: dict[str, list[bool]], *, failing: str | None = None):
         from types import SimpleNamespace
 
         from tunnelboard.build import ensure_image
@@ -386,7 +386,11 @@ class EnsureImagesTest(unittest.TestCase):
 
         def build(image, *_arguments, base=None, **_options):
             built.append((image.kind, base))
+            if image.kind == failing:
+                raise TunnelBoardError(f"the {image.kind} build failed")
             return DIGEST
+
+        progress: list[tuple] = []
 
         directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
         settings = SimpleNamespace(source=directory / "clients.json")
@@ -401,8 +405,10 @@ class EnsureImagesTest(unittest.TestCase):
             result = ensure_image(
                 settings,
                 SimpleNamespace(driver="openvpn"),
+                lambda *arguments: progress.append(arguments),
                 runner=lambda arguments: None,
             )
+        self.progress = progress
         return result, built, base_build, base
 
     def test_a_missing_diagnostics_image_is_built_on_the_same_base(self):
@@ -427,9 +433,70 @@ class EnsureImagesTest(unittest.TestCase):
         base_build.assert_not_called()
         self.assertEqual(built, [])
 
-    def test_a_diagnostics_image_that_stays_unverified_fails_the_start(self):
-        with self.assertRaisesRegex(TunnelBoardError, "diagnostics image was built"):
-            self.ensure({"openvpn": [True], "diagnostics": [False]})
+    def test_a_diagnostics_image_that_stays_unverified_does_not_block_the_start(self):
+        result, _built, _base_build, _base = self.ensure(
+            {"openvpn": [True], "diagnostics": [False]}
+        )
+        self.assertTrue(result.trusted)
+        self.assertIn(
+            ("diagnostics_unavailable", "operation.image.diagnostics_unavailable", {}),
+            self.progress,
+        )
+
+    def test_a_failed_diagnostics_build_is_reported_and_the_driver_still_starts(self):
+        result, built, _base_build, base = self.ensure(
+            {"openvpn": [False, False, True], "diagnostics": [False]},
+            failing="diagnostics",
+        )
+        self.assertTrue(result.trusted)
+        self.assertEqual(built, [("openvpn", base), ("diagnostics", base)])
+        self.assertEqual(self.progress[-1][0], "diagnostics_unavailable")
+
+    def test_a_failed_driver_build_still_fails_the_start(self):
+        with self.assertRaisesRegex(TunnelBoardError, "openvpn build failed"):
+            self.ensure(
+                {"openvpn": [False], "diagnostics": [True]}, failing="openvpn"
+            )
+
+    def test_a_packaged_release_still_fails_closed_on_the_diagnostics_image(self):
+        # Both images come from one archive, so an unverified diagnostics image makes
+        # the whole archive suspect: the bundled path keeps refusing the start.
+        from types import SimpleNamespace
+
+        from tunnelboard.build import ensure_image
+        from tunnelboard.images import ImageTrust
+
+        def trust(_settings, image, _runner=None, **_options):
+            if image.kind == "diagnostics":
+                return ImageTrust(image.kind, "unbuilt", "ref")
+            return ImageTrust(
+                image.kind, "trusted", "ref", origin="bundled_release"
+            )
+
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        paths = SimpleNamespace(bundled=True, data_root=directory)
+        with patch("tunnelboard.build.image_trust", side_effect=trust), patch(
+            "tunnelboard.build.settings_runtime",
+            return_value=RuntimeAdapter("docker", "/usr/bin/docker", "orbstack"),
+        ), patch("tunnelboard.embedded_images.import_embedded_image"), patch(
+            "tunnelboard.build.build_local_image"
+        ) as build:
+            with self.assertRaisesRegex(
+                TunnelBoardError, "bundled diagnostics image was imported"
+            ):
+                ensure_image(
+                    SimpleNamespace(source=directory / "clients.json"),
+                    SimpleNamespace(driver="openvpn"),
+                    runner=lambda arguments: None,
+                    paths=paths,
+                )
+        build.assert_not_called()
+
+    def test_a_trusted_diagnostics_image_reports_nothing(self):
+        self.ensure({"openvpn": [False, False, True], "diagnostics": [True]})
+        self.assertNotIn(
+            "diagnostics_unavailable", [entry[0] for entry in self.progress]
+        )
 
 
 if __name__ == "__main__":

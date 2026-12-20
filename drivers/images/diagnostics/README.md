@@ -30,9 +30,18 @@ driver images, on the same verified base, by the same explicit action:
 It is never built on demand from the diagnostics dialog. Its record names the base
 layers it was built on, and an image built on any other base is not used.
 
+In a checkout, the tunnel does not depend on it. When the driver image is ready but
+the diagnostics build fails (for example while a package mirror is unreachable), the
+start reports that diagnostics are unavailable and the connection still starts. The
+dialog then refuses with the restart message, and the next start tries the build
+again. A failed driver build still fails the start.
+
 A packaged release carries it inside the single multi-image archive and lists it in the
 embedded catalogue beside the drivers. The same explicit start or creation action that
-imports the driver images imports it; nothing else does.
+imports the driver images imports it; nothing else does. Unlike a checkout build, a
+release refuses the start when this image does not verify after the import: every
+image comes from the same archive, so one that does not match makes the whole archive
+suspect.
 
 ## How it runs
 
@@ -71,9 +80,17 @@ What the container shares, and what it does not:
 | Network namespace | the driver's: same interfaces, routes and kill switch |
 | Capabilities | `NET_RAW` only; never `NET_ADMIN`, so it cannot change the kill switch or routes |
 | Ports | none published |
-| Host paths | only the client's generated `resolv.conf`, read-only, so names resolve through the servers the tunnel installed |
+| Host paths | only the client's generated `resolv.conf`, read-only (see below) |
 | Driver files | none: the control socket, configuration, credentials and vendor state live in the driver's mount namespace |
 | Root filesystem | read-only, with a private `/tmp` |
+
+The `resolv.conf` mount is the one deliberate exception to "no host mounts". A
+container that joins another's network namespace does not inherit its resolver file,
+and Docker refuses `--dns` together with `--network container:`, so without it
+internal names would resolve through the runtime's default servers instead of the
+tunnel's. It is a single generated file, mounted read-only, that holds only resolver
+addresses; the host refuses a symlinked file and a path the mount syntax could
+misread.
 
 Because it shares the network namespace, it also shares the loopback interface: a
 listener the driver binds to `127.0.0.1` (the SOCKS5 endpoint, or a sign-in callback

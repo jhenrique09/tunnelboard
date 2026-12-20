@@ -219,6 +219,7 @@
   "operation.routes.restarting_unhealthy_connections": "Restarting {count} VPN connection(s) that did not stay healthy ({names})",
   "operation.image.importing": "Importing the verified {driver} release image",
   "operation.image.building": "Building the {driver} image",
+  "operation.image.diagnostics_unavailable": "The diagnostics image could not be built; the connection starts without diagnostics until the next start",
   "image.trust.unbuilt": "The {driver} image is not prepared on this machine yet.",
   "image.trust.absent": "The {driver} image is not present in the container runtime.",
   "image.trust.replaced": "The {driver} image does not match the trusted build.",
