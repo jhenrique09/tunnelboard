@@ -314,15 +314,23 @@ export class StatusSync {
       refreshWhenVisible();
     }, VPN_STATUS_POLL_INTERVAL_MS);
     const watchVpnStatus = async () => {
-      let revision = 0;
+      let revision: number | null = null;
       while (!disposed) {
+        // A hidden page has nothing to show; the visibility listener refreshes it
+        // when it returns, so the long-poll waits instead of holding a request.
+        if (visibility() !== 'visible') {
+          await this.sleep(STATUS_EVENT_RETRY_MS);
+          continue;
+        }
         try {
-          const event = await this.client.waitForVpnStatus(revision);
+          const event = await this.client.waitForVpnStatus(revision ?? 0);
           if (disposed) return;
-          if (event.revision > revision) {
-            revision = event.revision;
-            if (!state.statusRefreshSuspended) await this.refreshVpns();
-          }
+          // The first answer is only the baseline: the page load read the snapshot.
+          // Any different revision is a change, including a lower one after the
+          // backend restarted and began counting again.
+          const changed = revision !== null && event.revision !== revision;
+          revision = event.revision;
+          if (changed && !state.statusRefreshSuspended) await this.refreshVpns();
         } catch {
           await this.sleep(STATUS_EVENT_RETRY_MS);
         }

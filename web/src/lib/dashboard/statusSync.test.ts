@@ -281,21 +281,43 @@ describe('dashboard status polling', () => {
     stop();
   });
 
-  it('refreshes when the host reports a newer status revision', async () => {
+  it('refreshes when the host reports a different status revision', async () => {
     const state = new DashboardState();
-    let next: (event: VpnStatusEvent) => void = () => undefined;
+    const events: Array<(event: VpnStatusEvent) => void> = [];
     const client = fakeClient({
-      waitForVpnStatus: vi.fn()
-        .mockResolvedValueOnce({ revision: 3 })
-        .mockImplementation(() => new Promise<VpnStatusEvent>((resolve) => { next = resolve; }))
+      waitForVpnStatus: vi.fn(() => new Promise<VpnStatusEvent>((resolve) => { events.push(resolve); }))
     });
-    const stop = new StatusSync(state, client, { sleep: noSleep }).start(environment({ value: 'hidden' }));
+    const stop = new StatusSync(state, client, { sleep: noSleep }).start(environment({ value: 'visible' }));
 
+    // The first answer only sets the baseline: the page load already read the snapshot.
+    await vi.waitFor(() => expect(events).toHaveLength(1));
+    events[0]({ revision: 7 });
+    await vi.waitFor(() => expect(client.waitForVpnStatus).toHaveBeenLastCalledWith(7));
+    expect(client.vpnSnapshot).not.toHaveBeenCalled();
+
+    // A restarted backend counts from zero again; a lower revision is still a change.
+    events[1]({ revision: 2 });
     await vi.waitFor(() => expect(client.vpnSnapshot).toHaveBeenCalledTimes(1));
-    expect(client.waitForVpnStatus).toHaveBeenLastCalledWith(3);
+    await vi.waitFor(() => expect(client.waitForVpnStatus).toHaveBeenLastCalledWith(2));
     stop();
-    next({ revision: 4 });
+    events[2]({ revision: 4 });
     await Promise.resolve();
     expect(client.vpnSnapshot).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not long-poll while the page is hidden', async () => {
+    const state = new DashboardState();
+    const client = fakeClient();
+    const visible = { value: 'hidden' as DocumentVisibilityState };
+    let wake: () => void = () => undefined;
+    const sleep = vi.fn(() => new Promise<void>((resolve) => { wake = resolve; }));
+    const stop = new StatusSync(state, client, { sleep }).start(environment(visible));
+
+    await vi.waitFor(() => expect(sleep).toHaveBeenCalled());
+    expect(client.waitForVpnStatus).not.toHaveBeenCalled();
+    visible.value = 'visible';
+    wake();
+    await vi.waitFor(() => expect(client.waitForVpnStatus).toHaveBeenCalledWith(0));
+    stop();
   });
 });
