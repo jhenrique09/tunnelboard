@@ -83,7 +83,7 @@ that is part of the owner's acceptance for this move.
 | --- | --- | --- | --- |
 | `openvpn` | OpenVPN 2, over the client's own management interface | password, certificate, otp | `images/openvpn/` |
 | `fortinet` | `openfortivpn` 1.23.1 built from source, with `pppd` | password, otp, saml | `images/fortinet/` |
-| `pangolin` | Official Pangolin CLI 0.15.1, release assets verified by SHA-256 | device | `images/pangolin/` |
+| `pangolin` | Official Pangolin CLI 0.24.3, release assets verified by SHA-256 | device | `images/pangolin/` |
 | `azure` | Released OpenVPN 2.7.6 with Entra credential buffers patched | oidc | `images/azure/` |
 
 Every image carries the agent's own SOCKS5 server and kill switch, so there is one
