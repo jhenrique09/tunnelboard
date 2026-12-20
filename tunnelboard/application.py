@@ -343,6 +343,11 @@ class TunnelBoardApplication:
             self.repository,
             ClientFileStore(paths.data_root),
             self.credential_store,
+            running_clients=lambda settings: tuple(
+                client.name
+                for client in settings.clients
+                if self.containers.is_running(settings, client)
+            ),
         )
         if client_service is not None and hasattr(client_service, "repository"):
             client_service.repository = self.repository

@@ -13,7 +13,7 @@ import threading
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Mapping
+from typing import Any, Callable, Mapping, Sequence
 
 from .core import (
     CLIENT_NAME_RE,
@@ -323,12 +323,35 @@ class ClientService:
         files: ClientFileStore,
         credential_store: CredentialStore,
         generator=generate,
+        running_clients: Callable[[Any], Sequence[str]] | None = None,
     ) -> None:
         self.repository = repository
         self.files = files
         self.credentials = credential_store
         self.generator = generator
+        # Names of connections whose containers run now. Generation keeps their
+        # mounted runtime files, so editing one connection never rewrites
+        # another's driver document or resolver underneath it.
+        self.running_clients = running_clients
         self._lock = threading.Lock()
+
+    def _generate(self) -> list[str]:
+        settings = load_settings(self.repository.path)
+        options: dict[str, Any] = {}
+        if self.running_clients is not None:
+            from .runtime import RuntimeUnavailableError
+
+            try:
+                preserve = tuple(self.running_clients(settings))
+            except RuntimeUnavailableError:
+                preserve = ()
+            except Exception:
+                # Cannot tell which run: keep every existing runtime directory.
+                # A connection's own runtime is written again when it starts.
+                preserve = tuple(client.name for client in settings.clients)
+            if preserve:
+                options["preserve_runtime"] = preserve
+        return self.generator(settings, skip_host_checks=True, **options)
 
     @contextmanager
     def _transaction(self):
@@ -505,9 +528,7 @@ class ClientService:
                 if quarantine is not None and quarantine.exists():
                     self.files.restore(imported.name, quarantine)
                 try:
-                    self.generator(
-                        load_settings(self.repository.path), skip_host_checks=True
-                    )
+                    self._generate()
                 except Exception:
                     pass
                 raise operation_error
@@ -564,17 +585,13 @@ class ClientService:
 
             try:
                 self.repository.replace(candidate)
-                warnings = self.generator(
-                    load_settings(self.repository.path), skip_host_checks=True
-                )
+                warnings = self._generate()
             except Exception:
                 self.repository.replace(original)
                 # Generation may have replaced part of the ignored runtime tree
                 # before it failed. Restore it from the source of truth as well.
                 try:
-                    self.generator(
-                        load_settings(self.repository.path), skip_host_checks=True
-                    )
+                    self._generate()
                 except Exception:
                     pass
                 raise
@@ -740,9 +757,7 @@ class ClientService:
                     self.files.commit(update.name, replacement_staging)
                     replacement_committed = True
                     self.repository.replace(candidate)
-                    warnings = self.generator(
-                        load_settings(self.repository.path), skip_host_checks=True
-                    )
+                    warnings = self._generate()
                 except Exception as operation_error:
                     self.repository.replace(original)
                     if replacement_committed:
@@ -754,9 +769,7 @@ class ClientService:
                     if previous_bundle is not None and previous_bundle.exists():
                         self.files.restore(current_name, previous_bundle)
                     try:
-                        self.generator(
-                            load_settings(self.repository.path), skip_host_checks=True
-                        )
+                        self._generate()
                     except Exception:
                         pass
                     compensate_vault()
@@ -775,9 +788,7 @@ class ClientService:
                     )
                     bundle_renamed = True
                 self.repository.replace(candidate)
-                warnings = self.generator(
-                    load_settings(self.repository.path), skip_host_checks=True
-                )
+                warnings = self._generate()
             except Exception as operation_error:
                 self.repository.replace(original)
                 if bundle_renamed:
@@ -790,9 +801,7 @@ class ClientService:
                 elif not directory_existed and (self.files.clients_root / current_name).is_dir():
                     (self.files.clients_root / current_name).rmdir()
                 try:
-                    self.generator(
-                        load_settings(self.repository.path), skip_host_checks=True
-                    )
+                    self._generate()
                 except Exception:
                     pass
                 compensate_vault()
@@ -876,9 +885,7 @@ class ClientService:
                 credential_stored = True
             committed = self.files.commit(imported.name, staging)
             self.repository.replace(candidate)
-            warnings = self.generator(
-                load_settings(self.repository.path), skip_host_checks=True
-            )
+            warnings = self._generate()
         except Exception as operation_error:
             if committed:
                 shutil.rmtree(committed, ignore_errors=True)
@@ -926,9 +933,7 @@ class ClientService:
             try:
                 quarantine = self.files.quarantine(name)
                 self.repository.replace(candidate)
-                warnings = self.generator(
-                    load_settings(self.repository.path), skip_host_checks=True
-                )
+                warnings = self._generate()
             except Exception as operation_error:
                 self.repository.replace(original)
                 if quarantine is not None and quarantine.exists():

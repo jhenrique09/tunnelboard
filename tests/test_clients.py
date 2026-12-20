@@ -882,6 +882,28 @@ class ClientServiceTestCase(unittest.TestCase):
             self.assertIsNone(service.credentials.get(original.credential_ref))
             self.assertEqual(list((root / "data/trash").glob("*")) if (root / "data/trash").exists() else [], [])
 
+    def test_editing_one_connection_keeps_the_runtime_of_running_ones(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            calls = []
+
+            def generator(settings, **options):
+                calls.append(options.get("preserve_runtime", ()))
+                return []
+
+            root, _config, service = self.make_service(temporary, generator=generator)
+            service.running_clients = lambda settings: ("alpha",)
+            service.create(ClientImport("alpha", "alpha.ovpn", PROFILE))
+            service.create(ClientImport("bravo", "bravo.ovpn", PROFILE))
+            service.remove("bravo")
+            self.assertEqual(calls, [("alpha",), ("alpha",), ("alpha",)])
+
+            def unknown(settings):
+                raise TunnelBoardError("daemon busy")
+
+            service.running_clients = unknown
+            service.create(ClientImport("charlie", "charlie.ovpn", PROFILE))
+            self.assertEqual(calls[-1], ("alpha", "charlie"))
+
     def test_remove_rejects_unknown_client_without_touching_files(self):
         with tempfile.TemporaryDirectory() as temporary:
             root, config, service = self.make_service(temporary)
