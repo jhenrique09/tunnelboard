@@ -3,7 +3,8 @@
   // SPDX-License-Identifier: GPL-3.0-or-later
 
   import { FolderPlus, ScrollText, Settings, Stethoscope, Trash, X } from '@lucide/svelte';
-  import type { FavoriteService, FavoriteServiceInput, VpnSummary } from '#lib/api/types.ts';
+  import type { FavoriteService, VpnSummary } from '#lib/api/types.ts';
+  import type { ConnectionActions } from '#lib/connectionActions.ts';
   import { authPrompt, healthLabel, isReconnecting, pendingOperatorSignIn } from '#lib/vpnTypes.ts';
   import { formatClockDuration, formatMessage, formatNumber, formatTime, t, type MessageId } from '#lib/i18n.ts';
   import FavoriteServiceDialog from './FavoriteServiceDialog.svelte';
@@ -15,39 +16,13 @@
     now,
     runtimeAvailable = true,
     busy = false,
-    onroutes,
-    onlogs,
-    ondebug,
-    onconfigure,
-    onorganize,
-    onsetup,
-    onremove,
-    onservicesave,
-    onserviceremove,
-    onservicetest,
-    onserviceaction,
-    onservicediagnose,
-    onlegacyconvert,
-    onclose
+    actions
   }: {
     vpn: VpnSummary;
     now: number;
     runtimeAvailable?: boolean;
     busy?: boolean;
-    onroutes: (vpn: VpnSummary) => void;
-    onlogs: (vpn: VpnSummary) => void;
-    ondebug: (vpn: VpnSummary) => void;
-    onconfigure: (vpn: VpnSummary) => void;
-    onorganize: (vpn: VpnSummary) => void;
-    onsetup: (vpn: VpnSummary) => void;
-    onremove: (vpn: VpnSummary) => void;
-    onservicesave: (vpn: VpnSummary, service: FavoriteService | null, value: FavoriteServiceInput) => void;
-    onserviceremove: (vpn: VpnSummary, service: FavoriteService) => void;
-    onservicetest: (vpn: VpnSummary, service: FavoriteService) => void;
-    onserviceaction: (vpn: VpnSummary, service: FavoriteService, action: 'open' | 'copy') => void;
-    onservicediagnose: (vpn: VpnSummary, service: FavoriteService) => void;
-    onlegacyconvert: (vpn: VpnSummary) => void;
-    onclose: () => void;
+    actions: ConnectionActions;
   } = $props();
   let serviceEditor = $state<FavoriteService | null | undefined>(undefined);
 
@@ -89,7 +64,7 @@
       <h2>{vpn.name}</h2>
       <p class:connected={vpn.status === 'connected'} class:warning={vpn.status === 'connecting' || vpn.status === 'auth_required' || vpn.status === 'degraded'} class:error={vpn.status === 'failed' || vpn.status === 'untrusted'}>{statusCopy()}</p>
     </div>
-    <button class="icon-button close-details" aria-label={t('page_connection_details_close')} onclick={onclose}><X size={17} /></button>
+    <button class="icon-button close-details" aria-label={t('page_connection_details_close')} onclick={() => actions.closeDetails()}><X size={17} /></button>
   </div>
 
   {#if isReconnecting(vpn) && vpn.operator_error_code}
@@ -106,12 +81,12 @@
   </dl>
 
   {#if needsResourceSetup(vpn.resource_setup.state)}
-    <button class="setup-action" disabled={busy} onclick={() => onsetup(vpn)}>{t('resource_setup_finish')}</button>
+    <button class="setup-action" disabled={busy} onclick={() => actions.finishSetup(vpn)}>{t('resource_setup_finish')}</button>
   {/if}
 
   <div class="routes-heading">
     <h3>{t('card_routes')}</h3>
-    <button disabled={!runtimeAvailable || busy} onclick={() => onroutes(vpn)}>{t('common_edit')}</button>
+    <button disabled={!runtimeAvailable || busy} onclick={() => actions.routes(vpn)}>{t('common_edit')}</button>
   </div>
 
   {#if vpn.routes.length}
@@ -145,12 +120,12 @@
           <div class="service-title"><strong>{service.name}</strong><code>{service.address}</code></div>
           <div class="service-state" class:connected={service.probe?.status === 'available' && !service.probe.stale} class:pending={!service.routing_complete}>{availability(service)}{#if service.probe} · {formatTime(service.probe.completed_at)} · {service.probe.elapsed_ms} ms{/if}</div>
           <div class="service-actions">
-            <button disabled={busy || !service.routing_complete} onclick={() => onservicetest(vpn, service)}>{t('services_test')}</button>
-            {#if service.protocol === 'http' || service.protocol === 'https'}<button disabled={busy || !canOpenService(service)} onclick={() => onserviceaction(vpn, service, 'open')}>{t('services_open')}</button>{/if}
-            <button disabled={busy || !canCopyService(service)} onclick={() => onserviceaction(vpn, service, 'copy')}>{t('services_copy')}</button>
+            <button disabled={busy || !service.routing_complete} onclick={() => actions.testService(vpn, service)}>{t('services_test')}</button>
+            {#if service.protocol === 'http' || service.protocol === 'https'}<button disabled={busy || !canOpenService(service)} onclick={() => actions.runServiceAction(vpn, service, 'open')}>{t('services_open')}</button>{/if}
+            <button disabled={busy || !canCopyService(service)} onclick={() => actions.runServiceAction(vpn, service, 'copy')}>{t('services_copy')}</button>
             <button disabled={busy} onclick={() => (serviceEditor = service)}>{t('common_edit')}</button>
-            <button disabled={busy} onclick={() => onserviceremove(vpn, service)}>{t('common_remove')}</button>
-            {#if service.probe?.status === 'unavailable'}<button disabled={busy} onclick={() => onservicediagnose(vpn, service)}>{t('services_diagnose')}</button>{/if}
+            <button disabled={busy} onclick={() => actions.removeService(vpn, service)}>{t('common_remove')}</button>
+            {#if service.probe?.status === 'unavailable'}<button disabled={busy} onclick={() => actions.diagnoseService(vpn, service)}>{t('services_diagnose')}</button>{/if}
           </div>
         </article>
       {/each}
@@ -159,25 +134,25 @@
     <p class="empty-routes">{t('services_empty')}</p>
   {/if}
   {#if vpn.legacy_checks.test_hosts.length || vpn.legacy_checks.databases.length}
-    <p class="legacy-checks">{t('services_legacy_checks', { count: vpn.legacy_checks.test_hosts.length + vpn.legacy_checks.databases.length })} <button disabled={busy} onclick={() => onlegacyconvert(vpn)}>{t('services_convert_legacy')}</button></p>
+    <p class="legacy-checks">{t('services_legacy_checks', { count: vpn.legacy_checks.test_hosts.length + vpn.legacy_checks.databases.length })} <button disabled={busy} onclick={() => actions.convertLegacyServices(vpn)}>{t('services_convert_legacy')}</button></p>
   {/if}
 
   <div class="spacer"></div>
   <div class="footer-actions" role="group" aria-label={t('card_connection_actions')}>
     <div class="action-grid">
-      <button disabled={busy} onclick={() => onorganize(vpn)}><FolderPlus size={15} /><span>{t('organization_group_action')}</span></button>
-      <button disabled={!runtimeAvailable || busy || vpn.status !== 'stopped'} title={vpn.status !== 'stopped' ? t('card_stop_before_edit') : undefined} onclick={() => onconfigure(vpn)}><Settings size={15} /><span>{t('card_open_settings')}</span></button>
-      <button disabled={!runtimeAvailable || busy} onclick={() => onlogs(vpn)}><ScrollText size={15} /><span>{t('card_view_logs')}</span></button>
-      <button disabled={!runtimeAvailable || busy || !vpn.container_running} title={!vpn.container_running ? t('card_debug_running_only') : undefined} onclick={() => ondebug(vpn)}><Stethoscope size={15} /><span>{t('card_debug_short')}</span></button>
+      <button disabled={busy} onclick={() => actions.organize(vpn)}><FolderPlus size={15} /><span>{t('organization_group_action')}</span></button>
+      <button disabled={!runtimeAvailable || busy || vpn.status !== 'stopped'} title={vpn.status !== 'stopped' ? t('card_stop_before_edit') : undefined} onclick={() => actions.configure(vpn)}><Settings size={15} /><span>{t('card_open_settings')}</span></button>
+      <button disabled={!runtimeAvailable || busy} onclick={() => actions.logs(vpn)}><ScrollText size={15} /><span>{t('card_view_logs')}</span></button>
+      <button disabled={!runtimeAvailable || busy || !vpn.container_running} title={!vpn.container_running ? t('card_debug_running_only') : undefined} onclick={() => actions.debug(vpn)}><Stethoscope size={15} /><span>{t('card_debug_short')}</span></button>
     </div>
     <div class="danger-zone">
-      <button class="danger" disabled={!runtimeAvailable || busy} onclick={() => onremove(vpn)}><Trash size={14} /><span>{t('card_remove_short')}</span></button>
+      <button class="danger" disabled={!runtimeAvailable || busy} onclick={() => actions.remove(vpn)}><Trash size={14} /><span>{t('card_remove_short')}</span></button>
     </div>
   </div>
 </aside>
 
 {#if serviceEditor !== undefined}
-  <FavoriteServiceDialog service={serviceEditor} {busy} onclose={() => (serviceEditor = undefined)} onsave={(value) => { onservicesave(vpn, serviceEditor ?? null, value); serviceEditor = undefined; }} />
+  <FavoriteServiceDialog service={serviceEditor} {busy} onclose={() => (serviceEditor = undefined)} onsave={(value) => { actions.saveService(vpn, serviceEditor ?? null, value); serviceEditor = undefined; }} />
 {/if}
 
 <style>

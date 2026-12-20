@@ -280,11 +280,11 @@ class IntegratedWebServerTestCase(unittest.TestCase):
         self.assertNotIn("disabled={!preferences}", page)
         self.assertIn("class:empty-workspace", page)
         self.assertIn("vpns.length === 0", page)
-        removal = page[
-            page.index("async function removeVpn"):
-            page.index("async function configurationSaved")
-        ]
-        self.assertIn("prerequisites = await client.prerequisites()", removal)
+        connections = (
+            root / "web/src/lib/dashboard/connectionController.ts"
+        ).read_text(encoding="utf-8")
+        removal = connections[connections.index("async removeVpn("):]
+        self.assertIn("prerequisites = await this.client.prerequisites()", removal)
 
     def test_operator_status_hides_transport_implementation_details(self):
         root = Path(__file__).resolve().parent.parent

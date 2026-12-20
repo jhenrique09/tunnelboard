@@ -4,6 +4,7 @@
 
   import { FileText, FolderPlus, EllipsisVertical, Pencil, Play, RotateCw, Route as RouteIcon, Square, Star, Stethoscope, Trash, Wrench, X } from '@lucide/svelte';
   import type { VpnSummary } from '#lib/api/types.ts';
+  import type { ConnectionActions } from '#lib/connectionActions.ts';
   import {
     authPrompt,
     canCancelConnecting,
@@ -30,18 +31,7 @@
     runtimeAvailable = true,
     busy = false,
     cancelling = false,
-    onselect,
-    onroutes,
-    onlogs,
-    ondebug,
-    onaction,
-    onconfigure,
-    onorganize,
-    onsetup,
-    onfavorite,
-    onremove,
-    onsignin,
-    oncancel
+    actions
   }: {
     vpn: VpnSummary;
     now: number;
@@ -49,18 +39,7 @@
     runtimeAvailable?: boolean;
     busy?: boolean;
     cancelling?: boolean;
-    onselect: (vpn: VpnSummary) => void;
-    onroutes: (vpn: VpnSummary) => void;
-    onlogs: (vpn: VpnSummary) => void;
-    ondebug: (vpn: VpnSummary) => void;
-    onaction: (vpn: VpnSummary, action: 'start' | 'stop' | 'restart' | 'remove-container') => void;
-    onconfigure: (vpn: VpnSummary) => void;
-    onorganize: (vpn: VpnSummary) => void;
-    onsetup: (vpn: VpnSummary) => void;
-    onfavorite: (vpn: VpnSummary) => void;
-    onremove: (vpn: VpnSummary) => void;
-    onsignin: (vpn: VpnSummary) => void;
-    oncancel: (vpn: VpnSummary) => void;
+    actions: ConnectionActions;
   } = $props();
 
   let menuAbove = $state(false);
@@ -126,10 +105,10 @@
   class:runtime-unavailable={!runtimeAvailable}
   oncontextmenu={(event) => {
     event.preventDefault();
-    onselect(vpn);
+    actions.select(vpn);
   }}
 >
-  <button class="selection" aria-pressed={selected} onclick={() => onselect(vpn)}>
+  <button class="selection" aria-pressed={selected} onclick={() => actions.select(vpn)}>
     <span class="identity">
       <span class:connected={vpn.status === 'connected'} class:connecting={vpn.status === 'connecting'} class:reconnecting={isReconnecting(vpn)} class="state-dot"></span>
       <span class="identity-copy">
@@ -147,22 +126,22 @@
     <!-- Signing in and abandoning the attempt stay available while this connection's
          own start operation runs: that operation is what is waiting on them. -->
     {#if operatorChallenge}
-      <button class="primary-action" disabled={!runtimeAvailable || cancelling} onclick={() => onsignin(vpn)}>{operatorChallenge.gateway_certificate_sha256 ? t('card_review_certificate') : t('sign_in_action')}</button>
+      <button class="primary-action" disabled={!runtimeAvailable || cancelling} onclick={() => actions.signIn(vpn)}>{operatorChallenge.gateway_certificate_sha256 ? t('card_review_certificate') : t('sign_in_action')}</button>
       <button
         class="cancel-action"
         disabled={!runtimeAvailable || cancelling}
         aria-label={t('sign_in_cancel')}
         title={t('sign_in_cancel')}
-        onclick={() => oncancel(vpn)}
+        onclick={() => actions.cancel(vpn)}
       ><X size={15} /></button>
     {:else if canRecreate(vpn)}
-      <button class="primary-action" disabled={!runtimeAvailable || busy} onclick={() => onaction(vpn, 'restart')}><RotateCw size={14} /> {t('card_recreate')}</button>
+      <button class="primary-action" disabled={!runtimeAvailable || busy} onclick={() => actions.lifecycle(vpn, 'restart')}><RotateCw size={14} /> {t('card_recreate')}</button>
     {:else if canCancelConnecting(vpn)}
-      <button class="primary-action" disabled={!runtimeAvailable || cancelling} onclick={() => oncancel(vpn)}><Square size={13} /> {t('common_cancel')}</button>
+      <button class="primary-action" disabled={!runtimeAvailable || cancelling} onclick={() => actions.cancel(vpn)}><Square size={13} /> {t('common_cancel')}</button>
     {:else if canStop(vpn)}
-      <button class="primary-action" disabled={!runtimeAvailable || busy} onclick={() => onaction(vpn, 'stop')}><Square size={13} /> {t('card_stop')}</button>
+      <button class="primary-action" disabled={!runtimeAvailable || busy} onclick={() => actions.lifecycle(vpn, 'stop')}><Square size={13} /> {t('card_stop')}</button>
     {:else if canStart(vpn)}
-      <button class="primary-action" disabled={!runtimeAvailable || busy} onclick={() => onaction(vpn, 'start')}><Play size={14} /> {t('card_start')}</button>
+      <button class="primary-action" disabled={!runtimeAvailable || busy} onclick={() => actions.lifecycle(vpn, 'start')}><Play size={14} /> {t('card_start')}</button>
     {:else}
       <button class="primary-action" disabled>{t(statusMessages[vpn.status] ?? 'status_unknown')}</button>
     {/if}
@@ -172,21 +151,21 @@
       disabled={!runtimeAvailable || busy}
       aria-label={t('card_manage_routes')}
       title={t('card_manage_routes')}
-      onclick={() => onroutes(vpn)}
+      onclick={() => actions.routes(vpn)}
     ><RouteIcon size={15} /> <span>{t('card_routes')}</span></button>
 
     <details class="settings-menu" class:menu-above={menuAbove} ontoggle={placeMenu}>
       <summary aria-label={t('card_settings_for', { name: vpn.name })} title={t('card_settings')}><EllipsisVertical size={16} /></summary>
       <div class="menu" role="menu">
-        {#if needsResourceSetup(vpn.resource_setup.state)}<button role="menuitem" disabled={busy} onclick={(event) => { closeMenu(event); onsetup(vpn); }}><Wrench size={15} /> {t('resource_setup_finish')}</button>{/if}
-        <button role="menuitem" disabled={busy} onclick={(event) => { closeMenu(event); onfavorite(vpn); }}><Star size={15} fill={vpn.favorite ? 'currentColor' : 'none'} /> {vpn.favorite ? t('organization_unfavorite') : t('organization_add_favorite')}</button>
-        <button role="menuitem" disabled={busy} onclick={(event) => { closeMenu(event); onorganize(vpn); }}><FolderPlus size={15} /> {t('organization_group_action')}</button>
-        <button role="menuitem" disabled={!runtimeAvailable || busy || vpn.status !== 'stopped'} title={vpn.status !== 'stopped' ? t('card_stop_before_edit') : undefined} onclick={(event) => { closeMenu(event); onconfigure(vpn); }}><Pencil size={15} /> {t('card_edit')}</button>
-        <button role="menuitem" disabled={!runtimeAvailable || busy} onclick={(event) => { closeMenu(event); onlogs(vpn); }}><FileText size={15} /> {t('card_view_logs')}</button>
-        <button role="menuitem" disabled={!runtimeAvailable || busy || !isContainerRunning(vpn)} title={!isContainerRunning(vpn) ? t('card_debug_running_only') : undefined} onclick={(event) => { closeMenu(event); ondebug(vpn); }}><Stethoscope size={15} /> {t('card_debug')}</button>
-        <button role="menuitem" disabled={!runtimeAvailable || busy || !canRestart(vpn)} title={!canRestart(vpn) ? t('card_restart_running_only') : undefined} onclick={(event) => { closeMenu(event); onaction(vpn, 'restart'); }}><RotateCw size={15} /> {t('card_restart')}</button>
-        <button class="danger-item" role="menuitem" disabled={!runtimeAvailable || busy || !canRemoveContainer(vpn)} onclick={(event) => { closeMenu(event); onaction(vpn, 'remove-container'); }}><Trash size={15} /> {t('card_delete_container')}</button>
-        <button class="danger-item" role="menuitem" disabled={!runtimeAvailable || busy} onclick={(event) => { closeMenu(event); onremove(vpn); }}><Trash size={15} /> {t('card_remove_connection')}</button>
+        {#if needsResourceSetup(vpn.resource_setup.state)}<button role="menuitem" disabled={busy} onclick={(event) => { closeMenu(event); actions.finishSetup(vpn); }}><Wrench size={15} /> {t('resource_setup_finish')}</button>{/if}
+        <button role="menuitem" disabled={busy} onclick={(event) => { closeMenu(event); actions.toggleFavorite(vpn); }}><Star size={15} fill={vpn.favorite ? 'currentColor' : 'none'} /> {vpn.favorite ? t('organization_unfavorite') : t('organization_add_favorite')}</button>
+        <button role="menuitem" disabled={busy} onclick={(event) => { closeMenu(event); actions.organize(vpn); }}><FolderPlus size={15} /> {t('organization_group_action')}</button>
+        <button role="menuitem" disabled={!runtimeAvailable || busy || vpn.status !== 'stopped'} title={vpn.status !== 'stopped' ? t('card_stop_before_edit') : undefined} onclick={(event) => { closeMenu(event); actions.configure(vpn); }}><Pencil size={15} /> {t('card_edit')}</button>
+        <button role="menuitem" disabled={!runtimeAvailable || busy} onclick={(event) => { closeMenu(event); actions.logs(vpn); }}><FileText size={15} /> {t('card_view_logs')}</button>
+        <button role="menuitem" disabled={!runtimeAvailable || busy || !isContainerRunning(vpn)} title={!isContainerRunning(vpn) ? t('card_debug_running_only') : undefined} onclick={(event) => { closeMenu(event); actions.debug(vpn); }}><Stethoscope size={15} /> {t('card_debug')}</button>
+        <button role="menuitem" disabled={!runtimeAvailable || busy || !canRestart(vpn)} title={!canRestart(vpn) ? t('card_restart_running_only') : undefined} onclick={(event) => { closeMenu(event); actions.lifecycle(vpn, 'restart'); }}><RotateCw size={15} /> {t('card_restart')}</button>
+        <button class="danger-item" role="menuitem" disabled={!runtimeAvailable || busy || !canRemoveContainer(vpn)} onclick={(event) => { closeMenu(event); actions.lifecycle(vpn, 'remove-container'); }}><Trash size={15} /> {t('card_delete_container')}</button>
+        <button class="danger-item" role="menuitem" disabled={!runtimeAvailable || busy} onclick={(event) => { closeMenu(event); actions.remove(vpn); }}><Trash size={15} /> {t('card_remove_connection')}</button>
       </div>
     </details>
   </div>

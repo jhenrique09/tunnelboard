@@ -13,8 +13,6 @@
     DesktopWindowActionResult,
     DestinationDiagnosis,
     DestinationDiagnosticAction,
-    FavoriteService,
-    FavoriteServiceInput,
     HostTunProvider,
     OperationRecord,
     RouteChangeReview,
@@ -29,7 +27,7 @@
   import OperationProgressBanner from '#lib/components/OperationProgressBanner.svelte';
   import { openExternalUrl } from '#lib/api/pywebviewTransport.ts';
   import { userFacingError } from '#lib/userError.ts';
-  import { credentialSaveNotices, groupActionCounts, type GroupActionCounts, pendingOperatorSignIn } from '#lib/vpnTypes.ts';
+  import { credentialSaveNotices, groupActionCounts, type GroupActionCounts } from '#lib/vpnTypes.ts';
   import { applyLocale, formatMessage, formatPlural, formatTime, t, type MessageId } from '#lib/i18n.ts';
   import { applyThemePreference, initializeTheme, themePreference, type ThemePreference } from '#lib/theme.ts';
   import { closeDropdownMenusOutside } from '#lib/dropdownMenus.ts';
@@ -37,12 +35,14 @@
   import { DashboardState, serviceStateFrom } from '#lib/dashboard/dashboardState.svelte.ts';
   import { StatusSync } from '#lib/dashboard/statusSync.svelte.ts';
   import { DialogState } from '#lib/dashboard/dialogState.svelte.ts';
+  import { ConnectionController } from '#lib/dashboard/connectionController.ts';
 
   const INFORMATION_BANNER_TIMEOUT_MS = 5_000;
   const client = new TunnelBoardClient();
   const dashboard = new DashboardState();
   const statusSync = new StatusSync(dashboard, client);
   const dialogs = new DialogState();
+  const connections = new ConnectionController(dashboard, statusSync, dialogs, client);
   // Plain, not reactive: it only remembers which save outcomes were announced.
   let seenCredentialSaves: Record<string, number> | null = null;
   $effect(() => {
@@ -149,99 +149,12 @@
       return null;
     }
   }
-  const actionFailureTitles: Record<'start' | 'stop' | 'restart' | 'remove-container', MessageId> = {
-    start: 'page_start_failed',
-    stop: 'page_stop_failed',
-    restart: 'page_restart_failed',
-    'remove-container': 'page_container_removal_failed'
-  } as const;
-  function actionFailureTitle(
-    vpn: VpnSummary,
-    action: 'start' | 'stop' | 'restart' | 'remove-container'
-  ): string {
-    return t(actionFailureTitles[action], { name: vpn.name });
-  }
   const statusFilters: Array<{ key: StatusFilter; label: MessageId }> = [
     { key: 'all', label: 'organization_filter_all' },
     { key: 'attention', label: 'organization_filter_attention' },
     { key: 'active', label: 'organization_filter_active' },
     { key: 'idle', label: 'organization_filter_idle' }
   ];
-
-  async function saveFavoriteService(vpn: VpnSummary, service: FavoriteService | null, value: FavoriteServiceInput) {
-    try {
-      if (service) await client.editFavoriteService(vpn.id, service.id, value);
-      else await client.addFavoriteService(vpn.id, value);
-      await statusSync.refreshVpns();
-    } catch (reason) {
-      dashboard.setFailure(userFacingError(reason, t('services_save_failed')));
-    }
-  }
-
-  async function removeFavoriteService(vpn: VpnSummary, service: FavoriteService) {
-    try {
-      await client.removeFavoriteService(vpn.id, service.id);
-      await statusSync.refreshVpns();
-    } catch (reason) {
-      dashboard.setFailure(userFacingError(reason, t('services_remove_failed')));
-    }
-  }
-
-  async function testFavoriteService(vpn: VpnSummary, service: FavoriteService) {
-    try {
-      const operation = await client.testFavoriteService(vpn.id, service.id);
-      await statusSync.waitForVpnOperation(vpn.id, operation, t('services_test_failed'));
-    } catch (reason) {
-      dashboard.setFailure(userFacingError(reason, t('services_test_failed')));
-    }
-  }
-
-  async function runFavoriteServiceAction(vpn: VpnSummary, service: FavoriteService, action: 'open' | 'copy') {
-    try {
-      const result = await client.favoriteServiceAction(vpn.id, service.id, action);
-      if (result.action === 'copy') {
-        await navigator.clipboard.writeText(result.value);
-        dashboard.noticeTitle = t('services_copy');
-        dashboard.notice = t('services_copied');
-      } else if (!(await openExternalUrl(result.value))) {
-        window.open(result.value, '_blank', 'noopener,noreferrer');
-      }
-    } catch (reason) {
-      dashboard.setFailure(userFacingError(reason, t('services_action_failed')));
-    }
-  }
-
-  function diagnoseFavoriteService(vpn: VpnSummary, service: FavoriteService) {
-    dialogs.openDiagnostics(vpn, { destination: service.host, port: service.port });
-  }
-
-  async function convertLegacyServices(vpn: VpnSummary) {
-    try {
-      const preview = await client.previewLegacyServiceConversion(vpn.id) as {
-        services?: unknown[]; legacy_dns_checks?: unknown[]; routing_changes?: boolean;
-      };
-      const serviceCount = preview.services?.length ?? 0;
-      const dnsCount = preview.legacy_dns_checks?.length ?? 0;
-      dialogs.confirm({
-        title: t('services_convert_legacy'),
-        message: t('services_convert_confirm', {
-          services: serviceCount, dns: dnsCount,
-          routing: preview.routing_changes ? t('common_yes') : t('common_no')
-        }),
-        confirmLabel: t('services_convert_legacy'),
-        action: () => void (async () => {
-          try {
-            await client.convertLegacyServices(vpn.id);
-            await statusSync.refreshVpns(true);
-          } catch (reason) {
-            dashboard.setFailure(userFacingError(reason, t('services_convert_failed')));
-          }
-        })()
-      });
-    } catch (reason) {
-      dashboard.setFailure(userFacingError(reason, t('services_convert_failed')));
-    }
-  }
 
   function handleDiagnosticAction(
     action: DestinationDiagnosticAction,
@@ -434,20 +347,6 @@
       dashboard.failureTitle = t('organization_update_failed');
       dashboard.setFailure(userFacingError(reason, t('organization_update_failed')));
       await statusSync.refreshVpns();
-    } finally {
-      dashboard.organizationBusy = false;
-    }
-  }
-
-  async function toggleFavorite(vpn: VpnSummary) {
-    dashboard.organizationBusy = true;
-    try {
-      const result = await client.setFavorite(vpn.id, !vpn.favorite, dashboard.organizationRevision);
-      dashboard.organizationRevision = result.revision;
-      await statusSync.refreshVpns();
-    } catch (reason) {
-      dashboard.failureTitle = t('organization_update_failed');
-      dashboard.setFailure(userFacingError(reason, t('organization_update_failed')));
     } finally {
       dashboard.organizationBusy = false;
     }
@@ -859,123 +758,6 @@
     }
   }
 
-  async function runAction(
-    vpn: VpnSummary,
-    action: 'start' | 'stop' | 'restart' | 'remove-container'
-  ) {
-    if (dashboard.vpnActionBusy(vpn.id)) return;
-    if (action === 'remove-container') {
-      dialogs.confirm({
-        eyebrow: t('page_disposable_container'),
-        title: t('page_container_delete_title', { name: vpn.name }),
-        message: t('page_container_delete_description'),
-        confirmLabel: t('card_delete_container'),
-        danger: true,
-        action: () => void performVpnAction(vpn, action)
-      });
-      return;
-    }
-    await performVpnAction(vpn, action);
-  }
-
-  async function performVpnAction(
-    vpn: VpnSummary,
-    action: 'start' | 'stop' | 'restart' | 'remove-container'
-  ) {
-    if (dashboard.vpnActionBusy(vpn.id)) return;
-    dashboard.pendingVpnActions = { ...dashboard.pendingVpnActions, [vpn.id]: true };
-    dashboard.setFailure('');
-    try {
-      await statusSync.waitForVpnOperation(
-        vpn.id,
-        await client.lifecycle(vpn.id, action),
-        actionFailureTitle(vpn, action)
-      );
-    } catch (reason) {
-      dashboard.failureTitle = actionFailureTitle(vpn, action);
-      dashboard.setFailure(userFacingError(reason, t('page_container_action_failed')));
-    } finally {
-      const { [vpn.id]: _finished, ...remaining } = dashboard.pendingVpnActions;
-      dashboard.pendingVpnActions = remaining;
-    }
-  }
-
-  /**
-   * Abandon a connection attempt: decline a pending sign-in, or stop a container that
-   * is still connecting.
-   *
-   * Unlike the other actions this does not wait for the connection to be idle. The
-   * attempt being abandoned is usually this connection's own start operation, and that
-   * operation is what keeps it busy; the operation is marked interrupted so its
-   * resulting failure is not reported as an error the operator did not cause.
-   */
-  async function cancelConnection(vpn: VpnSummary) {
-    if (dashboard.cancellingVpns[vpn.id]) return;
-    dashboard.cancellingVpns = { ...dashboard.cancellingVpns, [vpn.id]: true };
-    const interrupted = Boolean(dashboard.vpnOperations[vpn.id]);
-    if (interrupted) {
-      dashboard.interruptedVpnOperations = { ...dashboard.interruptedVpnOperations, [vpn.id]: true };
-    }
-    dashboard.setFailure('');
-    try {
-      const pending = pendingOperatorSignIn(vpn);
-      if (pending) {
-        await client.cancelAuth(vpn.id, pending.id);
-        if (dashboard.visibleChallenge?.id === pending.id) dashboard.presentChallenge(null);
-      } else {
-        let operation = await client.lifecycle(vpn.id, 'stop');
-        while (operation.status !== 'succeeded' && operation.status !== 'failed') {
-          await new Promise((resolve) => setTimeout(resolve, 650));
-          operation = await client.operation(operation.id);
-        }
-        if (operation.status === 'failed') {
-          dashboard.failureTitle = actionFailureTitle(vpn, 'stop');
-          dashboard.setFailure(formatMessage(operation.error_code, operation.error_arguments));
-        }
-      }
-      await statusSync.refreshVpns();
-    } catch (reason) {
-      if (interrupted) {
-        const { [vpn.id]: _restored, ...remaining } = dashboard.interruptedVpnOperations;
-        dashboard.interruptedVpnOperations = remaining;
-      }
-      dashboard.failureTitle = actionFailureTitle(vpn, 'stop');
-      dashboard.setFailure(userFacingError(reason, t('sign_in_cancel_failed')));
-    } finally {
-      const { [vpn.id]: _finished, ...remaining } = dashboard.cancellingVpns;
-      dashboard.cancellingVpns = remaining;
-    }
-  }
-
-  async function removeVpn(vpn: VpnSummary, confirmationText: string) {
-    if (dashboard.vpnActionBusy(vpn.id)) return;
-    dashboard.pendingVpnActions = { ...dashboard.pendingVpnActions, [vpn.id]: true };
-    dashboard.setFailure('');
-    try {
-      const operation = await client.removeVpn(vpn.id, confirmationText);
-      dialogs.vpnToRemove = null;
-      await statusSync.waitForVpnOperation(
-        vpn.id,
-        operation,
-        t('page_vpn_removal_failed', { name: vpn.name })
-      );
-    } catch (reason) {
-      dashboard.failureTitle = t('page_vpn_removal_failed', { name: vpn.name });
-      dashboard.setFailure(userFacingError(reason, t('page_connection_remove_failed')));
-    } finally {
-      const { [vpn.id]: _finished, ...remaining } = dashboard.pendingVpnActions;
-      dashboard.pendingVpnActions = remaining;
-      try {
-        dashboard.prerequisites = await client.prerequisites();
-      } catch (reason) {
-        if (!dashboard.failure) {
-          dashboard.failureTitle = t('page_troubleshooting_refresh_failed');
-          dashboard.setFailure(userFacingError(reason, t('page_troubleshooting_refresh_description')), () => statusSync.refreshVpns(true));
-        }
-      }
-    }
-  }
-
   async function configurationSaved() {
     dialogs.vpnToConfigure = null;
     await statusSync.refreshVpns();
@@ -1240,18 +1022,7 @@
                                 runtimeAvailable={dashboard.containerRuntimeReady}
                                 busy={dashboard.vpnActionBusy(match.vpn.id) || dashboard.organizationBusy}
                                 cancelling={Boolean(dashboard.cancellingVpns[match.vpn.id])}
-                                onselect={(item) => (dashboard.focusedVpnId = item.id)}
-                                onroutes={(item) => dialogs.openRoutes(item)}
-                                onlogs={(item) => dialogs.openLogs(item)}
-                                ondebug={(item) => dialogs.openDiagnostics(item)}
-                                onaction={runAction}
-                                onconfigure={(item) => (dialogs.vpnToConfigure = item)}
-                                onorganize={(item) => (dialogs.vpnToOrganize = item)}
-                                onsetup={(item) => (dialogs.resourceSetupVpn = item)}
-                                onfavorite={toggleFavorite}
-                                onremove={(item) => (dialogs.vpnToRemove = item)}
-                                onsignin={(item) => { dashboard.hiddenChallenge = null; dashboard.presentChallenge(item.challenge); }}
-                                oncancel={cancelConnection}
+                                actions={connections}
                               />
                             </div>
                           {/each}
@@ -1313,18 +1084,7 @@
                                 runtimeAvailable={dashboard.containerRuntimeReady}
                                 busy={dashboard.vpnActionBusy(vpn.id) || dashboard.organizationBusy}
                                 cancelling={Boolean(dashboard.cancellingVpns[vpn.id])}
-                                onselect={(item) => (dashboard.focusedVpnId = item.id)}
-                                onroutes={(item) => dialogs.openRoutes(item)}
-                                onlogs={(item) => dialogs.openLogs(item)}
-                                ondebug={(item) => dialogs.openDiagnostics(item)}
-                                onaction={runAction}
-                                onconfigure={(item) => (dialogs.vpnToConfigure = item)}
-                                onorganize={(item) => (dialogs.vpnToOrganize = item)}
-                                onsetup={(item) => (dialogs.resourceSetupVpn = item)}
-                                onfavorite={toggleFavorite}
-                                onremove={(item) => (dialogs.vpnToRemove = item)}
-                                onsignin={(item) => { dashboard.hiddenChallenge = null; dashboard.presentChallenge(item.challenge); }}
-                                oncancel={cancelConnection}
+                                actions={connections}
                               />
                             {/each}
                           </div>
@@ -1342,20 +1102,7 @@
                   now={dashboard.uptimeNow}
                   runtimeAvailable={dashboard.containerRuntimeReady}
                   busy={dashboard.vpnActionBusy(dashboard.focusedVpn.id)}
-                  onroutes={(item) => dialogs.openRoutes(item)}
-                  onlogs={(item) => dialogs.openLogs(item)}
-                  ondebug={(item) => dialogs.openDiagnostics(item)}
-                  onconfigure={(item) => (dialogs.vpnToConfigure = item)}
-                  onorganize={(item) => (dialogs.vpnToOrganize = item)}
-                  onsetup={(item) => (dialogs.resourceSetupVpn = item)}
-                  onremove={(item) => (dialogs.vpnToRemove = item)}
-                  onservicesave={saveFavoriteService}
-                  onserviceremove={removeFavoriteService}
-                  onservicetest={testFavoriteService}
-                  onserviceaction={runFavoriteServiceAction}
-                  onservicediagnose={diagnoseFavoriteService}
-                  onlegacyconvert={convertLegacyServices}
-                  onclose={() => (dashboard.focusedVpnId = '')}
+                  actions={connections}
                 />
               {/if}
             </div>
@@ -1402,7 +1149,7 @@
     routeSaved,
     applyRoutesFromOverlaps: applyRoutesFromOverlapDialog,
     diagnosticAction: handleDiagnosticAction,
-    removeVpn,
+    removeVpn: (vpn, confirmationText) => void connections.removeVpn(vpn, confirmationText),
     saveOrganization,
     renameGroup,
     clearGroup,
