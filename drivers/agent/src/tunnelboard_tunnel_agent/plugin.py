@@ -35,6 +35,14 @@ CHALLENGE_ID_BYTES = 24
 MAX_PRE_TUNNEL_DNS_SERVERS = 8
 
 
+class UnsupportedProfile(ValueError):
+    """The supplied vendor profile is one this driver cannot run.
+
+    Raised from `validate` or `prepare`. Any other `ValueError` there means the
+    configuration itself is invalid.
+    """
+
+
 def new_challenge_id() -> str:
     """An unpredictable, single-use identifier for one authentication request."""
     return secrets.token_urlsafe(CHALLENGE_ID_BYTES)

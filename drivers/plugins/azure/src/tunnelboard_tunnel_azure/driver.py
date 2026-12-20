@@ -51,6 +51,7 @@ from tunnelboard_tunnel_agent.management import (
 from tunnelboard_tunnel_agent.plugin import (
     PluginContext,
     TunnelPlugin,
+    UnsupportedProfile,
     VendorState,
     new_challenge_id,
 )
@@ -147,7 +148,7 @@ class AzurePlugin(TunnelPlugin):
         try:
             self._profile = profiles.parse(raw)
         except profiles.ProfileError as error:
-            raise ValueError(str(error)) from error
+            raise UnsupportedProfile(str(error)) from error
         self._entra = EntraClient(
             self._profile.token_endpoint, self._profile.scope, clock=self._clock
         )

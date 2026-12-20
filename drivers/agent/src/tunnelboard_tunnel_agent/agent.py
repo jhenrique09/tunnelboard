@@ -36,7 +36,7 @@ from tunnelboard_tunnel_contract import (
 
 from .control import ControlServer
 from .firewall import Firewall, FirewallError, FirewallPolicy
-from .plugin import PluginContext, TunnelPlugin, VendorState
+from .plugin import PluginContext, TunnelPlugin, UnsupportedProfile, VendorState
 from .redact import redact_line
 from .socks import ProxyError, Socks5Proxy
 
@@ -70,6 +70,14 @@ OPERATOR_ACTION_ERRORS = frozenset(
         ErrorCode.UNSUPPORTED_PROFILE,
     }
 )
+
+
+class _StartupRejected(Exception):
+    """Startup ended with a typed reason the host can act on."""
+
+    def __init__(self, error_code: ErrorCode, message: str) -> None:
+        super().__init__(message)
+        self.error_code = error_code
 
 
 def _now() -> str:
@@ -242,20 +250,27 @@ class DriverAgent:
         """Serve one connection. Returns the process exit status."""
         await self.control.start()
         try:
-            await self._startup()
-            await self._supervise()
-            if self._state is TunnelState.FAILED and self._needs_explicit_retry():
+            try:
+                await self._startup()
+            except _StartupRejected as error:
+                self._fail(error.error_code, str(error))
+            except FirewallError as error:
+                self._fail(ErrorCode.KILLSWITCH_FAILED, str(error))
+            else:
+                await self._supervise()
+            if self._state is TunnelState.FAILED:
                 # Keep the typed final observation reachable briefly. The host can
-                # then surface a certificate fingerprint or rejected credential
-                # instead of reducing a clean, non-restarting exit to "container
-                # stopped". A termination signal changes the state and cuts this
-                # grace short on the next small tick.
+                # then surface a certificate fingerprint, a rejected credential or
+                # an invalid configuration instead of reducing the exit to
+                # "container stopped", whether or not Compose restarts it next. A
+                # termination signal changes the state and cuts this grace short
+                # on the next small tick.
                 deadline = self._clock().time() + OPERATOR_FAILURE_GRACE
                 while (
                     self._state is TunnelState.FAILED
                     and self._clock().time() < deadline
                 ):
-                    await asyncio.sleep(0.1)
+                    await asyncio.sleep(min(0.1, OPERATOR_FAILURE_GRACE))
         except asyncio.CancelledError:
             raise
         except Exception as error:  # noqa: BLE001 - every failure must fail closed
@@ -282,8 +297,15 @@ class DriverAgent:
 
     async def _startup(self) -> None:
         self._enter(TunnelState.STARTING, message_code="driver.state.validating")
-        self.plugin.validate(self.config)
-        await self.plugin.prepare()
+        try:
+            self.plugin.validate(self.config)
+            await self.plugin.prepare()
+        except UnsupportedProfile as error:
+            raise _StartupRejected(ErrorCode.UNSUPPORTED_PROFILE, str(error)) from error
+        except ValueError as error:
+            # The configuration is immutable for the life of this container, so a
+            # restart would only reach the same verdict. Say so, typed.
+            raise _StartupRejected(ErrorCode.CONFIG_INVALID, str(error)) from error
 
         if not self.firewall.available():
             raise FirewallError(

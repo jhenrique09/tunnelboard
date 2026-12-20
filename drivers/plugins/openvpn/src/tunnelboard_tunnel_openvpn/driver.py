@@ -48,6 +48,7 @@ from tunnelboard_tunnel_agent.management import (
 from tunnelboard_tunnel_agent.plugin import (
     PluginContext,
     TunnelPlugin,
+    UnsupportedProfile,
     VendorState,
     new_challenge_id,
 )
@@ -123,7 +124,7 @@ class OpenvpnPlugin(TunnelPlugin):
         try:
             warnings = inspect_profile(text)
         except ProfileError as error:
-            raise ValueError(str(error)) from error
+            raise UnsupportedProfile(str(error)) from error
         for warning in warnings:
             self.context.log(warning.message)
         self._profile = text

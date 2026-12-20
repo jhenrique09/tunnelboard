@@ -53,6 +53,7 @@ from tunnelboard_tunnel_agent.firewall import (  # noqa: E402
 from tunnelboard_tunnel_agent.plugin import (  # noqa: E402
     PluginContext,
     TunnelPlugin,
+    UnsupportedProfile,
     VendorState,
     new_challenge_id,
 )
@@ -1342,6 +1343,53 @@ class DriverAgentTest(unittest.IsolatedAsyncioTestCase):
         with patch("tunnelboard_tunnel_agent.agent.OPERATOR_FAILURE_GRACE", 0.01):
             self.assertEqual(await agent.run(), 0)
 
+    async def test_an_invalid_configuration_is_typed_and_not_restarted(self):
+        agent = self.build()
+
+        def invalid(_config):
+            raise ValueError("options.gateway is not a valid host name")
+
+        self.plugin.validate = invalid  # type: ignore[method-assign]
+        with patch("tunnelboard_tunnel_agent.agent.OPERATOR_FAILURE_GRACE", 0.01):
+            self.assertEqual(await agent.run(), 0)
+        self.assertIs(agent.observation().error_code, ErrorCode.CONFIG_INVALID)
+        self.assertFalse(self.plugin.started)
+
+    async def test_an_unsupported_profile_is_typed_and_not_restarted(self):
+        agent = self.build()
+
+        async def unsupported() -> None:
+            raise UnsupportedProfile("this driver runs routed TUN profiles only")
+
+        self.plugin.prepare = unsupported  # type: ignore[method-assign]
+        with patch("tunnelboard_tunnel_agent.agent.OPERATOR_FAILURE_GRACE", 0.01):
+            self.assertEqual(await agent.run(), 0)
+        self.assertIs(agent.observation().error_code, ErrorCode.UNSUPPORTED_PROFILE)
+
+    async def test_a_kill_switch_that_cannot_be_installed_is_typed(self):
+        agent = self.build()
+        agent.firewall.available = lambda: False  # type: ignore[method-assign]
+        with patch("tunnelboard_tunnel_agent.agent.OPERATOR_FAILURE_GRACE", 0.01):
+            self.assertEqual(await agent.run(), 1)
+        self.assertIs(agent.observation().error_code, ErrorCode.KILLSWITCH_FAILED)
+        self.assertFalse(self.proxy.listening)
+
+    async def test_every_failure_stays_observable_before_the_container_exits(self):
+        agent = self.build()
+        agent.firewall.available = lambda: False  # type: ignore[method-assign]
+        seen: list[TunnelState] = []
+
+        async def watch() -> None:
+            while True:
+                seen.append(agent.observation().state)
+                await asyncio.sleep(0.005)
+
+        watcher = asyncio.create_task(watch())
+        with patch("tunnelboard_tunnel_agent.agent.OPERATOR_FAILURE_GRACE", 0.05):
+            await agent.run()
+        watcher.cancel()
+        self.assertGreater(seen.count(TunnelState.FAILED), 2)
+
     async def test_a_transient_failure_still_uses_the_bounded_restart_policy(self):
         agent = self.build()
         self.plugin.next_state = VendorState(
@@ -1349,7 +1397,8 @@ class DriverAgentTest(unittest.IsolatedAsyncioTestCase):
             error_code=ErrorCode.ENDPOINT_UNREACHABLE,
             message_code="driver.error.endpoint_unreachable",
         )
-        self.assertEqual(await agent.run(), 1)
+        with patch("tunnelboard_tunnel_agent.agent.OPERATOR_FAILURE_GRACE", 0.01):
+            self.assertEqual(await agent.run(), 1)
 
     async def test_a_failure_after_interactive_auth_needs_an_explicit_retry(self):
         agent = self.build(authentication=AuthMethod.SAML)
