@@ -540,7 +540,7 @@ Load command 9
         for name in ("desktop-build.yml", "desktop-release.yml"):
             source = (root / ".github/workflows" / name).read_text(encoding="utf-8")
             with self.subTest(workflow=name):
-                self.assertIn('WIX_VERSION: "7.0.0"', source)
+                self.assertIn('WIX_VERSION: "7.0.1"', source)
                 self.assertIn("wix eula accept wix7", source)
 
     def test_linux_frozen_diagnostics_run_in_a_virtual_display(self):
@@ -576,7 +576,7 @@ Load command 9
             encoding="utf-8"
         )
 
-        self.assertIn('WIX_VERSION: "7.0.0"', source)
+        self.assertIn('WIX_VERSION: "7.0.1"', source)
         trigger = source.split("permissions:", 1)[0]
         self.assertIn("workflow_dispatch:", trigger)
         self.assertNotIn("  push:", trigger)
