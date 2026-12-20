@@ -40,8 +40,12 @@ from .runtime import RuntimeAdapter
 
 
 IMAGE_ID_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
+LAYER_ID_RE = IMAGE_ID_RE
 RECORD_NAME = "driver-images.json"
 RECORD_VERSION = 2
+# The shared local image every driver runtime stage builds FROM. It is recorded in
+# the same store as the drivers, under this key, and never started on its own.
+BASE_IMAGE_KIND = "base"
 
 Runner = Callable[[Sequence[str]], subprocess.CompletedProcess[str]]
 
@@ -57,6 +61,10 @@ class ImageTrust:
     built_at: str | None = None
     origin: str | None = None
     release_version: str | None = None
+    # The image content is the one recorded, but it was built on a base image
+    # other than the one this machine trusts now. It is reported as replaced,
+    # because it is no longer the trusted build, and rebuilt on the current base.
+    stale_base: bool = False
 
     @property
     def trusted(self) -> bool:
@@ -97,6 +105,11 @@ class ImageTrust:
             return (
                 f"the {self.kind} image was built here but is no longer present in "
                 "the container runtime"
+            )
+        if self.state == "replaced" and self.stale_base:
+            return (
+                f"the {self.kind} image was built on another base image than the "
+                "one TunnelBoard trusts now; it will be rebuilt rather than started"
             )
         if self.state == "replaced":
             # The interesting one. Someone else's image is wearing our tag.
@@ -163,6 +176,9 @@ class ImageRecordStore:
             value = entry.get(name)
             if isinstance(value, str):
                 result[name] = value
+        base_image_id = entry.get("base_image_id")
+        if isinstance(base_image_id, str) and IMAGE_ID_RE.fullmatch(base_image_id):
+            result["base_image_id"] = base_image_id
         return result
 
     def recorded(self, kind: str) -> tuple[str | None, str | None]:
@@ -182,9 +198,14 @@ class ImageRecordStore:
         origin: str = "local_build",
         release_version: str | None = None,
         archive_sha256: str | None = None,
+        base_image_id: str | None = None,
     ) -> None:
         if not IMAGE_ID_RE.fullmatch(image_id):
             raise TunnelBoardError(f"refusing to record an invalid image id: {image_id!r}")
+        if base_image_id is not None and not IMAGE_ID_RE.fullmatch(base_image_id):
+            raise TunnelBoardError(
+                f"refusing to record an invalid base image id: {base_image_id!r}"
+            )
         if origin not in {"local_build", "bundled_release"}:
             raise TunnelBoardError(f"refusing to record an invalid image origin: {origin!r}")
         if origin == "bundled_release" and (not release_version or not archive_sha256):
@@ -199,6 +220,8 @@ class ImageRecordStore:
             record["release_version"] = release_version
         if archive_sha256 is not None:
             record["archive_sha256"] = archive_sha256
+        if base_image_id is not None:
+            record["base_image_id"] = base_image_id
         images[kind] = record
         self._write(images)
 
@@ -268,32 +291,78 @@ def inspect_image_id(
     return image_id if IMAGE_ID_RE.fullmatch(image_id) else None
 
 
+def inspect_image_layers(
+    runtime: RuntimeAdapter, runner: Runner, reference: str
+) -> tuple[str, ...] | None:
+    """Ask the runtime for an image's ordered layer digests, or None."""
+    result = runner(runtime.image_layers_command(reference))
+    if result.returncode != 0:
+        return None
+    try:
+        layers = json.loads((result.stdout or "").strip())
+    except json.JSONDecodeError:
+        return None
+    if (
+        not isinstance(layers, list)
+        or not layers
+        or not all(isinstance(layer, str) and LAYER_ID_RE.fullmatch(layer) for layer in layers)
+    ):
+        return None
+    return tuple(layers)
+
+
+def _stale_base(
+    entry: Mapping[str, str] | None,
+    store: ImageRecordStore,
+    base_kind: str | None,
+) -> bool:
+    """Whether a local build was made on a base other than the trusted one.
+
+    A bundled release image is pinned by its own content ID, which already covers
+    every base layer, so only local builds carry this second condition.
+    """
+    if base_kind is None or entry is None:
+        return False
+    if entry.get("origin", "local_build") != "local_build":
+        return False
+    expected, _built_at = store.recorded(base_kind)
+    return expected is None or entry.get("base_image_id") != expected
+
+
 def verify(
     kind: str,
     reference: str,
     store: ImageRecordStore,
     runtime: RuntimeAdapter | None = None,
     runner: Runner | None = None,
+    *,
+    base_kind: str | None = BASE_IMAGE_KIND,
 ) -> ImageTrust:
     """Compare what is present against what we recorded building.
 
     Without a runtime to ask, the record is the only evidence there is, and it can
     only answer "was this ever built here".
+
+    A locally built image is additionally trusted only while the base image it was
+    built on is the base this machine currently trusts. Pass `base_kind=None` when
+    verifying the base itself.
     """
     entry = store.entry(kind)
     recorded_id = entry.get("image_id") if entry else None
     built_at = entry.get("built_at") if entry else None
     origin = entry.get("origin", "local_build") if entry else None
     release_version = entry.get("release_version") if entry else None
+    stale_base = _stale_base(entry, store, base_kind)
     if runtime is None or runner is None:
         return ImageTrust(
             kind,
-            "trusted" if recorded_id else "unbuilt",
+            "replaced" if recorded_id and stale_base else "trusted" if recorded_id else "unbuilt",
             reference,
             recorded_id,
             built_at,
             origin,
             release_version,
+            stale_base=bool(recorded_id) and stale_base,
         )
     present = inspect_image_id(runtime, runner, reference)
     if recorded_id is None:
@@ -321,6 +390,17 @@ def verify(
             built_at,
             origin,
             release_version,
+        )
+    if stale_base:
+        return ImageTrust(
+            kind,
+            "replaced",
+            reference,
+            recorded_id,
+            built_at,
+            origin,
+            release_version,
+            stale_base=True,
         )
     return ImageTrust(
         kind,

@@ -141,6 +141,12 @@ build never contacts a package index — which is exactly why the contract packa
 allowed no dependency of its own. The runtime stage then installs from that offline
 wheelhouse and keeps no compiler, no package cache and no index access.
 
+Every driver image builds FROM the local shared base `tunnelboard/base`, which holds
+Ubuntu 24.04, the interpreter, the kill-switch tooling, the contract and the agent.
+Each `drivers build` builds that base first; an unchanged base is a cache hit, so it
+costs seconds. A driver is never built while the exact base just verified is missing,
+so the container runtime cannot substitute an image from a registry.
+
 Nothing needs to be filled in first. `drivers/images/<image>/digests.lock` records
 what each build produced, which is how the host tells a driver that was never built
 from one that is ready; its `build_args` are optional overrides for when a build has
@@ -161,6 +167,11 @@ image is rebuilt and the container is recreated:
 .venv/bin/python tunnelboard.py down customer-a
 .venv/bin/python tunnelboard.py up customer-a
 ```
+
+The agent and the contract live in the shared base, so an edit under `drivers/agent/`
+or `drivers/contract/` produces a new base on that build. Every other driver built on
+the previous base is then reported as not matching the trusted build and is rebuilt
+the next time it starts.
 
 The container has to be **recreated**, not restarted: a container that already exists
 keeps the image layers it was created from. `docker restart` therefore keeps running

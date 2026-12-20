@@ -25,6 +25,10 @@ from tunnelboard.runtime import RuntimeAdapter
 
 
 DIGEST = "sha256:" + "c" * 64
+OTHER_DIGEST = "sha256:" + "d" * 64
+BASE_DIGEST = "sha256:" + "b" * 64
+BASE_LAYERS = ("sha256:" + "1" * 64, "sha256:" + "2" * 64)
+DRIVER_LAYERS = ("sha256:" + "3" * 64,)
 
 
 class ParserTest(unittest.TestCase):
@@ -112,10 +116,16 @@ class LocalBuildTest(unittest.TestCase):
         self.driver = DRIVERS_BY_KIND["openvpn"]
         self.lock = self.directory / "openvpn" / "digests.lock"
         self.lock.parent.mkdir(parents=True)
+        base_lock = self.directory / "base" / "digests.lock"
+        base_lock.parent.mkdir(parents=True)
+        base_lock.write_text(
+            json.dumps({"kind": "base", "build_args": {"BASE_REF": ""}}),
+            encoding="utf-8",
+        )
         self.runtime = RuntimeAdapter("docker", "/usr/bin/docker", "orbstack")
         self.store = ImageRecordStore(self.directory / "driver-images.json")
         self.commands: list[list[str]] = []
-        self.write({"BASE_REF": "ubuntu:24.04", "OPENVPN3_VERSION": "3.1.0"})
+        self.write({"OPENVPN_VERSION": "2.6.19"})
 
     def write(self, build_args: dict) -> None:
         self.lock.write_text(
@@ -136,60 +146,131 @@ class LocalBuildTest(unittest.TestCase):
 
         return run
 
+    def images(self, **present):
+        """A runtime with a base and a driver, each with its own layers."""
+        identities = {
+            local_image_reference("base"): BASE_DIGEST,
+            local_image_reference("openvpn"): DIGEST,
+        }
+        identities.update(present)
+        layers = {
+            local_image_reference("base"): BASE_LAYERS,
+            local_image_reference("openvpn"): BASE_LAYERS + DRIVER_LAYERS,
+        }
+        return (lambda reference: identities.get(reference)), (
+            lambda reference: layers.get(reference)
+        )
+
+    def build(self, runner=None, **options):
+        probe, layers = self.images()
+        options.setdefault("probe", probe)
+        options.setdefault("layers", layers)
+        return build_local_image(
+            self.driver, self.runtime, runner or self.runner(), **options
+        )
+
+    def builds(self) -> list[list[str]]:
+        return [command for command in self.commands if "build" in command]
+
     def test_a_successful_build_records_the_id_it_produced(self):
         # That recorded ID is what every later check compares against, so an image
         # wearing this tag that we did not build is never started.
-        digest = build_local_image(
-            self.driver,
-            self.runtime,
-            self.runner(),
-            probe=lambda _reference: DIGEST,
-            store=self.store,
-        )
+        digest = self.build(store=self.store)
         self.assertEqual(digest, DIGEST)
         self.assertEqual(self.store.recorded("openvpn")[0], DIGEST)
+        self.assertEqual(self.store.recorded("base")[0], BASE_DIGEST)
+        self.assertEqual(self.store.entry("openvpn")["base_image_id"], BASE_DIGEST)
+
+    def test_the_base_is_built_before_the_driver_and_named_by_it(self):
+        self.build()
+        base_build, driver_build = self.builds()
+        self.assertIn(local_image_reference("base"), base_build)
+        self.assertIn(local_image_reference("openvpn"), driver_build)
+        self.assertIn(
+            f"TUNNELBOARD_BASE={local_image_reference('base')}", driver_build
+        )
 
     def test_the_image_is_built_and_never_pulled(self):
-        build_local_image(
-            self.driver, self.runtime, self.runner(), probe=lambda _r: DIGEST
-        )
-        command = self.commands[0]
-        self.assertIn("build", command)
-        self.assertNotIn("pull", command)
-        self.assertIn(local_image_reference("openvpn"), command)
+        self.build()
+        for command in self.builds():
+            self.assertNotIn("pull", command)
+        self.assertIn(local_image_reference("openvpn"), self.builds()[-1])
 
     def test_a_build_without_overrides_works_and_is_recorded(self):
-        self.write({"BASE_REF": "", "OPENVPN3_VERSION": ""})
-        build_local_image(
-            self.driver, self.runtime, self.runner(), probe=lambda _r: DIGEST,
-            store=self.store,
-        )
-        # No --build-arg at all: the Dockerfile defaults decide.
-        self.assertNotIn("--build-arg", self.commands[0])
+        self.write({"OPENVPN_VERSION": ""})
+        self.build(store=self.store)
+        # Only the base reference the host verified is passed; the Dockerfile
+        # defaults decide everything else.
+        driver_build = self.builds()[-1]
+        arguments = [
+            driver_build[index + 1]
+            for index, item in enumerate(driver_build)
+            if item == "--build-arg"
+        ]
+        self.assertEqual(arguments, [f"TUNNELBOARD_BASE={local_image_reference('base')}"])
         self.assertEqual(self.store.recorded("openvpn")[0], DIGEST)
 
     def test_only_the_overrides_that_were_set_are_passed(self):
-        self.write({"BASE_REF": "", "OPENVPN3_VERSION": "3.1.0"})
-        build_local_image(
-            self.driver, self.runtime, self.runner(), probe=lambda _r: DIGEST
-        )
-        command = self.commands[0]
-        self.assertIn("OPENVPN3_VERSION=3.1.0", command)
-        self.assertFalse([item for item in command if item.startswith("BASE_REF=")])
+        self.write({"OPENVPN_VERSION": "2.6.19", "UNUSED_VERSION": ""})
+        self.build()
+        command = self.builds()[-1]
+        self.assertIn("OPENVPN_VERSION=2.6.19", command)
+        self.assertFalse([item for item in command if item.startswith("UNUSED_VERSION=")])
 
     def test_a_failed_build_records_nothing(self):
         with self.assertRaises(TunnelBoardError):
-            build_local_image(
-                self.driver, self.runtime, self.runner(returncode=1, stdout="boom")
-            )
+            self.build(self.runner(returncode=1, stdout="boom"), store=self.store)
         self.assertIsNone(self.store.recorded("openvpn")[0])
 
     def test_a_build_that_leaves_no_image_records_nothing(self):
+        probe, _layers = self.images(**{local_image_reference("openvpn"): None})
         with self.assertRaises(TunnelBoardError) as raised:
-            build_local_image(
-                self.driver, self.runtime, self.runner(), probe=lambda _r: None
-            )
+            self.build(probe=probe, store=self.store)
         self.assertIn("not present", str(raised.exception))
+        self.assertIsNone(self.store.recorded("openvpn")[0])
+
+    def test_a_missing_base_is_refused_before_the_driver_build(self):
+        # A runtime resolves a FROM reference it does not hold from a registry, so
+        # the driver build must never start while the verified base is absent.
+        base = drivers.BaseImage(local_image_reference("base"), BASE_DIGEST, BASE_LAYERS)
+        probe, layers = self.images(**{local_image_reference("base"): None})
+        with self.assertRaisesRegex(TunnelBoardError, "missing or is not the one"):
+            self.build(probe=probe, layers=layers, base=base, store=self.store)
+        self.assertEqual(self.builds(), [])
+        self.assertIsNone(self.store.recorded("openvpn")[0])
+
+    def test_a_base_that_vanishes_after_its_build_is_refused(self):
+        probe, layers = self.images()
+        seen = []
+
+        def vanishing(reference):
+            # Present when the base build is verified, gone when the driver
+            # build is about to start.
+            if reference == local_image_reference("base"):
+                seen.append(reference)
+                return BASE_DIGEST if len(seen) == 1 else None
+            return probe(reference)
+
+        with self.assertRaisesRegex(TunnelBoardError, "refusing to build a driver"):
+            self.build(probe=vanishing, layers=layers, store=self.store)
+        self.assertEqual(len(self.builds()), 1)
+        self.assertIsNone(self.store.recorded("openvpn")[0])
+
+    def test_a_replaced_base_is_refused_before_the_driver_build(self):
+        base = drivers.BaseImage(local_image_reference("base"), BASE_DIGEST, BASE_LAYERS)
+        probe, layers = self.images(**{local_image_reference("base"): OTHER_DIGEST})
+        with self.assertRaises(TunnelBoardError):
+            self.build(probe=probe, layers=layers, base=base)
+        self.assertEqual(self.builds(), [])
+
+    def test_a_driver_not_built_on_the_verified_base_is_not_recorded(self):
+        probe, _layers = self.images()
+        foreign = {
+            local_image_reference("base"): BASE_LAYERS,
+            local_image_reference("openvpn"): ("sha256:" + "9" * 64,) + DRIVER_LAYERS,
+        }
+        with self.assertRaisesRegex(TunnelBoardError, "not built on the verified base"):
+            self.build(probe=probe, layers=foreign.get, store=self.store)
         self.assertIsNone(self.store.recorded("openvpn")[0])
 
     def test_a_driver_without_a_local_image_has_nothing_to_build(self):

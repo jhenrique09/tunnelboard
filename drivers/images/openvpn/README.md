@@ -18,11 +18,8 @@ tunnel needs `NET_ADMIN`; the bundled ICMP diagnostics need `NET_RAW`.
 | Component | Why it is here |
 | --- | --- |
 | `openvpn` | The client, from the distribution's own suite |
-| `nftables` | The transactional default-deny policy |
-| `iproute2` | Interface and route inspection |
-| `ca-certificates` | For a profile that verifies the gateway against public roots |
-| `tini` | Reaps whatever the client leaves behind |
-| agent + contract + plugin wheels | Built offline in the builder stage |
+| plugin wheel | Built offline in the builder stage |
+| shared base | Ubuntu 24.04, `python3`, `tini` (reaps whatever the client leaves behind), `nftables` for the default-deny policy, `iproute2`, `ca-certificates` for profiles that verify the gateway against public roots, `tzdata`, the contract and the agent; see `../base/` |
 
 There is no D-Bus, no compiler, no package cache, no HTTP framework and no database.
 The web application never ships inside a container that holds `NET_ADMIN`.
@@ -49,8 +46,8 @@ That works as-is; nothing has to be filled in first. The build passes only the
 overrides `digests.lock` actually sets, and records what it produced so the host can
 tell a driver that was never built from one that is ready.
 
-Pinning the base image digest and the exact package version is available there but
-deliberately not required. For a published image it would be worth the cost; for one
+Pinning the exact package version is available there, and pinning the distribution
+image in `../base/digests.lock`, but neither is required. For a published image it would be worth the cost; for one
 built on the machine that runs it, freezing the base means deliberately building on
 an Ubuntu that no longer carries this week's security fixes.
 

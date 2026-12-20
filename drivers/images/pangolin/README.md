@@ -5,9 +5,11 @@ It uses browser device authorization, starts the client in attached mode, and
 publishes only the agent-owned SOCKS5 endpoint.
 
 The Dockerfile pins Pangolin CLI 0.15.1 and verifies the upstream SHA-256 digest
-for both `linux/amd64` and `linux/arm64`. It explicitly installs `iproute2`; minimal
-Ubuntu and Debian images do not provide the `ip` command used while inspecting or
-configuring the WireGuard interface.
+for both `linux/amd64` and `linux/arm64`. The CLI is statically linked, so it needs
+nothing from the C library. Both stages build FROM the shared base (`../base/`), which
+supplies Ubuntu 24.04, `python3`, `tini`, `nftables`, `tzdata`, `ca-certificates`,
+the contract, the agent and `iproute2`; a minimal Ubuntu image does not provide the
+`ip` command used while inspecting or configuring the WireGuard interface.
 
 The container requires `NET_ADMIN`, diagnostic-only `NET_RAW`, and `/dev/net/tun`,
 but it is not privileged. `NET_RAW` lets the bundled `ping` and `traceroute` tools

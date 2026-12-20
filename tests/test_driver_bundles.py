@@ -32,6 +32,7 @@ class DriverBundlesTestCase(unittest.TestCase):
         for relative in (
             "drivers/agent/src",
             "drivers/contract/src",
+            "drivers/images/base",
             f"drivers/plugins/{kind}/src",
             f"drivers/images/{kind}",
         ):
@@ -47,7 +48,9 @@ class DriverBundlesTestCase(unittest.TestCase):
 
         hashes = driver_source_hashes(self.root, DRIVERS_BY_KIND["openvpn"])
 
-        self.assertEqual(len(hashes), 4)
+        self.assertEqual(len(hashes), 5)
+        # Every driver builds FROM the shared base, so its sources count too.
+        self.assertIn("drivers/images/base/source.txt", hashes)
         self.assertTrue(all(value.isalnum() and len(value) == 64 for value in hashes.values()))
         self.assertFalse(any("__pycache__" in name for name in hashes))
 

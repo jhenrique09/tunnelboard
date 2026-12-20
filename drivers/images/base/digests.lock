@@ -1,0 +1,27 @@
+{
+  "$comment": [
+    "Optional build overrides for the shared base image, empty by default.",
+    "",
+    "Every driver image builds FROM this image, so BASE_REF here is the one place",
+    "the distribution is chosen. Leave it empty and the image tracks its Dockerfile",
+    "default, which is what you want for something rebuilt on the machine that",
+    "runs it: a rebuild picks up security fixes rather than freezing a base that",
+    "no longer has them. Set it only when a specific build has to be reproduced",
+    "exactly.",
+    "",
+    "What the last build produced is NOT recorded here. That is a fact about one",
+    "machine, so it lives in data/driver-images.json together with the driver",
+    "records. Each driver record names the base image ID it was built on, and a",
+    "driver built on any other base is rebuilt rather than started."
+  ],
+  "kind": "base",
+  "contract_version": "1",
+  "publishable": false,
+  "platforms": [
+    "linux/amd64",
+    "linux/arm64"
+  ],
+  "build_args": {
+    "BASE_REF": ""
+  }
+}

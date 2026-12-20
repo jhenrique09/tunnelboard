@@ -43,6 +43,7 @@ from tunnelboard_tunnel_contract import CONTRACT_VERSION, AuthMethod
 
 DIGEST = "sha256:" + "a" * 64
 OTHER_DIGEST = "sha256:" + "b" * 64
+BASE_DIGEST = "sha256:" + "c" * 64
 
 
 class RegistryTest(unittest.TestCase):
@@ -238,6 +239,24 @@ class ImagePinTest(unittest.TestCase):
         self.assertIn("OPENVPN3_VERSION=3.1.0", command)
         self.assertIn(local_image_reference("openvpn"), command)
 
+    def test_the_base_reference_cannot_be_overridden_from_a_lock(self):
+        self.write({"TUNNELBOARD_BASE": "registry.example.com/base:1"}, None)
+        with self.assertRaisesRegex(TunnelBoardError, "cannot be overridden"):
+            read_pins(self.driver)
+
+    def test_a_driver_build_names_the_verified_local_base(self):
+        base = drivers.BaseImage("tunnelboard/base:1", BASE_DIGEST, (DIGEST,))
+        docker = RuntimeAdapter("docker", "/usr/bin/docker", "orbstack")
+        command = build_command(self.driver, docker, read_pins(self.driver), base=base)
+        self.assertIn("TUNNELBOARD_BASE=tunnelboard/base:1", command)
+        self.assertNotIn("--pull=never", command)
+        # Podman can be told never to consult a registry, because every FROM in a
+        # driver Dockerfile names the base.
+        podman = RuntimeAdapter("podman", "/opt/podman", "podman")
+        command = build_command(self.driver, podman, read_pins(self.driver), base=base)
+        self.assertIn("--pull=never", command)
+        self.assertEqual(command[-1], str(drivers.DRIVERS_ROOT))
+
     def test_every_driver_is_selectable_because_a_missing_image_is_built(self):
         for driver in DRIVERS:
             with self.subTest(kind=driver.kind):
@@ -284,10 +303,50 @@ class ImageTrustTest(unittest.TestCase):
         self.assertEqual(result.state, "absent")
 
     def test_matching_content_is_trusted(self):
-        self.store.record("openvpn", DIGEST)
+        self.store.record("base", BASE_DIGEST)
+        self.store.record("openvpn", DIGEST, base_image_id=BASE_DIGEST)
         result = trust(self.driver, self.store, self.runtime, self.runner(DIGEST))
         self.assertTrue(result.trusted)
         self.assertIsNone(result.reason)
+
+    def test_a_driver_built_on_another_base_is_not_trusted(self):
+        # Its own content still matches, but the base under it is no longer the one
+        # this machine trusts, so it is rebuilt rather than started.
+        self.store.record("base", OTHER_DIGEST)
+        self.store.record("openvpn", DIGEST, base_image_id=BASE_DIGEST)
+        for runtime, runner in ((self.runtime, self.runner(DIGEST)), (None, None)):
+            with self.subTest(with_runtime=runtime is not None):
+                result = trust(self.driver, self.store, runtime, runner)
+                self.assertFalse(result.trusted)
+                self.assertEqual(result.state, "replaced")
+                self.assertTrue(result.stale_base)
+                self.assertTrue(result.needs_build)
+                self.assertIn("another base image", result.reason)
+
+    def test_a_driver_recorded_without_its_base_is_not_trusted(self):
+        # Every local build before the shared base existed is in this state.
+        self.store.record("base", BASE_DIGEST)
+        self.store.record("openvpn", DIGEST)
+        result = trust(self.driver, self.store, self.runtime, self.runner(DIGEST))
+        self.assertFalse(result.trusted)
+        self.assertTrue(result.stale_base)
+
+    def test_a_driver_is_not_trusted_while_no_base_is_recorded(self):
+        self.store.record("openvpn", DIGEST, base_image_id=BASE_DIGEST)
+        result = trust(self.driver, self.store, self.runtime, self.runner(DIGEST))
+        self.assertFalse(result.trusted)
+
+    def test_a_bundled_release_image_is_pinned_by_its_own_content(self):
+        # The release catalogue ID covers the base layers already.
+        self.store.record(
+            "openvpn",
+            DIGEST,
+            origin="bundled_release",
+            release_version="1.0",
+            archive_sha256="f" * 64,
+        )
+        result = trust(self.driver, self.store, self.runtime, self.runner(DIGEST))
+        self.assertTrue(result.trusted)
 
     def test_a_damaged_record_trusts_nothing(self):
         self.store.path.parent.mkdir(parents=True, exist_ok=True)

@@ -17,7 +17,13 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Callable, Sequence
 
-from .drivers import DRIVERS, DriverDescriptor, build_local_image, local_image_reference
+from .drivers import (
+    BASE_IMAGE,
+    DRIVERS,
+    DriverDescriptor,
+    build_local_image,
+    local_image_reference,
+)
 from .embedded_images import TARGET_IMAGE_PLATFORMS, parse_catalogue, runtime_image_identity
 from .errors import TunnelBoardError
 from .runtime import RuntimeAdapter, resolve_runtime
@@ -58,10 +64,14 @@ def file_sha256(path: Path) -> str:
 
 
 def driver_source_hashes(root: Path, driver: DriverDescriptor) -> dict[str, str]:
-    """Hash every reviewed source subtree that can affect one driver image."""
+    """Hash every reviewed source subtree that can affect one driver image.
+
+    That includes the shared base image, which every driver builds FROM.
+    """
     candidates = [
         root / "drivers/agent",
         root / "drivers/contract",
+        root / "drivers/images" / BASE_IMAGE.image_directory,
         root / "drivers/plugins" / driver.kind,
     ]
     if driver.image_path is not None:

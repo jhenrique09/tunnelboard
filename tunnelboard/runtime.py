@@ -199,6 +199,21 @@ class RuntimeAdapter:
             reference,
         ]
 
+    def image_layers_command(self, reference: str) -> list[str]:
+        """Read the ordered uncompressed layer digests of one local image.
+
+        Both runtimes report the same diff IDs for a layer, so a derived image
+        built on a given base starts with exactly that base's list.
+        """
+        return [
+            self.executable,
+            "image",
+            "inspect",
+            "--format",
+            "{{json .RootFS.Layers}}",
+            reference,
+        ]
+
     def image_save_command(self, reference: str, archive: Path) -> list[str]:
         command = [self.executable, "image", "save"]
         if self.kind == "podman":

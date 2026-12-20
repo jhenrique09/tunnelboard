@@ -20,11 +20,13 @@ is the future desktop shell, outside the container contract.
 | Component | Why it is here |
 | --- | --- |
 | `openfortivpn` 1.23.1, built from source | `--saml-login` landed in 1.22; Ubuntu 22.04 ships 1.17.1 and 24.04 ships 1.21.0 |
-| `ppp` | The tunnel is PPP over TLS |
-| `nftables` | The transactional default-deny policy |
-| `iproute2`, `openssl`, `ca-certificates` | Interface inspection and TLS |
-| `tini` | Reaps whatever `pppd` leaves behind |
-| agent + contract + plugin wheels | Built offline in the builder stage |
+| `ppp` 2.4.9 | The tunnel is PPP over TLS |
+| `openssl` | TLS tooling beside the client |
+| plugin wheel | Built offline in the builder stage |
+| shared base | Ubuntu 24.04, `python3`, `tini` (reaps whatever `pppd` leaves behind), `nftables` for the default-deny policy, `iproute2`, `ca-certificates`, `tzdata`, the contract and the agent; see `../base/` |
+
+Both stages build FROM the shared base, so `openfortivpn` is compiled against exactly
+the OpenSSL the runtime stage loads.
 
 No compiler survives into the runtime stage, and there is no `socat`: the callback
 bridge the SAML flow needs is part of the agent, supervised like everything else.

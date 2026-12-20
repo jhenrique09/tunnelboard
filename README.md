@@ -240,6 +240,11 @@ python3 tunnelboard.py drivers build azure
 python3 tunnelboard.py drivers build pangolin
 ```
 
+Every driver image builds FROM the local shared base `tunnelboard/base` (Ubuntu 24.04
+with the agent), which each `drivers build` builds or reuses first. A driver is
+trusted only while it was built on the base this machine currently trusts, and no
+build lets the container runtime fetch the base from a registry.
+
 Build the SPA and run the loopback web application:
 
 ```bash

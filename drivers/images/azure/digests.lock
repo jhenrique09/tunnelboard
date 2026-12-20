@@ -11,7 +11,10 @@
     "machine, so it lives in data/driver-images.json, which is not tracked and is",
     "not reachable from the container daemon. Every start compares the image",
     "present against that record, so an image wearing this tag that TunnelBoard did",
-    "not build is rebuilt rather than started."
+    "not build is rebuilt rather than started.",
+    "",
+    "The distribution is not chosen here. Every driver builds FROM the local",
+    "shared base image, so BASE_REF lives in ../base/digests.lock only."
   ],
   "kind": "azure",
   "contract_version": "1",
@@ -21,7 +24,6 @@
     "linux/arm64"
   ],
   "build_args": {
-    "BASE_REF": "",
     "OPENVPN_VERSION": "2.7.6",
     "OPENVPN_SHA256": ""
   }

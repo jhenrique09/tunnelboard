@@ -105,6 +105,29 @@ class UninstallCleanupTestCase(unittest.TestCase):
             )
             self.assertIsNone(record_store(root).entry("openvpn"))
 
+    def test_cleanup_removes_the_recorded_shared_base_after_the_drivers(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            write_config(root)
+            record_store(root).record("base", "sha256:" + "f" * 64)
+            record_store(root).record(
+                "openvpn", TRUSTED_IMAGE, base_image_id="sha256:" + "f" * 64
+            )
+            paths = ApplicationPaths(RuntimeEnvironment.CHECKOUT, root, root)
+            runtime = RuntimeAdapter("docker", "docker", "docker-engine")
+            runner = CleanupRunner()
+
+            result = cleanup_managed_runtime(
+                paths,
+                runner=runner,
+                runtime_resolver=lambda _preference: runtime,
+            )
+
+            self.assertEqual(
+                result.images_removed, ("tunnelboard/openvpn:1", "tunnelboard/base:1")
+            )
+            self.assertIsNone(record_store(root).entry("base"))
+
     def test_cleanup_removes_a_configured_container_with_a_replaced_image(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

@@ -1,7 +1,9 @@
 # TunnelBoard tunnel driver image: Azure point-to-site with Microsoft Entra ID.
 #
-# Build context is `drivers/`, so the contract, the agent and this plugin are all
-# reachable without a package index.
+# Build context is `drivers/`, so this plugin is reachable without a package index.
+# Both stages build FROM the local shared base, so the patched client is compiled
+# against exactly the libraries the runtime stage loads, and the contract and agent
+# come from that base.
 #
 # It builds as-is and tracks security updates from the base suite. Build arguments
 # can be overridden from `digests.lock` when a particular build has to be reproduced
@@ -13,10 +15,13 @@
 # patches and drives it from the agent. Microsoft's own Linux client is retired on
 # 31 August 2026; this has no such date, and can be rebuilt and audited by anyone.
 
-ARG BASE_REF=ubuntu:24.04
+# The local shared base, never a registry reference. The host passes it explicitly
+# after verifying that exactly the base it built is present, and refuses to build
+# this image otherwise; see `drivers/images/base/`.
+ARG TUNNELBOARD_BASE=tunnelboard/base:1
 
 # --------------------------------------------------------------------- builder
-FROM ${BASE_REF} AS builder
+FROM ${TUNNELBOARD_BASE} AS builder
 
 # 2.7 is the current release series and the patches are generated against it.
 # 2.6.12 also builds and also needs the patch; keep it in mind for diagnosis, since
@@ -31,7 +36,7 @@ RUN apt-get update \
  && apt-get install --yes --no-install-recommends \
       build-essential ca-certificates curl patch pkg-config \
       libssl-dev liblzo2-dev libpam0g-dev libcap-ng-dev libnl-genl-3-dev \
-      python3-pip python3-setuptools python3-venv python3-wheel \
+      python3-pip python3-setuptools python3-wheel \
  && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /src
@@ -61,16 +66,14 @@ RUN set -eu; \
     make -j"$(nproc)"; \
     make install
 
-COPY contract /pkg/contract
-COPY agent /pkg/agent
 COPY plugins/azure /pkg/plugin
-# These three Python packages have no third-party runtime dependencies. Their wheel
-# build therefore follows the same offline path as the generic OpenVPN image.
+# The plugin has no third-party runtime dependency. Its wheel build therefore
+# follows the same offline path as the generic OpenVPN image.
 # Build isolation is off because it is the one thing here that would reach for an
 # index: it installs the build requirement itself, ignoring the setuptools the
 # stage already installed from the distribution. That one does the build instead.
 RUN python3 -m pip wheel --no-index --no-deps --no-build-isolation --wheel-dir /wheelhouse \
-      /pkg/contract /pkg/agent /pkg/plugin
+      /pkg/plugin
 
 # Installed here rather than in the runtime stage, so that stage never needs pip.
 # What pip writes under --root is exactly the layout a plain python3 already looks
@@ -79,34 +82,22 @@ RUN python3 -m pip install --no-index --no-deps --break-system-packages \
       --root /pyroot /wheelhouse/*.whl
 
 # --------------------------------------------------------------------- runtime
-FROM ${BASE_REF} AS runtime
-
-ENV DEBIAN_FRONTEND=noninteractive \
-    PIP_NO_INDEX=1 \
-    PIP_DISABLE_PIP_VERSION_CHECK=1 \
-    PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1
+FROM ${TUNNELBOARD_BASE} AS runtime
 
 RUN set -eu; \
     apt-get update; \
     apt-get install --yes --no-install-recommends \
       bash \
-      ca-certificates \
       curl \
       dnsutils \
-      iproute2 \
       iputils-ping \
       libcap-ng0 \
       liblzo2-2 \
       libnl-genl-3-200 \
       libpam0g \
-      libssl3 \
+      libssl3t64 \
       netcat-openbsd \
-      nftables \
-      python3 \
-      tini \
       traceroute \
-      tzdata \
       wget; \
     rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*.deb
 
@@ -117,24 +108,18 @@ COPY --from=builder /pyroot /
 
 ENV PATH="/opt/openvpn-azure/sbin:${PATH}"
 
-# Read-only mounts and ephemeral state. Nothing durable lives in the image, and the
-# derived profile the driver renders is written under /run.
-RUN mkdir -p /tunnelboard/config /run/tunnelboard \
- && chmod 700 /run/tunnelboard
-
 # Record what this build actually produced, so a running container can be asked
 # what it is without trusting the tag it was started from.
 RUN set -eu; \
     { \
       echo "openvpn=$(openvpn --version | head -n 1)"; \
       echo "openvpn_patched=tls-channel-buf-size,user-pass-len,management-command-len"; \
-      echo "architecture=$(dpkg --print-architecture)"; \
-      echo "python=$(python3 --version)"; \
-      echo "agent=$(python3 -c "import importlib.metadata as m; print(m.version('tunnelboard-tunnel-agent'))")"; \
-      echo "contract=$(python3 -c "import importlib.metadata as m; print(m.version('tunnelboard-tunnel-contract'))")"; \
+      echo "plugin=$(python3 -c "import importlib.metadata as m; print(m.version('tunnelboard-tunnel-azure'))")"; \
+      cat /tunnelboard/base-metadata; \
     } > /tunnelboard/build-metadata
 
-LABEL app.tunnelboard.driver.kind="azure" \
+LABEL app.tunnelboard.image.role="driver" \
+      app.tunnelboard.driver.kind="azure" \
       app.tunnelboard.driver.contract="1" \
       app.tunnelboard.driver.publishable="false"
 
