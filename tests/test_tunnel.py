@@ -96,6 +96,33 @@ class ClientConfigurationTest(unittest.TestCase):
         self.assertIsNone(client.config)
         self.assertEqual(client.driver_options["gateway"], "vpn.example")
 
+    def test_a_gateway_must_be_a_bare_host_with_a_valid_port(self):
+        for gateway, port in (
+            ("vpn.example.com:443", None),
+            ("https://vpn.example.com", None),
+            ("vpn example.com", None),
+            ("vpn.example.com", "443"),
+            ("vpn.example.com", 70000),
+        ):
+            options = {"gateway": gateway}
+            if port is not None:
+                options["port"] = port
+            with self.subTest(gateway=gateway, port=port), self.assertRaises(TunnelBoardError):
+                self.parse({"driver": "fortinet", "driver_config": options})
+
+    def test_the_saml_sign_in_url_brackets_an_ipv6_gateway(self):
+        client = self.parse(
+            {
+                "driver": "fortinet",
+                "authentication": "saml",
+                "driver_config": {"gateway": "2001:db8::1", "port": 10443},
+            }
+        )
+        self.assertEqual(
+            TunnelAdapter().sign_in_url(client),
+            "https://[2001:db8::1]:10443/remote/saml/start?redirect=1",
+        )
+
     def test_pangolin_is_configured_by_an_https_server_url(self):
         client = self.parse(
             {

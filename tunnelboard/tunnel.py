@@ -49,8 +49,11 @@ from .endpoints import (
     azure_endpoint,
     azure_endpoints,
     configured_endpoint,
+    endpoint_host,
+    endpoint_port,
     profile_endpoints,
     profile_gateways,
+    url_host,
 )
 from .errors import TunnelBoardError
 from .localization import Message
@@ -406,10 +409,14 @@ class TunnelAdapter:
         gateway = str(client.driver_options.get("gateway", "")).strip()
         if not gateway:
             return None
-        port = client.driver_options.get("port", DEFAULT_FORTINET_PORT)
-        if not isinstance(port, int) or isinstance(port, bool):
-            port = DEFAULT_FORTINET_PORT
-        return f"https://{gateway}:{port}/remote/saml/start?redirect=1"
+        try:
+            host = endpoint_host(gateway, "driver_config.gateway")
+            port = endpoint_port(
+                client.driver_options.get("port"), DEFAULT_FORTINET_PORT, "driver_config.port"
+            )
+        except TunnelBoardError:
+            return None
+        return f"https://{url_host(host)}:{port}/remote/saml/start?redirect=1"
 
 
 def interactive_sign_in_lock() -> threading.Lock:

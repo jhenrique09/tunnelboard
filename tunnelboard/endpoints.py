@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import re
 import shlex
 import urllib.parse
@@ -23,6 +24,41 @@ DEFAULT_AZURE_PORT = 443
 AZURE_FQDN_RE = re.compile(r"<fqdn>(.*?)</fqdn>", re.S)
 AZURE_PROTOCOL_RE = re.compile(r"<transportprotocol>(.*?)</transportprotocol>", re.S)
 AZURE_TENANT_RE = re.compile(r"<tenant>(.*?)</tenant>", re.S)
+
+
+ENDPOINT_HOST_RE = re.compile(
+    r"^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+    r"(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$"
+)
+
+
+def endpoint_host(value: str, label: str) -> str:
+    """A bare host name or IP address: no scheme, port, path or spaces."""
+    candidate = value[1:-1] if value.startswith("[") and value.endswith("]") else value
+    try:
+        return str(ipaddress.ip_address(candidate))
+    except ValueError:
+        pass
+    host = value.lower().rstrip(".")
+    if not ENDPOINT_HOST_RE.fullmatch(host):
+        raise TunnelBoardError(
+            f"{label} must be a host name or IP address, without a scheme, port or path"
+        )
+    return host
+
+
+def endpoint_port(value: Any, default: int, label: str) -> int:
+    """A configured port, refused rather than silently replaced when invalid."""
+    if value is None:
+        return default
+    if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= 65535:
+        raise TunnelBoardError(f"{label} must be a port between 1 and 65535")
+    return value
+
+
+def url_host(host: str) -> str:
+    """A host as it appears in a URL: an IPv6 literal is bracketed."""
+    return f"[{host}]" if ":" in host else host
 
 
 def configured_endpoint(
@@ -56,13 +92,11 @@ def configured_endpoint(
             )
         return parsed.hostname, port, "tcp"
 
-    raw_port = options.get("port", descriptor.endpoint_default_port)
-    port = (
-        raw_port
-        if isinstance(raw_port, int) and not isinstance(raw_port, bool)
-        else descriptor.endpoint_default_port
+    host = endpoint_host(raw, f"driver_config.{option}")
+    port = endpoint_port(
+        options.get("port"), descriptor.endpoint_default_port, "driver_config.port"
     )
-    return raw, port, "tcp"
+    return host, port, "tcp"
 
 
 def _openvpn_port(value: str) -> int | None:
