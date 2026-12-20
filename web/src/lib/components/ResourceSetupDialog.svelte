@@ -30,7 +30,11 @@
   let end = $state('');
   let alias = $state('');
   let port = $state('');
-  let internalDns = $state('');
+  // Prefill the saved server so finishing setup never removes it unnoticed; the
+  // request compares against this snapshot to leave it unchanged.
+  const savedInternalDns = untrack(() => vpn.internal_dns);
+  let internalDns = $state(untrack(() => vpn.internal_dns ?? ''));
+  let removesInternalDns = $state(false);
   let serviceName = $state('');
   let serviceProtocol = $state<FavoriteServiceProtocol>('https');
   let serviceHost = $state('');
@@ -60,6 +64,7 @@
   function request(): ResourceSetupRequest {
     return resourceSetupRequest({
       choice, value, end, alias, port, internalDns, transfer,
+      currentInternalDns: savedInternalDns,
       serviceRouteKind,
       serviceRouteValue,
       service: choice === 'service' ? {
@@ -79,7 +84,9 @@
     busy = true;
     error = '';
     try {
-      preview = await client.previewFirstResource(vpn.id, request());
+      const next = request();
+      preview = await client.previewFirstResource(vpn.id, next);
+      removesInternalDns = next.internal_dns === '';
       step = 3;
     } catch (reason) {
       error = userFacingError(reason, t('resource_setup_preview_failed'));
@@ -248,7 +255,8 @@
       {:else if step === 3 && preview}
         <div class="summary" aria-live="polite">
           {#each preview.routes as route}<p><strong>{t('resource_setup_route')}</strong><code>{route.value}</code></p>{/each}
-          {#if preview.internal_dns}<p><strong>{t('resource_setup_internal_dns')}</strong><code>{preview.internal_dns}</code></p>{/if}
+          {#if removesInternalDns}<p><strong>{t('resource_setup_internal_dns')}</strong><span>{t('resource_setup_internal_dns_removed', { server: savedInternalDns ?? '' })}</span></p>
+          {:else if preview.internal_dns}<p><strong>{t('resource_setup_internal_dns')}</strong><code>{preview.internal_dns}</code></p>{/if}
           {#if choice === 'service'}<p><strong>{t('services_name')}</strong><span>{serviceName} — {serviceProtocol.toUpperCase()} {serviceHost}:{servicePort}</span></p>{/if}
           <p><strong>{t('resource_setup_test_target')}</strong><span>{preview.destination?.display_target ?? t('resource_setup_routing_only')}</span></p>
           <p><strong>{t('resource_setup_fields_changed')}</strong><span>{preview.changed_fields.map(changedFieldLabel).join(', ')}</span></p>

@@ -361,6 +361,11 @@ export interface VpnSummary {
   operator_error_arguments: Record<string, string | number | boolean> | null;
   updated_at: string;
   routes: RouteValue[];
+  /**
+   * The saved internal DNS server, or null when none is configured. Optional so the
+   * SPA keeps working against a backend that does not report it yet.
+   */
+  internal_dns?: string | null;
   routes_pending_apply: boolean;
   favorite: boolean;
   group: string | null;

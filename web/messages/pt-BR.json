@@ -987,6 +987,7 @@
   "resource_setup_port": "Porta de teste",
   "resource_setup_internal_dns": "Servidor DNS interno",
   "resource_setup_dns_help": "As consultas DNS desta conexão são enviadas por TCP pelo endpoint SOCKS5.",
+  "resource_setup_internal_dns_removed": "Remove {server}",
   "resource_setup_route": "Rota",
   "resource_setup_fields_changed": "Campos que serão alterados",
   "resource_setup_edit": "Editar recurso",

@@ -987,6 +987,7 @@
   "resource_setup_port": "Test port",
   "resource_setup_internal_dns": "Internal DNS server",
   "resource_setup_dns_help": "DNS queries for this connection are sent over TCP through its SOCKS5 endpoint.",
+  "resource_setup_internal_dns_removed": "Removes {server}",
   "resource_setup_route": "Route",
   "resource_setup_fields_changed": "Fields that will change",
   "resource_setup_edit": "Edit resource",

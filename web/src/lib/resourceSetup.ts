@@ -25,6 +25,8 @@ export function resourceSetupRequest(input: {
   alias?: string;
   port?: string;
   internalDns?: string;
+  /** The internal DNS server saved when the dialog opened; undefined if unknown. */
+  currentInternalDns?: string | null;
   transfer?: boolean;
   service?: FavoriteServiceInput;
   serviceRouteKind?: RouteKind;
@@ -42,7 +44,7 @@ export function resourceSetupRequest(input: {
       },
       destination: service.host,
       destination_port: service.port,
-      internal_dns: input.internalDns?.trim() || null,
+      internal_dns: internalDnsChange(input.internalDns, input.currentInternalDns),
       service
     };
   }
@@ -60,8 +62,23 @@ export function resourceSetupRequest(input: {
     },
     destination: testable ? value : null,
     destination_port: testable && input.port ? Number(input.port) : null,
-    internal_dns: input.internalDns?.trim() || null
+    internal_dns: internalDnsChange(input.internalDns, input.currentInternalDns)
   };
+}
+
+/**
+ * The `internal_dns` request field: `null` leaves the saved server unchanged, an
+ * empty string removes it, and an address sets it. Sending `null` for an empty
+ * field used to delete an existing server the dialog never showed.
+ */
+export function internalDnsChange(
+  requested: string | undefined,
+  current: string | null | undefined
+): string | null {
+  const value = (requested ?? '').trim();
+  const saved = (current ?? '').trim();
+  if (value === saved) return null;
+  return value;
 }
 
 export function canSaveResource(conflictCount: number, transfer: boolean): boolean {

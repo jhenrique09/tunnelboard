@@ -54,6 +54,20 @@ describe('first resource setup state', () => {
     });
   });
 
+  it('leaves, clears or sets internal DNS explicitly', () => {
+    const request = (internalDns: string, currentInternalDns?: string | null) =>
+      resourceSetupRequest({ choice: 'exact_domain', value: 'app.example.com', internalDns, currentInternalDns }).internal_dns;
+
+    // null leaves the saved server alone; an empty string removes it.
+    expect(request('192.0.2.53', '192.0.2.53')).toBeNull();
+    expect(request(' 192.0.2.53 ', '192.0.2.53')).toBeNull();
+    expect(request('', '192.0.2.53')).toBe('');
+    expect(request('198.51.100.53', '192.0.2.53')).toBe('198.51.100.53');
+    expect(request('', null)).toBeNull();
+    expect(request('', undefined)).toBeNull();
+    expect(request('192.0.2.53', null)).toBe('192.0.2.53');
+  });
+
   it('requires explicit conflict and interruption acknowledgements', () => {
     expect(canSaveResource(1, false)).toBe(false);
     expect(canSaveResource(1, true)).toBe(true);
