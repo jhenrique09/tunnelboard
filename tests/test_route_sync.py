@@ -587,7 +587,112 @@ class DetectionTestCase(unittest.TestCase):
         self.assertIsNone(ready(self.service, "alpha", second))
         self.assertTrue(self.service.summary("alpha")["changing"])
         self.clock.advance(NOTIFICATION_MIN_INTERVAL_SECONDS)
+        # A fingerprint already notified is never notified again; a new one is.
+        self.assertIsNone(ready(self.service, "alpha", first))
+        third = routes_document(["10.2.0.0/16", "10.22.0.0/16"])
+        self.assertIsNotNone(ready(self.service, "alpha", third))
+
+    def test_a_fingerprint_is_notified_once_even_when_the_offer_returns_to_it(self):
+        first = routes_document(["10.2.0.0/16", "10.20.0.0/16"])
+        second = routes_document(["10.2.0.0/16", "10.21.0.0/16"])
         self.assertIsNotNone(ready(self.service, "alpha", first))
+        self.clock.advance(2 * NOTIFICATION_MIN_INTERVAL_SECONDS)
+        self.assertIsNotNone(ready(self.service, "alpha", second))
+        self.clock.advance(2 * NOTIFICATION_MIN_INTERVAL_SECONDS)
+        self.assertIsNone(ready(self.service, "alpha", first))
+        from tunnelboard.route_sync_service import RouteSyncService
+
+        restarted = RouteSyncService(
+            self.repository, self.service.store, fetch_routes=self.offers, clock=self.clock
+        )
+        self.clock.advance(2 * NOTIFICATION_MIN_INTERVAL_SECONDS)
+        self.assertIsNone(ready(restarted, "alpha", second))
+
+    def test_a_change_after_a_review_is_notified_at_once(self):
+        first = routes_document(["10.2.0.0/16", "10.20.0.0/16"])
+        second = routes_document(["10.2.0.0/16", "10.21.0.0/16"])
+        third = routes_document(["10.2.0.0/16", "10.21.0.0/16", "10.22.0.0/16"])
+        self.assertIsNotNone(ready(self.service, "alpha", first))
+        self.clock.advance(60)
+        self.assertIsNotNone(ready(self.service, "alpha", second))
+        review = self.service.review("alpha")
+        self.service.save(
+            "alpha",
+            expected_fingerprint=review["expected_fingerprint"],
+            expected_revision=review["expected_revision"],
+            add=["10.21.0.0/16"],
+        )
+        self.clock.advance(60)
+        self.assertIsNotNone(ready(self.service, "alpha", third))
+
+    def test_a_failed_fetch_backs_off_for_the_same_fingerprint(self):
+        document = routes_document(["10.10.0.0/16"])
+        self.offers.set("fresh", routes_document(["10.11.0.0/16"]))
+        selected = parse_clients(self.repository.read()["clients"])
+
+        def poll():
+            return self.service.observe(selected[1], selected, connection_status="connected",
+                                        driver_answered=True, summary=summary_of(document))
+
+        poll()
+        self.clock.advance(3)
+        poll()
+        self.assertEqual(self.offers.fetches.count("fresh"), 1)
+        self.clock.advance(15)
+        poll()
+        self.assertEqual(self.offers.fetches.count("fresh"), 2)
+        self.clock.advance(15)
+        poll()
+        self.assertEqual(self.offers.fetches.count("fresh"), 2)
+        self.offers.documents["fresh"] = document
+        self.clock.advance(30)
+        self.assertIsNotNone(poll())
+        self.assertEqual(self.offers.fetches.count("fresh"), 3)
+
+    def test_check_without_an_observation_never_flags_the_image(self):
+        self.service.check("alpha", None)
+        self.assertFalse(self.service.summary("alpha")["image_supported"] is False)
+        self.assertFalse(self.service.store.get("alpha").unavailable_image)
+
+    def test_host_networks_are_read_at_most_once_per_cache_window(self):
+        calls = []
+
+        def host_networks():
+            calls.append(1)
+            return [ipaddress.ip_network("192.168.1.0/24")]
+
+        self.service.host_networks = host_networks
+        ready(self.service, "alpha", routes_document(["10.2.0.0/16"]))
+        for _ in range(5):
+            self.service.summary("alpha")
+        self.assertEqual(len(calls), 1)
+
+    def test_store_updates_from_two_processes_never_lose_each_other(self):
+        from tunnelboard.route_sync import RouteSyncStore
+
+        other = RouteSyncStore(self.service.store.path)
+        started = threading.Event()
+        finished = threading.Event()
+
+        def concurrent():
+            started.set()
+            other.update("alpha", lambda record: record.ignored.append("10.98.0.0/16"))
+            finished.set()
+
+        def change(record):
+            record.ignored.append("10.99.0.0/16")
+            if not started.is_set():
+                worker = threading.Thread(target=concurrent)
+                worker.start()
+                started.wait(1)
+                # The other writer must wait for this transaction.
+                self.assertFalse(finished.wait(0.3))
+
+        self.service.store.update("alpha", change)
+        self.assertTrue(finished.wait(5))
+        self.assertEqual(
+            sorted(self.service.store.get("alpha").ignored), ["10.98.0.0/16", "10.99.0.0/16"]
+        )
 
     def test_image_without_support_is_unavailable_not_an_error(self):
         selected = parse_clients(self.repository.read()["clients"])
@@ -620,6 +725,51 @@ class DetectionTestCase(unittest.TestCase):
 
 
 class AutomaticSynchronizationTestCase(unittest.TestCase):
+    def make(self, root, clock):
+        path, history, repository, service, offers = make_service(
+            root,
+            [client("alpha", 1, [{"type": "network", "value": "10.2.0.0/16", "origin": VPN}])],
+            clock=clock,
+        )
+        service.set_mode("alpha", "sync_automatically")
+        return path, service
+
+    def test_the_removal_hold_restarts_when_the_connection_stops(self):
+        with tempfile.TemporaryDirectory() as root:
+            clock = FakeClock()
+            path, service = self.make(root, clock)
+            document = routes_document(["10.3.0.0/16"])
+            ready(service, "alpha", document)
+            clock.advance(AUTOMATIC_REMOVAL_DELAY_SECONDS - 10)
+            ready(service, "alpha", document, status="stopped")
+            clock.advance(20)
+            decision = ready(service, "alpha", document)
+            self.assertTrue(decision is None or decision.removed == 0)
+            self.assertIn("10.2.0.0/16", json.dumps(stored_routes(path, "alpha")))
+            settling = routes_document([], state="settling")
+            clock.advance(AUTOMATIC_REMOVAL_DELAY_SECONDS - 10)
+            ready(service, "alpha", settling)
+            clock.advance(20)
+            decision = ready(service, "alpha", document)
+            self.assertTrue(decision is None or decision.removed == 0)
+            clock.advance(AUTOMATIC_REMOVAL_DELAY_SECONDS)
+            decision = ready(service, "alpha", document)
+            self.assertEqual(decision.removed, 1)
+
+    def test_a_pending_removal_sends_no_separate_warning(self):
+        with tempfile.TemporaryDirectory() as root:
+            clock = FakeClock()
+            _path, service = self.make(root, clock)
+            # Only a withdrawal: nothing to add, so nothing is saved yet.
+            document = routes_document(["10.3.0.0/16", "10.4.0.0/16"])
+            service.store.update("alpha", lambda record: record.ignored.extend(["10.3.0.0/16", "10.4.0.0/16"]))
+            self.assertIsNone(ready(service, "alpha", document))
+            clock.advance(60)
+            self.assertIsNone(ready(service, "alpha", document))
+            clock.advance(AUTOMATIC_REMOVAL_DELAY_SECONDS)
+            decision = ready(service, "alpha", document)
+            self.assertEqual((decision.kind, decision.removed), ("automatic", 1))
+
     def test_adds_immediately_and_removes_after_the_stability_delay(self):
         with tempfile.TemporaryDirectory() as root:
             clock = FakeClock()

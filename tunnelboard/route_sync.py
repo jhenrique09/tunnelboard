@@ -658,6 +658,9 @@ def clear_origins(document: dict[str, object]) -> int:
     return changed
 
 
+MAX_NOTIFIED_FINGERPRINTS = 32
+
+
 @dataclass
 class SyncRecord:
     """The AppData state of one connection's route synchronization."""
@@ -684,6 +687,21 @@ class SyncRecord:
     connected_at: float | None = None
     ready_measured: bool = False
     recent_fingerprints: list[list[object]] = field(default_factory=list)
+    # Every fingerprint already notified, most recent last, so an offer that comes
+    # back to one (B, C, B) is not notified for it twice.
+    notified_fingerprints: list[str] = field(default_factory=list)
+
+    def remember_notified(self, sha256: str | None) -> None:
+        if sha256 is None:
+            return
+        self.notified_sha256 = sha256
+        kept = [item for item in self.notified_fingerprints if item != sha256]
+        self.notified_fingerprints = [*kept, sha256][-MAX_NOTIFIED_FINGERPRINTS:]
+
+    def was_notified(self, sha256: str | None) -> bool:
+        return sha256 is not None and (
+            sha256 == self.notified_sha256 or sha256 in self.notified_fingerprints
+        )
 
     def offer_snapshot(self) -> OfferSnapshot | None:
         if not self.offer:
@@ -770,6 +788,10 @@ class RouteSyncStore:
             row = connection.execute(
                 "SELECT record_json FROM route_sync WHERE client = ?", (client,)
             ).fetchone()
+        return self._decode(client, row)
+
+    @staticmethod
+    def _decode(client: str, row) -> SyncRecord:
         if row is None:
             return SyncRecord(client)
         try:
@@ -784,27 +806,51 @@ class RouteSyncStore:
             record.mode = DEFAULT_SYNC_MODE
         return record
 
-    def put(self, record: SyncRecord) -> SyncRecord:
-        from contextlib import closing
+    @staticmethod
+    def _write(connection, record: SyncRecord) -> None:
         from dataclasses import asdict
 
         from .routing_history import utc_now
 
         encoded = json.dumps(asdict(record), separators=(",", ":"), sort_keys=True)
+        connection.execute(
+            """INSERT INTO route_sync (client, record_json, updated_at) VALUES (?, ?, ?)
+            ON CONFLICT(client) DO UPDATE SET record_json = excluded.record_json,
+            updated_at = excluded.updated_at""",
+            (record.client, encoded, utc_now()),
+        )
+
+    def put(self, record: SyncRecord) -> SyncRecord:
+        from contextlib import closing
+
         with self._lock, closing(self._connect()) as connection, connection:
-            connection.execute(
-                """INSERT INTO route_sync (client, record_json, updated_at) VALUES (?, ?, ?)
-                ON CONFLICT(client) DO UPDATE SET record_json = excluded.record_json,
-                updated_at = excluded.updated_at""",
-                (record.client, encoded, utc_now()),
-            )
+            self._write(connection, record)
         return record
 
     def update(self, client: str, change) -> SyncRecord:
-        with self._lock:
-            record = self.get(client)
-            change(record)
-            return self.put(record)
+        """Read, change, and write one record in a single write transaction.
+
+        `BEGIN IMMEDIATE` takes the database write lock before the read, so another
+        process (the CLI beside the application) cannot interleave its own update
+        and lose this one, or have this one lose its.
+        """
+        from contextlib import closing
+
+        with self._lock, closing(self._connect()) as connection:
+            connection.isolation_level = None
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                row = connection.execute(
+                    "SELECT record_json FROM route_sync WHERE client = ?", (client,)
+                ).fetchone()
+                record = self._decode(client, row)
+                change(record)
+                self._write(connection, record)
+                connection.execute("COMMIT")
+            except BaseException:
+                connection.execute("ROLLBACK")
+                raise
+        return record
 
     def delete(self, client: str) -> None:
         from contextlib import closing

@@ -55,6 +55,22 @@ class RoutesCliTestCase(unittest.TestCase):
             code = main(["--config", str(self.path), "routes", *arguments])
         return code, output.getvalue()
 
+    def test_checking_a_stopped_connection_says_so_and_flags_nothing(self):
+        from unittest.mock import patch
+
+        from tunnelboard.tunnel import TunnelAdapter
+
+        class Stopped:
+            observation = None
+
+        error = io.StringIO()
+        with patch.object(TunnelAdapter, "status", return_value=Stopped()), \
+                contextlib.redirect_stderr(error):
+            code, _output = self.run_cli("offered", "customer-a", "--check")
+        self.assertNotEqual(code, 0)
+        store = RouteSyncStore(self.root / "data/tunnelboard.sqlite3")
+        self.assertFalse(store.get("customer-a").unavailable_image)
+
     def test_list_marks_vpn_routes(self):
         code, output = self.run_cli("list", "customer-a")
         self.assertEqual(code, 0)

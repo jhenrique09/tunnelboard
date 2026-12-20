@@ -14,7 +14,8 @@ from pathlib import Path
 from typing import Sequence
 
 from .core import Settings, parse_clients, selected_clients
-from .localization import localize, message, system_locale
+from .errors import TunnelBoardError
+from .localization import Message, localize, message, system_locale
 
 
 def _text(code: str, **arguments) -> str:
@@ -57,7 +58,14 @@ def command_routes_offered(settings: Settings, name: str, check: bool) -> None:
     client = selected_clients(settings, [name])[0]
     if check:
         status = adapter.status(settings, client)
-        summary = getattr(status.observation, "offered_routes", None) if status.observation else None
+        if status.observation is None:
+            # Like the application: a stopped or unverified container is not
+            # checked, and says nothing about its image.
+            raise TunnelBoardError(
+                "the connection is not running or could not be verified",
+                operator_message=Message("error.route_sync_not_running", {}),
+            )
+        summary = getattr(status.observation, "offered_routes", None)
         service.check(name, summary.to_dict() if summary is not None else None)
     review = service.review(name)
     summary = review["summary"]

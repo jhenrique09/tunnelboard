@@ -63,6 +63,13 @@ AUTOMATIC_REMOVAL_DELAY_SECONDS = 300
 FIRST_SYNC_WAIT_SECONDS = 30
 """How long the wizard waits for a settling offer before offering "Check later"."""
 
+FETCH_RETRY_INITIAL_SECONDS = 15
+FETCH_RETRY_MAX_SECONDS = 300
+"""Backoff before fetching the list of a fingerprint whose last fetch failed."""
+
+HOST_NETWORKS_CACHE_SECONDS = 10
+"""How long the host's own networks are reused; reading them runs `ifconfig`."""
+
 
 @dataclass(frozen=True)
 class RouteSyncNotification:
@@ -119,6 +126,10 @@ class RouteSyncService:
         self.clock = clock
         self._live: dict[str, dict[str, Any]] = {}
         self._lock = threading.RLock()
+        # Per connection: the fingerprint whose fetch failed, when to retry it, and
+        # the current delay. Kept in memory: a restart may retry at once.
+        self._fetch_failures: dict[str, tuple[str, float, float]] = {}
+        self._host_cache: tuple[float, tuple[Network, ...]] | None = None
 
     # ------------------------------------------------------------ helpers
 
@@ -133,10 +144,16 @@ class RouteSyncService:
         return selected
 
     def _host(self) -> tuple[Network, ...]:
+        now = time.monotonic()
+        cached = self._host_cache
+        if cached is not None and 0 <= now - cached[0] < HOST_NETWORKS_CACHE_SECONDS:
+            return cached[1]
         try:
-            return tuple(self.host_networks())
+            networks = tuple(self.host_networks())
         except Exception:
-            return ()
+            networks = ()
+        self._host_cache = (now, networks)
+        return networks
 
     def _classify(
         self,
@@ -346,8 +363,11 @@ class RouteSyncService:
                 stored.declined_sha256 = offer.sha256
                 stored.declined = declined
                 stored.ignored = sorted(set(stored.ignored) | ignored)
-                stored.notified_sha256 = offer.sha256
+                stored.remember_notified(offer.sha256)
                 stored.changing = False
+                # Reviewed fingerprints no longer count as alternation, so a genuine
+                # change after this review is notified at once.
+                stored.recent_fingerprints = []
                 if automatic:
                     stored.auto_synchronized_sha256 = offer.sha256
 
@@ -390,9 +410,12 @@ class RouteSyncService:
                 stored.baseline_networks = [str(item) for item in offer.offered]
                 stored.reviewed_at = _iso(self.clock())
                 stored.declined_sha256 = offer.sha256
-                stored.declined = sorted(set(declined) | set(record.declined_networks_text(offer.sha256)))
-                stored.notified_sha256 = offer.sha256
+                stored.declined = sorted(
+                    set(declined) | set(stored.declined_networks_text(offer.sha256))
+                )
+                stored.remember_notified(offer.sha256)
                 stored.changing = False
+                stored.recent_fingerprints = []
 
             self.store.update(name, advance)
         self.store.record_event(name, EVENT_REVIEWED, "info", {"declined": len(declined)})
@@ -489,6 +512,7 @@ class RouteSyncService:
     def forget(self, name: str) -> None:
         self.store.delete(name)
         self._live.pop(name, None)
+        self._fetch_failures.pop(name, None)
 
     # ------------------------------------------------------------ observation
 
@@ -521,6 +545,11 @@ class RouteSyncService:
 
     def check(self, name: str, summary: object) -> None:
         """The explicit "Check now" for a running, verified container."""
+        if summary is None:
+            # Nothing was observed, so nothing is concluded about the image. The
+            # background observation flags an image without support on its own.
+            self._live[name] = {"state": STATUS_UNAVAILABLE}
+            return
         validated = validate_observation_summary(summary)
         if validated is None:
             self._live[name] = {"state": STATUS_UNAVAILABLE}
@@ -531,6 +560,7 @@ class RouteSyncService:
             return
         offer = self.fetch_offer(name)
         if offer.state == "ready" and offer.sha256 == validated["sha256"]:
+            self._fetch_failures.pop(name, None)
             self.store_offer(name, offer, self.clock())
 
     def observe(
@@ -554,10 +584,16 @@ class RouteSyncService:
             record = self.store.get(name)
             if connection_status != "connected":
                 self._live[name] = {}
-                if record.connected_at is not None or record.ready_measured:
+                if (
+                    record.connected_at is not None
+                    or record.ready_measured
+                    or record.offer_ready_since is not None
+                ):
                     def reset(stored: SyncRecord) -> None:
                         stored.connected_at = None
                         stored.ready_measured = False
+                        # The automatic-removal hold is continuous readiness.
+                        stored.offer_ready_since = None
                     self.store.update(name, reset)
                 return None
             if record.connected_at is None:
@@ -578,17 +614,28 @@ class RouteSyncService:
                 self.store.update(name, lambda stored: setattr(stored, "unavailable_image", False))
             self._live[name] = {"state": validated["state"], "sha256": validated["sha256"]}
             if validated["state"] != "ready" or validated["sha256"] is None:
+                if record.offer_ready_since is not None:
+                    self.store.update(
+                        name, lambda stored: setattr(stored, "offer_ready_since", None)
+                    )
                 return None
             stored_offer = record.offer_snapshot()
             new_fingerprint = stored_offer is None or stored_offer.sha256 != validated["sha256"]
             if new_fingerprint:
+                if not self._may_fetch(name, validated["sha256"], now):
+                    return None
                 try:
                     offer = self.fetch_offer(name)
                 except TunnelBoardError:
+                    self._fetch_failed(name, validated["sha256"], now)
                     return None
                 if offer.state != "ready" or offer.sha256 != validated["sha256"]:
+                    self._fetch_failed(name, validated["sha256"], now)
                     return None
+                self._fetch_failures.pop(name, None)
                 self.store_offer(name, offer, now)
+            elif record.offer_ready_since is None:
+                self.store.update(name, lambda stored: setattr(stored, "offer_ready_since", now))
             record = self.store.get(name)
             offer = record.offer_snapshot()
             if offer is None:
@@ -608,7 +655,22 @@ class RouteSyncService:
                 automatic = self._synchronize_automatically(record, offer, classification, now)
                 if automatic is not None:
                     return automatic
+                if classification.of(ROW_WITHDRAWN) and not offer.full_tunnel:
+                    # The removal is waiting for its hold; the automatic save sends
+                    # the one notification, so no separate warning goes first.
+                    return None
             return self._decide(record, offer, classification, client, now, expected_reconnection)
+
+    def _may_fetch(self, name: str, sha256: str, now: float) -> bool:
+        failure = self._fetch_failures.get(name)
+        return failure is None or failure[0] != sha256 or now >= failure[1]
+
+    def _fetch_failed(self, name: str, sha256: str, now: float) -> None:
+        previous = self._fetch_failures.get(name)
+        delay = FETCH_RETRY_INITIAL_SECONDS
+        if previous is not None and previous[0] == sha256:
+            delay = min(previous[2] * 2, FETCH_RETRY_MAX_SECONDS)
+        self._fetch_failures[name] = (sha256, now + delay, delay)
 
     def _decide(
         self,
@@ -626,8 +688,6 @@ class RouteSyncService:
             return None
         if record.mode == "off" or expected_reconnection or offer.full_tunnel:
             return None
-        if record.notified_sha256 == offer.sha256:
-            return None
         new = len(classification.actionable_new)
         withdrawn = len(classification.of(ROW_WITHDRAWN))
         if not new and not withdrawn:
@@ -640,11 +700,13 @@ class RouteSyncService:
             if not record.changing:
                 self.store.update(name, lambda stored: setattr(stored, "changing", True))
             return None
+        if record.was_notified(offer.sha256):
+            return None
         first = record.baseline_sha256 is None and not self._has_network_routes(client)
         kind = "warning" if withdrawn else ("first_sync" if first else "info")
 
         def notified(stored: SyncRecord) -> None:
-            stored.notified_sha256 = offer.sha256
+            stored.remember_notified(offer.sha256)
             stored.notified_at = now
             stored.last_notification_at = now
 
