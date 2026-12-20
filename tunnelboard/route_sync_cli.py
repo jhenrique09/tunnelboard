@@ -115,6 +115,10 @@ def command_routes_origin(settings: Settings, name: str | None, value: str | Non
     revision = service.repository.initialize_history()
     expected = revision.id if revision is not None else ""
     if all_routes:
+        if name or value:
+            # --all is global, like "Make all routes manual": naming a connection
+            # would suggest it affects only that one.
+            raise SystemExit(_text("cli.routes_keep_all_is_global"))
         result = service.clear_all(expected_revision=expected)
         print(_text("cli.routes_origins_cleared", count=int(result["cleared"])))
         return

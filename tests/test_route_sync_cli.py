@@ -93,6 +93,12 @@ class RoutesCliTestCase(unittest.TestCase):
         self.assertEqual(stored_routes(self.path, "customer-a")[0]["origin"], "vpn")
         self.assertEqual(self.run_cli("keep", "customer-a", "10.4.0.0/16")[0], 0)
         self.assertNotIn("origin", stored_routes(self.path, "customer-a")[1])
+        # --all is global: naming a connection with it is refused, not narrowed.
+        before = self.path.read_bytes()
+        with self.assertRaises(SystemExit) as refused:
+            self.run_cli("keep", "customer-a", "--all")
+        self.assertNotEqual(refused.exception.code, 0)
+        self.assertEqual(self.path.read_bytes(), before)
         self.assertEqual(self.run_cli("keep", "--all")[0], 0)
         self.assertNotIn("origin", self.path.read_text())
         self.assertEqual(self.history.latest().action, "route_origins_cleared")
