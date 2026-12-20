@@ -1320,6 +1320,9 @@ def build_sing_box_config(
             }
         )
 
+    # Domains before CIDRs across every client: a name of one client that resolves
+    # into another client's network must still use its own tunnel.
+    cidr_rules: list[dict[str, Any]] = []
     for client in settings.clients:
         domains = client_routing_domains(client)
         outbounds.append(
@@ -1392,13 +1395,14 @@ def build_sing_box_config(
                 {**domain_rule, "action": "route", "outbound": client.tag}
             )
         if client.subnets:
-            route_rules.append(
+            cidr_rules.append(
                 {
                     "ip_cidr": [str(subnet) for subnet in client.subnets],
                     "action": "route",
                     "outbound": client.tag,
                 }
             )
+    route_rules.extend(cidr_rules)
 
     dns_rules.append({"action": "route", "server": "dns-public"})
     route_rules.append(

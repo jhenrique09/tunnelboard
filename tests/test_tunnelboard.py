@@ -449,6 +449,31 @@ class TunnelBoardTestCase(unittest.TestCase):
         data["sing_box"]["unavailable_page"] = "127.0.0.1:9191"
         self.assertEqual(self.write_config(data).unavailable_page, "127.0.0.1:9191")
 
+    def test_every_domain_rule_precedes_every_cidr_rule_across_clients(self):
+        network_owner = valid_client("alpha", 1)
+        network_owner["routes"] = [{"type": "network", "value": "10.30.0.0/16"}]
+        network_owner["internal_dns"] = None
+        network_owner["databases"] = []
+        domain_owner = valid_client("bravo", 2)
+        domain_owner["routes"] = [{"type": "domain", "value": "app.example.net"}]
+        domain_owner["internal_dns"] = None
+        domain_owner["databases"] = []
+        settings = self.write_config(base_config([network_owner, domain_owner]))
+
+        rules = vpn.build_sing_box_config(settings, system="Linux")["route"]["rules"]
+
+        domain_index = next(
+            index for index, rule in enumerate(rules)
+            if rule.get("outbound") == "vpn-bravo" and "domain" in rule
+        )
+        cidr_index = max(
+            index for index, rule in enumerate(rules)
+            if rule.get("outbound") == "vpn-alpha" and "ip_cidr" in rule
+            and "action" in rule and rule.get("network") is None
+        )
+        self.assertLess(domain_index, cidr_index)
+        self.assertEqual(rules[-1], {"ip_is_private": True, "action": "route", "outbound": "direct"})
+
     def test_the_clash_api_secret_is_generated_once_private_and_sent_as_a_bearer(self):
         import os
         import stat
