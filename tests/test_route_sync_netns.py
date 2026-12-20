@@ -597,6 +597,27 @@ def _remove_links() -> None:
         )
 
 
+# The kernel creates these fallback devices in every new network namespace once
+# their tunnel modules are loaded. They carry no route and are not ours to remove.
+KERNEL_FALLBACK_DEVICES = frozenset(
+    {
+        "tunl0",
+        "sit0",
+        "ip6tnl0",
+        "gre0",
+        "gretap0",
+        "erspan0",
+        "ip_vti0",
+        "ip6_vti0",
+        "ip6gre0",
+    }
+)
+
+
+def _only_isolated_links(present: set[str]) -> bool:
+    return present <= {"lo", *LINKS, *KERNEL_FALLBACK_DEVICES}
+
+
 def _direct_mode_is_safe() -> bool:
     """Refuse to touch a network namespace that is not a throwaway container's."""
     in_container = Path("/.dockerenv").exists() or Path("/run/.containerenv").exists()
@@ -604,7 +625,7 @@ def _direct_mode_is_safe() -> bool:
         present = {entry.name for entry in Path("/sys/class/net").iterdir()}
     except OSError:
         return False
-    return in_container and present <= {"lo", *LINKS}
+    return in_container and _only_isolated_links(present)
 
 
 def run_scenario(scenario: Scenario) -> dict[str, Any]:
@@ -802,6 +823,12 @@ class RouteSyncNamespaceTest(unittest.TestCase):
             self.skipTest("no recordings yet")
         recorded = {path.stem for path in FIXTURES.glob("*.json")}
         self.assertEqual(recorded - set(SCENARIOS), set())
+
+    def test_direct_mode_ignores_kernel_fallback_devices_only(self):
+        self.assertTrue(_only_isolated_links({"lo", "tunl0", "sit0", "ip6tnl0", "gre0"}))
+        self.assertTrue(_only_isolated_links({"lo", "erspan0", "ip_vti0", "ip6gre0"}))
+        self.assertFalse(_only_isolated_links({"lo", "en0"}))
+        self.assertFalse(_only_isolated_links({"lo", "docker0", "tunl0"}))
 
     def test_every_driver_has_the_shared_scenarios(self):
         for driver in ("openvpn", "fortinet", "azure", "pangolin"):
