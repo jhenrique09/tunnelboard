@@ -10,6 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from tunnelboard.containers import (
+    ContainerInspectionError,
     ContainerService,
     DriverReportedFailure,
     localize_compose_log_timestamps,
@@ -447,7 +448,12 @@ class ContainerServiceTestCase(unittest.TestCase):
                     subprocess.CompletedProcess(
                         [], 0, inspection({"Running": True}), ""
                     ),
-                    subprocess.CompletedProcess([], 1, "", "not found"),
+                    subprocess.CompletedProcess(
+                        [], 1, "", "Error: No such object: tunnelboard-alpha\n"
+                    ),
+                    subprocess.CompletedProcess(
+                        [], 1, "", "Cannot connect to the Docker daemon.\n"
+                    ),
                 ]
             )
             runtime = RuntimeAdapter("docker", "docker", "docker-engine")
@@ -455,6 +461,26 @@ class ContainerServiceTestCase(unittest.TestCase):
 
             self.assertTrue(service.is_running(settings, client))
             self.assertFalse(service.is_running(settings, client))
+            # A runtime that cannot answer is not an absent container.
+            with self.assertRaises(ContainerInspectionError):
+                service.is_running(settings, client)
+
+    def test_a_failed_inspection_is_never_read_as_absent(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            settings, client = self.make_settings(temporary)
+            failed = subprocess.CompletedProcess(
+                [], 1, "", "Cannot connect to the Docker daemon.\n"
+            )
+            runtime = RuntimeAdapter("docker", "docker", "docker-engine")
+            service = ContainerService(
+                RecordingRunner([failed] * 50), lambda _preference: runtime
+            )
+            with self.assertRaises(ContainerInspectionError):
+                service.identify(settings, client, runtime)
+            with self.assertRaises(ContainerInspectionError):
+                service.remove(settings, client)
+            with self.assertRaisesRegex(TunnelBoardError, "did not stop"):
+                service.wait_stopped(settings, (client,), timeout=0.05, interval=0.01)
 
     def test_stop_named_accepts_an_old_or_locally_modified_image(self):
         with tempfile.TemporaryDirectory() as temporary:

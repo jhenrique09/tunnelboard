@@ -222,6 +222,21 @@ def parse_inspection(stdout: str) -> tuple[dict, str | None, object]:
 MISSING_CONTAINER_RE = re.compile(r"no such (?:container|object)", re.IGNORECASE)
 
 
+class ContainerInspectionError(TunnelBoardError):
+    """The runtime could not say whether a container exists or runs.
+
+    Not the same as an absent container: treating a failed inspection as
+    "absent" let startup reconciliation deactivate routing beside an active
+    container and let a removal report success.
+    """
+
+
+def container_missing(result: subprocess.CompletedProcess[str]) -> bool:
+    """Whether a failed single inspection reported only a missing container."""
+    errors = [line.strip() for line in (result.stderr or "").splitlines() if line.strip()]
+    return bool(errors) and all(MISSING_CONTAINER_RE.search(error) for error in errors)
+
+
 @dataclass(frozen=True)
 class InspectedContainer:
     state: dict
@@ -590,8 +605,8 @@ class ContainerService:
     ) -> ContainerIdentity:
         """Decide whether the container with this client's name is ours."""
         name = f"tunnelboard-{client.name}"
-        result = self.runner(runtime.inspect_command(name))
-        if result.returncode != 0:
+        result = self._inspect_named(runtime, name)
+        if result is None:
             return ContainerIdentity(name, "missing")
         _state, image_id, labels = parse_inspection(result.stdout)
         expected = expected_image_id(
@@ -601,10 +616,27 @@ class ContainerService:
         )
         return identify_container(name, labels, image_id, expected)
 
+    def _inspect_named(
+        self, runtime: RuntimeAdapter, name: str
+    ) -> subprocess.CompletedProcess[str] | None:
+        """Inspect one container: its result, None when absent, or an error."""
+        result = self.runner(runtime.inspect_command(name))
+        if result.returncode == 0:
+            return result
+        if container_missing(result):
+            return None
+        self.invalidate_runtime_cache()
+        detail = (result.stderr or result.stdout or "").strip()
+        raise ContainerInspectionError(
+            f"the container runtime could not inspect {name}"
+            + (f": {detail}" if detail else "")
+        )
+
     def is_running(self, settings: Settings, client: Client) -> bool:
+        """Whether the container runs; raises when the runtime cannot tell."""
         runtime = self.runtime_resolver(settings.container_runtime)
-        result = self.runner(runtime.inspect_command(f"tunnelboard-{client.name}"))
-        if result.returncode != 0:
+        result = self._inspect_named(runtime, f"tunnelboard-{client.name}")
+        if result is None:
             return False
         state, _image, _labels = parse_inspection(result.stdout)
         return state.get("Running") is True
@@ -665,7 +697,10 @@ class ContainerService:
             for name in tuple(remaining):
                 result = self.runner(runtime.inspect_command(f"tunnelboard-{name}"))
                 if result.returncode != 0:
-                    remaining.discard(name)
+                    # Only an absent container is stopped; a failed inspection
+                    # keeps it in the set until the runtime can answer.
+                    if container_missing(result):
+                        remaining.discard(name)
                     continue
                 state, _image, _labels = parse_inspection(result.stdout)
                 if state and state.get("Running") is not True:

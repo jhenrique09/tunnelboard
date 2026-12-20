@@ -36,6 +36,7 @@ from .clients import (
 from .containers import (
     DEFAULT_LOG_TAIL,
     MAX_LOG_TAIL,
+    ContainerInspectionError,
     ContainerObservation,
     ContainerService,
 )
@@ -1035,7 +1036,7 @@ class TunnelBoardApplication:
             any_running = any(
                 self.containers.is_running(settings, client) for client in settings.clients
             )
-        except RuntimeUnavailableError:
+        except (RuntimeUnavailableError, ContainerInspectionError):
             # Login startup can race a desktop-managed runtime such as OrbStack.
             # There is nothing safe to reconcile until its daemon becomes ready,
             # and the ordinary runtime status will expose the calm stopped state.

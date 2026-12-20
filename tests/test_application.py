@@ -949,6 +949,20 @@ class TunnelBoardApplicationTestCase(unittest.TestCase):
             self.assertTrue(application.reconcile_host_routing_at_startup())
             self.assertEqual(provider.calls, ["activate"])
 
+            # A runtime that cannot say whether a container runs changes nothing.
+            from tunnelboard.containers import ContainerInspectionError
+
+            provider.calls.clear()
+            provider.state = "ready"
+            containers.running = False
+            original = Containers.is_running
+            Containers.is_running = lambda _self, _settings, _client: (_ for _ in ()).throw(
+                ContainerInspectionError("daemon busy")
+            )
+            self.assertFalse(application.reconcile_host_routing_at_startup())
+            self.assertEqual(provider.calls, [])
+            Containers.is_running = original
+
             provider.calls.clear()
             provider.state = "ready"
             containers.running = False
