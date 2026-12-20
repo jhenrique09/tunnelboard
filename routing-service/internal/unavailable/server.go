@@ -226,27 +226,56 @@ func finish(connection net.Conn, stream net.Conn) {
 }
 
 // tlsConfig issues a certificate only for a name or an address routed through
-// the parked connection. Any other name fails the handshake.
+// the parked connection. When the CONNECT names an address inside the parked
+// connection's routes, a name reached only through that network may present
+// itself as SNI and receives a leaf for that name (decision D1). Any other name
+// fails the handshake.
 func (server *Server) tlsConfig(target destination, entry parked) *tls.Config {
 	return &tls.Config{
 		MinVersion: tls.VersionTLS12,
 		NextProtos: []string{"http/1.1"},
 		GetCertificate: func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
 			name := strings.ToLower(strings.TrimSuffix(hello.ServerName, "."))
+			routedAddress := target.host == "" && target.address.IsValid() && entry.destinations.ContainsAddress(target.address)
 			switch {
 			case name != "" && entry.destinations.ContainsDomain(name):
+				return server.leaf(name, netip.Addr{})
+			case name != "" && routedAddress && issuableName(name):
 				return server.leaf(name, netip.Addr{})
 			case name != "":
 				return nil, errors.New("the requested name is not routed through this connection")
 			case target.host != "" && entry.destinations.ContainsDomain(target.host):
 				return server.leaf(target.host, netip.Addr{})
-			case target.address.IsValid() && entry.destinations.ContainsAddress(target.address):
+			case routedAddress:
 				return server.leaf("", target.address)
 			default:
 				return nil, errors.New("the destination is not routed through this connection")
 			}
 		},
 	}
+}
+
+// issuableName accepts a lowercase DNS host name that is not an address and not
+// under the reserved .invalid domain, which holds the trust probe name.
+func issuableName(name string) bool {
+	if name == "" || len(name) > 253 || strings.HasSuffix(name, ".invalid") || name == "invalid" {
+		return false
+	}
+	if _, err := netip.ParseAddr(name); err == nil {
+		return false
+	}
+	for _, label := range strings.Split(name, ".") {
+		if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
+		for index := 0; index < len(label); index++ {
+			character := label[index]
+			if (character < 'a' || character > 'z') && (character < '0' || character > '9') && character != '-' {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func requestHost(raw string) string {

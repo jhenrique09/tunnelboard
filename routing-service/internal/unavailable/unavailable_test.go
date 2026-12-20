@@ -712,6 +712,43 @@ func TestCloseDoesNotWaitForAnIdleClient(t *testing.T) {
 	}
 }
 
+func TestHTTPSToANameRoutedByNetworkIsAnswered(t *testing.T) {
+	manager, _, _ := newManager(t)
+	manager.Activate(fixtureMetadata(t))
+	result, err := manager.Authority("create")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool := x509.NewCertPool()
+	pool.AppendCertsFromPEM([]byte(result["certificate"].(string)))
+	lease(t, manager, `{"ttl_seconds":30,"locale":"en","https":true,"parked":{"vpn-customer-a":"stopped"}}`)
+	address := manager.Status().Address
+	handshake := func(target, serverName string) error {
+		connection, code := connect(t, address, target, 443)
+		defer connection.Close()
+		if code != socksSucceeded {
+			return errors.New("refused")
+		}
+		client := tls.Client(connection, &tls.Config{RootCAs: pool, ServerName: serverName})
+		return client.Handshake()
+	}
+	// A name the connection routes only through its network: the CONNECT names
+	// the address inside 10.20.0.0/16 and the browser sends the name as SNI.
+	if err := handshake("10.20.4.5", "files.example.com"); err != nil {
+		t.Fatalf("a name reached through a parked network must verify: %v", err)
+	}
+	for _, test := range []struct{ target, serverName string }{
+		{"10.30.4.5", "files.example.com"},            // another connection's network
+		{"10.20.4.5", ProbeName},                      // the reserved probe name
+		{"10.20.4.5", "bad name.example.com"},         // not a host name
+		{"internal.example.org", "files.example.com"}, // a routed name asking for another
+	} {
+		if err := handshake(test.target, test.serverName); err == nil {
+			t.Fatalf("a certificate was issued for %s through %s", test.serverName, test.target)
+		}
+	}
+}
+
 func TestAnUnreadRequestBodyDoesNotTruncateThePage(t *testing.T) {
 	manager, _, _ := newManager(t)
 	manager.Activate(fixtureMetadata(t))
