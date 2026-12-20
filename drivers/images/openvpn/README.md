@@ -11,27 +11,25 @@ template exists to prevent, `SYS_PTRACE` would let a compromised vendor process 
 the agent's memory while a credential is in it, and the tunnel still did not come up.
 
 OpenVPN 2 is one binary that opens `/dev/net/tun` and configures an interface. The
-tunnel needs `NET_ADMIN`; the bundled ICMP diagnostics need `NET_RAW`.
+tunnel needs `NET_ADMIN` and nothing else.
 
 ## What it contains
 
 | Component | Why it is here |
 | --- | --- |
 | `openvpn` | The client, from the distribution's own suite |
-| `nftables` | The transactional default-deny policy |
-| `iproute2` | Interface and route inspection |
-| `ca-certificates` | For a profile that verifies the gateway against public roots |
-| `tini` | Reaps whatever the client leaves behind |
-| agent + contract + plugin wheels | Built offline in the builder stage |
+| plugin wheel | Built offline in the builder stage |
+| shared base | Ubuntu 24.04, `python3`, `tini` (reaps whatever the client leaves behind), `nftables` for the default-deny policy, `iproute2`, `ca-certificates` for profiles that verify the gateway against public roots, `tzdata`, the contract and the agent; see `../base/` |
 
 There is no D-Bus, no compiler, no package cache, no HTTP framework and no database.
 The web application never ships inside a container that holds `NET_ADMIN`.
 
 ## What it needs from the container runtime
 
-- `NET_ADMIN` and `NET_RAW`, with every other capability dropped,
-  `no-new-privileges` on and a read-only root filesystem. `NET_RAW` exists only so
-  the bundled `ping` and `traceroute` diagnostics work inside the container.
+- `NET_ADMIN`, with every other capability dropped, `no-new-privileges` on and a
+  read-only root filesystem. Troubleshooting tools are not in this image; `ping`,
+  `traceroute`, `curl` and the terminal run in the separate diagnostics container
+  (`../diagnostics/`), which holds `NET_RAW` instead.
 - `/dev/net/tun`.
 - One published port: `127.0.0.1:<assigned>:1080/tcp`. Nothing else is exposed, and
   the client's management interface is a Unix socket on the container's own tmpfs
@@ -49,8 +47,8 @@ That works as-is; nothing has to be filled in first. The build passes only the
 overrides `digests.lock` actually sets, and records what it produced so the host can
 tell a driver that was never built from one that is ready.
 
-Pinning the base image digest and the exact package version is available there but
-deliberately not required. For a published image it would be worth the cost; for one
+Pinning the exact package version is available there, and pinning the distribution
+image in `../base/digests.lock`, but neither is required. For a published image it would be worth the cost; for one
 built on the machine that runs it, freezing the base means deliberately building on
 an Ubuntu that no longer carries this week's security fixes.
 

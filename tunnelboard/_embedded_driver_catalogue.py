@@ -11,5 +11,5 @@ directory and never modifies this tracked placeholder.
 try:
     from _tunnelboard_embedded_catalogue import CATALOGUE, SCHEMA_VERSION
 except ImportError:
-    SCHEMA_VERSION = 1
+    SCHEMA_VERSION = 2
     CATALOGUE: dict[str, object] = {}

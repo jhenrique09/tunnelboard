@@ -21,7 +21,8 @@ All commands must be run from the repository root unless stated otherwise.
   Podman installation;
 - Linux container support with `NET_ADMIN` and `/dev/net/tun` for real VPN use;
 - a few GiB of free disk space if you intend to build driver images locally, which
-  is the checkout workflow; packaged desktop releases carry verified image archives.
+  is the checkout workflow; packaged desktop releases carry one verified multi-image
+  archive.
 - Go 1.24 when building a desktop artifact or the native routing service;
 - Windows desktop: the Microsoft Edge WebView2 Evergreen Runtime;
 - Linux desktop: GTK 3, WebKitGTK 4.1, an Ayatana AppIndicator implementation, a
@@ -141,6 +142,15 @@ build never contacts a package index — which is exactly why the contract packa
 allowed no dependency of its own. The runtime stage then installs from that offline
 wheelhouse and keeps no compiler, no package cache and no index access.
 
+Every driver image builds FROM the local shared base `tunnelboard/base`, which holds
+Ubuntu 24.04, the interpreter, the kill-switch tooling, the contract and the agent.
+Each `drivers build` builds that base first; an unchanged base is a cache hit, so it
+costs seconds. A driver is never built while the exact base just verified is missing,
+so the container runtime cannot substitute an image from a registry. The same
+command then builds the diagnostics image, `tunnelboard/diagnostics`, which holds the
+network tools the diagnostics dialog and terminal use; driver images do not carry
+them.
+
 Nothing needs to be filled in first. `drivers/images/<image>/digests.lock` records
 what each build produced, which is how the host tells a driver that was never built
 from one that is ready; its `build_args` are optional overrides for when a build has
@@ -161,6 +171,11 @@ image is rebuilt and the container is recreated:
 .venv/bin/python tunnelboard.py down customer-a
 .venv/bin/python tunnelboard.py up customer-a
 ```
+
+The agent and the contract live in the shared base, so an edit under `drivers/agent/`
+or `drivers/contract/` produces a new base on that build. Every other driver built on
+the previous base is then reported as not matching the trusted build and is rebuilt
+the next time it starts.
 
 The container has to be **recreated**, not restarted: a container that already exists
 keeps the image layers it was created from. `docker restart` therefore keeps running
@@ -367,7 +382,7 @@ npm --prefix web ci
 
 On Windows, replace `.venv/bin/python` with
 `.venv\Scripts\python.exe`. The command builds the Svelte SPA, produces or consumes
-all four driver image archives for the native architecture, generates the immutable
+one multi-image driver archive for the native architecture, generates the immutable
 Python catalogue, compiles TunnelBoard Routing Service v1, downloads only the official
 build-time sing-box release asset after verifying its published checksum, freezes the
 onedir application, runs its safe diagnostic, packages it, and verifies the final

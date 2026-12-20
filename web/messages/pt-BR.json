@@ -197,6 +197,7 @@
   "error_container_exited_before_ready": "O contêiner da VPN parou antes de a conexão ficar pronta. Verifique os logs da conexão.",
   "error_container_removed_while_waiting": "O contêiner da VPN foi removido enquanto a conexão era iniciada.",
   "error_container_restart_loop": "O contêiner da VPN reiniciou repetidamente e não ficou pronto. Verifique os logs da conexão.",
+  "error_diagnostics_image_unavailable": "As ferramentas de diagnóstico não estão preparadas nesta máquina. Reinicie a conexão para prepará-las e abra o diagnóstico novamente.",
   "error_socks_not_ready": "O contêiner da VPN está em execução, mas o endpoint SOCKS5 local na porta {port} não ficou acessível.",
   "error_endpoint_unresolved": "Não foi possível resolver o endereço do gateway da VPN {host}. Verifique o DNS ou a conexão de rede.",
   "error_runtime_unavailable": "O motor de contêineres não está disponível.",

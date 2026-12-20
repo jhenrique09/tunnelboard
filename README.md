@@ -81,7 +81,11 @@ read them; [CONTRIBUTING.md](CONTRIBUTING.md) explains how to work around that.
 - VPN profiles, certificates, private keys, local configuration, generated runtime
   artifacts, and databases stay outside Git.
 - Driver images are built locally or embedded in a verified desktop artifact. They are
-  never pulled as a startup fallback or published by this project.
+  never pulled as a startup fallback or published by this project. A desktop artifact
+  carries every driver image and the diagnostics image in one multi-image archive;
+  the explicit start or creation action that needs an image imports the whole
+  archive at once and verifies every image ID it contains before trusting any of
+  them.
 - The local web application listens on loopback only. The pywebview desktop process
   imports no HTTP application framework and exposes no API listener.
 - Privileged TUN operations go through TunnelBoard Routing Service v1: launchd on
@@ -240,6 +244,13 @@ python3 tunnelboard.py drivers build azure
 python3 tunnelboard.py drivers build pangolin
 ```
 
+Every driver image builds FROM the local shared base `tunnelboard/base` (Ubuntu 24.04
+with the agent), which each `drivers build` builds or reuses first. A driver is
+trusted only while it was built on the base this machine currently trusts, and no
+build lets the container runtime fetch the base from a registry. Each `drivers build`
+also builds the diagnostics image `tunnelboard/diagnostics` on the same base; a
+start or creation builds it too when it is missing, never the diagnostics dialog.
+
 Build the SPA and run the loopback web application:
 
 ```bash
@@ -271,8 +282,11 @@ then select **Check TCP port**. Results distinguish access through the VPN SOCKS
 endpoint from access through host routing and report observed outbound evidence
 when available. A successful TCP connection does not validate database credentials,
 an Oracle service name, or subsequent SCAN redirects; redirected listener IPs must
-also have VPN routes. Advanced ping and traceroute run inside the container and do
-not test host ICMP through SOCKS5.
+also have VPN routes. Advanced ping, traceroute, curl and the terminal run in a
+short-lived diagnostics container that shares only the VPN container's network, so
+they reach what the tunnel reaches, through its kill switch; they do not test host
+ICMP through SOCKS5. See `drivers/images/diagnostics/README.md`, which also lists
+the manual checks for this path.
 
 Routing Service 17 or newer rejects startup when an existing TUN or controller
 belongs to an unsupervised process. It also reports an unexpected sing-box exit as
@@ -483,9 +497,9 @@ with a release version. For example:
 gh workflow run desktop-release.yml --ref main -f version=1.2.3
 ```
 
-The manually started release workflow verifies
-embedded driver archives by size, SHA-256, platform, reference, and
-loaded image ID, signs Windows payloads, MSI, Setup, and Fedora RPM packages, attests
+The manually started release workflow verifies the
+embedded multi-image driver archive by size and SHA-256, and every image in it by
+platform, reference, and loaded image ID, signs Windows payloads, MSI, Setup, and Fedora RPM packages, attests
 Linux TAR.GZ, DEB, and RPM artifacts, and publishes the verified matrix as durable
 GitHub Release assets. macOS signing and notarization remain outside this delivery.
 Normal releases are started manually from `main` with a strict SemVer input; after

@@ -11,6 +11,7 @@ application out of a privileged container.
 from __future__ import annotations
 
 import json
+import re
 import tomllib
 import unittest
 from pathlib import Path
@@ -308,11 +309,16 @@ class DependencyDirectionTest(unittest.TestCase):
                 with self.subTest(image=dockerfile.parent.name, forbidden=name):
                     self.assertNotIn(name, source)
 
-    def test_driver_images_include_runtime_diagnostic_tools(self):
-        for dockerfile in sorted((ROOT / "drivers/images").glob("*/Dockerfile")):
+    def test_driver_images_carry_no_troubleshooting_tools(self):
+        # The tools live in the diagnostics image, which runs beside the driver.
+        for kind in ("openvpn", "fortinet", "pangolin", "azure"):
+            dockerfile = ROOT / "drivers/images" / kind / "Dockerfile"
             runtime = dockerfile.read_text(encoding="utf-8").split(
                 " AS runtime", 1
             )[1]
+            installs = " ".join(
+                re.findall(r"apt-get install[^&;]*?(?:;|&&|$)", runtime, re.S)
+            )
             for package in (
                 "bash",
                 "curl",
@@ -320,11 +326,10 @@ class DependencyDirectionTest(unittest.TestCase):
                 "iputils-ping",
                 "netcat-openbsd",
                 "traceroute",
-                "tzdata",
                 "wget",
             ):
                 with self.subTest(image=dockerfile.parent.name, package=package):
-                    self.assertIn(package, runtime)
+                    self.assertNotRegex(installs, rf"(?<![\w.-]){re.escape(package)}(?![\w.-])")
 
     def test_fortinet_wheel_installs_the_private_pinentry_helper(self):
         manifest = tomllib.loads(
@@ -337,8 +342,11 @@ class DependencyDirectionTest(unittest.TestCase):
             "tunnelboard_tunnel_fortinet.pinentry:main",
         )
 
-    def test_openvpn_images_share_the_same_runtime_envelope(self):
-        common = (
+    def test_the_shared_base_carries_the_common_runtime_envelope(self):
+        source = (ROOT / "drivers/images/base/Dockerfile").read_text(encoding="utf-8")
+        runtime = source.split(" AS runtime", 1)[1]
+        for requirement in (
+            "ARG BASE_REF=ubuntu:24.04",
             "PIP_NO_INDEX=1",
             "PYTHONDONTWRITEBYTECODE=1",
             "ca-certificates",
@@ -346,23 +354,94 @@ class DependencyDirectionTest(unittest.TestCase):
             "nftables",
             "python3",
             "tini",
+            "tzdata",
+            "COPY --from=builder /pyroot /",
             "mkdir -p /tunnelboard/config /run/tunnelboard",
             "chmod 700 /run/tunnelboard",
             'app.tunnelboard.driver.contract="1"',
             'app.tunnelboard.driver.publishable="false"',
-            'ENTRYPOINT ["/usr/bin/tini", "--", "tunnelboard-driver"]',
-            'CMD ["serve", "--config", "/tunnelboard/config/driver.json"]',
-            "HEALTHCHECK --interval=10s --timeout=5s --start-period=30s --retries=3",
-            'CMD ["tunnelboard-driver", "health"]',
+        ):
+            with self.subTest(requirement=requirement):
+                self.assertIn(requirement, source if requirement.startswith("ARG") else runtime)
+        # The base installs the contract and the agent, and nothing vendor-specific.
+        self.assertIn("COPY contract /src/contract", source)
+        self.assertIn("COPY agent /src/agent", source)
+        for forbidden in ("plugins/", "openvpn", "openfortivpn", "ppp", "pangolin"):
+            with self.subTest(forbidden=forbidden):
+                self.assertNotIn(forbidden, runtime.lower())
+        self.assertNotIn("ENTRYPOINT", source)
+
+    def test_every_driver_stage_builds_from_the_verified_local_base(self):
+        lock = json.loads(
+            (ROOT / "drivers/images/base/digests.lock").read_text(encoding="utf-8")
         )
-        for kind in ("openvpn", "azure"):
-            source = (
-                ROOT / "drivers/images" / kind / "Dockerfile"
-            ).read_text(encoding="utf-8")
-            runtime = source.split(" AS runtime", 1)[1]
-            for requirement in common:
-                with self.subTest(image=kind, requirement=requirement):
+        self.assertEqual(lock["kind"], "base")
+        self.assertIn("BASE_REF", lock["build_args"])
+        for kind in ("openvpn", "fortinet", "pangolin", "azure"):
+            image = ROOT / "drivers/images" / kind
+            source = (image / "Dockerfile").read_text(encoding="utf-8")
+            with self.subTest(image=kind):
+                self.assertIn("ARG TUNNELBOARD_BASE=tunnelboard/base:1", source)
+                stages = re.findall(r"^FROM\s+(\S+)", source, re.M)
+                self.assertEqual(stages, ["${TUNNELBOARD_BASE}", "${TUNNELBOARD_BASE}"])
+                self.assertNotIn("BASE_REF", source)
+                self.assertNotIn(
+                    "BASE_REF",
+                    json.loads((image / "digests.lock").read_text(encoding="utf-8"))[
+                        "build_args"
+                    ],
+                )
+                # The contract and the agent come from the base, never again.
+                self.assertNotIn("COPY contract", source)
+                self.assertNotIn("COPY agent", source)
+                runtime = source.split(" AS runtime", 1)[1]
+                for requirement in (
+                    'app.tunnelboard.image.role="driver"',
+                    f'app.tunnelboard.driver.kind="{kind}"',
+                    'ENTRYPOINT ["/usr/bin/tini", "--", "tunnelboard-driver"]',
+                    'CMD ["serve", "--config", "/tunnelboard/config/driver.json"]',
+                    "HEALTHCHECK --interval=10s --timeout=5s --start-period=30s --retries=3",
+                    'CMD ["tunnelboard-driver", "health"]',
+                ):
                     self.assertIn(requirement, runtime)
+
+    def test_the_diagnostics_image_holds_tools_and_no_tunnel(self):
+        image = ROOT / "drivers/images/diagnostics"
+        source = (image / "Dockerfile").read_text(encoding="utf-8")
+        lock = json.loads((image / "digests.lock").read_text(encoding="utf-8"))
+        self.assertEqual(lock["kind"], "diagnostics")
+        self.assertEqual(lock["build_args"], {})
+        self.assertIn("ARG TUNNELBOARD_BASE=tunnelboard/base:1", source)
+        self.assertEqual(re.findall(r"^FROM\s+(\S+)", source, re.M), ["${TUNNELBOARD_BASE}"])
+        for package in (
+            "bash",
+            "curl",
+            "dnsutils",
+            "iputils-ping",
+            "netcat-openbsd",
+            "traceroute",
+            "wget",
+        ):
+            with self.subTest(package=package):
+                self.assertIn(package, source)
+        self.assertIn('app.tunnelboard.image.role="diagnostics"', source)
+        # No VPN client, no plugin, nothing that starts the agent or reaches its
+        # configuration: the host always names the tool it runs.
+        lowered = source.lower()
+        for forbidden in (
+            "openvpn",
+            "openfortivpn",
+            " ppp",
+            "pangolin",
+            "plugins/",
+            "copy ",
+            "entrypoint",
+            "healthcheck",
+            "tunnelboard-driver",
+            "volume",
+        ):
+            with self.subTest(forbidden=forbidden):
+                self.assertNotIn(forbidden, lowered)
 
     def test_azure_image_enlarges_every_entra_credential_buffer(self):
         image = ROOT / "drivers/images/azure"

@@ -19,12 +19,21 @@ import re
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Callable, Mapping
+from typing import Any, Callable, Mapping, Protocol
 
 from tunnelboard_tunnel_contract import CONTRACT_VERSION, AuthMethod
 
 from .errors import TunnelBoardError
-from .images import ImageRecordStore, ImageTrust, inspect_image_id, verify
+from .images import (
+    BASE_IMAGE_KIND,
+    DIAGNOSTICS_IMAGE_KIND,
+    ImageRecordStore,
+    ImageTrust,
+    inspect_image_id,
+    inspect_image_layers,
+    layers_fingerprint,
+    verify,
+)
 from .runtime import RuntimeAdapter
 
 
@@ -34,6 +43,10 @@ IMAGES_ROOT = DRIVERS_ROOT / "images"
 LOCAL_IMAGE_PREFIX = "tunnelboard"
 DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 BUILD_ARG_VALUE_RE = re.compile(r"^[A-Za-z0-9@:/._+-]{1,512}$")
+# The build argument that names the shared base. The host always sets it to the
+# local base reference it has just verified, so no lock file may override it.
+BASE_BUILD_ARG = "TUNNELBOARD_BASE"
+RESERVED_BUILD_ARGS = frozenset({BASE_BUILD_ARG})
 
 
 @dataclass(frozen=True)
@@ -60,8 +73,9 @@ class DriverDescriptor:
     contract_version: str = CONTRACT_VERSION
     # Container requirements, documented per driver as the image contract demands.
     # They are rendered into Compose rather than granted broadly, so no driver ends
-    # up privileged because another one needed something.
-    capabilities_added: tuple[str, ...] = ("NET_ADMIN", "NET_RAW")
+    # up privileged because another one needed something. NET_RAW is not among
+    # them: only the separate diagnostics container needs it, for ICMP.
+    capabilities_added: tuple[str, ...] = ("NET_ADMIN",)
     devices: tuple[str, ...] = ()
     device_cgroup_rules: tuple[str, ...] = ()
     # Persist only vendor session state that is explicitly reviewed. Compose uses
@@ -150,7 +164,7 @@ DRIVERS: tuple[DriverDescriptor, ...] = (
         # No image ships /dev/ppp and the runtime denies the major even once the
         # node exists, so the driver creates the node with MKNOD and the operator
         # grants the device cgroup rule. Neither is privileged mode.
-        capabilities_added=("NET_ADMIN", "NET_RAW", "MKNOD"),
+        capabilities_added=("NET_ADMIN", "MKNOD"),
         device_cgroup_rules=("c 108:* rmw",),
     ),
     DriverDescriptor(
@@ -187,6 +201,9 @@ DRIVERS_BY_KIND: dict[str, DriverDescriptor] = {
 }
 DEFAULT_DRIVER = "openvpn"
 SUPPORTED_DRIVERS: tuple[str, ...] = tuple(driver.kind for driver in DRIVERS)
+# Every image a packaged release carries and records. The base is not listed: its
+# layers travel inside the others and it is never started.
+RELEASE_IMAGE_KINDS: tuple[str, ...] = (*SUPPORTED_DRIVERS, DIAGNOSTICS_IMAGE_KIND)
 
 
 def resolve_driver_kind(value: str | None) -> str:
@@ -254,12 +271,63 @@ class ImageRecord:
 ImagePins = ImageRecord
 
 
+class LocalImage(Protocol):
+    """Anything built from one directory under `drivers/images/`."""
+
+    @property
+    def kind(self) -> str: ...
+
+    @property
+    def image_path(self) -> Path | None: ...
+
+    @property
+    def contract_version(self) -> str: ...
+
+
+@dataclass(frozen=True)
+class SupportImage:
+    """A local image that is not a driver: built here, never started as a tunnel."""
+
+    kind: str
+    image_directory: str
+    contract_version: str = CONTRACT_VERSION
+
+    @property
+    def image_path(self) -> Path:
+        return IMAGES_ROOT / self.image_directory
+
+
+# Every driver runtime stage builds FROM this image. It carries the distribution,
+# the interpreter, the kill-switch tooling, the contract and the agent once.
+BASE_IMAGE = SupportImage(BASE_IMAGE_KIND, "base")
+# The operator's network tools. Built on the same base, together with the driver
+# images, and run beside a connected driver rather than inside it.
+DIAGNOSTICS_IMAGE = SupportImage(DIAGNOSTICS_IMAGE_KIND, "diagnostics")
+
+
+@dataclass(frozen=True)
+class BaseImage:
+    """The base image as it was verified immediately after its build."""
+
+    reference: str
+    image_id: str
+    layers: tuple[str, ...]
+
+
 def local_image_reference(kind: str) -> str:
     """The tag a locally built driver image carries. Never a registry reference."""
     return f"{LOCAL_IMAGE_PREFIX}/{kind}:{CONTRACT_VERSION}"
 
 
-def read_pins(driver: DriverDescriptor) -> ImageRecord:
+def base_image_reference() -> str:
+    return local_image_reference(BASE_IMAGE.kind)
+
+
+def diagnostics_image_reference() -> str:
+    return local_image_reference(DIAGNOSTICS_IMAGE.kind)
+
+
+def read_pins(driver: LocalImage) -> ImageRecord:
     path = driver.image_path
     if path is None:
         raise TunnelBoardError(f"{driver.kind} does not build a local image")
@@ -274,6 +342,10 @@ def read_pins(driver: DriverDescriptor) -> ImageRecord:
     if not isinstance(build_args, dict):
         raise TunnelBoardError(f"{lock}: build_args must be a JSON object")
     for name, value in build_args.items():
+        if name in RESERVED_BUILD_ARGS:
+            raise TunnelBoardError(
+                f"{lock}: build argument {name} is set by TunnelBoard and cannot be overridden"
+            )
         if value and not BUILD_ARG_VALUE_RE.fullmatch(str(value)):
             raise TunnelBoardError(f"{lock}: build argument {name} has an unsupported value")
     platforms = document.get("platforms", [])
@@ -287,16 +359,18 @@ def read_pins(driver: DriverDescriptor) -> ImageRecord:
 
 
 def build_command(
-    driver: DriverDescriptor,
+    driver: LocalImage,
     runtime: RuntimeAdapter,
     record: ImageRecord,
     *,
     platform: str | None = None,
+    base: BaseImage | None = None,
 ) -> list[str]:
     """Render the local image build. Argument array, never a shell string.
 
     Only build arguments the operator actually set are passed; the rest are left to
-    the Dockerfile defaults.
+    the Dockerfile defaults. An image built on the shared base is always told which
+    base to use, and that reference is the one just verified by content ID.
     """
     if driver.image_path is None:
         raise TunnelBoardError(f"{driver.kind} does not build a local image")
@@ -311,48 +385,128 @@ def build_command(
     if platform:
         command.extend(["--platform", platform])
     for name in sorted(record.build_args):
+        if name in RESERVED_BUILD_ARGS:
+            raise TunnelBoardError(f"build argument {name} cannot be overridden")
         value = record.build_args[name]
         if value:
             command.extend(["--build-arg", f"{name}={value}"])
+    if base is not None:
+        command.extend(["--build-arg", f"{BASE_BUILD_ARG}={base.reference}"])
+        if runtime.kind == "podman":
+            # Every FROM in an image built on the base names the base, so Podman can
+            # be told outright never to consult a registry for it. Docker has no such
+            # switch; there the presence check before the build and the layer check
+            # after it are what keep a registry image out.
+            command.append("--pull=never")
     command.append(str(DRIVERS_ROOT))
     return command
 
 
-def build_local_image(
-    driver: DriverDescriptor,
+def _build_failure(result) -> TunnelBoardError:
+    return TunnelBoardError((result.stderr or result.stdout or "the image build failed").strip())
+
+
+def build_base_image(
     runtime: RuntimeAdapter,
     runner,
     *,
     platform: str | None = None,
     probe=None,
+    layers=None,
     store: ImageRecordStore | None = None,
+) -> BaseImage:
+    """Build the shared base and record the content ID it produced.
+
+    Every driver build runs this first. The runtime's build cache makes an unchanged
+    base a cache hit with the same layers, so the drivers already built on it stay
+    trusted even when build attestations give the rebuilt base a new image ID; a
+    changed base has different layers, and every driver built on the old one is
+    rebuilt the next time it is needed.
+    """
+    record = read_pins(BASE_IMAGE)
+    result = runner(build_command(BASE_IMAGE, runtime, record, platform=platform))
+    if result.returncode != 0:
+        raise _build_failure(result)
+    reference = base_image_reference()
+    inspect = probe or (lambda value: inspect_image_id(runtime, runner, value))
+    read_layers = layers or (lambda value: inspect_image_layers(runtime, runner, value))
+    image_id = inspect(reference)
+    base_layers = read_layers(reference) if image_id is not None else None
+    if image_id is None or not base_layers:
+        raise TunnelBoardError(
+            f"the build reported success but {reference} is not present in this runtime"
+        )
+    if store is not None:
+        store.record(BASE_IMAGE.kind, image_id, layers=layers_fingerprint(base_layers))
+    return BaseImage(reference, image_id, tuple(base_layers))
+
+
+def build_local_image(
+    driver: LocalImage,
+    runtime: RuntimeAdapter,
+    runner,
+    *,
+    platform: str | None = None,
+    probe=None,
+    layers=None,
+    store: ImageRecordStore | None = None,
+    base: BaseImage | None = None,
 ) -> str:
-    """Build the image locally and record what it produced.
+    """Build the image locally on the verified shared base and record what it produced.
 
     The image is built here and never pulled or pushed, because it is not published.
     Version pinning is left to the operator: `digests.lock` can override any build
     argument, and an image built without overrides simply tracks upstream, which is
     the safer default for something rebuilt on demand on the machine that runs it.
+
+    The base is built (or, when the caller already built it, re-verified) first.
+    A container runtime resolves a FROM reference it does not have locally from a
+    registry, so this refuses to start the driver build unless exactly the base just
+    verified is present, and afterwards refuses to record a driver whose layers do
+    not begin with that base's layers.
     """
     if driver.image_path is None:
         raise TunnelBoardError(f"{driver.kind} uses a published image and is not built here")
     record = read_pins(driver)
-    result = runner(build_command(driver, runtime, record, platform=platform))
-    if result.returncode != 0:
-        raise TunnelBoardError(
-            (result.stderr or result.stdout or "the image build failed").strip()
-        )
-    reference = local_image_reference(driver.kind)
     inspect = probe or (lambda reference: inspect_image_id(runtime, runner, reference))
+    read_layers = layers or (lambda reference: inspect_image_layers(runtime, runner, reference))
+    if base is None:
+        base = build_base_image(
+            runtime,
+            runner,
+            platform=platform,
+            probe=inspect,
+            layers=read_layers,
+            store=store,
+        )
+    present_base = inspect(base.reference)
+    if present_base != base.image_id:
+        # Missing or replaced since it was verified. Building now would let the
+        # runtime resolve the reference from a registry or use someone else's image.
+        raise TunnelBoardError(
+            f"the base image {base.reference} is missing or is not the one TunnelBoard "
+            "built; refusing to build a driver on it"
+        )
+    result = runner(build_command(driver, runtime, record, platform=platform, base=base))
+    if result.returncode != 0:
+        raise _build_failure(result)
+    reference = local_image_reference(driver.kind)
     digest = inspect(reference)
     if digest is None:
         raise TunnelBoardError(
             f"the build reported success but {reference} is not present in this runtime"
         )
+    driver_layers = read_layers(reference)
+    if not driver_layers or tuple(driver_layers[: len(base.layers)]) != base.layers:
+        raise TunnelBoardError(
+            f"{reference} was not built on the verified base image {base.reference}; "
+            "it will not be trusted"
+        )
     if store is not None:
-        # The ID of what was just built. Every later check compares against it, so
-        # an image wearing this tag that we did not build is never started.
-        store.record(driver.kind, digest)
+        # The ID of what was just built, and the layers of the base under it. Every
+        # later check compares against both, so an image wearing this tag that we did
+        # not build, or one built on another base, is never started.
+        store.record(driver.kind, digest, base_layers=layers_fingerprint(base.layers))
     return digest
 
 

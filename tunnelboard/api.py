@@ -565,7 +565,15 @@ def create_app(
         try:
             process = domain.open_shell(client)
         except (OSError, TunnelBoardError) as error:
-            await websocket.send_text(f"Could not open the container shell: {error}\n")
+            localized = getattr(domain, "operator_text", None)
+            text = (
+                localized(error, accept_language=websocket.headers.get("accept-language"))
+                if localized is not None
+                else None
+            )
+            await websocket.send_text(
+                f"{text}\n" if text else f"Could not open the container shell: {error}\n"
+            )
             await websocket.close(code=1011)
             return
 

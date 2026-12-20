@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import re
+import secrets
 import subprocess
 import threading
 import time
@@ -18,6 +19,7 @@ from typing import Callable, Mapping, Sequence
 from tunnelboard_tunnel_contract import Observation, TunnelState
 
 from .core import (
+    CONTAINER_RESOLV_CONF_NAME,
     Client,
     Settings,
     driver_state_volume_name,
@@ -27,13 +29,16 @@ from .core import (
 from .errors import TunnelBoardError
 from .localization import Message
 from .images import (
+    DIAGNOSTICS_IMAGE_KIND,
     ContainerIdentity,
     expected_image_id,
     identify_container,
+    inspect_image_id,
     record_store,
     verify,
 )
 from .runtime import (
+    DIAGNOSTIC_NAME_PREFIX,
     RuntimeAdapter,
     RuntimeAvailability,
     inspect_runtime_availability,
@@ -303,12 +308,15 @@ class ContainerService:
 
     def stop(self, settings: Settings, client: Client) -> None:
         self._invalidate_socks_probe(client)
+        self.remove_diagnostic_containers(settings, client)
         self._compose_action(settings, client, ["stop"])
 
     def restart(self, settings: Settings, client: Client) -> None:
         self._invalidate_socks_probe(client)
         self._require_trusted_image(settings, client)
         self.profile_preparer(settings, client)
+        # Recreating the driver replaces the network namespace they joined.
+        self.remove_diagnostic_containers(settings, client)
         self._compose_action(
             settings,
             client,
@@ -461,6 +469,7 @@ class ContainerService:
         """
 
         self._invalidate_socks_probe(client)
+        self.remove_diagnostic_containers(settings, client)
         runtime = self.runtime_resolver(settings.container_runtime)
         name = f"tunnelboard-{client.name}"
         result = self.runner(runtime.stop_command(name))
@@ -477,6 +486,7 @@ class ContainerService:
             return
         for client in selected:
             self._invalidate_socks_probe(client)
+            self.remove_diagnostic_containers(settings, client)
         runtime = self.runtime_resolver(settings.container_runtime)
         names = tuple(f"tunnelboard-{client.name}" for client in selected)
         result = self.runner(runtime.stop_many_command(names))
@@ -517,6 +527,140 @@ class ContainerService:
                 f"VPN containers did not stop within {timeout:.0f} seconds: {names}"
             )
 
+    # ------------------------------------------------------------ diagnostics
+
+    def diagnostics_image_id(self, settings: Settings, runtime: RuntimeAdapter) -> str:
+        """The content ID of the diagnostics image, verified like a driver image.
+
+        A packaged release trusts only the ID its embedded catalogue names; a
+        checkout trusts only the ID it recorded building, on the base it trusts now.
+        Nothing is built or imported here: that belongs to an explicit start or
+        creation, so a missing image sends the operator there.
+        """
+        from .drivers import diagnostics_image_reference
+
+        reference = diagnostics_image_reference()
+        if self.release_image_ids is not None:
+            expected = expected_image_id(
+                DIAGNOSTICS_IMAGE_KIND,
+                record_store(settings.source.parent),
+                self.release_image_ids,
+            )
+            present = inspect_image_id(runtime, self.runner, reference)
+            image_id = expected if expected is not None and present == expected else None
+        else:
+            trust = verify(
+                DIAGNOSTICS_IMAGE_KIND,
+                reference,
+                record_store(settings.source.parent),
+                runtime,
+                self.runner,
+            )
+            image_id = trust.image_id if trust.trusted else None
+        if image_id is None:
+            raise TunnelBoardError(
+                f"{reference} is missing or is not the image TunnelBoard prepared; "
+                "restart the connection to prepare it",
+                operator_message=Message("error.diagnostics_image_unavailable", {}),
+            )
+        return image_id
+
+    def _diagnostic_resolver(self, settings: Settings, client: Client) -> Path | None:
+        """The client's generated resolver file, if it is a plain file."""
+        path = (
+            settings.source.parent
+            / "generated"
+            / "clients"
+            / client.name
+            / CONTAINER_RESOLV_CONF_NAME
+        )
+        if path.is_symlink() or not path.is_file():
+            return None
+        return path.resolve()
+
+    def diagnostic_command(
+        self,
+        settings: Settings,
+        client: Client,
+        command: Sequence[str],
+        *,
+        interactive: bool = False,
+    ) -> tuple[list[str], str]:
+        """Render one diagnostics container run, and the name it will carry.
+
+        Refused unless the driver container is running and identified as ours, and
+        unless the diagnostics image passes the same verification as a driver image.
+        """
+        runtime = self.runtime_resolver(settings.container_runtime)
+        if not self.is_running(settings, client):
+            raise TunnelBoardError(
+                "diagnostics are available only while the container is running"
+            )
+        identity = self.identify(settings, client, runtime)
+        if not identity.ours:
+            raise TunnelBoardError(
+                identity.reason or "the container identity could not be verified"
+            )
+        image_id = self.diagnostics_image_id(settings, runtime)
+        name = f"{DIAGNOSTIC_NAME_PREFIX}{client.name}-{secrets.token_hex(4)}"
+        arguments = runtime.diagnostic_run_command(
+            network_container=f"tunnelboard-{client.name}",
+            image=image_id,
+            name=name,
+            label=client.name,
+            command=command,
+            interactive=interactive,
+            resolver=self._diagnostic_resolver(settings, client),
+        )
+        return arguments, name
+
+    def remove_diagnostic_container(self, settings: Settings, name: str) -> None:
+        """Remove one diagnostics container by its exact name, if it is still there.
+
+        Runs after every tool, so a timed-out tool or a closed terminal never
+        leaves a container behind. A container that already removed itself is the
+        normal case and not an error.
+        """
+        if not name.startswith(DIAGNOSTIC_NAME_PREFIX):
+            return
+        try:
+            runtime = self.runtime_resolver(settings.container_runtime)
+            self.runner(runtime.force_remove_command(name))
+        except (OSError, TunnelBoardError):
+            pass
+
+    def remove_diagnostic_containers(
+        self, settings: Settings, client: Client | None = None
+    ) -> tuple[str, ...]:
+        """Remove leftover diagnostics containers for one client, or for all.
+
+        Best effort by design: it runs before a driver is stopped or removed and at
+        application startup, and none of those should fail because a listing did.
+        Only containers that carry the diagnostics label and the diagnostics name
+        prefix are removed.
+        """
+        try:
+            runtime = self.runtime_resolver(settings.container_runtime)
+            listed = self.runner(
+                runtime.diagnostic_list_command(client.name if client else None)
+            )
+        except (OSError, TunnelBoardError):
+            return ()
+        if listed.returncode != 0:
+            return ()
+        prefix = DIAGNOSTIC_NAME_PREFIX + (f"{client.name}-" if client else "")
+        names = tuple(
+            name
+            for name in (line.strip() for line in (listed.stdout or "").splitlines())
+            if name.startswith(prefix)
+        )
+        if names:
+            try:
+                self.runner(runtime.force_remove_many_command(names))
+            except (OSError, TunnelBoardError):
+                return ()
+        return names
+
     def remove(
         self, settings: Settings, client: Client, *, purge_state: bool = False
     ) -> None:
@@ -532,6 +676,7 @@ class ContainerService:
         reserved for deleting the VPN registration itself.
         """
         self._invalidate_socks_probe(client)
+        self.remove_diagnostic_containers(settings, client)
         runtime = self.runtime_resolver(settings.container_runtime)
         name = f"tunnelboard-{client.name}"
         identity = self.identify(settings, client, runtime)

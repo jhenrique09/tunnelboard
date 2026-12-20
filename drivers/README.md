@@ -27,6 +27,40 @@ The direction is one-way and it is the point of the split:
 
 ## Images
 
+Every driver image builds FROM one local image, `tunnelboard/base`
+(`images/base/`). It carries the distribution, `python3`, `tini`, `tzdata`,
+`ca-certificates`, `nftables`, `iproute2`, the contract and the agent; a driver image
+adds only its vendor client and its plugin. Both stages of every driver Dockerfile
+build FROM that base, so a client compiled in the builder links against exactly the
+libraries the runtime stage loads. The host builds the base first, records its content
+ID, refuses to build a driver unless exactly that base is present, and trusts a
+driver only while it was built on the base it currently trusts. See
+`images/base/README.md`.
+
+### Why Ubuntu 24.04
+
+Before the base existed, `openvpn` and `azure` ran on Ubuntu 24.04 and `fortinet` and
+`pangolin` on Debian 12 slim. The candidates for the one distribution were Ubuntu
+24.04 and the current Debian stable slim (13). Measured on 2026-12-20 for
+`linux/arm64`, from the distributions' own suites:
+
+| Evidence | Ubuntu 24.04 | Debian 13 slim |
+| --- | --- | --- |
+| OpenVPN 2.6 package (`openvpn` driver) | 2.6.19, the version already in use | 2.6.14 |
+| `ppp` for `openfortivpn` 1.23.1 | 2.4.9, the series it was validated with | 2.5.2, a new major series |
+| Pangolin CLI 0.15.1 C library needs | none: a statically linked Go binary | none |
+| Azure patched OpenVPN 2.7.6 build | builds and links against `libssl3t64` 3.0.13 | builds; OpenSSL 3.5 |
+| Python for the agent (needs 3.11 or newer) | 3.12.3 | 3.13.5 |
+| glibc | 2.39 | 2.41 |
+| Built base image, compressed export | 44.7 MB | 46.5 MB |
+| Built base image, reported size | 209.8 MB | 211.6 MB |
+
+Ubuntu 24.04 keeps both live-validated OpenVPN images on the exact suite they were
+validated on, keeps `pppd` on the 2.4 series `openfortivpn` was validated with, and is
+marginally smaller. Debian 13 would have moved `pppd` to 2.5 and downgraded the
+OpenVPN package, with no measured benefit to offset an unvalidated Fortinet path.
+`fortinet` and `pangolin` move from Python 3.11 to 3.12, which the agent supports.
+
 | Driver | Client | Auth methods | Image |
 | --- | --- | --- | --- |
 | `openvpn` | OpenVPN 2, over the client's own management interface | password, certificate, otp | `images/openvpn/` |
@@ -57,8 +91,31 @@ None of these images is published. They are built locally with `python3 tunnelbo
 <kind>`, which works with no preparation: `digests.lock` records what the build
 produced, so the host can report an image that was never built rather than failing at
 start time, and its `build_args` are optional overrides for when a build has to be
-reproduced exactly. See each image's README for what it contains and what it needs
-from the container runtime.
+reproduced exactly. The same command builds the shared base first and the
+diagnostics image after the driver; an unchanged base is a cache hit with the same
+layers, while a changed one makes every image built on the previous base stale until
+it is rebuilt. See each image's README for what it
+contains and what it needs from the container runtime.
+
+A packaged desktop release carries every driver image and the diagnostics image in
+one multi-image archive (`docker image save` of all references, or Podman's
+`--multi-image-archive` with `docker-archive`), so the base layers are stored once.
+Its embedded catalogue (schema version 2) lists each image's reference, platform and
+expected content ID and one shared archive record with its size and SHA-256. The
+archive is imported only by the explicit start or creation action that needs a
+driver image, it imports all images at once, and every image ID is verified after
+the load before any of them is recorded as trusted.
+
+### Diagnostics image
+
+`tunnelboard/diagnostics` (`images/diagnostics/`) is the third kind of local image:
+built FROM the same base, together with the driver images and trusted the same way,
+but never a tunnel. It holds the operator's network tools (`curl`, `dig`, `ping`,
+`traceroute`, `nc`, `wget`, `bash`) and no VPN client, plugin or entry point. The
+host runs it per tool as a throwaway container in the driver's network namespace, with
+only `NET_RAW`, a read-only root and no access to the driver's files, so it reaches
+exactly what the tunnel reaches, through the same kill switch. See
+`images/diagnostics/README.md`.
 
 After an interactive challenge has been presented, any later failure exits cleanly
 instead of activating Compose's restart policy. The authorized material exists only

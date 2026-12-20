@@ -197,6 +197,7 @@
   "error_container_exited_before_ready": "The VPN container stopped before the connection was ready. Check the connection logs.",
   "error_container_removed_while_waiting": "The VPN container was removed while the connection was starting.",
   "error_container_restart_loop": "The VPN container kept restarting and did not become ready. Check the connection logs.",
+  "error_diagnostics_image_unavailable": "The diagnostics tools are not prepared on this machine. Restart the connection to prepare them, then open diagnostics again.",
   "error_socks_not_ready": "The VPN container is running, but its local SOCKS5 endpoint on port {port} did not become reachable.",
   "error_endpoint_unresolved": "The VPN gateway address {host} could not be resolved. Check DNS or the network connection.",
   "error_runtime_unavailable": "The container engine is unavailable.",

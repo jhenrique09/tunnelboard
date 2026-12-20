@@ -1,7 +1,10 @@
 # TunnelBoard tunnel driver image: Fortinet SSL VPN through openfortivpn.
 #
-# Build context is `drivers/`. It builds as-is; every version below can be
-# overridden from `digests.lock` when a build has to be reproduced exactly.
+# Build context is `drivers/`. Both stages build FROM the local shared base, so
+# openfortivpn is compiled against exactly the libraries the runtime stage loads,
+# and the contract and agent come from that base. It builds as-is; every version
+# below can be overridden from `digests.lock` when a build has to be reproduced
+# exactly.
 #
 # openfortivpn is built from a pinned tag rather than installed from a distribution,
 # because `--saml-login` landed in 1.22 and the versions the distributions ship are
@@ -9,10 +12,13 @@
 # `--cookie-on-stdin`. This was measured, not assumed; it comes from a retired
 # `openfortivpn` spike.
 
-ARG BASE_REF=debian:bookworm-slim
+# The local shared base, never a registry reference. The host passes it explicitly
+# after verifying that exactly the base it built is present, and refuses to build
+# this image otherwise; see `drivers/images/base/`.
+ARG TUNNELBOARD_BASE=tunnelboard/base:1
 
 # --------------------------------------------------------------------- builder
-FROM ${BASE_REF} AS builder
+FROM ${TUNNELBOARD_BASE} AS builder
 
 ARG OPENFORTIVPN_VERSION=1.23.1
 # Optional. GitHub's auto-generated tag archives are not guaranteed byte-stable
@@ -26,7 +32,7 @@ ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update \
  && apt-get install --yes --no-install-recommends \
       autoconf automake build-essential ca-certificates curl libssl-dev patch \
-      pkg-config python3-pip python3-setuptools python3-venv python3-wheel \
+      pkg-config python3-pip python3-setuptools python3-wheel \
  && rm -rf /var/lib/apt/lists/*
 
 RUN set -eu; \
@@ -56,15 +62,13 @@ RUN set -eu; \
  && make -j"$(nproc)" \
  && make install DESTDIR=/staging
 
-COPY contract /src/contract
-COPY agent /src/agent
 COPY plugins/fortinet /src/plugin
 
 # Build isolation is off because it is the one thing here that would reach for an
 # index: it installs the build requirement itself, ignoring the setuptools the
 # stage already installed from the distribution. That one does the build instead.
 RUN python3 -m pip wheel --no-index --no-deps --no-build-isolation --wheel-dir /wheelhouse \
-      /src/contract /src/agent /src/plugin
+      /src/plugin
 
 # Installed here rather than in the runtime stage, so that stage never needs pip.
 # What pip writes under --root is exactly the layout a plain python3 already looks
@@ -77,34 +81,19 @@ RUN python3 -m pip install --no-index --no-deps --break-system-packages \
 RUN test -x /pyroot/usr/local/bin/tunnelboard-fortinet-pinentry
 
 # --------------------------------------------------------------------- runtime
-FROM ${BASE_REF} AS runtime
-
-ENV DEBIAN_FRONTEND=noninteractive \
-    PIP_NO_INDEX=1 \
-    PIP_DISABLE_PIP_VERSION_CHECK=1 \
-    PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1
+FROM ${TUNNELBOARD_BASE} AS runtime
 
 # iptables is not decoration. The FortiClient spike found its kill-switch binary
-# panicking on a nil iptables handle in an image built without it; nftables here
-# provides the same kernel path for our own policy through the nft frontend.
+# panicking on a nil iptables handle in an image built without it; nftables in the
+# shared base provides the same kernel path for our own policy through the nft
+# frontend.
+# No troubleshooting tools here: they live in the separate diagnostics image,
+# which runs beside this container in its network namespace. See
+# `drivers/images/diagnostics/`.
 RUN apt-get update \
  && apt-get install --yes --no-install-recommends \
-      bash \
-      ca-certificates \
-      curl \
-      dnsutils \
-      iproute2 \
-      iputils-ping \
-      netcat-openbsd \
-      nftables \
       openssl \
       ppp \
-      python3 \
-      tini \
-      traceroute \
-      tzdata \
-      wget \
  && rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*.deb
 
 COPY --from=builder /staging/usr/bin/openfortivpn /usr/bin/openfortivpn
@@ -112,20 +101,16 @@ COPY --from=builder /staging/usr/bin/openfortivpn /usr/bin/openfortivpn
 # and pip stays behind in the builder rather than shipping inside the driver.
 COPY --from=builder /pyroot /
 
-RUN mkdir -p /tunnelboard/config /run/tunnelboard \
- && chmod 700 /run/tunnelboard
-
 RUN set -eu; \
     { \
       echo "openfortivpn=$(openfortivpn --version)"; \
       echo "pppd=$(pppd --version 2>&1 | head -n 1)"; \
-      echo "architecture=$(dpkg --print-architecture)"; \
-      echo "python=$(python3 --version)"; \
-      echo "agent=$(python3 -c "import importlib.metadata as m; print(m.version('tunnelboard-tunnel-agent'))")"; \
-      echo "contract=$(python3 -c "import importlib.metadata as m; print(m.version('tunnelboard-tunnel-contract'))")"; \
+      echo "plugin=$(python3 -c "import importlib.metadata as m; print(m.version('tunnelboard-tunnel-fortinet'))")"; \
+      cat /tunnelboard/base-metadata; \
     } > /tunnelboard/build-metadata
 
-LABEL app.tunnelboard.driver.kind="fortinet" \
+LABEL app.tunnelboard.image.role="driver" \
+      app.tunnelboard.driver.kind="fortinet" \
       app.tunnelboard.driver.contract="1" \
       app.tunnelboard.driver.publishable="false"
 

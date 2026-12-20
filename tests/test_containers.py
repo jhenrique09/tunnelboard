@@ -24,6 +24,14 @@ from tunnelboard_tunnel_contract import ErrorCode, Observation, TunnelState
 
 
 TRUSTED_IMAGE = "sha256:" + "a" * 64
+TRUSTED_BASE = "sha256:" + "f" * 64
+
+
+def record_trusted_image(root: Path, kind: str) -> None:
+    """Record a local build the way the build path does: on the recorded base."""
+    store = record_store(root)
+    store.record("base", TRUSTED_BASE, layers=TRUSTED_BASE)
+    store.record(kind, TRUSTED_IMAGE, base_layers=TRUSTED_BASE)
 
 
 def inspection(state: dict, *, image: str = TRUSTED_IMAGE, project: str = "tunnelboard-alpha") -> str:
@@ -44,10 +52,16 @@ def inspection(state: dict, *, image: str = TRUSTED_IMAGE, project: str = "tunne
 class RecordingRunner:
     def __init__(self, responses=None, *, image=TRUSTED_IMAGE):
         self.calls = []
+        self.diagnostic_listings = []
         self.responses = list(responses or [])
         self.image = image
 
     def __call__(self, arguments):
+        if list(arguments[1:3]) == ["ps", "--all"]:
+            # Leftover diagnostics containers are listed before a driver is stopped
+            # or removed. Recorded apart so each test can assert its own commands.
+            self.diagnostic_listings.append(list(arguments))
+            return subprocess.CompletedProcess(arguments, 0, "", "")
         self.calls.append(list(arguments))
         # The service verifies the image before starting anything, so a runner that
         # answers nothing would look like a runtime with no image at all.
@@ -133,7 +147,7 @@ class ContainerServiceTestCase(unittest.TestCase):
     def test_start_uses_runtime_compose_command(self):
         with tempfile.TemporaryDirectory() as temporary:
             settings, client = self.make_settings(temporary)
-            record_store(Path(temporary)).record(client.driver, TRUSTED_IMAGE)
+            record_trusted_image(Path(temporary), client.driver)
             runner = RecordingRunner()
             runtime = RuntimeAdapter("podman", "/opt/podman", "podman")
             service = ContainerService(runner, lambda _preference: runtime)
@@ -143,13 +157,28 @@ class ContainerServiceTestCase(unittest.TestCase):
                 runner.calls[-1][-3:], ["up", "--detach", "--remove-orphans"]
             )
 
+    def test_start_refuses_a_driver_built_on_another_base(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            settings, client = self.make_settings(temporary)
+            store = record_store(Path(temporary))
+            store.record("base", "sha256:" + "e" * 64, layers="sha256:" + "e" * 64)
+            store.record(client.driver, TRUSTED_IMAGE, base_layers=TRUSTED_BASE)
+            runner = RecordingRunner()
+            runtime = RuntimeAdapter("docker", "docker", "docker-engine")
+            service = ContainerService(runner, lambda _preference: runtime)
+
+            with self.assertRaisesRegex(TunnelBoardError, "another base image"):
+                service.start(settings, client)
+
+            self.assertFalse(any("up" in call for call in runner.calls))
+
     def test_every_compose_call_renders_the_file_from_current_sources(self):
         # The fixture leaves a stale Compose file behind, which is what an operator
         # has after the template or the driver descriptor changed. Nothing is run
         # against it: it is rewritten first, and a deleted one is written again.
         with tempfile.TemporaryDirectory() as temporary:
             settings, client = self.make_settings(temporary)
-            record_store(Path(temporary)).record(client.driver, TRUSTED_IMAGE)
+            record_trusted_image(Path(temporary), client.driver)
             compose = Path(temporary) / "generated/clients/alpha/compose.yaml"
             runtime = RuntimeAdapter("docker", "docker", "docker-engine")
             service = ContainerService(RecordingRunner(), lambda _preference: runtime)
@@ -171,7 +200,7 @@ class ContainerServiceTestCase(unittest.TestCase):
     def test_start_and_restart_refresh_runtime_profile(self):
         with tempfile.TemporaryDirectory() as temporary:
             settings, client = self.make_settings(temporary)
-            record_store(Path(temporary)).record(client.driver, TRUSTED_IMAGE)
+            record_trusted_image(Path(temporary), client.driver)
             runner = RecordingRunner()
             prepared = []
             runtime = RuntimeAdapter("docker", "docker", "docker-engine")
@@ -217,7 +246,7 @@ class ContainerServiceTestCase(unittest.TestCase):
             settings.source.write_text(json.dumps(payload), encoding="utf-8")
             settings = load_settings(settings.source)
             client = settings.clients[0]
-            record_store(Path(temporary)).record(client.driver, TRUSTED_IMAGE)
+            record_trusted_image(Path(temporary), client.driver)
             runner = RecordingRunner(
                 [
                     subprocess.CompletedProcess(
@@ -239,7 +268,7 @@ class ContainerServiceTestCase(unittest.TestCase):
     def test_a_container_compose_cannot_take_down_is_removed_by_name(self):
         with tempfile.TemporaryDirectory() as temporary:
             settings, client = self.make_settings(temporary)
-            record_store(Path(temporary)).record(client.driver, TRUSTED_IMAGE)
+            record_trusted_image(Path(temporary), client.driver)
             state = inspection({"Status": "running", "Running": True})
             runner = RecordingRunner(
                 [
@@ -255,7 +284,7 @@ class ContainerServiceTestCase(unittest.TestCase):
     def test_a_foreign_container_is_reported_rather_than_removed(self):
         with tempfile.TemporaryDirectory() as temporary:
             settings, client = self.make_settings(temporary)
-            record_store(Path(temporary)).record(client.driver, TRUSTED_IMAGE)
+            record_trusted_image(Path(temporary), client.driver)
             state = inspection(
                 {"Status": "running", "Running": True}, image="sha256:" + "b" * 64
             )
@@ -438,6 +467,10 @@ class ContainerServiceTestCase(unittest.TestCase):
             ).stop_named(settings, client)
 
             self.assertEqual(runner.calls, [["docker", "stop", "tunnelboard-alpha"]])
+            self.assertEqual(
+                runner.diagnostic_listings[0][-3:],
+                ["label=app.tunnelboard.diagnostics=alpha", "--format", "{{.Names}}"],
+            )
 
     def test_stop_named_surfaces_the_runtime_failure(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -471,6 +504,7 @@ class ContainerServiceTestCase(unittest.TestCase):
                 runner.calls,
                 [["docker", "stop", "tunnelboard-alpha", "tunnelboard-beta"]],
             )
+            self.assertEqual(len(runner.diagnostic_listings), 2)
 
     def test_route_activation_waits_until_every_selected_container_is_stopped(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -528,7 +562,7 @@ class ContainerServiceTestCase(unittest.TestCase):
     def test_inspect_maps_safe_state_without_full_container_metadata(self):
         with tempfile.TemporaryDirectory() as temporary:
             settings, client = self.make_settings(temporary)
-            record_store(Path(temporary)).record(client.driver, TRUSTED_IMAGE)
+            record_trusted_image(Path(temporary), client.driver)
             state = inspection({
                     "Status": "running",
                     "Running": True,
@@ -554,7 +588,7 @@ class ContainerServiceTestCase(unittest.TestCase):
     def test_inspect_combines_process_restarts_and_tunnel_reconnections(self):
         with tempfile.TemporaryDirectory() as temporary:
             settings, client = self.make_settings(temporary)
-            record_store(Path(temporary)).record(client.driver, TRUSTED_IMAGE)
+            record_trusted_image(Path(temporary), client.driver)
             state = inspection({
                 "Status": "running",
                 "Running": True,
@@ -592,7 +626,7 @@ class ContainerServiceTestCase(unittest.TestCase):
     def test_stopped_container_resets_the_displayed_restart_count(self):
         with tempfile.TemporaryDirectory() as temporary:
             settings, client = self.make_settings(temporary)
-            record_store(Path(temporary)).record(client.driver, TRUSTED_IMAGE)
+            record_trusted_image(Path(temporary), client.driver)
             state = inspection({
                 "Status": "exited",
                 "Running": False,
@@ -618,7 +652,7 @@ class ContainerServiceTestCase(unittest.TestCase):
         # can create one called tunnelboard-<client>. The image it runs is what settles it.
         with tempfile.TemporaryDirectory() as temporary:
             settings, client = self.make_settings(temporary)
-            record_store(Path(temporary)).record(client.driver, TRUSTED_IMAGE)
+            record_trusted_image(Path(temporary), client.driver)
             state = inspection(
                 {"Status": "running", "Running": True}, image="sha256:" + "b" * 64
             )
@@ -634,7 +668,7 @@ class ContainerServiceTestCase(unittest.TestCase):
     def test_a_previous_release_image_is_detected_on_the_first_inspection(self):
         with tempfile.TemporaryDirectory() as temporary:
             settings, client = self.make_settings(temporary)
-            record_store(Path(temporary)).record(client.driver, TRUSTED_IMAGE)
+            record_trusted_image(Path(temporary), client.driver)
             current_release_image = "sha256:" + "b" * 64
             state = inspection({"Status": "running", "Running": True})
             runner = RecordingRunner([subprocess.CompletedProcess([], 0, state, "")])
@@ -655,7 +689,7 @@ class ContainerServiceTestCase(unittest.TestCase):
     def test_a_container_outside_the_compose_project_is_not_ours_either(self):
         with tempfile.TemporaryDirectory() as temporary:
             settings, client = self.make_settings(temporary)
-            record_store(Path(temporary)).record(client.driver, TRUSTED_IMAGE)
+            record_trusted_image(Path(temporary), client.driver)
             state = inspection({"Status": "running", "Running": True}, project="other")
             runner = RecordingRunner([subprocess.CompletedProcess([], 0, state, "")])
             runtime = RuntimeAdapter("docker", "docker", "docker-engine")

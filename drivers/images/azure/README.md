@@ -57,9 +57,10 @@ authentication meets the same 2 KB ceiling.
 
 ## What it needs from the container runtime
 
-- `NET_ADMIN` and `NET_RAW`, with every other capability dropped,
-  `no-new-privileges` on and a read-only root filesystem. `NET_RAW` exists only so
-  the bundled `ping` and `traceroute` diagnostics work inside the container.
+- `NET_ADMIN`, with every other capability dropped, `no-new-privileges` on and a
+  read-only root filesystem. Troubleshooting tools are not in this image; `ping`,
+  `traceroute`, `curl` and the terminal run in the separate diagnostics container
+  (`../diagnostics/`), which holds `NET_RAW` instead.
 - `/dev/net/tun`.
 - Published ports: `127.0.0.1:<assigned>:1080/tcp` for the endpoint, and
   `127.0.0.1:2023:2023/tcp` for the Entra sign-in redirect.
@@ -74,10 +75,13 @@ down. The generated Compose project mounts only its `resolv.conf` file as writab
 it remains protected by the private `generated/` tree on the host, and the image
 root remains read-only.
 
-This is the same runtime envelope as the generic `openvpn` image: Ubuntu base,
-offline-built agent/contract/plugin wheels, `tini`, `nftables`, `iproute2`, a Unix
-management socket under `/run/tunnelboard`, the agent-owned healthcheck, and no compiler,
-package cache, HTTP framework or database in the final stage. The intentional
+This is the same runtime envelope as the generic `openvpn` image, because both build
+FROM the shared base (`../base/`): Ubuntu 24.04, `python3`, `tini`, `nftables`,
+`iproute2`, `ca-certificates`, `tzdata`, the contract and the agent. This image adds an
+offline-built plugin wheel, a Unix management socket under `/run/tunnelboard`, the
+agent-owned healthcheck, and no compiler, package cache, HTTP framework or database in
+the final stage. Its builder stage also starts FROM the base, so the patched client
+is compiled against exactly the OpenSSL the runtime stage loads. The intentional
 differences are the locally compiled OpenVPN binary, its two reviewed patches, and
 the Azure plugin that owns Entra authentication.
 

@@ -981,7 +981,12 @@ def frozen_diagnostics(paths: ApplicationPaths) -> dict[str, object]:
     import pystray  # noqa: F401
     import webview  # noqa: F401
 
-    from .embedded_images import parse_catalogue, verify_archive, verify_manifest
+    from .embedded_images import (
+        catalogue_archive,
+        parse_catalogue,
+        verify_archive,
+        verify_manifest,
+    )
     from .credentials import SystemCredentialStore
     from .routing_service import verify_resources
 
@@ -993,8 +998,7 @@ def frozen_diagnostics(paths: ApplicationPaths) -> dict[str, object]:
     if credential_backend is None:
         raise TunnelBoardError("the approved native credential backend is missing")
     verify_manifest(paths, CATALOGUE)
-    for entry in entries.values():
-        verify_archive(paths, entry)
+    verify_archive(paths, catalogue_archive(entries))
     verify_resources(paths)
     forbidden_imports = sorted({"fastapi", "uvicorn"}.intersection(sys.modules))
     if forbidden_imports:

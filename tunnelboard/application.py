@@ -486,6 +486,12 @@ class TunnelBoardApplication:
             return
         self._background_services_started = True
         self.service_probe_scheduler.start()
+        # Off the startup path: listing containers waits on the runtime.
+        threading.Thread(
+            target=self.remove_leftover_diagnostic_containers,
+            name="tunnelboard-diagnostics-cleanup",
+            daemon=True,
+        ).start()
 
     def _organization_changed(self) -> None:
         if self.organization_sink is not None:
@@ -1318,6 +1324,40 @@ class TunnelBoardApplication:
         settings, selected = self.selected_client(client)
         self.require_container_runtime(settings)
         return self.diagnostics.open_shell(settings, selected)
+
+    def operator_text(
+        self, error: BaseException, *, accept_language: str | None = None
+    ) -> str | None:
+        """The operator's localized text for an error, where it carries one.
+
+        For channels that cannot return a structured error code, such as the
+        terminal stream, which can only write text into the terminal.
+        """
+        operator_message = getattr(error, "operator_message", None)
+        if operator_message is None:
+            return None
+        try:
+            preference = self.preferences.read().locale
+        except Exception:
+            preference = "system"
+        return localize(
+            operator_message,
+            effective_locale(preference, accept_language=accept_language),
+        )
+
+    def remove_leftover_diagnostic_containers(self) -> None:
+        """Remove diagnostics containers a previous run left behind.
+
+        Best effort: a runtime that is not running, or a configuration that cannot
+        be read, leaves nothing to remove.
+        """
+        remove = getattr(self.containers, "remove_diagnostic_containers", None)
+        if remove is None:
+            return
+        try:
+            remove(load_settings(self.config_path))
+        except Exception:
+            pass
 
     def create_vpn(self, input_value: CreateVpnInput) -> dict[str, object]:
         self.require_container_runtime(load_settings(self.config_path))

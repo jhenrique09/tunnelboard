@@ -98,6 +98,7 @@ const structuredMessages: Record<string, MessageId> = {
   'error.container_exited_before_ready': 'error_container_exited_before_ready',
   'error.container_removed_while_waiting': 'error_container_removed_while_waiting',
   'error.container_restart_loop': 'error_container_restart_loop',
+  'error.diagnostics_image_unavailable': 'error_diagnostics_image_unavailable',
   'error.socks_not_ready': 'error_socks_not_ready',
   'error.endpoint_unresolved': 'error_endpoint_unresolved',
   'prerequisite.runtime.unavailable': 'error_runtime_unavailable',

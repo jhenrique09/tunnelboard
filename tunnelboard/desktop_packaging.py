@@ -27,8 +27,13 @@ from typing import Iterator, Mapping, Sequence
 
 from .app_paths import ApplicationPaths, RuntimeEnvironment
 from .driver_bundles import build_driver_bundles, file_sha256, source_commit
-from .drivers import SUPPORTED_DRIVERS
-from .embedded_images import parse_catalogue, verify_archive_file
+from .drivers import RELEASE_IMAGE_KINDS
+from .embedded_images import (
+    CATALOGUE_SCHEMA_VERSION,
+    catalogue_archive,
+    parse_catalogue,
+    verify_archive_file,
+)
 from .errors import TunnelBoardError
 from .routing_service import SERVICE_PROTOCOL_VERSION, SERVICE_VERSION
 from .singbox import Fetcher, extract_binary, release_asset, url_fetcher
@@ -414,10 +419,13 @@ def read_driver_manifest(directory: Path, target: DesktopTarget) -> dict[str, ob
     entries = parse_catalogue(document)
     if any(entry.image_platform != target.image_platform for entry in entries.values()):
         raise TunnelBoardError("driver images were built for another desktop architecture")
-    if set(entries) != set(SUPPORTED_DRIVERS):
-        raise TunnelBoardError("driver image input must contain every registered driver")
-    for entry in entries.values():
-        verify_archive_file(directory / entry.archive_name, entry)
+    if set(entries) != set(RELEASE_IMAGE_KINDS):
+        raise TunnelBoardError(
+            "driver image input must contain every registered driver and the "
+            "diagnostics image"
+        )
+    archive = catalogue_archive(entries)
+    verify_archive_file(directory / archive.name, archive)
     normalized = dict(document)
     normalized["host_target"] = target.name
     return normalized
@@ -428,7 +436,7 @@ def write_catalogue_module(directory: Path, catalogue: Mapping[str, object]) -> 
     target = directory / "_tunnelboard_embedded_catalogue.py"
     target.write_text(
         "\"\"\"Generated immutable desktop driver image trust root.\"\"\"\n\n"
-        "SCHEMA_VERSION = 1\n"
+        f"SCHEMA_VERSION = {CATALOGUE_SCHEMA_VERSION}\n"
         f"CATALOGUE = {pprint.pformat(dict(catalogue), sort_dicts=True, width=100)}\n",
         encoding="utf-8",
         newline="\n",
@@ -934,12 +942,27 @@ def _verify_archive_artifact(
     for suffix in required_suffixes:
         if not any(name.endswith(suffix) for name in normalized):
             raise TunnelBoardError(f"desktop artifact is missing {suffix}")
-    for kind in SUPPORTED_DRIVERS:
-        if not any(
-            f"driver-images/{kind}-linux-" in name and name.endswith(".tar.gz")
-            for name in normalized
-        ):
+    driver_manifests = [
+        name
+        for name in archive_file_names(artifact)
+        if name.replace("\\", "/").strip("/").endswith("driver-images.manifest.json")
+    ]
+    if not driver_manifests:
+        raise TunnelBoardError("desktop artifact is missing driver-images.manifest.json")
+    try:
+        driver_catalogue = parse_catalogue(
+            json.loads(archive_entry(artifact, driver_manifests[0]))
+        )
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise TunnelBoardError("desktop artifact driver image manifest is invalid") from error
+    for kind in RELEASE_IMAGE_KINDS:
+        if kind not in driver_catalogue:
             raise TunnelBoardError(f"desktop artifact is missing the {kind} image")
+    image_archive = catalogue_archive(driver_catalogue)
+    if not any(
+        name.endswith(f"driver-images/{image_archive.name}") for name in normalized
+    ):
+        raise TunnelBoardError("desktop artifact is missing the driver image archive")
     expected_service_name = (
         "tunnelboard-routing-service.exe"
         if target.system == "Windows"
@@ -1557,11 +1580,8 @@ def build_desktop_release(
         images = staging / "bundled-driver-images"
         images.mkdir()
         write_json(images / "driver-images.manifest.json", catalogue)
-        for entry in parse_catalogue(catalogue).values():
-            shutil.copy2(
-                source_images / entry.archive_name,
-                images / entry.archive_name,
-            )
+        archive = catalogue_archive(parse_catalogue(catalogue))
+        shutil.copy2(source_images / archive.name, images / archive.name)
 
         catalogue_modules = staging / "catalogue-modules"
         write_catalogue_module(catalogue_modules, catalogue)

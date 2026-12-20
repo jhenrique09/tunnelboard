@@ -12,10 +12,10 @@ from typing import Callable, Sequence
 
 from .app_paths import ApplicationPaths
 from .core import load_settings
-from .drivers import DRIVERS, local_image_reference
+from .drivers import BASE_IMAGE, DIAGNOSTICS_IMAGE, DRIVERS, local_image_reference
 from .errors import TunnelBoardError
 from .images import record_store
-from .runtime import RuntimeAdapter, resolve_runtime
+from .runtime import DIAGNOSTIC_NAME_PREFIX, RuntimeAdapter, resolve_runtime
 
 
 Runner = Callable[[Sequence[str]], subprocess.CompletedProcess[str]]
@@ -67,14 +67,34 @@ def cleanup_managed_runtime(
         return UninstallCleanupResult((), (), ())
     settings = load_settings(selected_config)
     store = record_store(settings.source.parent)
+    # The shared base goes last, after every image built on it.
     recorded_kinds = tuple(
-        driver.kind for driver in DRIVERS if store.entry(driver.kind) is not None
+        kind
+        for kind in (
+            *(driver.kind for driver in DRIVERS),
+            DIAGNOSTICS_IMAGE.kind,
+            BASE_IMAGE.kind,
+        )
+        if store.entry(kind) is not None
     )
     if not settings.clients and not recorded_kinds:
         return UninstallCleanupResult((), (), ())
     runtime = runtime_resolver(settings.container_runtime)
     removed_containers: list[str] = []
     removed_images: list[str] = []
+
+    # Diagnostics containers first: each one runs inside a driver's network.
+    listed = runner(runtime.diagnostic_list_command())
+    if listed.returncode == 0:
+        diagnostics = tuple(
+            name
+            for name in (line.strip() for line in (listed.stdout or "").splitlines())
+            if name.startswith(DIAGNOSTIC_NAME_PREFIX)
+        )
+        if diagnostics:
+            removal = runner(runtime.force_remove_many_command(diagnostics))
+            _require_success(removal, "remove diagnostics containers")
+            removed_containers.extend(diagnostics)
 
     for client in settings.clients:
         name = f"tunnelboard-{client.name}"

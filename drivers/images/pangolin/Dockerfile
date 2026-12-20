@@ -2,11 +2,17 @@
 #
 # Build context is `drivers/`. The CLI version and both supported release-asset
 # digests are fixed here and repeated in digests.lock for explicit reproducibility.
+# Both stages build FROM the local shared base, which carries the distribution, the
+# interpreter, the kill-switch tooling, the contract and the agent. The CLI is a
+# statically linked Go binary, so it places no requirement on the base's C library.
 
-ARG BASE_REF=debian:bookworm-slim
+# The local shared base, never a registry reference. The host passes it explicitly
+# after verifying that exactly the base it built is present, and refuses to build
+# this image otherwise; see `drivers/images/base/`.
+ARG TUNNELBOARD_BASE=tunnelboard/base:1
 
 # --------------------------------------------------------------------- builder
-FROM ${BASE_REF} AS builder
+FROM ${TUNNELBOARD_BASE} AS builder
 
 ARG TARGETARCH
 ARG PANGOLIN_VERSION=0.15.1
@@ -16,7 +22,7 @@ ENV DEBIAN_FRONTEND=noninteractive
 
 RUN apt-get update \
  && apt-get install --yes --no-install-recommends \
-      ca-certificates python3-pip python3-setuptools python3-wheel wget \
+      python3-pip python3-setuptools python3-wheel wget \
  && rm -rf /var/lib/apt/lists/*
 
 RUN set -eu; \
@@ -30,49 +36,35 @@ RUN set -eu; \
     echo "${digest}  /usr/local/bin/pangolin" | sha256sum --check -; \
     chmod 0755 /usr/local/bin/pangolin
 
-COPY contract /src/contract
-COPY agent /src/agent
 COPY plugins/pangolin /src/plugin
 
 RUN python3 -m pip wheel --no-index --no-deps --no-build-isolation --wheel-dir /wheelhouse \
-      /src/contract /src/agent /src/plugin
+      /src/plugin
 RUN python3 -m pip install --no-index --no-deps --break-system-packages \
       --root /pyroot /wheelhouse/*.whl
 
 # --------------------------------------------------------------------- runtime
-FROM ${BASE_REF} AS runtime
+FROM ${TUNNELBOARD_BASE} AS runtime
 
-ENV DEBIAN_FRONTEND=noninteractive \
-    PIP_NO_INDEX=1 \
-    PIP_DISABLE_PIP_VERSION_CHECK=1 \
-    PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1 \
-    PANGOLIN_CLI_DISABLE_UPDATE_CHECK=true
+ENV PANGOLIN_CLI_DISABLE_UPDATE_CHECK=true
 
-# A minimal Ubuntu or Debian rootfs does not include `ip`; iproute2 is explicit
-# because the official CLI creates and configures the WireGuard interface itself.
-RUN apt-get update \
- && apt-get install --yes --no-install-recommends \
-      bash ca-certificates curl dnsutils iproute2 iputils-ping netcat-openbsd \
-      nftables python3 tini traceroute tzdata wget \
- && rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*.deb
+# The official CLI creates and configures the WireGuard interface itself with `ip`;
+# a minimal Ubuntu rootfs does not include it, so the shared base installs iproute2.
+# Nothing else is installed: the CLI is a static binary, and troubleshooting tools
+# live in the separate diagnostics image (`drivers/images/diagnostics/`).
 
 COPY --from=builder /usr/local/bin/pangolin /usr/local/bin/pangolin
 COPY --from=builder /pyroot /
 
-RUN mkdir -p /tunnelboard/config /run/tunnelboard \
- && chmod 0700 /run/tunnelboard
-
 RUN set -eu; \
     { \
       echo "pangolin=$(pangolin version)"; \
-      echo "architecture=$(dpkg --print-architecture)"; \
-      echo "python=$(python3 --version)"; \
-      echo "agent=$(python3 -c "import importlib.metadata as m; print(m.version('tunnelboard-tunnel-agent'))")"; \
-      echo "contract=$(python3 -c "import importlib.metadata as m; print(m.version('tunnelboard-tunnel-contract'))")"; \
+      echo "plugin=$(python3 -c "import importlib.metadata as m; print(m.version('tunnelboard-tunnel-pangolin'))")"; \
+      cat /tunnelboard/base-metadata; \
     } > /tunnelboard/build-metadata
 
-LABEL app.tunnelboard.driver.kind="pangolin" \
+LABEL app.tunnelboard.image.role="driver" \
+      app.tunnelboard.driver.kind="pangolin" \
       app.tunnelboard.driver.contract="1" \
       app.tunnelboard.driver.publishable="false"
 

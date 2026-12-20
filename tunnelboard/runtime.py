@@ -21,6 +21,12 @@ RunResult = subprocess.CompletedProcess[str]
 Runner = Callable[[Sequence[str]], RunResult]
 SUPPORTED_RUNTIMES = {"auto", "docker", "podman"}
 RuntimeState = Literal["ready", "stopped", "missing", "incompatible"]
+# Every diagnostics container carries this label, valued with its client's name, so
+# leftovers can be found and removed without trusting a name pattern alone.
+DIAGNOSTIC_LABEL = "app.tunnelboard.diagnostics"
+# Every diagnostics container is named this, then its client, then a random suffix.
+# Cleanup requires the label and this prefix, so it never removes anything else.
+DIAGNOSTIC_NAME_PREFIX = "tunnelboard-diag-"
 
 
 def runtime_executable(
@@ -199,11 +205,38 @@ class RuntimeAdapter:
             reference,
         ]
 
-    def image_save_command(self, reference: str, archive: Path) -> list[str]:
+    def image_layers_command(self, reference: str) -> list[str]:
+        """Read the ordered uncompressed layer digests of one local image.
+
+        Both runtimes report the same diff IDs for a layer, so a derived image
+        built on a given base starts with exactly that base's list.
+        """
+        return [
+            self.executable,
+            "image",
+            "inspect",
+            "--format",
+            "{{json .RootFS.Layers}}",
+            reference,
+        ]
+
+    def image_save_command(
+        self, references: Sequence[str], archive: Path
+    ) -> list[str]:
+        """Export several images into one archive whose shared layers appear once.
+
+        Docker writes every named image into one archive by default. Podman needs
+        `--multi-image-archive`, which it supports only for `docker-archive`;
+        without it, additional names would be read as extra tags of the first.
+        """
+        if isinstance(references, str):
+            references = [references]
+        if not references:
+            raise TunnelBoardError("an image archive needs at least one image")
         command = [self.executable, "image", "save"]
         if self.kind == "podman":
-            command.extend(["--format", "docker-archive"])
-        command.extend(["--output", str(archive), reference])
+            command.extend(["--multi-image-archive", "--format", "docker-archive"])
+        command.extend(["--output", str(archive), *references])
         return command
 
     def image_remove_command(self, reference: str) -> list[str]:
@@ -251,8 +284,86 @@ class RuntimeAdapter:
         arguments.extend([container, *command])
         return arguments
 
+    def diagnostic_run_command(
+        self,
+        *,
+        network_container: str,
+        image: str,
+        name: str,
+        label: str,
+        command: Sequence[str],
+        interactive: bool = False,
+        resolver: Path | None = None,
+    ) -> list[str]:
+        """Run one tool in a throwaway container inside a driver's network namespace.
+
+        The container joins the driver's network namespace and nothing else: it
+        shares no mount, process or IPC namespace with it, so the driver's control
+        socket, configuration, credentials and state stay out of reach, and every
+        packet it sends leaves through the driver's kill switch. It keeps NET_RAW for
+        ICMP and nothing more, publishes no port, and never consults a registry for
+        its image, which the caller passes as a verified content ID.
+
+        `resolver`, when given, is the client's generated resolver file. It is the
+        one host path mounted, read-only, so names resolve through the same servers
+        the tunnel installed for the driver.
+        """
+        if not command:
+            raise TunnelBoardError("a diagnostic container needs a command")
+        arguments = [self.executable, "run", "--rm"]
+        if interactive:
+            arguments.append("-it")
+        arguments.extend(
+            [
+                "--pull=never",
+                "--network",
+                f"container:{network_container}",
+                "--cap-drop",
+                "ALL",
+                "--cap-add",
+                "NET_RAW",
+                "--read-only",
+                "--security-opt",
+                "no-new-privileges",
+                "--tmpfs",
+                "/tmp",
+                "--label",
+                f"{DIAGNOSTIC_LABEL}={label}",
+            ]
+        )
+        if resolver is not None:
+            source = str(resolver)
+            if any(character in source for character in ',"\n'):
+                raise TunnelBoardError(
+                    "the generated resolver path cannot be passed to the container runtime"
+                )
+            arguments.extend(
+                [
+                    "--mount",
+                    f"type=bind,source={source},target=/etc/resolv.conf,readonly",
+                ]
+            )
+        arguments.extend(["--name", name, image, *command])
+        return arguments
+
+    def diagnostic_list_command(self, label: str | None = None) -> list[str]:
+        """List diagnostic containers, running or not, for one client or for all."""
+        selector = DIAGNOSTIC_LABEL if label is None else f"{DIAGNOSTIC_LABEL}={label}"
+        return [
+            self.executable,
+            "ps",
+            "--all",
+            "--filter",
+            f"label={selector}",
+            "--format",
+            "{{.Names}}",
+        ]
+
     def force_remove_command(self, name: str) -> list[str]:
         return [self.executable, "rm", "--force", name]
+
+    def force_remove_many_command(self, names: Sequence[str]) -> list[str]:
+        return [self.executable, "rm", "--force", *names]
 
     def volume_remove_command(self, name: str) -> list[str]:
         return [self.executable, "volume", "rm", name]

@@ -192,5 +192,105 @@ class RuntimeAdapterTestCase(unittest.TestCase):
         )
 
 
+
+class DiagnosticRunCommandTestCase(unittest.TestCase):
+    """The diagnostics container shape is the same for Docker and Podman."""
+
+    def render(self, kind, **options):
+        adapter = RuntimeAdapter(kind, f"/usr/bin/{kind}", kind)
+        options.setdefault("interactive", False)
+        return adapter.diagnostic_run_command(
+            network_container="tunnelboard-alpha",
+            image="sha256:" + "d" * 64,
+            name="tunnelboard-diag-alpha-0123abcd",
+            label="alpha",
+            command=["ping", "-c", "4", "198.51.100.7"],
+            **options,
+        )
+
+    def test_both_runtimes_share_the_driver_network_with_only_net_raw(self):
+        for kind in ("docker", "podman"):
+            with self.subTest(runtime=kind):
+                self.assertEqual(
+                    self.render(kind),
+                    [
+                        f"/usr/bin/{kind}",
+                        "run",
+                        "--rm",
+                        "--pull=never",
+                        "--network",
+                        "container:tunnelboard-alpha",
+                        "--cap-drop",
+                        "ALL",
+                        "--cap-add",
+                        "NET_RAW",
+                        "--read-only",
+                        "--security-opt",
+                        "no-new-privileges",
+                        "--tmpfs",
+                        "/tmp",
+                        "--label",
+                        "app.tunnelboard.diagnostics=alpha",
+                        "--name",
+                        "tunnelboard-diag-alpha-0123abcd",
+                        "sha256:" + "d" * 64,
+                        "ping",
+                        "-c",
+                        "4",
+                        "198.51.100.7",
+                    ],
+                )
+
+    def test_an_interactive_run_allocates_a_terminal(self):
+        command = self.render("podman", interactive=True)
+        self.assertEqual(command[:4], ["/usr/bin/podman", "run", "--rm", "-it"])
+
+    def test_the_resolver_is_mounted_read_only_and_alone(self):
+        command = self.render("docker", resolver=Path("/data/generated/clients/alpha/resolv.conf"))
+        self.assertEqual(
+            command[command.index("--mount") + 1],
+            "type=bind,source=/data/generated/clients/alpha/resolv.conf,"
+            "target=/etc/resolv.conf,readonly",
+        )
+        self.assertEqual(command.count("--mount"), 1)
+        self.assertNotIn("--volume", command)
+
+    def test_a_resolver_path_that_would_change_the_mount_is_refused(self):
+        with self.assertRaises(TunnelBoardError):
+            self.render("docker", resolver=Path("/data/a,target=/etc/passwd/resolv.conf"))
+
+    def test_an_empty_command_is_refused(self):
+        adapter = RuntimeAdapter("docker", "docker", "docker")
+        with self.assertRaises(TunnelBoardError):
+            adapter.diagnostic_run_command(
+                network_container="tunnelboard-alpha",
+                image="sha256:" + "d" * 64,
+                name="tunnelboard-diag-alpha-0123abcd",
+                label="alpha",
+                command=[],
+            )
+
+    def test_leftovers_are_listed_by_label_for_one_client_or_all(self):
+        adapter = RuntimeAdapter("podman", "podman", "podman")
+        self.assertEqual(
+            adapter.diagnostic_list_command("alpha"),
+            [
+                "podman",
+                "ps",
+                "--all",
+                "--filter",
+                "label=app.tunnelboard.diagnostics=alpha",
+                "--format",
+                "{{.Names}}",
+            ],
+        )
+        self.assertEqual(
+            adapter.diagnostic_list_command()[4], "label=app.tunnelboard.diagnostics"
+        )
+        self.assertEqual(
+            adapter.force_remove_many_command(["a", "b"]),
+            ["podman", "rm", "--force", "a", "b"],
+        )
+
 if __name__ == "__main__":
     unittest.main()

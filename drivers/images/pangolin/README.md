@@ -5,13 +5,15 @@ It uses browser device authorization, starts the client in attached mode, and
 publishes only the agent-owned SOCKS5 endpoint.
 
 The Dockerfile pins Pangolin CLI 0.15.1 and verifies the upstream SHA-256 digest
-for both `linux/amd64` and `linux/arm64`. It explicitly installs `iproute2`; minimal
-Ubuntu and Debian images do not provide the `ip` command used while inspecting or
-configuring the WireGuard interface.
+for both `linux/amd64` and `linux/arm64`. The CLI is statically linked, so it needs
+nothing from the C library. Both stages build FROM the shared base (`../base/`), which
+supplies Ubuntu 24.04, `python3`, `tini`, `nftables`, `tzdata`, `ca-certificates`,
+the contract, the agent and `iproute2`; a minimal Ubuntu image does not provide the
+`ip` command used while inspecting or configuring the WireGuard interface.
 
-The container requires `NET_ADMIN`, diagnostic-only `NET_RAW`, and `/dev/net/tun`,
-but it is not privileged. `NET_RAW` lets the bundled `ping` and `traceroute` tools
-perform ICMP diagnostics without restoring any other capability.
+The container requires `NET_ADMIN` and `/dev/net/tun`, but it is not privileged. It
+carries no troubleshooting tools and no `NET_RAW`: `ping`, `traceroute`, `curl` and the
+terminal run in the separate diagnostics container (`../diagnostics/`).
 The host assigns the same stable hostname as the container, such as
 `tunnelboard-customer-a`. Pangolin session data is written below `/tunnelboard/state`, mounted
 from the root-owned named volume `tunnelboard-pangolin-3-state`; its directory is kept

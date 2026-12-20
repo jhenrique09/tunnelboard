@@ -39,7 +39,7 @@ from tunnelboard.desktop_packaging import (
     write_catalogue_module,
     write_windows_version_file,
 )
-from tunnelboard.drivers import SUPPORTED_DRIVERS
+from tunnelboard.drivers import RELEASE_IMAGE_KINDS, SUPPORTED_DRIVERS
 from tunnelboard.errors import TunnelBoardError
 from tunnelboard.singbox import ReleaseAsset
 from tunnelboard_tunnel_contract import CONTRACT_VERSION
@@ -656,33 +656,35 @@ class DesktopBundleTestCase(unittest.TestCase):
         self.assertEqual(destination.read_text(encoding="utf-8"), "existing artifact")
         self.assertTrue(source.exists())
 
-    def driver_input(self):
-        directory = self.root / "downloaded-images"
-        directory.mkdir()
-        images = []
-        for index, kind in enumerate(SUPPORTED_DRIVERS):
-            content = f"archive-{kind}".encode()
-            name = f"{kind}-linux-arm64.tar.gz"
-            (directory / name).write_bytes(content)
-            images.append(
+    def driver_document(self, kinds=RELEASE_IMAGE_KINDS, content=b"multi-image archive"):
+        return {
+            "schema_version": 2,
+            "release_version": "1.0",
+            "source_commit": "a" * 40,
+            "host_target": "macos-arm64",
+            "archive": {
+                "name": "tunnelboard-images-linux-arm64.tar.gz",
+                "size": len(content),
+                "sha256": hashlib.sha256(content).hexdigest(),
+            },
+            "images": [
                 {
                     "kind": kind,
                     "contract_version": CONTRACT_VERSION,
                     "image_platform": "linux/arm64",
                     "reference": f"tunnelboard/{kind}:{CONTRACT_VERSION}",
-                    "archive_name": name,
-                    "archive_size": len(content),
-                    "archive_sha256": hashlib.sha256(content).hexdigest(),
                     "image_id": "sha256:" + f"{index + 1:x}" * 64,
                 }
-            )
-        document = {
-            "schema_version": 1,
-            "release_version": "1.0",
-            "source_commit": "a" * 40,
-            "host_target": "macos-arm64",
-            "images": images,
+                for index, kind in enumerate(kinds)
+            ],
         }
+
+    def driver_input(self):
+        directory = self.root / "downloaded-images"
+        directory.mkdir()
+        content = b"multi-image archive"
+        document = self.driver_document(content=content)
+        (directory / document["archive"]["name"]).write_bytes(content)
         (directory / "driver-images.manifest.json").write_text(
             json.dumps(document), encoding="utf-8"
         )
@@ -756,11 +758,54 @@ class DesktopBundleTestCase(unittest.TestCase):
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
 
-        self.assertEqual(module.SCHEMA_VERSION, 1)
+        self.assertEqual(module.SCHEMA_VERSION, 2)
         self.assertEqual(module.CATALOGUE, document)
 
-    def artifact(self, *, extra=(), minimum_system_version=MACOS_MINIMUM_VERSION):
+    def test_driver_input_needs_its_single_archive_intact(self):
+        directory, document = self.driver_input()
+        (directory / document["archive"]["name"]).write_bytes(b"tampered archive!!!")
+
+        with self.assertRaisesRegex(TunnelBoardError, "SHA-256"):
+            read_driver_manifest(directory, self.target)
+
+    def test_driver_input_must_carry_the_diagnostics_image(self):
+        directory, _document = self.driver_input()
+        partial = self.driver_document(kinds=SUPPORTED_DRIVERS)
+        (directory / "driver-images.manifest.json").write_text(
+            json.dumps(partial), encoding="utf-8"
+        )
+
+        with self.assertRaisesRegex(TunnelBoardError, "diagnostics image"):
+            read_driver_manifest(directory, self.target)
+
+    def test_artifact_manifest_must_list_the_diagnostics_image(self):
+        artifact = self.artifact(
+            driver_document=self.driver_document(kinds=SUPPORTED_DRIVERS)
+        )
+
+        with self.assertRaisesRegex(TunnelBoardError, "missing the diagnostics image"):
+            _verify_archive_artifact(artifact, self.target)
+
+    def test_driver_input_must_carry_every_registered_driver(self):
+        directory, _document = self.driver_input()
+        partial = self.driver_document(kinds=(*SUPPORTED_DRIVERS[:-1], "diagnostics"))
+        (directory / "driver-images.manifest.json").write_text(
+            json.dumps(partial), encoding="utf-8"
+        )
+
+        with self.assertRaisesRegex(TunnelBoardError, "every registered driver"):
+            read_driver_manifest(directory, self.target)
+
+    def artifact(
+        self,
+        *,
+        extra=(),
+        minimum_system_version=MACOS_MINIMUM_VERSION,
+        driver_document=None,
+        image_archive="tunnelboard-images-linux-arm64.tar.gz",
+    ):
         artifact = self.root / "tunnelboard-1.0-macos-arm64.zip"
+        driver_manifest = json.dumps(driver_document or self.driver_document()).encode()
         service = b"native routing service"
         sing_box = b"official sing-box"
         native_manifest = json.dumps(
@@ -800,10 +845,11 @@ class DesktopBundleTestCase(unittest.TestCase):
             "TunnelBoard.app/Contents/Frameworks/native/routing-service/tunnelboard-routing-service",
             "TunnelBoard.app/Contents/Frameworks/native/routing-service/sing-box",
             "TunnelBoard.app/Contents/Frameworks/native/routing-service/routing-service.manifest.json",
-            *[
-                f"TunnelBoard.app/Contents/Frameworks/driver-images/{kind}-linux-arm64.tar.gz"
-                for kind in SUPPORTED_DRIVERS
-            ],
+            *(
+                [f"TunnelBoard.app/Contents/Frameworks/driver-images/{image_archive}"]
+                if image_archive
+                else []
+            ),
             *extra,
         ]
         with zipfile.ZipFile(artifact, "w") as archive:
@@ -819,10 +865,28 @@ class DesktopBundleTestCase(unittest.TestCase):
                     if name.endswith("native/routing-service/sing-box")
                     else native_manifest
                     if name.endswith("routing-service.manifest.json")
+                    else driver_manifest
+                    if name.endswith("driver-images.manifest.json")
                     else b"content"
                 )
                 archive.writestr(name, content)
         return artifact
+
+    def test_artifact_must_carry_the_single_image_archive_its_manifest_names(self):
+        artifact = self.artifact(image_archive=None)
+
+        with self.assertRaisesRegex(TunnelBoardError, "driver image archive"):
+            _verify_archive_artifact(artifact, self.target)
+
+    def test_artifact_manifest_must_list_every_registered_driver(self):
+        artifact = self.artifact(
+            driver_document=self.driver_document(
+                kinds=(*SUPPORTED_DRIVERS[:-1], "diagnostics")
+            )
+        )
+
+        with self.assertRaisesRegex(TunnelBoardError, "is missing the"):
+            _verify_archive_artifact(artifact, self.target)
 
     def test_verified_artifact_has_executable_resources_and_all_images(self):
         artifact = self.artifact()

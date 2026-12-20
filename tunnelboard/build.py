@@ -21,7 +21,14 @@ from typing import Callable, Sequence
 
 from .app_paths import ApplicationPaths
 from .core import Client, Settings, settings_runtime
-from .drivers import DriverDescriptor, build_local_image, driver_for, local_image_reference
+from .drivers import (
+    DIAGNOSTICS_IMAGE,
+    LocalImage,
+    build_base_image,
+    build_local_image,
+    driver_for,
+    local_image_reference,
+)
 from .errors import TunnelBoardError
 from .images import ImageTrust, inspect_image_id, record_store
 from .images import verify as verify_image
@@ -57,12 +64,12 @@ def build_runner(timeout: float = BUILD_TIMEOUT) -> Runner:
 
 def image_trust(
     settings: Settings,
-    driver: DriverDescriptor,
+    driver: LocalImage,
     runner: Runner | None = None,
     *,
     paths: ApplicationPaths | None = None,
 ) -> ImageTrust:
-    """Ask whether this driver's image is the one this machine built."""
+    """Ask whether this image is the one this machine built or the release carries."""
     store = record_store(settings.source.parent)
     reference = local_image_reference(driver.kind)
     runtime = None
@@ -127,11 +134,13 @@ def ensure_image(
     runner: Runner | None = None,
     paths: ApplicationPaths | None = None,
 ) -> ImageTrust:
-    """Make sure a trusted image exists, building it if one does not.
+    """Make sure trusted driver and diagnostics images exist, building them if not.
 
-    Returns the trust that was reached. Raises if a build cannot produce one, since
-    starting a connection on an image we cannot vouch for is the thing this exists
-    to prevent.
+    Returns the driver trust that was reached. Raises if a build or import cannot
+    produce both, since starting a connection on an image we cannot vouch for is
+    the thing this exists to prevent. The diagnostics image is made available here,
+    by the same explicit start or creation action, and never on demand from the
+    diagnostics dialog.
     """
     driver = driver_for(client.driver)
     if driver.image_path is None:  # pragma: no cover - every driver builds one today
@@ -139,7 +148,8 @@ def ensure_image(
 
     runner = runner or build_runner()
     current = image_trust(settings, driver, runner, paths=paths)
-    if current.trusted:
+    diagnostics = image_trust(settings, DIAGNOSTICS_IMAGE, runner, paths=paths)
+    if current.trusted and diagnostics.trusted:
         return current
 
     if paths is not None and paths.bundled:
@@ -151,6 +161,8 @@ def ensure_image(
             )
         from .embedded_images import import_embedded_image
 
+        # The release carries every image in one archive, so this explicit action
+        # imports and verifies all of them, the diagnostics image included.
         runtime = settings_runtime(settings)
         import_embedded_image(
             driver.kind,
@@ -164,6 +176,13 @@ def ensure_image(
             raise TunnelBoardError(
                 f"the bundled {driver.kind} image was imported but cannot be verified"
             )
+        imported_diagnostics = image_trust(
+            settings, DIAGNOSTICS_IMAGE, runner, paths=paths
+        )
+        if not imported_diagnostics.trusted:
+            raise TunnelBoardError(
+                "the bundled diagnostics image was imported but cannot be verified"
+            )
         return imported
 
     if update is not None:
@@ -175,13 +194,24 @@ def ensure_image(
             {"driver": driver.label},
         )
     runtime = settings_runtime(settings)
-    build_local_image(
-        driver, runtime, runner, store=record_store(settings.source.parent)
-    )
+    store = record_store(settings.source.parent)
+    # One base for both. Rebuilding it can produce a new base when the distribution
+    # moved, which makes an image built on the old one stale, so trust is asked
+    # again after the base build rather than reused from before it.
+    base = build_base_image(runtime, runner, store=store)
+    for image in (driver, DIAGNOSTICS_IMAGE):
+        if not image_trust(settings, image, runner, paths=paths).trusted:
+            build_local_image(image, runtime, runner, store=store, base=base)
     rebuilt = image_trust(settings, driver, runner, paths=paths)
     if not rebuilt.trusted:
         raise TunnelBoardError(
             f"the {driver.kind} image was built but still cannot be verified: "
             f"{rebuilt.reason}"
+        )
+    rebuilt_diagnostics = image_trust(settings, DIAGNOSTICS_IMAGE, runner, paths=paths)
+    if not rebuilt_diagnostics.trusted:
+        raise TunnelBoardError(
+            "the diagnostics image was built but still cannot be verified: "
+            f"{rebuilt_diagnostics.reason}"
         )
     return rebuilt

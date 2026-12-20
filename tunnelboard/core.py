@@ -33,8 +33,10 @@ from tunnelboard_tunnel_contract import AuthMethod, DriverConfig, Endpoint
 
 from .drivers import (
     DEFAULT_DRIVER,
+    DIAGNOSTICS_IMAGE,
     SUPPORTED_DRIVERS,
     DriverDescriptor,
+    build_base_image,
     build_local_image,
     catalogue,
     driver_for,
@@ -2220,14 +2222,31 @@ def command_driver_build(
     )
     from .images import record_store
 
+    def runner(arguments):
+        return run_process(arguments, capture=True, check=False)
+
+    store = record_store(settings.source.parent)
+    base = build_base_image(runtime, runner, platform=platform_name, store=store)
     digest = build_local_image(
         driver,
         runtime,
-        lambda arguments: run_process(arguments, capture=True, check=False),
+        runner,
         platform=platform_name,
-        store=record_store(settings.source.parent),
+        store=store,
+        base=base,
     )
     print(_cli_text("cli.driver_build_recorded", digest=digest))
+    # The diagnostics image is built together with driver images, on the same base,
+    # so the diagnostics dialog never has to build anything on demand.
+    diagnostics = build_local_image(
+        DIAGNOSTICS_IMAGE,
+        runtime,
+        runner,
+        platform=platform_name,
+        store=store,
+        base=base,
+    )
+    print(_cli_text("cli.diagnostics_build_recorded", digest=diagnostics))
     print(_cli_text("cli.driver_build_trust"))
 
 
@@ -2325,13 +2344,28 @@ def command_auth_cancel(settings: Settings, name: str, challenge: str) -> None:
 
 
 def command_shell(settings: Settings, name: str) -> None:
+    """Open a shell in a diagnostics container beside the client's driver.
+
+    The shell shares the driver's network and nothing else, so it reaches what the
+    tunnel reaches, through the same kill switch, but never the driver's control
+    socket, configuration, credentials or state.
+    """
     client = selected_clients(settings, [name])[0]
-    arguments = settings_runtime(settings).exec_command(
-        f"tunnelboard-{client.name}",
-        ["/bin/sh"],
-        sys.stdin.isatty() and sys.stdout.isatty(),
+    # Imported here for the same reason as `_tunnel_adapter`: the container service
+    # depends on this module.
+    from .containers import ContainerService
+
+    containers = ContainerService()
+    arguments, container = containers.diagnostic_command(
+        settings,
+        client,
+        ["/bin/bash", "-l"],
+        interactive=sys.stdin.isatty() and sys.stdout.isatty(),
     )
-    run_process(arguments)
+    try:
+        run_process(arguments)
+    finally:
+        containers.remove_diagnostic_container(settings, container)
 
 
 def dns_query_via_socks(client: Client, hostname: str, query_type: int) -> tuple[list[str], list[str]]:
