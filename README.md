@@ -352,6 +352,24 @@ Use only neutral example identifiers in tracked artifacts. Real profiles and eve
 referenced certificate or key must remain below `clients/<client>/` and must never be
 forced into Git.
 
+### Experimental transport endpoint exclusion
+
+The optional `sing_box.transport_endpoint_exclusion` boolean lists VPN gateways'
+public transport addresses in the TUN inbound's `route_exclude_address`, so the
+operating system routes that traffic outside the TUN. Omit it to follow the
+per-platform default in `tunnelboard/transport_exclusion.py`, which is currently
+`false` on macOS, Linux, and Windows; `clients.example.json` deliberately leaves it
+unset.
+
+Only single public unicast hosts are emitted, as `/32` or `/128` prefixes, at most 32
+per configuration. Private, shared (CGNAT), loopback, link-local, multicast,
+reserved, FakeIP (`198.18.0.0/15` and `fc00::/18`) addresses, and any address inside
+a client's routed IP, CIDR, or alias, are reported as not excludable and keep using
+the TUN. Offline generation uses only endpoints configured as IP literals and never
+resolves names; route activation resolves gateway names with a bounded timeout.
+Routing Service version 19 or newer is required to accept `route_exclude_address`;
+update the service explicitly through the application before enabling the setting.
+
 ## CLI
 
 The source CLI uses Python 3 and the standard library only. The main commands are:

@@ -156,3 +156,17 @@ def profile_gateways(
     if descriptor.profile_format == "openvpn":
         return profile_endpoints(profile)
     return azure_endpoints(profile)
+
+
+def profile_transport_endpoints(
+    descriptor: DriverDescriptor, profile: Path
+) -> tuple[tuple[str, int, str], ...]:
+    """Endpoints that carry the tunnel itself, without sign-in services.
+
+    Every OpenVPN `remote` is a transport candidate. An Azure profile also names
+    the Entra identity service, which the driver reaches for authentication but
+    which never carries the tunnel.
+    """
+    if descriptor.profile_format == "openvpn":
+        return profile_endpoints(profile)
+    return azure_endpoints(profile)[:1]

@@ -32,6 +32,34 @@ type Metadata struct {
 	InterfaceName   string   `json:"interface_name"`
 }
 
+// MaxTransportExclusions bounds route_exclude_address. On macOS every excluded
+// host splits the auto-route ranges into up to 32 IPv4 or 128 IPv6 routes, so the
+// limit also bounds the routing table the TUN installs.
+const MaxTransportExclusions = 32
+
+// Excluded transport endpoints leave the host through the physical interface, so
+// only single public unicast hosts qualify. Private, shared, benchmarking/FakeIP,
+// loopback, link-local, multicast and reserved space never may.
+var rejectedExclusionNetworks = []netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"),
+	netip.MustParsePrefix("10.0.0.0/8"),
+	netip.MustParsePrefix("100.64.0.0/10"),
+	netip.MustParsePrefix("127.0.0.0/8"),
+	netip.MustParsePrefix("169.254.0.0/16"),
+	netip.MustParsePrefix("172.16.0.0/12"),
+	netip.MustParsePrefix("192.168.0.0/16"),
+	netip.MustParsePrefix("198.18.0.0/15"),
+	netip.MustParsePrefix("224.0.0.0/4"),
+	netip.MustParsePrefix("240.0.0.0/4"),
+	netip.MustParsePrefix("fc00::/7"),
+	netip.MustParsePrefix("fc00::/18"),
+	netip.MustParsePrefix("fe80::/10"),
+	netip.MustParsePrefix("ff00::/8"),
+}
+
+// IPv6 global unicast space as allocated by IANA.
+var globalUnicastIPv6 = netip.MustParsePrefix("2000::/3")
+
 func invalid(message string) error {
 	return &ValidationError{Code: "invalid_config", Message: message}
 }
@@ -160,7 +188,7 @@ func Validate(raw []byte) (Metadata, error) {
 	if err := validateLog(config["log"]); err != nil {
 		return Metadata{}, err
 	}
-	tunAddress, resolverAddress, interfaceName, err := validateInbound(config["inbounds"])
+	tunAddress, resolverAddress, interfaceName, exclusions, err := validateInbound(config["inbounds"])
 	if err != nil {
 		return Metadata{}, err
 	}
@@ -172,7 +200,11 @@ func Validate(raw []byte) (Metadata, error) {
 	if err != nil {
 		return Metadata{}, err
 	}
-	if err := validateRoute(config["route"], outboundTags, socksTags, dnsTags); err != nil {
+	routed, err := validateRoute(config["route"], outboundTags, socksTags, dnsTags)
+	if err != nil {
+		return Metadata{}, err
+	}
+	if err := validateExclusionOwnership(exclusions, routed); err != nil {
 		return Metadata{}, err
 	}
 	controller, err := validateExperimental(config["experimental"])
@@ -195,50 +227,145 @@ func validateLog(value any) error {
 	return keys(document, "log", "level", "timestamp")
 }
 
-func validateInbound(value any) (string, string, string, error) {
+func validateInbound(value any) (string, string, string, []netip.Prefix, error) {
 	values, err := array(value, "inbounds")
 	if err != nil || len(values) != 1 {
-		return "", "", "", invalid("configuration must contain exactly one TUN inbound")
+		return "", "", "", nil, invalid("configuration must contain exactly one TUN inbound")
 	}
 	inbound, err := object(values[0], "inbounds[0]")
 	if err != nil {
-		return "", "", "", err
+		return "", "", "", nil, err
 	}
-	if err := keys(inbound, "inbounds[0]", "type", "tag", "interface_name", "address", "mtu", "auto_route", "strict_route", "stack"); err != nil {
-		return "", "", "", err
+	if err := keys(inbound, "inbounds[0]", "type", "tag", "interface_name", "address", "mtu", "auto_route", "strict_route", "stack", "route_exclude_address"); err != nil {
+		return "", "", "", nil, err
 	}
 	if inbound["type"] != "tun" || inbound["auto_route"] != true || inbound["strict_route"] != true {
-		return "", "", "", invalid("the privileged inbound must be a strict auto-routed TUN")
+		return "", "", "", nil, invalid("the privileged inbound must be a strict auto-routed TUN")
 	}
 	name := ""
 	if rawName := inbound["interface_name"]; rawName != nil {
 		if rawName != "tunnelboard0" {
-			return "", "", "", invalid("the TUN interface name must be tunnelboard0")
+			return "", "", "", nil, invalid("the TUN interface name must be tunnelboard0")
 		}
 		name = "tunnelboard0"
 	}
 	addresses, err := array(inbound["address"], "inbounds[0].address")
 	if err != nil || len(addresses) == 0 {
-		return "", "", "", invalid("the TUN inbound requires at least one address")
+		return "", "", "", nil, invalid("the TUN inbound requires at least one address")
 	}
 	tun := ""
 	resolver := ""
+	var tunPrefixes []netip.Prefix
 	for _, value := range addresses {
 		raw, ok := value.(string)
 		prefix, parseErr := netip.ParsePrefix(raw)
 		if !ok || parseErr != nil {
-			return "", "", "", invalid("the TUN inbound contains an invalid address")
+			return "", "", "", nil, invalid("the TUN inbound contains an invalid address")
 		}
 		candidate := prefix.Addr().Next()
 		if !candidate.IsValid() || !prefix.Contains(candidate) {
-			return "", "", "", invalid("the TUN address range has no DNS endpoint")
+			return "", "", "", nil, invalid("the TUN address range has no DNS endpoint")
 		}
 		if resolver == "" || candidate.Is4() {
 			tun = prefix.Addr().String()
 			resolver = candidate.String()
 		}
+		tunPrefixes = append(tunPrefixes, prefix.Masked())
 	}
-	return tun, resolver, name, nil
+	exclusions, err := validateTransportExclusions(inbound, tunPrefixes)
+	if err != nil {
+		return "", "", "", nil, err
+	}
+	return tun, resolver, name, exclusions, nil
+}
+
+// validateTransportExclusions accepts only the canonical form the generator emits:
+// a non-empty, bounded list of distinct public unicast /32 or /128 host prefixes.
+func validateTransportExclusions(inbound map[string]any, tunPrefixes []netip.Prefix) ([]netip.Prefix, error) {
+	raw, present := inbound["route_exclude_address"]
+	if !present {
+		return nil, nil
+	}
+	values, err := array(raw, "inbounds[0].route_exclude_address")
+	if err != nil {
+		return nil, err
+	}
+	if len(values) == 0 {
+		return nil, invalid("route_exclude_address must be omitted when empty")
+	}
+	if len(values) > MaxTransportExclusions {
+		return nil, invalid(fmt.Sprintf("route_exclude_address exceeds %d transport endpoints", MaxTransportExclusions))
+	}
+	seen := map[netip.Prefix]bool{}
+	result := make([]netip.Prefix, 0, len(values))
+	for _, value := range values {
+		text, ok := value.(string)
+		if !ok {
+			return nil, invalid("route_exclude_address must contain strings")
+		}
+		prefix, parseErr := netip.ParsePrefix(text)
+		if parseErr != nil || prefix.String() != text {
+			return nil, invalid("route_exclude_address contains an invalid host prefix")
+		}
+		address := prefix.Addr()
+		if address.Zone() != "" || address.Is4In6() || prefix.Bits() != address.BitLen() {
+			return nil, invalid("route_exclude_address accepts only /32 and /128 host prefixes")
+		}
+		if !ExcludableAddress(address) {
+			return nil, invalid("route_exclude_address accepts only public unicast hosts")
+		}
+		for _, tunPrefix := range tunPrefixes {
+			if tunPrefix.Contains(address) {
+				return nil, invalid("route_exclude_address must not contain the TUN address range")
+			}
+		}
+		if seen[prefix] {
+			return nil, invalid("route_exclude_address contains a duplicate host")
+		}
+		seen[prefix] = true
+		result = append(result, prefix)
+	}
+	return result, nil
+}
+
+// ExcludableAddress reports whether one host may bypass the TUN as a VPN transport
+// endpoint. The Python generator applies the same table before emitting it.
+func ExcludableAddress(address netip.Addr) bool {
+	if !address.IsValid() || address.Zone() != "" || address.Is4In6() {
+		return false
+	}
+	if !address.IsGlobalUnicast() || address.IsPrivate() || address.IsLoopback() ||
+		address.IsLinkLocalUnicast() || address.IsMulticast() || address.IsUnspecified() {
+		return false
+	}
+	if address.Is6() && !globalUnicastIPv6.Contains(address) {
+		return false
+	}
+	for _, network := range rejectedExclusionNetworks {
+		if network.Contains(address) {
+			return false
+		}
+	}
+	return true
+}
+
+// validateExclusionOwnership refuses to let a destination routed through a VPN, or
+// the target of a local alias, bypass the TUN because it shares a gateway address.
+func validateExclusionOwnership(exclusions []netip.Prefix, routed routedDestinations) error {
+	for _, exclusion := range exclusions {
+		address := exclusion.Addr()
+		for _, prefix := range routed.prefixes {
+			if prefix.Contains(address) {
+				return invalid("route_exclude_address overlaps a routed VPN destination")
+			}
+		}
+		for _, override := range routed.overrides {
+			if override == address {
+				return invalid("route_exclude_address overlaps a local alias address")
+			}
+		}
+	}
+	return nil
 }
 
 func validateOutbounds(value any) (map[string]bool, map[string]bool, error) {
@@ -415,28 +542,36 @@ func validateDNS(value any, socks map[string]bool) (map[string]bool, []string, e
 	return tags, result, nil
 }
 
-func validateRoute(value any, tags, socks, dnsTags map[string]bool) error {
+// routedDestinations is what the route policy sends through a VPN SOCKS outbound
+// by address: routed CIDRs and local alias override targets.
+type routedDestinations struct {
+	prefixes  []netip.Prefix
+	overrides []netip.Addr
+}
+
+func validateRoute(value any, tags, socks, dnsTags map[string]bool) (routedDestinations, error) {
+	var none routedDestinations
 	route, err := object(value, "route")
 	if err != nil {
-		return err
+		return none, err
 	}
 	if err = keys(route, "route", "rules", "final", "default_domain_resolver", "auto_detect_interface"); err != nil {
-		return err
+		return none, err
 	}
 	final, _ := route["final"].(string)
 	if !tags[final] {
-		return invalid("the final route outbound is not defined")
+		return none, invalid("the final route outbound is not defined")
 	}
 	resolver, _ := route["default_domain_resolver"].(string)
 	if !dnsTags[resolver] {
-		return invalid("the default domain resolver is not defined")
+		return none, invalid("the default domain resolver is not defined")
 	}
 	if route["auto_detect_interface"] != true {
-		return invalid("automatic host interface detection is required")
+		return none, invalid("automatic host interface detection is required")
 	}
 	rules, err := array(route["rules"], "route.rules")
 	if err != nil {
-		return err
+		return none, err
 	}
 	routed := map[string][]netip.Prefix{}
 	type override struct {
@@ -448,27 +583,27 @@ func validateRoute(value any, tags, socks, dnsTags map[string]bool) error {
 		field := fmt.Sprintf("route.rules[%d]", index)
 		rule, err := object(value, field)
 		if err != nil {
-			return err
+			return none, err
 		}
 		if err = keys(rule, field, "action", "domain", "domain_suffix", "ip_cidr", "ip_is_private", "method", "network", "outbound", "override_address", "port", "protocol"); err != nil {
-			return err
+			return none, err
 		}
 		action, _ := rule["action"].(string)
 		if action != "sniff" && action != "hijack-dns" && action != "route" && action != "reject" {
-			return invalid("unsupported route action")
+			return none, invalid("unsupported route action")
 		}
 		outbound, _ := rule["outbound"].(string)
 		if outbound != "" && !tags[outbound] {
-			return invalid("route rule references an unknown outbound")
+			return none, invalid("route rule references an unknown outbound")
 		}
 		cidrs, err := stringList(rule["ip_cidr"], field+".ip_cidr")
 		if err != nil {
-			return err
+			return none, err
 		}
 		for _, cidr := range cidrs {
 			prefix, parseErr := netip.ParsePrefix(cidr)
 			if parseErr != nil {
-				return invalid("route rule contains an invalid IP network")
+				return none, invalid("route rule contains an invalid IP network")
 			}
 			if socks[outbound] {
 				routed[outbound] = append(routed[outbound], prefix)
@@ -476,15 +611,15 @@ func validateRoute(value any, tags, socks, dnsTags map[string]bool) error {
 		}
 		if raw := rule["override_address"]; raw != nil {
 			if action != "route" || !socks[outbound] {
-				return invalid("address overrides require a routed loopback SOCKS outbound")
+				return none, invalid("address overrides require a routed loopback SOCKS outbound")
 			}
 			domains, err := stringList(rule["domain"], field+".domain")
 			if err != nil || len(domains) != 1 || rule["domain_suffix"] != nil {
-				return invalid("address overrides require one exact domain")
+				return none, invalid("address overrides require one exact domain")
 			}
 			address, parseErr := netip.ParseAddr(fmt.Sprint(raw))
 			if parseErr != nil {
-				return invalid("route address override must be a literal IP")
+				return none, invalid("route address override must be a literal IP")
 			}
 			overrides = append(overrides, override{outbound, address})
 		}
@@ -498,10 +633,17 @@ func validateRoute(value any, tags, socks, dnsTags map[string]bool) error {
 			}
 		}
 		if !owned {
-			return invalid("route address override is not owned by its SOCKS outbound")
+			return none, invalid("route address override is not owned by its SOCKS outbound")
 		}
 	}
-	return nil
+	all := routedDestinations{}
+	for _, prefixes := range routed {
+		all.prefixes = append(all.prefixes, prefixes...)
+	}
+	for _, item := range overrides {
+		all.overrides = append(all.overrides, item.address)
+	}
+	return all, nil
 }
 
 func validateExperimental(value any) (string, error) {

@@ -26,7 +26,7 @@ from .errors import ServiceSetupError, TunnelBoardError
 
 
 SERVICE_PROTOCOL_VERSION = 1
-SERVICE_VERSION = "18"
+SERVICE_VERSION = "19"
 MAX_MESSAGE_BYTES = 2 * 1024 * 1024
 MAX_EXECUTABLE_BYTES = 256 * 1024 * 1024
 INSTALL_STAGING_ROOT = Path("/private/tmp") if platform.system() == "Darwin" else None

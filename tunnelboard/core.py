@@ -194,6 +194,8 @@ class Settings:
     container_runtime: str
     install_path: Path
     clients: tuple[Client, ...]
+    # Experimental: None follows the per-platform default in transport_exclusion.
+    transport_endpoint_exclusion: bool | None = None
 
 
 def require_object(value: Any, label: str) -> dict[str, Any]:
@@ -462,6 +464,13 @@ def load_settings(config_path: Path) -> Settings:
     block_quic = sing_box.get("block_quic", True)
     if not isinstance(block_quic, bool):
         raise TunnelBoardError("sing_box.block_quic must be true or false")
+    transport_endpoint_exclusion = sing_box.get("transport_endpoint_exclusion")
+    if transport_endpoint_exclusion is not None and not isinstance(
+        transport_endpoint_exclusion, bool
+    ):
+        raise TunnelBoardError(
+            "sing_box.transport_endpoint_exclusion must be true, false, or omitted"
+        )
 
     container_runtime = root.get("container_runtime", "auto")
     if container_runtime not in {"auto", "docker", "podman"}:
@@ -488,6 +497,7 @@ def load_settings(config_path: Path) -> Settings:
         container_runtime=container_runtime,
         install_path=install_path,
         clients=clients,
+        transport_endpoint_exclusion=transport_endpoint_exclusion,
     )
 
 
@@ -986,6 +996,25 @@ def client_routing_domains(client: Client) -> tuple[str, ...]:
     return tuple(sorted(domains))
 
 
+def routed_domain_patterns(settings: Settings) -> tuple[str, ...]:
+    """Every exact or wildcard name routed through some client's VPN."""
+    return tuple(
+        pattern
+        for client in settings.clients
+        for pattern in client_routing_domains(client)
+    )
+
+
+def domain_is_routed(domain: str, patterns: Sequence[str]) -> bool:
+    """Whether a name falls inside one of the routed domain patterns."""
+    return any(
+        domain.endswith(f".{pattern[2:]}")
+        if pattern.startswith("*.")
+        else domain == pattern
+        for pattern in patterns
+    )
+
+
 def bootstrap_domains(settings: Settings) -> tuple[str, ...]:
     """Return routed public names that must remain reachable before a tunnel is up.
 
@@ -994,19 +1023,10 @@ def bootstrap_domains(settings: Settings) -> tuple[str, ...]:
     would make authentication impossible, so captured endpoint names take the
     public DNS and direct route before per-client ownership rules are considered.
     """
-    route_patterns = tuple(
-        pattern
-        for client in settings.clients
-        for pattern in client_routing_domains(client)
-    )
+    route_patterns = routed_domain_patterns(settings)
 
     def is_captured(domain: str) -> bool:
-        return any(
-            domain.endswith(f".{pattern[2:]}")
-            if pattern.startswith("*.")
-            else domain == pattern
-            for pattern in route_patterns
-        )
+        return domain_is_routed(domain, route_patterns)
 
     found: list[str] = []
     for client in settings.clients:
@@ -1053,8 +1073,17 @@ def build_public_dns_server(url: str) -> dict[str, Any]:
 
 
 def build_sing_box_config(
-    settings: Settings, *, system: str | None = None
+    settings: Settings,
+    *,
+    system: str | None = None,
+    transport_exclusions: Sequence[str] = (),
 ) -> dict[str, Any]:
+    """Render the sing-box configuration.
+
+    ``transport_exclusions`` are VPN transport endpoint addresses that the TUN must
+    not capture. They are validated again here, because this document crosses the
+    privilege boundary, and are emitted only when non-empty.
+    """
     dns_servers: list[dict[str, Any]] = [build_public_dns_server(settings.public_dns)]
     dns_rules: list[dict[str, Any]] = []
     outbounds: list[dict[str, Any]] = [{"type": "direct", "tag": "direct"}]
@@ -1175,6 +1204,12 @@ def build_sing_box_config(
         raise TunnelBoardError(f"the sing-box template produced invalid JSON: {error}") from error
     if (system or platform.system()) == "Darwin":
         config["inbounds"][0].pop("interface_name", None)
+    if transport_exclusions:
+        from .transport_exclusion import exclusion_prefixes
+
+        config["inbounds"][0]["route_exclude_address"] = exclusion_prefixes(
+            settings, transport_exclusions
+        )
     return config
 
 
@@ -1634,15 +1669,36 @@ def write_client_runtime(settings: Settings, client: Client) -> Path:
     return output
 
 
-def generate(settings: Settings, skip_host_checks: bool = False) -> list[str]:
+def generate(
+    settings: Settings,
+    skip_host_checks: bool = False,
+    *,
+    transport_exclusions: Sequence[str] | None = None,
+) -> list[str]:
+    """Write every generated artifact.
+
+    ``transport_exclusions`` is the address set a route activation resolved for the
+    experimental transport endpoint exclusion. Without it, an enabled exclusion uses
+    only endpoints configured as IP literals: generation never resolves names.
+    """
     project_root = settings.source.parent
     target = project_root / "generated"
     warnings: list[str] = []
+    if transport_exclusions is None:
+        from .transport_exclusion import exclusion_enabled, literal_transport_exclusions
+
+        transport_exclusions = (
+            literal_transport_exclusions(settings)
+            if exclusion_enabled(settings)
+            else ()
+        )
     staging = Path(tempfile.mkdtemp(prefix=".tunnelboard-generated-", dir=project_root))
     try:
         sing_box_dir = staging / "sing-box"
         sing_box_dir.mkdir(parents=True)
-        sing_box_config = build_sing_box_config(settings)
+        sing_box_config = build_sing_box_config(
+            settings, transport_exclusions=transport_exclusions
+        )
         sing_box_path = sing_box_dir / "config.json"
         sing_box_path.write_text(
             json.dumps(sing_box_config, indent=2, ensure_ascii=False) + "\n",

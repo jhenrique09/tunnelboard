@@ -67,6 +67,10 @@ class DriverDescriptor:
     # Persist only vendor session state that is explicitly reviewed. Compose uses
     # a root-owned named volume so credentials never enter generated files.
     persistent_state: bool = False
+    # Whether the tunnel's transport peer is learned only after the driver starts,
+    # such as a WireGuard peer handed out by a control plane. The host cannot know
+    # that address in advance, so it can never keep it outside the host TUN.
+    transport_discovered_at_runtime: bool = False
 
     @property
     def needs_profile(self) -> bool:
@@ -166,6 +170,7 @@ DRIVERS: tuple[DriverDescriptor, ...] = (
         endpoint_is_url=True,
         devices=("/dev/net/tun:/dev/net/tun",),
         persistent_state=True,
+        transport_discovered_at_runtime=True,
     ),
     DriverDescriptor(
         kind="azure",
