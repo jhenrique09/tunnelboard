@@ -12,24 +12,24 @@
   },
   "devDependencies": {
     "@inlang/paraglide-js": "2.24.1",
-    "@inlang/plugin-m-function-matcher": "2.2.6",
-    "@inlang/plugin-message-format": "4.4.0",
+    "@inlang/plugin-m-function-matcher": "2.4.6",
+    "@inlang/plugin-message-format": "4.6.4",
     "@sveltejs/adapter-static": "3.0.10",
-    "@sveltejs/kit": "2.70.2",
-    "@sveltejs/vite-plugin-svelte": "7.3.0",
-    "@types/node": "26.2.0",
-    "svelte": "5.56.9",
-    "svelte-check": "4.7.6",
+    "@sveltejs/kit": "2.70.4",
+    "@sveltejs/vite-plugin-svelte": "7.3.3",
+    "@types/node": "26.6.12",
+    "svelte": "5.62.0",
+    "svelte-check": "4.8.1",
     "typescript": "6.0.3",
-    "vite": "8.2.1",
-    "vitest": "4.1.11"
+    "vite": "8.4.4",
+    "vitest": "4.1.12"
   },
   "overrides": {
     "cookie": "0.7.2"
   },
   "dependencies": {
-    "@fontsource-variable/dm-sans": "5.3.0",
-    "@lucide/svelte": "1.33.0",
+    "@fontsource-variable/dm-sans": "5.3.1",
+    "@lucide/svelte": "1.94.0",
     "@xterm/addon-fit": "0.11.0",
     "@xterm/xterm": "6.0.0"
   }

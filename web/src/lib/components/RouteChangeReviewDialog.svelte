@@ -2,7 +2,7 @@
   // SPDX-FileCopyrightText: 2026 José Henrique
   // SPDX-License-Identifier: GPL-3.0-or-later
 
-  import { History, X } from '@lucide/svelte';
+  import { RotateCcwClock, X } from '@lucide/svelte';
   import type { RouteChangeReview, RouteValue } from '$lib/api/types';
   import { t } from '$lib/i18n';
 
@@ -64,7 +64,7 @@
       {#if !review.provider_ready}<p class="unknown" role="alert">{t('route_review_provider_not_ready')}</p>{/if}
     </div>
     <footer>
-      <button class="button secondary history" disabled={busy} onclick={onhistory}><History size={15} /> {t('route_history_title')}</button>
+      <button class="button secondary history" disabled={busy} onclick={onhistory}><RotateCcwClock size={15} /> {t('route_history_title')}</button>
       <span class="spacer"></span>
       <button class="button secondary" disabled={busy} onclick={onclose}>{t('common_cancel')}</button>
       <button class="button" disabled={!canConfirm || !review.provider_ready} onclick={onconfirm}>{force ? t('page_reapply_action') : t('page_apply_action')}</button>

@@ -2,7 +2,7 @@
   // SPDX-FileCopyrightText: 2026 José Henrique
   // SPDX-License-Identifier: GPL-3.0-or-later
 
-  import { FileText, FolderPlus, MoreVertical, Pencil, Play, RotateCw, Route as RouteIcon, Square, Star, Stethoscope, Trash2, Wrench, X } from '@lucide/svelte';
+  import { FileText, FolderPlus, EllipsisVertical, Pencil, Play, RotateCw, Route as RouteIcon, Square, Star, Stethoscope, Trash, Wrench, X } from '@lucide/svelte';
   import type { VpnSummary } from '$lib/api/types';
   import {
     authPrompt,
@@ -176,7 +176,7 @@
     ><RouteIcon size={15} /> <span>{t('card_routes')}</span></button>
 
     <details class="settings-menu" class:menu-above={menuAbove} ontoggle={placeMenu}>
-      <summary aria-label={t('card_settings_for', { name: vpn.name })} title={t('card_settings')}><MoreVertical size={16} /></summary>
+      <summary aria-label={t('card_settings_for', { name: vpn.name })} title={t('card_settings')}><EllipsisVertical size={16} /></summary>
       <div class="menu" role="menu">
         {#if needsResourceSetup(vpn.resource_setup.state)}<button role="menuitem" disabled={busy} onclick={(event) => { closeMenu(event); onsetup(vpn); }}><Wrench size={15} /> {t('resource_setup_finish')}</button>{/if}
         <button role="menuitem" disabled={busy} onclick={(event) => { closeMenu(event); onfavorite(vpn); }}><Star size={15} fill={vpn.favorite ? 'currentColor' : 'none'} /> {vpn.favorite ? t('organization_unfavorite') : t('organization_add_favorite')}</button>
@@ -185,8 +185,8 @@
         <button role="menuitem" disabled={!runtimeAvailable || busy} onclick={(event) => { closeMenu(event); onlogs(vpn); }}><FileText size={15} /> {t('card_view_logs')}</button>
         <button role="menuitem" disabled={!runtimeAvailable || busy || !isContainerRunning(vpn)} title={!isContainerRunning(vpn) ? t('card_debug_running_only') : undefined} onclick={(event) => { closeMenu(event); ondebug(vpn); }}><Stethoscope size={15} /> {t('card_debug')}</button>
         <button role="menuitem" disabled={!runtimeAvailable || busy || !canRestart(vpn)} title={!canRestart(vpn) ? t('card_restart_running_only') : undefined} onclick={(event) => { closeMenu(event); onaction(vpn, 'restart'); }}><RotateCw size={15} /> {t('card_restart')}</button>
-        <button class="danger-item" role="menuitem" disabled={!runtimeAvailable || busy || !canRemoveContainer(vpn)} onclick={(event) => { closeMenu(event); onaction(vpn, 'remove-container'); }}><Trash2 size={15} /> {t('card_delete_container')}</button>
-        <button class="danger-item" role="menuitem" disabled={!runtimeAvailable || busy} onclick={(event) => { closeMenu(event); onremove(vpn); }}><Trash2 size={15} /> {t('card_remove_connection')}</button>
+        <button class="danger-item" role="menuitem" disabled={!runtimeAvailable || busy || !canRemoveContainer(vpn)} onclick={(event) => { closeMenu(event); onaction(vpn, 'remove-container'); }}><Trash size={15} /> {t('card_delete_container')}</button>
+        <button class="danger-item" role="menuitem" disabled={!runtimeAvailable || busy} onclick={(event) => { closeMenu(event); onremove(vpn); }}><Trash size={15} /> {t('card_remove_connection')}</button>
       </div>
     </details>
   </div>

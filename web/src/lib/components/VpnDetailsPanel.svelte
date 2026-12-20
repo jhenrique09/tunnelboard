@@ -2,7 +2,7 @@
   // SPDX-FileCopyrightText: 2026 José Henrique
   // SPDX-License-Identifier: GPL-3.0-or-later
 
-  import { FolderPlus, ScrollText, Settings, Stethoscope, Trash2, X } from '@lucide/svelte';
+  import { FolderPlus, ScrollText, Settings, Stethoscope, Trash, X } from '@lucide/svelte';
   import type { FavoriteService, FavoriteServiceInput, VpnSummary } from '$lib/api/types';
   import { authPrompt, healthLabel, isReconnecting, pendingOperatorSignIn } from '$lib/vpnTypes';
   import { formatClockDuration, formatMessage, formatNumber, formatTime, t, type MessageId } from '$lib/i18n';
@@ -171,7 +171,7 @@
       <button disabled={!runtimeAvailable || busy || !vpn.container_running} title={!vpn.container_running ? t('card_debug_running_only') : undefined} onclick={() => ondebug(vpn)}><Stethoscope size={15} /><span>{t('card_debug_short')}</span></button>
     </div>
     <div class="danger-zone">
-      <button class="danger" disabled={!runtimeAvailable || busy} onclick={() => onremove(vpn)}><Trash2 size={14} /><span>{t('card_remove_short')}</span></button>
+      <button class="danger" disabled={!runtimeAvailable || busy} onclick={() => onremove(vpn)}><Trash size={14} /><span>{t('card_remove_short')}</span></button>
     </div>
   </div>
 </aside>
