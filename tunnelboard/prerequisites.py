@@ -117,6 +117,11 @@ def command_runner(arguments: Sequence[str]) -> subprocess.CompletedProcess[str]
 def _port_available(host: str, port: int) -> bool:
     family = socket.AF_INET6 if ":" in host else socket.AF_INET
     with socket.socket(family, socket.SOCK_STREAM) as stream:
+        if os.name != "nt":
+            # A port whose last connection is in TIME_WAIT is free for a listener,
+            # which sets this option too. Linux refuses the bind without it. On
+            # Windows the option would let the bind take a port in use.
+            stream.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
             stream.bind((host, port))
             return True
@@ -223,16 +228,16 @@ def check_prerequisites(
         )
 
     python_version = ".".join(str(part) for part in sys.version_info[:3])
-    python_ready = sys.version_info >= (3, 10)
+    python_ready = sys.version_info >= (3, 11)
     checks.append(
         CheckResult(
             "python",
             "ready" if python_ready else "incompatible",
             True,
             f"Python {python_version} detected",
-            None if python_ready else "Install Python 3.10 or newer.",
+            None if python_ready else "Install Python 3.11 or newer.",
             detected_version=python_version,
-            expected_version=">=3.10",
+            expected_version=">=3.11",
         )
     )
 

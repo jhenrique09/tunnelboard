@@ -169,6 +169,47 @@ class PrerequisiteTestCase(unittest.TestCase):
         self.assertFalse(any("run" in call for call in runner.calls))
         self.assertTrue(json.loads(json_report(report))["ready"])
 
+    def test_python_older_than_3_11_is_incompatible(self):
+        runtime = RuntimeAdapter("docker", "docker", "orbstack", "28", "28", "2")
+        with tempfile.TemporaryDirectory() as temporary:
+            config = self.make_project(temporary)
+            with (
+                patch("tunnelboard.prerequisites.local_interface_networks", return_value=()),
+                patch("tunnelboard.prerequisites._port_available", return_value=True),
+                patch("tunnelboard.prerequisites.sys.version_info", (3, 10, 14)),
+            ):
+                report = check_prerequisites(
+                    config,
+                    runner=RecordingRunner(),
+                    runtime_resolver=lambda _preference: runtime,
+                    credential_store=ReadyCredentialStore(),
+                )
+        python = next(check for check in report.checks if check.id == "python")
+        self.assertEqual(python.status, "incompatible")
+        self.assertEqual(python.expected_version, ">=3.11")
+
+    def test_a_port_left_in_time_wait_is_reported_free(self):
+        import os
+        import socket
+
+        from tunnelboard.prerequisites import _port_available
+
+        if os.name == "nt":  # pragma: no cover - the option is not set on Windows
+            self.skipTest("Windows binds without SO_REUSEADDR")
+        listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(1)
+        port = listener.getsockname()[1]
+        self.assertFalse(_port_available("127.0.0.1", port), "a listener holds it")
+        client = socket.create_connection(("127.0.0.1", port))
+        accepted, _address = listener.accept()
+        # The side that closes first keeps the port in TIME_WAIT.
+        accepted.close()
+        listener.close()
+        client.close()
+        self.assertTrue(_port_available("127.0.0.1", port))
+
     def test_credential_vault_check_never_reads_or_unlocks_an_item(self):
         class LockedStore:
             def readiness(self):
