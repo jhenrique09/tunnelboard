@@ -23,6 +23,8 @@
   import { needsResourceSetup } from '#lib/resourceSetup.ts';
   import { formatMessage, formatRelativeDuration, t, type MessageId } from '#lib/i18n.ts';
   import { tick } from 'svelte';
+  import { statusPresentation } from '#lib/statusPresentation.ts';
+  import StatusIndicator from './StatusIndicator.svelte';
 
   let {
     vpn,
@@ -50,12 +52,7 @@
     stopped: 'status_stopped', unknown: 'status_unknown'
   };
   const operatorChallenge = $derived(pendingOperatorSignIn(vpn));
-  const tone = $derived(
-    vpn.status === 'connected' ? 'connected'
-      : vpn.status === 'connecting' || vpn.status === 'auth_required' || vpn.status === 'degraded' ? 'warning'
-        : vpn.status === 'failed' || vpn.status === 'untrusted' ? 'error'
-          : ''
-  );
+  const indicator = $derived(statusPresentation(vpn, runtimeAvailable));
 
   function elapsed(timestamp: string | null): string {
     if (!timestamp) return '—';
@@ -115,13 +112,13 @@
   }}
 >
   <button class="selection" aria-pressed={selected} onclick={() => actions.select(vpn)}>
-    <span class:connected={vpn.status === 'connected'} class:connecting={vpn.status === 'connecting'} class:reconnecting={isReconnecting(vpn)} class="state-dot"></span>
+    <StatusIndicator presentation={indicator} />
     <span class="identity">
       <strong class="name" title={vpn.name}>{vpn.name}</strong>
       {#if vpn.favorite}<span class="favorite-mark" title={t('organization_favorite')}><Star size={11} strokeWidth={2} /></span>{/if}
       <small class="meta">{vpn.group ? `${vpn.group} · ${vpn.driver_label}` : vpn.driver_label}</small>
     </span>
-    <span class={['state-label', tone]} title={statusCopy()}>{statusCopy()}</span>
+    <span class={['state-label', indicator.tone]} title={statusCopy()}>{statusCopy()}</span>
     <small class="route-state" title={routeCopy()}>{routeCopy()}</small>
   </button>
 
@@ -183,19 +180,16 @@
   article.selected { background: var(--card); box-shadow: 0 0 0 1px var(--line); }
   article.runtime-unavailable { opacity: 0.58; }
   .selection { display: grid; min-width: 0; grid-template-columns: auto minmax(0, 1fr) minmax(8rem, 16rem) minmax(0, 10rem); align-items: center; gap: 0.75rem; min-height: 2rem; padding: 0; border: 0; color: var(--ink); background: transparent; text-align: left; }
-  .state-dot { width: 7px; height: 7px; flex: 0 0 auto; border-radius: 50%; background: transparent; }
-  .state-dot.connected { background: var(--ok); }
-  .state-dot.connecting { background: var(--acc); animation: pulse 1.6s ease-in-out infinite; }
-  .state-dot.reconnecting { background: var(--warn); animation: pulse 1.2s ease-in-out infinite; }
   .identity { display: flex; min-width: 0; align-items: baseline; gap: 0.5rem; }
   /* The group and driver give way before the name does. */
   .name { min-width: 0; flex: 0 1 auto; overflow: hidden; font-size: 0.875rem; font-weight: 500; letter-spacing: -0.005em; text-overflow: ellipsis; white-space: nowrap; }
   .favorite-mark { display: inline-grid; width: 1.1rem; height: 1.1rem; flex: 0 0 auto; align-self: center; place-items: center; border: 1px solid color-mix(in srgb, var(--acc) 36%, var(--line)); border-radius: 50%; color: var(--acc); background: var(--acc-soft); }
   .meta { min-width: 0; flex: 0 1000 auto; overflow: hidden; color: var(--ink3); font-size: 0.75rem; text-overflow: ellipsis; white-space: nowrap; }
   .state-label { min-width: 0; overflow: hidden; color: var(--ink2); font-size: 0.8125rem; text-overflow: ellipsis; white-space: nowrap; }
-  .state-label.connected { color: var(--ok); }
+  .state-label.info { color: var(--acc); }
+  .state-label.success { color: var(--ok); }
   .state-label.warning { color: var(--warn); }
-  .state-label.error { color: var(--danger); }
+  .state-label.danger { color: var(--danger); }
   .route-state { min-width: 0; overflow: hidden; color: var(--ink3); font-size: 0.75rem; text-overflow: ellipsis; white-space: nowrap; }
   .row-actions { display: flex; align-items: center; justify-content: flex-end; gap: 0.25rem; }
   .primary-action, .route-action { display: inline-flex; height: 2rem; align-items: center; justify-content: center; gap: 0.4rem; padding: 0 0.72rem; border: 1px solid var(--line2); border-radius: 8px; color: var(--ink); background: var(--card); font-size: 0.8rem; font-weight: 500; white-space: nowrap; }
