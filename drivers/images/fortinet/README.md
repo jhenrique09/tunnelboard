@@ -19,8 +19,8 @@ is the future desktop shell, outside the container contract.
 
 | Component | Why it is here |
 | --- | --- |
-| `openfortivpn` 1.23.1, built from source | `--saml-login` landed in 1.22; Ubuntu 22.04 ships 1.17.1 and 24.04 ships 1.21.0 |
-| `ppp` 2.4.9 | The tunnel is PPP over TLS |
+| `openfortivpn` 1.24.2, built from source | `--saml-login` landed in 1.22; Ubuntu 22.04 ships 1.17.1 and 24.04 ships 1.21.0 |
+| `ppp` 2.5.2 | The tunnel is PPP over TLS |
 | `openssl` | TLS tooling beside the client |
 | plugin wheel | Built offline in the builder stage |
 | shared base | Ubuntu 26.04, `python3`, `tini` (reaps whatever `pppd` leaves behind), `nftables` for the default-deny policy, `iproute2`, `ca-certificates`, `tzdata`, the contract and the agent; see `../base/` |
@@ -33,7 +33,7 @@ bridge the SAML flow needs is part of the agent, supervised like everything else
 
 ## Password and OTP delivery
 
-`openfortivpn` 1.23.1 does not implement `--password-on-stdin`. The driver therefore
+`openfortivpn` 1.24.2 does not implement `--password-on-stdin`. The driver therefore
 uses the credential interfaces that release actually provides, without putting a
 username, password, or one-time token in the process arguments:
 
@@ -53,7 +53,7 @@ persistent configuration file.
 The driver runs openfortivpn with its documented `--persistent=<interval>` option. A
 lost PPP/TLS transport is retried by the existing vendor process every five seconds
 by default; the Fortinet connection UI accepts a value from 0 (disabled) through 60
-seconds. In openfortivpn 1.23.1, SAML is received before the persistent tunnel loop,
+seconds. In openfortivpn 1.24.2, SAML is received before the persistent tunnel loop,
 so a reconnect reuses that authenticated session instead of reopening the browser
 callback. The agent still closes SOCKS immediately while the PPP interface is absent
 and keeps checking the kill switch throughout recovery. Once a connection has been
@@ -153,10 +153,31 @@ port.
 python3 tunnelboard.py drivers build fortinet
 ```
 
-That works as-is. `digests.lock` holds optional overrides and the record of what the
-last build produced; the image is not published and is built on the machine that runs
-it.
+That works as-is. `digests.lock` holds optional overrides; the image is not published
+and is built on the machine that runs it.
 
-One note if you do decide to pin `OPENFORTIVPN_SHA256`: it covers a GitHub
-auto-generated tag archive, and those are not guaranteed byte-stable across git
-versions. A recorded checksum there can start failing through no fault of the source.
+The source is GitHub's tag archive, and the build always checks it against
+`OPENFORTIVPN_SHA256`. The project publishes no release assets and no signatures, so
+that checksum is the only integrity pin. The Dockerfile default covers the default
+version, and overriding `OPENFORTIVPN_VERSION` requires overriding the checksum with
+it. GitHub does not guarantee that generated tag archives stay byte-stable, so a
+mismatch on an unchanged version means the archive changed and has to be reviewed
+before a new checksum is recorded.
+
+## Upgrade review: 1.23.1 to 1.24.2
+
+Reviewed on 2026-12-20 against the source diff between the two tags.
+
+- Upstream fixed none of the three problems the patches address: the SAML callback
+  window, keeping the SAML session when a certificate is accepted on first use, and
+  confirming a changed certificate in the same process.
+- `0001` applied unchanged. `0002` was written with no context lines and applied
+  without error at the wrong place in `ssl_verify_cert`; `0003` failed. Both were
+  regenerated with three lines of context. The build now applies every patch with
+  `--fuzz=0` and checks that the first-use branch follows the whitelist lookup.
+- The options and the output lines the driver reads are unchanged. A gateway reply
+  of `ret=6` is now reported as an unsupported challenge before the generic
+  authentication failure; the driver classifies it as an unsupported profile, not as
+  rejected credentials, so a saved password is kept.
+- `add_trusted_cert` now returns `-errno` on allocation failure. The patched callers
+  test only for a non-zero result.

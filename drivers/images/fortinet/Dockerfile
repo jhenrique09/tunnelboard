@@ -20,11 +20,15 @@ ARG TUNNELBOARD_BASE=tunnelboard/base:1
 # --------------------------------------------------------------------- builder
 FROM ${TUNNELBOARD_BASE} AS builder
 
-ARG OPENFORTIVPN_VERSION=1.23.1
-# Optional. GitHub's auto-generated tag archives are not guaranteed byte-stable
-# across git versions, so a recorded checksum here can start failing through no
-# fault of the source. Supply one when a build must be reproduced exactly.
-ARG OPENFORTIVPN_SHA256=
+ARG OPENFORTIVPN_VERSION=1.24.2
+# The SHA-256 of GitHub's tag archive for the default version above (tag commit
+# decb38238e110bb144e866921f6c8245958aebae). The project publishes no release
+# assets and no signatures, so this checksum is the only integrity pin. Overriding
+# the version in `digests.lock` requires overriding this value with it; the build
+# fails closed otherwise. GitHub does not guarantee that generated tag archives stay
+# byte-stable, so a mismatch on the default version means the archive changed and
+# has to be reviewed, never that the check can be dropped.
+ARG OPENFORTIVPN_SHA256=9e773c773bdb1d44b2d54215e43573adcca1685ed0e63e58177bf52e16cbf7e5
 ENV DEBIAN_FRONTEND=noninteractive
 
 # build-essential rather than a bare gcc: the upstream configure step cannot link
@@ -39,9 +43,7 @@ RUN set -eu; \
     curl --fail --silent --show-error --location \
       "https://github.com/adrienverge/openfortivpn/archive/refs/tags/v${OPENFORTIVPN_VERSION}.tar.gz" \
       -o /tmp/openfortivpn.tar.gz; \
-    if [ -n "${OPENFORTIVPN_SHA256}" ]; then \
-      echo "${OPENFORTIVPN_SHA256}  /tmp/openfortivpn.tar.gz" | sha256sum --check -; \
-    fi; \
+    echo "${OPENFORTIVPN_SHA256}  /tmp/openfortivpn.tar.gz" | sha256sum --check --strict -; \
     mkdir /tmp/openfortivpn; \
     tar --extract --file /tmp/openfortivpn.tar.gz --directory /tmp/openfortivpn --strip-components=1
 
@@ -49,12 +51,20 @@ WORKDIR /tmp/openfortivpn
 COPY images/fortinet/patches/ /tmp/patches/
 # Keep the browser sign-in window aligned with the challenge shown by the host.
 # Fail the build if an upstream change prevents the patch from landing cleanly.
+# The patches carry three lines of context and apply with no fuzz, because a
+# zero-context hunk lands silently at the wrong line once upstream moves code. The
+# ordering check proves the first-use branch sits after the whitelist lookup, so a
+# pinned certificate is still compared before anything is accepted on first use.
 RUN set -eu; \
     for patch_file in /tmp/patches/*.patch; do \
-      echo "applying ${patch_file}"; patch -p1 --forward < "${patch_file}"; \
+      echo "applying ${patch_file}"; patch -p1 --forward --fuzz=0 < "${patch_file}"; \
     done; \
     grep -q "int max_tries = 18;" src/http_server.c; \
-    grep -q 'cert_whitelist == NULL' src/tunnel.c; \
+    whitelist_line="$(grep -n 'Is it in whitelist' src/tunnel.c | cut -d: -f1)"; \
+    first_use_line="$(grep -n 'cert_whitelist == NULL' src/tunnel.c | cut -d: -f1)"; \
+    test -n "${whitelist_line}"; \
+    test -n "${first_use_line}"; \
+    test "${whitelist_line}" -lt "${first_use_line}"; \
     grep -q 'tunnelboard_certificate_%s' src/tunnel.c; \
     grep -q 'replace_trusted_cert' src/config.c; \
     ./autogen.sh \

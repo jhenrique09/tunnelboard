@@ -1,7 +1,10 @@
 diff --git a/src/tunnel.c b/src/tunnel.c
 --- a/src/tunnel.c
 +++ b/src/tunnel.c
-@@ -897,0 +898,16 @@ static int ssl_verify_cert(struct tunnel *tunnel)
+@@ -907,6 +907,22 @@ static int ssl_verify_cert(struct tunnel *tunnel)
+ 		goto free_cert;
+ 	}
+ 
 +	if (tunnel->config->cert_whitelist == NULL) {
 +		/* The exact digest is reported for the supervising host to persist. The
 +		 * current process already owns any SAML cookie, so accepting this one
@@ -18,3 +21,6 @@ diff --git a/src/tunnel.c b/src/tunnel.c
 +		ret = 0;
 +		goto free_cert;
 +	}
+ 	subj = X509_get_subject_name(cert);
+ 
+ 	log_error("Gateway certificate validation failed, and the certificate digest is not in the local whitelist. If you trust it, rerun with:\n");

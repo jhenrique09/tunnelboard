@@ -3,7 +3,7 @@
 
 """Private pinentry bridge used by openfortivpn inside the driver container.
 
-openfortivpn 1.23.1 has no password-on-stdin option. Its supported non-argv
+openfortivpn 1.24.2 has no password-on-stdin option. Its supported non-argv
 credential interface is pinentry, so this tiny executable speaks the subset of the
 Assuan protocol it uses and fetches one secret from the agent's owner-only Unix
 socket. It never receives a credential in argv or the environment and never logs.
@@ -84,7 +84,7 @@ def run(
     *,
     requester: Callable[[str], str] = request_secret,
 ) -> int:
-    """Serve the bounded pinentry exchange openfortivpn 1.23.1 performs."""
+    """Serve the bounded pinentry exchange openfortivpn 1.24.2 performs."""
     kind: str | None = None
 
     def answer(value: str) -> None:

@@ -97,6 +97,14 @@ _FAILURE_MARKERS: tuple[tuple[str, ErrorCode, str], ...] = (
         ErrorCode.CERTIFICATE_REJECTED,
         "the gateway certificate could not be validated",
     ),
+    (
+        # openfortivpn 1.24 reports `ret=6` this way and then exits through the
+        # generic authentication failure. The password was not rejected, so it is
+        # not classified as rejected credentials, which would discard a saved one.
+        "replied to authentication with an unsupported challenge",
+        ErrorCode.UNSUPPORTED_PROFILE,
+        "the gateway asked for a sign-in challenge that openfortivpn does not support",
+    ),
     ("authentication failed", ErrorCode.CREDENTIALS_REJECTED, "the gateway rejected the sign-in"),
     ("wrong credentials", ErrorCode.CREDENTIALS_REJECTED, "the gateway rejected the credentials"),
     ("access denied", ErrorCode.CREDENTIALS_REJECTED, "the gateway denied access"),

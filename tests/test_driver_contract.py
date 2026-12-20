@@ -490,7 +490,27 @@ class DependencyDirectionTest(unittest.TestCase):
         )
 
         dockerfile = (image / "Dockerfile").read_text(encoding="utf-8")
-        self.assertIn("grep -q 'cert_whitelist == NULL' src/tunnel.c", dockerfile)
+        self.assertIn("grep -n 'cert_whitelist == NULL' src/tunnel.c", dockerfile)
+        self.assertIn('test "${whitelist_line}" -lt "${first_use_line}"', dockerfile)
+
+    def test_fortinet_image_verifies_its_source_and_applies_patches_exactly(self):
+        image = ROOT / "drivers/images/fortinet"
+        dockerfile = (image / "Dockerfile").read_text(encoding="utf-8")
+        self.assertRegex(dockerfile, r"\nARG OPENFORTIVPN_SHA256=[0-9a-f]{64}\n")
+        self.assertIn("sha256sum --check --strict -", dockerfile)
+        self.assertNotIn('if [ -n "${OPENFORTIVPN_SHA256}" ]', dockerfile)
+        self.assertIn('patch -p1 --forward --fuzz=0 < "${patch_file}"', dockerfile)
+        for patch in sorted((image / "patches").glob("*.patch")):
+            with self.subTest(patch=patch.name):
+                headers = re.findall(
+                    r"^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@",
+                    patch.read_text(encoding="utf-8"),
+                    re.MULTILINE,
+                )
+                self.assertTrue(headers)
+                for old_count, new_count in headers:
+                    # A hunk with no context applies anywhere without complaint.
+                    self.assertNotIn("0", (old_count, new_count))
 
     def test_fortinet_image_pauses_a_changed_pin_inside_the_saml_process(self):
         image = ROOT / "drivers/images/fortinet"

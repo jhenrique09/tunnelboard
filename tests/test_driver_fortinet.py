@@ -232,7 +232,17 @@ class OutputClassificationTest(unittest.TestCase):
         )
         self.assertEqual(failure[0], ErrorCode.CERTIFICATE_REJECTED)
 
-    def test_the_public_certificate_fingerprint_is_reported_safely(self):
+    def test_an_unsupported_challenge_is_not_a_credential_rejection(self):
+        driver = plugin()
+        driver._on_line(
+            "ERROR:  Gateway replied to authentication with an unsupported challenge"
+        )
+        driver._on_line(
+            "ERROR:  Could not authenticate to gateway. Please check the password, "
+            "client certificate, etc."
+        )
+        self.assertEqual(driver._failure[0], ErrorCode.UNSUPPORTED_PROFILE)
+
         driver = plugin()
         digest = "37eececd8dd48d28e1077cf8c84cf05636e75febf0bef9b7c1c1fa25c359d4e9"
         driver._on_line(
