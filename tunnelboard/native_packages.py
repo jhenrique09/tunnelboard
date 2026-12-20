@@ -17,7 +17,7 @@ import tempfile
 import xml.etree.ElementTree as ElementTree
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Mapping, Sequence
+from typing import Callable, Mapping, Sequence
 
 from .errors import TunnelBoardError
 
@@ -680,6 +680,65 @@ def _source_archive(source: Path, staged: Path, version: str) -> Path:
     return archive
 
 
+RPM_KEY_ID_RE = re.compile(r"Key ID ([0-9A-Fa-f]{8,40})")
+
+
+def verify_rpm_signature(
+    *,
+    rpm: str,
+    artifact: Path,
+    signer: str,
+    root: Path,
+    gpg: str | None = None,
+    runner: Callable[..., str] = run_captured,
+) -> str:
+    """Verify an RPM signature against the signer's key alone.
+
+    A plain ``rpm -K`` checks digests and whatever keys the build host's RPM
+    database happens to trust, so it proves nothing about who signed. The
+    signer's public key is imported into a private, temporary database, the
+    signature must verify there, and its key ID must belong to that key.
+    Returns the primary key fingerprint.
+    """
+    gpg = gpg or shutil.which("gpg")
+    if gpg is None:
+        raise TunnelBoardError("gpg is required to verify the RPM signature")
+    listing = runner([gpg, "--batch", "--with-colons", "--fingerprint", signer], cwd=root)
+    keys: list[list[str]] = []
+    expect_fingerprint = False
+    for line in listing.splitlines():
+        fields = line.split(":")
+        if fields[0] in {"pub", "sub"}:
+            if fields[0] == "pub":
+                keys.append([])
+            expect_fingerprint = bool(keys)
+        elif fields[0] == "fpr" and expect_fingerprint and len(fields) > 9:
+            keys[-1].append(fields[9].lower())
+            expect_fingerprint = False
+    if len(keys) != 1 or not keys[0]:
+        raise TunnelBoardError("the RPM signer must name exactly one signing key")
+    fingerprints = keys[0]
+    with tempfile.TemporaryDirectory(prefix="tunnelboard-rpmdb-") as database:
+        key_file = Path(database) / "signer.asc"
+        key_file.write_text(
+            runner([gpg, "--batch", "--armor", "--export", fingerprints[0]], cwd=root),
+            encoding="utf-8",
+        )
+        runner([rpm, "--dbpath", database, "--import", str(key_file)], cwd=root)
+        checked = runner([rpm, "--dbpath", database, "-K", str(artifact)], cwd=root)
+    if "signatures ok" not in checked.lower() or "not ok" in checked.lower():
+        raise TunnelBoardError("the RPM signature did not verify against the signing key")
+    described = runner(
+        [rpm, "-qp", "--queryformat", "%{RSAHEADER:pgpsig}\n", str(artifact)], cwd=root
+    )
+    match = RPM_KEY_ID_RE.search(described)
+    if match is None or not any(
+        fingerprint.endswith(match.group(1).lower()) for fingerprint in fingerprints
+    ):
+        raise TunnelBoardError("the RPM is not signed by the expected key")
+    return fingerprints[0]
+
+
 def build_rpm(
     *,
     root: Path,
@@ -777,6 +836,8 @@ def build_rpm(
         if any(token in scripts.lower() for token in FORBIDDEN_PACKAGE_ACTIONS):
             raise TunnelBoardError("RPM uninstall cleanup contains an unsafe action")
         run_checked([rpm, "-K", str(artifact)], cwd=root)
+        if signed:
+            verify_rpm_signature(rpm=rpm, artifact=artifact, signer=signer, root=root)
     return NativePackageResult(
         "rpm",
         artifact,

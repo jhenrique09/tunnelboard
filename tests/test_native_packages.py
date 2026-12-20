@@ -762,3 +762,75 @@ class LinuxUninstallScriptExecutionTestCase(unittest.TestCase):
 
         self.assertEqual(result.returncode, 0)
         self.assertEqual(calls, [])
+
+
+class RpmSignatureVerificationTestCase(unittest.TestCase):
+    FINGERPRINT = "0123456789ABCDEF0123456789ABCDEF01234567"
+    SUBKEY = "FEDCBA9876543210FEDCBA9876543210FEDCBA98"
+
+    def runner(self, *, key_id, check_output="pkg.rpm: digests signatures OK\n", keys=1):
+        calls = []
+
+        def run(arguments, *, cwd):
+            calls.append(list(arguments))
+            if "--fingerprint" in arguments:
+                return "".join(
+                    f"pub:u:4096:1:{index}:1:::u:::scESC:\nfpr:::::::::{self.FINGERPRINT}:\n"
+                    f"sub:u:4096:1:{index}:1::::::s:\nfpr:::::::::{self.SUBKEY}:\n"
+                    for index in range(keys)
+                )
+            if "--export" in arguments:
+                return "-----BEGIN PGP PUBLIC KEY BLOCK-----\nkey\n"
+            if "--import" in arguments:
+                return ""
+            if "-K" in arguments:
+                return check_output
+            if "--queryformat" in arguments:
+                return f"RSA/SHA256, Mon 24 Aug 2026, Key ID {key_id}\n"
+            raise AssertionError(arguments)
+
+        return run, calls
+
+    def verify(self, runner):
+        from tunnelboard.native_packages import verify_rpm_signature
+
+        verify_rpm_signature(
+            rpm="/usr/bin/rpm",
+            gpg="/usr/bin/gpg",
+            artifact=Path("/tmp/pkg.rpm"),
+            signer="Release Signing",
+            root=ROOT,
+            runner=runner,
+        )
+
+    def test_the_signature_is_checked_against_only_the_expected_key(self):
+        runner, calls = self.runner(key_id=self.SUBKEY[-16:].lower())
+
+        self.verify(runner)
+
+        imports = [call for call in calls if "--import" in call]
+        checks = [call for call in calls if "-K" in call]
+        self.assertEqual(len(imports), 1)
+        self.assertEqual(imports[0][1:3], ["--dbpath", imports[0][2]])
+        self.assertEqual(checks[0][1:3], ["--dbpath", imports[0][2]])
+
+    def test_a_signature_by_another_key_is_refused(self):
+        runner, _calls = self.runner(key_id="1111222233334444")
+
+        with self.assertRaisesRegex(TunnelBoardError, "not signed by the expected key"):
+            self.verify(runner)
+
+    def test_an_unverified_signature_is_refused(self):
+        runner, _calls = self.runner(
+            key_id=self.FINGERPRINT[-16:].lower(),
+            check_output="pkg.rpm: digests SIGNATURES NOT OK\n",
+        )
+
+        with self.assertRaisesRegex(TunnelBoardError, "signature did not verify"):
+            self.verify(runner)
+
+    def test_an_ambiguous_signer_is_refused(self):
+        runner, _calls = self.runner(key_id=self.FINGERPRINT[-16:], keys=2)
+
+        with self.assertRaisesRegex(TunnelBoardError, "exactly one signing key"):
+            self.verify(runner)
