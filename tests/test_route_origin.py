@@ -147,11 +147,15 @@ class RouteOriginPreservationTestCase(unittest.TestCase):
             expected = [route for route in MIXED_ROUTES if route["value"] != "10.30.0.0/24"]
             self.assertEqual(stored_routes(path, "alpha")[:-1], expected)
 
-    def test_adding_an_equal_route_keeps_the_existing_origin_without_duplicates(self):
+    def test_adding_an_equal_route_makes_it_manual_without_duplicates(self):
         with tempfile.TemporaryDirectory() as root:
-            path, _history, repository = self.make(root, [client("alpha", 1, MIXED_ROUTES)])
+            path, history, repository = self.make(root, [client("alpha", 1, MIXED_ROUTES)])
             RouteService(repository).add("alpha", "network", "10.20.0.0/16")
-            self.assertEqual(stored_routes(path, "alpha"), list(MIXED_ROUTES))
+            expected = [dict(route) for route in MIXED_ROUTES]
+            expected[0].pop("origin")
+            # The operator's explicit add wins: same place, now a route added by you.
+            self.assertEqual(stored_routes(path, "alpha"), expected)
+            self.assertEqual(history.latest().action, "route_added")
 
     def test_editing_a_vpn_route_makes_it_manual_and_preserves_the_rest(self):
         with tempfile.TemporaryDirectory() as root:

@@ -432,12 +432,18 @@ class RouteService:
             if route.alias:
                 entry["alias"] = route.alias
             # An equal stored route counts as present whatever its origin, so an
-            # existing route is never duplicated and its origin is left as it is.
-            if not any(
-                isinstance(existing, dict)
-                and {key: item for key, item in existing.items() if key != "origin"} == entry
+            # existing route is never duplicated. Adding it explicitly is the
+            # operator's own act, so a VPN route equal to it becomes manual and
+            # synchronization no longer changes it.
+            matching = [
+                existing
                 for existing in values
-            ):
+                if isinstance(existing, dict)
+                and {key: item for key, item in existing.items() if key != "origin"} == entry
+            ]
+            for existing in matching:
+                existing.pop("origin", None)
+            if not matching:
                 values.append(entry)
 
     @staticmethod
