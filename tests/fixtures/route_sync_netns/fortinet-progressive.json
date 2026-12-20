@@ -1,0 +1,169 @@
+{
+  "scenario": "fortinet-progressive",
+  "driver": "fortinet",
+  "interface": "ppp0",
+  "steps": [
+    {
+      "at": 0,
+      "observation": {
+        "state": "settling",
+        "count": 0,
+        "full_tunnel": false,
+        "truncated": false,
+        "sha256": null
+      },
+      "routes": {
+        "contract_version": "1",
+        "state": "settling",
+        "sha256": null,
+        "full_tunnel": false,
+        "truncated": false,
+        "count": 0,
+        "networks": [],
+        "covered": [],
+        "pool": [],
+        "infrastructure": []
+      }
+    },
+    {
+      "at": 1,
+      "observation": {
+        "state": "settling",
+        "count": 0,
+        "full_tunnel": false,
+        "truncated": false,
+        "sha256": null
+      },
+      "routes": {
+        "contract_version": "1",
+        "state": "settling",
+        "sha256": null,
+        "full_tunnel": false,
+        "truncated": false,
+        "count": 0,
+        "networks": [],
+        "covered": [],
+        "pool": [],
+        "infrastructure": []
+      }
+    },
+    {
+      "at": 3,
+      "observation": {
+        "state": "settling",
+        "count": 0,
+        "full_tunnel": false,
+        "truncated": false,
+        "sha256": null
+      },
+      "routes": {
+        "contract_version": "1",
+        "state": "settling",
+        "sha256": null,
+        "full_tunnel": false,
+        "truncated": false,
+        "count": 0,
+        "networks": [],
+        "covered": [],
+        "pool": [],
+        "infrastructure": []
+      }
+    },
+    {
+      "at": 6,
+      "observation": {
+        "state": "settling",
+        "count": 0,
+        "full_tunnel": false,
+        "truncated": false,
+        "sha256": null
+      },
+      "routes": {
+        "contract_version": "1",
+        "state": "settling",
+        "sha256": null,
+        "full_tunnel": false,
+        "truncated": false,
+        "count": 0,
+        "networks": [],
+        "covered": [],
+        "pool": [],
+        "infrastructure": []
+      }
+    },
+    {
+      "at": 12,
+      "observation": {
+        "state": "settling",
+        "count": 0,
+        "full_tunnel": false,
+        "truncated": false,
+        "sha256": null
+      },
+      "routes": {
+        "contract_version": "1",
+        "state": "settling",
+        "sha256": null,
+        "full_tunnel": false,
+        "truncated": false,
+        "count": 0,
+        "networks": [],
+        "covered": [],
+        "pool": [],
+        "infrastructure": []
+      }
+    },
+    {
+      "at": 16,
+      "observation": {
+        "state": "ready",
+        "count": 3,
+        "full_tunnel": false,
+        "truncated": false,
+        "sha256": "c99feb4bcd14192b3a49b15db634f610dfc0a71bf7c8294fdfad54401a131a54"
+      },
+      "routes": {
+        "contract_version": "1",
+        "state": "ready",
+        "sha256": "c99feb4bcd14192b3a49b15db634f610dfc0a71bf7c8294fdfad54401a131a54",
+        "full_tunnel": false,
+        "truncated": false,
+        "count": 3,
+        "networks": [
+          "10.30.0.0/16",
+          "10.31.0.0/16",
+          "192.0.2.128/25"
+        ],
+        "covered": [],
+        "pool": [],
+        "infrastructure": []
+      }
+    },
+    {
+      "at": 30,
+      "observation": {
+        "state": "ready",
+        "count": 3,
+        "full_tunnel": false,
+        "truncated": false,
+        "sha256": "c99feb4bcd14192b3a49b15db634f610dfc0a71bf7c8294fdfad54401a131a54"
+      },
+      "routes": {
+        "contract_version": "1",
+        "state": "ready",
+        "sha256": "c99feb4bcd14192b3a49b15db634f610dfc0a71bf7c8294fdfad54401a131a54",
+        "full_tunnel": false,
+        "truncated": false,
+        "count": 3,
+        "networks": [
+          "10.30.0.0/16",
+          "10.31.0.0/16",
+          "192.0.2.128/25"
+        ],
+        "covered": [],
+        "pool": [],
+        "infrastructure": []
+      }
+    }
+  ]
+}

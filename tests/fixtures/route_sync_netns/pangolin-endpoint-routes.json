@@ -1,0 +1,59 @@
+{
+  "scenario": "pangolin-endpoint-routes",
+  "driver": "pangolin",
+  "interface": "pangolin",
+  "steps": [
+    {
+      "at": 0,
+      "observation": {
+        "state": "settling",
+        "count": 0,
+        "full_tunnel": false,
+        "truncated": false,
+        "sha256": null
+      },
+      "routes": {
+        "contract_version": "1",
+        "state": "settling",
+        "sha256": null,
+        "full_tunnel": false,
+        "truncated": false,
+        "count": 0,
+        "networks": [],
+        "covered": [],
+        "pool": [],
+        "infrastructure": []
+      }
+    },
+    {
+      "at": 10,
+      "observation": {
+        "state": "ready",
+        "count": 3,
+        "full_tunnel": false,
+        "truncated": false,
+        "sha256": "6d616d5cce7d30b0b8e54f067f9bf40cbb5d8ae0fb82995993916330ba9665bf"
+      },
+      "routes": {
+        "contract_version": "1",
+        "state": "ready",
+        "sha256": "6d616d5cce7d30b0b8e54f067f9bf40cbb5d8ae0fb82995993916330ba9665bf",
+        "full_tunnel": false,
+        "truncated": false,
+        "count": 3,
+        "networks": [
+          "10.40.0.0/16",
+          "10.41.0.0/16",
+          "192.168.50.0/24"
+        ],
+        "covered": [],
+        "pool": [
+          "100.90.128.0/24"
+        ],
+        "infrastructure": [
+          "100.96.128.0/24"
+        ]
+      }
+    }
+  ]
+}

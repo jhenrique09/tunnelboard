@@ -1,0 +1,195 @@
+{
+  "scenario": "azure-reconnect",
+  "driver": "azure",
+  "interface": "tun0",
+  "steps": [
+    {
+      "at": 0,
+      "observation": {
+        "state": "settling",
+        "count": 0,
+        "full_tunnel": false,
+        "truncated": false,
+        "sha256": null
+      },
+      "routes": {
+        "contract_version": "1",
+        "state": "settling",
+        "sha256": null,
+        "full_tunnel": false,
+        "truncated": false,
+        "count": 0,
+        "networks": [],
+        "covered": [],
+        "pool": [],
+        "infrastructure": []
+      }
+    },
+    {
+      "at": 10,
+      "observation": {
+        "state": "ready",
+        "count": 3,
+        "full_tunnel": false,
+        "truncated": false,
+        "sha256": "b9a49c880c75bf24fd3784bdd2f718548c173a07fb7e42be9867f0a264ab76ba"
+      },
+      "routes": {
+        "contract_version": "1",
+        "state": "ready",
+        "sha256": "b9a49c880c75bf24fd3784bdd2f718548c173a07fb7e42be9867f0a264ab76ba",
+        "full_tunnel": false,
+        "truncated": false,
+        "count": 3,
+        "networks": [
+          "10.50.0.0/16",
+          "10.51.0.0/16",
+          "10.52.4.0/24"
+        ],
+        "covered": [],
+        "pool": [
+          "172.16.201.0/24"
+        ],
+        "infrastructure": []
+      }
+    },
+    {
+      "at": 11,
+      "observation": {
+        "state": "settling",
+        "count": 0,
+        "full_tunnel": false,
+        "truncated": false,
+        "sha256": null
+      },
+      "routes": {
+        "contract_version": "1",
+        "state": "settling",
+        "sha256": null,
+        "full_tunnel": false,
+        "truncated": false,
+        "count": 0,
+        "networks": [],
+        "covered": [],
+        "pool": [],
+        "infrastructure": []
+      }
+    },
+    {
+      "at": 13,
+      "observation": {
+        "state": "settling",
+        "count": 0,
+        "full_tunnel": false,
+        "truncated": false,
+        "sha256": null
+      },
+      "routes": {
+        "contract_version": "1",
+        "state": "settling",
+        "sha256": null,
+        "full_tunnel": false,
+        "truncated": false,
+        "count": 0,
+        "networks": [],
+        "covered": [],
+        "pool": [],
+        "infrastructure": []
+      }
+    },
+    {
+      "at": 14,
+      "observation": {
+        "state": "settling",
+        "count": 0,
+        "full_tunnel": false,
+        "truncated": false,
+        "sha256": null
+      },
+      "routes": {
+        "contract_version": "1",
+        "state": "settling",
+        "sha256": null,
+        "full_tunnel": false,
+        "truncated": false,
+        "count": 0,
+        "networks": [],
+        "covered": [],
+        "pool": [],
+        "infrastructure": []
+      }
+    },
+    {
+      "at": 15,
+      "observation": {
+        "state": "settling",
+        "count": 0,
+        "full_tunnel": false,
+        "truncated": false,
+        "sha256": null
+      },
+      "routes": {
+        "contract_version": "1",
+        "state": "settling",
+        "sha256": null,
+        "full_tunnel": false,
+        "truncated": false,
+        "count": 0,
+        "networks": [],
+        "covered": [],
+        "pool": [],
+        "infrastructure": []
+      }
+    },
+    {
+      "at": 20,
+      "observation": {
+        "state": "settling",
+        "count": 0,
+        "full_tunnel": false,
+        "truncated": false,
+        "sha256": null
+      },
+      "routes": {
+        "contract_version": "1",
+        "state": "settling",
+        "sha256": null,
+        "full_tunnel": false,
+        "truncated": false,
+        "count": 0,
+        "networks": [],
+        "covered": [],
+        "pool": [],
+        "infrastructure": []
+      }
+    },
+    {
+      "at": 25,
+      "observation": {
+        "state": "ready",
+        "count": 3,
+        "full_tunnel": false,
+        "truncated": false,
+        "sha256": "b9a49c880c75bf24fd3784bdd2f718548c173a07fb7e42be9867f0a264ab76ba"
+      },
+      "routes": {
+        "contract_version": "1",
+        "state": "ready",
+        "sha256": "b9a49c880c75bf24fd3784bdd2f718548c173a07fb7e42be9867f0a264ab76ba",
+        "full_tunnel": false,
+        "truncated": false,
+        "count": 3,
+        "networks": [
+          "10.50.0.0/16",
+          "10.51.0.0/16",
+          "10.52.4.0/24"
+        ],
+        "covered": [],
+        "pool": [
+          "172.16.201.0/24"
+        ],
+        "infrastructure": []
+      }
+    }
+  ]
+}
