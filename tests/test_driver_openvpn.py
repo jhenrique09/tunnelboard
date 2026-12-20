@@ -37,6 +37,7 @@ from tunnelboard_tunnel_contract import (  # noqa: E402
     AuthMethod,
     ChallengeResponse,
     DriverConfig,
+    ErrorCode,
     TunnelState,
 )
 from tunnelboard_tunnel_openvpn.driver import MANAGEMENT_SOCKET, OpenvpnPlugin  # noqa: E402
@@ -347,6 +348,33 @@ class CredentialTest(unittest.IsolatedAsyncioTestCase):
                 ChallengeResponse(driver._challenge.id, {"otp": "123456"})
             )
         self.assertEqual(self.sent, [])
+
+    async def test_a_rejected_password_is_not_resent_by_the_retry_prompt(self):
+        # With auth-retry interact OpenVPN reports the rejection and asks again in
+        # the next line, before any observation runs. Answering that prompt with
+        # the stored password walks an account towards a lockout.
+        driver = self.driver()
+        driver._username, driver._password = "ana", "s3cret"
+        await driver._management._handle(">PASSWORD:Verification Failed: 'Auth'")
+        await driver._management._handle(">PASSWORD:Need 'Auth' username/password")
+        self.assertEqual(self.sent, [])
+        state = await driver._observe()
+        self.assertIs(state.state, TunnelState.FAILED)
+        self.assertIs(state.error_code, ErrorCode.CREDENTIALS_REJECTED)
+
+    async def test_a_gateway_challenge_is_asked_before_the_retry_prompt_is_answered(self):
+        driver = self.driver()
+        driver._username, driver._password = "ana", "s3cret"
+        encoded = base64.b64encode(b"ana").decode()
+        await driver._management._handle(
+            f">PASSWORD:Verification Failed: 'Auth' ['CRV1:R,E:state-1:{encoded}:Enter code']"
+        )
+        await driver._management._handle(">PASSWORD:Need 'Auth' username/password")
+        # The password is not sent again, which would only trigger a new push.
+        self.assertEqual(self.sent, [])
+        self.assertIs(driver._challenge.method, AuthMethod.OTP)
+        await driver.submit_auth(ChallengeResponse(driver._challenge.id, {"otp": "999111"}))
+        self.assertIn("CRV1::state-1::999111", self.sent[-1])
 
     async def test_a_plain_rejection_is_a_failure_rather_than_a_retry_loop(self):
         driver = self.driver()

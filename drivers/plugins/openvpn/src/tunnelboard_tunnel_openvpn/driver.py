@@ -263,6 +263,16 @@ class OpenvpnPlugin(TunnelPlugin):
         request, management = self._request, self._management
         if request is None or management is None:
             return
+        if management.auth_failed:
+            # OpenVPN reports a rejection and, with `auth-retry interact`, asks
+            # again on the very next line. Decide what the rejection meant first:
+            # answering with the stored password would resend a rejected one, and
+            # a gateway challenge must be asked rather than re-triggered.
+            notice = management.auth_failure or ""
+            management.auth_failed = False
+            management.auth_failure = None
+            if self._on_rejection(notice) is not None:
+                return
         if request.realm == PRIVATE_KEY_REALM:
             if self._passphrase is None:
                 self._ask(
