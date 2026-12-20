@@ -401,6 +401,44 @@ class DependencyDirectionTest(unittest.TestCase):
                 ):
                     self.assertIn(requirement, runtime)
 
+    def test_the_diagnostics_image_holds_tools_and_no_tunnel(self):
+        image = ROOT / "drivers/images/diagnostics"
+        source = (image / "Dockerfile").read_text(encoding="utf-8")
+        lock = json.loads((image / "digests.lock").read_text(encoding="utf-8"))
+        self.assertEqual(lock["kind"], "diagnostics")
+        self.assertEqual(lock["build_args"], {})
+        self.assertIn("ARG TUNNELBOARD_BASE=tunnelboard/base:1", source)
+        self.assertEqual(re.findall(r"^FROM\s+(\S+)", source, re.M), ["${TUNNELBOARD_BASE}"])
+        for package in (
+            "bash",
+            "curl",
+            "dnsutils",
+            "iputils-ping",
+            "netcat-openbsd",
+            "traceroute",
+            "wget",
+        ):
+            with self.subTest(package=package):
+                self.assertIn(package, source)
+        self.assertIn('app.tunnelboard.image.role="diagnostics"', source)
+        # No VPN client, no plugin, nothing that starts the agent or reaches its
+        # configuration: the host always names the tool it runs.
+        lowered = source.lower()
+        for forbidden in (
+            "openvpn",
+            "openfortivpn",
+            " ppp",
+            "pangolin",
+            "plugins/",
+            "copy ",
+            "entrypoint",
+            "healthcheck",
+            "tunnelboard-driver",
+            "volume",
+        ):
+            with self.subTest(forbidden=forbidden):
+                self.assertNotIn(forbidden, lowered)
+
     def test_azure_image_enlarges_every_entra_credential_buffer(self):
         image = ROOT / "drivers/images/azure"
         patches = "\n".join(

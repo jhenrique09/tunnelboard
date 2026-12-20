@@ -82,9 +82,10 @@ read them; [CONTRIBUTING.md](CONTRIBUTING.md) explains how to work around that.
   artifacts, and databases stay outside Git.
 - Driver images are built locally or embedded in a verified desktop artifact. They are
   never pulled as a startup fallback or published by this project. A desktop artifact
-  carries every image in one multi-image archive; the explicit start or creation
-  action that needs an image imports the whole archive at once and verifies every
-  image ID it contains before trusting any of them.
+  carries every driver image and the diagnostics image in one multi-image archive;
+  the explicit start or creation action that needs an image imports the whole
+  archive at once and verifies every image ID it contains before trusting any of
+  them.
 - The local web application listens on loopback only. The pywebview desktop process
   imports no HTTP application framework and exposes no API listener.
 - Privileged TUN operations go through TunnelBoard Routing Service v1: launchd on
@@ -246,7 +247,9 @@ python3 tunnelboard.py drivers build pangolin
 Every driver image builds FROM the local shared base `tunnelboard/base` (Ubuntu 24.04
 with the agent), which each `drivers build` builds or reuses first. A driver is
 trusted only while it was built on the base this machine currently trusts, and no
-build lets the container runtime fetch the base from a registry.
+build lets the container runtime fetch the base from a registry. Each `drivers build`
+also builds the diagnostics image `tunnelboard/diagnostics` on the same base; a
+start or creation builds it too when it is missing, never the diagnostics dialog.
 
 Build the SPA and run the loopback web application:
 

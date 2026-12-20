@@ -25,8 +25,10 @@ from typing import Callable, Sequence
 
 from .drivers import (
     BASE_IMAGE,
+    DIAGNOSTICS_IMAGE,
     DRIVERS,
-    DriverDescriptor,
+    DRIVERS_BY_KIND,
+    LocalImage,
     build_base_image,
     build_local_image,
     local_image_reference,
@@ -76,17 +78,19 @@ def file_sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def driver_source_hashes(root: Path, driver: DriverDescriptor) -> dict[str, str]:
-    """Hash every reviewed source subtree that can affect one driver image.
+def driver_source_hashes(root: Path, driver: LocalImage) -> dict[str, str]:
+    """Hash every reviewed source subtree that can affect one release image.
 
-    That includes the shared base image, which every driver builds FROM.
+    That includes the shared base image, which every one of them builds FROM, and
+    for a driver its plugin. The diagnostics image has no plugin.
     """
     candidates = [
         root / "drivers/agent",
         root / "drivers/contract",
         root / "drivers/images" / BASE_IMAGE.image_directory,
-        root / "drivers/plugins" / driver.kind,
     ]
+    if driver.kind in DRIVERS_BY_KIND:
+        candidates.append(root / "drivers/plugins" / driver.kind)
     if driver.image_path is not None:
         candidates.append(root / "drivers/images" / driver.image_path.name)
     files: set[Path] = set()
@@ -159,7 +163,9 @@ def build_driver_bundles(
         # Built once, before any driver, and verified by content ID for each of them.
         base = build_base_image(selected_runtime, runner, platform=image_platform)
         images = []
-        for driver in DRIVERS:
+        # The diagnostics image ships beside the drivers in the same archive, so the
+        # explicit action that imports a driver imports it too.
+        for driver in (*DRIVERS, DIAGNOSTICS_IMAGE):
             reference = local_image_reference(driver.kind)
             image_id = build_local_image(
                 driver,

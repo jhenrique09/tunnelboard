@@ -1,0 +1,18 @@
+{
+  "$comment": [
+    "Optional build overrides for the diagnostics image, empty by default.",
+    "",
+    "The image adds distribution packages only, on top of the shared base whose",
+    "own digests.lock carries the optional BASE_REF. What the last build produced",
+    "is recorded per machine in data/driver-images.json, together with the base",
+    "image ID it was built on; an image built on any other base is not used."
+  ],
+  "kind": "diagnostics",
+  "contract_version": "1",
+  "publishable": false,
+  "platforms": [
+    "linux/amd64",
+    "linux/arm64"
+  ],
+  "build_args": {}
+}

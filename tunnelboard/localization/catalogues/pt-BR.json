@@ -102,6 +102,7 @@
   "cli.driver_image_next_start": "  ela será compilada automaticamente na próxima inicialização",
   "cli.driver_building": "Compilando {driver} localmente a partir de {path}",
   "cli.driver_build_recorded": "Compilação local {digest} registrada",
+  "cli.diagnostics_build_recorded": "Compilação local da imagem de diagnóstico {digest} registrada",
   "cli.driver_build_trust": "Cada inicialização posterior verifica este ID de imagem. Uma imagem com a mesma tag que não foi compilada pelo TunnelBoard é recompilada em vez de iniciada.",
   "cli.host_tun_provider": "Provedor TUN do host: {label} ({kind})",
   "cli.host_tun_state": "  estado: {state} — {detail}",

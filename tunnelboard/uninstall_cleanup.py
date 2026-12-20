@@ -12,7 +12,7 @@ from typing import Callable, Sequence
 
 from .app_paths import ApplicationPaths
 from .core import load_settings
-from .drivers import BASE_IMAGE, DRIVERS, local_image_reference
+from .drivers import BASE_IMAGE, DIAGNOSTICS_IMAGE, DRIVERS, local_image_reference
 from .errors import TunnelBoardError
 from .images import record_store
 from .runtime import RuntimeAdapter, resolve_runtime
@@ -70,7 +70,11 @@ def cleanup_managed_runtime(
     # The shared base goes last, after every image built on it.
     recorded_kinds = tuple(
         kind
-        for kind in (*(driver.kind for driver in DRIVERS), BASE_IMAGE.kind)
+        for kind in (
+            *(driver.kind for driver in DRIVERS),
+            DIAGNOSTICS_IMAGE.kind,
+            BASE_IMAGE.kind,
+        )
         if store.entry(kind) is not None
     )
     if not settings.clients and not recorded_kinds:

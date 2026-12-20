@@ -46,6 +46,8 @@ RECORD_VERSION = 2
 # The shared local image every driver runtime stage builds FROM. It is recorded in
 # the same store as the drivers, under this key, and never started on its own.
 BASE_IMAGE_KIND = "base"
+# Built on the base like a driver and trusted the same way, but never a tunnel.
+DIAGNOSTICS_IMAGE_KIND = "diagnostics"
 
 Runner = Callable[[Sequence[str]], subprocess.CompletedProcess[str]]
 

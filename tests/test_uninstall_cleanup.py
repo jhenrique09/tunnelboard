@@ -113,6 +113,9 @@ class UninstallCleanupTestCase(unittest.TestCase):
             record_store(root).record(
                 "openvpn", TRUSTED_IMAGE, base_image_id="sha256:" + "f" * 64
             )
+            record_store(root).record(
+                "diagnostics", "sha256:" + "d" * 64, base_image_id="sha256:" + "f" * 64
+            )
             paths = ApplicationPaths(RuntimeEnvironment.CHECKOUT, root, root)
             runtime = RuntimeAdapter("docker", "docker", "docker-engine")
             runner = CleanupRunner()
@@ -124,9 +127,15 @@ class UninstallCleanupTestCase(unittest.TestCase):
             )
 
             self.assertEqual(
-                result.images_removed, ("tunnelboard/openvpn:1", "tunnelboard/base:1")
+                result.images_removed,
+                (
+                    "tunnelboard/openvpn:1",
+                    "tunnelboard/diagnostics:1",
+                    "tunnelboard/base:1",
+                ),
             )
             self.assertIsNone(record_store(root).entry("base"))
+            self.assertIsNone(record_store(root).entry("diagnostics"))
 
     def test_cleanup_removes_a_configured_container_with_a_replaced_image(self):
         with tempfile.TemporaryDirectory() as temporary:

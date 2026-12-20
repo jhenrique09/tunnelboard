@@ -91,19 +91,28 @@ None of these images is published. They are built locally with `python3 tunnelbo
 <kind>`, which works with no preparation: `digests.lock` records what the build
 produced, so the host can report an image that was never built rather than failing at
 start time, and its `build_args` are optional overrides for when a build has to be
-reproduced exactly. The same command builds the shared base first; an unchanged base
-is a cache hit with the same content ID, while a changed one makes every driver built
-on the previous base stale until it is rebuilt. See each image's README for what it
+reproduced exactly. The same command builds the shared base first and the
+diagnostics image after the driver; an unchanged base is a cache hit with the same
+content ID, while a changed one makes every image built on the previous base stale
+until it is rebuilt. See each image's README for what it
 contains and what it needs from the container runtime.
 
-A packaged desktop release carries every driver image in one multi-image archive
-(`docker image save` of all references, or Podman's `--multi-image-archive` with
-`docker-archive`), so the base layers are stored once. Its embedded catalogue
-(schema version 2) lists each image's reference, platform and expected content ID
-and one shared archive record with its size and SHA-256. The archive is imported
-only by the explicit start or creation action that needs a driver image, it imports
-all images at once, and every image ID is verified after the load before any of them
-is recorded as trusted.
+A packaged desktop release carries every driver image and the diagnostics image in
+one multi-image archive (`docker image save` of all references, or Podman's
+`--multi-image-archive` with `docker-archive`), so the base layers are stored once.
+Its embedded catalogue (schema version 2) lists each image's reference, platform and
+expected content ID and one shared archive record with its size and SHA-256. The
+archive is imported only by the explicit start or creation action that needs a
+driver image, it imports all images at once, and every image ID is verified after
+the load before any of them is recorded as trusted.
+
+### Diagnostics image
+
+`tunnelboard/diagnostics` (`images/diagnostics/`) is the third kind of local image:
+built FROM the same base, together with the driver images and trusted the same way,
+but never a tunnel. It holds the operator's network tools (`curl`, `dig`, `ping`,
+`traceroute`, `nc`, `wget`, `bash`) and no VPN client, plugin or entry point. See
+`images/diagnostics/README.md`.
 
 After an interactive challenge has been presented, any later failure exits cleanly
 instead of activating Compose's restart policy. The authorized material exists only

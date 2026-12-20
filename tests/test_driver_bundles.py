@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from tunnelboard.driver_bundles import build_driver_bundles, driver_source_hashes
-from tunnelboard.drivers import DRIVERS_BY_KIND, BaseImage
+from tunnelboard.drivers import DIAGNOSTICS_IMAGE, DRIVERS_BY_KIND, BaseImage
 from tunnelboard.embedded_images import parse_catalogue
 from tunnelboard.errors import TunnelBoardError
 from tunnelboard.runtime import RuntimeAdapter
@@ -36,6 +36,7 @@ class DriverBundlesTestCase(unittest.TestCase):
             "drivers/agent/src",
             "drivers/contract/src",
             "drivers/images/base",
+            "drivers/images/diagnostics",
             f"drivers/plugins/{kind}/src",
             f"drivers/images/{kind}",
         ):
@@ -56,6 +57,22 @@ class DriverBundlesTestCase(unittest.TestCase):
         self.assertIn("drivers/images/base/source.txt", hashes)
         self.assertTrue(all(value.isalnum() and len(value) == 64 for value in hashes.values()))
         self.assertFalse(any("__pycache__" in name for name in hashes))
+        self.assertNotIn("drivers/images/diagnostics/source.txt", hashes)
+
+    def test_diagnostics_source_hashes_cover_the_base_but_no_plugin(self):
+        self.prepare_sources()
+
+        hashes = driver_source_hashes(self.root, DIAGNOSTICS_IMAGE)
+
+        self.assertEqual(
+            sorted(hashes),
+            [
+                "drivers/agent/src/source.txt",
+                "drivers/contract/src/source.txt",
+                "drivers/images/base/source.txt",
+                "drivers/images/diagnostics/source.txt",
+            ],
+        )
 
     def test_unsupported_target_is_rejected_before_runtime_work(self):
         with self.assertRaisesRegex(TunnelBoardError, "unsupported desktop target"):
@@ -136,6 +153,10 @@ class DriverBundlesTestCase(unittest.TestCase):
         self.assertEqual(manifest["images"][0]["image_platform"], "linux/arm64")
         self.assertNotIn("archive_name", manifest["images"][0])
         self.assertEqual(parse_catalogue(manifest)["openvpn"].archive_name, archive.name)
+        # The diagnostics image is part of every release, in the same archive.
+        self.assertEqual(
+            [image["kind"] for image in manifest["images"]], ["openvpn", "diagnostics"]
+        )
 
     def test_every_image_shares_one_archive_written_by_one_save(self):
         kinds = ("openvpn", "fortinet", "pangolin", "azure")
@@ -145,12 +166,12 @@ class DriverBundlesTestCase(unittest.TestCase):
         saves = [command for command in commands if "save" in command]
         self.assertEqual(len(saves), 1)
         self.assertEqual(
-            saves[0][-len(kinds):],
-            [f"tunnelboard/{kind}:1" for kind in kinds],
+            saves[0][-len(kinds) - 1:],
+            [f"tunnelboard/{kind}:1" for kind in (*kinds, "diagnostics")],
         )
-        # One base build for the whole release, handed to every driver build.
+        # One base build for the whole release, handed to every image build.
         base.assert_called_once()
-        self.assertEqual([item[1] for item in built], [BASE] * len(kinds))
+        self.assertEqual([item[1] for item in built], [BASE] * (len(kinds) + 1))
         self.assertEqual(
             sorted(path.name for path in self.output.iterdir()),
             sorted([manifest["archive"]["name"], "driver-images.manifest.json"]),
@@ -169,4 +190,11 @@ class DriverBundlesTestCase(unittest.TestCase):
         save = next(command for command in commands if "save" in command)
         self.assertIn("--multi-image-archive", save)
         self.assertEqual(save[save.index("--format") + 1], "docker-archive")
-        self.assertEqual(save[-2:], ["tunnelboard/openvpn:1", "tunnelboard/fortinet:1"])
+        self.assertEqual(
+            save[-3:],
+            [
+                "tunnelboard/openvpn:1",
+                "tunnelboard/fortinet:1",
+                "tunnelboard/diagnostics:1",
+            ],
+        )

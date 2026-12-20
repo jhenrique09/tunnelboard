@@ -330,5 +330,72 @@ class ListingTest(unittest.TestCase):
         self.assertNotIn("has not been built", output)
 
 
+class EnsureImagesTest(unittest.TestCase):
+    """A start in a checkout builds the diagnostics image with the driver image."""
+
+    def ensure(self, trusted: dict[str, list[bool]]):
+        from types import SimpleNamespace
+
+        from tunnelboard.build import ensure_image
+        from tunnelboard.drivers import BaseImage
+        from tunnelboard.images import ImageTrust
+
+        base = BaseImage(local_image_reference("base"), BASE_DIGEST, BASE_LAYERS)
+        built: list[tuple[str, object]] = []
+        answers = {kind: list(values) for kind, values in trusted.items()}
+
+        def trust(_settings, image, _runner=None, **_options):
+            values = answers[image.kind]
+            value = values.pop(0) if len(values) > 1 else values[0]
+            return ImageTrust(image.kind, "trusted" if value else "unbuilt", "ref")
+
+        def build(image, *_arguments, base=None, **_options):
+            built.append((image.kind, base))
+            return DIGEST
+
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        settings = SimpleNamespace(source=directory / "clients.json")
+        with patch("tunnelboard.build.image_trust", side_effect=trust), patch(
+            "tunnelboard.build.settings_runtime",
+            return_value=RuntimeAdapter("docker", "/usr/bin/docker", "orbstack"),
+        ), patch(
+            "tunnelboard.build.build_base_image", return_value=base
+        ) as base_build, patch(
+            "tunnelboard.build.build_local_image", side_effect=build
+        ):
+            result = ensure_image(
+                settings,
+                SimpleNamespace(driver="openvpn"),
+                runner=lambda arguments: None,
+            )
+        return result, built, base_build, base
+
+    def test_a_missing_diagnostics_image_is_built_on_the_same_base(self):
+        result, built, base_build, base = self.ensure(
+            {"openvpn": [True], "diagnostics": [False, False, True]}
+        )
+        self.assertTrue(result.trusted)
+        base_build.assert_called_once()
+        self.assertEqual(built, [("diagnostics", base)])
+
+    def test_both_images_are_built_on_one_base_when_both_are_missing(self):
+        _result, built, base_build, base = self.ensure(
+            {"openvpn": [False, False, True], "diagnostics": [False, False, True]}
+        )
+        base_build.assert_called_once()
+        self.assertEqual(built, [("openvpn", base), ("diagnostics", base)])
+
+    def test_nothing_is_built_when_both_images_are_trusted(self):
+        _result, built, base_build, _base = self.ensure(
+            {"openvpn": [True], "diagnostics": [True]}
+        )
+        base_build.assert_not_called()
+        self.assertEqual(built, [])
+
+    def test_a_diagnostics_image_that_stays_unverified_fails_the_start(self):
+        with self.assertRaisesRegex(TunnelBoardError, "diagnostics image was built"):
+            self.ensure({"openvpn": [True], "diagnostics": [False]})
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -27,7 +27,7 @@ from typing import Iterator, Mapping, Sequence
 
 from .app_paths import ApplicationPaths, RuntimeEnvironment
 from .driver_bundles import build_driver_bundles, file_sha256, source_commit
-from .drivers import SUPPORTED_DRIVERS
+from .drivers import RELEASE_IMAGE_KINDS
 from .embedded_images import (
     CATALOGUE_SCHEMA_VERSION,
     catalogue_archive,
@@ -419,8 +419,11 @@ def read_driver_manifest(directory: Path, target: DesktopTarget) -> dict[str, ob
     entries = parse_catalogue(document)
     if any(entry.image_platform != target.image_platform for entry in entries.values()):
         raise TunnelBoardError("driver images were built for another desktop architecture")
-    if set(entries) != set(SUPPORTED_DRIVERS):
-        raise TunnelBoardError("driver image input must contain every registered driver")
+    if set(entries) != set(RELEASE_IMAGE_KINDS):
+        raise TunnelBoardError(
+            "driver image input must contain every registered driver and the "
+            "diagnostics image"
+        )
     archive = catalogue_archive(entries)
     verify_archive_file(directory / archive.name, archive)
     normalized = dict(document)
@@ -952,7 +955,7 @@ def _verify_archive_artifact(
         )
     except (UnicodeDecodeError, json.JSONDecodeError) as error:
         raise TunnelBoardError("desktop artifact driver image manifest is invalid") from error
-    for kind in SUPPORTED_DRIVERS:
+    for kind in RELEASE_IMAGE_KINDS:
         if kind not in driver_catalogue:
             raise TunnelBoardError(f"desktop artifact is missing the {kind} image")
     image_archive = catalogue_archive(driver_catalogue)

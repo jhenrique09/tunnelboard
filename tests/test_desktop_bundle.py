@@ -39,7 +39,7 @@ from tunnelboard.desktop_packaging import (
     write_catalogue_module,
     write_windows_version_file,
 )
-from tunnelboard.drivers import SUPPORTED_DRIVERS
+from tunnelboard.drivers import RELEASE_IMAGE_KINDS, SUPPORTED_DRIVERS
 from tunnelboard.errors import TunnelBoardError
 from tunnelboard.singbox import ReleaseAsset
 from tunnelboard_tunnel_contract import CONTRACT_VERSION
@@ -656,7 +656,7 @@ class DesktopBundleTestCase(unittest.TestCase):
         self.assertEqual(destination.read_text(encoding="utf-8"), "existing artifact")
         self.assertTrue(source.exists())
 
-    def driver_document(self, kinds=SUPPORTED_DRIVERS, content=b"multi-image archive"):
+    def driver_document(self, kinds=RELEASE_IMAGE_KINDS, content=b"multi-image archive"):
         return {
             "schema_version": 2,
             "release_version": "1.0",
@@ -768,9 +768,27 @@ class DesktopBundleTestCase(unittest.TestCase):
         with self.assertRaisesRegex(TunnelBoardError, "SHA-256"):
             read_driver_manifest(directory, self.target)
 
+    def test_driver_input_must_carry_the_diagnostics_image(self):
+        directory, _document = self.driver_input()
+        partial = self.driver_document(kinds=SUPPORTED_DRIVERS)
+        (directory / "driver-images.manifest.json").write_text(
+            json.dumps(partial), encoding="utf-8"
+        )
+
+        with self.assertRaisesRegex(TunnelBoardError, "diagnostics image"):
+            read_driver_manifest(directory, self.target)
+
+    def test_artifact_manifest_must_list_the_diagnostics_image(self):
+        artifact = self.artifact(
+            driver_document=self.driver_document(kinds=SUPPORTED_DRIVERS)
+        )
+
+        with self.assertRaisesRegex(TunnelBoardError, "missing the diagnostics image"):
+            _verify_archive_artifact(artifact, self.target)
+
     def test_driver_input_must_carry_every_registered_driver(self):
         directory, _document = self.driver_input()
-        partial = self.driver_document(kinds=SUPPORTED_DRIVERS[:-1])
+        partial = self.driver_document(kinds=(*SUPPORTED_DRIVERS[:-1], "diagnostics"))
         (directory / "driver-images.manifest.json").write_text(
             json.dumps(partial), encoding="utf-8"
         )
@@ -862,7 +880,9 @@ class DesktopBundleTestCase(unittest.TestCase):
 
     def test_artifact_manifest_must_list_every_registered_driver(self):
         artifact = self.artifact(
-            driver_document=self.driver_document(kinds=SUPPORTED_DRIVERS[:-1])
+            driver_document=self.driver_document(
+                kinds=(*SUPPORTED_DRIVERS[:-1], "diagnostics")
+            )
         )
 
         with self.assertRaisesRegex(TunnelBoardError, "is missing the"):

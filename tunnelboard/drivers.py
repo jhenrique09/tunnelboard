@@ -26,6 +26,7 @@ from tunnelboard_tunnel_contract import CONTRACT_VERSION, AuthMethod
 from .errors import TunnelBoardError
 from .images import (
     BASE_IMAGE_KIND,
+    DIAGNOSTICS_IMAGE_KIND,
     ImageRecordStore,
     ImageTrust,
     inspect_image_id,
@@ -198,6 +199,9 @@ DRIVERS_BY_KIND: dict[str, DriverDescriptor] = {
 }
 DEFAULT_DRIVER = "openvpn"
 SUPPORTED_DRIVERS: tuple[str, ...] = tuple(driver.kind for driver in DRIVERS)
+# Every image a packaged release carries and records. The base is not listed: its
+# layers travel inside the others and it is never started.
+RELEASE_IMAGE_KINDS: tuple[str, ...] = (*SUPPORTED_DRIVERS, DIAGNOSTICS_IMAGE_KIND)
 
 
 def resolve_driver_kind(value: str | None) -> str:
@@ -274,6 +278,9 @@ class LocalImage(Protocol):
     @property
     def image_path(self) -> Path | None: ...
 
+    @property
+    def contract_version(self) -> str: ...
+
 
 @dataclass(frozen=True)
 class SupportImage:
@@ -281,6 +288,7 @@ class SupportImage:
 
     kind: str
     image_directory: str
+    contract_version: str = CONTRACT_VERSION
 
     @property
     def image_path(self) -> Path:
@@ -290,6 +298,9 @@ class SupportImage:
 # Every driver runtime stage builds FROM this image. It carries the distribution,
 # the interpreter, the kill-switch tooling, the contract and the agent once.
 BASE_IMAGE = SupportImage(BASE_IMAGE_KIND, "base")
+# The operator's network tools. Built on the same base, together with the driver
+# images, and run beside a connected driver rather than inside it.
+DIAGNOSTICS_IMAGE = SupportImage(DIAGNOSTICS_IMAGE_KIND, "diagnostics")
 
 
 @dataclass(frozen=True)
@@ -308,6 +319,10 @@ def local_image_reference(kind: str) -> str:
 
 def base_image_reference() -> str:
     return local_image_reference(BASE_IMAGE.kind)
+
+
+def diagnostics_image_reference() -> str:
+    return local_image_reference(DIAGNOSTICS_IMAGE.kind)
 
 
 def read_pins(driver: LocalImage) -> ImageRecord:

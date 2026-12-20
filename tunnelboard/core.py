@@ -33,8 +33,10 @@ from tunnelboard_tunnel_contract import AuthMethod, DriverConfig, Endpoint
 
 from .drivers import (
     DEFAULT_DRIVER,
+    DIAGNOSTICS_IMAGE,
     SUPPORTED_DRIVERS,
     DriverDescriptor,
+    build_base_image,
     build_local_image,
     catalogue,
     driver_for,
@@ -2220,14 +2222,31 @@ def command_driver_build(
     )
     from .images import record_store
 
+    def runner(arguments):
+        return run_process(arguments, capture=True, check=False)
+
+    store = record_store(settings.source.parent)
+    base = build_base_image(runtime, runner, platform=platform_name, store=store)
     digest = build_local_image(
         driver,
         runtime,
-        lambda arguments: run_process(arguments, capture=True, check=False),
+        runner,
         platform=platform_name,
-        store=record_store(settings.source.parent),
+        store=store,
+        base=base,
     )
     print(_cli_text("cli.driver_build_recorded", digest=digest))
+    # The diagnostics image is built together with driver images, on the same base,
+    # so the diagnostics dialog never has to build anything on demand.
+    diagnostics = build_local_image(
+        DIAGNOSTICS_IMAGE,
+        runtime,
+        runner,
+        platform=platform_name,
+        store=store,
+        base=base,
+    )
+    print(_cli_text("cli.diagnostics_build_recorded", digest=diagnostics))
     print(_cli_text("cli.driver_build_trust"))
 
 

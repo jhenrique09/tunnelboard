@@ -146,7 +146,10 @@ Every driver image builds FROM the local shared base `tunnelboard/base`, which h
 Ubuntu 24.04, the interpreter, the kill-switch tooling, the contract and the agent.
 Each `drivers build` builds that base first; an unchanged base is a cache hit, so it
 costs seconds. A driver is never built while the exact base just verified is missing,
-so the container runtime cannot substitute an image from a registry.
+so the container runtime cannot substitute an image from a registry. The same
+command then builds the diagnostics image, `tunnelboard/diagnostics`, which holds the
+network tools the diagnostics dialog and terminal use; driver images do not carry
+them.
 
 Nothing needs to be filled in first. `drivers/images/<image>/digests.lock` records
 what each build produced, which is how the host tells a driver that was never built

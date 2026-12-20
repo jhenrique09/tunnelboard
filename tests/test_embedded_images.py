@@ -27,6 +27,7 @@ from tunnelboard_tunnel_contract import CONTRACT_VERSION
 
 IMAGE_ID = "sha256:" + "a" * 64
 FORTINET_ID = "sha256:" + "b" * 64
+DIAGNOSTICS_ID = "sha256:" + "d" * 64
 
 
 class EmbeddedImagesTestCase(unittest.TestCase):
@@ -62,7 +63,11 @@ class EmbeddedImagesTestCase(unittest.TestCase):
                     "reference": f"tunnelboard/{kind}:{CONTRACT_VERSION}",
                     "image_id": image_id,
                 }
-                for kind, image_id in (("openvpn", IMAGE_ID), ("fortinet", FORTINET_ID))
+                for kind, image_id in (
+                    ("openvpn", IMAGE_ID),
+                    ("fortinet", FORTINET_ID),
+                    ("diagnostics", DIAGNOSTICS_ID),
+                )
             ],
         }
         self.paths.driver_images_manifest.write_text(
@@ -81,7 +86,13 @@ class EmbeddedImagesTestCase(unittest.TestCase):
             commands.append(list(arguments))
             if "load" in arguments:
                 return subprocess.CompletedProcess(arguments, 0, "Loaded image", "")
-            selected = fortinet_id if "fortinet" in arguments[-1] else image_id
+            selected = (
+                fortinet_id
+                if "fortinet" in arguments[-1]
+                else DIAGNOSTICS_ID
+                if "diagnostics" in arguments[-1]
+                else image_id
+            )
             if "{{.Id}}" in arguments:
                 return subprocess.CompletedProcess(arguments, 0, selected + "\n", "")
             operating_system, architecture = image_platform.split("/", 1)
@@ -133,14 +144,21 @@ class EmbeddedImagesTestCase(unittest.TestCase):
             catalogue=self.catalogue,
         )
 
-        self.assertEqual(sorted(entries), ["fortinet", "openvpn"])
+        self.assertEqual(sorted(entries), ["diagnostics", "fortinet", "openvpn"])
         self.assertEqual(sum("load" in command for command in commands), 1)
         inspected = [command[-1] for command in commands if "inspect" in command]
         self.assertEqual(
             sorted(inspected),
-            [f"tunnelboard/fortinet:{CONTRACT_VERSION}", f"tunnelboard/openvpn:{CONTRACT_VERSION}"],
+            [
+                f"tunnelboard/diagnostics:{CONTRACT_VERSION}",
+                f"tunnelboard/fortinet:{CONTRACT_VERSION}",
+                f"tunnelboard/openvpn:{CONTRACT_VERSION}",
+            ],
         )
         self.assertEqual(self.store.entry("fortinet")["image_id"], FORTINET_ID)
+        # The diagnostics image travels in the same archive and is recorded by the
+        # same explicit import, never by a separate trigger.
+        self.assertEqual(self.store.entry("diagnostics")["image_id"], DIAGNOSTICS_ID)
         self.assertEqual(
             self.store.entry("fortinet")["archive_sha256"],
             self.catalogue["archive"]["sha256"],
@@ -209,6 +227,56 @@ class EmbeddedImagesTestCase(unittest.TestCase):
         self.assertNotIn("build", flattened)
         self.assertNotIn("pull", flattened)
         self.assertEqual(updates[0][0], "importing_image")
+        self.assertEqual(
+            record_store(self.data).entry("diagnostics")["origin"], "bundled_release"
+        )
+
+    def test_bundled_start_imports_when_only_the_diagnostics_image_is_missing(self):
+        archive_sha256 = hashlib.sha256(self.archive_content).hexdigest()
+        record_store(self.data).record(
+            "openvpn",
+            IMAGE_ID,
+            origin="bundled_release",
+            release_version="1.2.3",
+            archive_sha256=archive_sha256,
+        )
+        commands, runner = self.runner()
+        settings = SimpleNamespace(source=self.data / "clients.json")
+
+        with patch("tunnelboard.build.settings_runtime", return_value=self.runtime), patch(
+            "tunnelboard.embedded_images.CATALOGUE", self.catalogue
+        ):
+            ensure_image(
+                settings, SimpleNamespace(driver="openvpn"), runner=runner, paths=self.paths
+            )
+
+        self.assertEqual(sum("load" in command for command in commands), 1)
+        self.assertEqual(
+            record_store(self.data).entry("diagnostics")["image_id"], DIAGNOSTICS_ID
+        )
+
+    def test_bundled_start_with_every_image_trusted_imports_nothing(self):
+        archive_sha256 = hashlib.sha256(self.archive_content).hexdigest()
+        for kind, image_id in (("openvpn", IMAGE_ID), ("diagnostics", DIAGNOSTICS_ID)):
+            record_store(self.data).record(
+                kind,
+                image_id,
+                origin="bundled_release",
+                release_version="1.2.3",
+                archive_sha256=archive_sha256,
+            )
+        commands, runner = self.runner()
+        settings = SimpleNamespace(source=self.data / "clients.json")
+
+        with patch("tunnelboard.build.settings_runtime", return_value=self.runtime), patch(
+            "tunnelboard.embedded_images.CATALOGUE", self.catalogue
+        ):
+            trust = ensure_image(
+                settings, SimpleNamespace(driver="openvpn"), runner=runner, paths=self.paths
+            )
+
+        self.assertTrue(trust.trusted)
+        self.assertFalse(any("load" in command for command in commands))
 
     def test_another_release_record_cannot_authorize_this_bundles_image(self):
         newer_id = "sha256:" + "e" * 64

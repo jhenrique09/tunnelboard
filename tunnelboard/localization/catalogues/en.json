@@ -102,6 +102,7 @@
   "cli.driver_image_next_start": "  it will be built automatically on the next start",
   "cli.driver_building": "Building {driver} locally from {path}",
   "cli.driver_build_recorded": "Recorded local build {digest}",
+  "cli.diagnostics_build_recorded": "Recorded local diagnostics image build {digest}",
   "cli.driver_build_trust": "Every later start verifies this image ID. An image with the same tag that TunnelBoard did not build is rebuilt instead of started.",
   "cli.host_tun_provider": "Host TUN provider: {label} ({kind})",
   "cli.host_tun_state": "  state: {state} — {detail}",
