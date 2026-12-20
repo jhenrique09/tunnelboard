@@ -19,7 +19,7 @@
     profileAccept
   } from '#lib/vpnTypes.ts';
   import { formatList, formatNumber, t } from '#lib/i18n.ts';
-  import { dialogFocus } from '#lib/dialogFocus.ts';
+  import { dialogEscape, dialogFocus } from '#lib/dialogFocus.ts';
   import {
     gatewayOptionConfig,
     invalidNumberOptions,
@@ -156,14 +156,8 @@
   }
 </script>
 
-<svelte:window
-  onkeydown={(event) => {
-    if (event.key === 'Escape' && !saving) onclose();
-  }}
-/>
-
 <div class="scrim" role="presentation">
-  <div class="dialog" role="dialog" {@attach dialogFocus} aria-modal="true" aria-labelledby="settings-title">
+  <div class="dialog" role="dialog" {@attach dialogFocus} {@attach dialogEscape(() => { if (!saving) onclose(); })} aria-modal="true" aria-labelledby="settings-title">
     <header>
       <div>
         <h2 id="settings-title">{t('connection_settings_title', { name: vpn.name })}</h2>

@@ -18,7 +18,7 @@
   import AuthChallengeDialog from './AuthChallengeDialog.svelte';
   import ComposeLogsDialog from './ComposeLogsDialog.svelte';
   import ResourceSetupDialog from './ResourceSetupDialog.svelte';
-  import { dialogFocus } from '#lib/dialogFocus.ts';
+  import { dialogEscape, dialogFocus } from '#lib/dialogFocus.ts';
   import {
     gatewayOptionConfig,
     invalidNumberOptions,
@@ -273,7 +273,7 @@
   }} />
 {:else}
 <div class="scrim" role="presentation">
-  <div class="wizard" role="dialog" {@attach dialogFocus} aria-modal="true" aria-labelledby="wizard-title">
+  <div class="wizard" role="dialog" {@attach dialogFocus} {@attach dialogEscape(() => step === 1 && !submitting && close())} aria-modal="true" aria-labelledby="wizard-title">
     <div class="progress" aria-hidden="true"><span style:width={`${step * 25}%`}></span></div>
     <header>
       <p class="step-label">{t('wizard_step_of', { step, total: 4 })}</p>

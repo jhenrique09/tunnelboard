@@ -3,7 +3,7 @@
   import { t } from '#lib/i18n.ts';
   import type { ConnectionGroup, VpnSummary } from '#lib/api/types.ts';
   import { duplicatesExistingGroup, groupNamesEqual, normalizeGroupName } from '#lib/connectionGroups.ts';
-  import { dialogFocus } from '#lib/dialogFocus.ts';
+  import { dialogEscape, dialogFocus } from '#lib/dialogFocus.ts';
 
   let { groups, connections, busy = false, onclose, onrename, onremove, onmembership }: {
     groups: ConnectionGroup[];
@@ -34,10 +34,8 @@
   );
 </script>
 
-<svelte:window onkeydown={(event) => event.key === 'Escape' && !busy && onclose()} />
-
 <div class="scrim" role="presentation">
-  <div class="dialog" role="dialog" {@attach dialogFocus} aria-modal="true" aria-labelledby="group-manager-title" tabindex="-1">
+  <div class="dialog" role="dialog" {@attach dialogFocus} {@attach dialogEscape(() => !busy && onclose())} aria-modal="true" aria-labelledby="group-manager-title" tabindex="-1">
     <header><div><h2 id="group-manager-title">{t('organization_manage_groups')}</h2><p>{t('organization_manage_groups_help')}</p></div><button class="icon-button" aria-label={t('common_close')} disabled={busy} onclick={onclose}><X size={16} /></button></header>
     <div class="body">
       {#if groups.length}

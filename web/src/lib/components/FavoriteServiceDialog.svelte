@@ -4,7 +4,7 @@
   import { X } from '@lucide/svelte';
   import type { FavoriteService, FavoriteServiceInput } from '#lib/api/types.ts';
   import { t } from '#lib/i18n.ts';
-  import { dialogFocus } from '#lib/dialogFocus.ts';
+  import { dialogEscape, dialogFocus } from '#lib/dialogFocus.ts';
 
   let { service = null, busy = false, onclose, onsave }: {
     service?: FavoriteService | null;
@@ -55,10 +55,8 @@
   }
 </script>
 
-<svelte:window onkeydown={(event) => event.key === 'Escape' && !busy && onclose()} />
-
 <div class="scrim" role="presentation">
-  <div class="dialog" role="dialog" {@attach dialogFocus} aria-modal="true" aria-labelledby="service-dialog-title" tabindex="-1">
+  <div class="dialog" role="dialog" {@attach dialogFocus} {@attach dialogEscape(() => !busy && onclose())} aria-modal="true" aria-labelledby="service-dialog-title" tabindex="-1">
     <header><div><h2 id="service-dialog-title">{service ? t('services_edit_title') : t('services_add_title')}</h2><p>{t('services_dialog_description')}</p></div><button class="icon-button" type="button" aria-label={t('common_close')} disabled={busy} onclick={onclose}><X size={17} /></button></header>
     <form onsubmit={submit}>
       <div class="body">

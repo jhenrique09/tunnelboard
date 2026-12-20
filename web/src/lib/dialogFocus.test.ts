@@ -3,7 +3,7 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { dialogFocus } from './dialogFocus';
+import { dialogEscape, dialogFocus, dialogOwnsEscape } from './dialogFocus';
 
 // A minimal stand-in for the DOM: elements that know their children, can take
 // focus, and report whether they are still attached.
@@ -103,3 +103,66 @@ describe('dialog focus', () => {
     expect(dialog.hasAttribute('tabindex')).toBe(false);
   });
 });
+
+describe('dialog Escape handling', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  function key(target: unknown = null) {
+    return { key: 'Escape', defaultPrevented: false, target, preventDefault: vi.fn() } as unknown as KeyboardEvent;
+  }
+
+  it('lets only the topmost dialog answer Escape', () => {
+    const { dialog } = setup();
+    const page = document as unknown as { activeElement: FakeElement | null };
+    const lower = dialog as unknown as HTMLElement;
+    const closeLower = dialogFocus(lower);
+    const upper = new FakeElement(page) as unknown as HTMLElement;
+    const closeUpper = dialogFocus(upper);
+
+    expect(dialogOwnsEscape(key(), upper)).toBe(true);
+    expect(dialogOwnsEscape(key(), lower)).toBe(false);
+
+    closeUpper();
+    expect(dialogOwnsEscape(key(), lower)).toBe(true);
+    closeLower();
+    expect(dialogOwnsEscape(key(), lower)).toBe(false);
+  });
+
+  it('leaves Escape to an element that keeps it, such as a terminal', () => {
+    const { dialog } = setup();
+    const element = dialog as unknown as HTMLElement;
+    const close = dialogFocus(element);
+    const terminal = { closest: (selector: string) => selector === '[data-dialog-keeps-escape]' ? {} : null };
+
+    expect(dialogOwnsEscape(key(terminal), element)).toBe(false);
+    close();
+  });
+
+  it('runs the handler of the topmost dialog only', () => {
+    const listeners: Array<(event: KeyboardEvent) => void> = [];
+    const { page } = setup();
+    vi.stubGlobal('window', {
+      addEventListener: (_type: string, listener: (event: KeyboardEvent) => void) => listeners.push(listener),
+      removeEventListener: (_type: string, listener: (event: KeyboardEvent) => void) => {
+        listeners.splice(listeners.indexOf(listener), 1);
+      }
+    });
+    const signIn = new FakeElement(page) as unknown as HTMLElement;
+    const confirmation = new FakeElement(page) as unknown as HTMLElement;
+    const cancelSignIn = vi.fn();
+    const closeConfirmation = vi.fn();
+    const closeSignIn = dialogFocus(signIn);
+    const detachSignIn = dialogEscape(cancelSignIn)(signIn);
+    const closeTop = dialogFocus(confirmation);
+    const detachTop = dialogEscape(closeConfirmation)(confirmation);
+
+    const event = key();
+    for (const listener of [...listeners]) listener(event);
+
+    expect(closeConfirmation).toHaveBeenCalledTimes(1);
+    expect(cancelSignIn).not.toHaveBeenCalled();
+    detachTop(); closeTop(); detachSignIn(); closeSignIn();
+    expect(listeners).toHaveLength(0);
+  });
+});
+

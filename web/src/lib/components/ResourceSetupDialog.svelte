@@ -8,7 +8,7 @@
   import { formatMessage, t, tDynamic } from '#lib/i18n.ts';
   import { userFacingError } from '#lib/userError.ts';
   import { canApplyResource, canSaveResource, initialResourceSetupStep, resourceSetupRequest, type ResourceDestinationChoice } from '#lib/resourceSetup.ts';
-  import { dialogFocus } from '#lib/dialogFocus.ts';
+  import { dialogEscape, dialogFocus } from '#lib/dialogFocus.ts';
 
   let { client, vpn, onclose, onchanged }: {
     client: TunnelBoardClient;
@@ -191,10 +191,8 @@
   }
 </script>
 
-<svelte:window onkeydown={(event) => event.key === 'Escape' && !busy && onclose()} />
-
 <div class="scrim" role="presentation">
-  <div class="wizard" role="dialog" {@attach dialogFocus} aria-modal="true" aria-labelledby="resource-setup-title">
+  <div class="wizard" role="dialog" {@attach dialogFocus} {@attach dialogEscape(() => !busy && onclose())} aria-modal="true" aria-labelledby="resource-setup-title">
     <div class="progress" aria-hidden="true"><span style:width={`${step * 20}%`}></span></div>
     <header>
       <p class="step-label">{t('wizard_step_of', { step, total: 5 })}</p>

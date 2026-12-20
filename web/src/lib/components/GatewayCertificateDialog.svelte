@@ -8,7 +8,7 @@
   import { formatCountdown } from '#lib/vpnTypes.ts';
   import { t } from '#lib/i18n.ts';
   import { userFacingError } from '#lib/userError.ts';
-  import { dialogFocus } from '#lib/dialogFocus.ts';
+  import { dialogEscape, dialogFocus } from '#lib/dialogFocus.ts';
 
   let {
     challenge,
@@ -68,16 +68,10 @@
   }
 </script>
 
-<svelte:window
-  onkeydown={(event) => {
-    if (event.key === 'Escape' && !submitting) void cancel();
-  }}
-/>
-
 <div class="scrim" role="presentation">
   <div
     class="dialog"
-    role="alertdialog" {@attach dialogFocus}
+    role="alertdialog" {@attach dialogFocus} {@attach dialogEscape(() => { if (!submitting) void cancel(); })}
     aria-modal="true"
     aria-labelledby="gateway-certificate-title"
   >

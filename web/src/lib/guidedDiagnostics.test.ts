@@ -7,7 +7,6 @@ import {
   actionMessages,
   diagnosticDuration,
   evidenceMessages,
-  guidedKeyboardAction,
   needsSeparatePort,
   outcomeMessages,
   showsDiagnosticEvidence
@@ -52,12 +51,6 @@ describe('guided destination diagnostics presentation contract', () => {
       .toBe('A rota salva seleciona a conexão “customer-a”.');
     expect(t(outcomeMessages.inconclusive)).toBe('Não foi possível verificar todo o caminho');
     applyLocale('en');
-  });
-
-  it('supports Enter to run and Escape to close without trapping modified Enter', () => {
-    expect(guidedKeyboardAction({ key: 'Enter', shiftKey: false }, true)).toBe('run');
-    expect(guidedKeyboardAction({ key: 'Enter', shiftKey: true }, true)).toBeNull();
-    expect(guidedKeyboardAction({ key: 'Escape', shiftKey: false }, false)).toBe('close');
   });
 
   it('omits invented evidence for input parsing and avoids a misleading zero duration', () => {
