@@ -15,7 +15,7 @@ import threading
 import time
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Callable, Mapping
+from typing import Callable, Mapping, Sequence
 
 from tunnelboard_tunnel_contract import Challenge, ContractError, Observation
 
@@ -44,6 +44,7 @@ from .connection_archives import ConnectionArchiveService
 from .credentials import CredentialStore, VpnCredential, create_credential_store
 from .core import (
     Client,
+    Settings,
     ensure_local_config,
     load_settings,
     normalize_group_name,
@@ -343,11 +344,7 @@ class TunnelBoardApplication:
             self.repository,
             ClientFileStore(paths.data_root),
             self.credential_store,
-            running_clients=lambda settings: tuple(
-                client.name
-                for client in settings.clients
-                if self.containers.is_running(settings, client)
-            ),
+            running_clients=lambda settings: self._running_names(settings),
         )
         if client_service is not None and hasattr(client_service, "repository"):
             client_service.repository = self.repository
@@ -460,10 +457,8 @@ class TunnelBoardApplication:
         self.route_review = RouteChangeReviewService(
             self.repository,
             self.routing_history,
-            active_connections=lambda clients: tuple(
-                client.name
-                for client in clients
-                if self.containers.is_running(load_settings(self.config_path), client)
+            active_connections=lambda clients: self._running_names(
+                load_settings(self.config_path), clients
             ),
             credential_store=self.credential_store,
             provider_info=self.host_tun_provider_info,
@@ -1082,9 +1077,7 @@ class TunnelBoardApplication:
         if not settings.install_path.is_file() or settings.install_path.is_symlink():
             return False
         try:
-            any_running = any(
-                self.containers.is_running(settings, client) for client in settings.clients
-            )
+            any_running = bool(self._running_names(settings))
         except (RuntimeUnavailableError, ContainerInspectionError):
             # Login startup can race a desktop-managed runtime such as OrbStack.
             # There is nothing safe to reconcile until its daemon becomes ready,
@@ -1184,7 +1177,11 @@ class TunnelBoardApplication:
                     "favorite": client.favorite,
                     "group": client.group,
                     "services": [
-                        self._service_summary(client, service)
+                        self._service_summary(
+                            client,
+                            service,
+                            current_revision.id if current_revision else "unknown",
+                        )
                         for service in client.services
                     ],
                     "legacy_checks": {
@@ -1375,6 +1372,20 @@ class TunnelBoardApplication:
                 cancellation.set()
         return {"cancelled": cancellation is not None}
 
+    def _running_names(
+        self, settings: Settings, clients: Sequence[Client] | None = None
+    ) -> tuple[str, ...]:
+        """Running connections among `clients`, with one runtime inspection."""
+        selected = tuple(settings.clients if clients is None else clients)
+        batched = getattr(self.containers, "running_names", None)
+        if callable(batched):
+            return tuple(batched(settings, selected))
+        return tuple(
+            client.name
+            for client in selected
+            if self.containers.is_running(settings, client)
+        )
+
     def _current_route_revision(self) -> str:
         try:
             latest = self.routing_history.latest()
@@ -1382,12 +1393,21 @@ class TunnelBoardApplication:
             return "unknown"
         return latest.id if latest is not None else "unknown"
 
-    def _service_summary(self, client: Client, service) -> dict[str, object]:
+    def _service_summary(
+        self, client: Client, service, route_revision: str | None = None
+    ) -> dict[str, object]:
+        """One favorite service for the UI.
+
+        A snapshot passes the route revision it already read, so summarising N
+        probed services costs no extra routing-history queries.
+        """
         complete = service_route_is_covered(service.host, client.domains, client.subnets)
         probe = self.service_probe_state.get(client.name, service.id)
         probe_value = probe.to_dict() if probe is not None else None
         if probe_value is not None:
-            probe_value["stale"] = probe.route_revision != self._current_route_revision()
+            if route_revision is None:
+                route_revision = self._current_route_revision()
+            probe_value["stale"] = probe.route_revision != route_revision
         return service_to_dict(service, routing_complete=complete, probe=probe_value)
 
     def _service(self, client_name: str, service_id: str):
@@ -2136,11 +2156,7 @@ class TunnelBoardApplication:
         """
         settings = load_settings(self.config_path)
         try:
-            running = tuple(
-                client.name
-                for client in settings.clients
-                if self.containers.is_running(settings, client)
-            )
+            running = self._running_names(settings)
         except TunnelBoardError:
             running = ()
         return plan_transport_exclusions(

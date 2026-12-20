@@ -18,6 +18,7 @@ import json
 import socket
 import subprocess
 import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
@@ -61,6 +62,10 @@ from .runtime import RuntimeAdapter, resolve_runtime, runtime_command_timeout
 STATUS_TIMEOUT = 15.0
 AUTH_TIMEOUT = 30.0
 MAX_ADDRESSES_PER_HOST = 8
+# How long a resolved runtime is reused for driver commands. Resolving it costs
+# several runtime processes; doing that before every status poll of every running
+# connection made each observation scale with the number of connections.
+RUNTIME_REUSE_SECONDS = 10.0
 MAX_ENDPOINTS = 16
 # Fortinet gateways dictate the browser redirect target from their own /remote/info,
 # so two connections whose gateways both use the common 8020 cannot sign in at the
@@ -237,6 +242,29 @@ class TunnelAdapter:
         self.release_image_ids = (
             dict(release_image_ids) if release_image_ids is not None else None
         )
+        self.clock = time.monotonic
+        self._runtime_memo: tuple[str, float, RuntimeAdapter] | None = None
+        self._runtime_memo_lock = threading.Lock()
+
+    def _runtime(self, settings: Settings) -> RuntimeAdapter:
+        """The runtime for a driver command, reused for a few seconds."""
+        preference = settings.container_runtime
+        with self._runtime_memo_lock:
+            memo = self._runtime_memo
+            if (
+                memo is not None
+                and memo[0] == preference
+                and 0 <= self.clock() - memo[1] < RUNTIME_REUSE_SECONDS
+            ):
+                return memo[2]
+        runtime = self.runtime_resolver(preference)
+        with self._runtime_memo_lock:
+            self._runtime_memo = (preference, self.clock(), runtime)
+        return runtime
+
+    def forget_runtime(self) -> None:
+        with self._runtime_memo_lock:
+            self._runtime_memo = None
 
     def _identify(
         self, settings: Settings, client: Client, runtime: RuntimeAdapter
@@ -275,11 +303,22 @@ class TunnelAdapter:
         *,
         stdin: str | None = None,
         timeout: float = STATUS_TIMEOUT,
+        runtime: RuntimeAdapter | None = None,
+        identified: bool = False,
     ) -> subprocess.CompletedProcess[str]:
-        runtime = self.runtime_resolver(settings.container_runtime)
-        identity = self._identify(settings, client, runtime)
-        if not identity.ours:
-            raise TunnelBoardError(identity.reason or "the container could not be identified")
+        """Run one driver command inside the connection's container.
+
+        `identified` skips the identity inspection only when the caller has just
+        identified this container as ours from the same runtime; it is accepted for
+        the read-only status command alone, never for one that carries input.
+        """
+        runtime = runtime or self._runtime(settings)
+        if not identified or stdin is not None:
+            identity = self._identify(settings, client, runtime)
+            if not identity.ours:
+                raise TunnelBoardError(
+                    identity.reason or "the container could not be identified"
+                )
         arguments = runtime.exec_command(
             f"tunnelboard-{client.name}",
             [DRIVER_ENTRYPOINT, *command],
@@ -288,13 +327,32 @@ class TunnelAdapter:
         )
         return self.runner(arguments, stdin=stdin, timeout=timeout)
 
-    def status(self, settings: Settings, client: Client) -> DriverStatus:
-        """Ask the running driver what it is doing. Bounded, typed JSON only."""
+    def status(
+        self,
+        settings: Settings,
+        client: Client,
+        *,
+        runtime: RuntimeAdapter | None = None,
+        identified: bool = False,
+    ) -> DriverStatus:
+        """Ask the running driver what it is doing. Bounded, typed JSON only.
+
+        An observation that already resolved the runtime and identified the
+        container passes both, so a poll costs one `exec` per running connection.
+        """
         try:
-            result = self._exec(settings, client, [COMMAND_STATUS, "--json"])
+            result = self._exec(
+                settings,
+                client,
+                [COMMAND_STATUS, "--json"],
+                runtime=runtime,
+                identified=identified,
+            )
         except TunnelBoardError as error:
             return DriverStatus(None, str(error))
         if result.returncode != 0:
+            if runtime is None:
+                self.forget_runtime()
             return DriverStatus(
                 None,
                 _sanitize(result.stderr or result.stdout)

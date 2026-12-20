@@ -53,6 +53,48 @@ class TunnelBoardApplicationTestCase(unittest.TestCase):
         self.executor.shutdown()
         self.temporary.cleanup()
 
+    def test_running_connections_are_read_with_one_batched_inspection(self):
+        calls = []
+
+        class Containers:
+            def running_names(self, _settings, clients):
+                calls.append(tuple(client.name for client in clients))
+                return ("customer-a",)
+
+            def is_running(self, *_args):  # pragma: no cover - must not be used
+                raise AssertionError("one inspection per connection")
+
+        application = TunnelBoardApplication(
+            self.config, operation_executor=self.executor, container_service=Containers()
+        )
+        settings = SimpleNamespace(
+            clients=(SimpleNamespace(name="customer-a"), SimpleNamespace(name="customer-b"))
+        )
+
+        self.assertEqual(application._running_names(settings), ("customer-a",))
+        self.assertEqual(calls, [("customer-a", "customer-b")])
+
+    def test_a_snapshot_reuses_its_route_revision_for_every_service_probe(self):
+        application = TunnelBoardApplication(
+            self.config, operation_executor=self.executor, container_service=SimpleNamespace()
+        )
+        probe = SimpleNamespace(route_revision="rev-1", to_dict=lambda: {"state": "reachable"})
+        application.service_probe_state = SimpleNamespace(get=lambda *_args: probe)
+        client = SimpleNamespace(name="customer-a", domains=(), subnets=())
+        service = SimpleNamespace(id="svc_0123456789abcdef", host="app.example.com")
+
+        with patch.object(
+            application.routing_history, "latest", side_effect=AssertionError("queried")
+        ), patch(
+            "tunnelboard.application.service_to_dict",
+            side_effect=lambda _service, **values: values,
+        ):
+            current = application._service_summary(client, service, "rev-1")
+            stale = application._service_summary(client, service, "rev-2")
+
+        self.assertFalse(current["probe"]["stale"])
+        self.assertTrue(stale["probe"]["stale"])
+
     def test_operations_on_one_connection_are_excluded_where_they_would_race(self):
         application = TunnelBoardApplication(
             self.config, operation_executor=self.executor, container_service=SimpleNamespace()

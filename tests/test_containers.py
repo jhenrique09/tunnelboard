@@ -403,7 +403,7 @@ class ContainerServiceTestCase(unittest.TestCase):
             runtime = RuntimeAdapter("docker", "docker", "docker-engine")
             service = ContainerService(runner, lambda _preference: runtime)
             fingerprint = "37" * 32
-            service.tunnels.status = lambda _settings, _client: DriverStatus(
+            service.tunnels.status = lambda _settings, _client, **_kwargs: DriverStatus(
                 Observation(
                     state=TunnelState.FAILED,
                     kind="fortinet",
@@ -671,7 +671,7 @@ class ContainerServiceTestCase(unittest.TestCase):
 
             class Tunnels:
                 @staticmethod
-                def status(_settings, _client):
+                def status(_settings, _client, **_kwargs):
                     return DriverStatus(Observation(
                         state=TunnelState.CONNECTED,
                         kind="openvpn",
@@ -833,6 +833,78 @@ class ContainerServiceTestCase(unittest.TestCase):
             self.assertEqual(observations["beta"].identity, "missing")
             self.assertEqual(observations["gamma"].status, "failed")
 
+    def test_a_poll_spends_one_exec_per_running_connection_and_no_more(self):
+        # Every running connection used to cost a full runtime resolution and a
+        # second identity inspection before its status exec, per poll.
+        with tempfile.TemporaryDirectory() as temporary:
+            settings = self.make_batch_settings(temporary)
+            running = {"Status": "running", "Running": True, "Health": {"Status": "healthy"}}
+            output = "\n".join(
+                self.batch_line(name, running) for name in ("alpha", "beta", "gamma")
+            )
+            status = json.dumps(
+                Observation(
+                    state=TunnelState.CONNECTED,
+                    kind="openvpn",
+                    client="alpha",
+                    killswitch_active=True,
+                    proxy_listening=True,
+                    tunnel_interface="tun0",
+                ).to_dict()
+            )
+            calls = []
+
+            def runner(arguments, **_kwargs):
+                calls.append(list(arguments))
+                if "exec" in arguments:
+                    return subprocess.CompletedProcess(arguments, 0, status, "")
+                return subprocess.CompletedProcess(arguments, 0, output, "")
+
+            resolutions = []
+            runtime = RuntimeAdapter("docker", "docker", "docker-engine")
+
+            def resolver(preference):
+                resolutions.append(preference)
+                return runtime
+
+            service = ContainerService(runner, resolver)
+            service.tunnels.runner = runner
+            with patch("tunnelboard.containers.socks5_reachable", return_value=True):
+                _availability, observations = service.inspect_all_with_runtime(settings)
+
+            self.assertEqual(
+                {name: item.status for name, item in observations.items()},
+                {"alpha": "connected", "beta": "connected", "gamma": "connected"},
+            )
+            self.assertEqual(len(resolutions), 1)
+            self.assertEqual(len(calls), 4)
+            self.assertEqual(sum("exec" in call for call in calls), 3)
+
+    def test_running_names_uses_one_inspection_and_never_reads_failure_as_stopped(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            settings = self.make_batch_settings(temporary)
+            output = "\n".join(
+                [
+                    self.batch_line("alpha", {"Status": "running", "Running": True}),
+                    self.batch_line("gamma", {"Status": "exited", "Running": False}),
+                ]
+            )
+            runner = RecordingRunner(
+                [
+                    subprocess.CompletedProcess(
+                        [], 1, output, "Error: No such container: tunnelboard-beta\n"
+                    ),
+                    subprocess.CompletedProcess([], 1, "", "Cannot connect to the daemon\n"),
+                ]
+            )
+            runtime = RuntimeAdapter("docker", "docker", "docker-engine")
+            service = ContainerService(runner, lambda _preference: runtime)
+
+            self.assertEqual(service.running_names(settings), ("alpha",))
+            self.assertEqual(len(runner.calls), 1)
+            with self.assertRaises(ContainerInspectionError):
+                service.running_names(settings)
+
     def test_a_batched_result_is_keyed_by_reported_name_not_output_order(self):
         with tempfile.TemporaryDirectory() as temporary:
             settings = self.make_batch_settings(temporary)
@@ -850,7 +922,7 @@ class ContainerServiceTestCase(unittest.TestCase):
             runner = RecordingRunner([subprocess.CompletedProcess([], 0, output, "")])
             runtime = RuntimeAdapter("docker", "docker", "docker-engine")
             service = ContainerService(runner, lambda _preference: runtime)
-            service.tunnels.status = lambda _settings, _client: DriverStatus(None)
+            service.tunnels.status = lambda _settings, _client, **_kwargs: DriverStatus(None)
 
             with patch("tunnelboard.containers.socks5_reachable", return_value=True):
                 _availability, observations = service.inspect_all_with_runtime(settings)

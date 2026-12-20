@@ -577,7 +577,9 @@ class ContainerService:
                 ):
                     return last_state
                 if running:
-                    driver_status = self.tunnels.status(settings, client)
+                    driver_status = self.tunnels.status(
+                        settings, client, runtime=runtime
+                    )
                     driver = driver_status.observation
                     if driver is not None and driver.state is TunnelState.FAILED:
                         raise DriverReportedFailure(driver)
@@ -656,14 +658,48 @@ class ContainerService:
             + (f": {detail}" if detail else "")
         )
 
-    def is_running(self, settings: Settings, client: Client) -> bool:
+    def is_running(
+        self,
+        settings: Settings,
+        client: Client,
+        runtime: RuntimeAdapter | None = None,
+    ) -> bool:
         """Whether the container runs; raises when the runtime cannot tell."""
-        runtime = self.runtime_resolver(settings.container_runtime)
+        runtime = runtime or self.runtime_resolver(settings.container_runtime)
         result = self._inspect_named(runtime, f"tunnelboard-{client.name}")
         if result is None:
             return False
         state, _image, _labels = parse_inspection(result.stdout)
         return state.get("Running") is True
+
+    def running_names(
+        self, settings: Settings, clients: Sequence[Client] | None = None
+    ) -> tuple[str, ...]:
+        """Names of the selected connections whose containers run, in one call.
+
+        Raises like `is_running` when the runtime cannot answer: a failed
+        inspection is never read as "nothing is running".
+        """
+        selected = tuple(settings.clients if clients is None else clients)
+        if not selected:
+            return ()
+        runtime = self.runtime_resolver(settings.container_runtime)
+        names = {f"tunnelboard-{client.name}": client for client in selected}
+        result = self.runner(runtime.inspect_many_command(tuple(names)))
+        batch = parse_batch_inspection(result, tuple(names))
+        if batch.failed:
+            self.invalidate_runtime_cache()
+            detail = (result.stderr or result.stdout or "").strip()
+            raise ContainerInspectionError(
+                "the container runtime could not inspect the VPN containers"
+                + (f": {detail}" if detail else "")
+            )
+        running: list[str] = []
+        for name, client in names.items():
+            inspected = batch.containers.get(name)
+            if inspected is not None and inspected.state.get("Running") is True:
+                running.append(client.name)
+        return tuple(running)
 
     def stop_named(self, settings: Settings, client: Client) -> None:
         """Stop the exact configured name without trusting its image contents.
@@ -802,7 +838,7 @@ class ContainerService:
         unless the diagnostics image passes the same verification as a driver image.
         """
         runtime = self.runtime_resolver(settings.container_runtime)
-        if not self.is_running(settings, client):
+        if not self.is_running(settings, client, runtime):
             raise TunnelBoardError(
                 "diagnostics are available only while the container is running"
             )
@@ -1059,7 +1095,9 @@ class ContainerService:
             container_running=running,
         )
         if running:
-            observation = self._with_driver_status(settings, client, observation)
+            observation = self._with_driver_status(
+                settings, client, observation, runtime
+            )
         return observation
 
     def _with_driver_status(
@@ -1067,6 +1105,7 @@ class ContainerService:
         settings: Settings,
         client: Client,
         observation: ContainerObservation,
+        runtime: RuntimeAdapter | None = None,
     ) -> ContainerObservation:
         """Overlay what the driver reports about itself.
 
@@ -1075,7 +1114,12 @@ class ContainerService:
         a sign-in is pending are things only the driver knows, and they are the
         difference between "running" and "healthy".
         """
-        status = self.tunnels.status(settings, client)
+        # The inspection that produced `observation` resolved the runtime and
+        # identified this container as ours a moment ago; repeating both before the
+        # read-only status command cost five runtime processes per connection.
+        status = self.tunnels.status(
+            settings, client, runtime=runtime, identified=runtime is not None
+        )
         if status.observation is None:
             return observation
         driver = status.observation

@@ -105,11 +105,17 @@ class RouteActivationCoordinator:
     ) -> dict[str, object]:
         settings = self.settings_loader(config_path)
         update("checking_connections", "operation.routes.checking_connections")
-        active = tuple(
-            client
-            for client in settings.clients
-            if self.containers.is_running(settings, client)
-        )
+        batched = getattr(self.containers, "running_names", None)
+        if callable(batched):
+            # One runtime inspection for every connection, not one per connection.
+            running = set(batched(settings))
+            active = tuple(client for client in settings.clients if client.name in running)
+        else:
+            active = tuple(
+                client
+                for client in settings.clients
+                if self.containers.is_running(settings, client)
+            )
         if precondition is not None:
             precondition(tuple(client.name for client in active))
 

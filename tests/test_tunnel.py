@@ -850,6 +850,31 @@ class TunnelAdapterTest(unittest.TestCase):
             adapter.submit_auth(self.settings(), self.client(), "c" * 22, {})
         self.assertEqual(self.calls, [])
 
+    def test_an_identified_status_skips_only_the_repeated_identity_inspection(self):
+        adapter = self.adapter(stdout=json.dumps(observation().to_dict()))
+        resolutions = []
+        adapter.runtime_resolver = lambda preference: resolutions.append(preference) or (
+            FakeRuntimeResolver().adapter
+        )
+        settings = self.settings()
+        adapter.status(settings, self.client())
+        adapter.status(settings, self.client())
+        # The runtime is resolved once and reused for the next command.
+        self.assertEqual(len(resolutions), 1)
+        self.calls.clear()
+        runtime = FakeRuntimeResolver().adapter
+        status = adapter.status(settings, self.client(), runtime=runtime, identified=True)
+        self.assertTrue(status.reachable)
+        self.assertEqual(len(self.calls), 1)
+        self.assertIn("exec", self.calls[0]["arguments"])
+        # An answer never skips the identity check, whatever the caller claims.
+        self.calls.clear()
+        adapter._exec(
+            settings, self.client(), ["auth-submit"], stdin="{}",
+            runtime=runtime, identified=True,
+        )
+        self.assertIn("inspect", self.calls[0]["arguments"])
+
     def test_a_container_running_another_image_is_never_spoken_to(self):
         # This is the gate that matters: the next line down pipes a credential into
         # `exec`, and a name is not proof of whose container it is.
