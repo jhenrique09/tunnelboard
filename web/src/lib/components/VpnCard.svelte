@@ -175,11 +175,15 @@
 
 <style>
   /* One line per connection (decision I3): 44 px with 32 px controls. */
-  article { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0.75rem; min-height: 2.75rem; padding: 0.375rem 0.5rem 0.375rem 0.625rem; border-radius: 8px; background: transparent; }
+  /* A row is a subgrid of its list, so status, route state, and actions line up
+     across rows. The list (ConnectionsWorkspace) owns the column sizes; the row
+     takes every column but the last for its selection button and the last for
+     its actions. */
+  article { position: relative; display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; row-gap: 0.75rem; min-height: 2.75rem; padding: 0.375rem 0.5rem 0.375rem 0.625rem; border-radius: 8px; background: transparent; }
   article:hover { background: var(--sunk); }
   article.selected { background: var(--card); box-shadow: 0 0 0 1px var(--line); }
   article.runtime-unavailable { opacity: 0.58; }
-  .selection { display: grid; min-width: 0; grid-template-columns: auto minmax(0, 1fr) minmax(8rem, 16rem) minmax(0, 10rem); align-items: center; gap: 0.75rem; min-height: 2rem; padding: 0; border: 0; color: var(--ink); background: transparent; text-align: left; }
+  .selection { display: grid; min-width: 0; grid-column: 1 / -2; grid-template-columns: subgrid; align-items: center; min-height: 2rem; padding: 0; border: 0; color: var(--ink); background: transparent; text-align: left; }
   .identity { display: flex; min-width: 0; align-items: baseline; gap: 0.5rem; }
   /* The group and driver give way before the name does. */
   .name { min-width: 0; flex: 0 1 auto; overflow: hidden; font-size: 0.875rem; font-weight: 500; letter-spacing: -0.005em; text-overflow: ellipsis; white-space: nowrap; }
@@ -191,7 +195,7 @@
   .state-label.warning { color: var(--warn); }
   .state-label.danger { color: var(--danger); }
   .route-state { min-width: 0; overflow: hidden; color: var(--ink3); font-size: 0.75rem; text-overflow: ellipsis; white-space: nowrap; }
-  .row-actions { display: flex; align-items: center; justify-content: flex-end; gap: 0.25rem; }
+  .row-actions { display: flex; grid-column: -2; align-items: center; justify-content: flex-end; gap: 0.25rem; }
   .primary-action, .route-action { display: inline-flex; height: 2rem; align-items: center; justify-content: center; gap: 0.4rem; padding: 0 0.72rem; border: 1px solid var(--line2); border-radius: 8px; color: var(--ink); background: var(--card); font-size: 0.8rem; font-weight: 500; white-space: nowrap; }
   .primary-action:hover:not(:disabled), .route-action:hover:not(:disabled) { border-color: var(--ink3); }
   .cancel-action { display: inline-grid; width: 2rem; height: 2rem; flex: 0 0 auto; place-items: center; padding: 0; border: 1px solid var(--line2); border-radius: 8px; color: var(--ink2); background: var(--card); }
@@ -208,6 +212,6 @@
   .menu .danger-item { color: var(--danger); }
   .menu button:not(.danger-item) + .danger-item { margin-top: 0.3rem; border-top: 1px solid var(--line); border-radius: 0 0 8px 8px; }
   .credential-warning { grid-column: 1 / -1; margin: 0; padding: 0.55rem 0.7rem; border-radius: 8px; color: var(--warn); background: var(--sunk); font-size: 0.76rem; line-height: 1.4; }
-  @media (max-width: 760px) { .selection { grid-template-columns: auto minmax(0, 1fr) minmax(0, 9rem); } .route-state { display: none; } }
+  @media (max-width: 760px) { .route-state { display: none; } }
   @media (max-width: 520px) { article { padding-inline: 0.5rem; } .primary-action, .cancel-action { display: none; } .route-action { width: 2rem; padding: 0; } .route-action span { display: none; } }
 </style>

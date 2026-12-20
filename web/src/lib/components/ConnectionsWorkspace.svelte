@@ -190,6 +190,8 @@
 <style>
   .connections-workspace { display: flex; min-height: calc(100vh - 3.75rem); align-items: stretch; }
   .connection-list { min-width: 0; flex: 1; padding: 0.75rem 1.5rem 1.5rem; }
+  /* Past this width a row's status and actions drift too far from its name. */
+  .connection-list > * { max-width: 76rem; }
   .organization-toolbar { display: grid; grid-template-columns: minmax(16rem, 1fr) auto; align-items: stretch; gap: .5rem; margin: .625rem 0 .75rem; }
   .search-field { display: flex; width: 100%; min-width: 0; min-height: 2.125rem; align-items: center; gap: .5rem; padding: 0 .25rem 0 .625rem; border: 1px solid var(--line); border-radius: 8px; color: var(--ink3); background: var(--card); transition: border-color .15s ease, box-shadow .15s ease, color .15s ease; }
   .search-field:focus-within { border-color: color-mix(in srgb, var(--acc) 58%, var(--line)); color: var(--acc); box-shadow: 0 0 0 3px var(--acc-soft); }
@@ -244,8 +246,17 @@
   .ungrouped .group-icon { color: var(--ink3); background: color-mix(in srgb, var(--ink) 7%, transparent); }
   .group-name { min-width: 0; overflow: hidden; font-size: .84rem; font-weight: 600; letter-spacing: -.005em; text-overflow: ellipsis; }
   .group-count { display: inline-grid; min-width: 1.45rem; height: 1.35rem; padding: 0 .38rem; place-items: center; border: 1px solid var(--line); border-radius: 999px; color: var(--ink2); background: var(--card); font-size: .68rem; font-weight: 600; }
-  .rows { display: flex; flex-direction: column; gap: 2px; }
+  /* Columns of every row in every group: status indicator, name with the free
+     space, status sized to its longest text, route state up to 14rem, actions.
+     Groups, their rows, and each VpnCard are subgrids, so the columns line up
+     across the whole list. */
+  .groups { display: grid; grid-template-columns: auto minmax(0, 1fr) auto fit-content(14rem) auto; column-gap: .75rem; }
+  .groups > *, .connection-group > h2, .search-result > small { grid-column: 1 / -1; }
+  .connection-group, .rows, .search-result { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; }
+  .rows { row-gap: 2px; }
   @media (max-width: 980px) { .connections-workspace { flex-direction: column; } }
+  /* Matches VpnCard, which hides the route state below this width. */
+  @media (max-width: 760px) { .groups { grid-template-columns: auto minmax(0, 1fr) auto auto; } }
   @media (max-width: 700px) { .connection-group > h2 { grid-template-columns: minmax(0, 1fr); gap: .25rem; } .group-actions { width: 100%; padding: .3rem .42rem 0; border-top: 1px solid var(--line); border-left: 0; } .connection-group > h2 .group-actions button { flex: 1; } }
   @media (max-width: 480px) { .connection-group > h2 .group-actions button > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; } }
   @media (max-width: 820px) { .organization-toolbar { grid-template-columns: minmax(0, 1fr); } .organization-toolbar-actions { width: 100%; justify-content: space-between; } .status-filters { flex: 1; } .status-filters button { min-width: 0; flex: 1; } }
