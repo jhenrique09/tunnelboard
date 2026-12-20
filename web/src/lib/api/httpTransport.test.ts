@@ -32,3 +32,35 @@ describe('HTTP transport responses', () => {
     expect((failure as ApiError).body.code).toBe('error.internal');
   });
 });
+
+describe('HTTP transport CSRF token', () => {
+  it('refreshes a token the restarted backend rejects and retries once', async () => {
+    const tokens = ['old-token', 'new-token'];
+    const sent: Array<string | null> = [];
+    vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit) => {
+      if (path === '/api/v1/system') return respond(200, JSON.stringify({ csrf_token: tokens.shift() }));
+      const token = new Headers(init.headers).get('X-TunnelBoard-CSRF');
+      sent.push(token);
+      return token === 'new-token'
+        ? respond(200, JSON.stringify({ ok: true }))
+        : respond(403, JSON.stringify({ code: 'error.invalid_csrf' }));
+    }));
+
+    const result = await new HttpTransport().send('/api/v1/routes/apply', { method: 'POST', body: '{}' });
+
+    expect(result).toEqual({ ok: true });
+    expect(sent).toEqual(['old-token', 'new-token']);
+  });
+
+  it('does not retry a request rejected for another reason', async () => {
+    const fetch = vi.fn(async (path: string) => path === '/api/v1/system'
+      ? respond(200, JSON.stringify({ csrf_token: 'token' }))
+      : respond(403, JSON.stringify({ code: 'error.invalid_origin' })));
+    vi.stubGlobal('fetch', fetch);
+
+    await expect(new HttpTransport().send('/api/v1/routes/apply', { method: 'POST', body: '{}' }))
+      .rejects.toBeInstanceOf(ApiError);
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+});
+

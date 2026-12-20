@@ -180,21 +180,29 @@ export class HttpTransport implements ApplicationTransport, LegacyTransport {
     return result;
   }
 
-  async send<T>(path: string, init: RequestInit = {}): Promise<T> {
+  async send<T>(path: string, init: RequestInit = {}, csrfRetry = true): Promise<T> {
     const method = (init.method ?? 'GET').toUpperCase();
     const headers = new Headers(init.headers);
     const isFormData = typeof FormData !== 'undefined' && init.body instanceof FormData;
     if (init.body && !isFormData && !headers.has('Content-Type')) {
       headers.set('Content-Type', 'application/json');
     }
-    if (!['GET', 'HEAD', 'OPTIONS'].includes(method)) {
+    const mutation = !['GET', 'HEAD', 'OPTIONS'].includes(method);
+    if (mutation) {
       if (!this.csrfToken) await this.request<SystemInfo>('system');
       headers.set('X-TunnelBoard-CSRF', this.csrfToken ?? '');
     }
     const response = await fetch(path, { ...init, method, headers });
     const body = await readJson(response);
     if (!response.ok) {
-      throw new ApiError(response.status, isErrorBody(body) ? body : { code: 'error.internal' });
+      const error = isErrorBody(body) ? body : { code: 'error.internal' };
+      // A restarted backend issues a new token; the rejected request was not
+      // processed, so fetch the new token and send it once more.
+      if (mutation && csrfRetry && response.status === 403 && error.code === 'error.invalid_csrf') {
+        this.csrfToken = null;
+        return this.send<T>(path, init, false);
+      }
+      throw new ApiError(response.status, error);
     }
     // A success status whose body is not JSON (a proxy page, a truncated reply).
     if (body === undefined) throw new ApiError(response.status, { code: 'error.internal' });
