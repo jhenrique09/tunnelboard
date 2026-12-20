@@ -198,6 +198,7 @@ drivers/
   plugins/               OpenVPN, Fortinet, Azure, and Pangolin plugins
   images/                local-only driver image definitions
 web/                     SvelteKit static SPA
+site/                    static product website for tunnelboard.app
 routing-service/         portable Go service and native platform adapters
 templates/               generated Compose and sing-box templates
 packaging/               desktop metadata, icons, notices, and PyInstaller spec
