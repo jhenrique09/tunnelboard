@@ -374,6 +374,30 @@ class DesktopApplicationTestCase(unittest.TestCase):
         self.assertEqual(replies, [True])
         self.assertEqual(application.window.hidden, 1)
 
+    def test_exit_stops_the_monitor_before_stopping_the_network(self):
+        application, _webview = self.application(show_in_tray=False)
+        order = []
+        application.exit_cleanup = SimpleNamespace(
+            ensure_stopped=lambda: order.append("network")
+        )
+        application.monitor = SimpleNamespace(stop=lambda: order.append("monitor"))
+
+        application._cleanup()
+
+        self.assertEqual(order, ["monitor", "network"])
+
+    def test_every_exit_path_stops_monitoring_before_the_network(self):
+        order = []
+        cleanup = ExitNetworkCleanup(
+            SimpleNamespace(stop_all=lambda: order.append("network") or "stopped"),
+            before_stop=lambda: order.append("monitor"),
+        )
+
+        cleanup.stop_all()
+        cleanup.ensure_stopped()
+
+        self.assertEqual(order, ["monitor", "network"])
+
     def test_a_stop_made_from_the_tray_is_not_repeated_at_exit(self):
         cleanup = ExitNetworkCleanup(self.lifecycle)
 

@@ -255,15 +255,30 @@ class ExitNetworkCleanup:
     a stop already in progress instead of running a second one.
     """
 
-    def __init__(self, lifecycle: Any) -> None:
+    def __init__(
+        self, lifecycle: Any, *, before_stop: Callable[[], None] | None = None
+    ) -> None:
         self.lifecycle = lifecycle
+        # Stops connection monitoring first: a poll observed mid-shutdown would
+        # publish every connection as stopped and park it behind the
+        # unavailable page, and notify about stops the user asked for.
+        self.before_stop = before_stop
         self._lock = threading.Lock()
         self._attempted = False
+
+    def _before_stop(self) -> None:
+        if self.before_stop is None:
+            return
+        try:
+            self.before_stop()
+        except Exception:
+            traceback.print_exc()
 
     def stop_all(self) -> str:
         """Stop now and raise a failure, for an exit path that can show it."""
         with self._lock:
             self._attempted = True
+            self._before_stop()
             return self.lifecycle.stop_all()
 
     def ensure_stopped(self) -> None:
@@ -272,6 +287,7 @@ class ExitNetworkCleanup:
             if self._attempted:
                 return
             self._attempted = True
+            self._before_stop()
             try:
                 self.lifecycle.stop_all()
             except Exception:
@@ -474,7 +490,10 @@ class DesktopApplication:
                 activity_sink=self._update_tray_activity,
                 preference_sink=self._preferences_changed,
             )
-            self.exit_cleanup = ExitNetworkCleanup(self.lifecycle_factory(self.config_path))
+            self.exit_cleanup = ExitNetworkCleanup(
+                self.lifecycle_factory(self.config_path),
+                before_stop=self._stop_monitor,
+            )
             background_starter = getattr(
                 self.application, "start_background_services", None
             )
@@ -858,7 +877,8 @@ class DesktopApplication:
         if self.tray is not None:
             return
         lifecycle = self.exit_cleanup or ExitNetworkCleanup(
-            self.lifecycle_factory(self.config_path)
+            self.lifecycle_factory(self.config_path),
+            before_stop=self._stop_monitor,
         )
         executable = Path(sys.executable) if bool(getattr(sys, "frozen", False)) else None
         autostart = AutostartManager(
@@ -1149,12 +1169,16 @@ class DesktopApplication:
         ):
             self._approved_origin = (parsed.scheme, parsed.hostname, parsed.port)
 
+    def _stop_monitor(self) -> None:
+        monitor = self.monitor
+        self.monitor = None
+        if monitor is not None:
+            monitor.stop()
+
     def _cleanup(self) -> None:
+        self._stop_monitor()
         if self.exit_cleanup is not None:
             self.exit_cleanup.ensure_stopped()
-        if self.monitor is not None:
-            self.monitor.stop()
-            self.monitor = None
         if self.bridge is not None:
             self.bridge.close()
             self.bridge = None
