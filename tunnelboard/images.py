@@ -31,6 +31,9 @@ import json
 import os
 import re
 import subprocess
+import tempfile
+import threading
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -139,6 +142,32 @@ class ImageTrust:
         }
 
 
+_RECORD_LOCKS: dict[Path, threading.RLock] = {}
+_RECORD_LOCKS_GUARD = threading.Lock()
+
+
+@contextmanager
+def _record_lock(path: Path):
+    """Serialise read-modify-write of one record file across threads and processes."""
+    with _RECORD_LOCKS_GUARD:
+        lock = _RECORD_LOCKS.setdefault(path, threading.RLock())
+    with lock:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            import fcntl
+        except ImportError:  # pragma: no cover - Windows: threads only
+            yield
+            return
+        descriptor = os.open(
+            path.with_name(f".{path.name}.lock"), os.O_RDWR | os.O_CREAT, 0o600
+        )
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX)
+            yield
+        finally:
+            os.close(descriptor)
+
+
 class ImageRecordStore:
     """What this machine built, and when.
 
@@ -224,7 +253,6 @@ class ImageRecordStore:
             raise TunnelBoardError(f"refusing to record an invalid image origin: {origin!r}")
         if origin == "bundled_release" and (not release_version or not archive_sha256):
             raise TunnelBoardError("bundled image records require release provenance")
-        images = self._read()
         record = {
             "image_id": image_id,
             "built_at": now or datetime.now(UTC).isoformat(),
@@ -238,31 +266,38 @@ class ImageRecordStore:
             record["layers"] = layers
         if base_layers is not None:
             record["base_layers"] = base_layers
-        images[kind] = record
-        self._write(images)
+        with _record_lock(self.path):
+            images = self._read()
+            images[kind] = record
+            self._write(images)
 
     def forget(self, kind: str) -> None:
-        images = self._read()
-        if images.pop(kind, None) is not None:
-            self._write(images)
+        with _record_lock(self.path):
+            images = self._read()
+            if images.pop(kind, None) is not None:
+                self._write(images)
 
     def _write(self, images: dict[str, dict[str, str]]) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = self.path.with_name(f".{self.path.name}.tunnelboard-{os.getpid()}")
+        descriptor, name = tempfile.mkstemp(
+            prefix=f".{self.path.name}.", dir=self.path.parent
+        )
+        temporary = Path(name)
         try:
-            temporary.write_text(
-                json.dumps(
-                    {"schema_version": RECORD_VERSION, "images": images},
-                    indent=2,
-                    sort_keys=True,
+            with os.fdopen(descriptor, "w", encoding="utf-8", newline="\n") as stream:
+                stream.write(
+                    json.dumps(
+                        {"schema_version": RECORD_VERSION, "images": images},
+                        indent=2,
+                        sort_keys=True,
+                    )
+                    + "\n"
                 )
-                + "\n",
-                encoding="utf-8",
-                newline="\n",
-            )
+                stream.flush()
+                os.fsync(stream.fileno())
             temporary.chmod(0o600)
             os.replace(temporary, self.path)
-        except Exception:
+        except BaseException:
             temporary.unlink(missing_ok=True)
             raise
 

@@ -499,5 +499,34 @@ class EnsureImagesTest(unittest.TestCase):
         )
 
 
+
+class ImageRecordConcurrencyTestCase(unittest.TestCase):
+    def test_concurrent_records_are_all_kept(self):
+        import threading
+
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        store = ImageRecordStore(directory / "driver-images.json")
+        kinds = [f"kind{index}" for index in range(16)]
+        errors = []
+
+        def record(kind):
+            try:
+                for _ in range(5):
+                    ImageRecordStore(store.path).record(kind, "sha256:" + "a" * 64)
+            except Exception as error:  # pragma: no cover - reported below
+                errors.append(error)
+
+        threads = [threading.Thread(target=record, args=(kind,)) for kind in kinds]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(10)
+        self.assertEqual(errors, [])
+        self.assertEqual(sorted(store._read()), sorted(kinds))
+        self.assertEqual(
+            [entry.name for entry in directory.iterdir() if entry.name.startswith(".driver-images.json.") and not entry.name.endswith(".lock")],
+            [],
+        )
+
 if __name__ == "__main__":
     unittest.main()

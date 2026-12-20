@@ -16,6 +16,7 @@ rebuild rather than an outage, so there is no reason to be lenient about it.
 from __future__ import annotations
 
 import subprocess
+import threading
 from pathlib import Path
 from typing import Callable, Sequence
 
@@ -126,7 +127,24 @@ def image_trust(
     return current
 
 
+# One image preparation at a time in this process: two concurrent starts would
+# otherwise build or import the shared base and retag it under each other.
+_ENSURE_IMAGE_LOCK = threading.RLock()
+
+
 def ensure_image(
+    settings: Settings,
+    client: Client,
+    update: Progress | None = None,
+    *,
+    runner: Runner | None = None,
+    paths: ApplicationPaths | None = None,
+) -> ImageTrust:
+    with _ENSURE_IMAGE_LOCK:
+        return _ensure_image(settings, client, update, runner=runner, paths=paths)
+
+
+def _ensure_image(
     settings: Settings,
     client: Client,
     update: Progress | None = None,
