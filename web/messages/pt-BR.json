@@ -764,6 +764,8 @@
   "prerequisite_container_runtime": "Motor de contêineres",
   "prerequisite_routing_resources": "Recursos de roteamento incluídos",
   "prerequisite_tun_network": "Rede TUN",
+  "prerequisite_credential_vault": "Cofre de credenciais",
+  "prerequisite_other_check": "Verificação do sistema",
   "prerequisite_route_compatibility": "Compatibilidade das rotas VPN",
   "prerequisite_description": "Revise os serviços locais de que o TunnelBoard precisa para rotear o tráfego.",
   "prerequisite_check_again": "Verificar novamente",

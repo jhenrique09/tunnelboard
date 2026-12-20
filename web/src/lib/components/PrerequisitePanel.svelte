@@ -70,9 +70,11 @@
       container_runtime: 'prerequisite_container_runtime',
       routing_service_resources: 'prerequisite_routing_resources',
       tun_network: 'prerequisite_tun_network',
-      vpn_route_networks: 'prerequisite_route_compatibility'
+      vpn_route_networks: 'prerequisite_route_compatibility',
+      credential_vault: 'prerequisite_credential_vault'
     };
-    return labels[check.id] ? t(labels[check.id]) : check.id.replaceAll('_', ' ');
+    // A check this build has no name for gets neutral wording, not its raw id.
+    return t(labels[check.id] ?? 'prerequisite_other_check');
   }
 
   function checkMessage(check: CheckResult): string {

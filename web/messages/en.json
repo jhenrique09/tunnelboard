@@ -764,6 +764,8 @@
   "prerequisite_container_runtime": "Container engine",
   "prerequisite_routing_resources": "Bundled routing resources",
   "prerequisite_tun_network": "TUN network",
+  "prerequisite_credential_vault": "Credential vault",
+  "prerequisite_other_check": "System check",
   "prerequisite_route_compatibility": "VPN route compatibility",
   "prerequisite_description": "Review the local services that TunnelBoard needs to route traffic.",
   "prerequisite_check_again": "Check again",

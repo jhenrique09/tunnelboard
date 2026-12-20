@@ -6,7 +6,7 @@
   import { Check, Info, X } from '@lucide/svelte';
   import type { TunnelBoardClient } from '#lib/api/client.ts';
   import type { RoutingHistoryRevision, RoutingRevisionDiff } from '#lib/api/types.ts';
-  import { t } from '#lib/i18n.ts';
+  import { formatDate, t } from '#lib/i18n.ts';
   import { routeHistoryActionLabel, routeHistoryStateLabel } from '#lib/routeHistory.ts';
   import { userFacingError } from '#lib/userError.ts';
   import { dialogEscape, dialogFocus } from '#lib/dialogFocus.ts';
@@ -70,7 +70,7 @@
             {#each items as item}
               <button class:selected={selectedId === item.id} aria-pressed={selectedId === item.id} onclick={() => preview(item.id)} disabled={busy}>
                 <span class="selection" aria-hidden="true">{#if selectedId === item.id}<Check size={12} strokeWidth={2.5} />{/if}</span>
-                <span class="revision-copy"><strong>{routeHistoryActionLabel(item.action)}</strong><small>{new Date(item.created_at).toLocaleString()}</small></span>
+                <span class="revision-copy"><strong>{routeHistoryActionLabel(item.action)}</strong><small>{formatDate(item.created_at)}</small></span>
                 <span class="revision-meta"><span>{t('route_history_route_count', { count: item.route_count })}</span><small>{routeHistoryStateLabel(item.activation_state)}</small></span>
               </button>
             {/each}

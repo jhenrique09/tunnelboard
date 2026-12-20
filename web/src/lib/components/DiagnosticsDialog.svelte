@@ -49,7 +49,6 @@
   let running = $state(false);
   let result = $state<DiagnosticResult | null>(null);
   let error = $state('');
-  let shellState = $state<'connecting' | 'open' | 'closed' | 'failed'>('connecting');
   let shell: ShellConnection | null = null;
   let shellConnectionPending = false;
   let destroyed = false;
@@ -112,7 +111,6 @@
       shellConnectionPending || shell
     ) return;
     shellConnectionPending = true;
-    shellState = 'connecting';
     try {
       const nextShell = await client.openShell(vpn.id);
       // The dialog can close while the session is still opening; nothing would
@@ -126,13 +124,10 @@
       nextShell.onClose(() => {
         if (shell !== nextShell) return;
         shell = null;
-        if (shellState !== 'failed') shellState = 'closed';
       });
-      shellState = 'open';
       sendTerminalSize();
       terminal?.focus();
     } catch (reason) {
-      shellState = 'failed';
       writeTerminal(userFacingError(reason, t('diagnostics_shell_failed')));
     } finally {
       shellConnectionPending = false;
