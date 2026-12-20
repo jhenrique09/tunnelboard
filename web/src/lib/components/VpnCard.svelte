@@ -12,13 +12,12 @@
     isReconnecting,
     pendingOperatorSignIn
   } from '#lib/vpnTypes.ts';
-  import { shouldOpenDropdownAbove, visibleBand } from '#lib/dropdownMenus.ts';
   import { formatMessage, formatRelativeDuration, t, type MessageId } from '#lib/i18n.ts';
-  import { tick } from 'svelte';
   import { statusPresentation } from '#lib/statusPresentation.ts';
   import { currentLifecycleAction, lifecycleActionEnabled } from '#lib/lifecycleAction.ts';
   import { connectionCommands, type ConnectionCommandId } from '#lib/connectionCommands.ts';
   import StatusIndicator from './StatusIndicator.svelte';
+  import Menu from './Menu.svelte';
 
   let {
     vpn,
@@ -38,7 +37,7 @@
     actions: ConnectionActions;
   } = $props();
 
-  let menuAbove = $state(false);
+  let menu = $state<ReturnType<typeof Menu>>();
 
   const statusMessages: Record<string, MessageId> = {
     connected: 'status_connected', connecting: 'status_connecting', auth_required: 'status_auth_required',
@@ -78,34 +77,6 @@
     return vpn.routes_pending_apply
       ? t(vpn.routes.length === 1 ? 'card_routes_pending_one' : 'card_routes_pending_other', { count: vpn.routes.length })
       : t(vpn.routes.length === 1 ? 'card_routes_active_one' : 'card_routes_active_other', { count: vpn.routes.length });
-  }
-
-  function closeMenu(event: MouseEvent) {
-    (event.currentTarget as HTMLElement).closest('details')?.removeAttribute('open');
-  }
-
-  async function placeMenu(event: Event) {
-    const details = event.currentTarget as HTMLDetailsElement;
-    if (!details.open) {
-      menuAbove = false;
-      return;
-    }
-
-    await tick();
-    const trigger = details.querySelector('summary');
-    const menu = details.querySelector<HTMLElement>('.menu');
-    if (!details.open || !trigger || !menu) return;
-
-    // Measure against the scrolling area the menu lives in: above it, the
-    // workspace bar would cover the menu.
-    const triggerBounds = trigger.getBoundingClientRect();
-    const band = visibleBand(details, document.documentElement.clientHeight);
-    menuAbove = shouldOpenDropdownAbove({
-      triggerTop: triggerBounds.top - band.top,
-      triggerBottom: triggerBounds.bottom - band.top,
-      menuHeight: menu.getBoundingClientRect().height,
-      viewportHeight: band.bottom - band.top
-    });
   }
 </script>
 
@@ -160,21 +131,20 @@
       onclick={() => actions.routes(vpn)}
     ><RouteIcon size={15} /> <span>{t('card_routes')}</span></button>
 
-    <details class="settings-menu" class:menu-above={menuAbove} ontoggle={placeMenu}>
-      <summary aria-label={t('card_settings_for', { name: vpn.name })} title={t('card_settings')}><EllipsisVertical size={16} /></summary>
-      <div class="menu" role="menu">
-        {#each menuCommands as command, index (command.id)}
-          {#if index > 0 && command.section !== menuCommands[index - 1].section}<div class="menu-separator" role="separator"></div>{/if}
-          <button
-            class={{ 'danger-item': command.danger }}
-            role="menuitem"
-            disabled={!command.enabled}
-            title={command.disabledReason}
-            onclick={(event) => { closeMenu(event); command.run(actions, vpn); }}
-          ><command.icon size={15} fill={command.id === 'favorite' && vpn.favorite ? 'currentColor' : 'none'} /> <span class="item-text">{command.label}{#if command.hint}<small>{command.hint}</small>{/if}</span></button>
-        {/each}
-      </div>
-    </details>
+    <Menu bind:this={menu} class="settings-menu" label={t('card_settings_for', { name: vpn.name })} title={t('card_settings')}>
+      {#snippet trigger()}<EllipsisVertical size={16} />{/snippet}
+      {#each menuCommands as command, index (command.id)}
+        {#if index > 0 && command.section !== menuCommands[index - 1].section}<div class="menu-separator" role="separator"></div>{/if}
+        <button
+          class={['menu-item', { 'danger-item': command.danger }]}
+          role="menuitem"
+          tabindex="-1"
+          disabled={!command.enabled}
+          title={command.disabledReason}
+          onclick={() => command.run(actions, vpn)}
+        ><command.icon size={15} fill={command.id === 'favorite' && vpn.favorite ? 'currentColor' : 'none'} /> <span class="item-text">{command.label}{#if command.hint}<small>{command.hint}</small>{/if}</span></button>
+      {/each}
+    </Menu>
   </div>
 
   {#if credentialLookupWarning(vpn)}<p class="credential-warning">{credentialLookupWarning(vpn)}</p>{/if}
@@ -206,17 +176,12 @@
   .primary-action:hover:not(:disabled), .route-action:hover:not(:disabled) { border-color: var(--ink3); }
   .cancel-action { display: inline-grid; width: 2rem; height: 2rem; flex: 0 0 auto; place-items: center; padding: 0; border: 1px solid var(--line2); border-radius: 8px; color: var(--ink2); background: var(--card); }
   .cancel-action:hover:not(:disabled) { border-color: var(--danger); color: var(--danger); }
-  .settings-menu { position: relative; }
-  .settings-menu summary { display: grid; width: 2rem; height: 2rem; place-items: center; border: 0; border-radius: 8px; color: var(--ink3); background: transparent; cursor: pointer; list-style: none; }
-  .settings-menu summary::-webkit-details-marker { display: none; }
-  .settings-menu summary:hover, .settings-menu[open] summary { color: var(--ink); background: var(--sunk); }
-  .menu { position: absolute; z-index: 15; top: calc(100% + 0.4rem); right: 0; display: grid; width: max-content; min-width: 16.75rem; max-width: 22rem; padding: 0.375rem; border-radius: 12px; background: var(--card); box-shadow: 0 0 0 1px var(--line), 0 16px 44px rgba(20, 22, 25, 0.2); }
-  .settings-menu.menu-above .menu { top: auto; bottom: calc(100% + 0.4rem); }
-  .menu button { display: flex; min-height: 2rem; align-items: center; gap: 0.7rem; padding: 0.4rem 0.7rem; border: 0; border-radius: 8px; color: var(--ink); background: transparent; font-size: 0.82rem; text-align: left; }
-  .menu button:hover:not(:disabled) { background: var(--sunk); }
-  .menu button:disabled { color: var(--ink3); }
-  .menu .danger-item { color: var(--danger); }
-  .menu button :global(svg) { flex: 0 0 auto; }
+  .menu-item { display: flex; min-height: 2rem; align-items: center; gap: 0.7rem; padding: 0.4rem 0.7rem; border: 0; border-radius: 8px; color: var(--ink); background: transparent; font-size: 0.82rem; text-align: left; }
+  .menu-item:hover:not(:disabled), .menu-item:focus-visible { background: var(--sunk); }
+  .menu-item:focus-visible { outline: 2px solid var(--acc); outline-offset: -2px; }
+  .menu-item:disabled { color: var(--ink3); }
+  .menu-item.danger-item { color: var(--danger); }
+  .menu-item :global(svg) { flex: 0 0 auto; }
   .item-text { display: grid; min-width: 0; }
   .item-text small { color: var(--ink3); font-size: 0.72rem; line-height: 1.3; white-space: nowrap; }
   .menu-separator { height: 1px; margin: 0.2rem 0.35rem; background: var(--line); }

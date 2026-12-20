@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: 2026 José Henrique
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-type DropdownMenu = Pick<HTMLDetailsElement, 'contains' | 'open'>;
-
 export interface DropdownPlacement {
   triggerTop: number;
   triggerBottom: number;
@@ -37,14 +35,4 @@ export function visibleBand(element: Element, viewportHeight: number): { top: nu
     }
   }
   return { top: 0, bottom: viewportHeight };
-}
-
-/** Close every open dropdown that does not contain the clicked node. */
-export function closeDropdownMenusOutside(
-  target: Node,
-  menus: Iterable<DropdownMenu>
-): void {
-  for (const menu of menus) {
-    if (menu.open && !menu.contains(target)) menu.open = false;
-  }
 }

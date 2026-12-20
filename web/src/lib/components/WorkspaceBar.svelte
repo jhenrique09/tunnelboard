@@ -9,6 +9,7 @@
   import { t } from '#lib/i18n.ts';
   import { windowDragRegion } from '#lib/windowDragRegion.ts';
   import WindowControls from './WindowControls.svelte';
+  import Menu from './Menu.svelte';
 
   let {
     dashboard,
@@ -66,36 +67,26 @@
         onclick={() => (dialogs.showWizard = true)}
       ><Plus size={15} /> <span>{t('wizard_title')}</span></button>
     {/if}
-    <details
-      class="application-menu"
-      open={dialogs.applicationMenuOpen}
-      ontoggle={(event) => (dialogs.applicationMenuOpen = event.currentTarget.open)}
-    >
-      <summary aria-label={t('page_menu_open')} title={t('page_menu_title')}>
-        <Settings size={17} />
-      </summary>
-      <div class="application-menu-popover">
-        <button
-          disabled={dashboard.connectionActionsBusy || !dashboard.singBoxServiceReady}
-          title={!dashboard.singBoxServiceReady ? t('page_routing_must_run_reapply') : undefined}
-          onclick={() => { dialogs.applicationMenuOpen = false; onapplyroutes(true); }}
-        ><span class="menu-label"><RefreshCw size={15} /> {t('page_reapply_action')}</span></button>
-        <button onclick={() => { dialogs.applicationMenuOpen = false; dialogs.routingHistoryOpen = true; }}><span class="menu-label"><RouteIcon size={15} /> {t('route_history_title')}</span></button>
-        <button
-          onclick={() => { dialogs.applicationMenuOpen = false; dashboard.activeTab = 'troubleshooting'; }}
-        ><span class="menu-label"><Wrench size={15} /> {t('page_routing_setup_action')}</span></button>
-        <button
-          aria-busy={loadingPreferences}
-          onclick={onopensettings}
-        ><span class="menu-label"><Settings size={15} /> {t('settings_title')}</span></button>
-        <div class="menu-separator"></div>
-        <button disabled={dashboard.vpns.length === 0 || dashboard.connectionActionsBusy} onclick={() => { dialogs.applicationMenuOpen = false; dialogs.transferMode = 'export'; }}><span class="menu-label"><Download size={15} /> {t('transfer_export_title')}</span></button>
-        <button disabled={dashboard.connectionActionsBusy} onclick={() => { dialogs.applicationMenuOpen = false; dialogs.transferMode = 'import'; }}><span class="menu-label"><Upload size={15} /> {t('transfer_import_title')}</span></button>
-        <div class="menu-separator"></div>
-        <button disabled title={t('page_updates_future')}><span class="menu-label"><RefreshCw size={15} /> {t('page_check_updates')}</span></button>
-        <button onclick={() => { dialogs.applicationMenuOpen = false; dialogs.aboutOpen = true; }}><span class="menu-label"><Info size={15} /> {t('about_title')}</span></button>
-      </div>
-    </details>
+    <Menu bind:open={dialogs.applicationMenuOpen} class="application-menu" variant="toolbar" label={t('page_menu_open')} title={t('page_menu_title')}>
+      {#snippet trigger()}<Settings size={17} />{/snippet}
+      <button
+        class="menu-item"
+        role="menuitem"
+        tabindex="-1"
+        disabled={dashboard.connectionActionsBusy || !dashboard.singBoxServiceReady}
+        title={!dashboard.singBoxServiceReady ? t('page_routing_must_run_reapply') : undefined}
+        onclick={() => onapplyroutes(true)}
+      ><span class="menu-label"><RefreshCw size={15} /> {t('page_reapply_action')}</span></button>
+      <button class="menu-item" role="menuitem" tabindex="-1" onclick={() => (dialogs.routingHistoryOpen = true)}><span class="menu-label"><RouteIcon size={15} /> {t('route_history_title')}</span></button>
+      <button class="menu-item" role="menuitem" tabindex="-1" onclick={() => (dashboard.activeTab = 'troubleshooting')}><span class="menu-label"><Wrench size={15} /> {t('page_routing_setup_action')}</span></button>
+      <button class="menu-item" role="menuitem" tabindex="-1" aria-busy={loadingPreferences} onclick={onopensettings}><span class="menu-label"><Settings size={15} /> {t('settings_title')}</span></button>
+      <div class="menu-separator" role="separator"></div>
+      <button class="menu-item" role="menuitem" tabindex="-1" disabled={dashboard.vpns.length === 0 || dashboard.connectionActionsBusy} onclick={() => (dialogs.transferMode = 'export')}><span class="menu-label"><Download size={15} /> {t('transfer_export_title')}</span></button>
+      <button class="menu-item" role="menuitem" tabindex="-1" disabled={dashboard.connectionActionsBusy} onclick={() => (dialogs.transferMode = 'import')}><span class="menu-label"><Upload size={15} /> {t('transfer_import_title')}</span></button>
+      <div class="menu-separator" role="separator"></div>
+      <button class="menu-item" role="menuitem" tabindex="-1" disabled title={t('page_updates_future')}><span class="menu-label"><RefreshCw size={15} /> {t('page_check_updates')}</span></button>
+      <button class="menu-item" role="menuitem" tabindex="-1" onclick={() => (dialogs.aboutOpen = true)}><span class="menu-label"><Info size={15} /> {t('about_title')}</span></button>
+    </Menu>
   </div>
   {#if windowControls?.platform === 'windows' || windowControls?.platform === 'linux'}
     <WindowControls platform={windowControls.platform} onaction={onwindowaction} />
@@ -104,15 +95,10 @@
 
 <style>
   .top-route-action { min-height: 2rem; padding: 0.4rem 0.95rem; color: var(--paper); background: var(--ok); font-size: 0.84rem; }
-  .application-menu { position: relative; }
-  .application-menu summary { display: grid; width: 2rem; height: 2rem; place-items: center; border: 0; border-radius: 8px; color: var(--ink); background: transparent; cursor: pointer; list-style: none; }
-  .application-menu summary::-webkit-details-marker { display: none; }
-  .application-menu summary:hover, .application-menu[open] summary { color: var(--ink); background: var(--sunk); }
-  .application-menu summary:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
-  .application-menu-popover { position: absolute; top: calc(100% + 0.55rem); right: 0; z-index: 20; display: grid; width: 15.75rem; padding: 0.375rem; border-radius: 12px; background: var(--card); box-shadow: 0 0 0 1px var(--line), 0 16px 44px rgba(20, 22, 25, 0.2); }
-  .application-menu-popover button { display: flex; min-height: 2.2rem; align-items: center; justify-content: space-between; gap: 0.8rem; padding: 0.55rem 0.7rem; border: 0; border-radius: 8px; color: var(--ink); background: transparent; font-size: 0.82rem; text-align: left; }
-  .application-menu-popover button:not(:disabled):hover { background: var(--sunk); }
-  .application-menu-popover button:disabled { color: var(--ink3); opacity: 0.6; }
+  .menu-item { display: flex; min-height: 2.2rem; align-items: center; justify-content: space-between; gap: 0.8rem; padding: 0.55rem 0.7rem; border: 0; border-radius: 8px; color: var(--ink); background: transparent; font-size: 0.82rem; text-align: left; }
+  .menu-item:not(:disabled):hover, .menu-item:focus-visible { background: var(--sunk); }
+  .menu-item:focus-visible { outline: 2px solid var(--acc); outline-offset: -2px; }
+  .menu-item:disabled { color: var(--ink3); opacity: 0.6; }
   .menu-label { display: inline-flex; align-items: center; gap: 0.55rem; }
   .menu-separator { height: 1px; margin: 0.3rem 0; background: var(--line); }
 </style>

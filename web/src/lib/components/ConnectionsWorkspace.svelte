@@ -213,7 +213,7 @@
   .manage-groups:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
   .connection-group h2 { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: .75rem; }
   .connection-group.card-group { overflow: hidden; border: 1px solid var(--line); border-radius: 10px; background: color-mix(in srgb, var(--card) 78%, transparent); box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 5%, transparent); }
-  .connection-group.card-group:has(:global(.settings-menu[open])) { position: relative; z-index: 10; overflow: visible; }
+  .connection-group.card-group:has(:global(.settings-menu.open)) { position: relative; z-index: 10; overflow: visible; }
   .connection-group.card-group > h2 { margin: 0; padding: .0625rem .375rem; background: color-mix(in srgb, var(--sunk) 72%, transparent); }
   .connection-group.card-group > h2.open { border-bottom: 1px solid var(--line); }
   .connection-group.card-group > .rows { padding: .25rem .375rem .375rem; }

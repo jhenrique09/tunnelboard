@@ -26,7 +26,6 @@
   import { credentialSaveNotices } from '#lib/vpnTypes.ts';
   import { applyLocale, formatMessage, formatPlural, t, type MessageId } from '#lib/i18n.ts';
   import { initializeTheme } from '#lib/theme.ts';
-  import { closeDropdownMenusOutside } from '#lib/dropdownMenus.ts';
   import { DashboardState, serviceStateFrom } from '#lib/dashboard/dashboardState.svelte.ts';
   import { StatusSync } from '#lib/dashboard/statusSync.svelte.ts';
   import { DialogState } from '#lib/dashboard/dialogState.svelte.ts';
@@ -91,15 +90,6 @@
     void openExternalUrl(anchor.href);
   }
 
-  function closeDropdownMenus(event: MouseEvent) {
-    if (!(event.target instanceof Node)) return;
-    closeDropdownMenusOutside(
-      event.target,
-      document.querySelectorAll<HTMLDetailsElement>(
-        'details.application-menu[open], details.settings-menu[open]'
-      )
-    );
-  }
   const windowControls = $derived(
     dashboard.systemInfo?.window_controls.enabled && dashboard.systemInfo.window_controls.platform
       ? dashboard.systemInfo.window_controls
@@ -238,7 +228,6 @@
     dashboard.restoreOrganizationGroups();
     void load();
     document.addEventListener('click', openDesktopLink);
-    document.addEventListener('click', closeDropdownMenus);
     const openTrayConnection = (event: Event) => {
       const name = (event as CustomEvent<unknown>).detail;
       if (typeof name === 'string') {
@@ -267,7 +256,6 @@
       if (uptimeTimer !== null) window.clearInterval(uptimeTimer);
       document.removeEventListener('visibilitychange', syncUptimeClock);
       document.removeEventListener('click', openDesktopLink);
-      document.removeEventListener('click', closeDropdownMenus);
       window.removeEventListener('tunnelboard:open-connection', openTrayConnection);
     };
   });

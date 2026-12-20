@@ -169,7 +169,7 @@ class IntegratedWebServerTestCase(unittest.TestCase):
         self.assertIn("aria-label={t('card_manage_routes')}", card)
         self.assertIn("<Play size={14} />", card)
         self.assertIn("<Square size={13} />", card)
-        menu = card[card.index('<div class="menu" role="menu">'):]
+        menu = card[card.index('<Menu bind:this={menu} class="settings-menu"'):]
         self.assertNotIn("t('card_manage_routes')", menu)
         self.assertNotIn("critical-actions", card)
         self.assertNotIn("Leak protection", card)
@@ -177,7 +177,7 @@ class IntegratedWebServerTestCase(unittest.TestCase):
         workspace = (
             root / "web/src/lib/components/ConnectionsWorkspace.svelte"
         ).read_text(encoding="utf-8")
-        self.assertIn(":has(:global(.settings-menu[open]))", workspace)
+        self.assertIn(":has(:global(.settings-menu.open))", workspace)
 
     def test_clicking_outside_a_connection_card_clears_its_details(self):
         root = Path(__file__).resolve().parent.parent
