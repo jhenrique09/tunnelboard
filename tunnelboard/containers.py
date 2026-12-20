@@ -570,19 +570,25 @@ class ContainerService:
                 health = last_state.get("Health")
                 health_status = health.get("Status") if isinstance(health, dict) else None
                 running = last_state.get("Running") is True
-                if (
-                    running
-                    and health_status in {None, "healthy"}
-                    and self._socks_reachable(client, bypass_cache=True)
-                ):
-                    return last_state
                 if running:
+                    # The driver reports its own health conjunction as soon as it
+                    # holds; the runtime's health probe repeats the same check only
+                    # every ten seconds. Missing health data proves nothing.
                     driver_status = self.tunnels.status(
                         settings, client, runtime=runtime
                     )
                     driver = driver_status.observation
                     if driver is not None and driver.state is TunnelState.FAILED:
                         raise DriverReportedFailure(driver)
+                    driver_healthy = (
+                        driver is not None
+                        and driver.state is TunnelState.CONNECTED
+                        and driver.killswitch_active is True
+                    )
+                    if (
+                        driver_healthy or health_status == "healthy"
+                    ) and self._socks_reachable(client, bypass_cache=True):
+                        return last_state
                 if last_state.get("Status") == "restarting":
                     restart_result = self.runner(
                         runtime.restart_count_command(f"tunnelboard-{client.name}")

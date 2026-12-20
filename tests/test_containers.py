@@ -391,6 +391,47 @@ class ContainerServiceTestCase(unittest.TestCase):
             self.assertEqual(result["Health"]["Status"], "healthy")
             self.assertEqual(probe.call_count, 2)
 
+    def test_wait_ready_trusts_the_driver_report_not_the_slow_runtime_probe(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            settings, client = self.make_settings(temporary)
+            starting = inspection(
+                {"Status": "running", "Running": True, "Health": {"Status": "starting"}}
+            )
+            runner = RecordingRunner([subprocess.CompletedProcess([], 0, starting, "")])
+            runtime = RuntimeAdapter("docker", "docker", "docker-engine")
+            service = ContainerService(runner, lambda _preference: runtime)
+            service.tunnels.status = lambda _settings, _client, **_kwargs: DriverStatus(
+                Observation(
+                    state=TunnelState.CONNECTED,
+                    kind="openvpn",
+                    client="alpha",
+                    killswitch_active=True,
+                    proxy_listening=True,
+                    tunnel_interface="tun0",
+                )
+            )
+            with patch("tunnelboard.containers.socks5_reachable", return_value=True):
+                state = service.wait_ready(settings, client, timeout=5, interval=0)
+            self.assertEqual(state["Health"], {"Status": "starting"})
+            self.assertEqual(len(runner.calls), 1)
+
+    def test_wait_ready_does_not_read_missing_health_as_healthy(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            settings, client = self.make_settings(temporary)
+            unknown = inspection({"Status": "running", "Running": True})
+            runner = RecordingRunner(
+                [subprocess.CompletedProcess([], 0, unknown, "") for _ in range(200)]
+            )
+            runtime = RuntimeAdapter("docker", "docker", "docker-engine")
+            service = ContainerService(runner, lambda _preference: runtime)
+            service.tunnels.status = lambda _settings, _client, **_kwargs: DriverStatus(
+                None, "no answer"
+            )
+            with patch(
+                "tunnelboard.containers.socks5_reachable", return_value=True
+            ), self.assertRaises(TunnelBoardError):
+                service.wait_ready(settings, client, timeout=0.05, interval=0.01)
+
     def test_wait_ready_surfaces_a_typed_driver_failure_before_exit(self):
         with tempfile.TemporaryDirectory() as temporary:
             settings, client = self.make_settings(temporary)
