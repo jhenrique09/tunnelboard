@@ -109,6 +109,7 @@ export function httpRequest(
       return { path: `/api/v1/vpns/${client}/routes?${params}`, init: { method: 'DELETE' } };
     }
     case 'route_apply_status': return { path: '/api/v1/routes/apply-status' };
+    case 'transport_exclusion_report': return { path: '/api/v1/routes/transport-exclusion' };
     case 'route_change_review': return { path: '/api/v1/routes/review' };
     case 'routing_history': return { path: `/api/v1/routes/history?limit=${encodeURIComponent(String(payload.limit ?? 20))}&offset=${encodeURIComponent(String(payload.offset ?? 0))}` };
     case 'routing_revision_diff': return { path: `/api/v1/routes/history/${encodeURIComponent(String(payload.revision_id))}/diff` };

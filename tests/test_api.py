@@ -258,6 +258,24 @@ class ApiTestCase(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(invalid.status_code, 422)
 
+    async def test_transport_exclusion_report_is_read_only_and_disabled_by_default(self):
+        self.containers.running = False
+
+        response = await self.client.get("/api/v1/routes/transport-exclusion")
+
+        self.assertEqual(response.status_code, 200)
+        report = response.json()
+        self.assertFalse(report["enabled"])
+        self.assertIsNone(report["configured"])
+        self.assertFalse(report["platform_default"])
+        self.assertEqual(report["limit"], 32)
+        self.assertEqual(
+            [(item["name"], item["running"], item["covered"]) for item in report["connections"]],
+            [("alpha", False, False), ("beta", False, False)],
+        )
+        mutating = [call for call in self.containers.calls if call[0] != "is_running"]
+        self.assertEqual(mutating, [])
+
     async def test_vpn_transitions_emit_deduplicated_named_notifications(self):
         self.preferences.value = ApplicationPreferences(locale="en")
         first = await self.client.get("/api/v1/vpns")

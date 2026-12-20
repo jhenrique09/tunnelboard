@@ -23,6 +23,7 @@ import type {
   OperationRecord,
   RouteInput,
   RouteApplyStatus,
+  TransportExclusionReport,
   RouteChangeReview,
   ResourceSetupPreview,
   ResourceSetupRequest,
@@ -178,6 +179,11 @@ export class TunnelBoardClient {
 
   routeApplyStatus(): Promise<RouteApplyStatus> {
     return this.request('route_apply_status');
+  }
+
+  /** Experimental: which running connections can stay up during route activation. */
+  transportExclusionReport(): Promise<TransportExclusionReport> {
+    return this.request('transport_exclusion_report');
   }
 
   routeChangeReview(): Promise<RouteChangeReview> {

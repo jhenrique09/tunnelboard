@@ -58,6 +58,9 @@ class StubApplication:
     def route_change_review(self):
         return {"saved_revision_id": "revision-123"}
 
+    def transport_exclusion_report(self):
+        return {"enabled": False, "connections": []}
+
     def routing_history_page(self, *, limit, offset):
         return {"items": [], "total": 0, "limit": limit, "offset": offset}
 
@@ -265,6 +268,14 @@ class DesktopBridgeTestCase(unittest.TestCase):
         self.assertEqual(review["result"]["saved_revision_id"], "revision-123")
         self.assertEqual(history["result"], {"items": [], "total": 0, "limit": 50, "offset": 100})
         self.assertFalse(invalid["ok"])
+
+    def test_transport_exclusion_report_uses_a_typed_bridge_operation(self):
+        report = self.bridge.invoke(
+            self.session.token, self.correlation, "transport_exclusion_report", {}
+        )
+
+        self.assertTrue(report["ok"])
+        self.assertEqual(report["result"], {"enabled": False, "connections": []})
 
     def test_window_actions_are_allowlisted_and_payloads_are_exact(self):
         accepted = self.bridge.invoke(

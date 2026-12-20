@@ -370,6 +370,21 @@ resolves names; route activation resolves gateway names with a bounded timeout.
 Routing Service version 19 or newer is required to accept `route_exclude_address`;
 update the service explicitly through the application before enabling the setting.
 
+When the setting is enabled, route activation keeps a running connection up only if
+every address its container was started with is excludable and already excluded by
+the active routes. Each container start records those addresses beside its runtime
+directory, and regeneration moves a kept connection's runtime directory unchanged.
+Progress messages name the connections that stay up and those that restart. Every
+other running connection, including Pangolin, whose WireGuard peer is learned only
+at runtime, is stopped and restarted as before, as is the first activation after
+the setting is enabled. After activation each kept connection must report an
+established tunnel, a loaded kill switch, and an accepting endpoint continuously for
+10 seconds within 60 seconds; otherwise it is restarted the same way and the
+fallback is recorded in the routing activation outcome.
+`python3 tunnelboard.py transport-exclusion [--resolve]` reports per-connection
+coverage without changing any state; `--resolve` looks gateway names up with a
+bounded timeout.
+
 ## CLI
 
 The source CLI uses Python 3 and the standard library only. The main commands are:
@@ -387,6 +402,7 @@ python3 tunnelboard.py drivers build DRIVER
 python3 tunnelboard.py auth submit CLIENT CHALLENGE_ID
 python3 tunnelboard.py auth cancel CLIENT CHALLENGE_ID
 python3 tunnelboard.py host-tun
+python3 tunnelboard.py transport-exclusion [--resolve]
 python3 tunnelboard.py install
 python3 tunnelboard.py reload
 python3 tunnelboard.py deactivate

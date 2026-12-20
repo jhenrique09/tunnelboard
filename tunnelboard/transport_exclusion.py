@@ -19,12 +19,18 @@ a VPN may be excluded.
 from __future__ import annotations
 
 import ipaddress
+import json
+import os
 import platform
+import secrets
+import socket
+import threading
+from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
-from typing import Mapping, Sequence
+from typing import Callable, Collection, Mapping, Sequence
 
-from .core import Client, Settings
+from .core import Client, Settings, domain_is_routed, routed_domain_patterns
 from .endpoints import configured_endpoint, profile_transport_endpoints
 from .errors import TunnelBoardError
 
@@ -63,9 +69,38 @@ _REJECTED_NETWORKS = tuple(
 )
 _IPV6_GLOBAL_UNICAST = ipaddress.ip_network("2000::/3")
 
+# Host-only record, beside (never inside) the directory a driver container mounts,
+# of the transport addresses its kill switch was opened for at its last start.
+RUNTIME_RECORD_NAME = "transport.json"
+RUNTIME_RECORD_SCHEMA = 1
+MAX_RECORD_BYTES = 16 * 1024
+MAX_ADDRESSES_PER_HOST = 8
+RESOLVE_TIMEOUT = 3.0
+
 # Reasons an address cannot be excluded.
 NOT_GLOBAL_UNICAST = "not_global_unicast"
 ROUTE_OVERLAP = "route_overlap"
+LIMIT_EXCEEDED = "limit_exceeded"
+# Reasons a whole connection is not covered.
+ROUTED_DOMAIN = "routed_domain"
+RUNTIME_ENDPOINT = "runtime_endpoint"
+INVALID_ENDPOINT = "invalid_endpoint"
+UNRESOLVED = "unresolved"
+NO_RUNTIME_RECORD = "no_runtime_record"
+NOT_ACTIVE = "not_active"
+COVERAGE_REASONS = (
+    RUNTIME_ENDPOINT,
+    INVALID_ENDPOINT,
+    UNRESOLVED,
+    NO_RUNTIME_RECORD,
+    NOT_GLOBAL_UNICAST,
+    ROUTE_OVERLAP,
+    ROUTED_DOMAIN,
+    LIMIT_EXCEEDED,
+    NOT_ACTIVE,
+)
+
+Resolver = Callable[[str], Sequence[str]]
 
 
 def default_enabled(system: str | None = None) -> bool:
@@ -181,20 +216,336 @@ def literal_transport_exclusions(settings: Settings) -> tuple[str, ...]:
     Generation never resolves names. Endpoints that are not excludable are left on
     the TUN path; a route activation reports them per connection.
     """
-    found: list[str] = []
+    return plan_transport_exclusions(settings, (), resolver=None).addresses
+
+
+# --------------------------------------------------------------- runtime records
+
+
+def runtime_record_path(settings: Settings, client: Client) -> Path:
+    return (
+        Path(settings.source).parent / "generated" / "clients" / client.name / RUNTIME_RECORD_NAME
+    )
+
+
+def resolve_transport_addresses(
+    settings: Settings, client: Client, resolver: Resolver
+) -> tuple[str, ...] | None:
+    """Resolve one client's transport hosts; None when learned only at runtime."""
+    hosts = transport_hosts(settings, client)
+    if hosts is None:
+        return None
+    addresses: list[str] = []
+    for host in hosts:
+        literal = parse_address(host)
+        resolved = (
+            (literal.compressed,)
+            if literal is not None
+            else tuple(resolver(host))[:MAX_ADDRESSES_PER_HOST]
+        )
+        for value in resolved:
+            address = parse_address(value)
+            if address is not None and address.compressed not in addresses:
+                addresses.append(address.compressed)
+    return tuple(addresses)
+
+
+def write_runtime_record(
+    settings: Settings, client: Client, resolver: Resolver
+) -> None:
+    """Record the transport addresses a container is about to be started with.
+
+    The resolver must be the one whose answers opened the kill switch, so the
+    record describes the addresses this container's transport can actually use.
+    A failure removes the record: an unknown transport is never treated as covered.
+    """
+    target = runtime_record_path(settings, client)
+    try:
+        addresses = resolve_transport_addresses(settings, client, resolver)
+    except (TunnelBoardError, OSError):
+        target.unlink(missing_ok=True)
+        return
+    document = {
+        "schema_version": RUNTIME_RECORD_SCHEMA,
+        "discovered_at_runtime": addresses is None,
+        "addresses": list(addresses or ()),
+    }
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temporary = target.with_name(f".{target.name}.{os.getpid()}-{secrets.token_hex(4)}")
+    descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+            json.dump(document, stream, indent=2)
+            stream.write("\n")
+        os.replace(temporary, target)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def read_runtime_record(settings: Settings, client: Client) -> tuple[str, ...] | None:
+    """The recorded transport addresses, or None when absent or unusable."""
+    path = runtime_record_path(settings, client)
+    try:
+        if path.is_symlink() or not path.is_file() or path.stat().st_size > MAX_RECORD_BYTES:
+            return None
+        document = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    if (
+        not isinstance(document, dict)
+        or document.get("schema_version") != RUNTIME_RECORD_SCHEMA
+        or document.get("discovered_at_runtime") is not False
+        or not isinstance(document.get("addresses"), list)
+    ):
+        return None
+    addresses = document["addresses"]
+    if not addresses or not all(isinstance(value, str) for value in addresses):
+        return None
+    return tuple(addresses)
+
+
+def active_transport_exclusions(settings: Settings) -> frozenset[str]:
+    """Addresses excluded by the installed configuration the TUN runs now."""
+    try:
+        document = json.loads(Path(settings.install_path).read_text(encoding="utf-8"))
+        inbound = document["inbounds"][0]
+        prefixes = inbound.get("route_exclude_address") or []
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, KeyError, IndexError, TypeError, AttributeError):
+        return frozenset()
+    if not isinstance(prefixes, list):
+        return frozenset()
+    found: set[str] = set()
+    for prefix in prefixes:
+        if not isinstance(prefix, str):
+            continue
+        try:
+            network = ipaddress.ip_network(prefix, strict=True)
+        except (TypeError, ValueError):
+            continue
+        if network.prefixlen == network.max_prefixlen:
+            found.add(network.network_address.compressed)
+    return frozenset(found)
+
+
+def bounded_resolver(timeout: float = RESOLVE_TIMEOUT) -> Resolver:
+    """Resolve A and AAAA records, giving up after ``timeout`` seconds per name."""
+
+    def resolve(hostname: str) -> tuple[str, ...]:
+        outcome: dict[str, object] = {}
+
+        def lookup() -> None:
+            try:
+                outcome["result"] = socket.getaddrinfo(
+                    hostname, None, type=socket.SOCK_STREAM
+                )
+            except OSError as error:
+                outcome["error"] = error
+
+        worker = threading.Thread(
+            target=lookup, name="tunnelboard-transport-resolve", daemon=True
+        )
+        worker.start()
+        worker.join(timeout)
+        results = outcome.get("result")
+        if worker.is_alive() or not isinstance(results, list):
+            raise TunnelBoardError(f"could not resolve VPN transport endpoint {hostname!r}")
+        addresses: list[str] = []
+        for result in results:
+            address = str(result[4][0])
+            if address not in addresses:
+                addresses.append(address)
+        if not addresses:
+            raise TunnelBoardError(f"could not resolve VPN transport endpoint {hostname!r}")
+        return tuple(addresses)
+
+    return resolve
+
+
+# --------------------------------------------------------------- coverage plan
+
+
+def _canonical(value: str) -> str:
+    address = parse_address(value)
+    return address.compressed if address is not None else value
+
+
+@dataclass(frozen=True)
+class ConnectionCoverage:
+    """Whether one connection's whole transport stays outside the TUN.
+
+    For a running connection, ``addresses`` are the ones its container was started
+    with. For a stopped one, they are what a start would use now.
+    """
+
+    name: str
+    driver: str
+    running: bool
+    covered: bool
+    reason: str | None
+    addresses: tuple[str, ...]
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "name": self.name,
+            "driver": self.driver,
+            "running": self.running,
+            "covered": self.covered,
+            "reason": self.reason,
+            "addresses": list(self.addresses),
+        }
+
+
+@dataclass(frozen=True)
+class ExclusionPlan:
+    enabled: bool
+    configured: bool | None
+    platform: str
+    platform_default: bool
+    addresses: tuple[str, ...]
+    connections: tuple[ConnectionCoverage, ...]
+    limit: int = TRANSPORT_EXCLUSION_LIMIT
+
+    def keeps(self, name: str) -> bool:
+        """Whether route activation may leave this running connection up."""
+        return self.enabled and any(
+            item.name == name and item.running and item.covered
+            for item in self.connections
+        )
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "enabled": self.enabled,
+            "configured": self.configured,
+            "platform": self.platform,
+            "platform_default": self.platform_default,
+            "limit": self.limit,
+            "addresses": list(self.addresses),
+            "connections": [item.to_dict() for item in self.connections],
+        }
+
+
+def plan_transport_exclusions(
+    settings: Settings,
+    running: Collection[str],
+    *,
+    resolver: Resolver | None,
+    active_exclusions: Collection[str] = frozenset(),
+    system: str | None = None,
+) -> ExclusionPlan:
+    """Choose the exclusion set for the next activation and report coverage.
+
+    A running connection is covered only when every address its container was
+    started with is excludable, fits the limit, and is already excluded by the
+    active configuration: its transport must not traverse the TUN being replaced.
+    Its recorded addresses take precedence over current DNS answers, so a gateway
+    whose name moved since the container started stays reachable until that
+    container restarts. Without a resolver, names are reported as unresolved.
+    """
+    system = system or platform.system()
+    patterns = routed_domain_patterns(settings)
+    running_names = set(running)
+    active = frozenset(active_exclusions)
+    connection_reasons: dict[str, str | None] = {}
+    connection_addresses: dict[str, tuple[str, ...]] = {}
+    ordered: list[str] = []
+    later: list[str] = []
+
     for client in settings.clients:
+        is_running = client.name in running_names
+        reason: str | None = None
+        current: list[str] = []
         try:
             hosts = transport_hosts(settings, client)
         except TunnelBoardError:
-            continue
-        for host in hosts or ():
-            address = parse_address(host)
-            if (
-                address is None
-                or address_rejection(address) is not None
-                or routed_conflict(address, settings) is not None
-            ):
+            hosts, reason = (), INVALID_ENDPOINT
+        if hosts is None:
+            reason = RUNTIME_ENDPOINT
+            hosts = ()
+        for host in hosts:
+            literal = parse_address(host)
+            if literal is not None:
+                current.append(literal.compressed)
                 continue
-            if address.compressed not in found:
-                found.append(address.compressed)
-    return tuple(found[:TRANSPORT_EXCLUSION_LIMIT])
+            if domain_is_routed(host, patterns):
+                # A gateway inside a routed namespace may share its address with
+                # names that the tunnel's own DNS answers. Never bypass the TUN.
+                reason = reason or ROUTED_DOMAIN
+                continue
+            if resolver is None:
+                reason = reason or (None if is_running else UNRESOLVED)
+                continue
+            try:
+                resolved = tuple(resolver(host))[:MAX_ADDRESSES_PER_HOST]
+            except TunnelBoardError:
+                reason = reason or (None if is_running else UNRESOLVED)
+                continue
+            for value in resolved:
+                address = parse_address(value)
+                if address is not None:
+                    current.append(address.compressed)
+        if hosts and not current and reason is None and not is_running:
+            reason = INVALID_ENDPOINT
+        if is_running and reason not in (RUNTIME_ENDPOINT, INVALID_ENDPOINT, ROUTED_DOMAIN):
+            recorded = read_runtime_record(settings, client)
+            if recorded is None:
+                reason = NO_RUNTIME_RECORD
+                connection_addresses[client.name] = ()
+            else:
+                connection_addresses[client.name] = recorded
+                ordered.extend(recorded)
+        else:
+            connection_addresses[client.name] = tuple(dict.fromkeys(current))
+        connection_reasons[client.name] = reason
+        if reason not in (RUNTIME_ENDPOINT, ROUTED_DOMAIN):
+            later.extend(current)
+
+    status: dict[str, str | None] = {}
+    accepted: list[str] = []
+    for value in [*ordered, *later]:
+        address = parse_address(value)
+        key = _canonical(value)
+        if key in status:
+            continue
+        if address is None:
+            status[key] = NOT_GLOBAL_UNICAST
+            continue
+        problem = address_rejection(address) or routed_conflict(address, settings)
+        if problem is None and len(accepted) >= TRANSPORT_EXCLUSION_LIMIT:
+            problem = LIMIT_EXCEEDED
+        status[key] = problem
+        if problem is None:
+            accepted.append(key)
+
+    coverage: list[ConnectionCoverage] = []
+    for client in settings.clients:
+        is_running = client.name in running_names
+        addresses = tuple(_canonical(value) for value in connection_addresses[client.name])
+        reason = connection_reasons[client.name]
+        if reason is None and not addresses:
+            reason = INVALID_ENDPOINT
+        if reason is None:
+            reason = next(
+                (status[value] for value in addresses if status.get(value) is not None),
+                None,
+            )
+        if reason is None and is_running and any(value not in active for value in addresses):
+            reason = NOT_ACTIVE
+        coverage.append(
+            ConnectionCoverage(
+                name=client.name,
+                driver=client.driver,
+                running=is_running,
+                covered=reason is None,
+                reason=reason,
+                addresses=addresses,
+            )
+        )
+    configured = getattr(settings, "transport_endpoint_exclusion", None)
+    return ExclusionPlan(
+        enabled=exclusion_enabled(settings, system),
+        configured=configured,
+        platform=system,
+        platform_default=default_enabled(system),
+        addresses=tuple(accepted),
+        connections=tuple(coverage),
+    )

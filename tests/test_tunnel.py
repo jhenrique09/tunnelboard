@@ -341,6 +341,24 @@ class RuntimePreparationTest(unittest.TestCase):
             [{"address": "203.0.113.10", "port": 443, "protocol": "tcp"}],
         )
 
+    def test_the_transport_record_matches_the_kill_switch_answers(self):
+        answers = iter((["203.0.113.10"], ["203.0.113.99"]))
+
+        prepare_runtime_configuration(
+            self.settings, self.client, lambda _host: next(answers)
+        )
+
+        document = json.loads((self.destination / "driver.json").read_text())
+        record = json.loads(
+            (self.root / "generated/clients/customer-a/transport.json").read_text()
+        )
+        # One lookup serves both, so a second, different answer is never recorded.
+        self.assertEqual(document["endpoints"][0]["address"], "203.0.113.10")
+        self.assertEqual(record["addresses"], ["203.0.113.10"])
+        self.assertFalse(record["discovered_at_runtime"])
+        # The record is host-only state beside, not inside, the mounted directory.
+        self.assertFalse((self.destination / "transport.json").exists())
+
     def test_a_pangolin_origin_is_resolved_without_its_url_syntax(self):
         client = self.client.__class__(
             **{

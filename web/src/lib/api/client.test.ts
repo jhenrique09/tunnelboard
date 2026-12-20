@@ -294,6 +294,14 @@ describe('TunnelBoardClient', () => {
     expect(transport.calls[0].init).toBeUndefined();
   });
 
+  it('reads the experimental transport exclusion coverage without side effects', async () => {
+    const transport = new RecordingTransport();
+    const client = new TunnelBoardClient(transport);
+    await client.transportExclusionReport();
+    expect(transport.calls[0].path).toBe('/api/v1/routes/transport-exclusion');
+    expect(transport.calls[0].init).toBeUndefined();
+  });
+
   it('marks a full route reapply explicitly while using the same endpoint', async () => {
     const transport = new RecordingTransport();
     const client = new TunnelBoardClient(transport);

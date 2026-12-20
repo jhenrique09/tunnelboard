@@ -716,6 +716,10 @@ def create_app(
     def route_apply_status():
         return domain.route_apply_status()
 
+    @app.get(f"/api/{API_VERSION}/routes/transport-exclusion")
+    def transport_exclusion_report():
+        return domain.transport_exclusion_report()
+
     @app.get(f"/api/{API_VERSION}/routes/review")
     def route_change_review():
         return domain.route_change_review()

@@ -134,6 +134,7 @@ class DesktopBridge:
             "update_route": self._update_route,
             "remove_route": self._remove_route,
             "route_apply_status": lambda _payload: application.route_apply_status(),
+            "transport_exclusion_report": lambda _payload: application.transport_exclusion_report(),
             "route_change_review": lambda _payload: application.route_change_review(),
             "routing_history": self._routing_history,
             "routing_revision_diff": self._routing_revision_diff,
