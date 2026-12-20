@@ -37,7 +37,7 @@ validate:python:
 
 validate:web:
   stage: validate
-  image: node:24-bookworm
+  image: node:26-bookworm
   tags:
     - saas-linux-small-amd64
   cache:

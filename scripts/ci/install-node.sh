@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-node_major="${NODE_VERSION_MAJOR:-24}"
+node_major="${NODE_VERSION_MAJOR:-26}"
 if ! [[ "$node_major" =~ ^[0-9]+$ ]]; then
   echo "NODE_VERSION_MAJOR must be numeric" >&2
   exit 1

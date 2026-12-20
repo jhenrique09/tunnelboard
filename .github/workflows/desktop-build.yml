@@ -28,7 +28,7 @@ permissions:
 env:
   CI_VERSION: 0.0.0-ci.${{ github.run_number }}
   PYTHON_VERSION: "3.13"
-  NODE_VERSION: "24"
+  NODE_VERSION: "26"
   WIX_VERSION: "7.0.0"
 
 jobs:

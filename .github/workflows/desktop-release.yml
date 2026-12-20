@@ -17,7 +17,7 @@ concurrency:
 
 env:
   PYTHON_VERSION: "3.13"
-  NODE_VERSION: "24"
+  NODE_VERSION: "26"
   WIX_VERSION: "7.0.0"
 
 jobs:
