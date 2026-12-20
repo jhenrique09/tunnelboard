@@ -310,7 +310,8 @@ class DesktopApplicationTestCase(unittest.TestCase):
 
     def application(
         self, *, tray_only=False, dev_url=None, policies=None, load_count=1,
-        show_in_tray=True, termination_handlers=None, dock_icons=None
+        show_in_tray=True, termination_handlers=None, dock_icons=None,
+        tray_host=True,
     ):
         FakeDomain.show_in_tray = show_in_tray
         FakeDomain.routing_reconciliations = 0
@@ -349,6 +350,10 @@ class DesktopApplicationTestCase(unittest.TestCase):
             delayed_task_runner=lambda callback: callback(),
             lifecycle_factory=lambda _config: self.lifecycle,
             exit_task_runner=lambda callback: callback(),
+            # The real probe asks the Linux session bus for a StatusNotifier
+            # host, so the default would make these tests depend on the host
+            # platform. Tests choose whether the tray icon is visible.
+            tray_host_probe=lambda: tray_host,
         )
         return app, webview
 

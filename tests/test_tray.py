@@ -1394,11 +1394,25 @@ class TrayIntegrationTestCase(unittest.TestCase):
             lambda: (_ for _ in ()).throw(TunnelBoardError("failed")),
             lambda _message: "cancel",
         )
+        menus = []
 
-        self.presentation_for(adapter).stop_all_connections_and_quit(icon)
+        class Menu:
+            SEPARATOR = object()
+
+            def __init__(self, *items):
+                menus.append(self)
+
+        # A real icon exists only after the backend loaded, so the restored menu
+        # is built from a fake backend rather than from the host's pystray.
+        backend = SimpleNamespace(Menu=Menu, MenuItem=lambda *_a, **_k: object())
+
+        with patch("tunnelboard.tray.load_tray_backend", return_value=backend):
+            self.presentation_for(adapter).stop_all_connections_and_quit(icon)
 
         self.assertFalse(adapter.quitted)
         self.assertFalse(icon.stopped)
+        self.assertEqual(len(menus), 1)
+        self.assertIs(icon.menu, menus[0])
 
 if __name__ == "__main__":
     unittest.main()
