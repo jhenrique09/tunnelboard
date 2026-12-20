@@ -165,6 +165,20 @@ function parseNetwork(value: string, strict = true): Network {
   return networkFrom(parseAddress(parts[0]), Number(parts[1]), strict);
 }
 
+/**
+ * The canonical text of a network or a bare address (as its /32 or /128), so two
+ * spellings of one network compare equal. An unparsable value is returned as is.
+ */
+export function networkKey(value: string): string {
+  try {
+    if (value.includes('/')) return parseNetwork(value, false).text;
+    const address = parseAddress(value);
+    return `${formatAddress(address)}/${address.bits}`;
+  } catch {
+    return value;
+  }
+}
+
 function trailingZeroBits(value: bigint, bits: number): number {
   if (value === 0n) return bits;
   let count = 0;

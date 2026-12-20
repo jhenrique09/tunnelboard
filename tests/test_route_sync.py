@@ -293,6 +293,13 @@ class SaveTestCase(unittest.TestCase):
         self.assertEqual(self.review["proposed"], {"add": 2, "remove": 1})
         self.assertEqual(len(self.review["manual_routes"]), 3)
 
+    def test_manual_routes_use_the_route_list_format(self):
+        # An IP route is listed as its host network, exactly like the rows.
+        self.assertIn(
+            {"kind": "ip", "value": "10.7.0.5/32", "alias": "db.example.com", "origin": "manual"},
+            self.review["manual_routes"],
+        )
+
     def test_resynchronization_adds_and_removes_only_vpn_routes(self):
         result = self.save(add=["10.4.0.0/16"], remove=["10.2.0.0/16"], ignore=["10.5.0.0/16"])
         self.assertTrue(result["activation_needed"])

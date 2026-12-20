@@ -275,13 +275,13 @@ class RouteSyncService:
 
     @staticmethod
     def _manual_routes(client: Client) -> list[dict[str, object]]:
+        # The same rendering as every route list (an IP route as its /32 or /128),
+        # so the review can match these routes to its rows.
+        from .routes import client_routes
+
         return [
-            {
-                "kind": route.type,
-                "value": route.value,
-                **({"alias": route.alias} if route.alias else {}),
-            }
-            for route in client.routes
+            route.to_dict()
+            for route in client_routes(client)
             if route.origin != ROUTE_ORIGIN_VPN
         ]
 

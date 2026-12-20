@@ -136,6 +136,27 @@ describe('route update review', () => {
     ]);
   });
 
+  it('matches routes added by you to rows whatever their spelling', () => {
+    const spelled = reviewSections(
+      review(
+        [
+          row('10.9.0.5/32', 'manual_unoffered'),
+          row('fd00::/64', 'covered_by_manual', { manageable: true, covered_by: 'fd00::/64' })
+        ],
+        {
+          manual_routes: [
+            { kind: 'ip', value: '10.9.0.5' },
+            { kind: 'network', value: 'FD00:0::/64' }
+          ]
+        }
+      )
+    );
+    expect(spelled.manual.map((entry) => [entry.offered, entry.manageable, entry.unoffered])).toEqual([
+      [false, null, true],
+      [true, 'fd00::/64', false]
+    ]);
+  });
+
   it('saves only VPN rows: selected additions and removals, and networks not to suggest again', () => {
     let choices = defaultChoices(rows);
     choices = toggleSelected(choices, '10.21.0.0/16', false);

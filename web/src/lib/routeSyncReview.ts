@@ -11,6 +11,7 @@ import type {
   VpnSummary
 } from '#lib/api/types.ts';
 import { formatNumber, formatPlural, t } from '#lib/i18n.ts';
+import { networkKey } from '#lib/routeValidation.ts';
 
 /**
  * The "Update networks from VPN" review, as data. The dialog renders these
@@ -124,15 +125,21 @@ export function toggleIgnored(choices: ReviewChoices, network: string, ignored: 
 export function reviewSections(review: RouteSyncReview): ReviewSections {
   const rows = review.rows;
   const coveredByManual = rows.filter((row) => row.type === 'covered_by_manual');
-  const unoffered = new Set(rows.filter((row) => row.type === 'manual_unoffered').map((row) => row.network));
+  const unoffered = new Set(
+    rows.filter((row) => row.type === 'manual_unoffered').map((row) => networkKey(row.network))
+  );
   const manual = review.manual_routes.map((route): ManualEntry => {
-    const offeredRows = coveredByManual.filter((row) => row.covered_by === route.value || row.network === route.value);
-    const exact = offeredRows.find((row) => row.manageable && row.network === route.value);
+    // Rows carry canonical networks; a stored route may be spelled differently.
+    const key = route.kind === 'domain' ? route.value : networkKey(route.value);
+    const offeredRows = coveredByManual.filter(
+      (row) => (row.covered_by !== null && networkKey(row.covered_by) === key) || networkKey(row.network) === key
+    );
+    const exact = offeredRows.find((row) => row.manageable && networkKey(row.network) === key);
     return {
       route,
       offered: offeredRows.length > 0,
       manageable: route.kind === 'network' && exact ? exact.network : null,
-      unoffered: unoffered.has(route.value)
+      unoffered: unoffered.has(key)
     };
   });
   const ignored = [
