@@ -132,6 +132,7 @@ DESKTOP_COMPONENTS = (
     "pycparser",
     "backports.tarfile",
     "importlib-metadata",
+    "lazy-importer",
     "zipp",
     "pywebview",
     "pystray",

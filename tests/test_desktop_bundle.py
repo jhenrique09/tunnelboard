@@ -303,6 +303,7 @@ Load command 9
         self.assertIn("SecretStorage", names)
         self.assertIn("pywin32-ctypes", names)
         self.assertIn("backports.tarfile", names)
+        self.assertIn("lazy-importer", names)
 
     def test_desktop_packaging_builds_the_frontend_in_pywebview_mode(self):
         root = Path(__file__).resolve().parent.parent
