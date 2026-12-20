@@ -84,19 +84,16 @@ RUN test -x /pyroot/usr/local/bin/tunnelboard-fortinet-pinentry
 FROM ${TUNNELBOARD_BASE} AS runtime
 
 # iptables is not decoration. The FortiClient spike found its kill-switch binary
-# panicking on a nil iptables handle in an image built without it; nftables here
-# provides the same kernel path for our own policy through the nft frontend.
+# panicking on a nil iptables handle in an image built without it; nftables in the
+# shared base provides the same kernel path for our own policy through the nft
+# frontend.
+# No troubleshooting tools here: they live in the separate diagnostics image,
+# which runs beside this container in its network namespace. See
+# `drivers/images/diagnostics/`.
 RUN apt-get update \
  && apt-get install --yes --no-install-recommends \
-      bash \
-      curl \
-      dnsutils \
-      iputils-ping \
-      netcat-openbsd \
       openssl \
       ppp \
-      traceroute \
-      wget \
  && rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*.deb
 
 COPY --from=builder /staging/usr/bin/openfortivpn /usr/bin/openfortivpn

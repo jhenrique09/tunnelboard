@@ -13,8 +13,8 @@
 # There is no D-Bus here, and that is the point. The OpenVPN 3 Linux client this
 # replaced is a desktop client whose backend services need a system bus, an
 # activatable hostname service and a setuid launch helper; a container that grants
-# those is no longer running with least privilege. This image needs NET_ADMIN,
-# diagnostic-only NET_RAW, and `/dev/net/tun`.
+# those is no longer running with least privilege. This image needs NET_ADMIN and
+# `/dev/net/tun`, and nothing else.
 
 # The local shared base, never a registry reference. The host passes it explicitly
 # after verifying that exactly the base it built is present, and refuses to build
@@ -60,17 +60,13 @@ ARG OPENVPN_VERSION=
 # The distribution's own package, verified by apt against the suite signature. No
 # third-party repository and no key to fetch: OpenVPN 2 is in main, and a rebuild
 # picks up the security updates published for it.
+# No troubleshooting tools here: they live in the separate diagnostics image,
+# which runs beside this container in its network namespace. See
+# `drivers/images/diagnostics/`.
 RUN set -eu; \
     apt-get update; \
     apt-get install --yes --no-install-recommends \
-      "openvpn${OPENVPN_VERSION:+=${OPENVPN_VERSION}}" \
-      bash \
-      curl \
-      dnsutils \
-      iputils-ping \
-      netcat-openbsd \
-      traceroute \
-      wget; \
+      "openvpn${OPENVPN_VERSION:+=${OPENVPN_VERSION}}"; \
     rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*.deb
 
 # Installed from the verified wheelhouse only. No index is reachable at any point,

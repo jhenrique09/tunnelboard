@@ -67,8 +67,10 @@ existing bounded recovery behavior.
 
 ## What it needs from the container runtime
 
-- `NET_ADMIN` and `NET_RAW`, with every other capability dropped. `NET_RAW` exists
-  only so the bundled `ping` and `traceroute` diagnostics work inside the container.
+- `NET_ADMIN` and `MKNOD` (below), with every other capability dropped.
+  Troubleshooting tools are not in this image; `ping`, `traceroute`, `curl` and the
+  terminal run in the separate diagnostics container (`../diagnostics/`), which holds
+  `NET_RAW` instead.
 - **The PPP device cgroup rule**, `c 108:* rmw`. This is the part that is easy to get
   wrong. The kernel may well support PPP — under OrbStack the driver is built in —
   but no image ships the `/dev/ppp` node and the runtime denies the major even once

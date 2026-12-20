@@ -50,10 +50,8 @@ ENV PANGOLIN_CLI_DISABLE_UPDATE_CHECK=true
 
 # The official CLI creates and configures the WireGuard interface itself with `ip`;
 # a minimal Ubuntu rootfs does not include it, so the shared base installs iproute2.
-RUN apt-get update \
- && apt-get install --yes --no-install-recommends \
-      bash curl dnsutils iputils-ping netcat-openbsd traceroute wget \
- && rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*.deb
+# Nothing else is installed: the CLI is a static binary, and troubleshooting tools
+# live in the separate diagnostics image (`drivers/images/diagnostics/`).
 
 COPY --from=builder /usr/local/bin/pangolin /usr/local/bin/pangolin
 COPY --from=builder /pyroot /

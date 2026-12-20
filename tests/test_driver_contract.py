@@ -309,12 +309,16 @@ class DependencyDirectionTest(unittest.TestCase):
                 with self.subTest(image=dockerfile.parent.name, forbidden=name):
                     self.assertNotIn(name, source)
 
-    def test_driver_images_include_runtime_diagnostic_tools(self):
+    def test_driver_images_carry_no_troubleshooting_tools(self):
+        # The tools live in the diagnostics image, which runs beside the driver.
         for kind in ("openvpn", "fortinet", "pangolin", "azure"):
             dockerfile = ROOT / "drivers/images" / kind / "Dockerfile"
             runtime = dockerfile.read_text(encoding="utf-8").split(
                 " AS runtime", 1
             )[1]
+            installs = " ".join(
+                re.findall(r"apt-get install[^&;]*?(?:;|&&|$)", runtime, re.S)
+            )
             for package in (
                 "bash",
                 "curl",
@@ -325,7 +329,7 @@ class DependencyDirectionTest(unittest.TestCase):
                 "wget",
             ):
                 with self.subTest(image=dockerfile.parent.name, package=package):
-                    self.assertIn(package, runtime)
+                    self.assertNotRegex(installs, rf"(?<![\w.-]){re.escape(package)}(?![\w.-])")
 
     def test_fortinet_wheel_installs_the_private_pinentry_helper(self):
         manifest = tomllib.loads(

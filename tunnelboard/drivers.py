@@ -72,8 +72,9 @@ class DriverDescriptor:
     contract_version: str = CONTRACT_VERSION
     # Container requirements, documented per driver as the image contract demands.
     # They are rendered into Compose rather than granted broadly, so no driver ends
-    # up privileged because another one needed something.
-    capabilities_added: tuple[str, ...] = ("NET_ADMIN", "NET_RAW")
+    # up privileged because another one needed something. NET_RAW is not among
+    # them: only the separate diagnostics container needs it, for ICMP.
+    capabilities_added: tuple[str, ...] = ("NET_ADMIN",)
     devices: tuple[str, ...] = ()
     device_cgroup_rules: tuple[str, ...] = ()
     # Persist only vendor session state that is explicitly reviewed. Compose uses
@@ -162,7 +163,7 @@ DRIVERS: tuple[DriverDescriptor, ...] = (
         # No image ships /dev/ppp and the runtime denies the major even once the
         # node exists, so the driver creates the node with MKNOD and the operator
         # grants the device cgroup rule. Neither is privileged mode.
-        capabilities_added=("NET_ADMIN", "NET_RAW", "MKNOD"),
+        capabilities_added=("NET_ADMIN", "MKNOD"),
         device_cgroup_rules=("c 108:* rmw",),
     ),
     DriverDescriptor(

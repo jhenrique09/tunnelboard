@@ -594,7 +594,8 @@ class ComposeRenderingTest(unittest.TestCase):
         rendered = render_driver_compose(self.client())
         self.assertIn("cap_drop:\n      - ALL", rendered)
         self.assertIn("- NET_ADMIN", rendered)
-        self.assertIn("- NET_RAW", rendered)
+        # Only the separate diagnostics container needs raw sockets.
+        self.assertNotIn("NET_RAW", rendered)
 
     def test_a_driver_only_receives_the_devices_it_documents(self):
         fortinet = render_driver_compose(self.client())

@@ -57,9 +57,10 @@ authentication meets the same 2 KB ceiling.
 
 ## What it needs from the container runtime
 
-- `NET_ADMIN` and `NET_RAW`, with every other capability dropped,
-  `no-new-privileges` on and a read-only root filesystem. `NET_RAW` exists only so
-  the bundled `ping` and `traceroute` diagnostics work inside the container.
+- `NET_ADMIN`, with every other capability dropped, `no-new-privileges` on and a
+  read-only root filesystem. Troubleshooting tools are not in this image; `ping`,
+  `traceroute`, `curl` and the terminal run in the separate diagnostics container
+  (`../diagnostics/`), which holds `NET_RAW` instead.
 - `/dev/net/tun`.
 - Published ports: `127.0.0.1:<assigned>:1080/tcp` for the endpoint, and
   `127.0.0.1:2023:2023/tcp` for the Entra sign-in redirect.

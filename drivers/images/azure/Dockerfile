@@ -84,21 +84,17 @@ RUN python3 -m pip install --no-index --no-deps --break-system-packages \
 # --------------------------------------------------------------------- runtime
 FROM ${TUNNELBOARD_BASE} AS runtime
 
+# No troubleshooting tools here: they live in the separate diagnostics image,
+# which runs beside this container in its network namespace. See
+# `drivers/images/diagnostics/`.
 RUN set -eu; \
     apt-get update; \
     apt-get install --yes --no-install-recommends \
-      bash \
-      curl \
-      dnsutils \
-      iputils-ping \
       libcap-ng0 \
       liblzo2-2 \
       libnl-genl-3-200 \
       libpam0g \
-      libssl3t64 \
-      netcat-openbsd \
-      traceroute \
-      wget; \
+      libssl3t64; \
     rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*.deb
 
 COPY --from=builder /opt/openvpn-azure /opt/openvpn-azure

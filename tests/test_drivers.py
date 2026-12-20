@@ -137,26 +137,26 @@ class RegistryTest(unittest.TestCase):
         }
         self.assertEqual(normalising, {"openvpn"})
 
-    def test_the_openvpn_driver_adds_only_tunnel_and_diagnostic_capabilities(self):
+    def test_the_openvpn_driver_adds_only_tunnel_capabilities(self):
         # The whole reason this driver runs OpenVPN 2: the client needs a tunnel
-        # device, the ability to configure it, and raw ICMP diagnostics. A driver
-        # that needed broader capabilities would not fit the template.
+        # device and the ability to configure it. A driver that needed broader
+        # capabilities would not fit the template.
         openvpn = DRIVERS_BY_KIND["openvpn"]
-        self.assertEqual(openvpn.capabilities_added, ("NET_ADMIN", "NET_RAW"))
+        self.assertEqual(openvpn.capabilities_added, ("NET_ADMIN",))
         self.assertEqual(openvpn.devices, ("/dev/net/tun:/dev/net/tun",))
         self.assertEqual(openvpn.device_cgroup_rules, ())
 
     def test_the_azure_driver_needs_no_privileged_device_work(self):
         azure = DRIVERS_BY_KIND["azure"]
-        self.assertEqual(azure.capabilities_added, ("NET_ADMIN", "NET_RAW"))
+        self.assertEqual(azure.capabilities_added, ("NET_ADMIN",))
         self.assertEqual(azure.device_cgroup_rules, ())
 
     def test_every_driver_adds_only_its_reviewed_capabilities(self):
         expected = {
-            "openvpn": ("NET_ADMIN", "NET_RAW"),
-            "fortinet": ("NET_ADMIN", "NET_RAW", "MKNOD"),
-            "pangolin": ("NET_ADMIN", "NET_RAW"),
-            "azure": ("NET_ADMIN", "NET_RAW"),
+            "openvpn": ("NET_ADMIN",),
+            "fortinet": ("NET_ADMIN", "MKNOD"),
+            "pangolin": ("NET_ADMIN",),
+            "azure": ("NET_ADMIN",),
         }
         self.assertEqual(
             {driver.kind: driver.capabilities_added for driver in DRIVERS}, expected

@@ -11,9 +11,9 @@ supplies Ubuntu 24.04, `python3`, `tini`, `nftables`, `tzdata`, `ca-certificates
 the contract, the agent and `iproute2`; a minimal Ubuntu image does not provide the
 `ip` command used while inspecting or configuring the WireGuard interface.
 
-The container requires `NET_ADMIN`, diagnostic-only `NET_RAW`, and `/dev/net/tun`,
-but it is not privileged. `NET_RAW` lets the bundled `ping` and `traceroute` tools
-perform ICMP diagnostics without restoring any other capability.
+The container requires `NET_ADMIN` and `/dev/net/tun`, but it is not privileged. It
+carries no troubleshooting tools and no `NET_RAW`: `ping`, `traceroute`, `curl` and the
+terminal run in the separate diagnostics container (`../diagnostics/`).
 The host assigns the same stable hostname as the container, such as
 `tunnelboard-customer-a`. Pangolin session data is written below `/tunnelboard/state`, mounted
 from the root-owned named volume `tunnelboard-pangolin-3-state`; its directory is kept
