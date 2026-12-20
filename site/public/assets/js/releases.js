@@ -40,13 +40,15 @@ export function classifyAsset(name) {
   return { platform: rule.platform, format: rule.format, arch: rule.arch };
 }
 
-export function formatBytes(bytes) {
+export function formatBytes(bytes, locale = 'en-GB') {
   if (!Number.isFinite(bytes) || bytes <= 0) return '';
+  const number = (value, digits) =>
+    new Intl.NumberFormat(locale, { minimumFractionDigits: digits, maximumFractionDigits: digits, useGrouping: false }).format(value);
   const megabytes = bytes / (1024 * 1024);
-  if (megabytes >= 1024) return `${(megabytes / 1024).toFixed(1)} GB`;
-  if (megabytes >= 10) return `${Math.round(megabytes)} MB`;
-  if (megabytes >= 1) return `${megabytes.toFixed(1)} MB`;
-  return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  if (megabytes >= 1024) return `${number(megabytes / 1024, 1)} GB`;
+  if (megabytes >= 10) return `${number(megabytes, 0)} MB`;
+  if (megabytes >= 1) return `${number(megabytes, 1)} MB`;
+  return `${number(Math.max(1, Math.round(bytes / 1024)), 0)} KB`;
 }
 
 export function formatDate(iso, locale = 'en-GB') {
@@ -71,14 +73,56 @@ function ruleOrder(entry) {
   );
 }
 
+// Semantic version order of two tags such as "v1.2.10" and "v1.3.0-rc.1".
+// A tag that is not a version sorts below every version.
+export function compareVersions(first, second) {
+  const parse = (tag) => {
+    const match = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?/.exec(String(tag));
+    if (!match) return null;
+    return { core: match.slice(1, 4).map(Number), pre: match[4] ? match[4].split('.') : [] };
+  };
+  const left = parse(first);
+  const right = parse(second);
+  if (!left || !right) return (left ? 1 : 0) - (right ? 1 : 0);
+  for (let index = 0; index < 3; index += 1) {
+    if (left.core[index] !== right.core[index]) return left.core[index] - right.core[index];
+  }
+  // A release without prerelease identifiers is newer than one with them.
+  if (!left.pre.length || !right.pre.length) return right.pre.length - left.pre.length;
+  for (let index = 0; index < Math.max(left.pre.length, right.pre.length); index += 1) {
+    const a = left.pre[index];
+    const b = right.pre[index];
+    if (a === undefined || b === undefined) return a === undefined ? -1 : 1;
+    if (a === b) continue;
+    const numericA = /^\d+$/.test(a);
+    const numericB = /^\d+$/.test(b);
+    if (numericA && numericB) return Number(a) - Number(b);
+    if (numericA !== numericB) return numericA ? -1 : 1;
+    return a < b ? -1 : 1;
+  }
+  return 0;
+}
+
+function publishedTime(release) {
+  const time = Date.parse(release.published_at ?? '');
+  return Number.isNaN(time) ? -Infinity : time;
+}
+
+// Newest first: by publication date, then by version. The API's own order is
+// by creation date, which a re-published or back-filled release breaks.
+function newestFirst(first, second) {
+  const byDate = publishedTime(second) - publishedTime(first);
+  if (byDate !== 0 && !Number.isNaN(byDate)) return byDate;
+  return compareVersions(second.tag_name, first.tag_name);
+}
+
 // Picks the release to offer: the newest published stable release, or the
-// newest published prerelease when no stable release exists yet. The API
-// returns releases newest first.
+// newest published prerelease when no stable release exists yet.
 export function selectRelease(releases) {
   if (!Array.isArray(releases)) return null;
-  const published = releases.filter(
-    (release) => release && release.draft !== true && typeof release.tag_name === 'string',
-  );
+  const published = releases
+    .filter((release) => release && release.draft !== true && typeof release.tag_name === 'string')
+    .sort(newestFirst);
   return published.find((release) => release.prerelease !== true) ?? published[0] ?? null;
 }
 
@@ -118,16 +162,55 @@ export function summarizeRelease(release) {
 export function detectPlatform({ userAgent = '', platform = '' } = {}) {
   const haystack = `${platform} ${userAgent}`.toLowerCase();
   if (/android|iphone|ipad|ipod/.test(haystack)) return null;
-  if (haystack.includes('win')) return 'windows';
-  if (haystack.includes('mac')) return 'macos';
-  if (/linux|x11|cros/.test(haystack)) return 'linux';
+  // Whole words only: "darwin" contains "win" but is macOS.
+  if (/\b(?:mac|macos|macintel|macintosh|darwin)\b/.test(haystack)) return 'macos';
+  if (/\b(?:windows|win32|win64)\b/.test(haystack)) return 'windows';
+  if (/\b(?:linux|x11|cros)\b/.test(haystack)) return 'linux';
   return null;
+}
+
+// The answer is shared by every tab through localStorage, so reading the page
+// in several tabs does not spend GitHub's anonymous rate limit once per tab.
+export const CACHE_KEY = 'tunnelboard.release.v2';
+export const CACHE_TTL_MS = 15 * 60 * 1000;
+
+function isCacheableResult(result) {
+  if (!result || typeof result !== 'object') return false;
+  if (result.state === 'none') return true;
+  return result.state === 'release' && typeof result.release?.version === 'string'
+    && typeof result.release?.downloads === 'object';
+}
+
+export function readCachedResult(storage, now = Date.now()) {
+  try {
+    const cached = JSON.parse(storage?.getItem(CACHE_KEY) ?? 'null');
+    if (
+      cached && Number.isFinite(cached.at) && now >= cached.at && now - cached.at < CACHE_TTL_MS
+      && isCacheableResult(cached.result)
+    ) {
+      return cached.result;
+    }
+  } catch {
+    // Storage can be unavailable or damaged; a fresh request is always correct.
+  }
+  return null;
+}
+
+export function writeCachedResult(storage, result, now = Date.now()) {
+  // An undecided answer is retried on the next visit rather than remembered.
+  if (!isCacheableResult(result)) return;
+  try {
+    storage?.setItem(CACHE_KEY, JSON.stringify({ at: now, result }));
+  } catch {
+    // Nothing to do without storage.
+  }
 }
 
 // Resolves to one of:
 //   { state: 'release', release }  a published release exists
 //   { state: 'none' }              the repository has no published release
-//   { state: 'unknown' }           GitHub could not be asked; keep static links
+//   { state: 'unknown' }           GitHub could not be asked or did not find the
+//                                  repository; keep the static links
 export async function loadLatestRelease(fetchImplementation = globalThis.fetch) {
   let response;
   try {
@@ -137,7 +220,6 @@ export async function loadLatestRelease(fetchImplementation = globalThis.fetch) 
   } catch {
     return { state: 'unknown' };
   }
-  if (response.status === 404) return { state: 'none' };
   if (!response.ok) return { state: 'unknown' };
   let payload;
   try {
