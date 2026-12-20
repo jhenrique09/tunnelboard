@@ -23,7 +23,8 @@ export interface ConnectionActions {
   reviewRouteUpdates(vpn: VpnSummary): void;
   /** The explicit "Check now" of the networks a running VPN offers. */
   checkRouteUpdates(vpn: VpnSummary): void;
-  setRouteUpdateMode(vpn: VpnSummary, mode: RouteSyncMode): void;
+  /** Resolves to false when the mode was not saved, so the selector shows the stored one. */
+  setRouteUpdateMode(vpn: VpnSummary, mode: RouteSyncMode): Promise<boolean>;
   logs(vpn: VpnSummary): void;
   debug(vpn: VpnSummary): void;
   configure(vpn: VpnSummary): void;

@@ -59,23 +59,35 @@ export class ConnectionController implements ConnectionActions {
   }
 
   async checkRouteUpdates(vpn: VpnSummary) {
+    // One check per connection at a time; the button shows it is in flight.
+    if (this.dashboard.routeSyncChecking[vpn.id]) return;
+    this.dashboard.routeSyncChecking = { ...this.dashboard.routeSyncChecking, [vpn.id]: true };
     this.dashboard.clearFailure();
     try {
       await this.client.routeSyncCheck(vpn.id);
       await this.statusSync.refreshVpns();
     } catch (reason) {
       this.dashboard.reportFailure(t('route_sync_check_failed'), userFacingError(reason, t('route_sync_check_failed')));
+    } finally {
+      const { [vpn.id]: _finished, ...remaining } = this.dashboard.routeSyncChecking;
+      this.dashboard.routeSyncChecking = remaining;
     }
   }
 
-  async setRouteUpdateMode(vpn: VpnSummary, mode: RouteSyncMode) {
+  async setRouteUpdateMode(vpn: VpnSummary, mode: RouteSyncMode): Promise<boolean> {
     this.dashboard.clearFailure();
     try {
       await this.client.routeSyncSettings(vpn.id, mode);
-      await this.statusSync.refreshVpns();
     } catch (reason) {
       this.dashboard.reportFailure(t('route_sync_mode_failed'), userFacingError(reason, t('route_sync_mode_failed')));
+      return false;
     }
+    try {
+      await this.statusSync.refreshVpns();
+    } catch {
+      // Saved; the next status revision shows it.
+    }
+    return true;
   }
 
   logs(vpn: VpnSummary) {

@@ -11,7 +11,8 @@ import {
   routeSyncCountRows,
   routeSyncInstrumentation,
   routeSyncStatusLine,
-  routeUpdateMark
+  routeUpdateMark,
+  routeUpdatesMenuText
 } from './routeSyncStatus';
 
 function summary(overrides: Partial<RouteSyncSummary> = {}): RouteSyncSummary {
@@ -103,5 +104,18 @@ describe('route update indicators', () => {
       { key: 'largest', label: 'Largest offer', value: '12 networks' }
     ]);
     expect(routeSyncInstrumentation(summary({ connected_to_ready_seconds: null, largest_offer: 0 }))).toEqual([]);
+  });
+});
+
+describe('route updates menu', () => {
+  it('names the menu with the visible count, formatted for the locale', () => {
+    locale('en');
+    expect(routeUpdatesMenuText(2)).toEqual({
+      text: 'Route updates (2)', label: 'Connections with route updates (2)'
+    });
+    expect(routeUpdatesMenuText(1200).text).toBe('Route updates (1,200)');
+
+    locale('pt-BR');
+    expect(routeUpdatesMenuText(1200).label).toBe('Conexões com atualizações de rotas (1.200)');
   });
 });

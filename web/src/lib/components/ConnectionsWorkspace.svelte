@@ -222,6 +222,7 @@
       runtimeAvailable={dashboard.containerRuntimeReady}
       busy={dashboard.vpnActionBusy(dashboard.focusedVpn.id)}
       cancelling={Boolean(dashboard.cancellingVpns[dashboard.focusedVpn.id])}
+      checking={Boolean(dashboard.routeSyncChecking[dashboard.focusedVpn.id])}
       {actions}
     />
   {/if}

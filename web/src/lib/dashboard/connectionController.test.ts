@@ -76,3 +76,47 @@ describe('favorite service tests', () => {
   });
 });
 
+describe('route updates', () => {
+  it('runs one check per connection at a time and marks it in flight', async () => {
+    let release: () => void = () => undefined;
+    const routeSyncCheck = vi.fn(() => new Promise((resolve) => {
+      release = () => resolve({});
+    }));
+    const { actions, dashboard, refreshVpns } = controller({ routeSyncCheck } as unknown as Partial<TunnelBoardClient>);
+
+    const first = actions.checkRouteUpdates(vpn);
+    expect(dashboard.routeSyncChecking).toEqual({ 'customer-a': true });
+    await actions.checkRouteUpdates(vpn);
+    release();
+    await first;
+
+    expect(routeSyncCheck).toHaveBeenCalledTimes(1);
+    expect(refreshVpns).toHaveBeenCalledTimes(1);
+    expect(dashboard.routeSyncChecking).toEqual({});
+  });
+
+  it('clears the in-flight mark when a check fails', async () => {
+    const routeSyncCheck = vi.fn(async () => {
+      throw new ApiError(400, { code: 'error.route_sync_not_running' });
+    });
+    const { actions, dashboard } = controller({ routeSyncCheck } as unknown as Partial<TunnelBoardClient>);
+
+    await actions.checkRouteUpdates(vpn);
+
+    expect(dashboard.routeSyncChecking).toEqual({});
+    expect(dashboard.failure).toBeTruthy();
+  });
+
+  it('reports whether the mode was saved, so the control can revert', async () => {
+    const failing = controller({
+      routeSyncSettings: vi.fn(async () => {
+        throw new ApiError(400, { code: 'error.validation' });
+      })
+    } as unknown as Partial<TunnelBoardClient>);
+    expect(await failing.actions.setRouteUpdateMode(vpn, 'off')).toBe(false);
+
+    const saving = controller({ routeSyncSettings: vi.fn(async () => ({})) } as unknown as Partial<TunnelBoardClient>);
+    saving.refreshVpns.mockRejectedValueOnce(new Error('offline'));
+    expect(await saving.actions.setRouteUpdateMode(vpn, 'off')).toBe(true);
+  });
+});

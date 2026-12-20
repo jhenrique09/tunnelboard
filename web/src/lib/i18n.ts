@@ -255,11 +255,12 @@ export function formatPlural(
 ): string {
   // Neither locale has a CLDR "zero" category, and pt-BR selects "one" for zero
   // (its rule is i = 0..1). An empty result must be resolved before Intl.
+  const formatted = formatNumber(count);
   if (count === 0 && messages.zero) {
-    return t(messages.zero, { ...arguments_, count });
+    return t(messages.zero, { ...arguments_, count: formatted });
   }
   const category = new Intl.PluralRules(getLocale()).select(count);
-  return t(category === 'one' ? messages.one : messages.other, { ...arguments_, count });
+  return t(category === 'one' ? messages.one : messages.other, { ...arguments_, count: formatted });
 }
 
 export function formatDate(value: string | Date): string {

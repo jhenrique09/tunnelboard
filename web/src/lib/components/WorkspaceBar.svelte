@@ -8,7 +8,7 @@
   import type { DialogState } from '#lib/dashboard/dialogState.svelte.ts';
   import { t } from '#lib/i18n.ts';
   import { listKeyTarget } from '#lib/listNavigation.ts';
-  import { routeReviewConnections, routeUpdateMark } from '#lib/routeSyncStatus.ts';
+  import { routeReviewConnections, routeUpdateMark, routeUpdatesMenuText } from '#lib/routeSyncStatus.ts';
   import { windowDragRegion } from '#lib/windowDragRegion.ts';
   import WindowControls from './WindowControls.svelte';
   import Menu from './Menu.svelte';
@@ -32,6 +32,7 @@
   } = $props();
 
   const routeUpdates = $derived(routeReviewConnections(dashboard.vpns));
+  const routeUpdatesMenu = $derived(routeUpdatesMenuText(routeUpdates.length));
 
   // Arrow keys move between the tabs and select the one they reach; only the
   // selected tab is in the Tab order.
@@ -69,8 +70,8 @@
     {#if dashboard.activeTab === 'connections'}
       <!-- Neutral, unlike the green apply action: nothing is pending activation yet. -->
       {#if routeUpdates.length}
-        <Menu class="route-updates-menu" variant="toolbar" label={t('workspace_route_updates_label')} title={t('workspace_route_updates', { count: routeUpdates.length })}>
-          {#snippet trigger()}<RouteIcon size={15} /> <span>{t('workspace_route_updates', { count: routeUpdates.length })}</span>{/snippet}
+        <Menu class="route-updates-menu" variant="toolbar" label={routeUpdatesMenu.label} title={routeUpdatesMenu.text}>
+          {#snippet trigger()}<RouteIcon size={15} /> <span>{routeUpdatesMenu.text}</span>{/snippet}
           {#each routeUpdates as vpn (vpn.id)}
             <button class="menu-item" role="menuitem" tabindex="-1" onclick={() => dialogs.requestRouteSyncReview(vpn.id)}>
               <span class="update-item"><strong>{vpn.name}</strong><small class={routeUpdateMark(vpn)?.tone}>{routeUpdateMark(vpn)?.label}</small></span>

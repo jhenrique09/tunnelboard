@@ -22,6 +22,7 @@
     runtimeAvailable = true,
     busy = false,
     cancelling = false,
+    checking = false,
     actions
   }: {
     vpn: VpnSummary;
@@ -29,6 +30,7 @@
     runtimeAvailable?: boolean;
     busy?: boolean;
     cancelling?: boolean;
+    checking?: boolean;
     actions: ConnectionActions;
   } = $props();
   let serviceEditor = $state<FavoriteService | null | undefined>(undefined);
@@ -37,6 +39,12 @@
   const routesGrouped = $derived(routesAreGrouped(vpn.routes));
   const sync = $derived(vpn.route_sync ?? null);
   const syncMark = $derived(routeUpdateMark(vpn));
+
+  async function changeMode(select: HTMLSelectElement): Promise<void> {
+    const previous = sync?.mode ?? 'notify';
+    const saved = await actions.setRouteUpdateMode(vpn, select.value as RouteSyncMode);
+    if (!saved) select.value = previous;
+  }
   const syncModes: Array<{ value: RouteSyncMode; label: MessageId }> = [
     { value: 'off', label: 'route_sync_mode_off' },
     { value: 'notify', label: 'route_sync_mode_notify' },
@@ -186,10 +194,10 @@
         </dl>
       {/if}
       <div class="sync-actions">
-        <button class="button secondary" disabled={busy || !vpn.container_running} title={!vpn.container_running ? t('error_route_sync_not_running') : undefined} onclick={() => actions.checkRouteUpdates(vpn)}>{t('route_sync_check_now')}</button>
+        <button class="button secondary" disabled={busy || checking || !vpn.container_running} aria-busy={checking} title={!vpn.container_running ? t('error_route_sync_not_running') : undefined} onclick={() => actions.checkRouteUpdates(vpn)}>{checking ? t('route_sync_checking') : t('route_sync_check_now')}</button>
         <label>
           <span>{t('route_sync_mode')}</span>
-          <select value={sync?.mode ?? 'notify'} disabled={busy} onchange={(event) => actions.setRouteUpdateMode(vpn, event.currentTarget.value as RouteSyncMode)}>
+          <select value={sync?.mode ?? 'notify'} disabled={busy} onchange={(event) => changeMode(event.currentTarget)}>
             {#each syncModes as mode (mode.value)}<option value={mode.value}>{t(mode.label)}</option>{/each}
           </select>
         </label>

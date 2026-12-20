@@ -111,3 +111,15 @@ export function routeSyncInstrumentation(summary: RouteSyncSummary | null | unde
   }
   return rows;
 }
+
+/**
+ * The workspace bar's route-updates menu. Its accessible name replaces the
+ * visible text, so it carries the same count.
+ */
+export function routeUpdatesMenuText(count: number): { text: string; label: string } {
+  const value = formatNumber(count);
+  return {
+    text: t('workspace_route_updates', { count: value }),
+    label: t('workspace_route_updates_label', { count: value })
+  };
+}

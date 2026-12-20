@@ -6,8 +6,8 @@
   import { Check, Info, X } from '@lucide/svelte';
   import type { TunnelBoardClient } from '#lib/api/client.ts';
   import type { RoutingHistoryRevision, RoutingRevisionDiff } from '#lib/api/types.ts';
-  import { formatDate, formatPlural, t } from '#lib/i18n.ts';
-  import { routeHistoryActionLabel, routeHistoryStateLabel } from '#lib/routeHistory.ts';
+  import { formatDate, t } from '#lib/i18n.ts';
+  import { routeHistoryActionLabel, routeHistoryStateLabel, routeOriginsClearedNotice } from '#lib/routeHistory.ts';
   import { userFacingError } from '#lib/userError.ts';
   import { restoreClearsNotice } from '#lib/backendNotices.ts';
   import { dialogEscape, dialogFocus } from '#lib/dialogFocus.ts';
@@ -62,7 +62,7 @@
     failure = ''; notice = ''; busy = true;
     try {
       const { cleared } = await client.clearRouteOrigins(selected?.current_revision_id ?? null);
-      notice = formatPlural(cleared, { one: 'route_origins_cleared_one', other: 'route_origins_cleared_other' });
+      notice = routeOriginsClearedNotice(cleared);
       await onoriginscleared?.();
       items = (await client.routingHistory()).items;
       if (items[0]) {

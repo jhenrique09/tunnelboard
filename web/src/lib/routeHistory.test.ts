@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { applyLocale } from './i18n';
-import { routeHistoryActionLabel, routeHistoryStateLabel } from './routeHistory';
+import { routeHistoryActionLabel, routeHistoryStateLabel, routeOriginsClearedNotice } from './routeHistory';
 
 const repositoryRoot = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const backendRoot = join(repositoryRoot, 'tunnelboard');
@@ -109,5 +109,17 @@ describe('routing history wording', () => {
     expect(routeHistoryActionLabel('a_future_action')).toBe('Routing configuration changed');
     expect(routeHistoryStateLabel('activated')).toBe('Activated');
     expect(routeHistoryStateLabel('a_future_state')).toBe('Prior activation unknown');
+  });
+
+  it('words the cleared-origins notice for zero apart from one, in both locales', () => {
+    browserGlobals();
+    applyLocale('pt-BR');
+    expect(routeOriginsClearedNotice(0)).toBe('Nenhuma rota precisou ser alterada.');
+    expect(routeOriginsClearedNotice(1)).toBe('1 rota agora é adicionada por você.');
+    expect(routeOriginsClearedNotice(1200)).toBe('1.200 rotas agora são adicionadas por você.');
+
+    applyLocale('en');
+    expect(routeOriginsClearedNotice(0)).toBe('No route needed to change.');
+    expect(routeOriginsClearedNotice(2)).toBe('2 routes are now added by you.');
   });
 });

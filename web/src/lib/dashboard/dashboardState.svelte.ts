@@ -46,6 +46,8 @@ export class DashboardState {
   vpns = $state<VpnSummary[]>([]);
   containerRuntime = $state<ContainerRuntimeStatus | null>(null);
   routeApplyStatus = $state<RouteApplyStatus | null>(null);
+  /** Connections whose "Check now" is in flight. */
+  routeSyncChecking = $state<Record<string, true>>({});
   hostTun = $state<HostTunProvider | null>(null);
   drivers = $state<DriverInfo[]>([]);
   organizationRevision = $state('');
