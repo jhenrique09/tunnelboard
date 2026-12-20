@@ -176,7 +176,7 @@
 </aside>
 
 {#if serviceEditor !== undefined}
-  <FavoriteServiceDialog service={serviceEditor} {busy} onclose={() => (serviceEditor = undefined)} onsave={(value) => { actions.saveService(vpn, serviceEditor ?? null, value); serviceEditor = undefined; }} />
+  <FavoriteServiceDialog service={serviceEditor} {busy} onclose={() => (serviceEditor = undefined)} onsave={(value) => actions.saveService(vpn, serviceEditor ?? null, value)} onsaved={() => (serviceEditor = undefined)} />
 {/if}
 
 <style>

@@ -27,6 +27,7 @@
   import { credentialSaveNotices } from '#lib/vpnTypes.ts';
   import { applyLocale, formatMessage, formatPlural, t, type MessageId } from '#lib/i18n.ts';
   import { initializeTheme } from '#lib/theme.ts';
+  import { hasOpenDialog } from '#lib/dialogFocus.ts';
   import { DashboardState, serviceStateFrom } from '#lib/dashboard/dashboardState.svelte.ts';
   import { StatusSync } from '#lib/dashboard/statusSync.svelte.ts';
   import { DialogState } from '#lib/dashboard/dialogState.svelte.ts';
@@ -120,6 +121,9 @@
 
   function clearFocusedVpnOutside(event: MouseEvent) {
     const target = event.target;
+    // A click on a modal's backdrop must not unmount the details panel, which
+    // would take a dialog it opened (and the operator's input) with it.
+    if (hasOpenDialog()) return;
     if (
       !(target instanceof Element) ||
       !target.closest('#dashboard') ||

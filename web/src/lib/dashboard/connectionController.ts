@@ -79,14 +79,20 @@ export class ConnectionController implements ConnectionActions {
     this.dialogs.vpnToRemove = vpn;
   }
 
-  async saveService(vpn: VpnSummary, service: FavoriteService | null, value: FavoriteServiceInput) {
+  async saveService(
+    vpn: VpnSummary,
+    service: FavoriteService | null,
+    value: FavoriteServiceInput
+  ): Promise<string | null> {
     try {
       if (service) await this.client.editFavoriteService(vpn.id, service.id, value);
       else await this.client.addFavoriteService(vpn.id, value);
-      await this.statusSync.refreshVpns();
     } catch (reason) {
-      this.dashboard.setFailure(userFacingError(reason, t('services_save_failed')));
+      // The dialog stays open with the operator's input and shows this message.
+      return userFacingError(reason, t('services_save_failed'));
     }
+    await this.statusSync.refreshVpns();
+    return null;
   }
 
   async removeService(vpn: VpnSummary, service: FavoriteService) {

@@ -26,7 +26,8 @@ export interface ConnectionActions {
   finishSetup(vpn: VpnSummary): void;
   toggleFavorite(vpn: VpnSummary): void;
   remove(vpn: VpnSummary): void;
-  saveService(vpn: VpnSummary, service: FavoriteService | null, value: FavoriteServiceInput): void;
+  /** Saves a favorite service; resolves to the failure message, or null once saved. */
+  saveService(vpn: VpnSummary, service: FavoriteService | null, value: FavoriteServiceInput): Promise<string | null>;
   removeService(vpn: VpnSummary, service: FavoriteService): void;
   testService(vpn: VpnSummary, service: FavoriteService): void;
   runServiceAction(vpn: VpnSummary, service: FavoriteService, action: FavoriteServiceCommand): void;
