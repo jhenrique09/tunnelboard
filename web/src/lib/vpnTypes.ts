@@ -448,6 +448,12 @@ const GATEWAY_FIELDS: Record<string, GatewayFieldDefinition[]> = {
   ]
 };
 
+/** Every option the driver's gateway form defines, whatever the sign-in method. */
+export function gatewayFieldNames(driver: DriverInfo | undefined): string[] {
+  if (!driver || driver.needs_profile) return [];
+  return (GATEWAY_FIELDS[driver.kind] ?? []).map((field) => field.name);
+}
+
 export function gatewayFields(
   driver: DriverInfo | undefined,
   authentication?: AuthMethod

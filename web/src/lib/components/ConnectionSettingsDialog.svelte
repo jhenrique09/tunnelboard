@@ -14,6 +14,7 @@
   } from '#lib/api/types.ts';
   import {
     authLabel,
+    gatewayFieldNames,
     gatewayFields,
     isBrowserSignIn,
     profileAccept
@@ -21,7 +22,7 @@
   import { formatList, formatNumber, t } from '#lib/i18n.ts';
   import { dialogEscape, dialogFocus } from '#lib/dialogFocus.ts';
   import {
-    gatewayOptionConfig,
+    editedDriverConfig,
     invalidNumberOptions,
     missingRequiredOptions,
     type GatewayOptions
@@ -112,15 +113,9 @@
     if (driver.needs_profile) {
       return { ...vpn.driver_config };
     }
-    const config: Record<string, string | number> = {};
-    // The Fortinet certificate pin is internal connection state. It is learned or
-    // explicitly confirmed through the dedicated trust flow, never edited as an
-    // ordinary gateway field. Preserve it while the operator changes other options.
-    const trustedCertificate = vpn.driver_config.trusted_cert;
-    if (driver.kind === 'fortinet' && typeof trustedCertificate === 'string') {
-      config.trusted_cert = trustedCertificate;
-    }
-    return { ...config, ...gatewayOptionConfig(fields, options) };
+    // Options outside the form, such as the Fortinet certificate pin confirmed
+    // through the dedicated trust flow, are kept while the operator edits the rest.
+    return editedDriverConfig(vpn.driver_config, gatewayFieldNames(driver), fields, options);
   }
 
   async function save(event: Event) {

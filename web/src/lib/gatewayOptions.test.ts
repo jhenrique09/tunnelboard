@@ -4,6 +4,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  editedDriverConfig,
   gatewayOptionConfig,
   invalidNumberOptions,
   missingRequiredOptions,
@@ -37,5 +38,14 @@ describe('gateway options bound to number inputs', () => {
     expect(invalidNumberOptions(fields, { port: 70000 })).toEqual(['port']);
     expect(invalidNumberOptions(fields, { port: 1.5 })).toEqual(['port']);
     expect(invalidNumberOptions(fields, { port: '443' })).toEqual([]);
+  });
+});
+
+describe('editing gateway options', () => {
+  it('keeps saved options the form does not edit', () => {
+    const saved = { gateway: 'vpn.example.com', port: 443, trusted_cert: 'pin', custom_flag: true, sso_port: 8020 };
+
+    expect(editedDriverConfig(saved, ['gateway', 'port', 'sso_port'], fields, { gateway: 'vpn.example.net', port: '' }))
+      .toEqual({ gateway: 'vpn.example.net', trusted_cert: 'pin', custom_flag: true });
   });
 });

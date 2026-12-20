@@ -45,3 +45,22 @@ export function gatewayOptionConfig(
   }
   return config;
 }
+
+/**
+ * The driver configuration saved after editing: every option the driver's form
+ * defines comes from the form, and any other saved option, such as a certificate
+ * pin learned through the trust flow or a key written by an import, is kept. The
+ * backend replaces the whole configuration, so dropping those would erase them.
+ * A field the form defines but hides for the chosen sign-in method is removed.
+ */
+export function editedDriverConfig(
+  saved: Readonly<Record<string, string | number | boolean | null>>,
+  formFieldNames: readonly string[],
+  fields: readonly GatewayField[],
+  options: GatewayOptions
+): Record<string, string | number | boolean | null> {
+  const kept = Object.fromEntries(
+    Object.entries(saved).filter(([name]) => !formFieldNames.includes(name))
+  );
+  return { ...kept, ...gatewayOptionConfig(fields, options) };
+}
