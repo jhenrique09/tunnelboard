@@ -19,6 +19,12 @@
   import ComposeLogsDialog from './ComposeLogsDialog.svelte';
   import ResourceSetupDialog from './ResourceSetupDialog.svelte';
   import { dialogFocus } from '#lib/dialogFocus.ts';
+  import {
+    gatewayOptionConfig,
+    invalidNumberOptions,
+    missingRequiredOptions,
+    type GatewayOptions
+  } from '#lib/gatewayOptions.ts';
 
   let {
     client,
@@ -51,7 +57,7 @@
   let username = $state('');
   let password = $state('');
   let authentication = $state<AuthMethod | ''>('');
-  let options = $state<Record<string, string>>({});
+  let options = $state<GatewayOptions>({});
   let operation = $state<OperationRecord | null>(null);
   let challenge = $state<AuthChallenge | null>(null);
   let hiddenChallenge = $state<string | null>(null);
@@ -105,19 +111,10 @@
     )
   );
   const missingRequired = $derived(
-    requiredOptions.filter((option) => !(options[option] ?? '').trim())
+    missingRequiredOptions(requiredOptions, options)
   );
   const invalidNumbers = $derived(
-    fields
-      .filter((field) => field.kind === 'number' && (options[field.name] ?? '').trim())
-      .some((field) => {
-        const value = Number(options[field.name]);
-        return (
-          !Number.isInteger(value) ||
-          value < (field.minimum ?? 1) ||
-          value > (field.maximum ?? 65535)
-        );
-      })
+    invalidNumberOptions(fields, options).length > 0
   );
   const readyToImport = $derived(
     driver?.needs_profile
@@ -175,13 +172,7 @@
   }
 
   function driverConfig(): Record<string, string | number> {
-    const config: Record<string, string | number> = {};
-    for (const field of fields) {
-      const value = (options[field.name] ?? '').trim();
-      if (!value) continue;
-      config[field.name] = field.kind === 'number' ? Number(value) : value;
-    }
-    return config;
+    return gatewayOptionConfig(fields, options);
   }
 
   async function waitForOperation(id: string) {

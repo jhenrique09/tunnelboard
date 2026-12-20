@@ -20,6 +20,12 @@
   } from '#lib/vpnTypes.ts';
   import { formatList, formatNumber, t } from '#lib/i18n.ts';
   import { dialogFocus } from '#lib/dialogFocus.ts';
+  import {
+    gatewayOptionConfig,
+    invalidNumberOptions,
+    missingRequiredOptions,
+    type GatewayOptions
+  } from '#lib/gatewayOptions.ts';
 
   let {
     vpn,
@@ -37,7 +43,7 @@
 
   let name = $state(untrack(() => vpn.name));
   let authentication = $state<AuthMethod>(untrack(() => vpn.authentication));
-  let options = $state<Record<string, string>>(
+  let options = $state<GatewayOptions>(
     untrack(() =>
       Object.fromEntries(
         Object.entries(vpn.driver_config)
@@ -86,20 +92,10 @@
     )
   );
   const missingRequired = $derived(
-    requiredOptions.filter((name) => !(options[name] ?? '').trim())
+    missingRequiredOptions(requiredOptions, options)
   );
   const invalidNumbers = $derived(
-    fields
-      .filter((field) => field.kind === 'number' && (options[field.name] ?? '').trim())
-      .filter((field) => {
-        const value = Number(options[field.name]);
-        return (
-          !Number.isInteger(value) ||
-          value < (field.minimum ?? 1) ||
-          value > (field.maximum ?? 65535)
-        );
-      })
-      .map((field) => field.name)
+    invalidNumberOptions(fields, options)
   );
   function chooseProfile(event: Event) {
     const input = event.currentTarget as HTMLInputElement;
@@ -124,12 +120,7 @@
     if (driver.kind === 'fortinet' && typeof trustedCertificate === 'string') {
       config.trusted_cert = trustedCertificate;
     }
-    for (const field of fields) {
-      const value = (options[field.name] ?? '').trim();
-      if (!value) continue;
-      config[field.name] = field.kind === 'number' ? Number(value) : value;
-    }
-    return config;
+    return { ...config, ...gatewayOptionConfig(fields, options) };
   }
 
   async function save(event: Event) {
