@@ -9,6 +9,7 @@
   import { formatDate, t } from '#lib/i18n.ts';
   import { routeHistoryActionLabel, routeHistoryStateLabel } from '#lib/routeHistory.ts';
   import { userFacingError } from '#lib/userError.ts';
+  import { restoreClearsNotice } from '#lib/backendNotices.ts';
   import { dialogEscape, dialogFocus } from '#lib/dialogFocus.ts';
 
   let { client, onclose, onrestored }: {
@@ -29,6 +30,8 @@
       + selected.changes.internal_dns_changes.length
       + selected.changes.service_changes.length
     : 0);
+
+  const restoreClears = $derived(restoreClearsNotice(selected?.cleared_connections));
 
   onMount(async () => {
     try {
@@ -89,6 +92,7 @@
               {:else}
                 <p class="no-changes">{t('route_history_no_changes')}</p>
               {/if}
+              {#if restoreClears}<p class="clears-note" role="alert">{restoreClears}</p>{/if}
               <div class="pending-note"><Info size={16} /><p>{t('route_history_restore_acknowledge')}</p></div>
             {:else if failure}<p class="selection-help" role="alert">{failure}</p>
             {:else if busy}<p class="selection-help" role="status">{t('route_history_loading')}</p>
@@ -129,6 +133,7 @@
   .pending-note { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .55rem; margin-top: .85rem; padding: .7rem; border-radius: 8px; color: var(--acc); background: var(--acc-soft); }
   .pending-note p, .no-changes, .selection-help, .failure, .empty p { margin: 0; color: var(--ink2); font-size: 0.8rem; line-height: 1.45; }
   .no-changes { margin-top: .85rem; }
+  .clears-note { margin: .85rem 0 0; padding: .7rem; border: 1px solid color-mix(in srgb, var(--warn) 35%, transparent); border-radius: 8px; background: color-mix(in srgb, var(--warn) 7%, var(--card)); font-size: 0.8rem; line-height: 1.45; }
   .selection-help { margin-top: .7rem; }
   .empty { display: grid; min-height: 12rem; place-items: center; text-align: center; }
   @media (max-width: 700px) { .history-content { grid-template-columns: 1fr; } .revision-meta { white-space: normal; } }

@@ -16,6 +16,7 @@ import type {
   VpnSummary
 } from '#lib/api/types.ts';
 import { t } from '#lib/i18n.ts';
+import { routingHistoryAvailable } from '#lib/backendNotices.ts';
 import { connectionOperationBusy, visibleOperations } from '#lib/operationProgress.ts';
 import { visibleDashboardFailure } from '#lib/statusPolling.ts';
 import { hostRoutingGuidance, identityWarning, pendingOperatorSignIn } from '#lib/vpnTypes.ts';
@@ -47,6 +48,8 @@ export class DashboardState {
   hostTun = $state<HostTunProvider | null>(null);
   drivers = $state<DriverInfo[]>([]);
   organizationRevision = $state('');
+  /** False while the routing history cannot be read; see `VpnSnapshot`. */
+  routingHistoryAvailable = $state(true);
   systemInfo = $state<SystemInfo | null>(null);
   loading = $state(true);
   checking = $state(false);
@@ -195,6 +198,7 @@ export class DashboardState {
     this.snapshotApplied = sequence;
     this.vpns = snapshot.items;
     this.organizationRevision = snapshot.organization_revision;
+    this.routingHistoryAvailable = routingHistoryAvailable(snapshot);
     this.containerRuntime = snapshot.runtime;
     return true;
   }

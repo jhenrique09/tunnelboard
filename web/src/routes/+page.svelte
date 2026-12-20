@@ -24,6 +24,7 @@
   import OperationProgressBanner from '#lib/components/OperationProgressBanner.svelte';
   import { userFacingError } from '#lib/userError.ts';
   import { credentialSaveNotices } from '#lib/vpnTypes.ts';
+  import { unsupportedHostRouting } from '#lib/backendNotices.ts';
   import { applyLocale, formatMessage, formatPlural, t, type MessageId } from '#lib/i18n.ts';
   import { initializeTheme } from '#lib/theme.ts';
   import { hasOpenDialog } from '#lib/dialogFocus.ts';
@@ -84,6 +85,7 @@
       ? dashboard.systemInfo.window_controls
       : rememberedWindowControls
   );
+  const unsupportedHostTun = $derived(unsupportedHostRouting(dashboard.hostTun));
   function hostProviderLabel(provider: HostTunProvider): string {
     const labels: Record<string, MessageId> = {
       'macos-launchd': 'host_provider_macos',
@@ -308,7 +310,23 @@
             </button>
           </div>
         {/if}
-        {#if dashboard.hostTun && !dashboard.hostTun.intercepts_host_applications}
+        {#if !dashboard.routingHistoryAvailable}
+          <div class="banner provider" role="status">
+            <div>
+              <strong>{t('page_routing_history_unavailable')}</strong>
+              <p>{t('page_routing_history_unavailable_description')}</p>
+            </div>
+          </div>
+        {/if}
+        {#if unsupportedHostTun}
+          <div class="banner provider" role="alert">
+            <div>
+              <strong>{t('page_host_not_intercepted')}</strong>
+              <p>{unsupportedHostTun.message}</p>
+              {#if unsupportedHostTun.remediation}<p>{unsupportedHostTun.remediation}</p>{/if}
+            </div>
+          </div>
+        {:else if dashboard.hostTun && !dashboard.hostTun.intercepts_host_applications}
           <div class="banner provider" role="alert">
             <div>
               <strong>{t('page_host_not_intercepted')}</strong>
