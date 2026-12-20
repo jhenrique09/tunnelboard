@@ -12,7 +12,7 @@ from tunnelboard.connection_archives import ConnectionArchiveService
 from tunnelboard.core import build_sing_box_config, load_settings, parse_clients
 from tunnelboard.credentials import MemoryCredentialStore
 from tunnelboard.errors import TunnelBoardError
-from tunnelboard.route_review import RouteChangeReviewService
+from tunnelboard.route_review import RouteChangeReviewService, diff_snapshots
 from tunnelboard.routing_history import RoutingHistoryStore, canonical_snapshot
 from tunnelboard.routes import RouteService
 from tunnelboard.storage import ConfigRepository
@@ -110,6 +110,22 @@ class RouteOriginParsingTestCase(unittest.TestCase):
             second = build_sing_box_config(load_settings(without_origin))
             self.assertEqual(first, second)
             self.assertNotIn("origin", json.dumps(first))
+
+
+class RouteOriginDiffTestCase(unittest.TestCase):
+    def test_origin_only_change_is_reported_as_an_origin_change(self):
+        before = canonical_snapshot(configuration([client("alpha", 1, MIXED_ROUTES)]))
+        changed = [dict(route) for route in MIXED_ROUTES]
+        changed[0].pop("origin")
+        changed[2]["origin"] = "vpn"
+        after = canonical_snapshot(configuration([client("alpha", 1, changed)]))
+        diff = diff_snapshots(before, after)
+        self.assertEqual((diff["added"], diff["removed"], diff["transfers"]), ([], [], []))
+        self.assertEqual(
+            [(item["route"]["value"], item["before"], item["after"]) for item in diff["origin_changes"]],
+            [("10.20.0.0/16", "vpn", "manual"), ("10.30.0.0/24", "manual", "vpn")],
+        )
+        self.assertEqual(diff_snapshots(None, after)["origin_changes"], [])
 
 
 class RouteOriginPreservationTestCase(unittest.TestCase):

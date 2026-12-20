@@ -28,7 +28,7 @@ def diff_snapshots(
         return {
             "previous_unknown": True,
             "added": [], "removed": [], "transfers": [],
-            "internal_dns_changes": [], "service_changes": [],
+            "internal_dns_changes": [], "service_changes": [], "origin_changes": [],
         }
     old_routes = {
         _route_key(route): client["name"]
@@ -57,6 +57,26 @@ def diff_snapshots(
         for key, owner in sorted(old_routes.items())
         if key not in new_routes and key not in transferred
     ]
+    old_origins = {
+        (client["name"], _route_key(route)): route.get("origin") or "manual"
+        for client in previous for route in client["routes"]
+    }
+    origin_changes = [
+        {
+            "connection": connection,
+            "route": _route_dict(key),
+            "before": old_origins[(connection, key)],
+            "after": origin,
+        }
+        for (connection, key), origin in sorted(
+            (
+                ((client["name"], _route_key(route)), route.get("origin") or "manual")
+                for client in current for route in client["routes"]
+            ),
+            key=lambda item: (item[0][0], item[0][1][0], item[0][1][1], item[0][1][2] or ""),
+        )
+        if (connection, key) in old_origins and old_origins[(connection, key)] != origin
+    ]
     old_clients = {(item["name"], item["index"]): item for item in previous}
     new_clients = {(item["name"], item["index"]): item for item in current}
     dns_changes = []
@@ -81,6 +101,7 @@ def diff_snapshots(
         "transfers": transfers,
         "internal_dns_changes": dns_changes,
         "service_changes": service_changes,
+        "origin_changes": origin_changes,
     }
 
 
