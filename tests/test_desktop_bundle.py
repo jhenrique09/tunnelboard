@@ -721,6 +721,8 @@ class DesktopBundleTestCase(unittest.TestCase):
             Path(filename).write_bytes(b"disk image")
             self.assertEqual(settings["filesystem"], "APFS")
             self.assertEqual(settings["format"], "UDZO")
+            # dmgbuild 2 builds with diskutil, ignores compression_level, and warns.
+            self.assertNotIn("compression_level", settings)
             self.assertEqual(settings["symlinks"], {"Applications": "/Applications"})
             self.assertEqual(settings["icon_locations"]["TunnelBoard.app"], (170, 222))
             self.assertEqual(settings["icon_locations"]["Applications"], (490, 222))

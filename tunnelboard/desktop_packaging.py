@@ -763,7 +763,6 @@ def _package_macos_dmg(source: Path, artifact: Path, *, root: Path) -> None:
                 settings={
                     "format": "UDZO",
                     "filesystem": "APFS",
-                    "compression_level": 9,
                     "files": [str(source)],
                     "symlinks": {"Applications": "/Applications"},
                     "icon": str(root / "packaging/icons/tunnelboard.icns"),
