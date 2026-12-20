@@ -7,7 +7,6 @@
   import { TunnelBoardClient } from '#lib/api/client.ts';
   import type {
     ApplicationPreferences,
-    ConnectionGroupOperationResult,
     DesktopWindowAction,
     DesktopWindowActionResult,
     DestinationDiagnosis,
@@ -33,6 +32,7 @@
   import { StatusSync } from '#lib/dashboard/statusSync.svelte.ts';
   import { DialogState } from '#lib/dashboard/dialogState.svelte.ts';
   import { ConnectionController } from '#lib/dashboard/connectionController.ts';
+  import { OrganizationController } from '#lib/dashboard/organizationController.ts';
 
   const INFORMATION_BANNER_TIMEOUT_MS = 5_000;
   const client = new TunnelBoardClient();
@@ -40,6 +40,7 @@
   const statusSync = new StatusSync(dashboard, client);
   const dialogs = new DialogState();
   const connections = new ConnectionController(dashboard, statusSync, dialogs, client);
+  const organization = new OrganizationController(dashboard, statusSync, dialogs, client);
   // Plain, not reactive: it only remembers which save outcomes were announced.
   let seenCredentialSaves: Record<string, number> | null = null;
   $effect(() => {
@@ -305,115 +306,6 @@
       await refreshApplicationPreferences(false);
       savingPreferences = false;
     }
-  }
-
-  async function saveOrganization(vpn: VpnSummary, favorite: boolean, group: string | null) {
-    dashboard.organizationBusy = true;
-    dashboard.setFailure('');
-    try {
-      let result = await client.setFavorite(vpn.id, favorite, dashboard.organizationRevision);
-      dashboard.organizationRevision = result.revision;
-      result = await client.assignGroup(vpn.id, group, dashboard.organizationRevision);
-      dashboard.organizationRevision = result.revision;
-      dialogs.vpnToOrganize = null;
-      await statusSync.refreshVpns();
-    } catch (reason) {
-      dashboard.failureTitle = t('organization_update_failed');
-      dashboard.setFailure(userFacingError(reason, t('organization_update_failed')));
-      await statusSync.refreshVpns();
-    } finally {
-      dashboard.organizationBusy = false;
-    }
-  }
-
-  async function renameGroup(group: string, replacement: string) {
-    dashboard.organizationBusy = true;
-    try {
-      const result = await client.renameGroup(group, replacement.trim(), dashboard.organizationRevision);
-      dashboard.organizationRevision = result.revision;
-      await statusSync.refreshVpns();
-    } catch (reason) {
-      dashboard.failureTitle = t('organization_update_failed');
-      dashboard.setFailure(userFacingError(reason, t('organization_update_failed')));
-    } finally { dashboard.organizationBusy = false; }
-  }
-
-  async function updateGroupMembership(connection: string, group: string | null) {
-    dashboard.organizationBusy = true;
-    try {
-      const result = await client.assignGroup(connection, group, dashboard.organizationRevision);
-      dashboard.organizationRevision = result.revision;
-      await statusSync.refreshVpns();
-    } catch (reason) {
-      dashboard.failureTitle = t('organization_update_failed');
-      dashboard.setFailure(userFacingError(reason, t('organization_update_failed')));
-      await statusSync.refreshVpns();
-    } finally { dashboard.organizationBusy = false; }
-  }
-
-  function clearGroup(group: string) {
-    const count = dashboard.organizationGroups.find((item) => item.name === group)?.count ?? 0;
-    dialogs.confirm({
-      eyebrow: t('organization_eyebrow'),
-      title: t('organization_clear_group'),
-      message: t('organization_clear_confirm', { count }),
-      confirmLabel: t('organization_clear_group'),
-      danger: true,
-      action: () => void performClearGroup(group)
-    });
-  }
-
-  async function performClearGroup(group: string) {
-    dashboard.organizationBusy = true;
-    try {
-      const result = await client.removeGroup(group, dashboard.organizationRevision);
-      dashboard.organizationRevision = result.revision;
-      await statusSync.refreshVpns();
-    } catch (reason) {
-      dashboard.failureTitle = t('organization_update_failed');
-      dashboard.setFailure(userFacingError(reason, t('organization_update_failed')));
-    } finally { dashboard.organizationBusy = false; }
-  }
-
-  async function runGroupAction(group: string, action: 'start' | 'stop' | 'restart') {
-    if (dashboard.connectionActionsBusy) return;
-    try {
-      const completed = await statusSync.waitForOperation(
-        await client.groupLifecycle(group, action),
-        t('organization_group_action_failed')
-      );
-      const result = parseGroupOperationResult(completed?.result ?? null);
-      const summary = result ? t('organization_group_result_summary', {
-        succeeded: result.counts.succeeded,
-        failed: result.counts.failed,
-        cancelled: result.counts.authentication_cancelled,
-        skipped: result.counts.skipped
-      }) : '';
-      if (result?.partial_failure) {
-        dashboard.failureTitle = t('organization_group_action_partial');
-        dashboard.setFailure(summary);
-      } else if (result) {
-        dashboard.noticeTitle = t('organization_group_action_complete');
-        dashboard.notice = summary;
-      }
-    } catch (reason) {
-      dashboard.failureTitle = t('organization_group_action_failed');
-      dashboard.setFailure(userFacingError(reason, t('organization_group_action_failed')));
-    }
-  }
-
-  function parseGroupOperationResult(
-    value: Record<string, unknown> | null
-  ): ConnectionGroupOperationResult | null {
-    if (!value || !['start', 'stop', 'restart'].includes(String(value.action))) return null;
-    if (!Array.isArray(value.outcomes) || typeof value.counts !== 'object' || value.counts === null) return null;
-    const statuses = new Set(['succeeded', 'failed', 'skipped', 'authentication_cancelled']);
-    if (!value.outcomes.every((outcome) =>
-      typeof outcome === 'object' && outcome !== null
-      && typeof (outcome as Record<string, unknown>).connection === 'string'
-      && statuses.has(String((outcome as Record<string, unknown>).status))
-    )) return null;
-    return value as unknown as ConnectionGroupOperationResult;
   }
 
   // A dialog opened from a card carries whatever challenge that poll reported, and the
@@ -881,7 +773,7 @@
             <ConnectionsWorkspace
               {dashboard}
               actions={connections}
-              ongroupaction={(group, action) => void runGroupAction(group, action)}
+              ongroupaction={(group, action) => void organization.runGroupAction(group, action)}
               onmanagegroups={() => (dialogs.groupManagerOpen = true)}
             />
           {:else}
@@ -928,10 +820,10 @@
     applyRoutesFromOverlaps: applyRoutesFromOverlapDialog,
     diagnosticAction: handleDiagnosticAction,
     removeVpn: (vpn, confirmationText) => void connections.removeVpn(vpn, confirmationText),
-    saveOrganization,
-    renameGroup,
-    clearGroup,
-    updateGroupMembership,
+    saveOrganization: (vpn, favorite, group) => void organization.saveOrganization(vpn, favorite, group),
+    renameGroup: (group, replacement) => void organization.renameGroup(group, replacement),
+    clearGroup: (group) => organization.clearGroup(group),
+    updateGroupMembership: (connection, group) => void organization.updateGroupMembership(connection, group),
     configurationSaved,
     vpnCreated,
     connectionsImported: (operation) => void connectionsImported(operation),
