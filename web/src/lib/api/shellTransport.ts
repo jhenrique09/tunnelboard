@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { ApiError } from './transport';
+import { t } from '#lib/i18n.ts';
+import { OperatorError } from '#lib/userError.ts';
 import type { DesktopBootstrap } from './pywebviewTransport';
 
 export interface ShellConnection {
@@ -48,7 +50,7 @@ export class ShellWebSocketTransport implements ShellTransport {
       closeCallback();
     };
     await new Promise<void>((resolve, reject) => {
-      const failed = () => reject(new Error(t('diagnostics_shell_failed')));
+      const failed = () => reject(new OperatorError(t('diagnostics_shell_failed')));
       socket.onopen = () => resolve();
       socket.onerror = failed;
       socket.onclose = failed;
@@ -167,4 +169,3 @@ export class ShellBridgeTransport implements ShellTransport {
     };
   }
 }
-import { t } from '#lib/i18n.ts';

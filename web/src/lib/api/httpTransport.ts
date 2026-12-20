@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 José Henrique
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import type { SystemInfo } from './types';
+import type { ApiErrorBody, SystemInfo } from './types';
 import {
   ApiError,
   type ApplicationTransport,
@@ -143,6 +143,19 @@ export async function saveBrowserFile(filename: string, content: string): Promis
   return true;
 }
 
+/** The parsed body, or undefined when it is not JSON; never throws on the body. */
+async function readJson(response: Response): Promise<unknown> {
+  try {
+    return JSON.parse(await response.text());
+  } catch {
+    return undefined;
+  }
+}
+
+function isErrorBody(value: unknown): value is ApiErrorBody {
+  return typeof value === 'object' && value !== null && typeof (value as { code?: unknown }).code === 'string';
+}
+
 function withoutClient(payload: OperationPayload): OperationPayload {
   const { client: _client, ...body } = payload;
   return body;
@@ -179,8 +192,12 @@ export class HttpTransport implements ApplicationTransport, LegacyTransport {
       headers.set('X-TunnelBoard-CSRF', this.csrfToken ?? '');
     }
     const response = await fetch(path, { ...init, method, headers });
-    const body = await response.json();
-    if (!response.ok) throw new ApiError(response.status, body);
+    const body = await readJson(response);
+    if (!response.ok) {
+      throw new ApiError(response.status, isErrorBody(body) ? body : { code: 'error.internal' });
+    }
+    // A success status whose body is not JSON (a proxy page, a truncated reply).
+    if (body === undefined) throw new ApiError(response.status, { code: 'error.internal' });
     return body as T;
   }
 

@@ -200,6 +200,11 @@ const structuredMessages: Record<string, MessageId> = {
   'diagnostics.stage.observed.unverified': 'diagnostics_stage_observed_unverified'
 };
 
+/** Whether the SPA has its own wording for a structured message code. */
+export function hasStructuredMessage(code: string | null | undefined): boolean {
+  return typeof code === 'string' && Object.hasOwn(structuredMessages, code);
+}
+
 export function formatMessage(
   code: string | null | undefined,
   arguments_: MessageArguments | null | undefined = {}

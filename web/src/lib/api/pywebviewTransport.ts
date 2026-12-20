@@ -3,6 +3,7 @@
 
 import { ApiError, type ApplicationTransport, type OperationName, type OperationPayload } from './transport';
 import { t } from '#lib/i18n.ts';
+import { OperatorError } from '#lib/userError.ts';
 
 interface BridgeEnvelope<T> {
   ok: boolean;
@@ -186,7 +187,7 @@ export function resolveDesktopBootstrap(): Promise<DesktopBootstrap | null> {
     timeout = window.setTimeout(() => {
       cleanup();
       bootstrapPromise = null;
-      reject(new Error(t('page_open_failed')));
+      reject(new OperatorError(t('page_open_failed')));
     }, BRIDGE_READY_TIMEOUT_MS);
     void connect();
   });
