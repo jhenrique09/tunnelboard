@@ -64,6 +64,29 @@ class RouteReviewStaleError(TunnelBoardError):
         return {"code": "error.route_review_stale", "arguments": {}}
 
 
+class RouteSyncStaleError(RouteReviewStaleError):
+    """The VPN offer or the saved routes changed between review and save."""
+
+    def __init__(self) -> None:
+        TunnelBoardError.__init__(
+            self,
+            "The VPN networks or your routes changed while you were reviewing",
+            operator_message=Message("error.route_sync_stale", {}),
+        )
+
+    def to_dict(self) -> dict[str, object]:
+        return {"code": "error.route_sync_stale", "arguments": {}}
+
+
+class RouteSyncRejectedError(TunnelBoardError):
+    """A synchronization request that would touch a manual route or an unknown row."""
+
+    def __init__(self, detail: str) -> None:
+        super().__init__(
+            detail, operator_message=Message("error.route_sync_rejected", {})
+        )
+
+
 class OrganizationConflictError(TunnelBoardError):
     """An organization write used an obsolete optimistic revision."""
 
