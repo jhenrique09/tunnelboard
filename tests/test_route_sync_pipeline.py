@@ -329,6 +329,26 @@ class Harness:
             raise AssertionError(f"{operation} failed: {response.status_code} {response.text}")
         return response.json()
 
+    def failure(self, operation: str, **payload) -> tuple[int, str]:
+        """The status and error code of a request expected to fail."""
+        if self.transport == "bridge":
+            response = self.bridge.invoke(
+                self.session.token, "request_12345678", operation, payload
+            )
+            if response["ok"]:
+                raise AssertionError(f"{operation} unexpectedly succeeded")
+            return response["error"]["status"], response["error"]["code"]
+        client = payload.pop("client", None)
+        paths = {
+            "route_sync_save": f"/api/v1/vpns/{client}/route-sync/save",
+            "route_sync_mark_reviewed": f"/api/v1/vpns/{client}/route-sync/mark-reviewed",
+        }
+        headers = {"Origin": "http://127.0.0.1:8844", "X-TunnelBoard-CSRF": CSRF}
+        response = self.http.post(paths[operation], json=payload, headers=headers)
+        if response.status_code == 200:
+            raise AssertionError(f"{operation} unexpectedly succeeded")
+        return response.status_code, response.json()["code"]
+
     # ------------------------------------------------------------ helpers
 
     def poll(self, step: dict, at: float) -> None:
@@ -527,6 +547,28 @@ class RouteSyncPipelineTestCase(unittest.TestCase):
         self.assertEqual(sorted(outcome["automatic_vpn_routes_final"]), sorted(final["routes"]["networks"]))
         kinds = [body for _title, body, _action in outcome["notifications"]]
         self.assertTrue(any("added" in body for body in kinds))
+
+    def test_a_malformed_fingerprint_fails_identically_on_both_transports(self):
+        outcomes = {}
+        for transport in ("http", "bridge"):
+            with tempfile.TemporaryDirectory() as directory:
+                harness = Harness(Path(directory), "tun0", transport)
+                try:
+                    revision = harness.call("route_sync_review", client=TARGET)["expected_revision"]
+                    results = []
+                    for value in (None, "Z" * 64, "A" * 64, "a" * 63, "a" * 65):
+                        results.append(harness.failure(
+                            "route_sync_save", client=TARGET,
+                            expected_fingerprint=value, expected_revision=revision,
+                        ))
+                        results.append(harness.failure(
+                            "route_sync_mark_reviewed", client=TARGET, expected_fingerprint=value,
+                        ))
+                    outcomes[transport] = results
+                finally:
+                    harness.close()
+        self.assertEqual(outcomes["http"], outcomes["bridge"])
+        self.assertEqual(set(outcomes["http"]), {(422, "error.validation")})
 
     def test_automatic_mode_through_both_transports_is_identical(self):
         http, _outcome = run_scenario("openvpn-progressive", "http", automatic=True)

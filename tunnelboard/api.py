@@ -170,7 +170,7 @@ class ApplyRoutesRequest(BaseModel):
 class RouteSyncSaveRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    expected_fingerprint: str = Field(min_length=64, max_length=64)
+    expected_fingerprint: str = Field(pattern=r"^[0-9a-f]{64}$")
     expected_revision: str = Field(min_length=1, max_length=128)
     add: list[str] = Field(default_factory=list, max_length=1024)
     remove: list[str] = Field(default_factory=list, max_length=1024)
@@ -180,7 +180,7 @@ class RouteSyncSaveRequest(BaseModel):
 class RouteSyncReviewedRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    expected_fingerprint: str = Field(min_length=64, max_length=64)
+    expected_fingerprint: str = Field(pattern=r"^[0-9a-f]{64}$")
 
 
 class RouteSyncSettingsRequest(BaseModel):

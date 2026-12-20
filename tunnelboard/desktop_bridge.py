@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import re
 import webbrowser
 from collections.abc import Callable, Mapping
 from types import SimpleNamespace
@@ -42,6 +43,7 @@ from .errors import (
 )
 from .runtime import ContainerRuntimeUnavailableError
 
+_FINGERPRINT = re.compile(r"^[0-9a-f]{64}$")
 
 class DesktopBridge:
     """Expose only declared application and terminal operations to JavaScript."""
@@ -968,15 +970,20 @@ class DesktopBridge:
             raise TunnelBoardError(f"{label} is invalid")
         return tuple(self._string(item, label, 43) for item in value)
 
+    @staticmethod
+    def _fingerprint(value: object) -> str:
+        # The HTTP model's rule, failing the same way: 422 error.validation.
+        if not isinstance(value, str) or not _FINGERPRINT.fullmatch(value):
+            raise ValueError("expected_fingerprint must be a lowercase SHA-256 digest")
+        return value
+
     def _route_sync_save(self, payload):
         allowed = {"client", "expected_fingerprint", "expected_revision", "add", "remove", "ignore"}
         if set(payload) - allowed:
             raise TunnelBoardError("route sync save payload is invalid")
         return self.application.route_sync_save(
             self._string(payload.get("client"), "client", 63),
-            expected_fingerprint=self._string(
-                payload.get("expected_fingerprint"), "expected_fingerprint", 64
-            ),
+            expected_fingerprint=self._fingerprint(payload.get("expected_fingerprint")),
             expected_revision=self._string(
                 payload.get("expected_revision"), "expected_revision", 128
             ),
@@ -990,7 +997,7 @@ class DesktopBridge:
             raise TunnelBoardError("route sync payload is invalid")
         return self.application.route_sync_mark_reviewed(
             self._string(payload.get("client"), "client", 63),
-            self._string(payload.get("expected_fingerprint"), "expected_fingerprint", 64),
+            self._fingerprint(payload.get("expected_fingerprint")),
         )
 
     def _route_sync_settings(self, payload):
