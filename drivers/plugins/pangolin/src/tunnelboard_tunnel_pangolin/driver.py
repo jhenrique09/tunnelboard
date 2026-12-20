@@ -200,6 +200,7 @@ class PangolinPlugin(TunnelPlugin):
         self._retry_at: float | None = None
         self._retry_delay = RETRY_INITIAL_DELAY
         self._disconnected_at: float | None = None
+        self._established = False
         self._stopped = False
 
     @classmethod
@@ -298,6 +299,9 @@ class PangolinPlugin(TunnelPlugin):
         if self._stopped:
             return VendorState(TunnelState.STOPPED)
         if self._retry_at is not None:
+            recovered = await self._recovered_while_waiting()
+            if recovered is not None:
+                return recovered
             if time.monotonic() >= self._retry_at:
                 await self._retry_session()
             if self._stopped:
@@ -308,6 +312,7 @@ class PangolinPlugin(TunnelPlugin):
         if self._stopped:
             return VendorState(TunnelState.STOPPED)
         if state.state is TunnelState.CONNECTED:
+            self._established = True
             self._disconnected_at = None
             self._retry_delay = RETRY_INITIAL_DELAY
         elif self._session_available:
@@ -327,7 +332,28 @@ class PangolinPlugin(TunnelPlugin):
                 if now - self._disconnected_at >= TUNNEL_RECOVERY_DELAY:
                     self._schedule_retry()
                     return self._retry_state()
-                return replace(state, retrying=True)
+                return replace(state, retrying=self._established)
+        return state
+
+    async def _recovered_while_waiting(self) -> VendorState | None:
+        """Keep observing a live client while a retry is pending.
+
+        Olm can reconnect on its own before the scheduled retry. Restarting it
+        then would drop a tunnel that is already back, so a connection seen here
+        cancels the retry instead.
+        """
+        if self._tunnel is None or not self._tunnel.running:
+            return None
+        state = await self._observe()
+        if self._stopped:
+            return VendorState(TunnelState.STOPPED)
+        if state.state is not TunnelState.CONNECTED:
+            return None
+        self._retry_at = None
+        self._established = True
+        self._disconnected_at = None
+        self._retry_delay = RETRY_INITIAL_DELAY
+        self.context.log("the Pangolin tunnel recovered before its scheduled retry")
         return state
 
     def _schedule_retry(self) -> None:
@@ -336,11 +362,14 @@ class PangolinPlugin(TunnelPlugin):
         self._retry_delay = min(self._retry_delay * 2, RETRY_MAX_DELAY)
 
     def _retry_state(self) -> VendorState:
+        # `retrying` suspends the agent's startup and reconnect bounds. Before a
+        # first connection there is nothing proven to come back to, so the bound
+        # stays in force and an endpoint that never works still ends the attempt.
         return VendorState(
             TunnelState.CONNECTING,
             message_code="driver.state.reconnecting",
             transport_endpoints=self._transport_endpoints,
-            retrying=True,
+            retrying=self._established,
         )
 
     async def _retry_session(self) -> None:
@@ -905,7 +934,9 @@ def _request_exit_nodes(
     try:
         payload = json.loads(raw)
     except (UnicodeDecodeError, json.JSONDecodeError) as error:
-        raise ValueError("the Pangolin bootstrap response is invalid") from error
+        # A 200 that is not JSON comes from something in front of the server, such
+        # as a maintenance page or a proxy, not from a rejected configuration.
+        raise ServerUnavailable("the Pangolin bootstrap response is not JSON") from error
     if not isinstance(payload, Mapping) or payload.get("success") is not True:
         raise ValueError("the Pangolin bootstrap request was rejected")
     return payload

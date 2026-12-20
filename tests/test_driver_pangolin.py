@@ -21,7 +21,7 @@ for _source in ("drivers/agent/src", "drivers/plugins/pangolin/src"):
     if _path not in sys.path:
         sys.path.insert(0, _path)
 
-from tunnelboard_tunnel_agent.plugin import PluginContext  # noqa: E402
+from tunnelboard_tunnel_agent.plugin import PluginContext, VendorState  # noqa: E402
 from tunnelboard_tunnel_contract import (  # noqa: E402
     AuthMethod,
     DriverConfig,
@@ -433,7 +433,9 @@ class RecoveryTest(unittest.IsolatedAsyncioTestCase):
             await driver.start()
             self.assertEqual(driver._retry_at, 105.0)
             state = await driver.observe()
-            self.assertTrue(state.retrying)
+            # Before a first connection the agent's startup bound still applies:
+            # the plugin keeps retrying but does not ask for the deadline to wait.
+            self.assertFalse(state.retrying)
             self.assertIsNone(state.challenge)
             driver._bootstrap_endpoints.assert_awaited_once()
 
@@ -441,7 +443,7 @@ class RecoveryTest(unittest.IsolatedAsyncioTestCase):
                 clock.monotonic.return_value = driver._retry_at
                 state = await driver.observe()
                 self.assertIs(state.state, TunnelState.CONNECTING)
-                self.assertTrue(state.retrying)
+                self.assertFalse(state.retrying)
                 self.assertEqual(driver._retry_at, clock.monotonic.return_value + delay)
 
             driver._bootstrap_endpoints.side_effect = None
@@ -457,6 +459,7 @@ class RecoveryTest(unittest.IsolatedAsyncioTestCase):
     async def test_a_lost_tunnel_is_recreated_with_the_saved_session(self):
         driver = plugin()
         driver._session_available = True
+        driver._established = True
         tunnel = Mock(running=False, returncode=1, stop=AsyncMock())
         driver._tunnel = tunnel
         driver._bootstrap_endpoints = AsyncMock(return_value=(Endpoint("198.51.100.20", 21820, "udp"),))
@@ -495,6 +498,7 @@ class RecoveryTest(unittest.IsolatedAsyncioTestCase):
     async def test_a_live_but_disconnected_client_gets_a_recovery_attempt(self):
         driver = plugin()
         driver._session_available = True
+        driver._established = True
         driver._tunnel = Mock(running=True)
         driver._read_status = AsyncMock(return_value=None)
         with patch("tunnelboard_tunnel_pangolin.driver.time", Mock(monotonic=Mock(return_value=100))):
@@ -503,6 +507,60 @@ class RecoveryTest(unittest.IsolatedAsyncioTestCase):
         with patch("tunnelboard_tunnel_pangolin.driver.time", Mock(monotonic=Mock(return_value=116))):
             self.assertTrue((await driver.observe()).retrying)
             self.assertEqual(driver._retry_at, 121)
+
+    async def test_a_tunnel_that_recovers_on_its_own_cancels_the_pending_retry(self):
+        driver = plugin()
+        driver._session_available = True
+        driver._established = True
+        tunnel = Mock(running=True, stop=AsyncMock())
+        driver._tunnel = tunnel
+        driver._observe = AsyncMock(return_value=VendorState(TunnelState.CONNECTING))
+        with patch("tunnelboard_tunnel_pangolin.driver.time", Mock(monotonic=Mock(return_value=100))):
+            await driver.observe()
+        with patch("tunnelboard_tunnel_pangolin.driver.time", Mock(monotonic=Mock(return_value=116))):
+            await driver.observe()
+        self.assertIsNotNone(driver._retry_at)
+
+        driver._observe.return_value = VendorState(TunnelState.CONNECTED, "pangolin")
+        driver._stop_processes = AsyncMock()
+        with patch("tunnelboard_tunnel_pangolin.driver.time", Mock(monotonic=Mock(return_value=200))):
+            state = await driver.observe()
+
+        self.assertIs(state.state, TunnelState.CONNECTED)
+        self.assertIsNone(driver._retry_at)
+        driver._stop_processes.assert_not_awaited()
+
+    async def test_a_first_connection_that_never_comes_up_is_not_an_endless_retry(self):
+        driver = plugin()
+        driver._session_available = True
+        driver._tunnel = Mock(running=True)
+        driver._read_status = AsyncMock(return_value=None)
+        driver._stop_processes = AsyncMock()
+        driver._bootstrap_endpoints = AsyncMock(side_effect=ServerUnavailable())
+        for moment in (100, 116, 200, 400):
+            with patch("tunnelboard_tunnel_pangolin.driver.time", Mock(monotonic=Mock(return_value=moment))):
+                self.assertFalse((await driver.observe()).retrying)
+
+    async def test_a_non_json_bootstrap_reply_is_a_temporary_outage(self):
+        class Response:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_exc):
+                return False
+
+            def read(self, _limit):
+                return b"<html>maintenance</html>"
+
+        account = {"host": "https://pangolin.example", "sessionToken": "t", "orgId": "o",
+                   "olmCredentials": {"id": "i", "secret": "s"}}
+        opener = Mock(open=Mock(return_value=Response()))
+        with (
+            patch("tunnelboard_tunnel_pangolin.driver._load_active_account", return_value=account),
+            patch("tunnelboard_tunnel_pangolin.driver.urllib.request.build_opener", return_value=opener),
+        ):
+            with self.assertRaises(ServerUnavailable):
+                await plugin()._bootstrap_endpoints()
 
     async def test_rejected_or_invalid_recovery_stops_without_opening_a_login(self):
         for failure, code in (
@@ -557,7 +615,8 @@ class RecoveryTest(unittest.IsolatedAsyncioTestCase):
         driver._protect_session_files = Mock()
         driver._bootstrap_endpoints = AsyncMock(side_effect=ServerUnavailable())
         state = await driver.observe()
-        self.assertTrue(state.retrying)
+        self.assertFalse(state.retrying)
+        self.assertIs(state.state, TunnelState.CONNECTING)
         self.assertTrue(driver._session_available)
         self.assertIsNone(state.challenge)
         self.assertIsNotNone(driver._retry_at)
