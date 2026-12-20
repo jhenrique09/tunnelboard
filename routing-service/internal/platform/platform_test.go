@@ -60,3 +60,63 @@ func TestReadMarkerRequiresCurrentProtocolAndRegularFile(t *testing.T) {
 		t.Fatal("symlinked marker was accepted")
 	}
 }
+
+func TestWindowsOwnerSessionZeroIsRefusedAndNeverMatches(t *testing.T) {
+	if err := ValidateWindowsOwnerSession(0); err == nil {
+		t.Fatal("session 0 must be refused as the installation owner session")
+	}
+	if err := ValidateWindowsOwnerSession(1); err != nil {
+		t.Fatalf("an interactive session must be accepted: %v", err)
+	}
+	cases := []struct {
+		owner, client uint32
+		allowed       bool
+	}{
+		{owner: 2, client: 2, allowed: true},
+		{owner: 2, client: 3, allowed: false},
+		// A legacy marker without a session no longer disables the check.
+		{owner: 0, client: 0, allowed: false},
+		{owner: 0, client: 2, allowed: false},
+	}
+	for _, item := range cases {
+		if got := WindowsPipeSessionAllowed(item.owner, item.client); got != item.allowed {
+			t.Fatalf("WindowsPipeSessionAllowed(%d, %d) = %v", item.owner, item.client, got)
+		}
+	}
+}
+
+func TestUninstallRemovesOnlyEmptyProductDirectories(t *testing.T) {
+	root := t.TempDir()
+	logs := filepath.Join(root, "logs")
+	bin := filepath.Join(root, "libexec")
+	kept := filepath.Join(root, "shared")
+	for _, directory := range []string{logs, bin, kept} {
+		if err := os.MkdirAll(directory, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	layout := Layout{SingBoxLog: filepath.Join(logs, "sing-box.log"), ServiceLog: filepath.Join(logs, "routing-service.log")}
+	for _, path := range uninstalledLogs(layout) {
+		if err := os.WriteFile(path, []byte("log"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := len(uninstalledLogs(layout)); got != 4 {
+		t.Fatalf("expected both logs and their previous generations, got %d", got)
+	}
+	if err := os.WriteFile(filepath.Join(kept, "other"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	removeEmptyDirectories(logs, bin, kept, filepath.Join(root, "missing"))
+	for _, directory := range []string{logs, bin} {
+		if _, err := os.Lstat(directory); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("empty product directory %s was not removed: %v", directory, err)
+		}
+	}
+	if _, err := os.Lstat(filepath.Join(kept, "other")); err != nil {
+		t.Fatalf("a non-empty directory must stay with its content: %v", err)
+	}
+}

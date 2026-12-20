@@ -312,11 +312,22 @@ class ManagementClient:
         while True:
             try:
                 raw = await reader.readline()
+            except ValueError:
+                # `readline` reports a line over the stream limit as ValueError
+                # and discards it. It is a log line, not state; keep reading.
+                continue
             except (asyncio.IncompleteReadError, asyncio.LimitOverrunError, OSError):
                 return
             if not raw:
                 return
-            await self._handle(raw.decode("utf-8", "replace").strip()[:MAX_LINE])
+            try:
+                await self._handle(raw.decode("utf-8", "replace").strip()[:MAX_LINE])
+            except asyncio.CancelledError:
+                raise
+            except Exception as error:  # noqa: BLE001 - keep tracking state
+                # A failed answer must not stop `>STATE:` and `>PASSWORD:` from
+                # being read; the plugin sees the consequence on its next cycle.
+                self._log(f"management notice handling failed: {redact_line(str(error))}")
 
     async def _handle(self, line: str) -> None:
         if not line:

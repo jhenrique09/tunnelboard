@@ -24,9 +24,11 @@ from .destination_diagnostics import (
     DefaultConnectionInspector,
     DefaultHostProbe,
     DefaultInstalledRouteInspector,
+    DefaultSocksProbe,
     DestinationSpec,
     HostProbe,
     ObservedPathInspector,
+    SocksProbe,
 )
 from .errors import TunnelBoardError
 
@@ -163,8 +165,20 @@ class ServiceProbeService:
         timeout: float = 4.0,
         clock: Callable[[], float] = time.monotonic,
         utc_clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+        socks: SocksProbe | None = None,
+        correlation_attempts: int = 4,
+        correlation_interval: float = 0.25,
+        sleep: Callable[[float], None] = time.sleep,
     ) -> None:
         self.provider_inspector = provider_inspector
+        # The host TUN completes a TCP handshake for any sniff-routed name before
+        # the tunnel has reached the destination, so the host connect alone does
+        # not prove the service accepts. A connect through the owner's SOCKS5
+        # endpoint does.
+        self.socks = socks or DefaultSocksProbe()
+        self.correlation_attempts = max(1, correlation_attempts)
+        self.correlation_interval = correlation_interval
+        self.sleep = sleep
         self.installed_routes = installed_routes
         self.connection_inspector = connection_inspector
         self.host = host_probe
@@ -224,6 +238,11 @@ class ServiceProbeService:
                 return finish("unavailable", "host_dns_failed")
         self._check(cancellation)
         try:
+            self.socks.tcp(client, service.host, service.port, self.timeout)
+        except Exception as error:
+            return finish("unavailable", _tcp_category(error))
+        self._check(cancellation)
+        try:
             previous = self.observed_path.snapshot(settings, self.timeout)
         except (OSError, TunnelBoardError, TimeoutError):
             previous = frozenset()
@@ -235,15 +254,7 @@ class ServiceProbeService:
         try:
             connection = self.host.tcp(service.host, service.port, self.timeout)
         except Exception as error:
-            cause = error.__cause__ or error
-            category = (
-                "tcp_refused"
-                if isinstance(cause, ConnectionRefusedError)
-                else "tcp_timeout"
-                if isinstance(cause, (TimeoutError, socket.timeout))
-                else "tcp_failed"
-            )
-            return finish("unavailable", category)
+            return finish("unavailable", _tcp_category(error))
         try:
             self._check(cancellation)
             if not controller_ready:
@@ -256,14 +267,21 @@ class ServiceProbeService:
                 service.address,
             )
             try:
-                path = self.observed_path.correlate(
-                    settings,
-                    destination,
-                    client.tag,
-                    previous,
-                    tcp_started_at,
-                    self.timeout,
-                )
+                # The controller can list a connection shortly after it opens.
+                for attempt in range(self.correlation_attempts):
+                    if attempt:
+                        self._check(cancellation)
+                        self.sleep(self.correlation_interval)
+                    path = self.observed_path.correlate(
+                        settings,
+                        destination,
+                        client.tag,
+                        previous,
+                        tcp_started_at,
+                        self.timeout,
+                    )
+                    if path.state != "missing":
+                        break
             except (OSError, TunnelBoardError, TimeoutError):
                 return finish("unavailable", "path_unverified", None)
             if path.state != "matched":
@@ -276,6 +294,15 @@ class ServiceProbeService:
     def _check(cancelled: threading.Event) -> None:
         if cancelled.is_set():
             raise TunnelBoardError("Service probe was cancelled")
+
+
+def _tcp_category(error: BaseException) -> str:
+    cause = error.__cause__ or error
+    if isinstance(cause, ConnectionRefusedError):
+        return "tcp_refused"
+    if isinstance(cause, (TimeoutError, socket.timeout)):
+        return "tcp_timeout"
+    return "tcp_failed"
 
 
 def _is_ip(host: str) -> bool:

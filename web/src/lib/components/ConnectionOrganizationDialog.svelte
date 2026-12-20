@@ -3,7 +3,7 @@
   import { t } from '#lib/i18n.ts';
   import type { VpnSummary } from '#lib/api/types.ts';
   import { canonicalGroupName, normalizeGroupName } from '#lib/connectionGroups.ts';
-  import { dialogFocus } from '#lib/dialogFocus.ts';
+  import { dialogEscape, dialogFocus } from '#lib/dialogFocus.ts';
 
   let { vpn, groups, busy = false, onclose, onsave }: {
     vpn: VpnSummary;
@@ -46,10 +46,8 @@
   }
 </script>
 
-<svelte:window onkeydown={(event) => event.key === 'Escape' && !busy && onclose()} />
-
 <div class="scrim" role="presentation">
-  <div class="dialog" role="dialog" {@attach dialogFocus} aria-modal="true" aria-labelledby="organization-title" tabindex="-1">
+  <div class="dialog" role="dialog" {@attach dialogFocus} {@attach dialogEscape(() => !busy && onclose())} aria-modal="true" aria-labelledby="organization-title" tabindex="-1">
     <header>
       <div>
         <h2 id="organization-title">{t('organization_edit')}</h2>

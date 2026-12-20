@@ -11,7 +11,7 @@ import secrets
 import subprocess
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, tzinfo
 from pathlib import Path
 from typing import Callable, Mapping, Sequence
@@ -22,16 +22,20 @@ from .core import (
     CONTAINER_RESOLV_CONF_NAME,
     Client,
     Settings,
+    driver_callback_ports,
     driver_state_volume_name,
+    reset_container_resolver,
     socks5_reachable,
     write_client_compose,
 )
 from .errors import TunnelBoardError
 from .localization import Message
+from .process import run
 from .images import (
     DIAGNOSTICS_IMAGE_KIND,
     ContainerIdentity,
-    expected_image_id,
+    accepted_image_ids,
+    normalize_image_id,
     identify_container,
     inspect_image_id,
     record_store,
@@ -43,6 +47,7 @@ from .runtime import (
     RuntimeAvailability,
     inspect_runtime_availability,
     resolve_runtime,
+    runtime_command_timeout,
 )
 from .tunnel import (
     TunnelAdapter,
@@ -62,6 +67,10 @@ RUNTIME_CACHE_TTL = SOCKS_PROBE_CACHE_TTL
 # How many consecutive inspections may fail before a container is called gone. One
 # failure can be a busy daemon; several in a row is an absent container.
 MISSING_TOLERANCE = 3
+# How many consecutive failed batch inspections may repeat a connection's last
+# confirmed observation before it is reported as unknown. A failed batch is not
+# evidence that a container stopped.
+FAILED_INSPECTION_TOLERANCE = 3
 COMPOSE_LOG_TIMESTAMP_RE = re.compile(
     r"^(?P<prefix>.*?\|\s*)"
     r"(?P<date>\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})"
@@ -170,6 +179,10 @@ class ContainerObservation:
     # The driver's offered-route summary: counts and a fingerprint only. None when
     # the driver did not answer or its image predates offered routes.
     offered_routes: dict[str, object] | None = None
+    # Set when the runtime could not answer for this container on this poll, so the
+    # observation is a repeat of the last confirmed one or carries no information.
+    # Nothing that acts on a connection may treat it as a confirmed state.
+    inspection_failed: bool = False
 
     @property
     def ours(self) -> bool:
@@ -205,7 +218,7 @@ def _split_inspection(document: object) -> tuple[dict, str | None, object]:
     image = document.get("image")
     return (
         state if isinstance(state, dict) else {},
-        image if isinstance(image, str) and image else None,
+        (normalize_image_id(image) or image) if isinstance(image, str) and image else None,
         document.get("labels"),
     )
 
@@ -223,6 +236,21 @@ def parse_inspection(stdout: str) -> tuple[dict, str | None, object]:
 # such object") report a name that is not there. Any other stderr line means the
 # batch itself failed rather than some names being absent.
 MISSING_CONTAINER_RE = re.compile(r"no such (?:container|object)", re.IGNORECASE)
+
+
+class ContainerInspectionError(TunnelBoardError):
+    """The runtime could not say whether a container exists or runs.
+
+    Not the same as an absent container: treating a failed inspection as
+    "absent" let startup reconciliation deactivate routing beside an active
+    container and let a removal report success.
+    """
+
+
+def container_missing(result: subprocess.CompletedProcess[str]) -> bool:
+    """Whether a failed single inspection reported only a missing container."""
+    errors = [line.strip() for line in (result.stderr or "").splitlines() if line.strip()]
+    return bool(errors) and all(MISSING_CONTAINER_RE.search(error) for error in errors)
 
 
 @dataclass(frozen=True)
@@ -294,24 +322,14 @@ def parse_batch_inspection(
 def run_command(
     arguments: Sequence[str], *, timeout: float | None = None
 ) -> subprocess.CompletedProcess[str]:
-    try:
-        return subprocess.run(
-            list(arguments),
-            check=False,
-            text=True,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            timeout=timeout,
-        )
-    except subprocess.TimeoutExpired:
-        detail = (
-            f"container runtime command timed out after {timeout:g} seconds"
-            if timeout is not None
-            else "container runtime command timed out"
-        )
-        return subprocess.CompletedProcess(arguments, 124, "", detail)
-    except OSError as error:
-        return subprocess.CompletedProcess(arguments, 127, "", str(error))
+    """Run one runtime command, bounded by what it does unless told otherwise."""
+    if timeout is None:
+        timeout = runtime_command_timeout(arguments)
+    return run(
+        arguments,
+        timeout=timeout,
+        timeout_message=f"container runtime command timed out after {timeout:g} seconds",
+    )
 
 
 class ContainerService:
@@ -324,7 +342,7 @@ class ContainerService:
         ] = prepare_runtime_configuration,
         clock: Callable[[], float] = time.monotonic,
         tunnel_adapter: TunnelAdapter | None = None,
-        release_image_ids: Mapping[str, str] | None = None,
+        release_image_ids: Mapping[str, str | tuple[str, ...]] | None = None,
     ) -> None:
         self.runner = runner
         self.runtime_resolver = runtime_resolver
@@ -345,6 +363,9 @@ class ContainerService:
         ) = None
         self._runtime_cache_generation = 0
         self._runtime_cache_lock = threading.Lock()
+        # client name -> (last confirmed batch observation, consecutive reuses)
+        self._confirmed_observations: dict[str, tuple[ContainerObservation, int]] = {}
+        self._confirmed_observations_lock = threading.Lock()
 
     def _invalidate_socks_probe(self, client: Client) -> None:
         with self._socks_probe_lock:
@@ -446,12 +467,48 @@ class ContainerService:
         if not trust.trusted:
             raise TunnelBoardError(trust.reason or "the driver image could not be verified")
 
+    def _reset_resolver_unless_running(self, settings: Settings, client: Client) -> None:
+        try:
+            running = self.is_running(settings, client)
+        except (OSError, TunnelBoardError):
+            return
+        if not running:
+            reset_container_resolver(settings, client)
+
+    def _require_free_callback_ports(self, settings: Settings, client: Client) -> None:
+        """Refuse to start beside a running connection publishing the same callback port.
+
+        The sign-in callback port is published for the container's lifetime, and
+        Entra's is fixed by its application registration, so two such connections
+        cannot run together; the runtime's own error names neither of them.
+        """
+        ports = set(driver_callback_ports(client))
+        if not ports:
+            return
+        shared = {
+            other.name: min(ports & set(driver_callback_ports(other)))
+            for other in settings.clients
+            if other.name != client.name and ports & set(driver_callback_ports(other))
+        }
+        if not shared:
+            return
+        sharing = [other for other in settings.clients if other.name in shared]
+        for name in self.running_names(settings, sharing):
+            raise TunnelBoardError(
+                f"connection {name} is running and already uses sign-in callback "
+                f"port {shared[name]}; stop it before starting {client.name}"
+            )
+
     def start(self, settings: Settings, client: Client) -> None:
         self.invalidate_runtime_cache()
         self._invalidate_socks_probe(client)
         self._require_trusted_image(settings, client)
+        self._require_free_callback_ports(settings, client)
+        self._reset_resolver_unless_running(settings, client)
         self.profile_preparer(settings, client)
-        self._compose_action(settings, client, ["up", "--detach", "--remove-orphans"])
+        self._compose_action(
+            settings, client, lambda runtime: runtime.compose_up_arguments()
+        )
 
     def stop(self, settings: Settings, client: Client) -> None:
         self.invalidate_runtime_cache()
@@ -463,17 +520,23 @@ class ContainerService:
         self.invalidate_runtime_cache()
         self._invalidate_socks_probe(client)
         self._require_trusted_image(settings, client)
+        self._require_free_callback_ports(settings, client)
+        # The container is recreated: whatever DNS the old one wrote is stale.
+        reset_container_resolver(settings, client)
         self.profile_preparer(settings, client)
         # Recreating the driver replaces the network namespace they joined.
         self.remove_diagnostic_containers(settings, client)
         self._compose_action(
             settings,
             client,
-            ["up", "--detach", "--remove-orphans", "--force-recreate"],
+            lambda runtime: runtime.compose_up_arguments(recreate=True),
         )
 
     def _compose_command(
-        self, settings: Settings, client: Client, action: list[str]
+        self,
+        settings: Settings,
+        client: Client,
+        action: Sequence[str] | Callable[[RuntimeAdapter], Sequence[str]],
     ) -> list[str]:
         """Render the Compose file, then the command that acts on it.
 
@@ -484,11 +547,14 @@ class ContainerService:
         command = runtime.compose_command(
             f"tunnelboard-{client.name}", write_client_compose(settings, client)
         )
-        command.extend(action)
+        command.extend(action(runtime) if callable(action) else action)
         return command
 
     def _compose_action(
-        self, settings: Settings, client: Client, action: list[str]
+        self,
+        settings: Settings,
+        client: Client,
+        action: Sequence[str] | Callable[[RuntimeAdapter], Sequence[str]],
     ) -> None:
         result = self.runner(self._compose_command(settings, client, action))
         if result.returncode != 0:
@@ -531,17 +597,25 @@ class ContainerService:
                 health = last_state.get("Health")
                 health_status = health.get("Status") if isinstance(health, dict) else None
                 running = last_state.get("Running") is True
-                if (
-                    running
-                    and health_status in {None, "healthy"}
-                    and self._socks_reachable(client, bypass_cache=True)
-                ):
-                    return last_state
                 if running:
-                    driver_status = self.tunnels.status(settings, client)
+                    # The driver reports its own health conjunction as soon as it
+                    # holds; the runtime's health probe repeats the same check only
+                    # every ten seconds. Missing health data proves nothing.
+                    driver_status = self.tunnels.status(
+                        settings, client, runtime=runtime
+                    )
                     driver = driver_status.observation
                     if driver is not None and driver.state is TunnelState.FAILED:
                         raise DriverReportedFailure(driver)
+                    driver_healthy = (
+                        driver is not None
+                        and driver.state is TunnelState.CONNECTED
+                        and driver.killswitch_active is True
+                    )
+                    if (
+                        driver_healthy or health_status == "healthy"
+                    ) and self._socks_reachable(client, bypass_cache=True):
+                        return last_state
                 if last_state.get("Status") == "restarting":
                     restart_result = self.runner(
                         runtime.restart_count_command(f"tunnelboard-{client.name}")
@@ -590,46 +664,83 @@ class ContainerService:
     ) -> ContainerIdentity:
         """Decide whether the container with this client's name is ours."""
         name = f"tunnelboard-{client.name}"
-        result = self.runner(runtime.inspect_command(name))
-        if result.returncode != 0:
+        result = self._inspect_named(runtime, name)
+        if result is None:
             return ContainerIdentity(name, "missing")
         _state, image_id, labels = parse_inspection(result.stdout)
-        expected = expected_image_id(
+        expected = accepted_image_ids(
             client.driver,
             record_store(settings.source.parent),
             self.release_image_ids,
         )
         return identify_container(name, labels, image_id, expected)
 
-    def is_running(self, settings: Settings, client: Client) -> bool:
-        runtime = self.runtime_resolver(settings.container_runtime)
-        result = self.runner(runtime.inspect_command(f"tunnelboard-{client.name}"))
-        if result.returncode != 0:
+    def _inspect_named(
+        self, runtime: RuntimeAdapter, name: str
+    ) -> subprocess.CompletedProcess[str] | None:
+        """Inspect one container: its result, None when absent, or an error."""
+        result = self.runner(runtime.inspect_command(name))
+        if result.returncode == 0:
+            return result
+        if container_missing(result):
+            return None
+        self.invalidate_runtime_cache()
+        detail = (result.stderr or result.stdout or "").strip()
+        raise ContainerInspectionError(
+            f"the container runtime could not inspect {name}"
+            + (f": {detail}" if detail else "")
+        )
+
+    def is_running(
+        self,
+        settings: Settings,
+        client: Client,
+        runtime: RuntimeAdapter | None = None,
+    ) -> bool:
+        """Whether the container runs; raises when the runtime cannot tell."""
+        runtime = runtime or self.runtime_resolver(settings.container_runtime)
+        result = self._inspect_named(runtime, f"tunnelboard-{client.name}")
+        if result is None:
             return False
         state, _image, _labels = parse_inspection(result.stdout)
         return state.get("Running") is True
 
-    def stop_named(self, settings: Settings, client: Client) -> None:
-        """Stop the exact configured name without trusting its image contents.
+    def running_names(
+        self, settings: Settings, clients: Sequence[Client] | None = None
+    ) -> tuple[str, ...]:
+        """Names of the selected connections whose containers run, in one call.
 
-        This intentionally supports containers left on an older or locally modified
-        driver image. It never enters the container or sends it credentials; those
-        operations retain their stricter image and Compose-project identity checks.
+        Raises like `is_running` when the runtime cannot answer: a failed
+        inspection is never read as "nothing is running".
         """
-
-        self.invalidate_runtime_cache()
-        self._invalidate_socks_probe(client)
-        self.remove_diagnostic_containers(settings, client)
+        selected = tuple(settings.clients if clients is None else clients)
+        if not selected:
+            return ()
         runtime = self.runtime_resolver(settings.container_runtime)
-        name = f"tunnelboard-{client.name}"
-        result = self.runner(runtime.stop_command(name))
-        if result.returncode != 0:
-            raise TunnelBoardError(
-                (result.stderr or result.stdout or f"could not stop {name}").strip()
+        names = {f"tunnelboard-{client.name}": client for client in selected}
+        result = self.runner(runtime.inspect_many_command(tuple(names)))
+        batch = parse_batch_inspection(result, tuple(names))
+        if batch.failed:
+            self.invalidate_runtime_cache()
+            detail = (result.stderr or result.stdout or "").strip()
+            raise ContainerInspectionError(
+                "the container runtime could not inspect the VPN containers"
+                + (f": {detail}" if detail else "")
             )
+        running: list[str] = []
+        for name, client in names.items():
+            inspected = batch.containers.get(name)
+            if inspected is not None and inspected.state.get("Running") is True:
+                running.append(client.name)
+        return tuple(running)
 
     def stop_named_many(self, settings: Settings, clients: Sequence[Client]) -> None:
-        """Stop configured container names together without inspecting their images."""
+        """Stop configured container names together without inspecting their images.
+
+        This intentionally supports containers left on an older or locally modified
+        driver image. It never enters the containers or sends them credentials; those
+        operations retain their stricter image and Compose-project identity checks.
+        """
 
         selected = tuple(clients)
         if not selected:
@@ -665,7 +776,10 @@ class ContainerService:
             for name in tuple(remaining):
                 result = self.runner(runtime.inspect_command(f"tunnelboard-{name}"))
                 if result.returncode != 0:
-                    remaining.discard(name)
+                    # Only an absent container is stopped; a failed inspection
+                    # keeps it in the set until the runtime can answer.
+                    if container_missing(result):
+                        remaining.discard(name)
                     continue
                 state, _image, _labels = parse_inspection(result.stdout)
                 if state and state.get("Running") is not True:
@@ -692,13 +806,13 @@ class ContainerService:
 
         reference = diagnostics_image_reference()
         if self.release_image_ids is not None:
-            expected = expected_image_id(
+            expected = accepted_image_ids(
                 DIAGNOSTICS_IMAGE_KIND,
                 record_store(settings.source.parent),
                 self.release_image_ids,
             )
             present = inspect_image_id(runtime, self.runner, reference)
-            image_id = expected if expected is not None and present == expected else None
+            image_id = present if present is not None and present in expected else None
         else:
             trust = verify(
                 DIAGNOSTICS_IMAGE_KIND,
@@ -743,7 +857,7 @@ class ContainerService:
         unless the diagnostics image passes the same verification as a driver image.
         """
         runtime = self.runtime_resolver(settings.container_runtime)
-        if not self.is_running(settings, client):
+        if not self.is_running(settings, client, runtime):
             raise TunnelBoardError(
                 "diagnostics are available only while the container is running"
             )
@@ -932,7 +1046,7 @@ class ContainerService:
                 "unknown", None, False, None, 0, "runtime returned invalid state",
                 driver=client.driver,
             )
-        expected = expected_image_id(
+        expected = accepted_image_ids(
             client.driver,
             record_store(settings.source.parent),
             self.release_image_ids,
@@ -946,17 +1060,22 @@ class ContainerService:
             # left on a previous image, which is the everyday case. What is true of all
             # of them is that we cannot establish it is the one we started, which is
             # the same word the image side of this check already uses.
+            running = state.get("Running") is True
             return ContainerObservation(
                 "untrusted",
                 None,
-                False,
+                # Only a loopback connect, never an exec: whether an older image
+                # still serves its endpoint decides whether its routes are parked.
+                running
+                and identity.state == "foreign_image"
+                and self._socks_reachable(client),
                 None,
                 0,
                 identity.reason,
                 driver=client.driver,
                 identity=identity.state,
                 identity_reason=identity.reason,
-                container_running=state.get("Running") is True,
+                container_running=running,
             )
         health_value = state.get("Health")
         health = health_value.get("Status") if isinstance(health_value, dict) else None
@@ -995,7 +1114,9 @@ class ContainerService:
             container_running=running,
         )
         if running:
-            observation = self._with_driver_status(settings, client, observation)
+            observation = self._with_driver_status(
+                settings, client, observation, runtime
+            )
         return observation
 
     def _with_driver_status(
@@ -1003,6 +1124,7 @@ class ContainerService:
         settings: Settings,
         client: Client,
         observation: ContainerObservation,
+        runtime: RuntimeAdapter | None = None,
     ) -> ContainerObservation:
         """Overlay what the driver reports about itself.
 
@@ -1011,7 +1133,12 @@ class ContainerService:
         a sign-in is pending are things only the driver knows, and they are the
         difference between "running" and "healthy".
         """
-        status = self.tunnels.status(settings, client)
+        # The inspection that produced `observation` resolved the runtime and
+        # identified this container as ours a moment ago; repeating both before the
+        # read-only status command cost five runtime processes per connection.
+        status = self.tunnels.status(
+            settings, client, runtime=runtime, identified=runtime is not None
+        )
         if status.observation is None:
             return observation
         driver = status.observation
@@ -1081,7 +1208,11 @@ class ContainerService:
         observations: dict[str, ContainerObservation] = {}
         for name, client in names.items():
             if name not in batch.containers:
-                observations[client.name] = self._missing_observation(client)
+                observations[client.name] = (
+                    self._unconfirmed_observation(client)
+                    if batch.failed
+                    else self._missing_observation(client)
+                )
                 continue
             inspected = batch.containers[name]
             if inspected is None:
@@ -1099,4 +1230,37 @@ class ContainerService:
                 inspected.labels,
                 inspected.restart_count,
             )
+        with self._confirmed_observations_lock:
+            for name, observation in observations.items():
+                if not observation.inspection_failed:
+                    self._confirmed_observations[name] = (observation, 0)
+            for name in tuple(self._confirmed_observations):
+                if name not in observations:
+                    del self._confirmed_observations[name]
         return observations
+
+    def _unconfirmed_observation(self, client: Client) -> ContainerObservation:
+        """What to report for a connection a failed batch inspection did not cover.
+
+        A failed batch says nothing about the container: reporting it as missing
+        published false "stopped" transitions, reset uptime, discarded pending
+        credential saves and parked healthy connections. The last confirmed
+        observation is repeated, marked as unconfirmed, for a bounded number of
+        polls; after that, or with nothing to repeat, the state is unknown.
+        """
+        with self._confirmed_observations_lock:
+            confirmed = self._confirmed_observations.get(client.name)
+            if confirmed is not None and confirmed[1] < FAILED_INSPECTION_TOLERANCE:
+                self._confirmed_observations[client.name] = (confirmed[0], confirmed[1] + 1)
+                return replace(confirmed[0], inspection_failed=True)
+        return ContainerObservation(
+            "unknown",
+            None,
+            False,
+            None,
+            0,
+            "the container runtime could not inspect this container",
+            driver=client.driver,
+            identity="unknown",
+            inspection_failed=True,
+        )

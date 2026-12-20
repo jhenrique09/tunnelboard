@@ -49,8 +49,10 @@ from tunnelboard_tunnel_agent.management import (
     certificate_verification_failed,
 )
 from tunnelboard_tunnel_agent.plugin import (
+    InvalidResponse,
     PluginContext,
     TunnelPlugin,
+    UnsupportedProfile,
     VendorState,
     new_challenge_id,
 )
@@ -58,6 +60,7 @@ from tunnelboard_tunnel_agent.supervise import SupervisedProcess
 from tunnelboard_tunnel_agent.recovery import SessionRecovery
 from tunnelboard_tunnel_contract import (
     CONFIG_MOUNT,
+    ENDPOINT_ROLE_IDENTITY,
     RUNTIME_DIRECTORY,
     AuthMethod,
     Challenge,
@@ -77,6 +80,8 @@ from .entra import (
     EntraError,
     PkceExchange,
     Tokens,
+    pinned_connect,
+    pinned_opener,
 )
 
 
@@ -91,6 +96,9 @@ MANAGEMENT_SOCKET = f"{RUNTIME_DIRECTORY}/management.sock"
 # truncated silently and rejected by the gateway for no visible reason.
 MAX_PASSWORD_BYTES = 8191
 SIGN_IN_EXPIRY = 180
+# One renewal attempt, end to end. urllib's timeout applies per connection
+# attempt and per address, so on its own a renewal could take minutes.
+RENEWAL_TIMEOUT = 45.0
 REDIRECT_BODY = SUCCESS_CALLBACK_BODY
 REDIRECT_FAILED = callback_body("failed")
 # A code that belongs to a different request is not a missing code, and saying it is
@@ -123,12 +131,21 @@ class AzurePlugin(TunnelPlugin):
         # being opened cannot be allowed to break the sign-in in progress. But the
         # operator clicked something and nothing happened, so it has to be said.
         self._stale_redirect = False
-        self._clock = time.monotonic
+        # Token lifetimes are wall-clock instants; a monotonic clock stops while
+        # some hosts sleep and would keep an expired token looking fresh.
+        self._clock = time.time
         self._recovery = SessionRecovery()
         self._password_requested = False
         self._refresh_retry_at = 0.0
         self._refresh_retry_delay = 5.0
         self._refresh_lock = asyncio.Lock()
+        self._renewal: asyncio.Task[None] | None = None
+        # One forced refresh per connection when the gateway rejects a token the
+        # driver still believed valid (revoked, or the clock was wrong).
+        self._force_refresh = False
+        self._forced_refresh_used = False
+        # How a pinned Entra request dials one address; replaced in tests.
+        self._connector = pinned_connect
 
     # ------------------------------------------------------------- validation
 
@@ -147,13 +164,46 @@ class AzurePlugin(TunnelPlugin):
         try:
             self._profile = profiles.parse(raw)
         except profiles.ProfileError as error:
-            raise ValueError(str(error)) from error
-        self._entra = EntraClient(
-            self._profile.token_endpoint, self._profile.scope, clock=self._clock
-        )
+            raise UnsupportedProfile(str(error)) from error
+        self._entra = self._entra_client(self._profile)
         # Declared before the policy is rendered, so the inbound hole for the
         # sign-in redirect is in the very first ruleset rather than added later.
         self.context.request_inbound_port(REDIRECT_PORT)
+
+    def _entra_client(self, profile: profiles.AzureProfile) -> EntraClient:
+        """Reach Entra through the addresses the host approved, when it named them.
+
+        The kill switch admits only addresses resolved before the container started;
+        a name resolved again here, after Entra's addresses moved, would point at a
+        hole that does not exist. A host older than the endpoint role names none,
+        and then the token endpoint is resolved by name as before.
+        """
+        endpoint = profile.token_endpoint
+        port = urllib.parse.urlsplit(endpoint).port or 443
+        addresses = tuple(
+            dict.fromkeys(
+                item.address
+                for item in self.context.config.endpoints
+                if item.role == ENDPOINT_ROLE_IDENTITY
+                and item.protocol == "tcp"
+                and item.port == port
+            )
+        )
+        if not addresses:
+            self.context.log(
+                "the host named no approved Entra addresses; resolving the token "
+                "endpoint by name"
+            )
+            return EntraClient(endpoint, profile.scope, clock=self._clock)
+        self.context.log(
+            f"Entra is reached through {len(addresses)} approved address(es)"
+        )
+        return EntraClient(
+            endpoint,
+            profile.scope,
+            opener=pinned_opener(endpoint, addresses, connector=self._connector),
+            clock=self._clock,
+        )
 
     def _read_profile(self) -> str:
         path = Path(CONFIG_MOUNT) / str(self.context.config.require_option("profile"))
@@ -294,12 +344,14 @@ class AzurePlugin(TunnelPlugin):
         if management is not None:
             if management.fatal:
                 return self._fail(ErrorCode.TUNNEL_SETUP_FAILED, management.fatal)
-            if management.auth_failed:
+            if management.auth_failed and self._gateway_rejection_is_final(management):
                 return self._fail(
                     ErrorCode.CREDENTIALS_REJECTED,
                     "the gateway rejected the Entra token",
                 )
-        await self._renew_if_expiring()
+        # In the background: supervision, and the kill-switch check it starts
+        # with, must not wait on Entra.
+        self._schedule_renewal()
         if self._failure is not None:
             code, message = self._failure
             return VendorState(TunnelState.FAILED, error_code=code, message_code=f"driver.error.{code.value}")
@@ -314,6 +366,7 @@ class AzurePlugin(TunnelPlugin):
         interface = find_interface(TUN_PREFIXES)
         if interface is not None and management is not None and management.connected:
             self._challenge = None
+            self._forced_refresh_used = False
             return VendorState(TunnelState.CONNECTED, interface, message_code="driver.state.connected")
         return VendorState(
             TunnelState.CONNECTING,
@@ -387,12 +440,45 @@ class AzurePlugin(TunnelPlugin):
             # The only other realms are a private key and an HTTP proxy, and this
             # profile configures neither.
             return
+        management = self._management
+        if (
+            management is not None and management.auth_failed
+            and self._gateway_rejection_is_final(management)
+        ):
+            self._failure = (
+                ErrorCode.CREDENTIALS_REJECTED, "the gateway rejected the Entra token"
+            )
+            return
         self._password_requested = True
-        await self._renew_if_expiring()
+        # The current token answers now while it is still valid; a renewal that
+        # is due runs in the background and answers once it completes, so the
+        # management read loop keeps reading meanwhile.
+        self._schedule_renewal()
         await self._send_pending_password()
 
+    def _gateway_rejection_is_final(self, management) -> bool:
+        """Consume a gateway rejection; only the second in a row is final.
+
+        The first one may be a token revoked early or judged against a skewed
+        clock, so it buys exactly one forced refresh. The rejected token is never
+        sent again.
+        """
+        if self._forced_refresh_used or self._process is None or not self._process.running:
+            # A client that is gone cannot be asked again, and a second rejection
+            # means the gateway refuses this sign-in, not one stale token.
+            return True
+        management.auth_failed = False
+        self._forced_refresh_used = True
+        self._force_refresh = True
+        self.context.log("the gateway rejected the Entra token; refreshing it once")
+        self._schedule_renewal()
+        return False
+
     async def _send_pending_password(self) -> None:
-        if not self._password_requested or self._failure is not None or self._recovery.stopped:
+        if (
+            not self._password_requested or self._failure is not None
+            or self._recovery.stopped or self._force_refresh
+        ):
             return
         if self._tokens is None:  # pragma: no cover - guarded by the caller
             raise ManagementError("no Entra token is available")
@@ -417,6 +503,28 @@ class AzurePlugin(TunnelPlugin):
             AUTH_REALM, self._tokens.username, self._tokens.access_token
         )
 
+    def _schedule_renewal(self) -> None:
+        tokens = self._tokens
+        if (
+            tokens is None
+            or self._failure is not None
+            or self._recovery.stopped
+            or not (self._force_refresh or tokens.expiring(self._clock()))
+            or self._clock() < self._refresh_retry_at
+            or (self._renewal is not None and not self._renewal.done())
+        ):
+            return
+        self._renewal = asyncio.create_task(self._renew_in_background())
+
+    async def _renew_in_background(self) -> None:
+        try:
+            await self._renew_if_expiring()
+            await self._send_pending_password()
+        except asyncio.CancelledError:
+            raise
+        except Exception as error:  # noqa: BLE001 - reported, then retried
+            self.context.log(f"token renewal could not complete: {error}")
+
     async def _renew_if_expiring(self) -> None:
         async with self._refresh_lock:
             await self._refresh_tokens()
@@ -425,17 +533,24 @@ class AzurePlugin(TunnelPlugin):
         tokens, entra = self._tokens, self._entra
         if (
             tokens is None or entra is None or self._failure is not None
-            or self._recovery.stopped or not tokens.expiring(self._clock())
+            or self._recovery.stopped
+            or not (self._force_refresh or tokens.expiring(self._clock()))
             or self._clock() < self._refresh_retry_at
         ):
             return
         try:
             # Blocking HTTP, so it runs off the event loop; the supervision cycle
             # and the management interface both keep running while it does.
-            refreshed = await asyncio.to_thread(entra.refresh, tokens)
+            try:
+                refreshed = await asyncio.wait_for(
+                    asyncio.to_thread(entra.refresh, tokens), RENEWAL_TIMEOUT
+                )
+            except asyncio.TimeoutError as error:
+                raise EntraError("Microsoft Entra ID did not answer in time") from error
             if self._recovery.stopped:
                 return
             self._tokens = refreshed
+            self._force_refresh = False
             self._refresh_retry_at = 0.0
             self._refresh_retry_delay = 5.0
             self.context.log("renewed the Entra token without a browser")
@@ -472,6 +587,9 @@ class AzurePlugin(TunnelPlugin):
         if self._recovery.stopped:
             return False
         self._password_requested = False
+        # A client that died never ran its `down` hook, so the resolver can still
+        # name the gateway's nameservers, unreachable without the tunnel.
+        self.context.reset_resolver()
         await self._launch()
         self.context.log("restarted the Azure tunnel with retained Entra authorization")
         return True
@@ -481,19 +599,19 @@ class AzurePlugin(TunnelPlugin):
     async def submit_auth(self, response: ChallengeResponse) -> None:
         challenge = self._challenge
         if challenge is None or challenge.id != response.challenge_id:
-            raise ValueError("there is no matching sign-in request")
-        raise ValueError(
+            raise InvalidResponse("there is no matching sign-in request")
+        raise InvalidResponse(
             "this sign-in is completed in the browser, not by submitting a value"
         )
-
-    async def cancel_auth(self, challenge_id: str) -> None:
-        self._challenge = None
-        await self.stop()
 
     # ------------------------------------------------------------------- stop
 
     async def stop(self) -> None:
         self._recovery.stop()
+        renewal, self._renewal = self._renewal, None
+        if renewal is not None and not renewal.done():
+            renewal.cancel()
+            await asyncio.gather(renewal, return_exceptions=True)
         await self._close_redirect()
         await self._stop_client()
         # The rendered profile carries the gateway's static key, so it does not

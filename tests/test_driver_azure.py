@@ -13,13 +13,18 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import io
+import os
 import shutil
+import ssl
 import tempfile
+import time
 import json
 import sys
 import unittest
 import urllib.error
 import urllib.parse
+import urllib.request
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
@@ -40,9 +45,11 @@ from tunnelboard_tunnel_agent.management import (  # noqa: E402
     quote,
 )
 from tunnelboard_tunnel_contract import (  # noqa: E402
+    ENDPOINT_ROLE_IDENTITY,
     AuthMethod,
     ChallengeResponse,
     DriverConfig,
+    Endpoint,
 )
 
 
@@ -342,6 +349,21 @@ class TokenLifecycleTest(unittest.TestCase):
         self.assertEqual(self.requests[0]["grant_type"], "authorization_code")
         self.assertEqual(tokens.username, "ana@example.com")
 
+    def test_the_token_expiry_follows_its_own_exp_claim(self):
+        # A monotonic clock stops while some VMs sleep with their host; the
+        # token's own wall-clock expiry does not.
+        self.payload["access_token"] = token_for(upn="ana@example.com", exp=int(self.now) + 600)
+        tokens = self.client().redeem(entra.PkceExchange(), "code")
+        self.assertEqual(tokens.expires_at, self.now + 600)
+
+    def test_the_driver_measures_token_life_on_the_wall_clock(self):
+        import time
+
+        self.assertIs(plugin()._clock, time.time)
+        self.assertIs(
+            entra.EntraClient.__init__.__kwdefaults__["clock"], time.time
+        )
+
     def test_a_token_is_renewed_before_it_expires_not_after(self):
         # A renegotiation answered with an expired token drops the tunnel, and looks
         # from the gateway exactly like a wrong one.
@@ -515,6 +537,258 @@ class ManagementProtocolTest(unittest.IsolatedAsyncioTestCase):
         await management._handle(">FATAL:Cannot resolve host address password=hunter2")
         self.assertIsNotNone(management.fatal)
         self.assertNotIn("hunter2", management.fatal)
+
+
+TOKEN_URL = f"{TENANT}/oauth2/v2.0/token"
+IDENTITY_HOST = "login.microsoftonline.com"
+
+
+class FakeTlsSocket:
+    """A connected TLS socket that answers one HTTP request from memory."""
+
+    def __init__(self, response: bytes) -> None:
+        self.sent = b""
+        self._response = response
+        self.closed = False
+
+    def sendall(self, data: bytes) -> None:
+        self.sent += data
+
+    def makefile(self, _mode: str, *_args, **_kwargs):
+        return io.BytesIO(self._response)
+
+    def settimeout(self, _timeout) -> None:
+        return None
+
+    def close(self) -> None:
+        self.closed = True
+
+
+class FakeRawSocket:
+    def __init__(self) -> None:
+        self.timeouts: list[float] = []
+        self.closed = False
+
+    def settimeout(self, timeout) -> None:
+        self.timeouts.append(timeout)
+
+    def close(self) -> None:
+        self.closed = True
+
+
+class FakeTlsContext:
+    """Records the name TLS was asked to verify; answers like a real handshake."""
+
+    verify_mode = ssl.CERT_REQUIRED
+    check_hostname = True
+
+    def __init__(self, response: bytes, failure: Exception | None = None) -> None:
+        self.server_hostnames: list[str | None] = []
+        self.sockets: list[FakeTlsSocket] = []
+        self._response = response
+        self._failure = failure
+
+    def wrap_socket(self, raw, server_hostname=None):
+        self.server_hostnames.append(server_hostname)
+        if self._failure is not None:
+            raise self._failure
+        wrapped = FakeTlsSocket(self._response)
+        self.sockets.append(wrapped)
+        return wrapped
+
+
+def http_response(payload: dict, status: str = "200 OK") -> bytes:
+    body = json.dumps(payload).encode()
+    return (
+        f"HTTP/1.1 {status}\r\nContent-Type: application/json\r\n"
+        f"Content-Length: {len(body)}\r\nConnection: close\r\n\r\n"
+    ).encode() + body
+
+
+class PinnedEntraTest(unittest.TestCase):
+    """Entra is reached at host-approved addresses, never at a fresh lookup."""
+
+    def setUp(self) -> None:
+        self.dialled: list[tuple[tuple[str, int], float]] = []
+        self.refuse: set[str] = set()
+        self.tls = FakeTlsContext(
+            http_response(
+                {
+                    "access_token": token_for(upn="ana@example.com"),
+                    "refresh_token": "refresh-2",
+                    "expires_in": 3600,
+                }
+            )
+        )
+
+    def connector(self, address, timeout):
+        self.dialled.append((address, timeout))
+        if address[0] in self.refuse:
+            raise ConnectionRefusedError("refused")
+        return FakeRawSocket()
+
+    def client(self, addresses=("203.0.113.8", "203.0.113.9"), **options):
+        return entra.EntraClient(
+            TOKEN_URL,
+            f"{AUDIENCE}/.default",
+            opener=entra.pinned_opener(
+                TOKEN_URL,
+                addresses,
+                connector=self.connector,
+                tls=self.tls,
+                **options,
+            ),
+        )
+
+    def tokens(self) -> entra.Tokens:
+        return entra.Tokens("old", "refresh-1", 0.0, "ana@example.com")
+
+    def test_the_approved_address_is_dialled_with_the_real_name_for_tls_and_host(self):
+        renewed = self.client().refresh(self.tokens())
+
+        self.assertEqual(renewed.refresh_token, "refresh-2")
+        self.assertEqual([address for address, _ in self.dialled], [("203.0.113.8", 443)])
+        # SNI and certificate verification use the name, not the address.
+        self.assertEqual(self.tls.server_hostnames, [IDENTITY_HOST])
+        request = self.tls.sockets[0].sent.decode("latin-1")
+        self.assertTrue(
+            request.startswith("POST /00000000-1111-2222-3333-444444444444/oauth2/v2.0/token ")
+        )
+        self.assertIn(f"\r\nHost: {IDENTITY_HOST}\r\n", request)
+
+    def test_each_approved_address_is_tried_in_turn(self):
+        self.refuse = {"203.0.113.8"}
+        self.client().refresh(self.tokens())
+        self.assertEqual(
+            [address for address, _ in self.dialled],
+            [("203.0.113.8", 443), ("203.0.113.9", 443)],
+        )
+
+    def test_no_answering_address_is_a_transient_failure(self):
+        self.refuse = {"203.0.113.8", "203.0.113.9"}
+        with self.assertRaises(entra.EntraError) as raised:
+            self.client().refresh(self.tokens())
+        self.assertNotIsInstance(raised.exception, entra.EntraAuthError)
+        self.assertNotIsInstance(raised.exception, entra.EntraCertificateError)
+        self.assertEqual(len(self.dialled), 2)
+
+    def test_one_attempt_never_outlasts_the_shared_budget(self):
+        def slow(address, timeout):
+            self.dialled.append((address, timeout))
+            time.sleep(0.08)
+            raise TimeoutError("timed out")
+
+        client = entra.EntraClient(
+            TOKEN_URL,
+            f"{AUDIENCE}/.default",
+            opener=entra.pinned_opener(
+                TOKEN_URL, ("203.0.113.8", "203.0.113.9", "203.0.113.10"),
+                connector=slow, tls=self.tls, budget=0.05,
+            ),
+        )
+        started = time.monotonic()
+        with self.assertRaises(entra.EntraError):
+            client.refresh(self.tokens())
+        # The budget covers every address together, not each one.
+        self.assertEqual(len(self.dialled), 1)
+        self.assertLessEqual(self.dialled[0][1], 0.05)
+        self.assertLess(time.monotonic() - started, 1.0)
+
+    def test_a_certificate_that_fails_for_the_name_is_not_retried_elsewhere(self):
+        self.tls = FakeTlsContext(
+            b"", failure=ssl.SSLCertVerificationError("hostname mismatch")
+        )
+        with self.assertRaises(entra.EntraCertificateError):
+            self.client().refresh(self.tokens())
+        self.assertEqual(len(self.dialled), 1)
+
+    def test_a_refusal_is_still_read_as_a_rejected_credential(self):
+        self.tls = FakeTlsContext(
+            http_response(
+                {"error": "invalid_grant", "error_description": "AADSTS70008: expired"},
+                "400 Bad Request",
+            )
+        )
+        with self.assertRaises(entra.EntraAuthError) as raised:
+            self.client().refresh(self.tokens())
+        self.assertIn("AADSTS70008", str(raised.exception))
+
+    def test_another_host_is_refused_without_dialling(self):
+        opener = entra.pinned_opener(
+            TOKEN_URL, ("203.0.113.8",), connector=self.connector, tls=self.tls
+        )
+        request = urllib.request.Request(
+            "https://login.example.com/token", data=b"x", method="POST"
+        )
+        with self.assertRaises(urllib.error.URLError):
+            opener(request, timeout=1)
+        self.assertEqual(self.dialled, [])
+
+    def test_a_proxy_from_the_environment_is_ignored(self):
+        with patch.dict(os.environ, {"HTTPS_PROXY": "http://192.0.2.1:3128"}):
+            self.client().refresh(self.tokens())
+        self.assertEqual([address for address, _ in self.dialled], [("203.0.113.8", 443)])
+
+    def test_verification_cannot_be_turned_off(self):
+        unverified = ssl.create_default_context()
+        unverified.check_hostname = False
+        unverified.verify_mode = ssl.CERT_NONE
+        with self.assertRaises(ValueError):
+            entra.pinned_opener(TOKEN_URL, ("203.0.113.8",), tls=unverified)
+        default = ssl.create_default_context()
+        self.assertEqual(default.verify_mode, ssl.CERT_REQUIRED)
+        self.assertTrue(default.check_hostname)
+
+    def test_addresses_must_be_literal(self):
+        with self.assertRaises(ValueError):
+            entra.pinned_opener(TOKEN_URL, ("login.example.com",))
+        with self.assertRaises(ValueError):
+            entra.pinned_opener(TOKEN_URL, ())
+
+
+class DriverIdentityEndpointTest(unittest.IsolatedAsyncioTestCase):
+    """The driver uses the identity addresses the host approved, when it has them."""
+
+    async def prepared(self, endpoints, connector=None) -> AzurePlugin:
+        driver = plugin(endpoints=endpoints)
+        if connector is not None:
+            driver._connector = connector
+        with patch.object(AzurePlugin, "_read_profile", return_value=azure_xml()):
+            await driver.prepare()
+        return driver
+
+    async def test_renewal_dials_only_identity_addresses_on_the_token_port(self):
+        dialled: list[tuple[str, int]] = []
+
+        def refuse(address, _timeout):
+            dialled.append(address)
+            raise ConnectionRefusedError("refused")
+
+        driver = await self.prepared(
+            (
+                Endpoint("203.0.113.7", 443),
+                Endpoint("203.0.113.8", 443, "tcp", ENDPOINT_ROLE_IDENTITY),
+                Endpoint("203.0.113.9", 443, "tcp", ENDPOINT_ROLE_IDENTITY),
+                Endpoint("203.0.113.10", 8443, "tcp", ENDPOINT_ROLE_IDENTITY),
+            ),
+            connector=refuse,
+        )
+        assert driver._entra is not None
+        with self.assertRaises(entra.EntraError):
+            await asyncio.to_thread(
+                driver._entra.refresh,
+                entra.Tokens("old", "refresh-1", 0.0, "ana@example.com"),
+            )
+        self.assertEqual(dialled, [("203.0.113.8", 443), ("203.0.113.9", 443)])
+
+    async def test_a_host_without_the_role_keeps_name_resolution(self):
+        # An older host marks nothing as identity: renewal resolves the name, as
+        # before the role existed, rather than failing.
+        driver = await self.prepared(
+            (Endpoint("203.0.113.7", 443), Endpoint("203.0.113.8", 443))
+        )
+        assert driver._entra is not None
+        self.assertIs(driver._entra._opener, urllib.request.urlopen)
 
 
 class DriverTest(unittest.IsolatedAsyncioTestCase):

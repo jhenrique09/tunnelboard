@@ -10,7 +10,6 @@ then verified against its own content ID before any of them is recorded.
 
 from __future__ import annotations
 
-import hashlib
 import hmac
 import json
 import re
@@ -24,7 +23,8 @@ from tunnelboard_tunnel_contract import CONTRACT_VERSION
 from ._embedded_driver_catalogue import CATALOGUE, SCHEMA_VERSION
 from .app_paths import ApplicationPaths
 from .errors import TunnelBoardError
-from .images import IMAGE_ID_RE, ImageRecordStore
+from .hashing import file_sha256
+from .images import IMAGE_ID_RE, ImageRecordStore, normalize_image_id
 from .runtime import RuntimeAdapter
 
 
@@ -70,6 +70,15 @@ class EmbeddedDriverImage:
     release_version: str
     source_commit: str
     archive: EmbeddedImageArchive
+    # The configuration digest a runtime with the classic image store reports after
+    # loading the archive, when the release names it beside the manifest digest.
+    config_image_id: str | None = None
+
+    @property
+    def accepted_image_ids(self) -> tuple[str, ...]:
+        return tuple(
+            value for value in (self.image_id, self.config_image_id) if value is not None
+        )
 
     @property
     def archive_name(self) -> str:
@@ -158,6 +167,15 @@ def parse_catalogue(
         if image_id in image_ids:
             raise TunnelBoardError(f"embedded {kind} image ID repeats another image")
         image_ids.add(image_id)
+        config_image_id = raw.get("config_image_id")
+        if config_image_id is not None:
+            if not isinstance(config_image_id, str) or not IMAGE_ID_RE.fullmatch(
+                config_image_id
+            ):
+                raise TunnelBoardError(f"embedded {kind} configuration digest is invalid")
+            if config_image_id in image_ids:
+                raise TunnelBoardError(f"embedded {kind} image ID repeats another image")
+            image_ids.add(config_image_id)
         reference = _text(raw, "reference")
         if reference != f"tunnelboard/{kind}:{CONTRACT_VERSION}":
             raise TunnelBoardError(f"embedded {kind} image reference is invalid")
@@ -171,6 +189,7 @@ def parse_catalogue(
             release_version=release_version,
             source_commit=source_commit,
             archive=archive,
+            config_image_id=config_image_id,
         )
     return result
 
@@ -248,14 +267,11 @@ def verify_archive_file(
         raise TunnelBoardError("bundled driver image archive is unsafe")
     if archive.stat().st_size != expected.size:
         raise TunnelBoardError("bundled driver image archive has the wrong size")
-    digest = hashlib.sha256()
     try:
-        with archive.open("rb") as stream:
-            while chunk := stream.read(1024 * 1024):
-                digest.update(chunk)
+        actual = file_sha256(archive)
     except OSError as error:
         raise TunnelBoardError("bundled driver image archive cannot be read") from error
-    if not hmac.compare_digest(digest.hexdigest(), expected.sha256):
+    if not hmac.compare_digest(actual, expected.sha256):
         raise TunnelBoardError("bundled driver image archive failed SHA-256 verification")
     return archive
 
@@ -274,10 +290,10 @@ def runtime_image_identity(
         raise TunnelBoardError("container runtime returned invalid image metadata") from error
     if not isinstance(document, dict):
         raise TunnelBoardError("container runtime returned invalid image metadata")
-    image_id = document.get("id")
+    image_id = normalize_image_id(document.get("id"))
     operating_system = document.get("os")
     architecture = document.get("architecture")
-    if not isinstance(image_id, str) or not IMAGE_ID_RE.fullmatch(image_id):
+    if image_id is None:
         raise TunnelBoardError("container runtime returned an invalid image ID")
     if operating_system != "linux" or architecture not in {"amd64", "arm64"}:
         raise TunnelBoardError("loaded driver image has an unsupported platform")
@@ -306,18 +322,21 @@ def import_embedded_images(
     if loaded.returncode != 0:
         message = (loaded.stderr or loaded.stdout or "container runtime image load failed").strip()
         raise TunnelBoardError(message)
+    loaded_ids: dict[str, str] = {}
     for kind, entry in entries.items():
         image_id, image_platform = runtime_image_identity(runtime, runner, entry.reference)
-        if image_id != entry.image_id:
+        if image_id not in entry.accepted_image_ids:
             raise TunnelBoardError(f"loaded {kind} image ID does not match the desktop release")
         if image_platform != entry.image_platform:
             raise TunnelBoardError(
                 f"loaded {kind} image platform does not match the desktop release"
             )
+        loaded_ids[kind] = image_id
     for kind, entry in entries.items():
+        # The ID this runtime reports, which the release names among its IDs.
         store.record(
             kind,
-            entry.image_id,
+            loaded_ids[kind],
             origin="bundled_release",
             release_version=entry.release_version,
             archive_sha256=entry.archive_sha256,

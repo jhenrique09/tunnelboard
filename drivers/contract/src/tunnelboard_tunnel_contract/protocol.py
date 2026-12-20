@@ -41,7 +41,9 @@ COMMAND_STOP = "stop"
 COMMAND_ROUTES = "routes"
 
 # `health` is also the container HEALTHCHECK, so its exit codes are part of the
-# contract rather than an implementation detail.
+# contract rather than an implementation detail. It exits only with the first two:
+# Docker reserves health check status 2. The other commands use EXIT_UNAVAILABLE
+# when the driver's control socket does not answer.
 EXIT_HEALTHY = 0
 EXIT_UNHEALTHY = 1
 EXIT_UNAVAILABLE = 2

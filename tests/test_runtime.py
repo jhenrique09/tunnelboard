@@ -398,5 +398,44 @@ class BatchInspectionTestCase(unittest.TestCase):
                 self.assertEqual(batch.containers, {})
 
 
+
+class RuntimeCommandTimeoutTestCase(unittest.TestCase):
+    def test_every_status_and_lifecycle_command_is_bounded(self):
+        from tunnelboard.runtime import (
+            RUNTIME_QUERY_TIMEOUT,
+            RUNTIME_STOP_TIMEOUT,
+            runtime_command_timeout,
+        )
+
+        runtime = RuntimeAdapter("docker", "docker", "docker-engine")
+        compose = runtime.compose_command("tunnelboard-alpha", Path("compose.yaml"))
+        self.assertEqual(runtime_command_timeout(runtime.inspect_command("x")), RUNTIME_QUERY_TIMEOUT)
+        self.assertEqual(runtime_command_timeout(runtime.inspect_many_command(("x",))), RUNTIME_QUERY_TIMEOUT)
+        self.assertEqual(runtime_command_timeout(runtime.stop_command("x")), RUNTIME_STOP_TIMEOUT)
+        self.assertEqual(runtime_command_timeout(compose + ["stop"]), RUNTIME_STOP_TIMEOUT)
+        for arguments in (
+            compose + runtime.compose_up_arguments(),
+            compose + ["logs", "--tail", "5"],
+            runtime.exec_command("x", ["tunnelboard-driver", "status"], False),
+            runtime.image_inspect_command("tunnelboard/openvpn:1"),
+            runtime.restart_count_command("x"),
+        ):
+            with self.subTest(arguments=arguments):
+                self.assertIsNotNone(runtime_command_timeout(arguments))
+
+    def test_a_runtime_probe_that_never_answers_reads_as_stopped(self):
+        import subprocess
+        from unittest.mock import patch
+
+        from tunnelboard.runtime import default_runner
+
+        with patch(
+            "tunnelboard.runtime.subprocess.run",
+            side_effect=subprocess.TimeoutExpired(["docker", "version"], 15),
+        ):
+            result = default_runner(["docker", "version"])
+        self.assertEqual(result.returncode, 124)
+        self.assertIn("did not answer", result.stderr)
+
 if __name__ == "__main__":
     unittest.main()

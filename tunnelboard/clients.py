@@ -9,10 +9,13 @@ import json
 import os
 import shutil
 import tempfile
+import sys
 import threading
+import time
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Mapping
+from typing import Any, Callable, Mapping, Sequence
 
 from .core import (
     CLIENT_NAME_RE,
@@ -23,6 +26,7 @@ from .core import (
     normalize_openvpn_profile,
     normalize_group_name,
     parse_clients,
+    reserved_host_ports,
 )
 from .drivers import DriverDescriptor, driver_for, parse_authentication, resolve_driver_kind
 from .credentials import (
@@ -101,11 +105,45 @@ def _safe_bundle_filename(filename: str) -> str:
 
 def next_client_index(document: ConfigDocument) -> int:
     clients = parse_clients(document.get("clients", []))
-    used = {client.index for client in clients}
+    # A disabled entry is not parsed, but it keeps its index for when it is
+    # enabled again.
+    used = {
+        item["index"]
+        for item in document.get("clients", [])
+        if isinstance(item, dict)
+        and isinstance(item.get("index"), int)
+        and not isinstance(item.get("index"), bool)
+    }
+    sing_box = document.get("sing_box")
+    reserved = reserved_host_ports(clients)
+    if isinstance(sing_box, dict):
+        for key in ("clash_api", "unavailable_page"):
+            value = sing_box.get(key)
+            if isinstance(value, str) and value.rsplit(":", 1)[-1].isdigit():
+                reserved.add(int(value.rsplit(":", 1)[-1]))
     for index in range(1, 64001):
-        if index not in used and 1080 + index <= 65535:
+        port = 1080 + index
+        if index not in used and port <= 65535 and port not in reserved:
             return index
     raise TunnelBoardError("no client index is available")
+
+
+def _rollback(*steps: Callable[[], object]) -> None:
+    """Run every rollback step even when an earlier one fails.
+
+    A rollback that stopped at its first failure left the later steps, such as
+    restoring the previous bundle, undone. Failures are logged; the caller then
+    raises the error that caused the rollback.
+    """
+    for step in steps:
+        try:
+            step()
+        except Exception as error:
+            print(f"Connection change rollback step failed: {error}", file=sys.stderr)
+
+
+# Abandoned staging and trash entries older than this are removed at startup.
+STALE_FILE_SECONDS = 24 * 60 * 60
 
 
 class ClientFileStore:
@@ -154,15 +192,22 @@ class ClientFileStore:
         )
         staging.chmod(0o700)
         try:
-            uploaded = staging / profile_filename
-            uploaded.write_bytes(imported.profile)
-            uploaded.chmod(0o600)
             for filename, content in validated_support:
                 support_file = staging / filename
                 support_file.write_bytes(content)
                 support_file.chmod(0o600)
             output = staging / f"{imported.name}{suffix}"
-            self._store_profile(imported.descriptor, uploaded, output, staging)
+            # The upload is written outside the bundle: on a case-insensitive
+            # filesystem `Acme.ovpn` and `acme.ovpn` are the same file, and
+            # removing the upload would delete the stored profile.
+            with tempfile.TemporaryDirectory(
+                prefix=".upload-", dir=self.staging_root
+            ) as upload_directory:
+                Path(upload_directory).chmod(0o700)
+                uploaded = Path(upload_directory) / profile_filename
+                uploaded.write_bytes(imported.profile)
+                uploaded.chmod(0o600)
+                self._store_profile(imported.descriptor, uploaded, output, staging)
             output.chmod(0o600)
             return staging
         except Exception:
@@ -184,10 +229,8 @@ class ClientFileStore:
         """
         if descriptor.normalises_openvpn_profile:
             normalize_openvpn_profile(uploaded, output, staging, rewrite_paths=False)
-        elif uploaded != output:
+        else:
             shutil.copyfile(uploaded, output)
-        if uploaded != output:
-            uploaded.unlink()
         profile_gateways(descriptor, output)
 
     def _stage_without_profile(self, imported: ClientImport) -> Path:
@@ -309,6 +352,31 @@ class ClientFileStore:
             raise TunnelBoardError(f"cannot restore client directory because it exists: {name}")
         os.replace(quarantine, target)
 
+    def sweep(self, max_age: float = STALE_FILE_SECONDS) -> int:
+        """Remove abandoned staging and trash entries; returns how many went.
+
+        An interrupted import, update or generation can leave a directory behind,
+        and nothing else ever removes it. Only entries older than ``max_age`` are
+        touched, so work in progress is never swept.
+        """
+        removed = 0
+        cutoff = time.time() - max_age
+        for root in (self.staging_root, self.trash_root):
+            if root.is_symlink() or not root.is_dir():
+                continue
+            for entry in root.iterdir():
+                try:
+                    if entry.lstat().st_mtime > cutoff:
+                        continue
+                    if entry.is_dir() and not entry.is_symlink():
+                        shutil.rmtree(entry)
+                    else:
+                        entry.unlink()
+                    removed += 1
+                except OSError:
+                    continue
+        return removed
+
     def purge(self, quarantine: Path) -> None:
         if quarantine.parent.resolve() != self.trash_root.resolve():
             raise TunnelBoardError("refusing to purge an unexpected quarantine directory")
@@ -322,12 +390,49 @@ class ClientService:
         files: ClientFileStore,
         credential_store: CredentialStore,
         generator=generate,
+        running_clients: Callable[[Any], Sequence[str]] | None = None,
     ) -> None:
         self.repository = repository
         self.files = files
         self.credentials = credential_store
         self.generator = generator
+        # Names of connections whose containers run now. Generation keeps their
+        # mounted runtime files, so editing one connection never rewrites
+        # another's driver document or resolver underneath it.
+        self.running_clients = running_clients
         self._lock = threading.Lock()
+
+    def _generate(self) -> list[str]:
+        settings = load_settings(self.repository.path)
+        options: dict[str, Any] = {}
+        if self.running_clients is not None:
+            from .runtime import RuntimeUnavailableError
+
+            try:
+                preserve = tuple(self.running_clients(settings))
+            except RuntimeUnavailableError:
+                preserve = ()
+            except Exception:
+                # Cannot tell which run: keep every existing runtime directory.
+                # A connection's own runtime is written again when it starts.
+                preserve = tuple(client.name for client in settings.clients)
+            if preserve:
+                options["preserve_runtime"] = preserve
+        return self.generator(settings, skip_host_checks=True, **options)
+
+    @contextmanager
+    def _transaction(self):
+        """Hold the configuration lock, then this service's lock.
+
+        Every writer of the configuration takes the repository lock first, so
+        this order is the only one that cannot deadlock with a caller that is
+        already inside ``repository.action``. Holding it for the whole
+        read-modify-write also keeps a concurrent route or favorite edit from
+        being overwritten by a stale copy.
+        """
+        locked = getattr(self.repository, "locked", None)
+        with (locked() if callable(locked) else nullcontext()), self._lock:
+            yield
 
     def _snapshot_credential(
         self, reference: str
@@ -393,44 +498,125 @@ class ClientService:
         had none, its opaque reference: nothing generated depends on either, so it
         is safe while the connection is starting. A reference whose vault item has
         disappeared is reused, which is exactly the case this exists to repair.
+
+        The vault may wait on the operator, so it is written outside every lock;
+        only the reference is then applied to the current document.
         """
-        with self._lock:
-            original = self.repository.read()
-            candidate = json.loads(json.dumps(original))
-            entry = next(
+
+        def entry_of(document: ConfigDocument) -> dict[str, Any] | None:
+            return next(
                 (
                     item
-                    for item in candidate.get("clients", [])
+                    for item in document.get("clients", [])
                     if isinstance(item, dict) and item.get("name") == name
                 ),
                 None,
             )
-            if entry is None:
-                raise TunnelBoardError(f"unknown client: {name}")
-            reference = entry.get("credential_ref")
-            if reference is not None:
-                previous, _was_corrupt = self._snapshot_credential(reference)
-                self._replace_credential(
-                    reference, credential, previous, "while saving sign-in credentials"
-                )
-                return
-            reference = new_credential_reference()
-            entry["credential_ref"] = reference
-            parse_clients(candidate["clients"])
+
+        entry = entry_of(self.repository.read())
+        if entry is None:
+            raise TunnelBoardError(f"unknown client: {name}")
+        reference = entry.get("credential_ref")
+        if reference is not None:
+            previous, _was_corrupt = self._snapshot_credential(reference)
             self._replace_credential(
-                reference, credential, None, "while saving sign-in credentials"
+                reference, credential, previous, "while saving sign-in credentials"
             )
-            try:
-                self.repository.replace(candidate)
-            except Exception:
-                self._restore_credential(
-                    reference, None, "while saving sign-in credentials"
-                )
-                raise
+            return
+        reference = new_credential_reference()
+        self._replace_credential(
+            reference, credential, None, "while saving sign-in credentials"
+        )
+        outcome: dict[str, Any] = {}
+
+        def assign(document: ConfigDocument) -> ConfigDocument:
+            candidate = json.loads(json.dumps(document))
+            current = entry_of(candidate)
+            if current is None:
+                raise TunnelBoardError(f"unknown client: {name}")
+            existing = current.get("credential_ref")
+            if existing is not None:
+                # Another writer gave it a reference meanwhile: keep theirs.
+                outcome["existing"] = existing
+                return document
+            current["credential_ref"] = reference
+            parse_clients(candidate["clients"])
+            return candidate
+
+        try:
+            with self._transaction():
+                self.repository.mutate(assign)
+        except Exception:
+            self._restore_credential(reference, None, "while saving sign-in credentials")
+            raise
+        existing = outcome.get("existing")
+        if existing is not None:
+            self._restore_credential(reference, None, "while saving sign-in credentials")
+            previous, _was_corrupt = self._snapshot_credential(existing)
+            self._replace_credential(
+                existing, credential, previous, "while saving sign-in credentials"
+            )
 
     def create(self, imported: ClientImport) -> tuple[Client, list[str]]:
-        with self._lock:
+        with self._transaction():
             return self._create_locked(imported)
+
+    def replace_with_import(
+        self, imported: ClientImport
+    ) -> tuple[Client, list[str]]:
+        """Replace an existing connection with an imported one, as one transaction.
+
+        The new bundle and vault item are created first; the old bundle is only
+        quarantined and the old entry swapped out. If anything fails, the old
+        entry, bundle and generated tree come back and the old vault item was
+        never touched. The old material is purged only after the new connection
+        is committed; a purge failure is reported as a warning.
+        """
+        with self._transaction():
+            original = self.repository.read()
+            parsed = parse_clients(original.get("clients", []))
+            current = next((client for client in parsed if client.name == imported.name), None)
+            if current is None:
+                return self._create_locked(imported)
+            without = json.loads(json.dumps(original))
+            without["clients"] = [
+                item
+                for item in without["clients"]
+                if not (isinstance(item, dict) and item.get("name") == imported.name)
+            ]
+            parse_clients(without["clients"])
+            quarantine: Path | None = None
+            try:
+                quarantine = self.files.quarantine(imported.name)
+                self.repository.replace(without)
+                created, warnings = self._create_locked(imported)
+            except Exception as operation_error:
+                _rollback(
+                    lambda: self.repository.replace(original),
+                    lambda: quarantine is not None
+                    and quarantine.exists()
+                    and self.files.restore(imported.name, quarantine),
+                    self._generate,
+                )
+                raise operation_error
+            warnings = list(warnings)
+            if quarantine is not None:
+                try:
+                    self.files.purge(quarantine)
+                except Exception:
+                    warnings.append(
+                        f"the previous files of {imported.name} could not be removed "
+                        "from the local trash"
+                    )
+            if current.credential_ref is not None:
+                try:
+                    self.credentials.delete(current.credential_ref)
+                except Exception:
+                    warnings.append(
+                        f"the previous stored credential of {imported.name} could not "
+                        "be removed from the credential vault"
+                    )
+            return created, warnings
 
     def update_gateway(
         self,
@@ -439,7 +625,7 @@ class ClientService:
         driver_options: Mapping[str, Any],
     ) -> tuple[Client, list[str]]:
         """Update a field-configured connection without touching routes or secrets."""
-        with self._lock:
+        with self._transaction():
             original = self.repository.read()
             parsed = parse_clients(original.get("clients", []))
             current = next((client for client in parsed if client.name == name), None)
@@ -466,17 +652,13 @@ class ClientService:
 
             try:
                 self.repository.replace(candidate)
-                warnings = self.generator(
-                    load_settings(self.repository.path), skip_host_checks=True
-                )
+                warnings = self._generate()
             except Exception:
                 self.repository.replace(original)
                 # Generation may have replaced part of the ignored runtime tree
                 # before it failed. Restore it from the source of truth as well.
                 try:
-                    self.generator(
-                        load_settings(self.repository.path), skip_host_checks=True
-                    )
+                    self._generate()
                 except Exception:
                     pass
                 raise
@@ -494,7 +676,7 @@ class ClientService:
         truth, operating-system vault item, imported bundle name and generated tree;
         if validation or generation fails, all resources return to their prior state.
         """
-        with self._lock:
+        with self._transaction():
             original = self.repository.read()
             parsed = parse_clients(original.get("clients", []))
             current = next(
@@ -642,29 +824,37 @@ class ClientService:
                     self.files.commit(update.name, replacement_staging)
                     replacement_committed = True
                     self.repository.replace(candidate)
-                    warnings = self.generator(
-                        load_settings(self.repository.path), skip_host_checks=True
-                    )
+                    warnings = self._generate()
                 except Exception as operation_error:
-                    self.repository.replace(original)
-                    if replacement_committed:
-                        failed_bundle = self.files.quarantine(update.name)
-                        if failed_bundle is not None:
-                            self.files.purge(failed_bundle)
-                    elif replacement_staging.exists():
-                        self.files.discard(replacement_staging)
-                    if previous_bundle is not None and previous_bundle.exists():
-                        self.files.restore(current_name, previous_bundle)
-                    try:
-                        self.generator(
-                            load_settings(self.repository.path), skip_host_checks=True
-                        )
-                    except Exception:
-                        pass
+
+                    def remove_replacement() -> None:
+                        if replacement_committed:
+                            failed_bundle = self.files.quarantine(update.name)
+                            if failed_bundle is not None:
+                                self.files.purge(failed_bundle)
+                        elif replacement_staging.exists():
+                            self.files.discard(replacement_staging)
+
+                    _rollback(
+                        lambda: self.repository.replace(original),
+                        remove_replacement,
+                        lambda: previous_bundle is not None
+                        and previous_bundle.exists()
+                        and self.files.restore(current_name, previous_bundle),
+                        self._generate,
+                    )
                     compensate_vault()
                     raise operation_error
                 if previous_bundle is not None:
-                    self.files.purge(previous_bundle)
+                    # The change is committed; leftover trash is not a failed change.
+                    try:
+                        self.files.purge(previous_bundle)
+                    except Exception:
+                        warnings = [
+                            *warnings,
+                            f"the previous files of {update.name} could not be removed "
+                            "from the local trash",
+                        ]
                 return updated, warnings
 
             renamed = current_name != update.name
@@ -677,9 +867,7 @@ class ClientService:
                     )
                     bundle_renamed = True
                 self.repository.replace(candidate)
-                warnings = self.generator(
-                    load_settings(self.repository.path), skip_host_checks=True
-                )
+                warnings = self._generate()
             except Exception as operation_error:
                 self.repository.replace(original)
                 if bundle_renamed:
@@ -692,9 +880,7 @@ class ClientService:
                 elif not directory_existed and (self.files.clients_root / current_name).is_dir():
                     (self.files.clients_root / current_name).rmdir()
                 try:
-                    self.generator(
-                        load_settings(self.repository.path), skip_host_checks=True
-                    )
+                    self._generate()
                 except Exception:
                     pass
                 compensate_vault()
@@ -778,9 +964,7 @@ class ClientService:
                 credential_stored = True
             committed = self.files.commit(imported.name, staging)
             self.repository.replace(candidate)
-            warnings = self.generator(
-                load_settings(self.repository.path), skip_host_checks=True
-            )
+            warnings = self._generate()
         except Exception as operation_error:
             if committed:
                 shutil.rmtree(committed, ignore_errors=True)
@@ -797,7 +981,7 @@ class ClientService:
         return selected, warnings
 
     def remove(self, name: str) -> tuple[Client, list[str]]:
-        with self._lock:
+        with self._transaction():
             original = self.repository.read()
             parsed = parse_clients(original.get("clients", []))
             selected = next((client for client in parsed if client.name == name), None)
@@ -828,13 +1012,14 @@ class ClientService:
             try:
                 quarantine = self.files.quarantine(name)
                 self.repository.replace(candidate)
-                warnings = self.generator(
-                    load_settings(self.repository.path), skip_host_checks=True
-                )
+                warnings = self._generate()
             except Exception as operation_error:
-                self.repository.replace(original)
-                if quarantine is not None and quarantine.exists():
-                    self.files.restore(name, quarantine)
+                _rollback(
+                    lambda: self.repository.replace(original),
+                    lambda: quarantine is not None
+                    and quarantine.exists()
+                    and self.files.restore(name, quarantine),
+                )
                 if credential_deleted:
                     self._restore_credential(
                         selected.credential_ref,
@@ -848,5 +1033,12 @@ class ClientService:
                         )
                 raise operation_error
             if quarantine is not None:
-                self.files.purge(quarantine)
+                # The removal is committed; leftover trash is not a failed change.
+                try:
+                    self.files.purge(quarantine)
+                except Exception:
+                    warnings = [
+                        *warnings,
+                        f"the files of {name} could not be removed from the local trash",
+                    ]
             return selected, warnings

@@ -21,10 +21,11 @@ from tunnelboard.core import (
     parse_clients,
     render_driver_compose,
 )
-from tunnelboard.errors import TunnelBoardError
+from tunnelboard.errors import TunnelBoardError, operator_message_of
 from tunnelboard.images import record_store
 from tunnelboard.runtime import RuntimeAdapter
 from tunnelboard.tunnel import (
+    DRIVER_AUTH_ERROR_CODES,
     TunnelAdapter,
     container_status_from_driver,
     operator_message,
@@ -34,6 +35,8 @@ from tunnelboard.tunnel import (
 )
 from tunnelboard_tunnel_contract import (
     CONTRACT_VERSION,
+    ENDPOINT_ROLE_GATEWAY,
+    ENDPOINT_ROLE_IDENTITY,
     AuthMethod,
     Challenge,
     Endpoint,
@@ -95,6 +98,68 @@ class ClientConfigurationTest(unittest.TestCase):
         )
         self.assertIsNone(client.config)
         self.assertEqual(client.driver_options["gateway"], "vpn.example")
+
+    def test_a_gateway_must_be_a_bare_host_with_a_valid_port(self):
+        for gateway, port in (
+            ("vpn.example.com:443", None),
+            ("https://vpn.example.com", None),
+            ("vpn example.com", None),
+            ("vpn.example.com", "443"),
+            ("vpn.example.com", 70000),
+        ):
+            options = {"gateway": gateway}
+            if port is not None:
+                options["port"] = port
+            with self.subTest(gateway=gateway, port=port), self.assertRaises(TunnelBoardError):
+                self.parse({"driver": "fortinet", "driver_config": options})
+
+    def test_routes_that_cannot_work_are_refused(self):
+        def route(kind, value):
+            return {"driver": "openvpn", "config": "customer-a.ovpn", "routes": [{"type": kind, "value": value}]}
+
+        for kind, value in (
+            ("ip", "fe80::1%en0"),
+            ("ip", "::ffff:10.0.0.1"),
+            ("network", "0.0.0.0/0"),
+            ("ip", "127.0.0.1"),
+            ("network", "224.0.0.0/4"),
+            ("network", "169.254.0.0/16"),
+            ("network", "198.18.0.0/16"),
+        ):
+            with self.subTest(value=value), self.assertRaises(TunnelBoardError):
+                self.parse(route(kind, value))
+        with self.assertRaisesRegex(TunnelBoardError, "own gateway"):
+            self.parse(
+                {
+                    "driver": "fortinet",
+                    "driver_config": {"gateway": "203.0.113.10"},
+                    "routes": [{"type": "network", "value": "203.0.113.0/24"}],
+                }
+            )
+        import ipaddress
+
+        from tunnelboard.core import validate_routes_outside_tun
+
+        with self.assertRaisesRegex(TunnelBoardError, "tun_address"):
+            validate_routes_outside_tun(
+                (self.parse(route("network", "172.16.255.0/24")),),
+                ipaddress.ip_interface("172.16.255.253/30"),
+            )
+        client = self.parse(route("domain", "*.bücher.example"))
+        self.assertEqual(client.routes[0].value, "*.xn--bcher-kva.example")
+
+    def test_the_saml_sign_in_url_brackets_an_ipv6_gateway(self):
+        client = self.parse(
+            {
+                "driver": "fortinet",
+                "authentication": "saml",
+                "driver_config": {"gateway": "2001:db8::1", "port": 10443},
+            }
+        )
+        self.assertEqual(
+            TunnelAdapter().sign_in_url(client),
+            "https://[2001:db8::1]:10443/remote/saml/start?redirect=1",
+        )
 
     def test_pangolin_is_configured_by_an_https_server_url(self):
         client = self.parse(
@@ -282,6 +347,89 @@ class EndpointResolutionTest(unittest.TestCase):
             "should-be-ignored", [host for host, _, _ in profile_endpoints(profile)]
         )
 
+    def test_global_proto_port_and_rport_apply_wherever_they_appear(self):
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        profile = directory / "a.ovpn"
+        profile.write_text(
+            "client\nremote vpn.example.com\nremote 203.0.113.5 1195 udp # backup\n"
+            "proto tcp-client\nport 443\n",
+            encoding="utf-8",
+        )
+        self.assertEqual(
+            profile_endpoints(profile),
+            (("vpn.example.com", 443, "tcp"), ("203.0.113.5", 1195, "udp")),
+        )
+        profile.write_text("client\nrport 8443\nport 443\nremote vpn.example.com\n", encoding="utf-8")
+        self.assertEqual(profile_endpoints(profile), (("vpn.example.com", 8443, "udp"),))
+
+    def test_remotes_inside_connection_blocks_use_block_values_first(self):
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        profile = directory / "a.ovpn"
+        profile.write_text(
+            "client\nproto tcp\n"
+            "<connection>\nremote vpn.example.com 443\n</connection>\n"
+            "<connection>\nremote vpn.example.net\nproto udp\nport 1195\n</connection>\n"
+            "<ca>\nremote should-be-ignored 1\n</ca>\n",
+            encoding="utf-8",
+        )
+        self.assertEqual(
+            profile_endpoints(profile),
+            (("vpn.example.com", 443, "tcp"), ("vpn.example.net", 1195, "udp")),
+        )
+
+    def test_a_profile_with_remotes_only_in_connection_blocks_is_normalized(self):
+        from tunnelboard.core import normalize_openvpn_profile
+
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        profile = directory / "a.ovpn"
+        profile.write_text(
+            "client\n<connection>\nremote 203.0.113.5 443 tcp\n</connection>\n",
+            encoding="utf-8",
+        )
+        normalize_openvpn_profile(profile, directory / "out.ovpn", directory)
+        self.assertIn("remote 203.0.113.5 443 tcp", (directory / "out.ovpn").read_text())
+
+    def test_normalisation_replaces_only_the_rewritten_argument(self):
+        from tunnelboard.core import normalize_openvpn_profile, parse_clients
+
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (directory / "certs").mkdir()
+        (directory / "certs/ca.crt").write_text("ca", encoding="utf-8")
+        (directory / "my key.pem").write_text("key", encoding="utf-8")
+        profile = directory / "a.ovpn"
+        profile.write_text(
+            "client\n"
+            "remote vpn.example.com 1194 udp # primary\n"
+            "ca certs/ca.crt   # authority\n"
+            'key "my key.pem" # quoted\n',
+            encoding="utf-8",
+        )
+        normalize_openvpn_profile(
+            profile,
+            directory / "out.ovpn",
+            directory,
+            remote_resolver=lambda _host: ("192.0.2.10",),
+        )
+        self.assertEqual(
+            (directory / "out.ovpn").read_text(encoding="utf-8").splitlines()[1:],
+            [
+                "remote 192.0.2.10 1194 udp # primary",
+                "ca /tunnelboard/config/certs/ca.crt   # authority",
+                "key '/tunnelboard/config/my key.pem' # quoted",
+            ],
+        )
+
+        for path in ("C:/keys/ca.crt", "C:ca.crt", "keys\\\\ca.crt", "/etc/ca.crt"):
+            with self.subTest(path=path):
+                profile.write_text(f"remote 192.0.2.10\nca {path}\n", encoding="utf-8")
+                with self.assertRaisesRegex(TunnelBoardError, "non-portable path"):
+                    normalize_openvpn_profile(profile, directory / "out.ovpn", directory)
+
+        with self.assertRaisesRegex(TunnelBoardError, "directly in the client directory"):
+            parse_clients(
+                [{"name": "alpha", "index": 1, "driver": "openvpn", "config": "sub/alpha.ovpn", "routes": []}]
+            )
+
     def test_a_profile_without_a_remote_is_refused(self):
         directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
         profile = directory / "a.ovpn"
@@ -338,7 +486,42 @@ class RuntimePreparationTest(unittest.TestCase):
         document = json.loads((self.destination / "driver.json").read_text())
         self.assertEqual(
             document["endpoints"],
-            [{"address": "203.0.113.10", "port": 443, "protocol": "tcp"}],
+            [{"address": "203.0.113.10", "port": 443, "protocol": "tcp", "role": "gateway"}],
+        )
+
+    def test_the_openvpn_profile_and_kill_switch_share_one_lookup(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (root / "clients/alpha").mkdir(parents=True)
+        (root / "clients/alpha/alpha.ovpn").write_text(
+            "client\nremote vpn.example.com 1194 udp\n", encoding="utf-8"
+        )
+        (root / "clients.json").write_text(
+            json.dumps(
+                {
+                    "sing_box": {
+                        "version": "1.14.10",
+                        "tun_address": "172.19.0.1/30",
+                        "public_dns": "https://1.1.1.1/dns-query",
+                        "clash_api": "127.0.0.1:9090",
+                    },
+                    "clients": [
+                        {"name": "alpha", "index": 1, "driver": "openvpn", "config": "alpha.ovpn", "routes": []}
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+        settings = load_settings(root / "clients.json")
+        (root / "generated/clients/alpha/config").mkdir(parents=True)
+        answers = iter((["203.0.113.10"], ["203.0.113.99"]))
+
+        prepare_runtime_configuration(settings, settings.clients[0], lambda _host: next(answers))
+
+        config = root / "generated/clients/alpha/config"
+        self.assertIn("remote 203.0.113.10 1194 udp", (config / "alpha.ovpn").read_text())
+        self.assertEqual(
+            json.loads((config / "driver.json").read_text())["endpoints"],
+            [{"address": "203.0.113.10", "port": 1194, "protocol": "udp", "role": "gateway"}],
         )
 
     def test_the_transport_record_matches_the_kill_switch_answers(self):
@@ -545,11 +728,14 @@ class AzureEndpointTest(unittest.TestCase):
             ]
 
         endpoints = resolve_endpoints(Stub(), client, resolver)
+        # Both are kill-switch holes; only the gateway carries the tunnel, and the
+        # Entra token service is handed over as identity so the driver dials these
+        # addresses rather than resolving the name again.
         self.assertEqual(
             endpoints,
             (
-                Endpoint("203.0.113.7", 443),
-                Endpoint("203.0.113.8", 443),
+                Endpoint("203.0.113.7", 443, "tcp", ENDPOINT_ROLE_GATEWAY),
+                Endpoint("203.0.113.8", 443, "tcp", ENDPOINT_ROLE_IDENTITY),
             ),
         )
 
@@ -802,11 +988,105 @@ class TunnelAdapterTest(unittest.TestCase):
             adapter.submit_auth(self.settings(), self.client(), "c" * 22, {"password": "x"})
         self.assertEqual(str(raised.exception), "control.auth.expired")
 
+    def test_a_known_driver_refusal_carries_its_code_to_the_operator(self):
+        for code in ("control.auth.invalid_response", "control.auth.failed"):
+            with self.subTest(code=code):
+                adapter = self.adapter(
+                    returncode=1, stderr=json.dumps({"code": code, "arguments": {}})
+                )
+                with self.assertRaises(TunnelBoardError) as raised:
+                    adapter.submit_auth(
+                        self.settings(), self.client(), "c" * 22, {"password": "x"}
+                    )
+                message = operator_message_of(raised.exception)
+                self.assertIsNotNone(message)
+                self.assertEqual(message.code, code)
+                self.assertEqual(dict(message.arguments), {})
+
+    def test_a_cancellation_refusal_carries_its_code_to_the_operator(self):
+        adapter = self.adapter(
+            returncode=1, stderr='{"code": "control.auth.not_pending", "arguments": {}}'
+        )
+        with self.assertRaises(TunnelBoardError) as raised:
+            adapter.cancel_auth(self.settings(), self.client(), "c" * 22)
+        self.assertEqual(
+            operator_message_of(raised.exception).code, "control.auth.not_pending"
+        )
+
+    def test_an_unknown_driver_code_stays_the_generic_error(self):
+        for stderr in (
+            '{"code": "control.auth.unheard_of", "arguments": {}}',
+            '{"code": "error.internal", "arguments": {}}',
+            "a free-form vendor complaint",
+            "",
+        ):
+            with self.subTest(stderr=stderr):
+                adapter = self.adapter(returncode=1, stderr=stderr)
+                with self.assertRaises(TunnelBoardError) as raised:
+                    adapter.submit_auth(
+                        self.settings(), self.client(), "c" * 22, {"password": "x"}
+                    )
+                self.assertIsNone(operator_message_of(raised.exception))
+
+    def test_every_allowlisted_auth_code_is_localized_and_emitted_by_the_agent(self):
+        root = Path(__file__).resolve().parents[1]
+        catalogues = {
+            locale: json.loads(
+                (root / "tunnelboard/localization/catalogues" / f"{locale}.json").read_text(
+                    encoding="utf-8"
+                )
+            )
+            for locale in ("en", "pt-BR")
+        }
+        web = {
+            locale: json.loads(
+                (root / "web/messages" / f"{locale}.json").read_text(encoding="utf-8")
+            )
+            for locale in ("en", "pt-BR")
+        }
+        mapping = (root / "web/src/lib/i18n.ts").read_text(encoding="utf-8")
+        agent = (
+            root / "drivers/agent/src/tunnelboard_tunnel_agent/agent.py"
+        ).read_text(encoding="utf-8")
+        for code in sorted(DRIVER_AUTH_ERROR_CODES):
+            with self.subTest(code=code):
+                key = code.replace(".", "_")
+                for locale in ("en", "pt-BR"):
+                    self.assertTrue(catalogues[locale].get(code))
+                    self.assertTrue(web[locale].get(key))
+                self.assertIn(f"'{code}': '{key}',", mapping)
+                self.assertIn(f'"code": "{code}"', agent)
+
     def test_an_empty_answer_is_refused_before_it_reaches_the_container(self):
         adapter = self.adapter()
         with self.assertRaises(TunnelBoardError):
             adapter.submit_auth(self.settings(), self.client(), "c" * 22, {})
         self.assertEqual(self.calls, [])
+
+    def test_an_identified_status_skips_only_the_repeated_identity_inspection(self):
+        adapter = self.adapter(stdout=json.dumps(observation().to_dict()))
+        resolutions = []
+        adapter.runtime_resolver = lambda preference: resolutions.append(preference) or (
+            FakeRuntimeResolver().adapter
+        )
+        settings = self.settings()
+        adapter.status(settings, self.client())
+        adapter.status(settings, self.client())
+        # The runtime is resolved once and reused for the next command.
+        self.assertEqual(len(resolutions), 1)
+        self.calls.clear()
+        runtime = FakeRuntimeResolver().adapter
+        status = adapter.status(settings, self.client(), runtime=runtime, identified=True)
+        self.assertTrue(status.reachable)
+        self.assertEqual(len(self.calls), 1)
+        self.assertIn("exec", self.calls[0]["arguments"])
+        # An answer never skips the identity check, whatever the caller claims.
+        self.calls.clear()
+        adapter._exec(
+            settings, self.client(), ["auth-submit"], stdin="{}",
+            runtime=runtime, identified=True,
+        )
+        self.assertIn("inspect", self.calls[0]["arguments"])
 
     def test_a_container_running_another_image_is_never_spoken_to(self):
         # This is the gate that matters: the next line down pipes a credential into

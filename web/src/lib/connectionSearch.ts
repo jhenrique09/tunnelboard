@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 José Henrique
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+import { groupKey, groupNamesEqual } from './connectionGroups';
 import type { VpnSummary } from './api/types';
 
 export interface SearchMatch {
@@ -100,17 +101,21 @@ export function organizedConnections(
   const section = (key: string, label: string, members: VpnSummary[], favorite = false): ConnectionSection => ({
     key, label, items: members.filter(matches), members, favorite
   });
+  // Group names match the way the backend matches them: case-insensitively but
+  // accent-sensitively, so "Café" and "Cafe" stay two groups with two keys.
   const groups = new Map<string, VpnSummary[]>();
   for (const vpn of vpns.filter((item) => item.group)) {
     const name = vpn.group as string;
-    const canonical = [...groups.keys()].find((key) => key.localeCompare(name, undefined, { sensitivity: 'base' }) === 0) ?? name;
+    const canonical = [...groups.keys()].find((key) => groupNamesEqual(key, name)) ?? name;
     groups.set(canonical, [...(groups.get(canonical) ?? []), vpn]);
   }
   const result: ConnectionSection[] = [];
   const favorites = vpns.filter((vpn) => vpn.favorite);
   if (favorites.length) result.push(section('favorites', 'Favorites', favorites, true));
-  for (const name of [...groups.keys()].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }))) {
-    result.push(section(`group:${encodeURIComponent(normalized(name))}`, name, groups.get(name) ?? []));
+  const byName = (a: string, b: string) =>
+    a.localeCompare(b, undefined, { sensitivity: 'base' }) || a.localeCompare(b, undefined, { sensitivity: 'accent' });
+  for (const name of [...groups.keys()].sort(byName)) {
+    result.push(section(`group:${encodeURIComponent(groupKey(name))}`, name, groups.get(name) ?? []));
   }
   const ungrouped = vpns.filter((vpn) => !vpn.group);
   if (ungrouped.length) result.push(section('ungrouped', 'Ungrouped', ungrouped));

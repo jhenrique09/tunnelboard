@@ -41,6 +41,47 @@ describe('PyWebViewTransport', () => {
     }
   });
 
+  it('copies through the native clipboard and falls back to the web view', async () => {
+    const browserWrite = vi.fn(async () => undefined);
+    vi.stubGlobal('navigator', { clipboard: { writeText: browserWrite } });
+    try {
+      const write = vi.fn()
+        .mockResolvedValueOnce(envelope({ written: true }))
+        .mockResolvedValueOnce(envelope({ written: false }));
+      const api = { write_clipboard: write } as unknown as DesktopBootstrap['api'];
+      const transport = new PyWebViewTransport({ token: 'session-token', api });
+
+      await transport.writeClipboardText('example-archive-key');
+      expect(write).toHaveBeenCalledWith('session-token', expect.any(String), 'example-archive-key');
+      expect(browserWrite).not.toHaveBeenCalled();
+
+      await transport.writeClipboardText('example-archive-key');
+      expect(browserWrite).toHaveBeenCalledWith('example-archive-key');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('opens external links through the authenticated bridge', async () => {
+    const open = vi.fn(async () => envelope({ opened: true }));
+    const api = { open_external: open } as unknown as DesktopBootstrap['api'];
+
+    await new PyWebViewTransport({ token: 'session-token', api }).openExternal('https://portal.example.com/');
+
+    expect(open).toHaveBeenCalledWith('session-token', expect.any(String), 'https://portal.example.com/');
+  });
+
+  it('keeps files other than the connection archive out of the native save dialog', async () => {
+    const save = vi.fn(async () => envelope({ saved: true }));
+    const api = { save_connection_archive: save } as unknown as DesktopBootstrap['api'];
+    const transport = new PyWebViewTransport({ token: 'session-token', api });
+
+    // No document in this environment, so the web view download reports nothing saved.
+    await expect(transport.saveFile('response.bin', Uint8Array.of(1, 2), 'application/octet-stream'))
+      .resolves.toBe(false);
+    expect(save).not.toHaveBeenCalled();
+  });
+
   it('uploads files in bounded chunks before invoking an allowlisted operation', async () => {
     const calls: Array<{ name: string; arguments: unknown[] }> = [];
     const api = {

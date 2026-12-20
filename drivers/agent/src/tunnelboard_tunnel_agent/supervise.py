@@ -5,7 +5,8 @@
 
 Vendor binaries are invoked as argument arrays, never through a shell, and their
 output is treated as diagnostics rather than as a control protocol. Every wait has
-a bound and every child is reaped, because the agent is PID 1 in its container.
+a bound and every child is reaped, even though tini, PID 1 in the container, reaps
+whatever escapes the agent.
 """
 
 from __future__ import annotations
@@ -13,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import os
 import signal
+import time
 from typing import Awaitable, Callable, Mapping, Sequence
 
 from .redact import redact_line
@@ -21,6 +23,10 @@ from .redact import redact_line
 LineHandler = Callable[[str], None | Awaitable[None]]
 RawLineHandler = Callable[[str], None | Awaitable[None]]
 TERMINATE_GRACE = 10.0
+# How long an exit waits for its last output to be classified before it is
+# reported. A helper that inherited stdout can hold the pipe open, so this is
+# bounded rather than waiting for EOF.
+DRAIN_GRACE = 2.0
 
 
 class ProcessError(RuntimeError):
@@ -51,6 +57,7 @@ class SupervisedProcess:
         self._process: asyncio.subprocess.Process | None = None
         self._pumps: list[asyncio.Task[None]] = []
         self._stdin_closed = False
+        self._exited_at: float | None = None
 
     @property
     def pid(self) -> int | None:
@@ -58,7 +65,22 @@ class SupervisedProcess:
 
     @property
     def running(self) -> bool:
-        return self._process is not None and self._process.returncode is None
+        """Whether the process is alive, or its final output is still being read.
+
+        A vendor's last lines usually say why it exited. Reporting the exit only
+        once they have been handled lets a plugin classify the failure from them
+        instead of reporting a generic process failure first.
+        """
+        if self._process is None:
+            return False
+        if self._process.returncode is None:
+            return True
+        if all(pump.done() for pump in self._pumps):
+            return False
+        now = time.monotonic()
+        if self._exited_at is None:
+            self._exited_at = now
+        return now - self._exited_at < DRAIN_GRACE
 
     @property
     def returncode(self) -> int | None:
@@ -84,24 +106,6 @@ class SupervisedProcess:
             ) from error
         if self._process.stdout is not None:
             self._pumps.append(asyncio.create_task(self._pump(self._process.stdout)))
-
-    async def write_secret(self, value: str, *, close: bool = True) -> None:
-        """Deliver a credential on stdin, and by default close it immediately.
-
-        stdin, not argv: an argument list is visible in `/proc` to anything that can
-        read it, and it ends up in every diagnostic that records a command line.
-
-        `close=False` keeps the pipe open for a client that prompts again later,
-        such as one asking for a token after the password.
-        """
-        if self._process is None or self._process.stdin is None:
-            raise ProcessError("the vendor process has no open standard input")
-        if self._stdin_closed:
-            raise ProcessError("the vendor process already consumed its input")
-        self._process.stdin.write(value.encode("utf-8"))
-        await self._process.stdin.drain()
-        if close:
-            self.close_stdin()
 
     def close_stdin(self) -> None:
         if self._process is not None and self._process.stdin is not None:
@@ -172,27 +176,24 @@ class SupervisedProcess:
             # fingerprint. Raw text stays inside the driver boundary and is never
             # logged by this supervisor.
             if self._on_raw_line is not None:
-                raw_result = self._on_raw_line(decoded.rstrip("\r\n"))
-                if asyncio.iscoroutine(raw_result):
-                    await raw_result
+                await _call_handler(self._on_raw_line, decoded.rstrip("\r\n"))
             line = redact_line(decoded)
             if not line or self._on_line is None:
                 continue
-            result = self._on_line(line)
-            if asyncio.iscoroutine(result):
-                await result
+            await _call_handler(self._on_line, line)
 
 
-async def reap_orphans() -> None:
-    """Reap any process reparented to the agent, which runs as PID 1.
+async def _call_handler(handler: LineHandler, line: str) -> None:
+    """Run one output handler without letting its failure stop the pump.
 
-    Without this a forked vendor helper becomes a zombie and, as the FortiClient
-    spike found the hard way, a session bus daemon that looks alive is not.
+    A pump that stops leaves the vendor's stdout unread, and a vendor that fills
+    the pipe blocks on its next write, which looks like a hung tunnel.
     """
-    while True:
-        try:
-            pid, _ = os.waitpid(-1, os.WNOHANG)
-        except ChildProcessError:
-            return
-        if pid == 0:
-            return
+    try:
+        result = handler(line)
+        if asyncio.iscoroutine(result):
+            await result
+    except asyncio.CancelledError:
+        raise
+    except Exception:  # noqa: BLE001 - diagnostics must not stall the vendor
+        pass

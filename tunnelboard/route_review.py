@@ -128,30 +128,33 @@ class RouteChangeReviewService:
         self.route_status = route_status
 
     def review(self, *, history_limit: int = 10) -> dict[str, object]:
+        # The configuration lock covers only the saved revision and the settings
+        # it describes; the runtime inspection, vault reads and provider checks
+        # below can take seconds and would block every edit.
         with self.repository.locked():
             saved = self.repository.initialize_history()
             if saved is None:
                 raise TunnelBoardError("routing history is unavailable")
             activated = self.history.last_activated()
             settings = load_settings(self.repository.path)
-            active = self.active_connections(settings.clients)
-            interruptions = [self._interruption(client, settings.clients) for client in active]
-            provider = self.provider_info()
-            status = self.route_status()
             recent, _total = self.history.list(limit=history_limit)
-            return {
-                "saved_revision_id": saved.id,
-                "activated_revision_id": activated.id if activated else None,
-                "saved_revision_unknown": False,
-                "activated_revision_unknown": activated is None,
-                "changes": diff_snapshots(activated.snapshot if activated else None, saved.snapshot),
-                "interruptions": interruptions,
-                "interruption_names": list(active),
-                "provider": provider,
-                "provider_ready": bool(provider.get("ready")),
-                "drift": status,
-                "recent_revisions": recent,
-            }
+        active = self.active_connections(settings.clients)
+        interruptions = [self._interruption(client, settings.clients) for client in active]
+        provider = self.provider_info()
+        status = self.route_status()
+        return {
+            "saved_revision_id": saved.id,
+            "activated_revision_id": activated.id if activated else None,
+            "saved_revision_unknown": False,
+            "activated_revision_unknown": activated is None,
+            "changes": diff_snapshots(activated.snapshot if activated else None, saved.snapshot),
+            "interruptions": interruptions,
+            "interruption_names": list(active),
+            "provider": provider,
+            "provider_ready": bool(provider.get("ready")),
+            "drift": status,
+            "recent_revisions": recent,
+        }
 
     def validate_apply(
         self,
@@ -192,10 +195,18 @@ class RouteChangeReviewService:
         selected = self.history.get(revision_id)
         candidate = self._restore_candidate(selected)
         snapshot = canonical_snapshot(candidate)
+        historical = {(item["name"], item["index"]) for item in selected.snapshot}
         return {
             "revision": selected.summary(),
             "current_revision_id": current.id if current else None,
             "changes": diff_snapshots(current.snapshot if current else None, snapshot),
+            # Connections created after the revision have no entry in it: a restore
+            # clears their routes, internal DNS and services (owner decision D4).
+            "cleared_connections": sorted(
+                client.name
+                for client in parse_clients(candidate.get("clients", []))
+                if (client.name, client.index) not in historical
+            ),
         }
 
     def restore(self, revision_id: str, expected_current_revision_id: str) -> dict[str, object]:

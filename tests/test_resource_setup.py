@@ -215,6 +215,53 @@ class FirstResourceSetupServiceTestCase(unittest.TestCase):
         self.assertTrue(saved["service"]["routing_complete"])
 
 
+    def test_omitted_internal_dns_keeps_the_saved_resolver(self):
+        self.service.save(
+            "customer-a",
+            FirstResourceSetupInput(
+                RouteInput("domain", "app.example.com"), internal_dns="10.0.0.53"
+            ),
+        )
+        request = FirstResourceSetupInput(RouteInput("domain", "api.example.com"))
+
+        preview = self.service.preview("customer-a", request)
+        saved = self.service.save("customer-a", request)
+        owner = parse_clients(self.repository.read()["clients"])[0]
+
+        self.assertEqual(preview["internal_dns"], "10.0.0.53")
+        self.assertNotIn("internal_dns", preview["changed_fields"])
+        self.assertEqual(preview["removed_fields"], [])
+        self.assertEqual(saved["internal_dns"], "10.0.0.53")
+        self.assertEqual(owner.internal_dns, "10.0.0.53")
+
+    def test_empty_internal_dns_clears_the_resolver_and_preview_reports_it(self):
+        self.service.save(
+            "customer-a",
+            FirstResourceSetupInput(
+                RouteInput("domain", "app.example.com"),
+                "app.example.com",
+                443,
+                "10.0.0.53",
+            ),
+        )
+        request = FirstResourceSetupInput(
+            RouteInput("domain", "app.example.com"), internal_dns=""
+        )
+
+        preview = self.service.preview("customer-a", request)
+        saved = self.service.save("customer-a", request)
+        owner = parse_clients(self.repository.read()["clients"])[0]
+
+        self.assertIsNone(preview["internal_dns"])
+        self.assertIn("internal_dns", preview["changed_fields"])
+        self.assertIn("setup_destination", preview["changed_fields"])
+        self.assertEqual(
+            preview["removed_fields"], ["internal_dns", "setup_destination"]
+        )
+        self.assertIsNone(saved["internal_dns"])
+        self.assertIsNone(owner.internal_dns)
+
+
 class ResourceVerificationStoreTestCase(unittest.TestCase):
     def test_latest_result_is_bound_to_a_route_revision(self):
         with tempfile.TemporaryDirectory() as temporary:

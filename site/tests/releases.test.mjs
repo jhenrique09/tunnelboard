@@ -7,7 +7,9 @@ import {
   formatBytes,
   formatDate,
   loadLatestRelease,
+  readCachedResult,
   selectRelease,
+  writeCachedResult,
   summarizeRelease,
 } from '../public/assets/js/releases.js';
 
@@ -78,6 +80,30 @@ test('prefers the newest stable release over a newer prerelease', () => {
   assert.equal(selected.tag_name, 'v1.2.3');
 });
 
+test('picks the newest release by publication date, not by list order', () => {
+  const selected = selectRelease([
+    release({ tag_name: 'v1.2.2', published_at: '2027-01-01T10:00:00Z' }),
+    release({ tag_name: 'v1.2.10', published_at: '2027-02-01T10:00:00Z' }),
+    release({ tag_name: 'v1.2.9', published_at: '2027-01-20T10:00:00Z' }),
+  ]);
+  assert.equal(selected.tag_name, 'v1.2.10');
+});
+
+test('breaks a publication tie by version number', () => {
+  const at = '2027-01-01T10:00:00Z';
+  const selected = selectRelease([
+    release({ tag_name: 'v1.2.9', published_at: at }),
+    release({ tag_name: 'v1.2.10', published_at: at }),
+    release({ tag_name: 'v1.10.0-rc.1', published_at: at, prerelease: true }),
+  ]);
+  assert.equal(selected.tag_name, 'v1.2.10');
+  const prereleases = selectRelease([
+    release({ tag_name: 'v2.0.0-rc.2', published_at: null, prerelease: true }),
+    release({ tag_name: 'v2.0.0-rc.10', published_at: null, prerelease: true }),
+  ]);
+  assert.equal(prereleases.tag_name, 'v2.0.0-rc.10');
+});
+
 test('falls back to a prerelease and never selects a draft', () => {
   const selected = selectRelease([
     release({ tag_name: 'v1.0.0', draft: true }),
@@ -146,6 +172,11 @@ test('detects desktop platforms and ignores mobile devices', () => {
   assert.equal(detectPlatform({ platform: 'Linux armv8l', userAgent: 'Mozilla/5.0 (Linux; Android 16)' }), null);
   assert.equal(detectPlatform({ platform: 'iPhone', userAgent: 'Mozilla/5.0 (iPhone; like Mac OS X)' }), null);
   assert.equal(detectPlatform(), null);
+  // "darwin" contains "win"; it is macOS, not Windows.
+  assert.equal(detectPlatform({ platform: '', userAgent: 'TunnelBoardProbe/1.0 CFNetwork Darwin/25.0.0' }), 'macos');
+  assert.equal(detectPlatform({ platform: 'macOS', userAgent: '' }), 'macos');
+  assert.equal(detectPlatform({ platform: 'Windows', userAgent: '' }), 'windows');
+  assert.equal(detectPlatform({ platform: 'Win64', userAgent: '' }), 'windows');
 });
 
 test('formats sizes and dates', () => {
@@ -157,6 +188,9 @@ test('formats sizes and dates', () => {
   assert.equal(formatDate('2027-01-12T23:30:00Z'), '12 January 2027');
   assert.equal(formatDate('2027-01-12T23:30:00Z', 'pt-BR'), '12 de janeiro de 2027');
   assert.equal(formatDate('not a date'), '');
+  assert.equal(formatBytes(4.26 * 1024 * 1024, 'pt-BR'), '4,3 MB');
+  assert.equal(formatBytes(1.5 * 1024 * 1024 * 1024, 'pt-BR'), '1,5 GB');
+  assert.equal(formatBytes(187 * 1024 * 1024, 'pt-BR'), '187 MB');
 });
 
 test('reports a published release', async () => {
@@ -169,11 +203,45 @@ test('reports a published release', async () => {
   assert.equal(result.release.downloads.macos.length, 1);
 });
 
-test('reports no release for an empty list or a missing repository', async () => {
+test('reports no release for an empty list', async () => {
   const empty = await loadLatestRelease(async () => ({ ok: true, status: 200, json: async () => [] }));
-  const missing = await loadLatestRelease(async () => ({ ok: false, status: 404 }));
   assert.deepEqual(empty, { state: 'none' });
-  assert.deepEqual(missing, { state: 'none' });
+});
+
+test('keeps the static links when the repository cannot be found', async () => {
+  // A 404 says nothing about whether a release exists; the page must not claim none.
+  const missing = await loadLatestRelease(async () => ({ ok: false, status: 404 }));
+  assert.deepEqual(missing, { state: 'unknown' });
+});
+
+function memoryStorage() {
+  const values = new Map();
+  return {
+    getItem: (key) => (values.has(key) ? values.get(key) : null),
+    setItem: (key, value) => values.set(key, String(value)),
+  };
+}
+
+test('shares a cached answer for its lifetime only', () => {
+  const storage = memoryStorage();
+  const result = { state: 'none' };
+  writeCachedResult(storage, result, 1_000);
+  assert.deepEqual(readCachedResult(storage, 1_000 + 60_000), result);
+  assert.equal(readCachedResult(storage, 1_000 + 31 * 60_000), null);
+});
+
+test('never caches an undecided answer and ignores a damaged cache', () => {
+  const storage = memoryStorage();
+  writeCachedResult(storage, { state: 'unknown' }, 1_000);
+  assert.equal(readCachedResult(storage, 1_000), null);
+  storage.setItem('tunnelboard.release.v2', '{"at":1000,"result":{"state":"release"}}');
+  assert.equal(readCachedResult(storage, 1_000), null);
+  storage.setItem('tunnelboard.release.v2', 'not json');
+  assert.equal(readCachedResult(storage, 1_000), null);
+  assert.equal(readCachedResult(null, 1_000), null);
+  const throwing = { getItem() { throw new Error('denied'); }, setItem() { throw new Error('denied'); } };
+  assert.equal(readCachedResult(throwing, 1_000), null);
+  assert.doesNotThrow(() => writeCachedResult(throwing, { state: 'none' }, 1_000));
 });
 
 test('stays undecided when GitHub cannot be asked', async () => {

@@ -31,18 +31,38 @@ import json
 import os
 import re
 import subprocess
-from dataclasses import dataclass
+import tempfile
+import threading
+from contextlib import contextmanager
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Callable, Mapping, Sequence
+from typing import Callable, Collection, Mapping, Sequence
 
+from .app_paths import DEFAULT_PATHS
 from .errors import TunnelBoardError
 from .runtime import RuntimeAdapter
 
 
 IMAGE_ID_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 LAYER_ID_RE = IMAGE_ID_RE
-RECORD_NAME = "driver-images.json"
+_BARE_IMAGE_ID_RE = re.compile(r"^[0-9a-f]{64}$")
+
+
+def normalize_image_id(value: object) -> str | None:
+    """One spelling for a content ID: `sha256:` and 64 lowercase hex digits.
+
+    Podman reports image and container image IDs as bare hex; Docker prefixes
+    them. Both name the same digest, so a bare ID is read as a SHA-256 one.
+    """
+    if not isinstance(value, str):
+        return None
+    candidate = value.strip()
+    if _BARE_IMAGE_ID_RE.fullmatch(candidate):
+        candidate = f"sha256:{candidate}"
+    return candidate if IMAGE_ID_RE.fullmatch(candidate) else None
+
+
 RECORD_VERSION = 2
 # The shared local image every driver runtime stage builds FROM. It is recorded in
 # the same store as the drivers, under this key, and never started on its own.
@@ -139,6 +159,32 @@ class ImageTrust:
         }
 
 
+_RECORD_LOCKS: dict[Path, threading.RLock] = {}
+_RECORD_LOCKS_GUARD = threading.Lock()
+
+
+@contextmanager
+def _record_lock(path: Path):
+    """Serialise read-modify-write of one record file across threads and processes."""
+    with _RECORD_LOCKS_GUARD:
+        lock = _RECORD_LOCKS.setdefault(path, threading.RLock())
+    with lock:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            import fcntl
+        except ImportError:  # pragma: no cover - Windows: threads only
+            yield
+            return
+        descriptor = os.open(
+            path.with_name(f".{path.name}.lock"), os.O_RDWR | os.O_CREAT, 0o600
+        )
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX)
+            yield
+        finally:
+            os.close(descriptor)
+
+
 class ImageRecordStore:
     """What this machine built, and when.
 
@@ -213,6 +259,7 @@ class ImageRecordStore:
         attaches build attestations gives every rebuild of an unchanged base a new
         image ID while its layers stay exactly the same.
         """
+        image_id = normalize_image_id(image_id) or image_id
         if not IMAGE_ID_RE.fullmatch(image_id):
             raise TunnelBoardError(f"refusing to record an invalid image id: {image_id!r}")
         for name, value in (("layers", layers), ("base_layers", base_layers)):
@@ -224,7 +271,6 @@ class ImageRecordStore:
             raise TunnelBoardError(f"refusing to record an invalid image origin: {origin!r}")
         if origin == "bundled_release" and (not release_version or not archive_sha256):
             raise TunnelBoardError("bundled image records require release provenance")
-        images = self._read()
         record = {
             "image_id": image_id,
             "built_at": now or datetime.now(UTC).isoformat(),
@@ -238,43 +284,77 @@ class ImageRecordStore:
             record["layers"] = layers
         if base_layers is not None:
             record["base_layers"] = base_layers
-        images[kind] = record
-        self._write(images)
+        with _record_lock(self.path):
+            images = self._read()
+            images[kind] = record
+            self._write(images)
 
     def forget(self, kind: str) -> None:
-        images = self._read()
-        if images.pop(kind, None) is not None:
-            self._write(images)
+        with _record_lock(self.path):
+            images = self._read()
+            if images.pop(kind, None) is not None:
+                self._write(images)
 
     def _write(self, images: dict[str, dict[str, str]]) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = self.path.with_name(f".{self.path.name}.tunnelboard-{os.getpid()}")
+        descriptor, name = tempfile.mkstemp(
+            prefix=f".{self.path.name}.", dir=self.path.parent
+        )
+        temporary = Path(name)
         try:
-            temporary.write_text(
-                json.dumps(
-                    {"schema_version": RECORD_VERSION, "images": images},
-                    indent=2,
-                    sort_keys=True,
+            with os.fdopen(descriptor, "w", encoding="utf-8", newline="\n") as stream:
+                stream.write(
+                    json.dumps(
+                        {"schema_version": RECORD_VERSION, "images": images},
+                        indent=2,
+                        sort_keys=True,
+                    )
+                    + "\n"
                 )
-                + "\n",
-                encoding="utf-8",
-                newline="\n",
-            )
+                stream.flush()
+                os.fsync(stream.fileno())
             temporary.chmod(0o600)
             os.replace(temporary, self.path)
-        except Exception:
+        except BaseException:
             temporary.unlink(missing_ok=True)
             raise
 
 
 def record_store(project_root: Path) -> ImageRecordStore:
-    return ImageRecordStore(project_root / "data" / RECORD_NAME)
+    """The record store of the data root that holds the configuration.
+
+    Located only through `ApplicationPaths`, so an import and every later
+    verification read the same store, including for a `--config` outside AppData.
+    """
+    return ImageRecordStore(replace(DEFAULT_PATHS, data_root=project_root).image_records)
+
+
+
+def accepted_image_ids(
+    kind: str,
+    store: ImageRecordStore,
+    release_image_ids: Mapping[str, str | Collection[str]] | None = None,
+) -> frozenset[str]:
+    """Every content ID this installation accepts for `kind`.
+
+    A release can name two IDs for one image: the manifest digest a runtime with
+    the containerd image store reports and the configuration digest a classic
+    store reports after loading the same archive.
+    """
+    if release_image_ids is not None:
+        selected = release_image_ids.get(kind)
+        values = (selected,) if isinstance(selected, str) else tuple(selected or ())
+        return frozenset(
+            value for value in (normalize_image_id(item) for item in values) if value
+        )
+    recorded, _built_at = store.recorded(kind)
+    return frozenset((recorded,)) if recorded else frozenset()
 
 
 def expected_image_id(
     kind: str,
     store: ImageRecordStore,
-    release_image_ids: Mapping[str, str] | None = None,
+    release_image_ids: Mapping[str, str | Collection[str]] | None = None,
 ) -> str | None:
     """Return the image ID this application installation requires.
 
@@ -285,11 +365,8 @@ def expected_image_id(
     """
     if release_image_ids is not None:
         selected = release_image_ids.get(kind)
-        return (
-            selected
-            if isinstance(selected, str) and IMAGE_ID_RE.fullmatch(selected)
-            else None
-        )
+        first = selected if isinstance(selected, str) else next(iter(selected or ()), None)
+        return normalize_image_id(first)
     selected, _built_at = store.recorded(kind)
     return selected
 
@@ -303,8 +380,7 @@ def inspect_image_id(
     )
     if result.returncode != 0:
         return None
-    image_id = (result.stdout or "").strip()
-    return image_id if IMAGE_ID_RE.fullmatch(image_id) else None
+    return normalize_image_id(result.stdout or "")
 
 
 def layers_fingerprint(layers: Sequence[str]) -> str:
@@ -324,13 +400,12 @@ def inspect_image_layers(
         layers = json.loads((result.stdout or "").strip())
     except json.JSONDecodeError:
         return None
-    if (
-        not isinstance(layers, list)
-        or not layers
-        or not all(isinstance(layer, str) and LAYER_ID_RE.fullmatch(layer) for layer in layers)
-    ):
+    if not isinstance(layers, list) or not layers:
         return None
-    return tuple(layers)
+    normalized = tuple(normalize_image_id(layer) for layer in layers)
+    if not all(normalized):
+        return None
+    return tuple(layer for layer in normalized if layer)
 
 
 def _stale_base(
@@ -492,12 +567,21 @@ def identify_container(
     name: str,
     labels: object,
     container_image_id: str | None,
-    expected_image_id: str | None,
+    expected_image_id: str | Collection[str] | None,
 ) -> ContainerIdentity:
-    """Decide whether a running container may be trusted with this client."""
+    """Decide whether a running container may be trusted with this client.
+
+    `expected_image_id` is the one ID, or the IDs, this installation accepts.
+    """
     if container_image_id is None:
         return ContainerIdentity(name, "missing")
-    if expected_image_id is None or container_image_id != expected_image_id:
+    container_image_id = normalize_image_id(container_image_id) or container_image_id
+    if isinstance(expected_image_id, str):
+        accepted = {normalize_image_id(expected_image_id)}
+    else:
+        accepted = {normalize_image_id(item) for item in expected_image_id or ()}
+    accepted.discard(None)
+    if container_image_id not in accepted:
         return ContainerIdentity(name, "foreign_image", container_image_id)
     owned = isinstance(labels, dict) and any(
         labels.get(label) == name for label in COMPOSE_PROJECT_LABELS

@@ -15,7 +15,7 @@ import threading
 import time
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Callable, Mapping
+from typing import Callable, Mapping, Sequence
 
 from tunnelboard_tunnel_contract import Challenge, ContractError, Observation
 
@@ -36,6 +36,7 @@ from .clients import (
 from .containers import (
     DEFAULT_LOG_TAIL,
     MAX_LOG_TAIL,
+    ContainerInspectionError,
     ContainerObservation,
     ContainerService,
 )
@@ -43,6 +44,7 @@ from .connection_archives import ConnectionArchiveService
 from .credentials import CredentialStore, VpnCredential, create_credential_store
 from .core import (
     Client,
+    Settings,
     ensure_local_config,
     load_settings,
     normalize_group_name,
@@ -89,8 +91,18 @@ from .routes import RouteService, client_routes
 from .route_sync import ROUTE_ORIGIN_VPN, RouteSyncStore
 from .route_sync_service import RouteSyncNotification, RouteSyncService
 from .service_probes import ServiceProbeScheduler, ServiceProbeStateStore, default_service_probe_service
-from .routing_service import RoutingServiceClient, routing_service_config_sha256
-from .unavailable_page import UnavailablePagePublisher, UnavailablePageTrust, lease_document
+from .routing_service import (
+    RoutingServiceClient,
+    RoutingServiceRequestError,
+    routing_service_config_sha256,
+)
+from .unavailable_page import (
+    ParkingTracker,
+    UnavailablePagePublisher,
+    UnavailablePageTrust,
+    UnavailablePageTrustDeclined,
+    lease_document,
+)
 from .runtime import (
     ContainerRuntimeUnavailableError,
     RuntimeUnavailableError,
@@ -114,14 +126,16 @@ MAX_DRIVER_OPTIONS = 24
 NotificationSink = Callable[[str, str, str | None], None]
 
 
-def _release_image_ids(paths: ApplicationPaths) -> dict[str, str] | None:
+def _release_image_ids(paths: ApplicationPaths) -> dict[str, tuple[str, ...]] | None:
     """Load the immutable driver IDs required by a packaged application."""
     if not paths.bundled:
         return None
     from .embedded_images import parse_catalogue
 
     try:
-        return {kind: entry.image_id for kind, entry in parse_catalogue().items()}
+        return {
+            kind: entry.accepted_image_ids for kind, entry in parse_catalogue().items()
+        }
     except TunnelBoardError:
         # An invalid packaged trust root must never fall back to an older local
         # record. An empty authoritative map makes every container fail closed.
@@ -253,6 +267,9 @@ def _pending_credential_verdict(
     """Save once the tunnel is up, discard once the answer clearly failed."""
     if observation is None:
         return "discard"
+    if getattr(observation, "inspection_failed", False):
+        # The runtime did not answer on this poll: decide on a confirmed one.
+        return "discard" if now >= pending.expires_at else None
     if observation.status == "connected":
         return "save"
     if now >= pending.expires_at:
@@ -355,6 +372,7 @@ class TunnelBoardApplication:
             self.repository,
             ClientFileStore(paths.data_root),
             self.credential_store,
+            running_clients=lambda settings: self._running_names(settings),
         )
         if client_service is not None and hasattr(client_service, "repository"):
             client_service.repository = self.repository
@@ -445,6 +463,8 @@ class TunnelBoardApplication:
             if unavailable_page_client_factory is not None
             else None
         )
+        self.unavailable_parking = ParkingTracker()
+        self._unavailable_page_failure: str | None = None
         self.unavailable_trust = unavailable_page_trust or (
             UnavailablePageTrust(unavailable_page_client_factory)
             if unavailable_page_client_factory is not None
@@ -472,10 +492,8 @@ class TunnelBoardApplication:
         self.route_review = RouteChangeReviewService(
             self.repository,
             self.routing_history,
-            active_connections=lambda clients: tuple(
-                client.name
-                for client in clients
-                if self.containers.is_running(load_settings(self.config_path), client)
+            active_connections=lambda clients: self._running_names(
+                load_settings(self.config_path), clients
             ),
             credential_store=self.credential_store,
             provider_info=self.host_tun_provider_info,
@@ -513,6 +531,7 @@ class TunnelBoardApplication:
             stop=self._stop_group_member,
             restart=self._restart_group_member,
             cleanup=lambda settings, client: self.containers.stop(settings, client),
+            running=lambda settings, members: self._running_names(settings, members),
         )
         self._observation_lock = threading.RLock()
         self._status_condition = threading.Condition()
@@ -526,6 +545,8 @@ class TunnelBoardApplication:
         self._credential_saves: dict[str, dict[str, object]] = {}
         self._credential_save_sequence = 0
         self._pending_credentials_lock = threading.Lock()
+        self._operation_claims: dict[str, list[str]] = {}
+        self._operation_claims_lock = threading.Lock()
         self._shutdown = False
         self.organization_sink: Callable[[], None] | None = None
 
@@ -543,6 +564,21 @@ class TunnelBoardApplication:
             name="tunnelboard-diagnostics-cleanup",
             daemon=True,
         ).start()
+        threading.Thread(
+            target=self.sweep_abandoned_files,
+            name="tunnelboard-staging-cleanup",
+            daemon=True,
+        ).start()
+
+    def sweep_abandoned_files(self) -> None:
+        """Remove staging and trash entries an interrupted change left behind."""
+        sweep = getattr(getattr(self.clients, "files", None), "sweep", None)
+        if sweep is None:
+            return
+        try:
+            sweep()
+        except Exception:
+            pass
 
     def _organization_changed(self) -> None:
         if self.organization_sink is not None:
@@ -575,6 +611,48 @@ class TunnelBoardApplication:
             self.activity_sink(visible)
         except Exception:
             pass
+
+    def _claim_operation(self, key: str, exclusive: bool) -> None:
+        """Refuse an operation that would race another on the same subject.
+
+        Lifecycle actions on one connection share it, so stop can still end a
+        start that waits for a sign-in. Removing, editing or replacing a
+        connection, and routing changes, need it alone.
+        """
+        with self._operation_claims_lock:
+            held = self._operation_claims.setdefault(key, [])
+            if (exclusive and held) or (not exclusive and "exclusive" in held):
+                raise TunnelBoardError(
+                    "another operation is still running for this subject",
+                    operator_message=Message("error.operation_in_progress", {}),
+                )
+            held.append("exclusive" if exclusive else "shared")
+
+    def _release_operation(self, key: str, exclusive: bool) -> None:
+        with self._operation_claims_lock:
+            held = self._operation_claims.get(key, [])
+            mode = "exclusive" if exclusive else "shared"
+            if mode in held:
+                held.remove(mode)
+            if not held:
+                self._operation_claims.pop(key, None)
+
+    def _submit_claimed_operation(
+        self, key: str, exclusive: bool, kind, work, *, tray_activity: bool = False
+    ):
+        self._claim_operation(key, exclusive)
+
+        def claimed_work(update):
+            try:
+                return work(update)
+            finally:
+                self._release_operation(key, exclusive)
+
+        try:
+            return self._submit_operation(kind, claimed_work, tray_activity=tray_activity)
+        except Exception:
+            self._release_operation(key, exclusive)
+            raise
 
     def _submit_operation(self, kind, work, *, tray_activity: bool = False):
         operation_active = False
@@ -634,7 +712,7 @@ class TunnelBoardApplication:
             https = bool(
                 enabled
                 and self.unavailable_trust is not None
-                and self.unavailable_trust.trusted(settings)
+                and self.unavailable_trust.trusted_cached(settings)
             )
             document = lease_document(
                 settings.clients,
@@ -644,11 +722,28 @@ class TunnelBoardApplication:
                 locale=effective_locale(preferences.locale),
                 https=https,
                 enabled=enabled,
+                tracker=self.unavailable_parking,
             )
             self.unavailable_page.publish(settings, document)
-        except Exception:
+            failure = getattr(self.unavailable_page, "last_error", None)
+        except Exception as error:
             # The page is a courtesy: it must never disturb connection monitoring.
-            pass
+            failure = f"{type(error).__name__}: {error}"
+        self._report_unavailable_page_failure(failure)
+
+    def _report_unavailable_page_failure(self, failure: str | None) -> None:
+        """Log a lease failure once per distinct cause, and its recovery once."""
+        previous = self._unavailable_page_failure
+        if failure == previous:
+            return
+        self._unavailable_page_failure = failure
+        if failure is not None:
+            print(
+                f"Unavailable-page lease was not published: {failure}",
+                file=sys.stderr,
+            )
+        elif previous is not None:
+            print("Unavailable-page lease is published again", file=sys.stderr)
 
     def unavailable_page_info(self) -> dict[str, object]:
         settings = load_settings(self.config_path)
@@ -667,6 +762,11 @@ class TunnelBoardApplication:
             info["parked"] = [
                 str(tag)[4:] for tag in status.get("parked", []) if str(tag).startswith("vpn-")
             ]
+        except RoutingServiceRequestError as error:
+            # A service from before the page answers, but not to this action:
+            # the operator must update it, which is not "set up routing first".
+            if error.code == "unsupported_action":
+                info["service_state"] = "outdated"
         except TunnelBoardError:
             pass
         if self.unavailable_trust is not None:
@@ -698,6 +798,9 @@ class TunnelBoardApplication:
             if self.unavailable_trust is None:
                 raise TunnelBoardError("the routing service is not available")
             result = self.unavailable_trust.remove(settings)
+            # Removing trust from Settings is a decline: a later service update
+            # must not ask again.
+            self.unavailable_trust.remember_decline(settings, True)
             if self.unavailable_page is not None:
                 self.unavailable_page.reset()
             return result
@@ -834,9 +937,18 @@ class TunnelBoardApplication:
             )
             if route_sync_notification is not None:
                 route_sync_notifications.append((client, route_sync_notification))
+            signature_details = observations[client.name].driver_details()
+            challenge = signature_details.get("challenge")
+            if isinstance(challenge, dict) and "expires_in" in challenge:
+                # The remaining time changes every second; counting it as a change
+                # turned the long-poll into a full refresh per second during a
+                # sign-in. The interface counts down from the value it last read.
+                signature_details["challenge"] = {
+                    key: value for key, value in challenge.items() if key != "expires_in"
+                }
             signatures[client.name] = {
                 **state_document,
-                **observations[client.name].driver_details(),
+                **signature_details,
                 "route_sync": self._route_sync_summary(client, settings.clients),
             }
             if transition is not None and self.notification_sink is not None:
@@ -1108,8 +1220,11 @@ class TunnelBoardApplication:
         if after < 0 or timeout <= 0 or timeout > 30:
             raise TunnelBoardError("status event request is invalid")
         with self._status_condition:
+            # A revision ahead of ours was read from an earlier process, whose
+            # counter this one restarted: answer at once so the caller resyncs
+            # instead of waiting out every poll.
             self._status_condition.wait_for(
-                lambda: self._status_revision > after or self._shutdown,
+                lambda: self._status_revision != after or self._shutdown,
                 timeout=timeout,
             )
             return {"revision": self._status_revision}
@@ -1159,7 +1274,7 @@ class TunnelBoardApplication:
 
     def driver_catalogue(self) -> list[dict[str, object]]:
         settings = load_settings(self.config_path)
-        store = record_store(self.paths.data_root)
+        store = record_store(settings.source.parent)
         try:
             runtime = self.runtime_resolver(settings.container_runtime)
             runner = default_runner
@@ -1217,10 +1332,8 @@ class TunnelBoardApplication:
         if not settings.install_path.is_file() or settings.install_path.is_symlink():
             return False
         try:
-            any_running = any(
-                self.containers.is_running(settings, client) for client in settings.clients
-            )
-        except RuntimeUnavailableError:
+            any_running = bool(self._running_names(settings))
+        except (RuntimeUnavailableError, ContainerInspectionError):
             # Login startup can race a desktop-managed runtime such as OrbStack.
             # There is nothing safe to reconcile until its daemon becomes ready,
             # and the ordinary runtime status will expose the calm stopped state.
@@ -1267,7 +1380,15 @@ class TunnelBoardApplication:
         runtime, observations, current_states = self._observe_connections(settings)
         pending_clients = set(self.route_apply.pending_clients(self.config_path))
         document = self.repository.read()
-        current_revision = self.repository.initialize_history()
+        # The dashboard still lists connections when the routing history is
+        # unavailable or disagrees with the file; only revision-bound details
+        # degrade, and the flag says so.
+        try:
+            current_revision = self.repository.initialize_history()
+            routing_history_available = True
+        except RoutingHistoryError:
+            current_revision = None
+            routing_history_available = False
         items = []
         for client in settings.clients:
             state = current_states[client.name]
@@ -1315,12 +1436,19 @@ class TunnelBoardApplication:
                         observations[client.name], client
                     ),
                     "routes": [route.to_dict() for route in client_routes(client)],
+                    # Lets guided setup prefill the saved server instead of
+                    # sending "unchanged" for a field the operator never saw.
+                    "internal_dns": client.internal_dns,
                     "routes_pending_apply": client.name in pending_clients,
                     "route_sync": self._route_sync_summary(client, settings.clients),
                     "favorite": client.favorite,
                     "group": client.group,
                     "services": [
-                        self._service_summary(client, service)
+                        self._service_summary(
+                            client,
+                            service,
+                            current_revision.id if current_revision else "unknown",
+                        )
                         for service in client.services
                     ],
                     "legacy_checks": {
@@ -1347,6 +1475,7 @@ class TunnelBoardApplication:
             "runtime": runtime.to_dict(),
             "items": items,
             "organization_revision": self.organization.snapshot()["revision"],
+            "routing_history_available": routing_history_available,
         }
 
     def organization_snapshot(self) -> dict[str, object]:
@@ -1511,6 +1640,20 @@ class TunnelBoardApplication:
                 cancellation.set()
         return {"cancelled": cancellation is not None}
 
+    def _running_names(
+        self, settings: Settings, clients: Sequence[Client] | None = None
+    ) -> tuple[str, ...]:
+        """Running connections among `clients`, with one runtime inspection."""
+        selected = tuple(settings.clients if clients is None else clients)
+        batched = getattr(self.containers, "running_names", None)
+        if callable(batched):
+            return tuple(batched(settings, selected))
+        return tuple(
+            client.name
+            for client in selected
+            if self.containers.is_running(settings, client)
+        )
+
     def _current_route_revision(self) -> str:
         try:
             latest = self.routing_history.latest()
@@ -1518,12 +1661,21 @@ class TunnelBoardApplication:
             return "unknown"
         return latest.id if latest is not None else "unknown"
 
-    def _service_summary(self, client: Client, service) -> dict[str, object]:
+    def _service_summary(
+        self, client: Client, service, route_revision: str | None = None
+    ) -> dict[str, object]:
+        """One favorite service for the UI.
+
+        A snapshot passes the route revision it already read, so summarising N
+        probed services costs no extra routing-history queries.
+        """
         complete = service_route_is_covered(service.host, client.domains, client.subnets)
         probe = self.service_probe_state.get(client.name, service.id)
         probe_value = probe.to_dict() if probe is not None else None
         if probe_value is not None:
-            probe_value["stale"] = probe.route_revision != self._current_route_revision()
+            if route_revision is None:
+                route_revision = self._current_route_revision()
+            probe_value["stale"] = probe.route_revision != route_revision
         return service_to_dict(service, routing_complete=complete, probe=probe_value)
 
     def _service(self, client_name: str, service_id: str):
@@ -1781,41 +1933,93 @@ class TunnelBoardApplication:
 
         def work(update):
             warnings: list[str] = []
+            results: list[dict[str, object]] = []
+            first_error: Exception | None = None
             for item in imported:
-                current_settings = load_settings(self.config_path)
-                current = next(
-                    (client for client in current_settings.clients if client.name == item.name),
-                    None,
-                )
-                if current is not None:
-                    update("removing_container", "operation.container.removing")
-                    self.containers.remove(current_settings, current, purge_state=True)
+                try:
+                    current_settings = load_settings(self.config_path)
+                    current = next(
+                        (
+                            client
+                            for client in current_settings.clients
+                            if client.name == item.name
+                        ),
+                        None,
+                    )
+                    if current is not None:
+                        update("removing_container", "operation.container.removing")
+                        # The state volume is kept until the replacement is committed.
+                        self.containers.remove(current_settings, current)
+                    update(
+                        "importing_connection",
+                        "operation.connection.importing",
+                        {"name": item.name},
+                    )
                     with self.repository.action("configuration_imported"):
-                        _removed, removed_warnings = self.clients.remove(item.name)
-                    warnings.extend(removed_warnings)
-                    self.states.delete(item.name)
-                update(
-                    "importing_connection",
-                    "operation.connection.importing",
-                    {"name": item.name},
-                )
-                with self.repository.action("configuration_imported"):
-                    _created, created_warnings = self.clients.create(item)
-                warnings.extend(created_warnings)
-                self._set_connection_expected(item.name, False)
-                self._organization_changed()
+                        created, created_warnings = (
+                            self.clients.replace_with_import(item)
+                            if current is not None
+                            else self.clients.create(item)
+                        )
+                    warnings.extend(created_warnings)
+                    if current is not None:
+                        self.states.delete(item.name)
+                        try:
+                            self.containers.remove(
+                                load_settings(self.config_path), created, purge_state=True
+                            )
+                        except Exception:
+                            warnings.append(
+                                f"the previous driver state of {item.name} could not be removed"
+                            )
+                    self._set_connection_expected(item.name, False)
+                    self._organization_changed()
+                    results.append({"name": item.name, "status": "imported"})
+                except Exception as error:
+                    first_error = first_error or error
+                    results.append(
+                        {"name": item.name, "status": "failed", "error": str(error)}
+                    )
+            failed = [result["name"] for result in results if result["status"] == "failed"]
+            if first_error is not None and len(failed) == len(results):
+                raise first_error
             return {
-                "connections": list(selected_names),
-                "overwritten": list(conflicts),
+                "connections": [
+                    result["name"] for result in results if result["status"] == "imported"
+                ],
+                "overwritten": [name for name in conflicts if name not in failed],
+                "failed": failed,
+                "results": results,
                 "credentials_restored": input_value.restore_credentials,
                 "warnings": warnings,
             }
 
-        return {
-            "operation": self._submit_operation(
-                "import_connections", work, tray_activity=True
-            ).to_dict()
-        }
+        claimed: list[str] = []
+        try:
+            for name in selected_names:
+                self._claim_operation(f"connection:{name}", True)
+                claimed.append(name)
+        except Exception:
+            for name in claimed:
+                self._release_operation(f"connection:{name}", True)
+            raise
+
+        def claimed_work(update):
+            try:
+                return work(update)
+            finally:
+                for name in claimed:
+                    self._release_operation(f"connection:{name}", True)
+
+        try:
+            operation = self._submit_operation(
+                "import_connections", claimed_work, tray_activity=True
+            )
+        except Exception:
+            for name in claimed:
+                self._release_operation(f"connection:{name}", True)
+            raise
+        return {"operation": operation.to_dict()}
 
     @staticmethod
     def _validate_uploads(profile, uploads) -> None:
@@ -1936,6 +2140,8 @@ class TunnelBoardApplication:
         self.require_container_runtime(settings)
 
         def work(update):
+            # The connection may have changed between the request and this worker.
+            settings, selected = self.selected_client(client_name)
             if action == "start":
                 self._set_connection_expected(selected.name, True)
                 self._start_existing_connection(settings, selected, update)
@@ -1971,7 +2177,9 @@ class TunnelBoardApplication:
             return {"client": client_name, "action": action}
 
         return {
-            "operation": self._submit_operation(
+            "operation": self._submit_claimed_operation(
+                f"connection:{selected.name}",
+                False,
                 action,
                 work,
                 tray_activity=action in {"start", "stop", "restart"},
@@ -2073,6 +2281,7 @@ class TunnelBoardApplication:
             raise TunnelBoardError("confirm_name must exactly match the client name")
 
         def work(update):
+            settings, selected = self.selected_client(client)
             update("removing_container", "operation.container.removing")
             self.containers.remove(settings, selected, purge_state=True)
             update(
@@ -2094,9 +2303,20 @@ class TunnelBoardApplication:
             self.service_probe_scheduler.refresh()
             return {"client": removed.name, "warnings": warnings}
 
-        return {"operation": self._submit_operation("remove_vpn", work).to_dict()}
+        return {
+            "operation": self._submit_claimed_operation(
+                f"connection:{selected.name}", True, "remove_vpn", work
+            ).to_dict()
+        }
 
     def update_vpn_configuration(self, client: str, input_value: UpdateVpnInput):
+        self._claim_operation(f"connection:{client}", True)
+        try:
+            return self._update_vpn_configuration(client, input_value)
+        finally:
+            self._release_operation(f"connection:{client}", True)
+
+    def _update_vpn_configuration(self, client: str, input_value: UpdateVpnInput):
         settings, selected = self.selected_client(client)
         self.require_container_runtime(settings)
         if self.containers.is_running(settings, selected):
@@ -2216,11 +2436,7 @@ class TunnelBoardApplication:
         """
         settings = load_settings(self.config_path)
         try:
-            running = tuple(
-                client.name
-                for client in settings.clients
-                if self.containers.is_running(settings, client)
-            )
+            running = self._running_names(settings)
         except TunnelBoardError:
             running = ()
         return plan_transport_exclusions(
@@ -2250,30 +2466,32 @@ class TunnelBoardApplication:
                     settings, update
                 )
             try:
-                with self.repository.locked():
-                    revision = self.repository.initialize_history()
-                    if revision is None:
-                        raise TunnelBoardError("routing history is unavailable")
-                    result = self.route_activation.apply(
-                        self.config_path,
-                        update,
-                        precondition=lambda active: self.route_review.validate_apply(
-                            revision.id, None, active_connections=active
-                        ),
-                        activation_recorder=lambda state, outcome: self.routing_history.mark_activation(
-                            revision.id, state, outcome
-                        ),
-                    )
-                    result["routing_revision_id"] = revision.id
-                    result["unavailable_page_certificate"] = certificate
-                    return result
+                revision = self.repository.initialize_history()
+                if revision is None:
+                    raise TunnelBoardError("routing history is unavailable")
+                result = self.route_activation.apply(
+                    self.config_path,
+                    update,
+                    precondition=lambda active: self.route_review.validate_apply(
+                        revision.id, None, active_connections=active
+                    ),
+                    activation_recorder=lambda state, outcome: self.routing_history.mark_activation(
+                        revision.id, state, outcome
+                    ),
+                    configuration_lock=self.repository.locked,
+                )
+                result["routing_revision_id"] = revision.id
+                result["unavailable_page_certificate"] = certificate
+                return result
             except Exception as error:
                 raise TunnelBoardError(
                     f"the routing service is ready, but routing activation failed: {error}"
                 ) from error
 
         return {
-            "operation": self._submit_operation("setup_routing_service", work).to_dict()
+            "operation": self._submit_claimed_operation(
+                "routing", True, "setup_routing_service", work
+            ).to_dict()
         }
 
     def _trust_unavailable_page_after_service_install(self, settings, update) -> str:
@@ -2290,12 +2508,21 @@ class TunnelBoardApplication:
         try:
             if not self.preferences.read().unavailable_page:
                 return "disabled"
+            # The service was just (re)started; probing before it listens would
+            # read as "not trusted" and skip or misreport the prompt.
+            if not trust.wait_until_available(settings):
+                return "unavailable"
             if trust.trusted(settings, refresh=True):
                 return "trusted"
+            if trust.declined(settings):
+                # The operator said no before: only Settings asks again.
+                return "declined"
             update("trusting_certificate", "operation.unavailable_page.trusting")
             trust.install(settings)
-        except (TunnelBoardError, OSError, subprocess.SubprocessError):
+        except UnavailablePageTrustDeclined:
             return "declined"
+        except (TunnelBoardError, OSError, subprocess.SubprocessError, ValueError):
+            return "failed"
         finally:
             if self.unavailable_page is not None:
                 self.unavailable_page.reset()
@@ -2309,7 +2536,9 @@ class TunnelBoardApplication:
             return {"state": sing_box_service_state(settings)}
 
         return {
-            "operation": self._submit_operation("stop_routing_service", work).to_dict()
+            "operation": self._submit_claimed_operation(
+                "routing", True, "stop_routing_service", work
+            ).to_dict()
         }
 
     def uninstall_routing_service(self):
@@ -2319,14 +2548,38 @@ class TunnelBoardApplication:
                 "operation.service.removing",
             )
             settings = load_settings(self.config_path)
+            certificate = self._untrust_unavailable_page_before_uninstall(settings)
             self.host_tun_provider_factory(settings).uninstall()
-            return {"state": sing_box_service_state(settings)}
+            return {
+                "state": sing_box_service_state(settings),
+                "unavailable_page_certificate": certificate,
+            }
 
         return {
             "operation": self._submit_operation(
                 "uninstall_routing_service", work
             ).to_dict()
         }
+
+    def _untrust_unavailable_page_before_uninstall(self, settings) -> str:
+        """Remove the page authority's trust while the service can still name it.
+
+        Uninstalling deletes the authority's key; a root left trusted after that
+        is an orphan the operator would have to find in Keychain Access. A
+        declined or failed removal does not block the uninstall, and the recorded
+        authority lets Settings remove it later.
+        """
+        trust = self.unavailable_trust
+        if trust is None or not trust.supported:
+            return "unsupported"
+        try:
+            trust.remove(settings)
+        except (TunnelBoardError, OSError, subprocess.SubprocessError, ValueError):
+            return "left_trusted"
+        finally:
+            if self.unavailable_page is not None:
+                self.unavailable_page.reset()
+        return "removed"
 
     def prepare_uninstall(self):
         """Remove machine/runtime resources while preserving user-owned AppData."""
@@ -2357,7 +2610,14 @@ class TunnelBoardApplication:
                         # The trust lives in the user's keychain, which the
                         # service uninstaller cannot reach.
                         self.unavailable_trust.remove(settings)
-                    except (TunnelBoardError, OSError):
+                    except (
+                        TunnelBoardError,
+                        OSError,
+                        subprocess.SubprocessError,
+                        ValueError,
+                    ):
+                        # A keychain prompt left open past its timeout, or a
+                        # malformed certificate, must not abort the uninstall.
                         pass
                 self.host_tun_provider_factory(settings).uninstall()
             return {
@@ -2410,25 +2670,33 @@ class TunnelBoardApplication:
         reviewed_interruptions = acknowledged_connections
 
         def work(update):
-            with self.repository.locked():
-                result = self.route_activation.apply(
-                    self.config_path,
-                    update,
-                    precondition=lambda active: self.route_review.validate_apply(
-                        reviewed_revision,
-                        reviewed_interruptions,
-                        active_connections=active,
-                    ),
-                    activation_recorder=lambda state, outcome: self.routing_history.mark_activation(
-                        reviewed_revision, state, outcome
-                    ),
-                )
-                result["routing_revision_id"] = reviewed_revision
-                return result
+            # The configuration lock covers only the checks and the installation;
+            # holding it through connection restarts and verification blocked the
+            # dashboard snapshot and every edit for minutes.
+            result = self.route_activation.apply(
+                self.config_path,
+                update,
+                precondition=lambda active: self.route_review.validate_apply(
+                    reviewed_revision,
+                    reviewed_interruptions,
+                    active_connections=active,
+                ),
+                activation_recorder=lambda state, outcome: self.routing_history.mark_activation(
+                    reviewed_revision, state, outcome
+                ),
+                configuration_lock=self.repository.locked,
+            )
+            result["routing_revision_id"] = reviewed_revision
+            return result
 
+        # Every apply regenerates, installs and verifies in full, so a forced
+        # reapply does the same work; `force` only names the operation the
+        # interface shows ("reapply all" rather than "apply changes").
         kind = "reapply_all_routes" if force else "apply_routes"
         return {
-            "operation": self._submit_operation(
+            "operation": self._submit_claimed_operation(
+                "routing",
+                True,
                 kind,
                 work,
                 tray_activity=True,

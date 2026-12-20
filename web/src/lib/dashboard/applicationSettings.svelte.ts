@@ -3,6 +3,7 @@
 
 import type { TunnelBoardClient } from '#lib/api/client.ts';
 import type { ApplicationPreferences, OperationRecord, UnavailablePageInfo } from '#lib/api/types.ts';
+import type { UnavailablePageLoad } from '#lib/unavailablePage.ts';
 import { applyLocale, t, type MessageId } from '#lib/i18n.ts';
 import { applyThemePreference, themePreference, type ThemePreference } from '#lib/theme.ts';
 import { userFacingError } from '#lib/userError.ts';
@@ -21,6 +22,7 @@ export class ApplicationSettings {
   failure = $state('');
   theme = $state<ThemePreference>(themePreference());
   unavailablePage = $state<UnavailablePageInfo | null>(null);
+  unavailablePageLoad = $state<UnavailablePageLoad>('loading');
   certificateBusy = $state(false);
   // Plain, not reactive: the one preferences read in flight, shared by its callers.
   private request: Promise<void> | null = null;
@@ -43,8 +45,7 @@ export class ApplicationSettings {
         if (previousLocale && previousLocale !== nextLocale) window.location.reload();
       } catch (reason) {
         if (reportFailure) {
-          this.dashboard.failureTitle = t('page_settings_unavailable');
-          this.dashboard.setFailure(userFacingError(reason, t('page_settings_load_failed')), () => this.open());
+          this.dashboard.reportFailure(t('page_settings_unavailable'), userFacingError(reason, t('page_settings_load_failed')), () => this.open());
         }
       } finally {
         this.loading = false;
@@ -61,14 +62,13 @@ export class ApplicationSettings {
       this.dialogs.settingsOpen = true;
       void this.refreshUnavailablePage();
     } else {
-      this.dashboard.failureTitle = t('page_settings_unavailable');
-      this.dashboard.setFailure(t('page_settings_load_failed'), () => this.open());
+      this.dashboard.reportFailure(t('page_settings_unavailable'), t('page_settings_load_failed'), () => this.open());
     }
   }
 
   async save(nextPreferences: ApplicationPreferences, nextTheme: ThemePreference) {
     this.saving = true;
-    this.dashboard.setFailure('');
+    this.dashboard.clearFailure();
     try {
       const localeChanged = this.preferences?.locale !== nextPreferences.locale;
       this.preferences = await this.client.updateApplicationPreferences(nextPreferences);
@@ -83,8 +83,7 @@ export class ApplicationSettings {
       this.dashboard.noticeTitle = t('page_settings_saved');
       this.dashboard.notice = t('page_settings_saved_description');
     } catch (reason) {
-      this.dashboard.failureTitle = t('page_settings_update_failed');
-      this.dashboard.setFailure(userFacingError(reason, t('page_settings_save_failed')));
+      this.dashboard.reportFailure(t('page_settings_update_failed'), userFacingError(reason, t('page_settings_save_failed')));
     } finally {
       this.saving = false;
     }
@@ -92,10 +91,14 @@ export class ApplicationSettings {
 
   /** Read the page and certificate state; it may run the macOS trust check. */
   async refreshUnavailablePage() {
+    if (!this.unavailablePage) this.unavailablePageLoad = 'loading';
     try {
       this.unavailablePage = await this.client.unavailablePage();
+      this.unavailablePageLoad = 'ready';
     } catch {
+      // A failed read is said as such, never left as "checking" forever.
       this.unavailablePage = null;
+      this.unavailablePageLoad = 'failed';
     }
   }
 
@@ -154,7 +157,7 @@ export class ApplicationSettings {
   private async performUninstallPreparation() {
     this.dashboard.statusRefreshSuspended = true;
     this.saving = true;
-    this.dashboard.setFailure('');
+    this.dashboard.clearFailure();
     this.failure = '';
     try {
       const completed = await this.statusSync.waitForOperation(
@@ -171,7 +174,7 @@ export class ApplicationSettings {
         this.dashboard.statusRefreshSuspended = false;
         return;
       }
-      this.dashboard.setFailure('');
+      this.dashboard.clearFailure();
       this.dialogs.settingsOpen = false;
       this.dashboard.noticeTitle = t('settings_uninstall_ready_title');
       const platform = this.dashboard.systemInfo?.window_controls.platform
@@ -184,8 +187,7 @@ export class ApplicationSettings {
     } catch (reason) {
       this.dashboard.statusRefreshSuspended = false;
       this.dashboard.activeOperation = null;
-      this.dashboard.failureTitle = t('settings_uninstall_failed');
-      this.dashboard.setFailure(userFacingError(reason, t('settings_uninstall_failed')));
+      this.dashboard.reportFailure(t('settings_uninstall_failed'), userFacingError(reason, t('settings_uninstall_failed')));
       this.failure = this.dashboard.failure;
     } finally {
       await this.refresh(false);

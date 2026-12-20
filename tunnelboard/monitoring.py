@@ -56,10 +56,31 @@ def _consecutive_failures(status: str, previous: "VpnState | None") -> int:
     return prior + 1 if status in FAILURE_STATUSES else prior
 
 
+# A healthy connection refreshes `last_healthy_at` on every observation; storing
+# that more often than this rewrote the row every few seconds for each connection.
+LAST_HEALTHY_WRITE_INTERVAL_SECONDS = 60.0
+
+
+def _healthy_time_is_due(previous: "VpnState", state: "VpnState") -> bool:
+    if previous.last_healthy_at == state.last_healthy_at:
+        return False
+    if previous.last_healthy_at is None or state.last_healthy_at is None:
+        return True
+    try:
+        elapsed = (
+            datetime.fromisoformat(state.last_healthy_at)
+            - datetime.fromisoformat(previous.last_healthy_at)
+        ).total_seconds()
+    except ValueError:
+        return True
+    return not 0 <= elapsed < LAST_HEALTHY_WRITE_INTERVAL_SECONDS
+
+
 def _persisted_values(state: "VpnState") -> tuple[object, ...]:
     """The stored columns of a state, except the time it was written.
 
-    `error` is never stored, so it is not compared either.
+    `error` is never stored, so it is not compared either. `last_healthy_at` is
+    compared separately, with a write interval.
     """
     return (
         state.status,
@@ -67,7 +88,6 @@ def _persisted_values(state: "VpnState") -> tuple[object, ...]:
         int(state.socks_reachable),
         state.container_started_at,
         state.connected_since,
-        state.last_healthy_at,
         state.last_disconnected_at,
         state.consecutive_failures,
         state.restart_count,
@@ -120,6 +140,13 @@ class VpnStateStore:
                     connection.execute(
                         "ALTER TABLE vpn_state ADD COLUMN operator_error_arguments TEXT"
                     )
+        # Monitoring writes while the API reads; write-ahead logging lets readers
+        # proceed during a write. The mode is stored in the database file.
+        with closing(self._connect()) as connection:
+            try:
+                connection.execute("PRAGMA journal_mode=WAL")
+            except sqlite3.DatabaseError:
+                pass
 
     def _connect(self) -> sqlite3.Connection:
         connection = sqlite3.connect(self.path, timeout=10)
@@ -148,11 +175,20 @@ class VpnStateStore:
         now = datetime.now(UTC).isoformat()
         connected = observation.status == "connected"
         was_connected = previous is not None and previous.status == "connected"
+        # A restart inside the container raises its restart count; a recreate
+        # starts a new container with its own start time and a count back at zero.
         reconnected_between_observations = bool(
             connected
             and was_connected
             and previous is not None
-            and observation.restart_count > previous.restart_count
+            and (
+                observation.restart_count > previous.restart_count
+                or (
+                    previous.container_started_at is not None
+                    and observation.container_started_at is not None
+                    and observation.container_started_at != previous.container_started_at
+                )
+            )
         )
         connected_since = (
             previous.connected_since
@@ -197,9 +233,13 @@ class VpnStateStore:
         # is observed every few seconds and would otherwise rewrite its row each
         # time. The returned state still carries this observation's time, which is
         # what the dashboard shows as "updated"; the stored `updated_at` is the time
-        # of the last change. A connected connection still writes on every
-        # observation, because `last_healthy_at` records the last healthy one.
-        changed = previous is None or _persisted_values(previous) != _persisted_values(state)
+        # of the last change. A connected connection stores its newest healthy time
+        # at most once a minute.
+        changed = (
+            previous is None
+            or _persisted_values(previous) != _persisted_values(state)
+            or _healthy_time_is_due(previous, state)
+        )
         if changed:
             self._write(state)
         transition = None

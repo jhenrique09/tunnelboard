@@ -35,7 +35,16 @@ import (
 
 const windowsPipe = `\\.\pipe\TunnelBoardRoutingService`
 
-const windowsPowerShell = `C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`
+func init() {
+	// Resolve the system directory from Windows rather than assuming C:\Windows.
+	if directory, err := windows.GetSystemDirectory(); err == nil && filepath.IsAbs(directory) {
+		install.WindowsSystemDirectory = directory
+	}
+}
+
+func windowsPowerShell() string {
+	return install.WindowsTool(`WindowsPowerShell\v1.0\powershell.exe`)
+}
 
 const windowsDNSScript = `$ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -56,11 +65,15 @@ function Get-PolicyState {
     return 'available'
 }
 
-function Assert-ServiceIdentity {
+function Assert-ServiceIdentity([bool]$allowAdministrator) {
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
-    if ($null -eq $identity.User -or $identity.User.Value -ne 'S-1-5-18') {
-        throw 'TUNNELBOARD_DNS_SERVICE_IDENTITY_INVALID'
+    if ($null -ne $identity.User -and $identity.User.Value -eq 'S-1-5-18') {
+        return
     }
+    if ($allowAdministrator -and ([Security.Principal.WindowsPrincipal]$identity).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+        return
+    }
+    throw 'TUNNELBOARD_DNS_SERVICE_IDENTITY_INVALID'
 }
 
 function Get-RequestedDomains {
@@ -170,7 +183,7 @@ try {
         'probe' {
         }
         'clear' {
-            Assert-ServiceIdentity
+            Assert-ServiceIdentity ([bool]$request.uninstall)
             $operation = 'remove_rules'
             Remove-OwnedRules
             $operation = 'reset_interface'
@@ -182,7 +195,7 @@ try {
             Clear-DnsClientCache -ErrorAction Stop
         }
         'apply' {
-            Assert-ServiceIdentity
+            Assert-ServiceIdentity $false
             if (@(Get-RequestedDomains).Count -gt 0 -and $policyState -ne 'available') {
                 throw 'TUNNELBOARD_NRPT_POLICY_BLOCKED'
             }
@@ -267,6 +280,9 @@ type windowsDNSRequest struct {
 	InterfaceName   string   `json:"interface_name,omitempty"`
 	ResolverAddress string   `json:"resolver_address,omitempty"`
 	Domains         []string `json:"domains"`
+	// Uninstall lets an elevated administrator, not only the service, remove
+	// owned rules while the routing service is being removed.
+	Uninstall bool `json:"uninstall,omitempty"`
 }
 
 type windowsDNSResult struct {
@@ -350,7 +366,7 @@ func (powershellDNSRunner) Run(request windowsDNSRequest) (windowsDNSResult, err
 		return windowsDNSResult{}, err
 	}
 	command := exec.Command(
-		windowsPowerShell,
+		windowsPowerShell(),
 		"-NoLogo",
 		"-NoProfile",
 		"-NonInteractive",
@@ -484,6 +500,32 @@ func (resolver *windowsResolver) Clear() error {
 	resolver.resetLocked()
 	return nil
 }
+
+// ClearStale removes owned NRPT rules and the tunnel DNS server that an earlier
+// daemon may have left after an unclean exit. The in-memory dirty flag cannot
+// know about them, so the service runs this once when it starts.
+func (resolver *windowsResolver) ClearStale(previous serviceconfig.Metadata) error {
+	resolver.mutex.Lock()
+	defer resolver.mutex.Unlock()
+	_, err := resolver.runner.Run(windowsDNSRequest{
+		Action:          "clear",
+		InterfaceName:   previous.InterfaceName,
+		ResolverAddress: previous.ResolverAddress,
+	})
+	if err != nil {
+		return err
+	}
+	resolver.resetLocked()
+	return nil
+}
+
+// clearForUninstall removes every owned NRPT rule whether or not the service
+// still runs, as the elevated uninstaller.
+func clearForUninstall(runner windowsDNSRunner) error {
+	_, err := runner.Run(windowsDNSRequest{Action: "clear", Uninstall: true})
+	return err
+}
+
 func (resolver *windowsResolver) resetLocked() {
 	resolver.active = false
 	resolver.dirty = false
@@ -521,6 +563,9 @@ func InstallService(options InstallOptions) (resultErr error) {
 	if err != nil || ownerSID.String() != options.Owner {
 		return errors.New("routing service owner SID is invalid")
 	}
+	if err := ValidateWindowsOwnerSession(options.OwnerSessionID); err != nil {
+		return err
+	}
 	catalogue, err := ValidateInstallOptions(options)
 	if err != nil {
 		return err
@@ -546,6 +591,12 @@ func InstallService(options InstallOptions) (resultErr error) {
 	} else if err := refuseUnownedTargets(layout.ServiceExecutable, layout.SingBoxExecutable); err != nil {
 		return err
 	}
+	// ProgramData lets every user create and read subdirectories. Replace the
+	// inherited security before anything privileged is written, so a directory a
+	// standard user created in advance loses that user's ownership and access.
+	if err := protectWindowsDirectories(layout); err != nil {
+		return fmt.Errorf("protect the routing service directories: %w", err)
+	}
 	transaction, err := install.BeginFileTransaction(
 		filepath.Join(filepath.Dir(layout.Marker), ".transactions"),
 		layout.ServiceExecutable,
@@ -560,22 +611,22 @@ func InstallService(options InstallOptions) (resultErr error) {
 			resultErr = transaction.Commit()
 			return
 		}
-		_ = windowsCommand(`C:\Windows\System32\sc.exe`, "stop", install.WindowsService)
+		_ = windowsCommand(install.WindowsTool("sc.exe"), "stop", install.WindowsService)
 		rollbackErr := transaction.Abort()
 		if installed {
-			rollbackErr = errors.Join(rollbackErr, windowsChecked(`C:\Windows\System32\sc.exe`, "start", install.WindowsService))
+			rollbackErr = errors.Join(rollbackErr, windowsChecked(install.WindowsTool("sc.exe"), "start", install.WindowsService))
 			if previous, markerErr := ReadMarker(layout.Marker); markerErr == nil {
 				rollbackErr = errors.Join(rollbackErr, waitForService(layout, previous, 20*time.Second))
 			} else {
 				rollbackErr = errors.Join(rollbackErr, markerErr)
 			}
 		} else {
-			_ = windowsCommand(`C:\Windows\System32\sc.exe`, "delete", install.WindowsService)
+			_ = windowsCommand(install.WindowsTool("sc.exe"), "delete", install.WindowsService)
 		}
 		resultErr = errors.Join(resultErr, rollbackErr)
 	}()
 	if installed {
-		_ = windowsCommand(`C:\Windows\System32\sc.exe`, "stop", install.WindowsService)
+		_ = windowsCommand(install.WindowsTool("sc.exe"), "stop", install.WindowsService)
 		if err := waitForWindowsServiceStopped(20 * time.Second); err != nil {
 			return err
 		}
@@ -605,21 +656,31 @@ func InstallService(options InstallOptions) (resultErr error) {
 	if err != nil {
 		return errors.New("the routing service SID could not be resolved")
 	}
-	for _, command := range install.WindowsACLCommands(
-		serviceSID,
-		filepath.Dir(layout.ServiceExecutable),
-		filepath.Dir(layout.Marker),
-		filepath.Dir(layout.ServiceLog),
-	) {
+	for _, command := range install.WindowsACLCommands(serviceSID, filepath.Dir(layout.ServiceExecutable)) {
 		if err := windowsChecked(command[0], command[1:]...); err != nil {
 			return err
 		}
+	}
+	// Now that the service SID exists, grant it in the protected DACLs.
+	if err := protectWindowsDirectories(layout); err != nil {
+		return fmt.Errorf("protect the routing service directories: %w", err)
 	}
 	start := install.WindowsStartCommand()
 	if err := windowsChecked(start[0], start[1:]...); err != nil {
 		return err
 	}
 	return waitForService(layout, marker, 20*time.Second)
+}
+
+// protectWindowsDirectories gives the state and log directories a protected
+// DACL for SYSTEM, Administrators and the service, owned by Administrators.
+func protectWindowsDirectories(layout Layout) error {
+	for _, directory := range []string{filepath.Dir(layout.Marker), filepath.Dir(layout.ServiceLog)} {
+		if err := state.ProtectDirectory(directory, state.AdministratorsAndService); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func verifyAuthenticode(path string) error {
@@ -658,16 +719,21 @@ func UninstallService(owner string) error {
 	return uninstallService(owner, true)
 }
 
-// UninstallPackage removes only an installation with a valid protected marker.
-// The per-machine uninstaller may be authorized by a different administrator.
+// UninstallPackage removes an installation that left its protected marker, for
+// the per-machine uninstaller, which may be authorized by a different
+// administrator. It is
+// best effort: every step runs even when an earlier one failed, failures are
+// reported on stderr, and the package removal is never blocked, because a
+// failing MSI custom action would leave the whole product installed.
 func UninstallPackage() error {
 	layout := DefaultLayout()
 	if _, err := os.Lstat(layout.Marker); errors.Is(err, os.ErrNotExist) {
 		return nil
-	} else if err != nil {
-		return err
 	}
-	return uninstallService("", false)
+	if err := uninstallService("", false); err != nil {
+		fmt.Fprintln(os.Stderr, "Warning: the TunnelBoard routing service was not removed completely:", err)
+	}
+	return nil
 }
 
 func uninstallService(owner string, enforceOwner bool) error {
@@ -675,32 +741,93 @@ func uninstallService(owner string, enforceOwner bool) error {
 		return err
 	}
 	layout := DefaultLayout()
-	marker, err := ReadMarker(layout.Marker)
-	if err != nil {
-		return err
-	}
-	if enforceOwner && marker.Owner != owner {
-		return errors.New("the routing service is owned by another desktop user")
+	marker, markerErr := ReadMarker(layout.Marker)
+	if enforceOwner {
+		if markerErr != nil {
+			return markerErr
+		}
+		if marker.Owner != owner {
+			return errors.New("the routing service is owned by another desktop user")
+		}
 	}
 	_, _ = requestEndpoint(layout.Endpoint, protocol.Request{Action: "stop"})
-	_ = windowsCommand(`C:\Windows\System32\sc.exe`, "stop", install.WindowsService)
-	if err := windowsChecked(`C:\Windows\System32\sc.exe`, "delete", install.WindowsService); err != nil {
-		return err
+	_ = windowsCommand(install.WindowsTool("sc.exe"), "stop", install.WindowsService)
+	// The stop request clears the resolver only when the service still runs.
+	// Remove owned NRPT rules regardless, so none outlives the service; a
+	// failure is reported but never blocks the uninstall.
+	if err := clearForUninstall(powershellDNSRunner{}); err != nil {
+		fmt.Fprintln(os.Stderr, "Warning: TunnelBoard NRPT rules could not be removed:", err)
 	}
-	deadline := time.Now().Add(15 * time.Second)
-	for time.Now().Before(deadline) {
-		if err := windowsCommand(`C:\Windows\System32\sc.exe`, "query", install.WindowsService); err != nil {
-			break
+	var result error
+	if err := deleteWindowsService(); err != nil {
+		result = errors.Join(result, err)
+	} else {
+		deadline := time.Now().Add(15 * time.Second)
+		for time.Now().Before(deadline) {
+			if gone, err := windowsServiceGone(); err != nil || gone {
+				break
+			}
+			time.Sleep(250 * time.Millisecond)
 		}
-		time.Sleep(250 * time.Millisecond)
 	}
 	if err := os.RemoveAll(filepath.Dir(layout.Marker)); err != nil {
-		return err
+		result = errors.Join(result, err)
 	}
-	for _, path := range []string{layout.ServiceExecutable, layout.SingBoxExecutable, layout.SingBoxLog, layout.ServiceLog} {
+	for _, path := range append([]string{layout.ServiceExecutable, layout.SingBoxExecutable}, uninstalledLogs(layout)...) {
 		_ = os.Remove(path)
 	}
+	// Program Files\TunnelBoard also holds the MSI's application folder, which
+	// is still present here and is removed by the MSI itself.
+	removeEmptyDirectories(
+		filepath.Dir(layout.ServiceExecutable),
+		filepath.Dir(filepath.Dir(layout.ServiceExecutable)),
+		filepath.Dir(layout.SingBoxLog),
+		filepath.Dir(filepath.Dir(layout.Marker)),
+	)
+	return result
+}
+
+// serviceAlreadyGone reports a service that another uninstall, or an
+// administrator, already deleted, which an idempotent uninstall treats as done.
+func serviceAlreadyGone(err error) bool {
+	return errors.Is(err, windows.ERROR_SERVICE_DOES_NOT_EXIST) || errors.Is(err, windows.ERROR_SERVICE_MARKED_FOR_DELETE)
+}
+
+func deleteWindowsService() error {
+	manager, err := mgr.Connect()
+	if err != nil {
+		return fmt.Errorf("open Windows service manager: %w", err)
+	}
+	defer manager.Disconnect()
+	serviceHandle, err := manager.OpenService(install.WindowsService)
+	if serviceAlreadyGone(err) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("open routing service: %w", err)
+	}
+	defer serviceHandle.Close()
+	if err := serviceHandle.Delete(); err != nil && !serviceAlreadyGone(err) {
+		return fmt.Errorf("delete routing service: %w", err)
+	}
 	return nil
+}
+
+func windowsServiceGone() (bool, error) {
+	manager, err := mgr.Connect()
+	if err != nil {
+		return false, err
+	}
+	defer manager.Disconnect()
+	serviceHandle, err := manager.OpenService(install.WindowsService)
+	if serviceAlreadyGone(err) {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	serviceHandle.Close()
+	return false, nil
 }
 
 func windowsChecked(executable string, arguments ...string) error {
@@ -791,15 +918,13 @@ func verifyPipeClient(handle windows.Handle, owner string, sessionID uint32) err
 		if err != nil || user.User.Sid.String() != owner {
 			return errors.New("named-pipe client owner does not match the installation owner")
 		}
-		if sessionID != 0 {
-			var current uint32
-			var returned uint32
-			if err := windows.GetTokenInformation(token, windows.TokenSessionId, (*byte)(unsafe.Pointer(&current)), uint32(unsafe.Sizeof(current)), &returned); err != nil {
-				return err
-			}
-			if current != sessionID {
-				return errors.New("named-pipe client belongs to another desktop session")
-			}
+		var current uint32
+		var returned uint32
+		if err := windows.GetTokenInformation(token, windows.TokenSessionId, (*byte)(unsafe.Pointer(&current)), uint32(unsafe.Sizeof(current)), &returned); err != nil {
+			return err
+		}
+		if !WindowsPipeSessionAllowed(sessionID, current) {
+			return errors.New("named-pipe client belongs to another desktop session")
 		}
 		return nil
 	})
@@ -909,7 +1034,14 @@ func handlePipeClient(ctx context.Context, pipe windows.Handle, owner string, se
 		_ = windows.FlushFileBuffers(pipe)
 		return
 	}
-	request, readErr := protocol.Read(file)
+	// A synchronous pipe read has no deadline; cancel it so an idle client
+	// cannot hold a slot or keep the service from stopping.
+	request, readErr := readBounded(requestReadTimeout, func() (protocol.Request, error) {
+		return protocol.Read(file)
+	}, func() {
+		_ = windows.CancelIoEx(pipe, nil)
+		_ = windows.DisconnectNamedPipe(pipe)
+	})
 	if readErr != nil {
 		_ = protocol.Write(file, protocol.Failure("invalid_request", "the routing service request is invalid", "Retry with a compatible TunnelBoard build."))
 	} else {
@@ -992,6 +1124,11 @@ func (serviceRuntime *scmService) Execute(_ []string, requests <-chan svc.Change
 	// explicitly, because there it is the signal that ends that goroutine rather
 	// than cleanup after it.
 	defer cancel()
+	// Re-apply the protected security on every start, in case an update or a
+	// repair recreated a directory with the inherited ProgramData entries.
+	if err := protectWindowsDirectories(DefaultLayout()); err != nil {
+		return windowsServiceExit(err, 1003)
+	}
 	if err := serviceRuntime.engine.Initialize(ctx); err != nil {
 		return windowsServiceExit(err, 1001)
 	}

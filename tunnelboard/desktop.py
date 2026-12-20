@@ -11,10 +11,13 @@ import json
 import os
 import platform
 import secrets
+import shutil
+import subprocess
 import sys
 import tempfile
 import threading
 import traceback
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any, Callable, Mapping
 from urllib.parse import parse_qs, unquote, urlparse
@@ -176,11 +179,60 @@ def maximize_desktop_window(
     scheduler(maximize_visible_frame)
 
 
+STATUS_NOTIFIER_PROBE_TIMEOUT_SECONDS = 2
+
+
+def linux_status_notifier_available(
+    *,
+    system: str | None = None,
+    runner: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
+    which: Callable[[str], str | None] = shutil.which,
+) -> bool:
+    """Report whether the desktop session can show a tray icon.
+
+    pystray on Linux needs a StatusNotifier host; stock GNOME has none without
+    an AppIndicator extension, so an icon created there is invisible. Other
+    platforms always have a notification area. An unanswerable probe counts as
+    no host, which keeps the window reachable.
+    """
+    if (system or platform.system()) != "Linux":
+        return True
+    gdbus = which("gdbus")
+    if gdbus is None:
+        return False
+    try:
+        result = runner(
+            [
+                gdbus, "call", "--session",
+                "--dest", "org.freedesktop.DBus",
+                "--object-path", "/org/freedesktop/DBus",
+                "--method", "org.freedesktop.DBus.NameHasOwner",
+                "org.kde.StatusNotifierWatcher",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=STATUS_NOTIFIER_PROBE_TIMEOUT_SECONDS,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return result.returncode == 0 and "true" in result.stdout.lower()
+
+
 def run_desktop_startup_task(callback: Callable[[], None]) -> None:
     """Run startup reconciliation without blocking the desktop event loop."""
     threading.Thread(
         target=callback,
         name="tunnelboard-routing-startup",
+        daemon=True,
+    ).start()
+
+
+def run_desktop_background_task(callback: Callable[[], None]) -> None:
+    """Run tray-selected lifecycle work away from the native GUI thread."""
+    threading.Thread(
+        target=callback,
+        name="tunnelboard-tray-action",
         daemon=True,
     ).start()
 
@@ -204,15 +256,30 @@ class ExitNetworkCleanup:
     a stop already in progress instead of running a second one.
     """
 
-    def __init__(self, lifecycle: Any) -> None:
+    def __init__(
+        self, lifecycle: Any, *, before_stop: Callable[[], None] | None = None
+    ) -> None:
         self.lifecycle = lifecycle
+        # Stops connection monitoring first: a poll observed mid-shutdown would
+        # publish every connection as stopped and park it behind the
+        # unavailable page, and notify about stops the user asked for.
+        self.before_stop = before_stop
         self._lock = threading.Lock()
         self._attempted = False
+
+    def _before_stop(self) -> None:
+        if self.before_stop is None:
+            return
+        try:
+            self.before_stop()
+        except Exception:
+            traceback.print_exc()
 
     def stop_all(self) -> str:
         """Stop now and raise a failure, for an exit path that can show it."""
         with self._lock:
             self._attempted = True
+            self._before_stop()
             return self.lifecycle.stop_all()
 
     def ensure_stopped(self) -> None:
@@ -221,6 +288,7 @@ class ExitNetworkCleanup:
             if self._attempted:
                 return
             self._attempted = True
+            self._before_stop()
             try:
                 self.lifecycle.stop_all()
             except Exception:
@@ -298,6 +366,8 @@ class DesktopApplication:
         delayed_task_runner=run_delayed_desktop_task,
         lifecycle_factory=LifecycleController,
         exit_task_runner=run_desktop_exit_task,
+        tray_host_probe: Callable[[], bool] = linux_status_notifier_available,
+        tray_action_runner: Callable[[Callable[[], None]], None] = run_desktop_background_task,
     ) -> None:
         self.paths = paths
         self.config_path = config_path or paths.config
@@ -319,13 +389,28 @@ class DesktopApplication:
         self.delayed_task_runner = delayed_task_runner
         self.lifecycle_factory = lifecycle_factory
         self.exit_task_runner = exit_task_runner
+        self.tray_host_probe = tray_host_probe
+        self.tray_action_runner = tray_action_runner
+        # A positive origin check holds for one document. pywebview fires
+        # before_load for every new document before it exposes the bridge, and
+        # _before_load starts a new generation, so a cached approval never
+        # outlives its document. Negative answers are not cached.
+        self._origin_lock = threading.Lock()
+        self._origin_generation = 0
+        self._origin_approved_generation: int | None = None
+        # True only after the tray started and the session can display it.
+        self._tray_visible = False
         self.exit_cleanup: ExitNetworkCleanup | None = None
         self.window: Any | None = None
         self.bridge: DesktopBridge | None = None
         self.application: TunnelBoardApplication | None = None
         self.tray: DesktopTrayController | None = None
+        # A tray turned off in Settings stays registered but hidden: stopping a
+        # pystray icon on macOS stops the NSApplication that pywebview shares.
+        self._hidden_tray: DesktopTrayController | None = None
         self.monitor: DesktopMonitor | None = None
         self._quitting = False
+        self._session_started = False
         self._quit_lock = threading.Lock()
         self._tray_start_lock = threading.Lock()
         self._tray_start_scheduled = False
@@ -341,6 +426,9 @@ class DesktopApplication:
         self._tray_states: dict[str, object] = {}
         self._window_maximized = False
         self._window_geometry: tuple[int, int, int, int] | None = None
+        # Serializes toggle_maximize: two bridge calls could otherwise both read
+        # the same state and record the maximized frame as the restore geometry.
+        self._window_lock = threading.Lock()
         self._approved_origin: tuple[str, str, int | None] | None = None
         self._macos_termination_delegate: Any | None = None
 
@@ -366,17 +454,17 @@ class DesktopApplication:
     def _text(self, code: str) -> str:
         preference = "system"
         if self.application is not None:
-            preference = str(
-                self.application.application_preferences().get("locale", "system")
-            )
+            try:
+                preference = str(
+                    self.application.application_preferences().get("locale", "system")
+                )
+            except Exception:
+                preference = "system"
         return localize(message(code), effective_locale(preference))
 
     def run(self) -> int:
-        if self.paths.bundled:
-            self.paths.initialize_data()
-        self.paths.webview_storage.mkdir(parents=True, exist_ok=True, mode=0o700)
-        if os.name != "nt":
-            self.paths.webview_storage.chmod(0o700)
+        # Own the instance before preparing data: initialize_data clears the
+        # staging directory, which a running instance may be uploading into.
         if not self.instance.acquire():
             if self.dev_url is not None:
                 print(
@@ -389,8 +477,13 @@ class DesktopApplication:
                 return 1
             self.instance.activate_existing()
             return 0
-        webview = self.webview_loader()
         try:
+            if self.paths.bundled:
+                self.paths.initialize_data()
+            self.paths.webview_storage.mkdir(parents=True, exist_ok=True, mode=0o700)
+            if os.name != "nt":
+                self.paths.webview_storage.chmod(0o700)
+            webview = self.webview_loader()
             self.application = self.application_factory(
                 self.config_path,
                 paths=self.paths,
@@ -399,7 +492,10 @@ class DesktopApplication:
                 activity_sink=self._update_tray_activity,
                 preference_sink=self._preferences_changed,
             )
-            self.exit_cleanup = ExitNetworkCleanup(self.lifecycle_factory(self.config_path))
+            self.exit_cleanup = ExitNetworkCleanup(
+                self.lifecycle_factory(self.config_path),
+                before_stop=self._stop_monitor,
+            )
             background_starter = getattr(
                 self.application, "start_background_services", None
             )
@@ -482,10 +578,10 @@ class DesktopApplication:
                 pass
             self._dock_hidden = False
         try:
+            # Keep the maximized state and its restore geometry: the window is
+            # not resizable, so only toggle_maximize can bring it back.
             self.window.show()
             self.window.restore()
-            self._window_maximized = False
-            self._window_geometry = None
         except Exception:
             pass
 
@@ -497,33 +593,38 @@ class DesktopApplication:
         if action == "minimize":
             window.minimize()
         elif action == "toggle_maximize":
-            if self._window_maximized:
-                window.restore()
-                if self._window_geometry is not None:
-                    x, y, width, height = self._window_geometry
-                    window.resize(width, height)
-                    window.move(x, y)
-                self._window_maximized = False
-                self._window_geometry = None
-            else:
-                self._window_geometry = (
-                    window.x,
-                    window.y,
-                    window.width,
-                    window.height,
-                )
-                maximize_desktop_window(window, scheduler=self.desktop_scheduler)
-                self._window_maximized = True
+            with self._window_lock:
+                return self._toggle_maximize(window)
         elif action == "close":
             self.desktop_scheduler(self._close_window)
         else:
             raise TunnelBoardError("desktop window action is invalid")
         return {"action": action, "maximized": self._window_maximized}
 
+    def _toggle_maximize(self, window: Any) -> dict[str, object]:
+        if self._window_maximized:
+            window.restore()
+            if self._window_geometry is not None:
+                x, y, width, height = self._window_geometry
+                window.resize(width, height)
+                window.move(x, y)
+            self._window_maximized = False
+            self._window_geometry = None
+        else:
+            self._window_geometry = (
+                window.x,
+                window.y,
+                window.width,
+                window.height,
+            )
+            maximize_desktop_window(window, scheduler=self.desktop_scheduler)
+            self._window_maximized = True
+        return {"action": "toggle_maximize", "maximized": self._window_maximized}
+
     def _close_window(self) -> None:
         if self.window is None:
             return
-        if self._quitting or self.tray is None:
+        if self._quitting or not self._tray_hosts_window():
             self.window.destroy()
             return
         self._hide_window_to_tray()
@@ -536,12 +637,6 @@ class DesktopApplication:
             self.macos_application_factory(accessory=True)
         except (OSError, TunnelBoardError):
             pass
-
-    def quit(self) -> None:
-        """End the desktop presentation without changing the network state."""
-        if not self._begin_quit():
-            return
-        self._destroy_window()
 
     def _begin_tray_quit(self) -> None:
         """Hide the desktop window as soon as tray exit begins."""
@@ -573,28 +668,55 @@ class DesktopApplication:
             self._tray_start_scheduled = False
         return True
 
-    def _started(self) -> None:
-        if self.application is None:
-            return
+    @staticmethod
+    def _startup_step(step: Callable[[], None]) -> None:
+        """Run one startup step so its failure cannot skip the following ones."""
         try:
-            self.application.reconcile_autostart_at_startup()
+            step()
+        except Exception:
+            traceback.print_exc()
+
+    def _started(self) -> None:
+        application = self.application
+        if application is None:
+            return
+        # From here the user can reach connections, so leaving the application
+        # stops them. A startup that fails earlier leaves running tunnels alone.
+        self._session_started = True
+        try:
+            application.reconcile_autostart_at_startup()
         except Exception:
             traceback.print_exc()
             self._notify(
                 self._text("notification.autostart_repair.title"),
                 self._text("notification.autostart_repair.body"),
             )
-        preferences = self.application.application_preferences()
-        if preferences["show_in_tray"]:
-            self._create_tray()
-            if self.window is not None and self.window.events.loaded.is_set():
-                self._schedule_tray_start()
-        self.routing_start_runner(self._reconcile_host_routing_at_startup)
-        self.instance.watch(self.open_window)
-        self.monitor = DesktopMonitor(self.application)
-        self.monitor.start()
+        self._startup_step(self._start_tray_from_preferences)
+        self._startup_step(
+            lambda: self.routing_start_runner(self._reconcile_host_routing_at_startup)
+        )
+        self._startup_step(lambda: self.instance.watch(self.open_window))
+
+        def start_monitor() -> None:
+            self.monitor = DesktopMonitor(application)
+            self.monitor.start()
+
+        self._startup_step(start_monitor)
         if not self.tray_only or self.tray is None:
             self.open_window()
+
+    def _tray_hosts_window(self) -> bool:
+        """Whether hiding the window leaves a visible tray icon to reopen it."""
+        return self.tray is not None and self._tray_visible
+
+    def _start_tray_from_preferences(self) -> None:
+        if self.application is None:
+            return
+        if not self.application.application_preferences()["show_in_tray"]:
+            return
+        self._create_tray()
+        if self.window is not None and self.window.events.loaded.is_set():
+            self._schedule_tray_start()
 
     def _reconcile_host_routing_at_startup(self) -> None:
         application = self.application
@@ -742,14 +864,26 @@ class DesktopApplication:
             )
         except (OSError, TunnelBoardError):
             pass
+        try:
+            scheduled_tray.start(macos_application=macos_application)
+            self._tray_visible = bool(self.tray_host_probe())
+        except Exception:
+            traceback.print_exc()
+            self._tray_visible = False
+        if not self._tray_visible:
+            # Without a visible icon a hidden window could never be reopened.
+            self._dock_hidden = False
+            if self.tray_only:
+                self._show_window()
+            return
         self._dock_hidden = self.tray_only
-        scheduled_tray.start(macos_application=macos_application)
 
     def _create_tray(self) -> None:
         if self.tray is not None:
             return
         lifecycle = self.exit_cleanup or ExitNetworkCleanup(
-            self.lifecycle_factory(self.config_path)
+            self.lifecycle_factory(self.config_path),
+            before_stop=self._stop_monitor,
         )
         executable = Path(sys.executable) if bool(getattr(sys, "frozen", False)) else None
         autostart = AutostartManager(
@@ -767,6 +901,7 @@ class DesktopApplication:
             paths=self.paths,
             quit_scheduler=self.desktop_scheduler,
             in_app_action_opener=self._open_route_review,
+            autostart_setter=self._set_start_at_login,
             locale_preference=(
                 str(self.application.application_preferences().get("locale", "system"))
                 if self.application is not None
@@ -778,6 +913,18 @@ class DesktopApplication:
             loading=self._tray_connection_loading or self._tray_operation_loading,
         )
         self._refresh_tray_presentation()
+
+    def _set_start_at_login(self, enabled: bool) -> None:
+        """Apply the tray toggle through the saved application preferences."""
+        application = self.application
+        if application is None:
+            raise TunnelBoardError("the desktop application is not ready")
+        preferences = application.application_preferences()
+        application.update_application_preferences(
+            show_in_tray=preferences["show_in_tray"] is True,
+            start_at_login=enabled,
+            locale=str(preferences.get("locale", "system")),
+        )
 
     def _preferences_changed(self, preferences: dict[str, object]) -> None:
         show_in_tray = preferences["show_in_tray"] is True
@@ -832,7 +979,13 @@ class DesktopApplication:
                 ),
             )
             if self.application is not None and self.config_path.is_file():
-                settings = load_settings(self.config_path)
+                try:
+                    settings = load_settings(self.config_path)
+                except (OSError, TunnelBoardError) as error:
+                    # An invalid clients.json must not break the tray or startup;
+                    # the menu keeps its last connections until the file is valid.
+                    print(f"Tray connections unavailable: {error}", file=sys.stderr)
+                    return
                 menu_items = []
                 for client in settings.clients:
                     state = self._tray_states.get(client.name)
@@ -863,20 +1016,28 @@ class DesktopApplication:
         return summary.get("status") in {"changes_available", "first_sync"}
 
     def _run_tray_connection_action(self, target: str, action: str) -> None:
-        if self.application is None:
+        """Run a tray-selected action on a worker; the tray calls on the GUI thread."""
+        application = self.application
+        if application is None:
             return
-        try:
-            if target.startswith("group:"):
-                self.application.group_lifecycle(target[6:], action)
-                if action in {"start", "restart"}:
-                    self.open_window()
-            else:
-                self.application.lifecycle(target, action)
-                if action in {"start", "restart"}:
-                    self._open_tray_connection(target)
-        except (OSError, TunnelBoardError) as error:
-            if self.tray is not None:
-                self.tray.notify(self._text("app.name"), str(error))
+
+        def run() -> None:
+            try:
+                if target.startswith("group:"):
+                    application.group_lifecycle(target[6:], action)
+                    if action in {"start", "restart"}:
+                        self.desktop_scheduler(self.open_window)
+                else:
+                    application.lifecycle(target, action)
+                    if action in {"start", "restart"}:
+                        self.desktop_scheduler(lambda: self._open_tray_connection(target))
+            except (OSError, TunnelBoardError) as error:
+                detail = str(error)
+                self.desktop_scheduler(lambda: self._notify(self._text("app.name"), detail))
+            except Exception:
+                traceback.print_exc()
+
+        self.tray_action_runner(run)
 
     def _open_tray_connection(self, connection: str) -> None:
         self.open_window()
@@ -900,6 +1061,14 @@ class DesktopApplication:
 
     def _apply_tray_visibility(self, show_in_tray: bool) -> None:
         if show_in_tray:
+            hidden = self._hidden_tray
+            if self.tray is None and hidden is not None:
+                self._hidden_tray = None
+                self.tray = hidden
+                if hidden.started:
+                    hidden.show()
+                    self._refresh_tray_presentation()
+                    return
             self._create_tray()
             if self.window is not None and self.window.events.loaded.is_set():
                 self._schedule_tray_start()
@@ -909,7 +1078,10 @@ class DesktopApplication:
         with self._tray_start_lock:
             self._tray_start_scheduled = False
         if tray is not None:
-            tray.stop()
+            # Hide, never stop: pystray's macOS stop ends the shared AppKit run
+            # loop and with it the whole application. Stop only when quitting.
+            tray.hide()
+            self._hidden_tray = tray
 
     def _notify(self, title: str, message: str, action_url: str | None = None) -> None:
         if self.tray is not None:
@@ -945,7 +1117,7 @@ class DesktopApplication:
     def _on_closing(self) -> bool:
         if self._quitting:
             return True
-        if self.tray is None:
+        if not self._tray_hosts_window():
             return True
         self._hide_window_to_tray()
         return False
@@ -955,6 +1127,18 @@ class DesktopApplication:
             self.bridge.close()
 
     def _origin_allowed(self) -> bool:
+        with self._origin_lock:
+            generation = self._origin_generation
+            if self._origin_approved_generation == generation:
+                return True
+        allowed = self._check_origin()
+        if allowed:
+            with self._origin_lock:
+                if self._origin_generation == generation:
+                    self._origin_approved_generation = generation
+        return allowed
+
+    def _check_origin(self) -> bool:
         if self.window is None:
             return False
         current = self.window.get_current_url()
@@ -981,6 +1165,9 @@ class DesktopApplication:
         )
 
     def _before_load(self) -> None:
+        with self._origin_lock:
+            self._origin_generation += 1
+            self._origin_approved_generation = None
         if self.window is None or self.dev_url is not None or self._approved_origin is not None:
             return
         # pywebview exposes the resolved asset-server URL before its native view
@@ -998,18 +1185,24 @@ class DesktopApplication:
         ):
             self._approved_origin = (parsed.scheme, parsed.hostname, parsed.port)
 
+    def _stop_monitor(self) -> None:
+        monitor = self.monitor
+        self.monitor = None
+        if monitor is not None:
+            monitor.stop()
+
     def _cleanup(self) -> None:
-        if self.exit_cleanup is not None:
+        self._stop_monitor()
+        if self.exit_cleanup is not None and self._session_started:
             self.exit_cleanup.ensure_stopped()
-        if self.monitor is not None:
-            self.monitor.stop()
-            self.monitor = None
         if self.bridge is not None:
             self.bridge.close()
             self.bridge = None
-        if self.tray is not None:
-            self.tray.stop()
-            self.tray = None
+        for tray in (self.tray, self._hidden_tray):
+            if tray is not None:
+                tray.stop()
+        self.tray = None
+        self._hidden_tray = None
         if self.application is not None:
             self.application.shutdown()
             self.application = None
@@ -1147,18 +1340,31 @@ def main(arguments: list[str] | None = None) -> int:
             print(_desktop_text("cli.error", detail=str(error)), file=sys.stderr)
             return 1
     if options.uninstall_cleanup_runtime:
-        try:
-            from .uninstall_cleanup import cleanup_managed_runtime
+        # A packaged application runs without a console during package removal
+        # (the MSI ignores its status, owner decision D13), so its outcome goes to
+        # the private daily log. AppData that does not exist is not created.
+        output = (
+            desktop_output(paths)
+            if paths.bundled and paths.data_root.is_dir()
+            else nullcontext()
+        )
+        with output:
+            try:
+                from .uninstall_cleanup import cleanup_managed_runtime
 
-            result = cleanup_managed_runtime(
-                paths,
-                config_path=options.config,
-            )
-            print(json.dumps(result.to_dict(), sort_keys=True))
-            return 0
-        except (OSError, TunnelBoardError) as error:
-            print(_desktop_text("cli.error", detail=str(error)), file=sys.stderr)
-            return 1
+                result = cleanup_managed_runtime(
+                    paths,
+                    config_path=options.config,
+                )
+                print(json.dumps(result.to_dict(), sort_keys=True))
+                for failure in result.failures:
+                    print(_desktop_text("cli.error", detail=failure), file=sys.stderr)
+                # Every removal was attempted; a non-zero status still tells the
+                # package uninstaller that something was left behind.
+                return 1 if result.failures else 0
+            except (OSError, TunnelBoardError) as error:
+                print(_desktop_text("cli.error", detail=str(error)), file=sys.stderr)
+                return 1
     try:
         with desktop_output(paths):
             try:

@@ -6,9 +6,11 @@
   import { Check, Info, X } from '@lucide/svelte';
   import type { TunnelBoardClient } from '#lib/api/client.ts';
   import type { RoutingHistoryRevision, RoutingRevisionDiff } from '#lib/api/types.ts';
-  import { formatPlural, t } from '#lib/i18n.ts';
+  import { formatDate, formatPlural, t } from '#lib/i18n.ts';
+  import { routeHistoryActionLabel, routeHistoryStateLabel } from '#lib/routeHistory.ts';
   import { userFacingError } from '#lib/userError.ts';
-  import { dialogFocus } from '#lib/dialogFocus.ts';
+  import { restoreClearsNotice } from '#lib/backendNotices.ts';
+  import { dialogEscape, dialogFocus } from '#lib/dialogFocus.ts';
   import ConfirmationDialog from './ConfirmationDialog.svelte';
 
   let { client, onclose, onrestored, vpnRouteCount = 0, onoriginscleared }: {
@@ -35,6 +37,8 @@
       + selected.changes.service_changes.length
       + (selected.changes.origin_changes ?? []).length
     : 0);
+
+  const restoreClears = $derived(restoreClearsNotice(selected?.cleared_connections));
 
   onMount(async () => {
     try {
@@ -80,10 +84,8 @@
   }
 </script>
 
-<svelte:window onkeydown={(event) => event.key === 'Escape' && !busy && !confirmingClear && onclose()} />
-
 <div class="scrim" role="presentation">
-  <div class="dialog history-dialog" role="dialog" {@attach dialogFocus} aria-modal="true" aria-labelledby="route-history-title">
+  <div class="dialog history-dialog" role="dialog" {@attach dialogFocus} {@attach dialogEscape(() => !busy && !confirmingClear && onclose())} aria-modal="true" aria-labelledby="route-history-title">
     <header><div><h2 id="route-history-title">{t('route_history_title')}</h2><p>{t('route_history_description')}</p></div><button class="icon-button" aria-label={t('confirmation_close')} disabled={busy} onclick={onclose}><X size={16} /></button></header>
     <div class="body">
       {#if failure && (!selectedId || selected)}<p class="failure" role="alert">{failure}</p>{/if}
@@ -96,8 +98,8 @@
             {#each items as item}
               <button class:selected={selectedId === item.id} aria-pressed={selectedId === item.id} onclick={() => preview(item.id)} disabled={busy}>
                 <span class="selection" aria-hidden="true">{#if selectedId === item.id}<Check size={12} strokeWidth={2.5} />{/if}</span>
-                <span class="revision-copy"><strong>{t(`route_history_action_${item.action}` as never)}</strong><small>{new Date(item.created_at).toLocaleString()}</small></span>
-                <span class="revision-meta"><span>{t('route_history_route_count', { count: item.route_count })}</span><small>{t(`route_history_state_${item.activation_state}` as never)}</small></span>
+                <span class="revision-copy"><strong>{routeHistoryActionLabel(item.action)}</strong><small>{formatDate(item.created_at)}</small></span>
+                <span class="revision-meta"><span>{t('route_history_route_count', { count: item.route_count })}</span><small>{routeHistoryStateLabel(item.activation_state)}</small></span>
               </button>
             {/each}
           </div>
@@ -125,6 +127,7 @@
               {:else}
                 <p class="no-changes">{t('route_history_no_changes')}</p>
               {/if}
+              {#if restoreClears}<p class="clears-note" role="alert">{restoreClears}</p>{/if}
               <div class="pending-note"><Info size={16} /><p>{t('route_history_restore_acknowledge')}</p></div>
             {:else if failure}<p class="selection-help" role="alert">{failure}</p>
             {:else if busy}<p class="selection-help" role="status">{t('route_history_loading')}</p>
@@ -179,6 +182,7 @@
   .origin-changes { margin: .75rem 0 0; padding-left: 1.1rem; color: var(--ink2); font-size: .76rem; line-height: 1.5; }
   .notice { margin: 0; padding: .65rem .8rem; border-radius: 8px; color: var(--ink2); background: var(--sunk); font-size: .8rem; }
   .spacer { flex: 1; }
+  .clears-note { margin: .85rem 0 0; padding: .7rem; border: 1px solid color-mix(in srgb, var(--warn) 35%, transparent); border-radius: 8px; background: color-mix(in srgb, var(--warn) 7%, var(--card)); font-size: 0.8rem; line-height: 1.45; }
   .selection-help { margin-top: .7rem; }
   .empty { display: grid; min-height: 12rem; place-items: center; text-align: center; }
   @media (max-width: 700px) { .history-content { grid-template-columns: 1fr; } .revision-meta { white-space: normal; } }

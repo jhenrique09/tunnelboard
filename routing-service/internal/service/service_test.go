@@ -446,15 +446,30 @@ func TestInitializeKeepsAStoppedIntentStopped(t *testing.T) {
 }
 
 type recordingController struct {
-	mutex sync.Mutex
-	calls []string
+	mutex     sync.Mutex
+	calls     []string
+	positions map[string]string
 }
 
-func (controller *recordingController) Select(_, selector, member string) error {
+func (controller *recordingController) Select(_ unavailable.Endpoint, selector, member string) error {
 	controller.mutex.Lock()
 	defer controller.mutex.Unlock()
 	controller.calls = append(controller.calls, selector+"="+member)
+	if controller.positions == nil {
+		controller.positions = map[string]string{}
+	}
+	controller.positions[selector] = member
 	return nil
+}
+
+func (controller *recordingController) Positions(unavailable.Endpoint) (map[string]string, error) {
+	controller.mutex.Lock()
+	defer controller.mutex.Unlock()
+	positions := map[string]string{}
+	for selector, member := range controller.positions {
+		positions[selector] = member
+	}
+	return positions, nil
 }
 
 func (controller *recordingController) take() []string {
@@ -521,5 +536,290 @@ func TestApplyActivatesTheUnavailablePageAndStopReleasesIt(t *testing.T) {
 	if connection, err := net.DialTimeout("tcp", "127.0.0.1:"+strconv.Itoa(port), 200*time.Millisecond); err == nil {
 		connection.Close()
 		t.Fatal("the listener is still open after Stop")
+	}
+}
+
+type countingResolver struct {
+	fakeResolver
+	clears int
+}
+
+func (resolver *countingResolver) Clear() error {
+	resolver.clears++
+	return resolver.fakeResolver.Clear()
+}
+
+func pageEngine(t *testing.T, directory string, child *shutdownChild, resolver Resolver) (*Engine, *recordingController, []byte, int) {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("..", "..", "testdata", "conformance", "accepted", "generated-unavailable-page.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := freeLoopbackPort(t)
+	raw = []byte(strings.Replace(string(raw), `"server_port":9091`, `"server_port":`+strconv.Itoa(port), 1))
+	manager := supervisor.New(&shutdownRunner{child: child}, filepath.Join(directory, "config.json"), filepath.Join(directory, "runtime"), filepath.Join(directory, "sing-box.log"), time.Second)
+	controller := &recordingController{}
+	page := unavailable.NewManager(filepath.Join(directory, "unavailable-page"), controller)
+	engine := NewWithPage(Paths{
+		Config: filepath.Join(directory, "config.json"), State: filepath.Join(directory, "state.json"), Runtime: filepath.Join(directory, "runtime"),
+	}, manager, resolver, "owner", page)
+	return engine, controller, raw, port
+}
+
+func TestAFailedStopKeepsTheResolverAndThePage(t *testing.T) {
+	child := &shutdownChild{}
+	resolver := &countingResolver{}
+	engine, controller, raw, _ := pageEngine(t, t.TempDir(), child, resolver)
+	if _, err := engine.Apply(context.Background(), raw); err != nil {
+		t.Fatal(err)
+	}
+	lease := json.RawMessage(`{"ttl_seconds":30,"locale":"en","https":false,"parked":{"vpn-customer-b":"stopped"}}`)
+	if response := engine.Handle(context.Background(), protocol.Request{Action: "unavailable-lease", Lease: lease}); !response.OK {
+		t.Fatalf("lease rejected: %#v", response.Error)
+	}
+	controller.take()
+	child.stopError = errors.New("termination failed")
+	clears := resolver.clears
+	if _, err := engine.Stop(); err == nil {
+		t.Fatal("a failed stop was reported as success")
+	}
+	if resolver.clears != clears || !resolver.applied {
+		t.Fatal("the resolver was cleared while sing-box kept routing")
+	}
+	if state := engine.Status().UnavailablePage; state != "listening" {
+		t.Fatalf("the page was not reactivated after a failed stop: %s", state)
+	}
+	if calls := controller.take(); len(calls) == 0 || calls[0] != "vpn-customer-b=socks-customer-b" {
+		t.Fatalf("a parked selector was not returned before stopping: %#v", calls)
+	}
+	child.stopError = nil
+	if _, err := engine.Stop(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAFailedApplyStopKeepsTheResolver(t *testing.T) {
+	child := &shutdownChild{}
+	resolver := &countingResolver{}
+	engine, _, raw, _ := pageEngine(t, t.TempDir(), child, resolver)
+	if _, err := engine.Apply(context.Background(), raw); err != nil {
+		t.Fatal(err)
+	}
+	child.stopError = errors.New("termination failed")
+	clears := resolver.clears
+	if _, err := engine.Apply(context.Background(), append(append([]byte(nil), raw...), ' ')); err == nil {
+		t.Fatal("a failed stop was accepted as an update")
+	}
+	if resolver.clears != clears || !resolver.applied {
+		t.Fatal("the resolver was cleared before sing-box stopped")
+	}
+	if state := engine.Status().UnavailablePage; state != "listening" {
+		t.Fatalf("the page was not reactivated after a failed stop: %s", state)
+	}
+	child.stopError = nil
+	if _, err := engine.Stop(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAConfigurationWriteFailureRollsBack(t *testing.T) {
+	directory := t.TempDir()
+	child := &shutdownChild{}
+	engine, _, raw, _ := pageEngine(t, directory, child, &fakeResolver{})
+	if _, err := engine.Apply(context.Background(), raw); err != nil {
+		t.Fatal(err)
+	}
+	// Turn the installed configuration into a directory nothing can be renamed onto.
+	config := filepath.Join(directory, "config.json")
+	if err := os.Remove(config); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(config, "occupied"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := engine.Apply(context.Background(), append(append([]byte(nil), raw...), ' ')); err == nil {
+		t.Fatal("a configuration that could not be written was accepted")
+	}
+	persisted, err := state.Read(filepath.Join(directory, "state.json"))
+	if err != nil || persisted.Enabled || engine.Status().RoutingState != "inactive" {
+		t.Fatalf("a failed write left routing enabled: %#v %v", persisted, err)
+	}
+	if persisted.LastExitCategory != "config_write" {
+		t.Fatalf("unexpected category: %q", persisted.LastExitCategory)
+	}
+}
+
+type pageCheckingRunner struct {
+	shutdownRunner
+	page      string
+	listening bool
+}
+
+func (runner *pageCheckingRunner) Start(config, runtime, log string) (supervisor.Child, error) {
+	if connection, err := net.DialTimeout("tcp", runner.page, 200*time.Millisecond); err == nil {
+		connection.Close()
+		runner.listening = true
+	}
+	return runner.shutdownRunner.Start(config, runtime, log)
+}
+
+func TestThePageListensBeforeSingBoxStarts(t *testing.T) {
+	directory := t.TempDir()
+	child := &shutdownChild{}
+	engine, _, raw, port := pageEngine(t, directory, child, &fakeResolver{})
+	runner := &pageCheckingRunner{shutdownRunner: shutdownRunner{child: child}, page: "127.0.0.1:" + strconv.Itoa(port)}
+	engine.supervisor = supervisor.New(runner, filepath.Join(directory, "config.json"), filepath.Join(directory, "runtime"), filepath.Join(directory, "sing-box.log"), time.Second)
+	if _, err := engine.Apply(context.Background(), raw); err != nil {
+		t.Fatal(err)
+	}
+	if !runner.listening {
+		t.Fatal("sing-box started while the page port was free")
+	}
+	runner.listening = false
+	if _, err := engine.Apply(context.Background(), append(append([]byte(nil), raw...), ' ')); err != nil {
+		t.Fatal(err)
+	}
+	if !runner.listening {
+		t.Fatal("the page port was released across Apply")
+	}
+	if _, err := engine.Stop(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+type blockingRunner struct {
+	shutdownRunner
+	release chan struct{}
+	checked chan struct{}
+}
+
+func (runner *blockingRunner) Check(context.Context, string) error {
+	close(runner.checked)
+	<-runner.release
+	return nil
+}
+
+func TestStatusAnswersWhileAnApplyIsRunning(t *testing.T) {
+	directory := t.TempDir()
+	raw, err := os.ReadFile(filepath.Join("..", "..", "testdata", "conformance", "accepted", "generated-linux.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner := &blockingRunner{shutdownRunner: shutdownRunner{child: &shutdownChild{}}, release: make(chan struct{}), checked: make(chan struct{})}
+	manager := supervisor.New(runner, filepath.Join(directory, "config.json"), directory, filepath.Join(directory, "child.log"), time.Second)
+	engine := New(Paths{Config: filepath.Join(directory, "config.json"), State: filepath.Join(directory, "state.json"), UnavailablePage: filepath.Join(directory, "page")}, manager, &fakeResolver{}, "owner")
+	engine.Status()
+	applied := make(chan error, 1)
+	go func() {
+		_, err := engine.Apply(context.Background(), raw)
+		applied <- err
+	}()
+	<-runner.checked
+	answered := make(chan Status, 1)
+	go func() { answered <- engine.Status() }()
+	select {
+	case status := <-answered:
+		if !status.OperationInProgress || status.DaemonState != "ready" {
+			t.Fatalf("unexpected status during apply: %#v", status)
+		}
+	case <-time.After(time.Second):
+		close(runner.release)
+		<-applied
+		t.Fatal("status waited for the apply")
+	}
+	close(runner.release)
+	if err := <-applied; err != nil {
+		t.Fatal(err)
+	}
+	if status := engine.Status(); status.OperationInProgress || status.RoutingState != "active" {
+		t.Fatalf("unexpected status after apply: %#v", status)
+	}
+	if _, err := engine.Stop(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+type staleResolver struct {
+	fakeResolver
+	stale []serviceconfig.Metadata
+}
+
+func (resolver *staleResolver) ClearStale(previous serviceconfig.Metadata) error {
+	resolver.stale = append(resolver.stale, previous)
+	return nil
+}
+
+func TestInitializeClearsResolverStateLeftByAnUncleanExit(t *testing.T) {
+	directory := t.TempDir()
+	paths := Paths{Config: filepath.Join(directory, "config.json"), State: filepath.Join(directory, "state.json")}
+	if err := state.Write(paths.State, state.RoutingState{Enabled: true, ResolverAddress: "172.19.0.2", InterfaceName: "tunnelboard0", ResolverDomains: []string{"internal.example.org"}}); err != nil {
+		t.Fatal(err)
+	}
+	resolver := &staleResolver{}
+	engine := New(paths, supervisor.New(&shutdownRunner{child: &shutdownChild{}}, paths.Config, directory, filepath.Join(directory, "log"), time.Second), resolver, "owner")
+	if err := engine.Initialize(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(resolver.stale) != 1 || resolver.stale[0].InterfaceName != "tunnelboard0" || resolver.stale[0].ResolverAddress != "172.19.0.2" {
+		t.Fatalf("stale resolver state was not cleared from the persisted intent: %#v", resolver.stale)
+	}
+}
+
+type countingReadyResolver struct {
+	fakeResolver
+	readyCalls  int
+	policyCalls int
+}
+
+func (resolver *countingReadyResolver) Ready(metadata serviceconfig.Metadata) bool {
+	resolver.readyCalls++
+	return resolver.fakeResolver.Ready(metadata)
+}
+
+func (resolver *countingReadyResolver) PolicyState() string {
+	resolver.policyCalls++
+	return "available"
+}
+
+func TestStatusPollsDoNotRepeatResolverChecks(t *testing.T) {
+	directory := t.TempDir()
+	raw, err := os.ReadFile(filepath.Join("..", "..", "testdata", "conformance", "accepted", "generated-linux.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolver := &countingReadyResolver{}
+	child := &shutdownChild{}
+	manager := supervisor.New(&shutdownRunner{child: child}, filepath.Join(directory, "config.json"), directory, filepath.Join(directory, "child.log"), time.Second)
+	engine := New(Paths{Config: filepath.Join(directory, "config.json"), State: filepath.Join(directory, "state.json"), UnavailablePage: filepath.Join(directory, "page")}, manager, resolver, "owner")
+	if _, err := engine.Apply(context.Background(), raw); err != nil {
+		t.Fatal(err)
+	}
+	ready, policy := resolver.readyCalls, resolver.policyCalls
+	for range 10 {
+		if status := engine.Status(); status.RoutingState != "active" {
+			t.Fatalf("unexpected status: %#v", status)
+		}
+	}
+	if resolver.readyCalls-ready > 1 || resolver.policyCalls-policy > 1 {
+		t.Fatalf("ten polls ran %d readiness and %d policy checks", resolver.readyCalls-ready, resolver.policyCalls-policy)
+	}
+	if _, err := engine.Stop(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestInitializeRecoversFromAnUndecodableState(t *testing.T) {
+	directory := t.TempDir()
+	paths := Paths{Config: filepath.Join(directory, "config.json"), State: filepath.Join(directory, "state.json")}
+	if err := os.WriteFile(paths.State, []byte("{\"enabled\": tr"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	engine := New(paths, supervisor.New(&shutdownRunner{child: &shutdownChild{}}, paths.Config, directory, filepath.Join(directory, "log"), time.Second), &fakeResolver{}, "owner")
+	if err := engine.Initialize(context.Background()); err != nil {
+		t.Fatalf("a corrupt state file stopped the service: %v", err)
+	}
+	persisted, err := state.Read(paths.State)
+	if err != nil || persisted.Enabled {
+		t.Fatalf("the corrupt state was not replaced: %#v %v", persisted, err)
 	}
 }

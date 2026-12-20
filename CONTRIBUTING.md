@@ -85,7 +85,8 @@ before writing code.
   contract, and only as the pinned checksum-verified official release.
 - All runtime artifacts are generated from the local, ignored `clients.json`, which
   is created from the versioned `clients.example.json` template.
-- The source CLI stays compatible with Python 3 and the standard library only.
+- The source CLI stays compatible with Python 3.11 or newer and the standard
+  library only.
 - The FastAPI application is loopback-only. The pywebview desktop shell reuses the
   same SPA and application facade and imports neither FastAPI, Uvicorn, nor an API
   WebSocket listener.

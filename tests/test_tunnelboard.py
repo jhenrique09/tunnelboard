@@ -7,6 +7,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import tunnelboard.core as vpn
@@ -449,6 +450,118 @@ class TunnelBoardTestCase(unittest.TestCase):
         data["sing_box"]["unavailable_page"] = "127.0.0.1:9191"
         self.assertEqual(self.write_config(data).unavailable_page, "127.0.0.1:9191")
 
+    def test_cli_up_uses_the_application_start_path_and_keeps_running_runtimes(self):
+        settings = self.write_config(base_config([valid_client()]))
+        calls = []
+
+        class Containers:
+            def start(self, _settings, client):
+                calls.append(("start", client.name))
+
+        with (
+            patch.object(vpn, "running_client_names", return_value=("acme",)),
+            patch.object(
+                vpn, "generate",
+                side_effect=lambda *_a, **options: calls.append(("generate", options)) or [],
+            ),
+            patch("tunnelboard.build.ensure_image", side_effect=lambda _s, client, **_o: calls.append(("image", client.name))),
+            patch("tunnelboard.containers.ContainerService", return_value=Containers()),
+            patch.object(vpn, "complete_sign_in"),
+        ):
+            vpn.command_up(settings, ["acme"])
+
+        self.assertEqual(calls[0][0], "generate")
+        self.assertEqual(calls[0][1]["preserve_runtime"], ("acme",))
+        self.assertEqual(calls[1:], [("image", "acme"), ("start", "acme")])
+
+    def test_cli_gen_preserves_running_connections(self):
+        settings = self.write_config(base_config([valid_client()]))
+        with (
+            patch.object(vpn, "running_client_names", return_value=("acme",)),
+            patch.object(vpn, "generate", return_value=[]) as generate,
+        ):
+            vpn.command_gen(settings, True)
+        self.assertEqual(generate.call_args.kwargs["preserve_runtime"], ("acme",))
+
+    def test_every_domain_rule_precedes_every_cidr_rule_across_clients(self):
+        network_owner = valid_client("alpha", 1)
+        network_owner["routes"] = [{"type": "network", "value": "10.30.0.0/16"}]
+        network_owner["internal_dns"] = None
+        network_owner["databases"] = []
+        domain_owner = valid_client("bravo", 2)
+        domain_owner["routes"] = [{"type": "domain", "value": "app.example.net"}]
+        domain_owner["internal_dns"] = None
+        domain_owner["databases"] = []
+        settings = self.write_config(base_config([network_owner, domain_owner]))
+
+        rules = vpn.build_sing_box_config(settings, system="Linux")["route"]["rules"]
+
+        domain_index = next(
+            index for index, rule in enumerate(rules)
+            if rule.get("outbound") == "vpn-bravo" and "domain" in rule
+        )
+        cidr_index = max(
+            index for index, rule in enumerate(rules)
+            if rule.get("outbound") == "vpn-alpha" and "ip_cidr" in rule
+            and "action" in rule and rule.get("network") is None
+        )
+        self.assertLess(domain_index, cidr_index)
+        self.assertEqual(rules[-1], {"ip_is_private": True, "action": "route", "outbound": "direct"})
+
+    def test_sing_box_logs_warnings_not_every_destination(self):
+        settings = self.write_config(base_config([valid_client()]))
+        config = vpn.build_sing_box_config(settings, system="Linux")
+        self.assertEqual(config["log"], {"level": "warn", "timestamp": True})
+
+    def test_the_clash_api_secret_is_generated_once_private_and_sent_as_a_bearer(self):
+        import os
+        import stat
+
+        settings = self.write_config(base_config([valid_client()]))
+        self.assertEqual(vpn.clash_api_headers(settings), {})
+        self.assertIsNone(vpn.clash_api_secret(settings, create=False))
+        generated = vpn.build_sing_box_config(settings, system="Linux")
+        again = vpn.build_sing_box_config(settings, system="Linux")
+        secret = generated["experimental"]["clash_api"]["secret"]
+        self.assertRegex(secret, r"^[A-Za-z0-9_-]{32,}$")
+        self.assertEqual(again["experimental"]["clash_api"]["secret"], secret)
+        path = vpn.clash_api_secret_path(settings)
+        if os.name != "nt":
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+        self.assertEqual(
+            vpn.clash_api_headers(settings), {"Authorization": f"Bearer {secret}"}
+        )
+
+    def test_routes_under_the_reserved_probe_domain_are_rejected(self):
+        from tunnelboard.routes import normalize_routes
+
+        for value in ("tunnelboard.invalid", "trust-check.tunnelboard.invalid", "*.tunnelboard.invalid"):
+            with self.subTest(value=value):
+                with self.assertRaisesRegex(vpn.TunnelBoardError, "reserved"):
+                    normalize_routes("domain", value)
+                with self.assertRaisesRegex(vpn.TunnelBoardError, "reserved"):
+                    vpn.normalized_domain_pattern(value, "route.value")
+
+    def test_an_absent_unavailable_page_never_fails_a_configuration(self):
+        data = base_config([valid_client()])
+        data["sing_box"]["clash_api"] = "127.0.0.1:9091"
+        data["sing_box"].pop("unavailable_page", None)
+        self.assertEqual(self.write_config(data).unavailable_page, "127.0.0.1:9092")
+        data = base_config([valid_client()])
+        data["sing_box"].pop("unavailable_page", None)
+        self.assertEqual(self.write_config(data).unavailable_page, "127.0.0.1:9091")
+
+    def test_unavailable_page_must_not_use_a_sign_in_callback_port(self):
+        from dataclasses import replace
+
+        settings = self.write_config(base_config([valid_client()]))
+        client = replace(settings.clients[0], authentication=vpn.AuthMethod.OIDC)
+        with self.assertRaisesRegex(vpn.TunnelBoardError, "callback port"):
+            vpn.parse_unavailable_page("127.0.0.1:2023", settings.clash_api, (client,))
+        self.assertEqual(
+            vpn.default_unavailable_page("127.0.0.1:9091", (client,)), "127.0.0.1:9092"
+        )
+
     @unittest.skipUnless(shutil.which("docker"), "Docker CLI is not installed")
     def test_generated_compose_is_accepted_by_docker_compose(self):
         self.write_client_files()
@@ -870,6 +983,51 @@ class TunnelBoardTestCase(unittest.TestCase):
             )
         self.assertEqual(generated.read_text(encoding="utf-8"), previous)
 
+    def test_connectivity_test_without_internal_dns_connects_by_name(self):
+        import contextlib
+        import io
+        import socket as socket_module
+
+        def client(internal_dns):
+            entry = {
+                "name": "alpha",
+                "index": 1,
+                "driver": "openvpn",
+                "config": "alpha.ovpn",
+                "routes": [{"type": "domain", "value": "example.com"}],
+                "test_hosts": ["app.example.com"],
+                "databases": [
+                    {"name": "orders", "type": "postgres", "host": "db.example.com", "port": 5432}
+                ],
+            }
+            if internal_dns:
+                entry["internal_dns"] = internal_dns
+            return vpn.parse_clients([entry])[0]
+
+        connected = []
+
+        @contextlib.contextmanager
+        def connect(_port, host, port):
+            connected.append((host, port))
+            yield None
+
+        settings = SimpleNamespace(clients=(client(None),))
+        with patch.object(vpn, "socks5_reachable", return_value=True), patch.object(
+            vpn, "socks5_connect", connect
+        ), patch.object(
+            vpn, "dns_query_via_socks_endpoint", side_effect=AssertionError("no DNS server")
+        ), contextlib.redirect_stdout(io.StringIO()):
+            vpn.command_test(settings, "alpha")
+        self.assertEqual(connected, [("db.example.com", 5432)])
+
+        # A DNS timeout is one failed check, reported with the rest.
+        settings = SimpleNamespace(clients=(client("10.20.0.53"),))
+        with patch.object(vpn, "socks5_reachable", return_value=True), patch.object(
+            vpn, "dns_query_via_socks_endpoint", side_effect=socket_module.timeout("timed out")
+        ), contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaisesRegex(vpn.TunnelBoardError, "app.example.com DNS: timed out"):
+                vpn.command_test(settings, "alpha")
+
     def test_openvpn_endpoint_resolution_prefers_ipv4(self):
         answers = [
             (None, None, None, None, ("2001:db8::10", 0, 0, 0)),
@@ -915,6 +1073,31 @@ class TunnelBoardTestCase(unittest.TestCase):
         with self.assertRaisesRegex(vpn.TunnelBoardError, "HTTPS URL"):
             self.write_config(data)
 
+    def test_resolver_and_listener_addresses_are_validated_strictly(self):
+        for value, message in (
+            ("https://1.1.1.1:70000/dns-query", "invalid port"),
+            ("https://dns.example.com/dns-query", "by IP address"),
+        ):
+            with self.subTest(value=value), self.assertRaisesRegex(vpn.TunnelBoardError, message):
+                vpn.parse_public_dns(value)
+        self.assertEqual(
+            vpn.parse_public_dns("https://[2606:4700:4700::1111]:443/dns-query"),
+            "https://[2606:4700:4700::1111]:443/dns-query",
+        )
+        for value in ("127.0.0.1:9_090", "127.0.0.1: 9090", "127.0.0.1:+90", "127.0.0.1:９０９０"):
+            with self.subTest(value=value), self.assertRaisesRegex(vpn.TunnelBoardError, "invalid port"):
+                vpn.parse_host_port(value, "sing_box.clash_api")
+        self.assertEqual(vpn.parse_host_port("127.0.0.1:9090", "sing_box.clash_api"), "127.0.0.1:9090")
+
+
+
+class RunProcessTimeoutTestCase(unittest.TestCase):
+    def test_a_bounded_command_that_hangs_is_reported_not_waited_for(self):
+        sleep = shutil.which("sleep")
+        if sleep is None:  # pragma: no cover - every supported host has sleep
+            self.skipTest("sleep is not available")
+        with self.assertRaisesRegex(vpn.TunnelBoardError, "did not finish within"):
+            vpn.run_process([sleep, "5"], capture=True, timeout=0.1)
 
 if __name__ == "__main__":
     unittest.main()

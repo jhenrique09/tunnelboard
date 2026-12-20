@@ -169,6 +169,37 @@ class UnavailablePagePreferenceTestCase(unittest.TestCase):
         )
         self.assertTrue(self.service.read().unavailable_page)
 
+    def test_a_document_without_the_page_is_not_rewritten_to_add_it(self):
+        # An older release refused keys it did not know, so adding one eagerly
+        # broke it after a downgrade.
+        self.path.parent.mkdir(parents=True)
+        original = '{"show_in_tray": true, "start_at_login": false, "locale": "en"}'
+        self.path.write_text(original, encoding="utf-8")
+        self.service.reconcile_autostart()
+        self.assertEqual(self.path.read_text(encoding="utf-8"), original)
+
+    def test_keys_and_languages_from_a_newer_release_are_tolerated_and_kept(self):
+        self.path.parent.mkdir(parents=True)
+        self.path.write_text(
+            json.dumps(
+                {
+                    "show_in_tray": True,
+                    "start_at_login": False,
+                    "locale": "xx-NEW",
+                    "unavailable_page": False,
+                    "future_option": {"nested": 1},
+                }
+            ),
+            encoding="utf-8",
+        )
+        preferences = self.service.read()
+        self.assertEqual(preferences.locale, "system")
+        self.assertFalse(preferences.unavailable_page)
+        self.service.update(show_in_tray=False, start_at_login=False, locale="en")
+        document = json.loads(self.path.read_text(encoding="utf-8"))
+        self.assertEqual(document["future_option"], {"nested": 1})
+        self.assertEqual(document["locale"], "en")
+
     def test_an_invalid_page_value_is_rejected(self):
         self.path.parent.mkdir(parents=True)
         self.path.write_text(

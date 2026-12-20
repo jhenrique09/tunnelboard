@@ -49,7 +49,10 @@ def socks5_connect(
         try:
             address = ipaddress.ip_address(target_host)
         except ValueError:
-            encoded = target_host.encode("idna")
+            try:
+                encoded = target_host.encode("idna")
+            except UnicodeError as error:
+                raise TunnelBoardError("SOCKS5 target hostname is invalid") from error
             if not encoded or len(encoded) > 255:
                 raise TunnelBoardError("SOCKS5 target hostname is invalid")
             destination = b"\x03" + bytes([len(encoded)]) + encoded
@@ -130,7 +133,11 @@ def decode_dns_name(message: bytes, offset: int, depth: int = 0) -> tuple[str, i
         offset += 1
         if offset + length > len(message):
             raise TunnelBoardError("truncated DNS label")
-        labels.append(message[offset : offset + length].decode("idna"))
+        try:
+            # Wire names are ASCII; an internationalized name arrives as punycode.
+            labels.append(message[offset : offset + length].decode("ascii"))
+        except UnicodeDecodeError as error:
+            raise TunnelBoardError("DNS name is invalid") from error
         offset += length
     return ".".join(part for part in labels if part), original_end or offset
 
@@ -142,6 +149,9 @@ def parse_dns_response(message: bytes, expected_id: int) -> tuple[list[str], lis
     if transaction_id != expected_id:
         raise TunnelBoardError("DNS response transaction ID mismatch")
     response_code = flags & 0xF
+    if response_code == 3:
+        # NXDOMAIN answers the question: the name does not exist.
+        return [], []
     if response_code != 0:
         raise TunnelBoardError(f"DNS server returned response code {response_code}")
     if questions > 8 or answers > 256:

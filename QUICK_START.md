@@ -15,8 +15,8 @@ All commands must be run from the repository root unless stated otherwise.
 
 ## Requirements
 
-- Python 3.11 or newer for the `browser`, `desktop`, and `credentials` extras used
-  below (the standard-library CLI alone still runs on 3.10);
+- Python 3.11 or newer, for the standard-library CLI and for the `browser`,
+  `desktop`, and `credentials` extras used below;
 - Node.js 26 LTS and npm (22.17 or a later 22.x release, and 24, also work);
 - Docker with Compose v2, OrbStack through its Docker-compatible CLI, or a validated
   Podman installation;

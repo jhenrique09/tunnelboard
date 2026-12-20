@@ -8,7 +8,8 @@
   import type { ConnectionArchiveInspection, OperationRecord, VpnSummary } from '#lib/api/types.ts';
   import { t } from '#lib/i18n.ts';
   import { userFacingError } from '#lib/userError.ts';
-  import { dialogFocus } from '#lib/dialogFocus.ts';
+  import { omittedCredentialsNotice } from '#lib/backendNotices.ts';
+  import { dialogEscape, dialogFocus } from '#lib/dialogFocus.ts';
 
   let {
     mode,
@@ -30,6 +31,7 @@
   let includeCredentials = $state(false);
   let secretKey = $state('');
   let revealedKey = $state('');
+  let omittedCredentials = $state<string | null>(null);
   let archive = $state<File | null>(null);
   let inspection = $state<ConnectionArchiveInspection | null>(null);
   let busy = $state(false);
@@ -39,6 +41,7 @@
 
   function close() {
     revealedKey = '';
+    omittedCredentials = null;
     secretKey = '';
     keyCopied = false;
     onclose();
@@ -59,6 +62,9 @@
       if (!result) return;
       keyCopied = false;
       revealedKey = result.secret_key ?? '';
+      // Only an export with credentials has a key, and only such an export can
+      // leave one out; the key view is where that is reported.
+      omittedCredentials = omittedCredentialsNotice(result.omitted_credentials);
       if (!revealedKey) close();
     } catch (reason) {
       error = userFacingError(reason, t('transfer_export_failed'));
@@ -71,7 +77,7 @@
     if (!revealedKey) return;
     error = '';
     try {
-      await navigator.clipboard.writeText(revealedKey);
+      await client.writeClipboardText(revealedKey);
       keyCopied = true;
     } catch {
       keyCopied = false;
@@ -138,10 +144,8 @@
   }
 </script>
 
-<svelte:window onkeydown={(event) => event.key === 'Escape' && !busy && close()} />
-
 <div class="scrim" role="presentation">
-  <div class="dialog" role="dialog" {@attach dialogFocus} aria-modal="true" aria-labelledby="transfer-title">
+  <div class="dialog" role="dialog" {@attach dialogFocus} {@attach dialogEscape(() => !busy && !(revealedKey && !keyCopied) && close())} aria-modal="true" aria-labelledby="transfer-title">
     <header>
       <div>
         <p class="eyebrow">{t('transfer_eyebrow')}</p>
@@ -163,6 +167,7 @@
               </button>
             </div>
           </div>
+          {#if omittedCredentials}<p class="warning-box" role="alert">{omittedCredentials}</p>{/if}
         {:else}
           <p>{t('transfer_export_description')}</p>
           <fieldset>

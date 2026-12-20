@@ -26,13 +26,14 @@ for _source in ("drivers/agent/src", "drivers/plugins/fortinet/src"):
     if _path not in sys.path:
         sys.path.insert(0, _path)
 
-from tunnelboard_tunnel_agent.plugin import PluginContext  # noqa: E402
+from tunnelboard_tunnel_agent.plugin import InvalidResponse, PluginContext  # noqa: E402
 from tunnelboard_tunnel_agent.callback import (  # noqa: E402
     SUCCESS_CALLBACK_RESPONSE,
     callback_response,
 )
 from tunnelboard_tunnel_contract import (  # noqa: E402
     AuthMethod,
+    Challenge,
     ChallengeResponse,
     ContractError,
     DriverConfig,
@@ -298,6 +299,36 @@ class OutputClassificationTest(unittest.TestCase):
             lines, ["the gateway accepted the browser sign-in callback"]
         )
 
+    def test_an_accepted_callback_ends_the_browser_challenge(self):
+        # The gateway can take a while to bring PPP up after the callback. Keeping
+        # the browser challenge until then lets its window expire on a sign-in that
+        # already succeeded.
+        driver = plugin(authentication=AuthMethod.SAML)
+        driver._challenge = Challenge(
+            "s" * 22,
+            AuthMethod.SAML,
+            prompt_code="driver.auth.browser_required",
+            expires_in=SAML_CALLBACK_TIMEOUT,
+            callback_port=8020,
+        )
+        driver._on_callback_response(
+            b"HTTP/1.1 200 OK\r\n\r\nSAML session id received from Fortinet server."
+        )
+        self.assertIsNone(driver._challenge)
+
+    def test_a_rejected_callback_keeps_the_browser_challenge(self):
+        driver = plugin(authentication=AuthMethod.SAML)
+        challenge = Challenge(
+            "s" * 22,
+            AuthMethod.SAML,
+            prompt_code="driver.auth.browser_required",
+            expires_in=SAML_CALLBACK_TIMEOUT,
+            callback_port=8020,
+        )
+        driver._challenge = challenge
+        driver._on_callback_response(b"HTTP/1.1 200 OK\r\n\r\nInvalid redirect")
+        self.assertIs(driver._challenge, challenge)
+
     def test_the_benign_whitelist_debug_line_is_not_a_failure(self):
         # A correctly pinned connection logs a validation failure immediately
         # before saying the digest was found. Reacting to the first line would
@@ -393,6 +424,17 @@ class SignInFlowTest(unittest.IsolatedAsyncioTestCase):
                 )
             )
         self.assertIsNone(driver._process)
+
+    async def test_a_malformed_answer_is_not_a_credential_rejection(self):
+        # The agent ends the connection on a rejection; a malformed answer never
+        # reached the gateway and may be corrected.
+        driver = plugin()
+        await driver.start()
+        challenge = (await driver.observe()).challenge
+        with self.assertRaises(InvalidResponse):
+            await driver.submit_auth(
+                ChallengeResponse(challenge.id, {"username": "ana", "password": ""})
+            )
 
     async def test_an_empty_username_is_refused_before_a_process_is_started(self):
         driver = plugin()

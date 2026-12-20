@@ -52,14 +52,28 @@ def write_config(root: Path) -> None:
 
 
 class CleanupRunner:
-    def __init__(self, *, container_image: str = TRUSTED_IMAGE, diagnostics: str = ""):
+    def __init__(
+        self,
+        *,
+        container_image: str = TRUSTED_IMAGE,
+        diagnostics: str = "",
+        failing: tuple[tuple[str, ...], ...] = (),
+        daemon_available: bool = True,
+    ):
         self.calls = []
         self.container_image = container_image
         self.diagnostics = diagnostics
+        self.failing = failing
+        self.daemon_available = daemon_available
 
     def __call__(self, arguments):
         command = list(arguments)
         self.calls.append(command)
+        if not self.daemon_available:
+            return subprocess.CompletedProcess(command, 1, "", "daemon unavailable")
+        for prefix in self.failing:
+            if tuple(command[: len(prefix)]) == prefix:
+                return subprocess.CompletedProcess(command, 1, "", "refused by runtime")
         if command[1:3] == ["image", "inspect"]:
             return subprocess.CompletedProcess(command, 0, TRUSTED_IMAGE + "\n", "")
         if command[1] == "ps":
@@ -191,6 +205,75 @@ class UninstallCleanupTestCase(unittest.TestCase):
                 ["docker", "image", "rm", "tunnelboard/openvpn:1"], runner.calls
             )
 
+    def test_cleanup_takes_each_compose_project_down_with_its_volumes(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            write_config(root)
+            paths = ApplicationPaths(RuntimeEnvironment.CHECKOUT, root, root)
+            runtime = RuntimeAdapter("docker", "docker", "docker-engine")
+            runner = CleanupRunner()
+
+            result = cleanup_managed_runtime(
+                paths,
+                runner=runner,
+                runtime_resolver=lambda _preference: runtime,
+            )
+
+            downs = [
+                command
+                for command in runner.calls
+                if command[1] == "compose" and "down" in command
+            ]
+            self.assertEqual(len(downs), 1)
+            self.assertIn("tunnelboard-alpha", downs[0])
+            self.assertIn("--volumes", downs[0])
+            self.assertIn("--remove-orphans", downs[0])
+            self.assertEqual(result.projects_removed, ("tunnelboard-alpha",))
+            self.assertEqual(result.failures, ())
+
+    def test_cleanup_continues_past_a_failed_removal_and_reports_it(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            write_config(root)
+            record_store(root).record("openvpn", TRUSTED_IMAGE)
+            record_store(root).record("diagnostics", "sha256:" + "d" * 64)
+            paths = ApplicationPaths(RuntimeEnvironment.CHECKOUT, root, root)
+            runtime = RuntimeAdapter("docker", "docker", "docker-engine")
+            runner = CleanupRunner(
+                failing=(("docker", "image", "rm", "tunnelboard/openvpn:1"),)
+            )
+
+            result = cleanup_managed_runtime(
+                paths,
+                runner=runner,
+                runtime_resolver=lambda _preference: runtime,
+            )
+
+            self.assertEqual(result.images_removed, ("tunnelboard/diagnostics:1",))
+            self.assertEqual(len(result.failures), 1)
+            self.assertIn("tunnelboard/openvpn:1", result.failures[0])
+            # A failed removal keeps the record, so a later run can retry it.
+            self.assertIsNotNone(record_store(root).entry("openvpn"))
+            self.assertEqual(result.to_dict()["failures"], list(result.failures))
+
+    def test_cleanup_with_an_unreachable_runtime_reports_nothing_to_remove(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            write_config(root)
+            paths = ApplicationPaths(RuntimeEnvironment.CHECKOUT, root, root)
+            runtime = RuntimeAdapter("docker", "docker", "docker-engine")
+            runner = CleanupRunner(daemon_available=False)
+
+            result = cleanup_managed_runtime(
+                paths,
+                runner=runner,
+                runtime_resolver=lambda _preference: runtime,
+            )
+
+            self.assertFalse(any(command[1] == "compose" for command in runner.calls))
+            self.assertEqual(result.failures, ())
+            self.assertEqual(result.containers_removed, ())
+
     def test_cleanup_without_user_configuration_is_a_noop(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -204,6 +287,69 @@ class UninstallCleanupTestCase(unittest.TestCase):
             self.assertEqual(result.containers_removed, ())
             self.assertEqual(result.images_removed, ())
 
+
+class UninstallCleanupCommandTestCase(unittest.TestCase):
+    def test_partial_cleanup_prints_the_report_and_exits_non_zero(self):
+        import io
+        from contextlib import redirect_stderr, redirect_stdout
+        from unittest.mock import patch
+
+        from tunnelboard import desktop
+        from tunnelboard.uninstall_cleanup import UninstallCleanupResult
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            paths = ApplicationPaths(RuntimeEnvironment.CHECKOUT, root, root)
+            partial = UninstallCleanupResult(
+                ("tunnelboard-alpha",),
+                (),
+                (),
+                ("tunnelboard-alpha",),
+                ("could not remove image tunnelboard/openvpn:1: in use",),
+            )
+            stdout, stderr = io.StringIO(), io.StringIO()
+            with patch.object(
+                desktop.ApplicationPaths, "detect", return_value=paths
+            ), patch(
+                "tunnelboard.uninstall_cleanup.cleanup_managed_runtime",
+                return_value=partial,
+            ), redirect_stdout(stdout), redirect_stderr(stderr):
+                status = desktop.main(["--uninstall-cleanup-runtime"])
+
+        self.assertEqual(status, 1)
+        self.assertEqual(json.loads(stdout.getvalue())["projects_removed"], ["tunnelboard-alpha"])
+        self.assertIn("tunnelboard/openvpn:1", stderr.getvalue())
+
+
+    def test_a_packaged_cleanup_writes_its_outcome_to_the_daily_log(self):
+        import io
+        from contextlib import redirect_stderr, redirect_stdout
+        from unittest.mock import patch
+
+        from tunnelboard import desktop
+        from tunnelboard.uninstall_cleanup import UninstallCleanupResult
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            paths = ApplicationPaths(RuntimeEnvironment.BUNDLED, root / "resources", root / "data")
+            failed = UninstallCleanupResult(
+                (), (), (), (), ("could not remove image tunnelboard/openvpn:1: in use",)
+            )
+            stdout, stderr = io.StringIO(), io.StringIO()
+            with patch.object(desktop.ApplicationPaths, "detect", return_value=paths), patch(
+                "tunnelboard.uninstall_cleanup.cleanup_managed_runtime", return_value=failed
+            ), redirect_stdout(stdout), redirect_stderr(stderr):
+                # Without AppData nothing is created.
+                self.assertEqual(desktop.main(["--uninstall-cleanup-runtime"]), 1)
+                self.assertFalse(paths.data_root.exists())
+                paths.data_root.mkdir(parents=True)
+                self.assertEqual(desktop.main(["--uninstall-cleanup-runtime"]), 1)
+
+            logged = "".join(
+                path.read_text(encoding="utf-8") for path in paths.logs.iterdir()
+            )
+        self.assertIn("tunnelboard/openvpn:1", logged)
+        self.assertIn('"images_removed"', logged)
 
 if __name__ == "__main__":
     unittest.main()

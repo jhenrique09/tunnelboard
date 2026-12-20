@@ -13,6 +13,8 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+
+	"github.com/jhenrique09/tunnelboard/routing-service/internal/buildinfo"
 )
 
 const MaxExecutableBytes = 256 * 1024 * 1024
@@ -50,7 +52,7 @@ func ReadCatalogue(path string) (Catalogue, error) {
 		return Catalogue{}, errors.New("installation catalogue could not be read")
 	}
 	var catalogue Catalogue
-	if err := json.Unmarshal(raw, &catalogue); err != nil || catalogue.SchemaVersion != 1 || catalogue.ServiceProtocolVersion != 1 || catalogue.Target != Target() {
+	if err := json.Unmarshal(raw, &catalogue); err != nil || catalogue.SchemaVersion != 1 || catalogue.ServiceProtocolVersion != buildinfo.ProtocolVersion || catalogue.Target != Target() {
 		return Catalogue{}, errors.New("installation catalogue is invalid")
 	}
 	expectedService := "tunnelboard-routing-service"

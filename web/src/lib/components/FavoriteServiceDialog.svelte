@@ -4,14 +4,20 @@
   import { X } from '@lucide/svelte';
   import type { FavoriteService, FavoriteServiceInput } from '#lib/api/types.ts';
   import { t } from '#lib/i18n.ts';
-  import { dialogFocus } from '#lib/dialogFocus.ts';
+  import { dialogEscape, dialogFocus } from '#lib/dialogFocus.ts';
 
-  let { service = null, busy = false, onclose, onsave }: {
+  let { service = null, busy: externalBusy = false, onclose, onsave, onsaved }: {
     service?: FavoriteService | null;
     busy?: boolean;
     onclose: () => void;
-    onsave: (value: FavoriteServiceInput) => void;
+    /** Resolves to a failure message, or null once the service is saved. */
+    onsave: (value: FavoriteServiceInput) => Promise<string | null>;
+    onsaved: () => void;
   } = $props();
+
+  let saving = $state(false);
+  let failure = $state('');
+  const busy = $derived(externalBusy || saving);
 
   let name = $state('');
   let protocol = $state<FavoriteServiceInput['protocol']>('https');
@@ -43,22 +49,26 @@
     }
   }
 
-  function submit(event: SubmitEvent) {
+  async function submit(event: SubmitEvent) {
     event.preventDefault();
-    onsave({
+    if (busy) return;
+    saving = true;
+    failure = '';
+    const result = await onsave({
       name: name.trim(), protocol, host: host.trim(), port,
       path: protocol === 'http' || protocol === 'https' ? path.trim() || '/' : null,
       action: protocol === 'http' || protocol === 'https' ? 'open' : 'copy',
       probe_interval_seconds: recurring ? interval : null,
       routing_pending: routingPending
-    });
+    }).finally(() => { saving = false; });
+    // Close only once the save succeeded, so a rejected service keeps its input.
+    if (result) failure = result;
+    else onsaved();
   }
 </script>
 
-<svelte:window onkeydown={(event) => event.key === 'Escape' && !busy && onclose()} />
-
 <div class="scrim" role="presentation">
-  <div class="dialog" role="dialog" {@attach dialogFocus} aria-modal="true" aria-labelledby="service-dialog-title" tabindex="-1">
+  <div class="dialog" role="dialog" {@attach dialogFocus} {@attach dialogEscape(() => !busy && onclose())} aria-modal="true" aria-labelledby="service-dialog-title" tabindex="-1">
     <header><div><h2 id="service-dialog-title">{service ? t('services_edit_title') : t('services_add_title')}</h2><p>{t('services_dialog_description')}</p></div><button class="icon-button" type="button" aria-label={t('common_close')} disabled={busy} onclick={onclose}><X size={17} /></button></header>
     <form onsubmit={submit}>
       <div class="body">
@@ -78,6 +88,7 @@
           <label class="check"><input type="checkbox" bind:checked={recurring} disabled={busy} /><span><strong>{t('services_recurring')}</strong><small>{t('services_recurring_help')}</small></span></label>
         </div>
         {#if recurring}<label class="field frequency">{t('services_frequency')}<select bind:value={interval} disabled={busy}><option value={60}>{t('services_every_minute')}</option><option value={300}>{t('services_every_five_minutes')}</option><option value={900}>{t('services_every_fifteen_minutes')}</option><option value={1800}>{t('services_every_thirty_minutes')}</option></select><small>{t('services_frequency_help')}</small></label>{/if}
+        {#if failure}<p class="failure" role="alert">{failure}</p>{/if}
       </div>
       <footer><button class="button secondary" type="button" disabled={busy} onclick={onclose}>{t('common_cancel')}</button><button class="button" type="submit" disabled={busy}>{service ? t('services_save_changes') : t('services_add_action')}</button></footer>
     </form>
@@ -104,5 +115,6 @@
   .frequency select { background-color: var(--card); }
   .frequency small { line-height: 1.4; }
   footer { justify-content: flex-end; }
+  .failure { margin: 0; color: var(--danger); font-size: .8rem; line-height: 1.45; }
   @media (max-width: 520px) { .pair { flex-direction: column; gap: .75rem; } }
 </style>

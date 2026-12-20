@@ -5,10 +5,10 @@ import {
   formatBytes,
   formatDate,
   loadLatestRelease,
+  readCachedResult,
+  writeCachedResult,
 } from './releases.js';
 
-const CACHE_KEY = 'tunnelboard.release.v1';
-const CACHE_TTL_MS = 10 * 60 * 1000;
 const LOCALE_KEY = 'tunnelboard.locale';
 
 // The first format listed for a platform is the one most people want; the
@@ -106,22 +106,11 @@ function markCurrentPlatform() {
   if (tag) tag.hidden = false;
 }
 
-function readCache() {
+function releaseStorage() {
   try {
-    const cached = JSON.parse(sessionStorage.getItem(CACHE_KEY) ?? 'null');
-    if (cached && Date.now() - cached.at < CACHE_TTL_MS) return cached.result;
+    return window.localStorage;
   } catch {
-    // Storage can be unavailable; a fresh request is always correct.
-  }
-  return null;
-}
-
-function writeCache(result) {
-  if (result.state === 'unknown') return;
-  try {
-    sessionStorage.setItem(CACHE_KEY, JSON.stringify({ at: Date.now(), result }));
-  } catch {
-    // Nothing to do without storage.
+    return null;
   }
 }
 
@@ -136,7 +125,7 @@ function renderFiles(platform, downloads) {
       format: message(`format_${download.format}`),
       arch: message(`arch_${platform}_${download.arch}`),
     });
-    link.append(element('span', '', label), element('span', 'file__meta', formatBytes(download.size)));
+    link.append(element('span', '', label), element('span', 'file__meta', formatBytes(download.size, message('date_locale'))));
     const row = element('li');
     row.append(link);
     return row;
@@ -201,10 +190,11 @@ function renderNoRelease() {
 }
 
 async function showRelease() {
-  let result = readCache();
+  const storage = releaseStorage();
+  let result = readCachedResult(storage);
   if (!result) {
     result = await loadLatestRelease();
-    writeCache(result);
+    writeCachedResult(storage, result);
   }
   if (result.state === 'release') renderRelease(result.release);
   else if (result.state === 'none') renderNoRelease();

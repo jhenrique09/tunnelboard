@@ -17,8 +17,10 @@ SENSITIVE_NAME = (
 QUOTED_SECRET = re.compile(
     rf"(?i)([\"']?(?:{SENSITIVE_NAME})[\"']?\s*[:=]\s*)([\"'])(.*?)(\2)"
 )
+# An unquoted value runs to the end of the line: a passphrase may hold spaces,
+# and over-redacting the rest of a diagnostic line is the safe failure.
 PLAIN_SECRET = re.compile(
-    rf"(?i)(\b(?:{SENSITIVE_NAME})\b\s*[:=]\s*)([^\s,;\"']+)"
+    rf"(?i)(\b(?:{SENSITIVE_NAME})\b\s*[:=]\s*)([^\s\"'][^\r\n]*)"
 )
 BEARER_SECRET = re.compile(r"(?i)(\bBearer\s+)[A-Za-z0-9._~+/=-]+")
 AUTHORIZATION_SECRET = re.compile(
@@ -35,21 +37,34 @@ PRIVATE_BLOCK_END = re.compile(
 )
 
 
+# A PEM key or an inline OpenVPN block is far shorter. A start marker with no end
+# within this many lines stops suppressing, so one stray marker cannot silence
+# every later diagnostic.
+MAX_PRIVATE_BLOCK_LINES = 400
+
+
 class DiagnosticRedactor:
     """Redact credentials and private blocks, including blocks split across writes."""
 
     def __init__(self) -> None:
         self._private_block = False
+        self._private_lines = 0
 
     def redact(self, value: str) -> str:
         redacted: list[str] = []
         for line in value.splitlines(keepends=True):
             if self._private_block:
+                self._private_lines += 1
                 if PRIVATE_BLOCK_END.search(line):
                     self._private_block = False
+                elif self._private_lines >= MAX_PRIVATE_BLOCK_LINES:
+                    self._private_block = False
+                    ending = "\n" if line.endswith(("\n", "\r")) else ""
+                    redacted.append(f"[REDACTED UNTERMINATED SENSITIVE MATERIAL]{ending}")
                 continue
             if PRIVATE_BLOCK_START.search(line):
                 self._private_block = not bool(PRIVATE_BLOCK_END.search(line))
+                self._private_lines = 0
                 ending = "\n" if line.endswith(("\n", "\r")) else ""
                 redacted.append(f"[REDACTED SENSITIVE MATERIAL]{ending}")
                 continue

@@ -79,6 +79,18 @@ class VpnStateStoreTestCase(unittest.TestCase):
             self.assertEqual(duplicate.connected_since, current.connected_since)
             self.assertIsNone(repeated)
 
+    def test_a_container_recreated_between_observations_resets_uptime(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            store = VpnStateStore(Path(temporary) / "state.sqlite3")
+            old = ContainerObservation("connected", "healthy", True, "2026-12-20T10:00:00Z", 2)
+            new = ContainerObservation("connected", "healthy", True, "2026-12-20T10:05:00Z", 0)
+
+            first, _initial = store.observe_with_transition("customer-a", old)
+            current, transition = store.observe_with_transition("customer-a", new)
+
+            self.assertEqual(transition.kind, "reconnected")
+            self.assertNotEqual(current.connected_since, first.connected_since)
+
     def test_a_stopped_connection_starts_normally_instead_of_reconnecting(self):
         with tempfile.TemporaryDirectory() as temporary:
             store = VpnStateStore(Path(temporary) / "state.sqlite3")
@@ -155,6 +167,37 @@ class UnchangedObservationTestCase(unittest.TestCase):
             # still reports when it was made.
             self.assertEqual(store.get("customer-a").updated_at, stored.updated_at)
             self.assertGreater(repeated[-1].updated_at, stored.updated_at)
+
+    def test_a_healthy_connection_stores_its_healthy_time_at_most_once_a_minute(self):
+        import sqlite3
+        from datetime import UTC, datetime, timedelta
+
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "state.sqlite3"
+            store = VpnStateStore(path)
+            healthy = ContainerObservation("connected", "healthy", True, "2026-08-13T12:00:00Z", 0)
+            start = datetime(2026, 12, 20, 12, 0, tzinfo=UTC)
+            moments = [start + timedelta(seconds=3 * step) for step in range(25)]
+
+            class Clock(datetime):
+                current = start
+
+                @classmethod
+                def now(cls, tz=None):
+                    return cls.current
+
+            with patch("tunnelboard.monitoring.datetime", Clock), patch.object(
+                store, "_write", wraps=store._write
+            ) as write:
+                for moment in moments:
+                    Clock.current = moment
+                    store.observe("customer-a", healthy)
+
+            # The first observation, then one after sixty seconds.
+            self.assertEqual(write.call_count, 2)
+            with sqlite3.connect(path) as connection:
+                mode = connection.execute("PRAGMA journal_mode").fetchone()[0]
+            self.assertEqual(mode.lower(), "wal")
 
     def test_a_changed_observation_is_written(self):
         with tempfile.TemporaryDirectory() as temporary:

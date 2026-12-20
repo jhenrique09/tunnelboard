@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Callable, Literal, Sequence
 
 from .errors import TunnelBoardError
+from .process import run
 
 
 RunResult = subprocess.CompletedProcess[str]
@@ -134,23 +135,56 @@ class RuntimeUnavailableError(TunnelBoardError):
         )
 
 
+# A daemon that never answers must look stopped, not freeze the caller: the
+# monitor holds its observation lock while it waits on these commands.
+RUNTIME_PROBE_TIMEOUT = 15.0
+RUNTIME_QUERY_TIMEOUT = 20.0
+RUNTIME_STOP_TIMEOUT = 180.0
+RUNTIME_ACTION_TIMEOUT = 300.0
+# A build, an image load or save, a one-off container: long, but never unbounded.
+RUNTIME_LONG_TIMEOUT = 3600.0
+_RUNTIME_QUERY_VERBS = frozenset({"inspect", "ps", "port", "version", "info", "context"})
+_RUNTIME_STOP_VERBS = frozenset({"stop", "rm", "kill", "down"})
+# Explicit, potentially long operations.
+_RUNTIME_LONG_VERBS = frozenset({"build", "load", "save", "run", "pull", "push"})
+
+
+def runtime_command_timeout(arguments: Sequence[str]) -> float:
+    """The bound for one container runtime command, from what it does."""
+    words = [str(word) for word in arguments[1:]]
+    if not words:
+        return RUNTIME_ACTION_TIMEOUT
+    if words[0] == "compose":
+        for word in words[1:]:
+            if word in {"up", "restart", "create", "start"}:
+                return RUNTIME_ACTION_TIMEOUT
+            if word in _RUNTIME_STOP_VERBS:
+                return RUNTIME_STOP_TIMEOUT
+            if word in {"logs", "ps", "config", "version"}:
+                return RUNTIME_QUERY_TIMEOUT * 3
+        return RUNTIME_ACTION_TIMEOUT
+    verb = words[1] if words[0] in {"image", "container", "volume"} and len(words) > 1 else words[0]
+    if verb in _RUNTIME_LONG_VERBS:
+        return RUNTIME_LONG_TIMEOUT
+    if verb in _RUNTIME_QUERY_VERBS:
+        return RUNTIME_QUERY_TIMEOUT
+    if verb in _RUNTIME_STOP_VERBS:
+        return RUNTIME_STOP_TIMEOUT
+    if verb == "exec":
+        return RUNTIME_QUERY_TIMEOUT * 3
+    return RUNTIME_ACTION_TIMEOUT
+
+
 def default_runner(arguments: Sequence[str]) -> RunResult:
-    """Run a read-only runtime discovery command."""
-    try:
-        return subprocess.run(
-            list(arguments),
-            check=False,
-            text=True,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-        )
-    except OSError as error:
-        return subprocess.CompletedProcess(
-            list(arguments),
-            127,
-            stdout="",
-            stderr=str(error),
-        )
+    """Run a read-only runtime discovery command, bounded in time."""
+    return run(
+        arguments,
+        timeout=RUNTIME_PROBE_TIMEOUT,
+        timeout_message=(
+            "the container runtime did not answer within "
+            f"{RUNTIME_PROBE_TIMEOUT:g} seconds"
+        ),
+    )
 
 
 @dataclass(frozen=True)
@@ -173,6 +207,21 @@ class RuntimeAdapter:
             "--file",
             str(compose_file),
         ]
+
+    def compose_up_arguments(self, *, recreate: bool = False) -> list[str]:
+        """The `compose up` arguments that never pull a driver image.
+
+        Driver images are built or imported locally and never pulled. The Compose
+        file also carries `pull_policy: never`; Docker Compose is told again on
+        the command line so a registry is never consulted even if the file was
+        edited. Podman's Compose provider varies, so it relies on the file.
+        """
+        arguments = ["up", "--detach", "--remove-orphans"]
+        if recreate:
+            arguments.append("--force-recreate")
+        if self.kind == "docker":
+            arguments.extend(["--pull", "never"])
+        return arguments
 
     def inspect_command(self, container: str) -> list[str]:
         """Read state, image identity and labels in one call.

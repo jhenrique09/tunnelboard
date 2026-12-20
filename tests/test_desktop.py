@@ -188,6 +188,8 @@ class FakeTray:
         self.options = options
         self.started = 0
         self.stopped = 0
+        self.hidden = 0
+        self.shown = 0
         self.locales = []
         self.statuses = []
 
@@ -196,6 +198,12 @@ class FakeTray:
 
     def stop(self):
         self.stopped += 1
+
+    def hide(self):
+        self.hidden += 1
+
+    def show(self):
+        self.shown += 1
 
     def notify(self, *_args):
         return None
@@ -366,6 +374,44 @@ class DesktopApplicationTestCase(unittest.TestCase):
         self.assertEqual(replies, [True])
         self.assertEqual(application.window.hidden, 1)
 
+    def test_exit_stops_the_monitor_before_stopping_the_network(self):
+        application, _webview = self.application(show_in_tray=False)
+        order = []
+        application.exit_cleanup = SimpleNamespace(
+            ensure_stopped=lambda: order.append("network")
+        )
+        application.monitor = SimpleNamespace(stop=lambda: order.append("monitor"))
+        application._session_started = True
+
+        application._cleanup()
+
+        self.assertEqual(order, ["monitor", "network"])
+
+    def test_every_exit_path_stops_monitoring_before_the_network(self):
+        order = []
+        cleanup = ExitNetworkCleanup(
+            SimpleNamespace(stop_all=lambda: order.append("network") or "stopped"),
+            before_stop=lambda: order.append("monitor"),
+        )
+
+        cleanup.stop_all()
+        cleanup.ensure_stopped()
+
+        self.assertEqual(order, ["monitor", "network"])
+
+    def test_a_startup_that_never_reached_the_window_leaves_tunnels_alone(self):
+        application, webview = self.application()
+
+        def failing_start(_callback, **_options):
+            raise RuntimeError("no GUI backend")
+
+        webview.start = failing_start
+
+        with self.assertRaisesRegex(RuntimeError, "no GUI backend"):
+            application.run()
+
+        self.assertEqual(self.lifecycle.calls, 0)
+
     def test_a_stop_made_from_the_tray_is_not_repeated_at_exit(self):
         cleanup = ExitNetworkCleanup(self.lifecycle)
 
@@ -429,6 +475,50 @@ class DesktopApplicationTestCase(unittest.TestCase):
         self.assertIn("tray", output.getvalue())
         application.instance.activate_existing.assert_not_called()
         self.assertIsNone(webview.created)
+
+    def test_a_second_launch_leaves_the_running_instance_staging_alone(self):
+        (self.root / "clients.example.json").write_text('{"clients": []}\n')
+        bundled = ApplicationPaths(
+            RuntimeEnvironment.BUNDLED, self.root, self.root / "appdata"
+        )
+        upload = bundled.staging / "desktop-uploads" / "in-progress"
+        upload.parent.mkdir(parents=True)
+        upload.write_bytes(b"partial")
+        application = DesktopApplication(
+            paths=bundled,
+            webview_loader=lambda: self.fail("a second launch must not load pywebview"),
+            instance_factory=FakeInstance,
+        )
+        application.instance = Mock()
+        application.instance.acquire.return_value = False
+
+        self.assertEqual(application.run(), 0)
+
+        application.instance.activate_existing.assert_called_once_with()
+        self.assertEqual(upload.read_bytes(), b"partial")
+
+    def test_the_first_launch_prepares_data_only_after_owning_the_instance(self):
+        (self.root / "clients.example.json").write_text('{"clients": []}\n')
+        bundled = ApplicationPaths(
+            RuntimeEnvironment.BUNDLED, self.root, self.root / "appdata"
+        )
+        order = []
+        application = DesktopApplication(
+            paths=bundled,
+            webview_loader=lambda: (_ for _ in ()).throw(TunnelBoardError("stop here")),
+            instance_factory=FakeInstance,
+        )
+        application.instance = Mock()
+        application.instance.acquire.side_effect = lambda: (
+            order.append(("acquire", bundled.config.exists())) or True
+        )
+
+        with self.assertRaisesRegex(TunnelBoardError, "stop here"):
+            application.run()
+
+        self.assertEqual(order, [("acquire", False)])
+        self.assertTrue(bundled.config.is_file())
+        application.instance.close.assert_called_once_with()
 
     def test_development_documents_have_a_fresh_cache_key_for_each_process(self):
         first, _ = self.application(dev_url="http://127.0.0.1:5173/")
@@ -561,6 +651,7 @@ class DesktopApplicationTestCase(unittest.TestCase):
         application, _webview = self.application()
         application.window = FakeWindow(application.url)
         application.tray = object()
+        application._tray_visible = True
         callbacks = []
         application.desktop_scheduler = callbacks.append
 
@@ -779,10 +870,12 @@ class DesktopApplicationTestCase(unittest.TestCase):
         application, webview = self.application(policies=policies)
         application.window = FakeWindow(application.url)
         application.tray = FakeTray()
+        application._tray_visible = True
 
         self.assertFalse(application._on_closing())
         application.open_window()
-        application.quit()
+        application._begin_quit()
+        application._destroy_window()
 
         self.assertEqual(application.window.hidden, 1)
         self.assertEqual(application.window.shown, 1)
@@ -842,8 +935,166 @@ class DesktopApplicationTestCase(unittest.TestCase):
 
         application._apply_tray_visibility(False)
         self.assertIsNone(application.tray)
-        self.assertEqual(tray.stopped, 1)
+        self.assertEqual(tray.stopped, 0)
         self.assertTrue(application._on_closing())
+
+    def test_hiding_the_tray_never_stops_the_shared_native_application(self):
+        application, _webview = self.application()
+        application.window = FakeWindow(application.url)
+        application.window.events.loaded.emit()
+        application._apply_tray_visibility(True)
+        tray = application.tray
+
+        application._apply_tray_visibility(False)
+
+        self.assertIsNone(application.tray)
+        self.assertEqual((tray.stopped, tray.hidden), (0, 1))
+
+        application._apply_tray_visibility(True)
+
+        self.assertIs(application.tray, tray)
+        self.assertEqual((tray.started, tray.shown), (1, 1))
+
+        application._apply_tray_visibility(False)
+        application._cleanup()
+
+        self.assertEqual(tray.stopped, 1)
+
+    def test_tray_start_at_login_toggle_updates_the_saved_preference(self):
+        application, _webview = self.application()
+        application.run()
+        updates = []
+        domain = FakeDomain(
+            None,
+            paths=self.paths,
+            notification_sink=None,
+            status_sink=None,
+            activity_sink=None,
+            preference_sink=None,
+        )
+        domain.application_preferences = lambda: {
+            "show_in_tray": True, "start_at_login": False, "locale": "pt-BR"
+        }
+        domain.update_application_preferences = lambda **options: updates.append(options)
+        application.application = domain
+        application.tray = None
+        application._create_tray()
+
+        application.tray.options["autostart_setter"](True)
+
+        self.assertEqual(
+            updates,
+            [{"show_in_tray": True, "start_at_login": True, "locale": "pt-BR"}],
+        )
+
+    def test_an_invalid_configuration_does_not_abort_desktop_startup(self):
+        self.paths.config.write_text("{not json", encoding="utf-8")
+        application, webview = self.application()
+        trays = []
+        application.tray_factory = lambda **options: trays.append(FakeTray(**options)) or trays[-1]
+        output = io.StringIO()
+
+        with redirect_stderr(output):
+            self.assertEqual(application.run(), 0)
+
+        self.assertEqual(FakeDomain.routing_reconciliations, 1)
+        self.assertIsNotNone(application.instance.watched)
+        self.assertGreater(webview.window.shown, 0)
+        self.assertEqual(trays[0].started, 1)
+        self.assertIn("Tray connections unavailable", output.getvalue())
+
+    def test_a_failing_startup_step_does_not_skip_the_following_steps(self):
+        application, webview = self.application()
+        original = FakeDomain.application_preferences
+        FakeDomain.application_preferences = lambda _self: (_ for _ in ()).throw(
+            TunnelBoardError("preferences unreadable")
+        )
+        self.addCleanup(setattr, FakeDomain, "application_preferences", original)
+        output = io.StringIO()
+
+        with redirect_stderr(output):
+            application.run()
+
+        self.assertEqual(FakeDomain.routing_reconciliations, 1)
+        self.assertIsNotNone(application.instance.watched)
+        self.assertGreater(webview.window.shown, 0)
+        self.assertIn("preferences unreadable", output.getvalue())
+
+    def test_closing_without_a_visible_tray_icon_closes_instead_of_hiding(self):
+        for failure in ("no_host", "start_error"):
+            with self.subTest(failure=failure):
+                application, webview = self.application(tray_only=True)
+                if failure == "no_host":
+                    application.tray_host_probe = lambda: False
+                else:
+                    application.tray_factory = lambda **options: SimpleNamespace(
+                        **{**vars(FakeTray(**options))},
+                        start=lambda **_o: (_ for _ in ()).throw(OSError("no tray")),
+                        stop=lambda: None,
+                        set_status=lambda *_a, **_k: None,
+                        set_connections=lambda *_a, **_k: None,
+                    )
+                application.window = None
+                with redirect_stderr(io.StringIO()):
+                    application.run()
+                window = webview.window
+                application.window = window
+                application.tray = FakeTray()
+
+                self.assertGreater(window.shown, 0)
+                self.assertFalse(application._dock_hidden)
+                self.assertTrue(application._on_closing())
+
+    def test_status_notifier_probe_requires_a_watcher_on_linux(self):
+        from tunnelboard.desktop import linux_status_notifier_available
+
+        calls = []
+
+        def runner(arguments, **options):
+            calls.append((arguments, options["timeout"]))
+            return SimpleNamespace(returncode=0, stdout="(true,)\n")
+
+        self.assertTrue(linux_status_notifier_available(system="Darwin", runner=None))
+        self.assertTrue(
+            linux_status_notifier_available(
+                system="Linux", runner=runner, which=lambda _name: "/usr/bin/gdbus"
+            )
+        )
+        self.assertEqual(calls[0][0][-1], "org.kde.StatusNotifierWatcher")
+        self.assertFalse(
+            linux_status_notifier_available(
+                system="Linux",
+                runner=lambda *_a, **_k: SimpleNamespace(returncode=0, stdout="(false,)"),
+                which=lambda _name: "/usr/bin/gdbus",
+            )
+        )
+        self.assertFalse(
+            linux_status_notifier_available(system="Linux", which=lambda _name: None)
+        )
+        self.assertFalse(
+            linux_status_notifier_available(
+                system="Linux",
+                runner=lambda *_a, **_k: (_ for _ in ()).throw(
+                    subprocess.TimeoutExpired("gdbus", 2)
+                ),
+                which=lambda _name: "/usr/bin/gdbus",
+            )
+        )
+
+    def test_hide_and_show_keep_the_maximized_state_and_restore_geometry(self):
+        application, _webview = self.application()
+        application.window = FakeWindow(application.url)
+        application.tray = FakeTray()
+        application._tray_visible = True
+
+        self.assertTrue(application._control_window("toggle_maximize")["maximized"])
+        application._close_window()
+        application.open_window()
+        restored = application._control_window("toggle_maximize")
+
+        self.assertFalse(restored["maximized"])
+        self.assertEqual(application.window.resized, [(1280, 820)])
+        self.assertEqual(application.window.moved, [(120, 80)])
 
     def test_preference_callback_schedules_every_appkit_tray_change(self):
         callbacks = []
@@ -909,7 +1160,48 @@ class DesktopApplicationTestCase(unittest.TestCase):
 
         self.assertTrue(application._origin_allowed())
         application.window.url = "http://127.0.0.1:43124/"
+        application._before_load()
         self.assertFalse(application._origin_allowed())
+
+    def test_an_approved_document_is_checked_once_until_the_next_navigation(self):
+        application, _webview = self.application()
+        application.window = FakeWindow(
+            "http://127.0.0.1:43123/#tunnelboard_transport=pywebview"
+        )
+        lookups = []
+        original = application.window.get_current_url
+        application.window.get_current_url = lambda: lookups.append(1) or original()
+        application._before_load()
+
+        self.assertTrue(application._origin_allowed())
+        self.assertTrue(application._origin_allowed())
+        self.assertEqual(len(lookups), 1)
+
+        application.window.url = "https://example.com/"
+        application._before_load()
+
+        self.assertFalse(application._origin_allowed())
+        self.assertFalse(application._origin_allowed())
+        self.assertEqual(len(lookups), 3)
+
+    def test_tray_connection_actions_run_off_the_native_main_thread(self):
+        application, _webview = self.application()
+        background = []
+        scheduled = []
+        calls = []
+        application.tray_action_runner = background.append
+        application.desktop_scheduler = scheduled.append
+        application.application = SimpleNamespace(
+            lifecycle=lambda target, action: calls.append((target, action)),
+            group_lifecycle=lambda group, action: calls.append((group, action)),
+        )
+
+        application._run_tray_connection_action("customer-a", "stop")
+
+        self.assertEqual(calls, [])
+        self.assertEqual(len(background), 1)
+        background[0]()
+        self.assertEqual(calls, [("customer-a", "stop")])
 
     def test_non_loopback_dev_origin_is_refused(self):
         with self.assertRaisesRegex(TunnelBoardError, "loopback HTTP origin"):

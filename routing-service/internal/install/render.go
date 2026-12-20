@@ -11,6 +11,16 @@ import (
 	"strings"
 )
 
+// WindowsSystemDirectory is where the Windows tools the installer runs live.
+// The Windows platform replaces it with the directory the system reports, so a
+// system installed outside C:\Windows still finds sc.exe and icacls.exe.
+var WindowsSystemDirectory = `C:\Windows\System32`
+
+// WindowsTool returns the absolute path of one Windows system tool.
+func WindowsTool(name string) string {
+	return strings.TrimRight(WindowsSystemDirectory, `\`) + `\` + name
+}
+
 const (
 	MacOSLabel     = "app.tunnelboard.routing-service"
 	LinuxUnit      = "tunnelboard-routing.service"
@@ -60,7 +70,9 @@ TimeoutStopSec=30s
 KillMode=control-group
 SendSIGKILL=yes
 RuntimeDirectory=tunnelboard
-RuntimeDirectoryMode=0700
+StandardOutput=append:/var/log/tunnelboard/routing-service.log
+StandardError=append:/var/log/tunnelboard/routing-service.log
+RuntimeDirectoryMode=0711
 UMask=0077
 NoNewPrivileges=yes
 PrivateTmp=yes
@@ -70,8 +82,8 @@ ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectControlGroups=yes
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
-CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_BIND_SERVICE
-AmbientCapabilities=CAP_NET_ADMIN CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_BIND_SERVICE CAP_CHOWN
+AmbientCapabilities=CAP_NET_ADMIN CAP_NET_BIND_SERVICE CAP_CHOWN
 DevicePolicy=closed
 DeviceAllow=/dev/net/tun rw
 ReadWritePaths=/var/lib/tunnelboard/routing-service /var/log/tunnelboard /run/tunnelboard
@@ -90,24 +102,27 @@ func WindowsRegistrationCommands(executable, owner string, installed bool) [][]s
 		operation = "config"
 	}
 	return [][]string{
-		{`C:\Windows\System32\sc.exe`, operation, WindowsService, "type=", "own", "start=", "auto", "obj=", "LocalSystem", "binPath=", binaryPath, "DisplayName=", "TunnelBoard Routing Service"},
-		{`C:\Windows\System32\sc.exe`, "description", WindowsService, "TunnelBoard privileged supervisor for the bundled sing-box process"},
-		{`C:\Windows\System32\sc.exe`, "failure", WindowsService, "reset=", "86400", "actions=", "restart/5000/restart/15000/\"\"/0"},
-		{`C:\Windows\System32\sc.exe`, "sidtype", WindowsService, "unrestricted"},
+		{WindowsTool("sc.exe"), operation, WindowsService, "type=", "own", "start=", "auto", "obj=", "LocalSystem", "binPath=", binaryPath, "DisplayName=", "TunnelBoard Routing Service"},
+		{WindowsTool("sc.exe"), "description", WindowsService, "TunnelBoard privileged supervisor for the bundled sing-box process"},
+		{WindowsTool("sc.exe"), "failure", WindowsService, "reset=", "86400", "actions=", "restart/5000/restart/15000/\"\"/0"},
+		{WindowsTool("sc.exe"), "sidtype", WindowsService, "unrestricted"},
 	}
 }
 
-func WindowsACLCommands(serviceSID, executableDirectory, stateDirectory, logDirectory string) [][]string {
+// WindowsACLCommands grants the service SID read and execute on its program
+// directory, which inherits the administrator-only Program Files security. The
+// state and log directories under ProgramData receive a protected DACL from
+// state.ProtectDirectory instead, because icacls /grant:r only adds an entry
+// beside the inherited ones that let every user read and create files.
+func WindowsACLCommands(serviceSID, executableDirectory string) [][]string {
 	principal := "*" + serviceSID
 	return [][]string{
-		{`C:\Windows\System32\icacls.exe`, executableDirectory, "/grant:r", principal + ":(OI)(CI)RX"},
-		{`C:\Windows\System32\icacls.exe`, stateDirectory, "/grant:r", principal + ":(OI)(CI)F"},
-		{`C:\Windows\System32\icacls.exe`, logDirectory, "/grant:r", principal + ":(OI)(CI)F"},
+		{WindowsTool("icacls.exe"), executableDirectory, "/grant:r", principal + ":(OI)(CI)RX"},
 	}
 }
 
 func WindowsStartCommand() []string {
-	return []string{`C:\Windows\System32\sc.exe`, "start", WindowsService}
+	return []string{WindowsTool("sc.exe"), "start", WindowsService}
 }
 
 func RenderedCommands(commands [][]string) string {

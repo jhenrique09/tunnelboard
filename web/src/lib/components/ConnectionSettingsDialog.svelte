@@ -14,12 +14,19 @@
   } from '#lib/api/types.ts';
   import {
     authLabel,
+    gatewayFieldNames,
     gatewayFields,
     isBrowserSignIn,
     profileAccept
   } from '#lib/vpnTypes.ts';
   import { formatList, formatNumber, t } from '#lib/i18n.ts';
-  import { dialogFocus } from '#lib/dialogFocus.ts';
+  import { dialogEscape, dialogFocus } from '#lib/dialogFocus.ts';
+  import {
+    editedDriverConfig,
+    invalidNumberOptions,
+    missingRequiredOptions,
+    type GatewayOptions
+  } from '#lib/gatewayOptions.ts';
 
   let {
     vpn,
@@ -37,7 +44,7 @@
 
   let name = $state(untrack(() => vpn.name));
   let authentication = $state<AuthMethod>(untrack(() => vpn.authentication));
-  let options = $state<Record<string, string>>(
+  let options = $state<GatewayOptions>(
     untrack(() =>
       Object.fromEntries(
         Object.entries(vpn.driver_config)
@@ -86,20 +93,10 @@
     )
   );
   const missingRequired = $derived(
-    requiredOptions.filter((name) => !(options[name] ?? '').trim())
+    missingRequiredOptions(requiredOptions, options)
   );
   const invalidNumbers = $derived(
-    fields
-      .filter((field) => field.kind === 'number' && (options[field.name] ?? '').trim())
-      .filter((field) => {
-        const value = Number(options[field.name]);
-        return (
-          !Number.isInteger(value) ||
-          value < (field.minimum ?? 1) ||
-          value > (field.maximum ?? 65535)
-        );
-      })
-      .map((field) => field.name)
+    invalidNumberOptions(fields, options)
   );
   function chooseProfile(event: Event) {
     const input = event.currentTarget as HTMLInputElement;
@@ -116,20 +113,9 @@
     if (driver.needs_profile) {
       return { ...vpn.driver_config };
     }
-    const config: Record<string, string | number> = {};
-    // The Fortinet certificate pin is internal connection state. It is learned or
-    // explicitly confirmed through the dedicated trust flow, never edited as an
-    // ordinary gateway field. Preserve it while the operator changes other options.
-    const trustedCertificate = vpn.driver_config.trusted_cert;
-    if (driver.kind === 'fortinet' && typeof trustedCertificate === 'string') {
-      config.trusted_cert = trustedCertificate;
-    }
-    for (const field of fields) {
-      const value = (options[field.name] ?? '').trim();
-      if (!value) continue;
-      config[field.name] = field.kind === 'number' ? Number(value) : value;
-    }
-    return config;
+    // Options outside the form, such as the Fortinet certificate pin confirmed
+    // through the dedicated trust flow, are kept while the operator edits the rest.
+    return editedDriverConfig(vpn.driver_config, gatewayFieldNames(driver), fields, options);
   }
 
   async function save(event: Event) {
@@ -165,14 +151,8 @@
   }
 </script>
 
-<svelte:window
-  onkeydown={(event) => {
-    if (event.key === 'Escape' && !saving) onclose();
-  }}
-/>
-
 <div class="scrim" role="presentation">
-  <div class="dialog" role="dialog" {@attach dialogFocus} aria-modal="true" aria-labelledby="settings-title">
+  <div class="dialog" role="dialog" {@attach dialogFocus} {@attach dialogEscape(() => { if (!saving) onclose(); })} aria-modal="true" aria-labelledby="settings-title">
     <header>
       <div>
         <h2 id="settings-title">{t('connection_settings_title', { name: vpn.name })}</h2>

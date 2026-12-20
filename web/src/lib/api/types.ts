@@ -67,11 +67,19 @@ export interface ApplicationPreferences {
 export interface UnavailablePageInfo {
   enabled: boolean;
   address: string;
-  service_state: 'listening' | 'inactive' | 'failed' | 'unavailable';
+  service_state: 'listening' | 'inactive' | 'failed' | 'unavailable' | 'outdated';
   parked?: string[];
   https: {
     supported: boolean;
     available?: boolean;
+    /**
+     * Why `available` is false: the routing service is missing or not running
+     * (`service_unavailable`), or too old to answer certificate requests
+     * (`service_outdated`). Absent from backends that predate it.
+     */
+    reason?: 'service_unavailable' | 'service_outdated';
+    /** Older spelling of `reason === 'service_outdated'`; kept by the backend. */
+    service_outdated?: boolean;
     installed: boolean;
     trusted: boolean;
   };
@@ -81,6 +89,8 @@ export interface ConnectionArchiveExport {
   filename: string;
   content: string;
   secret_key: string | null;
+  /** Connections whose saved credential was not found and so is not in the file. */
+  omitted_credentials?: string[];
 }
 
 export interface ConnectionArchiveEntry {
@@ -423,6 +433,11 @@ export interface RoutingRevisionDiff {
   revision: RoutingHistoryRevision;
   current_revision_id: string;
   changes: RouteChangeSet;
+  /**
+   * Restore preview only: connections created after the revision, whose routes,
+   * internal DNS and services a restore clears (owner decision D4).
+   */
+  cleared_connections?: string[];
 }
 
 export interface RouteConflict {
@@ -480,6 +495,11 @@ export interface VpnSummary {
   operator_error_arguments: Record<string, string | number | boolean> | null;
   updated_at: string;
   routes: RouteValue[];
+  /**
+   * The saved internal DNS server, or null when none is configured. Optional so the
+   * SPA keeps working against a backend that does not report it yet.
+   */
+  internal_dns?: string | null;
   routes_pending_apply: boolean;
   /** Offered-network synchronization; null or absent when nothing is known yet. */
   route_sync?: RouteSyncSummary | null;
@@ -541,6 +561,11 @@ export interface VpnSnapshot {
   runtime: ContainerRuntimeStatus;
   items: VpnSummary[];
   organization_revision: string;
+  /**
+   * False when the routing history could not be read: connections are still
+   * listed, but revision-bound details are degraded. Absent from older backends.
+   */
+  routing_history_available?: boolean;
 }
 
 export interface ConnectionGroup {

@@ -12,6 +12,9 @@ from .models import (
     CONTAINER_SOCKS_PORT,
     CONTRACT_VERSION,
     CONTROL_SOCKET,
+    ENDPOINT_ROLE_GATEWAY,
+    ENDPOINT_ROLE_IDENTITY,
+    ENDPOINT_ROLES,
     MAX_CIDR_LENGTH,
     MAX_INFRASTRUCTURE_NETWORKS,
     MAX_OFFERED_NETWORKS,
@@ -33,7 +36,6 @@ from .models import (
     ValidationWarning,
     network_sort_key,
     offered_routes_fingerprint,
-    parse_auth_methods,
 )
 from .protocol import (
     COMMAND_AUTH_CANCEL,
@@ -72,6 +74,9 @@ __all__ = [
     "ContractError",
     "DRIVER_ENTRYPOINT",
     "DriverConfig",
+    "ENDPOINT_ROLES",
+    "ENDPOINT_ROLE_GATEWAY",
+    "ENDPOINT_ROLE_IDENTITY",
     "EXIT_HEALTHY",
     "EXIT_UNAVAILABLE",
     "EXIT_UNHEALTHY",
@@ -92,5 +97,4 @@ __all__ = [
     "ValidationWarning",
     "network_sort_key",
     "offered_routes_fingerprint",
-    "parse_auth_methods",
 ]

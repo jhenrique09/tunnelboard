@@ -40,7 +40,7 @@ export class OrganizationController {
 
   async saveOrganization(vpn: VpnSummary, favorite: boolean, group: string | null) {
     this.dashboard.organizationBusy = true;
-    this.dashboard.setFailure('');
+    this.dashboard.clearFailure();
     try {
       let result = await this.client.setFavorite(vpn.id, favorite, this.dashboard.organizationRevision);
       this.dashboard.organizationRevision = result.revision;
@@ -49,8 +49,7 @@ export class OrganizationController {
       this.dialogs.vpnToOrganize = null;
       await this.statusSync.refreshVpns();
     } catch (reason) {
-      this.dashboard.failureTitle = t('organization_update_failed');
-      this.dashboard.setFailure(userFacingError(reason, t('organization_update_failed')));
+      this.dashboard.reportFailure(t('organization_update_failed'), userFacingError(reason, t('organization_update_failed')));
       await this.statusSync.refreshVpns();
     } finally {
       this.dashboard.organizationBusy = false;
@@ -64,8 +63,7 @@ export class OrganizationController {
       this.dashboard.organizationRevision = result.revision;
       await this.statusSync.refreshVpns();
     } catch (reason) {
-      this.dashboard.failureTitle = t('organization_update_failed');
-      this.dashboard.setFailure(userFacingError(reason, t('organization_update_failed')));
+      this.dashboard.reportFailure(t('organization_update_failed'), userFacingError(reason, t('organization_update_failed')));
     } finally { this.dashboard.organizationBusy = false; }
   }
 
@@ -76,8 +74,7 @@ export class OrganizationController {
       this.dashboard.organizationRevision = result.revision;
       await this.statusSync.refreshVpns();
     } catch (reason) {
-      this.dashboard.failureTitle = t('organization_update_failed');
-      this.dashboard.setFailure(userFacingError(reason, t('organization_update_failed')));
+      this.dashboard.reportFailure(t('organization_update_failed'), userFacingError(reason, t('organization_update_failed')));
       await this.statusSync.refreshVpns();
     } finally { this.dashboard.organizationBusy = false; }
   }
@@ -101,8 +98,7 @@ export class OrganizationController {
       this.dashboard.organizationRevision = result.revision;
       await this.statusSync.refreshVpns();
     } catch (reason) {
-      this.dashboard.failureTitle = t('organization_update_failed');
-      this.dashboard.setFailure(userFacingError(reason, t('organization_update_failed')));
+      this.dashboard.reportFailure(t('organization_update_failed'), userFacingError(reason, t('organization_update_failed')));
     } finally { this.dashboard.organizationBusy = false; }
   }
 
@@ -121,15 +117,13 @@ export class OrganizationController {
         skipped: result.counts.skipped
       }) : '';
       if (result?.partial_failure) {
-        this.dashboard.failureTitle = t('organization_group_action_partial');
-        this.dashboard.setFailure(summary);
+        this.dashboard.reportFailure(t('organization_group_action_partial'), summary);
       } else if (result) {
         this.dashboard.noticeTitle = t('organization_group_action_complete');
         this.dashboard.notice = summary;
       }
     } catch (reason) {
-      this.dashboard.failureTitle = t('organization_group_action_failed');
-      this.dashboard.setFailure(userFacingError(reason, t('organization_group_action_failed')));
+      this.dashboard.reportFailure(t('organization_group_action_failed'), userFacingError(reason, t('organization_group_action_failed')));
     }
   }
 }

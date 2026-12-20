@@ -41,11 +41,14 @@ func DefaultLayout() Layout {
 }
 
 type darwinResolver struct {
-	mutex   sync.Mutex
-	domains []string
+	mutex     sync.Mutex
+	directory string
+	flush     func()
 }
 
-func NewResolver() *darwinResolver          { return &darwinResolver{} }
+func NewResolver() *darwinResolver {
+	return &darwinResolver{directory: darwinResolverDirectory, flush: flushDarwinDNS}
+}
 func (*darwinResolver) Mode() string        { return "darwin-resolver-files" }
 func (*darwinResolver) PolicyState() string { return "available" }
 
@@ -53,56 +56,66 @@ func (resolver *darwinResolver) Apply(metadata serviceconfig.Metadata) error {
 	resolver.mutex.Lock()
 	defer resolver.mutex.Unlock()
 	if len(metadata.ResolverDomains) > 0 {
-		if err := os.MkdirAll(darwinResolverDirectory, 0o755); err != nil {
+		if err := os.MkdirAll(resolver.directory, 0o755); err != nil {
 			return err
 		}
 	}
-	if err := resolver.clearLocked(); err != nil {
+	changed, err := resolver.clearLocked()
+	if err != nil {
 		return err
 	}
 	for _, domain := range metadata.ResolverDomains {
-		path := filepath.Join(darwinResolverDirectory, domain)
+		path := filepath.Join(resolver.directory, domain)
 		content := []byte(darwinResolverMarker + "\nnameserver " + metadata.ResolverAddress + "\n")
 		if err := state.AtomicWrite(path, content, 0o644); err != nil {
-			_ = resolver.clearLocked()
+			_, _ = resolver.clearLocked()
+			resolver.flush()
 			return err
 		}
-		resolver.domains = append(resolver.domains, domain)
+		changed = true
 	}
-	flushDarwinDNS()
+	// One flush per apply, and none when nothing changed.
+	if changed {
+		resolver.flush()
+	}
 	return nil
 }
 
 func (resolver *darwinResolver) Clear() error {
 	resolver.mutex.Lock()
 	defer resolver.mutex.Unlock()
-	return resolver.clearLocked()
+	removed, err := resolver.clearLocked()
+	if removed {
+		resolver.flush()
+	}
+	return err
 }
 
-func (resolver *darwinResolver) clearLocked() error {
-	entries, err := os.ReadDir(darwinResolverDirectory)
+// clearLocked removes every resolver file this service owns and reports
+// whether it removed any; the caller flushes the DNS cache only then.
+func (resolver *darwinResolver) clearLocked() (bool, error) {
+	entries, err := os.ReadDir(resolver.directory)
 	if errors.Is(err, os.ErrNotExist) {
-		resolver.domains = nil
-		return nil
+		return false, nil
 	}
 	if err != nil {
-		return err
+		return false, err
 	}
+	removed := false
 	for _, entry := range entries {
 		if entry.Type()&os.ModeSymlink != 0 || !entry.Type().IsRegular() {
 			continue
 		}
-		path := filepath.Join(darwinResolverDirectory, entry.Name())
+		path := filepath.Join(resolver.directory, entry.Name())
 		raw, readErr := os.ReadFile(path)
 		if readErr == nil && strings.HasPrefix(string(raw), darwinResolverMarker+"\n") {
 			if removeErr := os.Remove(path); removeErr != nil {
-				return removeErr
+				return removed, removeErr
 			}
+			removed = true
 		}
 	}
-	resolver.domains = nil
-	flushDarwinDNS()
-	return nil
+	return removed, nil
 }
 
 func (resolver *darwinResolver) Ready(metadata serviceconfig.Metadata) bool {
@@ -114,7 +127,7 @@ func (resolver *darwinResolver) Ready(metadata serviceconfig.Metadata) bool {
 	wanted := append([]string(nil), metadata.ResolverDomains...)
 	sort.Strings(wanted)
 	for _, domain := range wanted {
-		raw, err := os.ReadFile(filepath.Join(darwinResolverDirectory, domain))
+		raw, err := os.ReadFile(filepath.Join(resolver.directory, domain))
 		if err != nil || string(raw) != darwinResolverMarker+"\nnameserver "+metadata.ResolverAddress+"\n" {
 			return false
 		}
@@ -192,7 +205,7 @@ func InstallService(options InstallOptions) (resultErr error) {
 		resultErr = errors.Join(resultErr, rollbackErr)
 	}()
 	if installed {
-		if err := runChecked("/bin/launchctl", "bootout", "system/"+install.MacOSLabel); err != nil {
+		if err := bootoutDarwinService(runChecked); err != nil {
 			return fmt.Errorf("stop the previous routing service before replacing its binaries: %w", err)
 		}
 	}
@@ -265,10 +278,28 @@ func uninstallService(owner string, enforceOwner bool) error {
 	if err := os.RemoveAll(darwinRoot); err != nil {
 		return err
 	}
-	for _, path := range []string{layout.SingBoxLog, layout.ServiceLog, layout.Endpoint} {
+	for _, path := range append([]string{layout.Endpoint}, uninstalledLogs(layout)...) {
 		_ = os.Remove(path)
 	}
+	// The system-wide /Library/Application Support/TunnelBoard holds only the
+	// service; the user's data lives under the home directory and stays.
+	removeEmptyDirectories(filepath.Dir(layout.SingBoxLog), filepath.Dir(darwinRoot))
 	return nil
+}
+
+// bootoutDarwinService unloads the routing service job. A job that is not
+// loaded, for example after a crash loop or a manual bootout, is already
+// stopped, so a repair continues instead of aborting.
+func bootoutDarwinService(run func(string, ...string) error) error {
+	target := "system/" + install.MacOSLabel
+	bootoutErr := run("/bin/launchctl", "bootout", target)
+	if bootoutErr == nil {
+		return nil
+	}
+	if printErr := run("/bin/launchctl", "print", target); printErr != nil {
+		return nil
+	}
+	return bootoutErr
 }
 
 func runChecked(executable string, arguments ...string) error {

@@ -12,12 +12,12 @@ once per driver.
 from __future__ import annotations
 
 import gzip
-import hashlib
 import json
 import os
 import re
 import shutil
 import subprocess
+import tarfile
 import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
@@ -41,7 +41,10 @@ from .embedded_images import (
     runtime_image_identity,
 )
 from .errors import TunnelBoardError
-from .runtime import RuntimeAdapter, resolve_runtime
+from .hashing import file_sha256
+from .images import normalize_image_id
+from .process import run
+from .runtime import RuntimeAdapter, resolve_runtime, runtime_command_timeout
 
 
 Runner = Callable[[Sequence[str]], subprocess.CompletedProcess[str]]
@@ -50,16 +53,7 @@ IGNORED_SOURCE_NAMES = {"__pycache__", ".DS_Store"}
 
 
 def command_runner(arguments: Sequence[str]) -> subprocess.CompletedProcess[str]:
-    try:
-        return subprocess.run(
-            list(arguments),
-            check=False,
-            text=True,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-        )
-    except OSError as error:
-        return subprocess.CompletedProcess(list(arguments), 127, "", str(error))
+    return run(arguments, timeout=runtime_command_timeout(arguments))
 
 
 def source_commit(root: Path, runner: Runner = command_runner) -> str:
@@ -68,14 +62,6 @@ def source_commit(root: Path, runner: Runner = command_runner) -> str:
     if result.returncode != 0 or SOURCE_COMMIT_RE.fullmatch(value) is None:
         raise TunnelBoardError("could not determine the source commit for driver images")
     return value
-
-
-def file_sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        while chunk := stream.read(1024 * 1024):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 def driver_source_hashes(root: Path, driver: LocalImage) -> dict[str, str]:
@@ -129,6 +115,57 @@ def _write_json(path: Path, document: object) -> None:
         encoding="utf-8",
         newline="\n",
     )
+
+
+_CONFIG_DIGEST_RE = re.compile(r"(?:^|/)(?:blobs/sha256/)?([0-9a-f]{64})(?:\.json)?$")
+MAX_ARCHIVE_MANIFEST_BYTES = 1024 * 1024
+
+
+def archive_config_digests(
+    archive: Path, references: Sequence[str]
+) -> dict[str, str]:
+    """The configuration digest of each saved image, read from the archive itself.
+
+    A Docker engine with the classic image store, and Podman, identify an image by
+    this digest after `load`, while a containerd-store engine reports the manifest
+    digest the catalogue records as `image_id`. Reading it from the saved archive
+    works the same whichever runtime built the release.
+    """
+    try:
+        with tarfile.open(archive, "r:") as bundle:
+            member = bundle.getmember("manifest.json")
+            if not member.isfile() or member.size > MAX_ARCHIVE_MANIFEST_BYTES:
+                raise TunnelBoardError("saved image archive manifest is invalid")
+            stream = bundle.extractfile(member)
+            if stream is None:
+                raise TunnelBoardError("saved image archive manifest is invalid")
+            document = json.loads(stream.read())
+    except (OSError, KeyError, tarfile.TarError, UnicodeError, json.JSONDecodeError) as error:
+        raise TunnelBoardError("saved image archive manifest is unreadable") from error
+    if not isinstance(document, list):
+        raise TunnelBoardError("saved image archive manifest is invalid")
+    digests: dict[str, str] = {}
+    for entry in document:
+        if not isinstance(entry, dict):
+            raise TunnelBoardError("saved image archive manifest is invalid")
+        config = entry.get("Config")
+        tags = entry.get("RepoTags")
+        match = _CONFIG_DIGEST_RE.search(config) if isinstance(config, str) else None
+        if match is None or not isinstance(tags, list):
+            raise TunnelBoardError("saved image archive manifest is invalid")
+        for tag in tags:
+            for reference in references:
+                # Podman qualifies an unqualified name with `localhost/`.
+                if isinstance(tag, str) and (
+                    tag == reference or tag.endswith("/" + reference)
+                ):
+                    digests[reference] = f"sha256:{match.group(1)}"
+    missing = [reference for reference in references if reference not in digests]
+    if missing:
+        raise TunnelBoardError(
+            "saved image archive does not name " + ", ".join(missing)
+        )
+    return digests
 
 
 def build_driver_bundles(
@@ -203,6 +240,13 @@ def build_driver_bundles(
         if saved.returncode != 0 or not raw_archive.is_file():
             message = (saved.stderr or saved.stdout or "image save failed").strip()
             raise TunnelBoardError(message)
+        configs = archive_config_digests(
+            raw_archive, [image["reference"] for image in images]
+        )
+        for image in images:
+            config_id = normalize_image_id(configs[image["reference"]])
+            if config_id is not None and config_id != image["image_id"]:
+                image["config_image_id"] = config_id
         archive_name = archive_name_for(image_platform)
         archive = staging / archive_name
         _gzip(raw_archive, archive)

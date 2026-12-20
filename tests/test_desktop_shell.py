@@ -41,7 +41,7 @@ class DesktopShellManagerTestCase(unittest.TestCase):
         self.identifier = self.shells.open("customer-a", "window-a")
 
     def tearDown(self):
-        self.shells.close_all()
+        self.shells.close_owner("window-a")
 
     def test_read_write_resize_and_eof_preserve_terminal_behavior(self):
         first = self.shells.read(self.identifier, "window-a", 4096)
@@ -77,3 +77,36 @@ class DesktopShellManagerTestCase(unittest.TestCase):
         self.assertEqual(self.process.closed, 1)
         with self.assertRaisesRegex(TunnelBoardError, "unavailable to this window"):
             self.shells.read(self.identifier, "window-a")
+
+
+class ShellSessionLimitTestCase(unittest.TestCase):
+    def test_concurrent_opens_cannot_exceed_the_session_limit(self):
+        import threading
+
+        from tunnelboard.desktop_shell import MAX_SHELL_SESSIONS
+
+        gate = threading.Barrier(MAX_SHELL_SESSIONS + 2, timeout=2)
+
+        def opener(_client):
+            try:
+                gate.wait()
+            except threading.BrokenBarrierError:
+                pass
+            return FakeProcess()
+
+        shells = DesktopShellManager(opener)
+        results = []
+
+        def open_one():
+            try:
+                results.append(shells.open("customer-a", "window-a"))
+            except TunnelBoardError:
+                results.append(None)
+
+        threads = [threading.Thread(target=open_one) for _ in range(MAX_SHELL_SESSIONS + 2)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(5)
+
+        self.assertEqual(len([item for item in results if item]), MAX_SHELL_SESSIONS)

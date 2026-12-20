@@ -17,6 +17,7 @@ import (
 
 	"github.com/jhenrique09/tunnelboard/routing-service/internal/buildinfo"
 	"github.com/jhenrique09/tunnelboard/routing-service/internal/install"
+	"github.com/jhenrique09/tunnelboard/routing-service/internal/logfile"
 	"github.com/jhenrique09/tunnelboard/routing-service/internal/protocol"
 	"github.com/jhenrique09/tunnelboard/routing-service/internal/service"
 )
@@ -60,6 +61,44 @@ type InstallOptions struct {
 	SourceService  string
 	SourceSingBox  string
 	CataloguePath  string
+}
+
+// ValidateWindowsOwnerSession refuses session 0 as a Windows installation owner
+// session (owner decision D19). Session 0 is where services run; an interactive
+// desktop user never logs on there, so 0 can only mean the caller failed to
+// resolve its session, and accepting it would leave the named pipe open to the
+// owner's processes in every session.
+func ValidateWindowsOwnerSession(sessionID uint32) error {
+	if sessionID == 0 {
+		return errors.New("the installation owner's desktop session is required")
+	}
+	return nil
+}
+
+// WindowsPipeSessionAllowed reports whether a named-pipe client's session is the
+// installation owner's. A marker without a session, written by an older
+// release, matches no client: the operator updates the service, which records it.
+func WindowsPipeSessionAllowed(ownerSessionID, clientSessionID uint32) bool {
+	return ownerSessionID != 0 && clientSessionID == ownerSessionID
+}
+
+// uninstalledLogs lists the service log files, with their previous generation,
+// that uninstall removes.
+func uninstalledLogs(layout Layout) []string {
+	return []string{layout.SingBoxLog, logfile.Previous(layout.SingBoxLog), layout.ServiceLog, logfile.Previous(layout.ServiceLog)}
+}
+
+// removeEmptyDirectories removes the product's own service and log directories
+// after uninstall (owner decision D17), in the given order, each only while it is
+// empty: anything another program or an administrator put there stays, and so
+// does the directory holding it. User application data is never listed here.
+func removeEmptyDirectories(directories ...string) {
+	for _, directory := range directories {
+		if info, err := os.Lstat(directory); err != nil || !info.IsDir() {
+			continue
+		}
+		_ = os.Remove(directory)
+	}
 }
 
 func ValidateInstallOptions(options InstallOptions) (install.Catalogue, error) {

@@ -20,6 +20,23 @@ export function t(id: MessageId, arguments_: MessageArguments = {}): string {
   return formatter(arguments_);
 }
 
+export function isMessageId(id: string): id is MessageId {
+  return Object.hasOwn(m, id) && typeof (m as Record<string, unknown>)[id] === 'function';
+}
+
+/**
+ * Looks up a message whose id is built from a value the backend chose. A value this
+ * build does not know (a newer backend, an older history row) must not throw while
+ * rendering, so the lookup falls back to neutral wording instead.
+ */
+export function tDynamic(
+  id: string,
+  fallback: MessageId,
+  arguments_: MessageArguments = {}
+): string {
+  return t(isMessageId(id) ? id : fallback, arguments_);
+}
+
 /**
  * Steps the operator has no decision to make about. The host answering a challenge
  * from the credential vault is internal bookkeeping, not progress: announcing it
@@ -90,6 +107,15 @@ const structuredMessages: Record<string, MessageId> = {
   'error.invalid_request': 'error_invalid_request',
   'error.validation': 'error_validation',
   'error.internal': 'error_internal',
+  'error.credential_store.dependency_missing': 'error_credential_store_dependency_missing',
+  'error.credential_store.service_unavailable': 'error_credential_store_service_unavailable',
+  'error.credential_store.locked_or_denied': 'error_credential_store_locked_or_denied',
+  'error.credential_store.operation_failed': 'error_credential_store_operation_failed',
+  'error.credential_store.not_found': 'error_credential_store_not_found',
+  'error.credential_store.corrupt': 'error_credential_store_corrupt',
+  'host_tun.unsupported.label': 'host_tun_unsupported_label',
+  'host_tun.state.unsupported': 'host_tun_state_unsupported',
+  'host_tun.remediation': 'host_tun_remediation',
   'error.service_setup_failed': 'error_service_setup_failed',
   'error.archive_key_invalid': 'transfer_key_invalid',
   'error.archive_crypto_unavailable': 'transfer_crypto_unavailable',
@@ -135,6 +161,14 @@ const structuredMessages: Record<string, MessageId> = {
   'driver.auth.device_requesting': 'driver_auth_device_requesting',
   'driver.auth.stale_callback': 'driver_auth_stale_callback',
   'driver.auth.cancelled': 'driver_auth_cancelled',
+  'control.auth.already_answered': 'control_auth_already_answered',
+  'control.auth.challenge_mismatch': 'control_auth_challenge_mismatch',
+  'control.auth.expired': 'control_auth_expired',
+  'control.auth.failed': 'control_auth_failed',
+  'control.auth.invalid_response': 'control_auth_invalid_response',
+  'control.auth.not_pending': 'control_auth_not_pending',
+  'control.auth.rejected': 'control_auth_rejected',
+  'control.auth.retry_required': 'control_auth_retry_required',
   'driver.error.config_invalid': 'driver_error_config_invalid',
   'driver.error.endpoint_unreachable': 'driver_error_endpoint_unreachable',
   'driver.error.certificate_rejected': 'driver_error_certificate_rejected',
@@ -185,6 +219,11 @@ const structuredMessages: Record<string, MessageId> = {
   'diagnostics.stage.observed.ambiguous': 'diagnostics_stage_observed_ambiguous',
   'diagnostics.stage.observed.unverified': 'diagnostics_stage_observed_unverified'
 };
+
+/** Whether the SPA has its own wording for a structured message code. */
+export function hasStructuredMessage(code: string | null | undefined): boolean {
+  return typeof code === 'string' && Object.hasOwn(structuredMessages, code);
+}
 
 export function formatMessage(
   code: string | null | undefined,

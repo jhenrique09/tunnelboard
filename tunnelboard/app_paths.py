@@ -19,6 +19,7 @@ from .errors import TunnelBoardError
 
 APPLICATION_NAME = "TunnelBoard"
 APPLICATION_DIRECTORY = "tunnelboard"
+IMAGE_RECORDS_NAME = "driver-images.json"
 
 
 class RuntimeEnvironment(str, Enum):
@@ -135,6 +136,11 @@ class ApplicationPaths:
     @property
     def data(self) -> Path:
         return self.data_root / "data"
+
+    @property
+    def image_records(self) -> Path:
+        """The record of driver images this installation built or imported."""
+        return self.data / IMAGE_RECORDS_NAME
 
     @property
     def database(self) -> Path:

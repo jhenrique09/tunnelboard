@@ -23,10 +23,11 @@ import zipfile
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterator, Mapping, Sequence
+from typing import Iterable, Iterator, Mapping, Sequence
 
 from .app_paths import ApplicationPaths, RuntimeEnvironment
-from .driver_bundles import build_driver_bundles, file_sha256, source_commit
+from .driver_bundles import build_driver_bundles, source_commit
+from .hashing import file_sha256
 from .drivers import RELEASE_IMAGE_KINDS
 from .embedded_images import (
     CATALOGUE_SCHEMA_VERSION,
@@ -679,9 +680,47 @@ def inventory(directory: Path) -> list[dict[str, object]]:
     return result
 
 
+def inventory_sha256(entries: Sequence[Mapping[str, object]]) -> str:
+    """Digest a bundle inventory in a canonical JSON form."""
+    encoded = json.dumps(list(entries), sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+
+def native_package_manifest(
+    *,
+    version: str,
+    channel: str,
+    commit: str,
+    target: str,
+    bundle_inventory: Sequence[Mapping[str, object]],
+    package: Mapping[str, object],
+) -> dict[str, object]:
+    """Describe one native package by the bundle it contains.
+
+    Each CI job builds its own bundle, so the portable archive published for a
+    target can come from another job than an RPM. The manifest therefore names
+    the digest of the packaged bundle inventory, not an archive file.
+    """
+    return {
+        "schema_version": 2,
+        "version": version,
+        "channel": channel,
+        "source_commit": commit,
+        "target": target,
+        "payload_inventory_sha256": inventory_sha256(bundle_inventory),
+        "payload_files": len(bundle_inventory),
+        "package": dict(package),
+    }
+
+
 def sbom_document(version: str) -> dict[str, object]:
     components = []
     for name in DESKTOP_COMPONENTS:
+        if name == "tunnelboard":
+            # The installed distribution keeps the placeholder from
+            # pyproject.toml; the release version is the one being built.
+            components.append({"type": "library", "name": name, "version": version})
+            continue
         try:
             component_version = importlib.metadata.version(name)
         except importlib.metadata.PackageNotFoundError:
@@ -859,46 +898,63 @@ rm -rf -- "$bundle_root"
     return uninstaller
 
 
-def archive_names(artifact: Path) -> list[str]:
-    if artifact.name.endswith(".tar.gz"):
-        with tarfile.open(artifact, "r:gz") as archive:
-            return [member.name for member in archive.getmembers()]
-    with zipfile.ZipFile(artifact) as archive:
-        return archive.namelist()
+@dataclass(frozen=True)
+class ArchiveInventory:
+    """Names and selected file contents read from one pass over an archive."""
 
+    names: list[str]
+    file_names: list[str]
+    entries: dict[str, bytes]
 
-def archive_file_names(artifact: Path) -> list[str]:
-    if artifact.name.endswith(".tar.gz"):
-        with tarfile.open(artifact, "r:gz") as archive:
-            return [member.name for member in archive.getmembers() if member.isfile()]
-    with zipfile.ZipFile(artifact) as archive:
-        return [
-            entry.filename
-            for entry in archive.infolist()
-            if not entry.is_dir()
-            and not stat.S_ISLNK(entry.external_attr >> 16)
-            and not Path(entry.filename).name.startswith("._")
-        ]
-
-
-def archive_entry(artifact: Path, name: str) -> bytes:
-    if artifact.name.endswith(".tar.gz"):
-        with tarfile.open(artifact, "r:gz") as archive:
-            try:
-                member = archive.getmember(name)
-            except KeyError as error:
-                raise TunnelBoardError(f"desktop artifact is missing {Path(name).name}") from error
-            if not member.isfile():
-                raise TunnelBoardError(f"desktop artifact resource is not a regular file: {Path(name).name}")
-            stream = archive.extractfile(member)
-            if stream is None:
-                raise TunnelBoardError(f"desktop artifact resource is unreadable: {Path(name).name}")
-            return stream.read()
-    with zipfile.ZipFile(artifact) as archive:
+    def entry(self, name: str) -> bytes:
         try:
-            return archive.read(name)
+            return self.entries[name.replace("\\", "/")]
         except KeyError as error:
             raise TunnelBoardError(f"desktop artifact is missing {Path(name).name}") from error
+
+
+def _archive_entry_wanted(name: str) -> bool:
+    normalized = name.replace("\\", "/").strip("/")
+    return (
+        normalized.endswith("driver-images.manifest.json")
+        or "/native/routing-service/" in f"/{normalized}/"
+        or normalized.endswith("TunnelBoard.app/Contents/Info.plist")
+    )
+
+
+def read_archive_inventory(artifact: Path) -> ArchiveInventory:
+    """Open the release archive once and keep only the entries verification reads."""
+    names: list[str] = []
+    file_names: list[str] = []
+    entries: dict[str, bytes] = {}
+    if artifact.name.endswith(".tar.gz"):
+        with tarfile.open(artifact, "r|gz") as archive:
+            for member in archive:
+                names.append(member.name)
+                if not member.isfile():
+                    continue
+                file_names.append(member.name)
+                if _archive_entry_wanted(member.name):
+                    stream = archive.extractfile(member)
+                    if stream is None:
+                        raise TunnelBoardError(
+                            f"desktop artifact resource is unreadable: {Path(member.name).name}"
+                        )
+                    entries[member.name.replace("\\", "/")] = stream.read()
+        return ArchiveInventory(names, file_names, entries)
+    with zipfile.ZipFile(artifact) as archive:
+        for entry in archive.infolist():
+            names.append(entry.filename)
+            if (
+                entry.is_dir()
+                or stat.S_ISLNK(entry.external_attr >> 16)
+                or Path(entry.filename).name.startswith("._")
+            ):
+                continue
+            file_names.append(entry.filename)
+            if _archive_entry_wanted(entry.filename):
+                entries[entry.filename.replace("\\", "/")] = archive.read(entry)
+    return ArchiveInventory(names, file_names, entries)
 
 
 def _verify_archive_artifact(
@@ -909,7 +965,8 @@ def _verify_archive_artifact(
 ) -> dict[str, object]:
     if artifact.is_symlink() or not artifact.is_file():
         raise TunnelBoardError("desktop artifact is missing or unsafe")
-    names = archive_names(artifact)
+    inventory = read_archive_inventory(artifact)
+    names = inventory.names
     raw_names = [name.replace("\\", "/") for name in names]
     if any(
         name.startswith("/")
@@ -953,14 +1010,14 @@ def _verify_archive_artifact(
             raise TunnelBoardError(f"desktop artifact is missing {suffix}")
     driver_manifests = [
         name
-        for name in archive_file_names(artifact)
+        for name in inventory.file_names
         if name.replace("\\", "/").strip("/").endswith("driver-images.manifest.json")
     ]
     if not driver_manifests:
         raise TunnelBoardError("desktop artifact is missing driver-images.manifest.json")
     try:
         driver_catalogue = parse_catalogue(
-            json.loads(archive_entry(artifact, driver_manifests[0]))
+            json.loads(inventory.entry(driver_manifests[0]))
         )
     except (UnicodeDecodeError, json.JSONDecodeError) as error:
         raise TunnelBoardError("desktop artifact driver image manifest is invalid") from error
@@ -983,11 +1040,12 @@ def _verify_archive_artifact(
         expected_sing_box_name,
         "routing-service.manifest.json",
     }
+    # Normalize first: a backslash inside an f-string expression needs 3.12.
+    normalized_names = [
+        name.replace("\\", "/").strip("/") for name in inventory.file_names
+    ]
     native_entries = [
-        name.replace("\\", "/").strip("/")
-        for name in archive_file_names(artifact)
-        if "/native/routing-service/"
-        in f"/{name.replace('\\', '/').strip('/')}/"
+        name for name in normalized_names if "/native/routing-service/" in f"/{name}/"
     ]
     if len(native_entries) != 3 or {Path(name).name for name in native_entries} != expected_native_names:
         raise TunnelBoardError(
@@ -999,7 +1057,7 @@ def _verify_archive_artifact(
     )
     try:
         native_catalogue = json.loads(
-            archive_entry(artifact, normalized_to_raw[manifest_name])
+            inventory.entry(normalized_to_raw[manifest_name])
         )
     except (UnicodeDecodeError, json.JSONDecodeError) as error:
         raise TunnelBoardError("desktop artifact routing-service catalogue is invalid") from error
@@ -1018,7 +1076,7 @@ def _verify_archive_artifact(
     ):
         entry = native_catalogue.get(key)
         resource_name = next(name for name in native_entries if Path(name).name == filename)
-        contents = archive_entry(artifact, normalized_to_raw[resource_name])
+        contents = inventory.entry(normalized_to_raw[resource_name])
         if (
             not isinstance(entry, dict)
             or entry.get("filename") != filename
@@ -1037,9 +1095,10 @@ def _verify_archive_artifact(
         if len(plist_names) != 1:
             raise TunnelBoardError("desktop artifact must contain one macOS Info.plist")
         try:
-            with zipfile.ZipFile(artifact) as archive:
-                info_plist = plistlib.loads(archive.read(plist_names[0]))
-        except (KeyError, plistlib.InvalidFileException, ValueError) as error:
+            info_plist = plistlib.loads(
+                inventory.entry(normalized_to_raw[plist_names[0]])
+            )
+        except (TunnelBoardError, plistlib.InvalidFileException, ValueError) as error:
             raise TunnelBoardError("desktop artifact contains an invalid macOS Info.plist") from error
         minimum_system_version = info_plist.get("LSMinimumSystemVersion")
         if minimum_system_version != target.minimum_system_version:
@@ -1087,16 +1146,27 @@ def mounted_dmg(artifact: Path) -> Iterator[Path]:
         ],
         cwd=artifact.parent,
     )
+    mount_points: list[str] = []
+    devices: list[str] = []
     try:
         document = plistlib.loads(output)
-        mount_points = [
-            entity.get("mount-point")
-            for entity in document.get("system-entities", [])
-            if isinstance(entity, dict) and entity.get("mount-point")
-        ]
+        for entity in document.get("system-entities", []):
+            if not isinstance(entity, dict):
+                continue
+            if entity.get("mount-point"):
+                mount_points.append(str(entity["mount-point"]))
+            elif entity.get("dev-entry"):
+                devices.append(str(entity["dev-entry"]))
     except (AttributeError, plistlib.InvalidFileException, ValueError) as error:
         raise TunnelBoardError("hdiutil returned an invalid DMG mount description") from error
     if len(mount_points) != 1:
+        # The image is attached even though its layout is wrong: detach what
+        # hdiutil reported so a failed verification does not leave it mounted.
+        for attached in mount_points or devices[:1]:
+            try:
+                run_checked([hdiutil, "detach", attached], cwd=artifact.parent)
+            except TunnelBoardError:
+                pass
         raise TunnelBoardError("the DMG did not mount at exactly one location")
     mount_point = Path(mount_points[0])
     try:
@@ -1207,6 +1277,17 @@ def verify_artifact(
     )
 
 
+def write_checksums(path: Path, entries: Iterable[tuple[str, str]]) -> None:
+    """Write a ``sha256sum -c`` file with LF line endings on every build host.
+
+    Text mode on Windows would write CRLF, which ``sha256sum -c`` elsewhere
+    reads as part of the file name.
+    """
+    path.write_bytes(
+        "".join(f"{digest}  {name}\n" for digest, name in entries).encode("utf-8")
+    )
+
+
 def write_json(path: Path, document: object) -> None:
     path.write_text(
         json.dumps(document, indent=2, sort_keys=True) + "\n",
@@ -1247,8 +1328,18 @@ def embedded_native_catalogue(bundle: Path) -> tuple[Path, dict[str, object]]:
     return catalogues[0], document
 
 
-def refresh_embedded_native_hashes(bundle: Path, target: DesktopTarget) -> dict[str, object]:
-    """Refresh catalogue metadata after native signing changes executable bytes."""
+def refresh_embedded_native_hashes(
+    bundle: Path,
+    target: DesktopTarget,
+    *,
+    authenticode_verified: bool = False,
+) -> dict[str, object]:
+    """Refresh catalogue metadata after native signing changes executable bytes.
+
+    ``authenticode: verified`` makes the Windows installer require a valid
+    signature on the staged service, so it is recorded only after ``signtool
+    verify`` accepted it; an unsigned build drops the field.
+    """
     catalogue_path, catalogue = embedded_native_catalogue(bundle)
     service_name = "tunnelboard-routing-service.exe" if target.system == "Windows" else "tunnelboard-routing-service"
     sing_box_name = "sing-box.exe" if target.system == "Windows" else "sing-box"
@@ -1261,8 +1352,11 @@ def refresh_embedded_native_hashes(bundle: Path, target: DesktopTarget) -> dict[
             raise TunnelBoardError("the embedded routing-service catalogue is invalid")
         entry["size"] = matches[0].stat().st_size
         entry["sha256"] = file_sha256(matches[0])
-        if key == "routing_service" and target.system == "Windows":
-            entry["authenticode"] = "verified"
+        if key == "routing_service":
+            if target.system == "Windows" and authenticode_verified:
+                entry["authenticode"] = "verified"
+            else:
+                entry.pop("authenticode", None)
     write_json(catalogue_path, catalogue)
 
     for build_info_path in bundle.rglob("build-info.json"):
@@ -1376,7 +1470,8 @@ def sign_bundle(
         )
         run_checked([signtool, "verify", "/pa", str(candidate)], cwd=root)
         if index == 0:
-            refresh_embedded_native_hashes(bundle, target)
+            # The service was signed and its signature verified just above.
+            refresh_embedded_native_hashes(bundle, target, authenticode_verified=True)
     return True
 
 
@@ -1825,26 +1920,23 @@ def build_desktop_release(
             )
             write_json(
                 package_manifest,
-                {
-                    "schema_version": 1,
-                    "version": version,
-                    "channel": build_info["channel"],
-                    "source_commit": commit,
-                    "target": selected_target.name,
-                    "payload_artifact": artifact_name,
-                    "payload_sha256": verification["sha256"],
-                    "package": result.manifest_entry(),
-                },
+                native_package_manifest(
+                    version=version,
+                    channel=str(build_info["channel"]),
+                    commit=commit,
+                    target=selected_target.name,
+                    bundle_inventory=bundle_inventory,
+                    package=result.manifest_entry(),
+                ),
             )
             native_package_manifests.append(package_manifest)
             package_checksum = staging / (
                 f"tunnelboard-{version}-{selected_target.name}-"
                 f"{result.format}.SHA256SUMS"
             )
-            package_checksum.write_text(
-                f"{file_sha256(result.artifact)}  {result.artifact.name}\n",
-                encoding="utf-8",
-                newline="\n",
+            write_checksums(
+                package_checksum,
+                ((file_sha256(result.artifact), result.artifact.name),),
             )
             native_package_checksums.append(package_checksum)
         staged_sbom = staging / sbom_name
@@ -1855,17 +1947,15 @@ def build_desktop_release(
             staged_notices,
         )
         staged_checksums = staging / checksums_name
-        staged_checksums.write_text(
-            "".join(
-                [
-                    f"{verification['sha256']}  {artifact_name}\n",
-                    *[
-                        f"{file_sha256(result.artifact)}  {result.artifact.name}\n"
-                        for result in native_results
-                    ],
-                ]
+        write_checksums(
+            staged_checksums,
+            (
+                (verification["sha256"], artifact_name),
+                *(
+                    (file_sha256(result.artifact), result.artifact.name)
+                    for result in native_results
+                ),
             ),
-            encoding="utf-8",
         )
         sidecars = (
             staged_manifest,

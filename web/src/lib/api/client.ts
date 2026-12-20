@@ -46,7 +46,13 @@ import type {
   VpnSummary
 } from './types';
 import { HttpTransport, LegacyTransportAdapter } from './httpTransport';
-import { PyWebViewTransport, resolveDesktopBootstrap } from './pywebviewTransport';
+import {
+  PyWebViewTransport,
+  desktopTransportRequested,
+  rememberDesktopWindowPlatform,
+  rememberedDesktopWindowControls,
+  resolveDesktopBootstrap
+} from './pywebviewTransport';
 import {
   ShellBridgeTransport,
   ShellWebSocketTransport,
@@ -57,7 +63,8 @@ import type {
   ApplicationTransport,
   LegacyTransport,
   OperationName,
-  OperationPayload
+  OperationPayload,
+  SavedFileContent
 } from './transport';
 
 export { ApiError } from './transport';
@@ -87,12 +94,20 @@ class DefaultApplicationTransport implements ApplicationTransport {
     return this.select().then((transport) => transport.request<T>(operation, payload));
   }
 
-  saveFile(filename: string, content: string): Promise<boolean> {
-    return this.select().then((transport) => transport.saveFile(filename, content));
+  saveFile(filename: string, content: SavedFileContent, contentType?: string): Promise<boolean> {
+    return this.select().then((transport) => transport.saveFile(filename, content, contentType));
   }
 
   readClipboardText(): Promise<string> {
     return this.select().then((transport) => transport.readClipboardText());
+  }
+
+  writeClipboardText(text: string): Promise<void> {
+    return this.select().then((transport) => transport.writeClipboardText(text));
+  }
+
+  openExternal(url: string): Promise<void> {
+    return this.select().then((transport) => transport.openExternal(url));
   }
 }
 
@@ -122,6 +137,35 @@ export class TunnelBoardClient {
 
   readClipboardText(): Promise<string> {
     return this.transport.readClipboardText();
+  }
+
+  writeClipboardText(text: string): Promise<void> {
+    return this.transport.writeClipboardText(text);
+  }
+
+  openExternal(url: string): Promise<void> {
+    return this.transport.openExternal(url);
+  }
+
+  saveFile(filename: string, content: SavedFileContent, contentType?: string): Promise<boolean> {
+    return this.transport.saveFile(filename, content, contentType);
+  }
+
+  /**
+   * Whether links meant for a new tab must be opened outside the application window
+   * (the desktop shell), decided synchronously so a click handler can act on it.
+   */
+  opensLinksExternally(): boolean {
+    return desktopTransportRequested();
+  }
+
+  /** Window controls known before system information arrives, if any. */
+  rememberedWindowControls(): SystemInfo['window_controls'] | null {
+    return rememberedDesktopWindowControls();
+  }
+
+  rememberWindowControls(controls: SystemInfo['window_controls']) {
+    if (controls.enabled && controls.platform) rememberDesktopWindowPlatform(controls.platform);
   }
 
   windowAction(action: DesktopWindowAction): Promise<DesktopWindowActionResult> {

@@ -46,8 +46,10 @@ from tunnelboard_tunnel_agent.management import (
     static_challenge_password,
 )
 from tunnelboard_tunnel_agent.plugin import (
+    InvalidResponse,
     PluginContext,
     TunnelPlugin,
+    UnsupportedProfile,
     VendorState,
     new_challenge_id,
 )
@@ -123,7 +125,7 @@ class OpenvpnPlugin(TunnelPlugin):
         try:
             warnings = inspect_profile(text)
         except ProfileError as error:
-            raise ValueError(str(error)) from error
+            raise UnsupportedProfile(str(error)) from error
         for warning in warnings:
             self.context.log(warning.message)
         self._profile = text
@@ -263,6 +265,16 @@ class OpenvpnPlugin(TunnelPlugin):
         request, management = self._request, self._management
         if request is None or management is None:
             return
+        if management.auth_failed:
+            # OpenVPN reports a rejection and, with `auth-retry interact`, asks
+            # again on the very next line. Decide what the rejection meant first:
+            # answering with the stored password would resend a rejected one, and
+            # a gateway challenge must be asked rather than re-triggered.
+            notice = management.auth_failure or ""
+            management.auth_failed = False
+            management.auth_failure = None
+            if self._on_rejection(notice) is not None:
+                return
         if request.realm == PRIVATE_KEY_REALM:
             if self._passphrase is None:
                 self._ask(
@@ -330,29 +342,25 @@ class OpenvpnPlugin(TunnelPlugin):
     async def submit_auth(self, response: ChallengeResponse) -> None:
         challenge = self._challenge
         if challenge is None or challenge.id != response.challenge_id:
-            raise ValueError("there is no matching credential request")
+            raise InvalidResponse("there is no matching credential request")
         if challenge.method is AuthMethod.PASSWORD:
             username = response.fields.get("username")
             password = response.fields.get("password")
             if not username or not password:
-                raise ValueError("the gateway requires a username and a password")
+                raise InvalidResponse("the gateway requires a username and a password")
             self._username, self._password = username, password
         elif challenge.method is AuthMethod.OTP:
             code = response.fields.get("otp")
             if not code:
-                raise ValueError("the gateway requires a one-time code")
+                raise InvalidResponse("the gateway requires a one-time code")
             self._response = code
         else:
             passphrase = response.fields.get("passphrase")
             if not passphrase:
-                raise ValueError("the private key requires a passphrase")
+                raise InvalidResponse("the private key requires a passphrase")
             self._passphrase = passphrase
         self._challenge = None
         await self._answer()
-
-    async def cancel_auth(self, challenge_id: str) -> None:
-        self._challenge = None
-        await self.stop()
 
     async def recover(self) -> bool:
         """Ask OpenVPN to restart its connection without losing held credentials."""
@@ -366,6 +374,9 @@ class OpenvpnPlugin(TunnelPlugin):
             self._failure = None
             self._request = self._dynamic = self._response = None
             self._challenge = None
+            # A client that died never ran its `down` hook, so the resolver can
+            # still name the pushed nameservers the new client cannot reach.
+            self.context.reset_resolver()
             await self.start()
             self.context.log("restarted OpenVPN with retained credentials")
             return True

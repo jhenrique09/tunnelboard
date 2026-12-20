@@ -141,10 +141,23 @@ service's unavailable-destination page, `tunnelboard-unavailable`. The selector
 defaults to the connection and interrupts existing connections whenever it
 switches, so the routing service can park a connection that is not healthy without
 reloading sing-box. The page listens on `sing_box.unavailable_page`, a loopback
-`127.0.0.1:<port>` address that defaults to `127.0.0.1:9091` and must not share the
-`clash_api` port or a connection's SOCKS5 port. Routing Service version 21 or newer
+`127.0.0.1:<port>` address that must not share the `clash_api` port, a
+connection's SOCKS5 port or a sign-in callback port. When the key is absent it
+defaults to `127.0.0.1:9091`, or the next port that is none of those. A port
+already in use is a prerequisite warning, checked only while the page is on in
+Settings, and never blocks a connection. Routing Service version 22 or newer
 is required to accept the selectors; update the service and apply the regenerated
-routes once.
+routes once. The generated configuration protects the local `clash_api`
+controller with a secret, created once under `data/runtime/sing-box/` and readable
+only by the operator; the Routing Service and the destination diagnostic send it
+as a bearer token.
+The template's `sing_box.tun_address` is `172.16.255.253/30`, outside Docker's
+default address pools (`172.17.0.0/16` to `172.31.0.0/16`, and `192.168.0.0/16`):
+every connection is its own Compose project with its own bridge network, and on
+Linux the second one used to take `172.19.0.1`, the previous default. A
+configuration that already exists keeps its address; change it only if it
+overlaps a local network. The prerequisite check compares it with the host's
+networks on macOS and Linux, and reports it as not checked on Windows.
 Internal DNS is sent over TCP through the same client SOCKS5 outbound. Public
 gateway and authentication endpoints receive exact direct bootstrap rules so a
 wildcard route cannot capture the connection that must establish the tunnel.
@@ -196,7 +209,7 @@ connection is back. It is on by default and can be turned off in **Settings**.
   the page while that connection is down, because the name never resolves; the
   browser shows its usual name-resolution error.
 
-Routing Service version 21 or newer serves the page; update the service and apply
+Routing Service version 22 or newer serves the page; update the service and apply
 the regenerated routes once.
 
 The host depends only on `tunnelboard_tunnel_contract`. Driver images carry
@@ -205,9 +218,8 @@ or the local database.
 
 ## Requirements
 
-- Python 3.10 or newer for the standard-library CLI, and Python 3.11 or newer for
-  the `browser`, `desktop`, and `credentials` extras, whose pinned dependencies no
-  longer support 3.10;
+- Python 3.11 or newer, for the standard-library CLI and for the `browser`,
+  `desktop`, and `credentials` extras;
 - Docker Compose v2, Docker-compatible OrbStack, or a validated Podman setup;
 - Node.js 26 LTS and npm for frontend development (22.17 or a later 22.x release,
   and 24, also satisfy SvelteKit 3 and Vitest 5);
@@ -339,7 +351,10 @@ For HMR with checkout-local data, use the standard development launchers:
 Development operation failures include the operation ID, kind, last execution step and
 a redacted traceback in the launching terminal. The routing-service log dialog
 contains service output; failures in the application before the service accepts a
-configuration appear in the application diagnostics instead.
+configuration appear in the application diagnostics instead. The generated sing-box
+configuration logs at `warn` level, so the log records failures rather than every
+destination the host opens, and the Routing Service keeps each log to 8 MiB plus
+one previous generation.
 
 The connection diagnostics dialog includes a guided TCP check. Enter a domain or
 IP address and a port, or use **Use Oracle port (1521)** for an Oracle listener,
@@ -536,7 +551,7 @@ bounded timeout.
 
 ## CLI
 
-The source CLI uses Python 3 and the standard library only. The main commands are:
+The source CLI uses Python 3.11 or newer and the standard library only. The main commands are:
 
 ```text
 python3 tunnelboard.py gen [--skip-host-checks]
@@ -659,7 +674,8 @@ Native packages use the TunnelBoard identity throughout:
 - application and tray assets: `packaging/icons/`.
 
 The native release matrix is macOS 26 arm64 and x86_64, Ubuntu x86_64 and arm64,
-Fedora Workstation 44 x86_64 and aarch64, and Windows x86_64 and arm64. Normal
+Fedora Workstation 44 x86_64 and aarch64, and Windows 11 x86_64 and arm64; the MSI
+refuses to install on Windows 10. Normal
 Windows users install the signed WiX Burn Setup executable; managed environments may deploy its
 signed MSI directly. Ubuntu uses DEB and Fedora uses signed RPM packages, all with
 native launcher, icon, dependency, upgrade, and uninstall integration. ZIP and
@@ -674,6 +690,20 @@ installed routing service and its protected sing-box copy. The cleanup preserves
 AppData, imported profiles, credentials, and the database. On macOS, use **Prepare uninstall** in Settings before
 quitting the app and moving it to the Trash because Finder provides no application
 uninstall hook.
+
+Container cleanup during package removal is best effort on every platform: a stopped
+container runtime or an invalid `clients.json` is reported, and removal continues.
+The routing service's own directories (its executables, state and logs) are removed
+once empty. Two limits apply to the per-user cleanup:
+
+- Linux package removal looks for each user's configuration only under
+  `~/.local/share/tunnelboard`. A configuration kept under a custom
+  `XDG_DATA_HOME` is not cleaned; stop its connections, or run the installed
+  `TunnelBoard` executable with `--uninstall-cleanup-runtime --config <path>` as
+  that user, before removing the package.
+- On Windows, the MSI cleans the containers and images of the user who runs the
+  uninstall only, from that user's AppData. Other users of the same machine should
+  stop their connections before an administrator removes TunnelBoard.
 
 Pushes, pull requests, and manual Desktop CI runs perform validation only.
 For internal testing on another machine, open **Actions > Desktop Build > Run

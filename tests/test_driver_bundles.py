@@ -2,8 +2,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 import gzip
+import io
 import json
 import subprocess
+import tarfile
 import tempfile
 import unittest
 from pathlib import Path
@@ -85,7 +87,7 @@ class DriverBundlesTestCase(unittest.TestCase):
                 commit="b" * 40,
             )
 
-    def build(self, runtime=None, kinds=("openvpn",)):
+    def build(self, runtime=None, kinds=("openvpn",), config_digest=None):
         for kind in kinds:
             if kind == kinds[0]:
                 self.prepare_sources(kind)
@@ -99,7 +101,22 @@ class DriverBundlesTestCase(unittest.TestCase):
             commands.append(command)
             if "save" in command:
                 archive = Path(command[command.index("--output") + 1])
-                archive.write_bytes(b"docker archive")
+                references = [item for item in command if item.startswith("tunnelboard/")]
+                manifest = [
+                    {
+                        "Config": "blobs/sha256/"
+                        + (config_digest or (lambda index: f"{index + 1:x}" + "c" * 63))(index),
+                        # Podman qualifies the name; Docker does not.
+                        "RepoTags": [("localhost/" if index % 2 else "") + reference],
+                        "Layers": [],
+                    }
+                    for index, reference in enumerate(references)
+                ]
+                encoded = json.dumps(manifest).encode()
+                with tarfile.open(archive, "w") as bundle:
+                    member = tarfile.TarInfo("manifest.json")
+                    member.size = len(encoded)
+                    bundle.addfile(member, io.BytesIO(encoded))
             return subprocess.CompletedProcess(command, 0, "", "")
 
         def build_local_image(driver, *_arguments, base=None, **_options):
@@ -141,8 +158,8 @@ class DriverBundlesTestCase(unittest.TestCase):
 
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
         archive = self.output / manifest["archive"]["name"]
-        with gzip.open(archive, "rb") as stream:
-            self.assertEqual(stream.read(), b"docker archive")
+        with gzip.open(archive, "rb") as stream, tarfile.open(fileobj=stream) as bundle:
+            self.assertEqual(bundle.getnames(), ["manifest.json"])
         flattened = [item for command in commands for item in command]
         self.assertIn("save", flattened)
         self.assertNotIn("pull", flattened)
@@ -157,6 +174,58 @@ class DriverBundlesTestCase(unittest.TestCase):
         self.assertEqual(
             [image["kind"] for image in manifest["images"]], ["openvpn", "diagnostics"]
         )
+
+    def test_the_configuration_digest_is_recorded_beside_the_manifest_digest(self):
+        manifest_path, _commands, _built, _base = self.build(kinds=("openvpn", "fortinet"))
+
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        self.assertEqual(
+            [image.get("config_image_id") for image in manifest["images"]],
+            [f"sha256:{index:x}" + "c" * 63 for index in (1, 2, 3)],
+        )
+        entries = parse_catalogue(manifest)
+        self.assertEqual(
+            entries["openvpn"].accepted_image_ids,
+            ("sha256:1" + "a" * 63, "sha256:1" + "c" * 63),
+        )
+
+    def test_a_configuration_digest_equal_to_the_image_id_is_not_repeated(self):
+        manifest_path, _commands, _built, _base = self.build(
+            config_digest=lambda index: f"{index + 1:x}" + "a" * 63
+        )
+
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        self.assertTrue(all("config_image_id" not in image for image in manifest["images"]))
+
+    def test_an_archive_that_does_not_name_every_image_is_refused(self):
+        with patch(
+            "tunnelboard.driver_bundles.archive_config_digests",
+            side_effect=TunnelBoardError("saved image archive does not name tunnelboard/openvpn:1"),
+        ), self.assertRaisesRegex(TunnelBoardError, "does not name"):
+            self.build()
+        self.assertEqual(list(self.output.iterdir()) if self.output.exists() else [], [])
+
+    def test_the_archive_manifest_reader_matches_qualified_names(self):
+        from tunnelboard.driver_bundles import archive_config_digests
+
+        with tempfile.TemporaryDirectory() as temporary:
+            archive = Path(temporary) / "images.tar"
+            encoded = json.dumps([
+                {"Config": "d" * 64 + ".json", "RepoTags": ["localhost/tunnelboard/openvpn:1"]},
+            ]).encode()
+            with tarfile.open(archive, "w") as bundle:
+                member = tarfile.TarInfo("manifest.json")
+                member.size = len(encoded)
+                bundle.addfile(member, io.BytesIO(encoded))
+            self.assertEqual(
+                archive_config_digests(archive, ["tunnelboard/openvpn:1"]),
+                {"tunnelboard/openvpn:1": "sha256:" + "d" * 64},
+            )
+            with self.assertRaisesRegex(TunnelBoardError, "does not name"):
+                archive_config_digests(archive, ["tunnelboard/fortinet:1"])
+            archive.write_bytes(b"not a tar")
+            with self.assertRaisesRegex(TunnelBoardError, "unreadable"):
+                archive_config_digests(archive, ["tunnelboard/openvpn:1"])
 
     def test_every_image_shares_one_archive_written_by_one_save(self):
         kinds = ("openvpn", "fortinet", "pangolin", "azure")

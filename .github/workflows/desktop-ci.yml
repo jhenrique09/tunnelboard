@@ -16,6 +16,11 @@ on:
       - "scripts/build-driver-bundles.py"
       - "scripts/ci/**"
       - "scripts/verify-desktop-artifact.py"
+      - "scripts/native_resources.py"
+      - "scripts/check-rpm.py"
+      - "tests/**"
+      - "tunnelboard.py"
+      - "clients.example.json"
       - "pyproject.toml"
       - ".gitlab-ci.yml"
       - ".github/workflows/desktop-*.yml"
@@ -28,38 +33,39 @@ concurrency:
 permissions:
   contents: read
 
-env:
-  PYTHON_VERSION: "3.14"
-  NODE_VERSION: "26"
-
+# A pull request from a branch of this repository is already validated by its
+# push run; only pull requests from forks need their own run.
 jobs:
   validate:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    uses: ./.github/workflows/desktop-validate.yml
+
+  # pyproject.toml declares Python 3.11 as the minimum (owner decision D2), so
+  # the unit tests also run on it.
+  python-minimum:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: ${{ env.PYTHON_VERSION }}
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-          cache: npm
-          cache-dependency-path: web/package-lock.json
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Install Linux GUI build dependencies
+        run: sudo apt-get update && sudo apt-get install --yes libgirepository1.0-dev libgtk-3-dev libwebkit2gtk-4.1-dev gir1.2-ayatanaappindicator3-0.1
+      - run: python -m pip install -e ".[browser,desktop,dev,packaging]"
+      - run: python -m unittest discover -s tests
+      - run: python -m py_compile tunnelboard.py
+
+  routing-service-windows:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: routing-service/go.mod
           cache-dependency-path: routing-service/go.sum
-      - name: Install Linux GUI build dependencies
-        run: sudo apt-get update && sudo apt-get install --yes libgirepository1.0-dev libgtk-3-dev libwebkit2gtk-4.1-dev gir1.2-ayatanaappindicator3-0.1
-      - run: python -m pip install -e ".[browser,desktop,dev,packaging]"
-      - run: npm --prefix web ci
-      - run: python -m unittest discover -s tests -v
-        env:
-          TUNNELBOARD_REQUIRE_NETNS_TESTS: "1"
-      - run: python -m py_compile tunnelboard.py
-      - run: python tunnelboard.py gen --skip-host-checks
-      - run: npm --prefix web run check
-      - run: npm --prefix web test
-      - run: npm --prefix web run build
-      - run: go test -race ./...
+      - run: go test ./...
         working-directory: routing-service

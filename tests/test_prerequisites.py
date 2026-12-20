@@ -6,6 +6,8 @@ import json
 import subprocess
 import tempfile
 import unittest
+
+from tunnelboard.errors import TunnelBoardError
 from pathlib import Path
 from unittest.mock import patch
 
@@ -167,6 +169,47 @@ class PrerequisiteTestCase(unittest.TestCase):
         self.assertFalse(any("run" in call for call in runner.calls))
         self.assertTrue(json.loads(json_report(report))["ready"])
 
+    def test_python_older_than_3_11_is_incompatible(self):
+        runtime = RuntimeAdapter("docker", "docker", "orbstack", "28", "28", "2")
+        with tempfile.TemporaryDirectory() as temporary:
+            config = self.make_project(temporary)
+            with (
+                patch("tunnelboard.prerequisites.local_interface_networks", return_value=()),
+                patch("tunnelboard.prerequisites._port_available", return_value=True),
+                patch("tunnelboard.prerequisites.sys.version_info", (3, 10, 14)),
+            ):
+                report = check_prerequisites(
+                    config,
+                    runner=RecordingRunner(),
+                    runtime_resolver=lambda _preference: runtime,
+                    credential_store=ReadyCredentialStore(),
+                )
+        python = next(check for check in report.checks if check.id == "python")
+        self.assertEqual(python.status, "incompatible")
+        self.assertEqual(python.expected_version, ">=3.11")
+
+    def test_a_port_left_in_time_wait_is_reported_free(self):
+        import os
+        import socket
+
+        from tunnelboard.prerequisites import _port_available
+
+        if os.name == "nt":  # pragma: no cover - the option is not set on Windows
+            self.skipTest("Windows binds without SO_REUSEADDR")
+        listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(1)
+        port = listener.getsockname()[1]
+        self.assertFalse(_port_available("127.0.0.1", port), "a listener holds it")
+        client = socket.create_connection(("127.0.0.1", port))
+        accepted, _address = listener.accept()
+        # The side that closes first keeps the port in TIME_WAIT.
+        accepted.close()
+        listener.close()
+        client.close()
+        self.assertTrue(_port_available("127.0.0.1", port))
+
     def test_credential_vault_check_never_reads_or_unlocks_an_item(self):
         class LockedStore:
             def readiness(self):
@@ -240,6 +283,7 @@ class PrerequisiteTestCase(unittest.TestCase):
             config = self.make_project(temporary)
             with (
                 patch("tunnelboard.prerequisites.platform.system", return_value="Darwin"),
+                patch("tunnelboard.prerequisites.interface_networks_inspectable", return_value=True),
                 patch(
                     "tunnelboard.prerequisites.local_interface_networks",
                     return_value=(ipaddress.ip_network("172.19.0.0/30"),),
@@ -262,6 +306,49 @@ class PrerequisiteTestCase(unittest.TestCase):
             ["clash_api=127.0.0.1:9090"],
         )
         self.assertEqual(checks["tun_network"].status, "ready")
+
+    def test_networks_that_cannot_be_listed_are_not_checked_rather_than_ready(self):
+        runtime = RuntimeAdapter("docker", "docker", "orbstack", "28", "28", "2")
+        with tempfile.TemporaryDirectory() as temporary:
+            config = self.make_project(temporary)
+            with (
+                patch("tunnelboard.prerequisites.interface_networks_inspectable", return_value=False),
+                patch("tunnelboard.prerequisites.local_interface_networks", return_value=()),
+                patch("tunnelboard.prerequisites._port_available", return_value=True),
+            ):
+                report = check_prerequisites(
+                    config,
+                    runner=RecordingRunner(),
+                    runtime_resolver=lambda _preference: runtime,
+                    credential_store=ReadyCredentialStore(),
+                )
+        checks = {check.id: check for check in report.checks}
+        for check_id in ("tun_network", "vpn_route_networks"):
+            self.assertEqual(checks[check_id].status, "not_checked")
+            self.assertFalse(checks[check_id].required)
+        self.assertTrue(report.ready)
+
+    def test_macos_point_to_point_interfaces_are_listed(self):
+        from tunnelboard import core
+
+        ifconfig = (
+            "lo0: flags=8049<UP,LOOPBACK,RUNNING,MULTICAST> mtu 16384\n"
+            "\tinet 127.0.0.1 netmask 0xff000000\n"
+            "utun4: flags=8051<UP,POINTOPOINT,RUNNING,MULTICAST> mtu 1400\n"
+            "\tinet 10.8.0.2 --> 10.8.0.1 netmask 0xffffff00\n"
+        )
+        with (
+            patch("tunnelboard.core.platform.system", return_value="Darwin"),
+            patch("tunnelboard.core.shutil.which", return_value="/sbin/ifconfig"),
+            patch(
+                "tunnelboard.core.run_process",
+                return_value=subprocess.CompletedProcess([], 0, ifconfig, ""),
+            ),
+        ):
+            networks = core.local_interface_networks()
+        self.assertIn(ipaddress.ip_network("10.8.0.0/24"), networks)
+        self.assertIn(ipaddress.ip_network("10.8.0.1/32"), networks)
+        self.assertIn(ipaddress.ip_network("127.0.0.0/8"), networks)
 
     def test_fixed_and_range_routes_warn_when_they_overlap_a_local_network(self):
         runtime = RuntimeAdapter("docker", "docker", "orbstack", "28", "28", "2")
@@ -337,6 +424,41 @@ class PrerequisiteTestCase(unittest.TestCase):
             check.details["conflicts"], ["socks_alpha=127.0.0.1:1081"]
         )
 
+
+    def test_the_unavailable_page_port_is_a_warning_skipped_while_the_page_is_off(self):
+        runtime = RuntimeAdapter("docker", "docker", "docker-engine")
+        with tempfile.TemporaryDirectory() as temporary:
+            config = self.make_project_with_client(temporary)
+            with (
+                patch("tunnelboard.prerequisites.local_interface_networks", return_value=()),
+                patch(
+                    "tunnelboard.prerequisites._port_available",
+                    side_effect=lambda _host, port: port != 9091,
+                ),
+                patch(
+                    "tunnelboard.prerequisites.native_service_manager",
+                    side_effect=TunnelBoardError("no service here"),
+                ),
+            ):
+                enabled = check_prerequisites(
+                    config,
+                    runner=RecordingRunner(),
+                    runtime_resolver=lambda _preference: runtime,
+                    unavailable_page_enabled=True,
+                )
+                disabled = check_prerequisites(
+                    config,
+                    runner=RecordingRunner(),
+                    runtime_resolver=lambda _preference: runtime,
+                    unavailable_page_enabled=False,
+                )
+
+        ports = next(item for item in enabled.checks if item.id == "local_ports")
+        self.assertEqual(ports.status, "ready")
+        page = next(item for item in enabled.checks if item.id == "unavailable_page_port")
+        self.assertEqual(page.status, "warning")
+        self.assertFalse(page.required)
+        self.assertNotIn("unavailable_page_port", [item.id for item in disabled.checks])
 
 if __name__ == "__main__":
     unittest.main()

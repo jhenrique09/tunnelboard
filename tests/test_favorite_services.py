@@ -210,6 +210,7 @@ class ServiceProbeTestCase(unittest.TestCase):
             _Observed(),
             self.store,
             lambda: "revision-1",
+            socks=SimpleNamespace(tcp=lambda *_args: None),
         )
         result = probe.probe(self.settings, self.client, self.service)
         self.assertEqual(result.status, "available")
@@ -219,6 +220,52 @@ class ServiceProbeTestCase(unittest.TestCase):
         self.assertIsNotNone(self.store.get("customer-b", SERVICE_ID))
         self.store.delete_service("customer-b", SERVICE_ID)
         self.assertIsNone(self.store.get("customer-b", SERVICE_ID))
+
+    def probe_service(self, *, socks_error=None, observed_states=("matched",)):
+        states = list(observed_states)
+
+        class Socks:
+            calls = []
+
+            def tcp(self, client, host, port, _timeout):
+                self.calls.append((client.name, host, port))
+                if socks_error is not None:
+                    raise socks_error
+
+        class Observed(_Observed):
+            def correlate(self, *_args):
+                return SimpleNamespace(state=states.pop(0) if len(states) > 1 else states[0])
+
+        socks = Socks()
+        probe = ServiceProbeService(
+            lambda _settings: SimpleNamespace(ready=True),
+            SimpleNamespace(inspect=lambda *_args: SimpleNamespace(state="current")),
+            SimpleNamespace(inspect=lambda *_args: SimpleNamespace(status="connected")),
+            _Host(),
+            Observed(),
+            self.store,
+            lambda: "revision-1",
+            socks=socks,
+            sleep=lambda _seconds: None,
+        )
+        return probe, socks
+
+    def test_a_service_the_tunnel_cannot_reach_is_unavailable(self):
+        probe, socks = self.probe_service(
+            socks_error=TunnelBoardError("SOCKS5 connect failed")
+        )
+
+        result = probe.probe(self.settings, self.client, self.service)
+
+        self.assertEqual((result.status, result.category), ("unavailable", "tcp_failed"))
+        self.assertEqual(socks.calls[0][0], "customer-a")
+
+    def test_a_late_controller_record_is_still_correlated(self):
+        probe, _socks = self.probe_service(observed_states=("missing", "missing", "matched"))
+
+        result = probe.probe(self.settings, self.client, self.service)
+
+        self.assertEqual(result.status, "available")
 
     def test_blocked_results_do_not_start_connections(self):
         starts = []

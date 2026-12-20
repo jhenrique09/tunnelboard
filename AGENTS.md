@@ -29,7 +29,7 @@ constraints.
   contract.
 - Generate all runtime artifacts from the local, ignored `clients.json` created
   from the versioned `clients.example.json` template.
-- Keep the CLI compatible with Python 3 and the standard library only.
+- Keep the CLI compatible with Python 3.11 or newer and the standard library only.
 - Provide a loopback-only FastAPI application for local administration.
 - Provide a SvelteKit static SPA as the required local user interface.
 - Provide a pywebview desktop shell that reuses the same SPA and application facade

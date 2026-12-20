@@ -201,6 +201,17 @@ class RoutingHistoryStore:
                 "CREATE INDEX IF NOT EXISTS routing_revisions_created_idx "
                 "ON routing_revisions(created_at DESC)"
             )
+            # Revisions are ordered by insertion (rowid) and activations by this
+            # sequence, never by wall-clock time: a clock that steps back must not
+            # make an older revision look like the latest one.
+            columns = {
+                row[1]
+                for row in connection.execute("PRAGMA table_info(routing_revisions)")
+            }
+            if "activation_sequence" not in columns:
+                connection.execute(
+                    "ALTER TABLE routing_revisions ADD COLUMN activation_sequence INTEGER"
+                )
 
     def prepare(
         self,
@@ -223,7 +234,7 @@ class RoutingHistoryStore:
                     raise RoutingHistoryError("routing history reconciliation is pending")
                 previous = connection.execute(
                     "SELECT id FROM routing_revisions WHERE journal_state = 'committed' "
-                    "ORDER BY created_at DESC, rowid DESC LIMIT 1"
+                    "ORDER BY rowid DESC LIMIT 1"
                 ).fetchone()
                 connection.execute(
                     """INSERT INTO routing_revisions
@@ -295,7 +306,7 @@ class RoutingHistoryStore:
             with closing(self._connect()) as connection, connection:
                 rows = connection.execute(
                     "SELECT id, source_sha256, previous_source_sha256 FROM routing_revisions "
-                    "WHERE journal_state = 'prepared' ORDER BY created_at, rowid"
+                    "WHERE journal_state = 'prepared' ORDER BY rowid"
                 ).fetchall()
                 for row in rows:
                     if current_source_sha256 == row["source_sha256"]:
@@ -356,14 +367,15 @@ class RoutingHistoryStore:
     def latest(self) -> RoutingRevision | None:
         return self._one(
             "SELECT * FROM routing_revisions WHERE journal_state = 'committed' "
-            "ORDER BY created_at DESC, rowid DESC LIMIT 1"
+            "ORDER BY rowid DESC LIMIT 1"
         )
 
     def last_activated(self) -> RoutingRevision | None:
         return self._one(
             "SELECT * FROM routing_revisions WHERE journal_state = 'committed' "
             "AND activation_state IN ('activated', 'partial') "
-            "ORDER BY activated_at DESC, rowid DESC LIMIT 1"
+            "ORDER BY COALESCE(activation_sequence, 0) DESC, activated_at DESC, rowid DESC "
+            "LIMIT 1"
         )
 
     def get(self, revision_id: str, *, include_prepared: bool = False) -> RoutingRevision:
@@ -385,7 +397,7 @@ class RoutingHistoryStore:
                 ).fetchone()[0]
                 rows = connection.execute(
                     "SELECT * FROM routing_revisions WHERE journal_state = 'committed' "
-                    "ORDER BY created_at DESC, rowid DESC LIMIT ? OFFSET ?",
+                    "ORDER BY rowid DESC LIMIT ? OFFSET ?",
                     (limit, offset),
                 ).fetchall()
         except sqlite3.DatabaseError as error:
@@ -400,10 +412,42 @@ class RoutingHistoryStore:
         encoded = json.dumps(outcome, separators=(",", ":"), sort_keys=True) if outcome else None
         try:
             with closing(self._connect()) as connection, connection:
-                cursor = connection.execute(
-                    "UPDATE routing_revisions SET activation_state = ?, activated_at = ?, outcome_json = ? "
+                row = connection.execute(
+                    "SELECT activation_state, outcome_json FROM routing_revisions "
                     "WHERE id = ? AND journal_state = 'committed'",
-                    (state, utc_now() if state in {"activated", "partial"} else None, encoded, revision_id),
+                    (revision_id,),
+                ).fetchone()
+                if row is None:
+                    raise RoutingHistoryError("routing revision activation target is missing")
+                if state == "failed" and row["activation_state"] in {"activated", "partial"}:
+                    # The revision is still what is installed: a failed attempt to
+                    # apply it again is recorded beside its activation, not over it.
+                    try:
+                        previous = json.loads(row["outcome_json"]) if row["outcome_json"] else {}
+                    except json.JSONDecodeError:
+                        previous = {}
+                    if not isinstance(previous, dict):
+                        previous = {}
+                    previous["last_failed_attempt"] = {"at": utc_now(), "outcome": outcome or {}}
+                    connection.execute(
+                        "UPDATE routing_revisions SET outcome_json = ? WHERE id = ?",
+                        (json.dumps(previous, separators=(",", ":"), sort_keys=True), revision_id),
+                    )
+                    return
+                activated = state in {"activated", "partial"}
+                cursor = connection.execute(
+                    "UPDATE routing_revisions SET activation_state = ?, activated_at = ?, "
+                    "outcome_json = ?, activation_sequence = CASE WHEN ? THEN "
+                    "(SELECT COALESCE(MAX(activation_sequence), 0) + 1 FROM routing_revisions) "
+                    "ELSE activation_sequence END "
+                    "WHERE id = ? AND journal_state = 'committed'",
+                    (
+                        state,
+                        utc_now() if activated else None,
+                        encoded,
+                        1 if activated else 0,
+                        revision_id,
+                    ),
                 )
                 if cursor.rowcount != 1:
                     raise RoutingHistoryError("routing revision activation target is missing")
@@ -428,19 +472,20 @@ class RoutingHistoryStore:
                     row[0]
                     for row in connection.execute(
                         "SELECT id FROM routing_revisions WHERE journal_state = 'committed' "
-                        "ORDER BY created_at DESC, rowid DESC LIMIT 1"
+                        "ORDER BY rowid DESC LIMIT 1"
                     ).fetchall()
                 }
                 protected.update(
                     row[0]
                     for row in connection.execute(
                         "SELECT id FROM routing_revisions WHERE activation_state IN ('activated', 'partial') "
-                        "ORDER BY activated_at DESC, rowid DESC LIMIT 1"
+                        "ORDER BY COALESCE(activation_sequence, 0) DESC, activated_at DESC, "
+                        "rowid DESC LIMIT 1"
                     ).fetchall()
                 )
                 rows = connection.execute(
                     "SELECT id, created_at FROM routing_revisions WHERE journal_state = 'committed' "
-                    "ORDER BY created_at DESC, rowid DESC"
+                    "ORDER BY rowid DESC"
                 ).fetchall()
                 remove = [
                     row["id"] for index, row in enumerate(rows)

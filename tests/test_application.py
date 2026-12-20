@@ -22,6 +22,7 @@ from tunnelboard.operations import OperationExecutor, OperationStore
 from tunnelboard.prerequisites import CheckResult, PrerequisiteReport
 from tunnelboard.preferences import ApplicationPreferences, PreferenceService
 from tunnelboard.runtime import RuntimeFailure, RuntimeUnavailableError
+from tunnelboard.unavailable_page import UnavailablePageTrustDeclined
 
 
 def empty_configuration():
@@ -52,6 +53,100 @@ class TunnelBoardApplicationTestCase(unittest.TestCase):
     def tearDown(self):
         self.executor.shutdown()
         self.temporary.cleanup()
+
+    def test_running_connections_are_read_with_one_batched_inspection(self):
+        calls = []
+
+        class Containers:
+            def running_names(self, _settings, clients):
+                calls.append(tuple(client.name for client in clients))
+                return ("customer-a",)
+
+            def is_running(self, *_args):  # pragma: no cover - must not be used
+                raise AssertionError("one inspection per connection")
+
+        application = TunnelBoardApplication(
+            self.config, operation_executor=self.executor, container_service=Containers()
+        )
+        settings = SimpleNamespace(
+            clients=(SimpleNamespace(name="customer-a"), SimpleNamespace(name="customer-b"))
+        )
+
+        self.assertEqual(application._running_names(settings), ("customer-a",))
+        self.assertEqual(calls, [("customer-a", "customer-b")])
+
+    def test_a_snapshot_reuses_its_route_revision_for_every_service_probe(self):
+        application = TunnelBoardApplication(
+            self.config, operation_executor=self.executor, container_service=SimpleNamespace()
+        )
+        probe = SimpleNamespace(route_revision="rev-1", to_dict=lambda: {"state": "reachable"})
+        application.service_probe_state = SimpleNamespace(get=lambda *_args: probe)
+        client = SimpleNamespace(name="customer-a", domains=(), subnets=())
+        service = SimpleNamespace(id="svc_0123456789abcdef", host="app.example.com")
+
+        with patch.object(
+            application.routing_history, "latest", side_effect=AssertionError("queried")
+        ), patch(
+            "tunnelboard.application.service_to_dict",
+            side_effect=lambda _service, **values: values,
+        ):
+            current = application._service_summary(client, service, "rev-1")
+            stale = application._service_summary(client, service, "rev-2")
+
+        self.assertFalse(current["probe"]["stale"])
+        self.assertTrue(stale["probe"]["stale"])
+
+    def test_a_snapshot_survives_an_unavailable_routing_history(self):
+        from tunnelboard.routing_history import RoutingHistoryError
+
+        application = TunnelBoardApplication(
+            self.config, operation_executor=self.executor, container_service=SimpleNamespace()
+        )
+        observed = (SimpleNamespace(to_dict=lambda: {"state": "ready"}), {}, {})
+        with patch.object(application, "_observe_connections", return_value=observed):
+            self.assertTrue(application.vpn_snapshot()["routing_history_available"])
+            with patch.object(
+                application.repository,
+                "initialize_history",
+                side_effect=RoutingHistoryError("history disagrees with the file"),
+            ):
+                snapshot = application.vpn_snapshot()
+        self.assertFalse(snapshot["routing_history_available"])
+        self.assertEqual(snapshot["items"], [])
+
+    def test_operations_on_one_connection_are_excluded_where_they_would_race(self):
+        application = TunnelBoardApplication(
+            self.config, operation_executor=self.executor, container_service=SimpleNamespace()
+        )
+        release = threading.Event()
+        started = threading.Event()
+
+        def slow(update):
+            started.set()
+            release.wait(5)
+            return {}
+
+        application._submit_claimed_operation("connection:customer-a", False, "start", slow)
+        self.assertTrue(started.wait(5))
+        # Lifecycle actions share the connection: stop can still end a start.
+        application._claim_operation("connection:customer-a", False)
+        application._release_operation("connection:customer-a", False)
+        with self.assertRaises(TunnelBoardError) as raised:
+            application._claim_operation("connection:customer-a", True)
+        self.assertEqual(raised.exception.operator_message.code, "error.operation_in_progress")
+        # Another connection and routing are independent subjects.
+        application._claim_operation("connection:customer-b", True)
+        application._release_operation("connection:customer-b", True)
+        release.set()
+        for _ in range(100):
+            if not application._operation_claims:
+                break
+            time.sleep(0.01)
+        application._claim_operation("connection:customer-a", True)
+        with self.assertRaises(TunnelBoardError):
+            application._claim_operation("connection:customer-a", False)
+        application._release_operation("connection:customer-a", True)
+        application.shutdown()
 
     def test_transport_inputs_have_secret_free_representations(self):
         profile = UploadedFile("alpha.ovpn", b"private profile")
@@ -545,7 +640,7 @@ class TunnelBoardApplicationTestCase(unittest.TestCase):
                 return {"state": "listening", "parked": ["vpn-alpha"]}
 
         class Trust:
-            def trusted(self, _settings):
+            def trusted_cached(self, _settings):
                 return True
 
             def status(self, _settings):
@@ -597,22 +692,89 @@ class TunnelBoardApplicationTestCase(unittest.TestCase):
         self.assertEqual(info["parked"], ["alpha"])
         self.assertTrue(info["https"]["trusted"])
 
+    def test_an_outdated_routing_service_is_not_reported_as_missing_routing(self):
+        from tunnelboard.routing_service import RoutingServiceRequestError
+
+        class Client:
+            def __init__(self, error):
+                self.error = error
+
+            def request(self, _action, **_payload):
+                raise self.error
+
+        outdated = Client(RoutingServiceRequestError("unsupported_action", "unsupported"))
+        application = TunnelBoardApplication(
+            self.config,
+            operation_executor=self.executor,
+            unavailable_page_client_factory=lambda _settings: outdated,
+            unavailable_page_trust=None,
+        )
+        application.unavailable_trust = None
+        self.assertEqual(application.unavailable_page_info()["service_state"], "outdated")
+        outdated.error = TunnelBoardError("the routing service is not available")
+        self.assertEqual(application.unavailable_page_info()["service_state"], "unavailable")
+
+    def test_a_lease_failure_is_logged_once_per_cause(self):
+        import contextlib
+        import io
+
+        application = TunnelBoardApplication(self.config, operation_executor=self.executor)
+        failures = ["service down", "service down", "service down", None, "refused", "refused"]
+
+        class Publisher:
+            last_error = None
+
+            def publish(self, _settings, _document):
+                Publisher.last_error = failures.pop(0)
+
+        application.unavailable_page = Publisher()
+        settings = SimpleNamespace(clients=())
+        stream = io.StringIO()
+        with contextlib.redirect_stderr(stream):
+            for _ in range(6):
+                application._publish_unavailable_page(
+                    settings, SimpleNamespace(ready=True), {}, {}
+                )
+        lines = stream.getvalue().splitlines()
+        self.assertEqual(
+            lines,
+            [
+                "Unavailable-page lease was not published: service down",
+                "Unavailable-page lease is published again",
+                "Unavailable-page lease was not published: refused",
+            ],
+        )
+
     def test_installing_the_routing_service_trusts_the_page_certificate(self):
         class Trust:
             supported = True
 
-            def __init__(self, trusted=False, refuse=False):
+            def __init__(self, trusted=False, refuse=False, ready=True, declined=False, fail=False):
                 self.state = trusted
                 self.refuse = refuse
+                self.ready = ready
+                self.declined_before = declined
+                self.fail = fail
                 self.installs = 0
+                self.probes = 0
+
+            def wait_until_available(self, _settings):
+                return self.ready
+
+            def declined(self, _settings):
+                return self.declined_before
 
             def trusted(self, _settings, *, refresh=False):
+                self.probes += 1
                 return self.state
 
             def install(self, _settings):
                 self.installs += 1
+                if self.fail:
+                    raise TunnelBoardError("the routing service did not create the certificate")
                 if self.refuse:
-                    raise TunnelBoardError("the certificate was not trusted")
+                    self.declined_before = True
+                    raise UnavailablePageTrustDeclined("the certificate was not trusted")
                 self.state = True
 
         publisher = SimpleNamespace(resets=0)
@@ -652,6 +814,30 @@ class TunnelBoardApplicationTestCase(unittest.TestCase):
             application._trust_unavailable_page_after_service_install(settings, update),
             "declined",
             "a cancelled macOS prompt must not fail the service setup",
+        )
+
+        trust = Trust(refuse=True)
+        application.unavailable_trust = trust
+        application._trust_unavailable_page_after_service_install(settings, update)
+        self.assertEqual(
+            application._trust_unavailable_page_after_service_install(settings, update),
+            "declined",
+        )
+        self.assertEqual(trust.installs, 1, "a remembered decline must not prompt again")
+
+        application.unavailable_trust = Trust(ready=False)
+        self.assertEqual(
+            application._trust_unavailable_page_after_service_install(settings, update),
+            "unavailable",
+            "a service that never answered was not declined",
+        )
+        self.assertEqual(application.unavailable_trust.probes, 0)
+        self.assertEqual(application.unavailable_trust.installs, 0)
+
+        application.unavailable_trust = Trust(fail=True)
+        self.assertEqual(
+            application._trust_unavailable_page_after_service_install(settings, update),
+            "failed",
         )
 
         application.unavailable_trust = SimpleNamespace(supported=False)
@@ -709,7 +895,7 @@ class TunnelBoardApplicationTestCase(unittest.TestCase):
         self.assertEqual(activity, [True, False])
         release.set()
         deadline = time.monotonic() + 1
-        while time.monotonic() < deadline and self.executor._futures:
+        while time.monotonic() < deadline and self.executor.active():
             time.sleep(0.01)
         self.assertEqual(activity, [True, False])
 
@@ -791,7 +977,7 @@ class TunnelBoardApplicationTestCase(unittest.TestCase):
 
         with patch(
             "tunnelboard.embedded_images.parse_catalogue",
-            return_value={"openvpn": SimpleNamespace(image_id=expected)},
+            return_value={"openvpn": SimpleNamespace(image_id=expected, accepted_image_ids=(expected,))},
         ):
             application = TunnelBoardApplication(
                 self.config,
@@ -799,8 +985,8 @@ class TunnelBoardApplicationTestCase(unittest.TestCase):
                 operation_executor=self.executor,
             )
 
-        self.assertEqual(application.containers.release_image_ids, {"openvpn": expected})
-        self.assertEqual(application.tunnels.release_image_ids, {"openvpn": expected})
+        self.assertEqual(application.containers.release_image_ids, {"openvpn": (expected,)})
+        self.assertEqual(application.tunnels.release_image_ids, {"openvpn": (expected,)})
 
     def test_bundled_facade_reports_verified_native_package_format(self):
         commit = "0123456789abcdef0123456789abcdef01234567"
@@ -886,6 +1072,26 @@ class TunnelBoardApplicationTestCase(unittest.TestCase):
             [{"show_in_tray": False, "start_at_login": True, "locale": "pt-BR", "unavailable_page": True}],
         )
 
+    def test_a_sign_in_countdown_does_not_publish_a_status_change(self):
+        application = TunnelBoardApplication(self.config, operation_executor=self.executor)
+        client = SimpleNamespace(name="customer-a", credential_ref=None)
+        settings = SimpleNamespace(clients=(client,))
+
+        def observed(expires_in, challenge_id="c" * 22):
+            return ContainerObservation(
+                "auth_required", None, False, None, 0, driver="fortinet",
+                driver_state="auth_required",
+                challenge={"id": challenge_id, "method": "saml", "expires_in": expires_in},
+                container_running=True,
+            )
+
+        application._observe_statuses(settings, {"customer-a": observed(300)})
+        revision = application._status_revision
+        application._observe_statuses(settings, {"customer-a": observed(299)})
+        self.assertEqual(application._status_revision, revision)
+        application._observe_statuses(settings, {"customer-a": observed(298, "d" * 22)})
+        self.assertEqual(application._status_revision, revision + 1)
+
     def test_status_revisions_wake_transport_waiters_without_busy_polling(self):
         application = TunnelBoardApplication(
             self.config,
@@ -901,6 +1107,10 @@ class TunnelBoardApplicationTestCase(unittest.TestCase):
             application.wait_for_status_change(0, timeout=0.001),
             {"revision": 1},
         )
+        # A revision from an earlier process answers at once rather than timing out.
+        started = time.monotonic()
+        self.assertEqual(application.wait_for_status_change(57, timeout=5), {"revision": 1})
+        self.assertLess(time.monotonic() - started, 1)
 
     def test_startup_clears_routes_only_when_no_container_is_running(self):
         class Containers:
@@ -949,6 +1159,20 @@ class TunnelBoardApplicationTestCase(unittest.TestCase):
             self.assertTrue(application.reconcile_host_routing_at_startup())
             self.assertEqual(provider.calls, ["activate"])
 
+            # A runtime that cannot say whether a container runs changes nothing.
+            from tunnelboard.containers import ContainerInspectionError
+
+            provider.calls.clear()
+            provider.state = "ready"
+            containers.running = False
+            original = Containers.is_running
+            Containers.is_running = lambda _self, _settings, _client: (_ for _ in ()).throw(
+                ContainerInspectionError("daemon busy")
+            )
+            self.assertFalse(application.reconcile_host_routing_at_startup())
+            self.assertEqual(provider.calls, [])
+            Containers.is_running = original
+
             provider.calls.clear()
             provider.state = "ready"
             containers.running = False
@@ -975,6 +1199,35 @@ class TunnelBoardApplicationTestCase(unittest.TestCase):
         )
 
         self.assertFalse(application.reconcile_host_routing_at_startup())
+
+    def test_uninstalling_the_routing_service_untrusts_the_page_authority_first(self):
+        events = []
+
+        class Trust:
+            supported = True
+
+            def remove(self, _settings):
+                events.append("untrust")
+
+        class Provider:
+            def uninstall(self):
+                events.append("uninstall")
+
+        application = TunnelBoardApplication(
+            self.config,
+            operation_executor=self.executor,
+            host_tun_provider_factory=lambda _settings: Provider(),
+        )
+        application.unavailable_trust = Trust()
+        operation = application.uninstall_routing_service()["operation"]
+        for _ in range(200):
+            current = application.operation(operation["id"])
+            if current["status"] in {"succeeded", "failed"}:
+                break
+            time.sleep(0.01)
+        self.assertEqual(current["status"], "succeeded")
+        self.assertEqual(events, ["untrust", "uninstall"])
+        self.assertEqual(current["result"]["unavailable_page_certificate"], "removed")
 
     def test_uninstall_preparation_cleans_runtime_service_and_autostart(self):
         class Preferences:
@@ -1039,6 +1292,30 @@ class TunnelBoardApplicationTestCase(unittest.TestCase):
         self.assertEqual(provider.uninstalled, 1)
         self.assertTrue(result["user_data_preserved"])
         self.assertTrue(result["routing_service_removed"])
+
+        for failure in (
+            subprocess.TimeoutExpired(["security"], 120),
+            ValueError("not a certificate"),
+        ):
+            with self.subTest(failure=type(failure).__name__):
+                def refuse(_settings, failure=failure):
+                    raise failure
+
+                application.unavailable_trust = SimpleNamespace(supported=True, remove=refuse)
+                with (
+                    patch.object(
+                        application,
+                        "_submit_operation",
+                        return_value=SimpleNamespace(to_dict=lambda: {"id": "prepare-2"}),
+                    ) as submit,
+                    patch(
+                        "tunnelboard.uninstall_cleanup.cleanup_managed_runtime",
+                        return_value=SimpleNamespace(to_dict=lambda: {}),
+                    ),
+                ):
+                    application.prepare_uninstall()
+                    result = submit.call_args.args[1](lambda *_args: None)
+                self.assertTrue(result["routing_service_removed"])
 
     def test_startup_waits_silently_for_an_unavailable_container_runtime(self):
         provider = SimpleNamespace(

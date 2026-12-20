@@ -22,12 +22,11 @@
     actionMessages,
     diagnosticDuration,
     evidenceMessages,
-    guidedKeyboardAction,
     needsSeparatePort,
     outcomeMessages,
     showsDiagnosticEvidence
   } from '#lib/guidedDiagnostics.ts';
-  import { dialogFocus } from '#lib/dialogFocus.ts';
+  import { dialogEscape, dialogFocus } from '#lib/dialogFocus.ts';
 
   let { vpn, client, open, initialDestination = '', initialPort = null, onclose, onaction }: {
     vpn: VpnSummary;
@@ -50,9 +49,9 @@
   let running = $state(false);
   let result = $state<DiagnosticResult | null>(null);
   let error = $state('');
-  let shellState = $state<'connecting' | 'open' | 'closed' | 'failed'>('connecting');
   let shell: ShellConnection | null = null;
   let shellConnectionPending = false;
+  let destroyed = false;
   let terminalElement = $state<HTMLDivElement>();
   let terminal: Terminal | null = null;
   let fitAddon: FitAddon | null = null;
@@ -112,21 +111,23 @@
       shellConnectionPending || shell
     ) return;
     shellConnectionPending = true;
-    shellState = 'connecting';
     try {
       const nextShell = await client.openShell(vpn.id);
+      // The dialog can close while the session is still opening; nothing would
+      // ever close a session that arrives after that.
+      if (destroyed) {
+        nextShell.close();
+        return;
+      }
       shell = nextShell;
       nextShell.onData(writeTerminal);
       nextShell.onClose(() => {
         if (shell !== nextShell) return;
         shell = null;
-        if (shellState !== 'failed') shellState = 'closed';
       });
-      shellState = 'open';
       sendTerminalSize();
       terminal?.focus();
     } catch (reason) {
-      shellState = 'failed';
       writeTerminal(userFacingError(reason, t('diagnostics_shell_failed')));
     } finally {
       shellConnectionPending = false;
@@ -236,16 +237,18 @@
     if (guidedResult) onaction?.(action, guidedResult);
   }
 
-  function downloadResponse() {
+  async function downloadResponse() {
     if (!result?.download_base64) return;
     const bytes = Uint8Array.from(atob(result.download_base64), (character) => character.charCodeAt(0));
-    const blob = new Blob([bytes], { type: result.content_type ?? 'application/octet-stream' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = result.download_name ?? 'response.bin';
-    link.click();
-    URL.revokeObjectURL(url);
+    try {
+      await client.saveFile(
+        result.download_name ?? 'response.bin',
+        bytes,
+        result.content_type ?? 'application/octet-stream'
+      );
+    } catch (reason) {
+      error = userFacingError(reason, t('diagnostics_command_failed'));
+    }
   }
 
   function close() {
@@ -260,6 +263,7 @@
 
   onMount(() => {
     return () => {
+      destroyed = true;
       shell?.close();
       resizeObserver?.disconnect();
       terminal?.dispose();
@@ -267,17 +271,8 @@
   });
 </script>
 
-<svelte:window onkeydown={(event) => {
-  if (!open) return;
-  const action = view === 'guided'
-    ? guidedKeyboardAction(event, Boolean(destination.trim()) && !guidedRunning)
-    : event.key === 'Escape' ? 'close' : null;
-  if (action === 'close') close();
-  if (action === 'run') void runGuidedDiagnostic();
-}} />
-
 <div class="scrim" class:hidden={!open} role="presentation">
-  <div class="dialog" role="dialog" {@attach dialogFocus} aria-modal="true" aria-labelledby="diagnostics-title">
+  <div class="dialog" role="dialog" {@attach dialogFocus} {@attach dialogEscape(() => open && close())} aria-modal="true" aria-labelledby="diagnostics-title">
     <header>
       <div><p class="eyebrow">{view === 'guided' ? t('diagnostics_guided') : t('diagnostics_eyebrow')}</p><h2 id="diagnostics-title">{t('diagnostics_title', { name: vpn.name })}</h2></div>
       <button class="icon-button" aria-label={t('diagnostics_close')} onclick={close}><X size={16} /></button>
@@ -292,7 +287,8 @@
       <div class="guided">
         <section class="guided-form">
           <p class="guided-intro" id="guided-description">{t('diagnostics_guided_description')}</p>
-          <div class="guided-fields">
+          <!-- Enter starts the diagnostic only from these fields, not from anywhere in the dialog. -->
+          <form class="guided-fields" onsubmit={(event) => { event.preventDefault(); void runGuidedDiagnostic(); }}>
             <label>
               <span>{t('diagnostics_destination')}</span>
               <input
@@ -310,11 +306,11 @@
               </label>
             {/if}
             {#if guidedRunning}
-              <button class="button secondary" onclick={cancelGuidedDiagnostic}>{t('diagnostics_cancel')}</button>
+              <button class="button secondary" type="button" onclick={cancelGuidedDiagnostic}>{t('diagnostics_cancel')}</button>
             {:else}
-              <button class="button" disabled={!destination.trim()} onclick={runGuidedDiagnostic}>{t(!needsSeparatePort(destination) || destinationPort.trim() ? 'diagnostics_start_tcp' : 'diagnostics_start')}</button>
+              <button class="button" type="submit" disabled={!destination.trim()}>{t(!needsSeparatePort(destination) || destinationPort.trim() ? 'diagnostics_start_tcp' : 'diagnostics_start')}</button>
             {/if}
-          </div>
+          </form>
         </section>
         <section class="guided-result" aria-live="polite" aria-busy={guidedRunning}>
           {#if guidedError}<p class="error" role="alert">{guidedError}</p>{/if}
@@ -379,6 +375,7 @@
     <section class="shell" class:hidden={tool !== 'shell'}>
       <div
         class="terminal"
+        data-dialog-keeps-escape
         bind:this={terminalElement}
         aria-label={t('diagnostics_terminal')}
       ></div>
@@ -386,15 +383,15 @@
 
     {#if tool !== 'shell'}
       <div class="diagnostic">
-        <section class="command">
+        <form class="command" onsubmit={(event) => { event.preventDefault(); if (!running) void runDiagnostic(); }}>
           <label>
             <span>{tool === 'curl' ? t('diagnostics_url') : t('diagnostics_host')}</span>
             <input bind:value={target} placeholder={tool === 'curl' ? 'https://example.com/' : '10.0.0.1'} />
           </label>
-          <button class="button" disabled={running || !target.trim()} onclick={runDiagnostic}>
+          <button class="button" type="submit" disabled={running || !target.trim()}>
             {running ? t('diagnostics_running') : t('diagnostics_run', { tool: t(toolLabels[tool]) })}
           </button>
-        </section>
+        </form>
 
         <section class="result" aria-live="polite">
           {#if error}<p class="error" role="alert">{error}</p>{/if}

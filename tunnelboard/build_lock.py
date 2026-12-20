@@ -38,6 +38,9 @@ UNLOCKED_PACKAGE = "pywebview"
 INSTALL_COMMAND = "python scripts/install-locked-build-environment.py"
 
 _COMMIT_RE = re.compile(r"@([0-9a-f]{40})\s*$")
+# Installed without the lock by design: the installer itself, the project from
+# the checkout, and pywebview from its pinned commit.
+OUTSIDE_LOCK = frozenset({"pip", UNLOCKED_PACKAGE})
 
 
 @dataclass(frozen=True)
@@ -115,6 +118,26 @@ def _installed_version(name: str) -> str | None:
         return None
 
 
+def _installed_distributions() -> set[str]:
+    names = set()
+    for distribution in importlib.metadata.distributions():
+        name = distribution.metadata.get("Name")
+        if name:
+            names.add(canonical_name(name))
+    return names
+
+
+def _same_version(installed: str | None, locked: str) -> bool:
+    if installed is None:
+        return False
+    from packaging.version import InvalidVersion, Version
+
+    try:
+        return Version(installed) == Version(locked)
+    except InvalidVersion:
+        return installed == locked
+
+
 def _installed_pywebview_commit() -> str | None:
     try:
         raw = importlib.metadata.distribution(UNLOCKED_PACKAGE).read_text("direct_url.json")
@@ -141,12 +164,22 @@ def verify_locked_environment(root: Path) -> None:
 
     environment = default_environment()
     problems: list[str] = []
+    locked_names = set(OUTSIDE_LOCK)
+    project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
+    project_name = project.get("project", {}).get("name")
+    if isinstance(project_name, str):
+        locked_names.add(canonical_name(project_name))
     for entry in locked_requirements(lock_path(root).read_text(encoding="utf-8")):
         if entry.marker is not None and not Marker(entry.marker).evaluate(environment):
             continue
+        locked_names.add(entry.name)
         installed = _installed_version(entry.name)
-        if installed != entry.version:
+        # Compared as versions, so "1.0" and "1.0.0" are the same release.
+        if not _same_version(installed, entry.version):
             problems.append(f"{entry.name} {installed or 'missing'} (locked {entry.version})")
+    # A package the lock does not name reaches the artifact unreviewed.
+    for extra in sorted(_installed_distributions() - locked_names):
+        problems.append(f"{extra} (not in the lock)")
     expected = _COMMIT_RE.search(
         pywebview_requirement((root / "pyproject.toml").read_text(encoding="utf-8"))
     )

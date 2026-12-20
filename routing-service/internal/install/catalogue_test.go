@@ -6,10 +6,14 @@ package install
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/jhenrique09/tunnelboard/routing-service/internal/buildinfo"
 )
 
 func TestVerifyChecksTargetSizeAndDigest(t *testing.T) {
@@ -42,4 +46,30 @@ func TestVerifyRejectsSymlink(t *testing.T) {
 	if err := Verify(link, Resource{Name: "service", Target: Target(), Size: 1, SHA256: strings.Repeat("0", 64)}); err == nil {
 		t.Fatal("symlink was accepted")
 	}
+}
+
+func TestTheCatalogueMustNameThisServiceProtocol(t *testing.T) {
+	directory := t.TempDir()
+	for _, version := range []int{buildinfo.ProtocolVersion + 1, buildinfo.ProtocolVersion} {
+		path := filepath.Join(directory, "catalogue.json")
+		raw, _ := json.Marshal(map[string]any{
+			"schema_version": 1, "service_protocol_version": version, "target": Target(),
+			"routing_service": map[string]any{"filename": executableName("tunnelboard-routing-service")},
+			"sing_box":        map[string]any{"filename": executableName("sing-box")},
+		})
+		if err := os.WriteFile(path, raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_, err := ReadCatalogue(path)
+		if (err == nil) != (version == buildinfo.ProtocolVersion) {
+			t.Fatalf("protocol %d: %v", version, err)
+		}
+	}
+}
+
+func executableName(name string) string {
+	if runtime.GOOS == "windows" {
+		return name + ".exe"
+	}
+	return name
 }

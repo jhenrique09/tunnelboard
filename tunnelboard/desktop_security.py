@@ -79,12 +79,16 @@ class DesktopUploadStore:
 
     def __init__(self, staging_root: Path) -> None:
         self.root = staging_root.resolve() / "desktop-uploads"
-        self.root.mkdir(parents=True, exist_ok=True)
-        if os.name != "nt":
-            self.root.chmod(0o700)
+        self._ensure_root()
         self._uploads: dict[str, _Upload] = {}
         self._lock = threading.Lock()
         self.clear()
+
+    def _ensure_root(self) -> None:
+        """Create the private upload directory, again if something removed it."""
+        self.root.mkdir(parents=True, exist_ok=True)
+        if os.name != "nt":
+            self.root.chmod(0o700)
 
     def begin(self, name: object, expected_size: object, kind: object) -> str:
         filename = validate_base_name(name)
@@ -102,6 +106,7 @@ class DesktopUploadStore:
             if len(self._uploads) >= MAX_SUPPORT_FILES + 1:
                 raise TunnelBoardError("too many desktop uploads are active")
             identifier = secrets.token_urlsafe(32)
+            self._ensure_root()
             path = self.root / identifier
             descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
             os.close(descriptor)

@@ -43,6 +43,7 @@ export interface DialogHandlers {
   prepareApplicationUninstall: () => void;
   installUnavailablePageCertificate: () => void;
   removeUnavailablePageCertificate: () => void;
+  refreshUnavailablePage: () => void;
   closeApplicationSettings: () => void;
 }
 
@@ -109,6 +110,17 @@ export class DialogState {
     this.debugSessionVpn = vpn;
     this.diagnosticPrefill = prefill;
     this.diagnosticsOpen = true;
+  }
+
+  /**
+   * Unmounts the diagnostics dialog. A closed dialog that stayed mounted kept its
+   * `aria-modal` element in the page, which disabled the global shortcuts, and kept
+   * its shell session open.
+   */
+  closeDiagnostics() {
+    this.diagnosticsOpen = false;
+    this.debugSessionVpn = null;
+    this.diagnosticPrefill = null;
   }
 
   openLogs(vpn: VpnSummary) {

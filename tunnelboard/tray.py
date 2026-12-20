@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-import argparse
 import functools
 import os
 import platform
@@ -24,7 +23,7 @@ from urllib.parse import urlparse
 
 from .app_paths import ApplicationPaths, DEFAULT_PATHS
 from .containers import ContainerService, run_command
-from .core import DEFAULT_CONFIG, ROOT, load_settings
+from .core import ROOT, load_settings
 from .errors import TunnelBoardError
 from .host_tun import host_tun_provider
 from .localization import effective_locale, localize, message
@@ -33,6 +32,9 @@ from .runtime import RuntimeUnavailableError
 
 AUTOSTART_MARKER = "TunnelBoardManaged"
 AUTOSTART_LABEL = "app.tunnelboard.tray"
+# launchd appends the login job's output to tray.log for ever; the startup
+# reconcile keeps one previous generation once the file passes this size.
+MAX_LOGIN_LOG_BYTES = 5 * 1024 * 1024
 MACOS_LOGIN_PATH = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 EXIT_ANIMATION_INTERVAL_SECONDS = 0.24
 EXIT_ANIMATION_MINIMUM_SECONDS = 2.0
@@ -270,8 +272,10 @@ class AutostartManager:
         launchctl_runner: Callable[
             ..., subprocess.CompletedProcess[str]
         ] = subprocess.run,
+        environ: Mapping[str, str] | None = None,
     ) -> None:
         self.config_path = config_path.resolve()
+        self.environ = os.environ if environ is None else environ
         self.port = port
         self.system = system or platform.system()
         self.home = (home or Path.home()).resolve()
@@ -312,9 +316,30 @@ class AutostartManager:
             str(self.config_path),
         ]
 
+    @property
+    def login_log_path(self) -> Path:
+        return self.home / "Library/Logs/TunnelBoard/tray.log"
+
+    def rotate_login_log(self, max_bytes: int = MAX_LOGIN_LOG_BYTES) -> bool:
+        """Move an oversized macOS login log aside, keeping one generation.
+
+        A running job keeps appending to the moved file until it exits, so the
+        log stays bounded to about two sessions.
+        """
+        if self.system != "Darwin":
+            return False
+        path = self.login_log_path
+        try:
+            if path.is_symlink() or not path.is_file() or path.stat().st_size <= max_bytes:
+                return False
+            os.replace(path, path.with_name(f"{path.name}.1"))
+        except OSError:
+            return False
+        return True
+
     def _content(self) -> bytes:
         if self.system == "Darwin":
-            log_path = self.home / "Library/Logs/TunnelBoard/tray.log"
+            log_path = self.login_log_path
             document = {
                 "Label": AUTOSTART_LABEL,
                 "ProgramArguments": self.arguments,
@@ -375,6 +400,19 @@ class AutostartManager:
             stderr=subprocess.PIPE,
         )
 
+    @property
+    def _runs_as_login_job(self) -> bool:
+        """Whether this process is the launchd job the entry registers.
+
+        launchd names the job in ``XPC_SERVICE_NAME``. Booting that job out
+        kills this process before its exit cleanup, so the running login job
+        only rewrites or removes its plist; launchd reads it at the next login.
+        """
+        return (
+            self.system == "Darwin"
+            and self.environ.get("XPC_SERVICE_NAME") == AUTOSTART_LABEL
+        )
+
     def _loaded_macos_arguments(self) -> list[str] | None:
         result = self._launchctl("print", self._launchd_service)
         if result.returncode != 0:
@@ -398,6 +436,8 @@ class AutostartManager:
         return None
 
     def _reload_macos_agent(self) -> None:
+        if self._runs_as_login_job:
+            return
         self._launchctl("bootout", self._launchd_service)
         loaded = None
         for attempt in range(20):
@@ -414,6 +454,8 @@ class AutostartManager:
         raise TunnelBoardError(f"could not register login startup: {detail}")
 
     def _unload_macos_agent(self) -> None:
+        if self._runs_as_login_job:
+            return
         result = self._launchctl("bootout", self._launchd_service)
         if result.returncode == 0:
             return
@@ -425,6 +467,7 @@ class AutostartManager:
         )
 
     def reconcile(self) -> bool:
+        self.rotate_login_log()
         path = self.path
         if not path.exists() and not path.is_symlink():
             self.enable()
@@ -438,7 +481,11 @@ class AutostartManager:
         if current != self._content():
             self.enable()
             return True
-        if self.system == "Darwin" and self._loaded_macos_arguments() != self.arguments:
+        if (
+            self.system == "Darwin"
+            and not self._runs_as_login_job
+            and self._loaded_macos_arguments() != self.arguments
+        ):
             self._reload_macos_agent()
             return True
         return False
@@ -799,17 +846,6 @@ def set_macos_application_icon(
     application.setApplicationIconImage_(image)
 
 
-def configure_macos_accessory_application(
-    *, system: str | None = None, appkit: Any | None = None
-) -> Any | None:
-    """Keep the legacy tray in the menu bar and out of the macOS Dock."""
-    return configure_macos_application(
-        accessory=True,
-        system=system,
-        appkit=appkit,
-    )
-
-
 def install_macos_termination_handler(
     on_quit: Callable[[], None],
     on_reopen: Callable[[], None] | None = None,
@@ -951,71 +987,6 @@ class MacOSActionNotificationCenter:
         self.center.deliverNotification_(notification)
 
 
-def show_cleanup_failure_dialog(
-    technical_detail: str, *, locale_preference: str = "system"
-) -> str:
-    """Ask whether a failed network cleanup should be retried or bypassed."""
-
-    try:
-        import tkinter as tk
-        from tkinter import ttk
-    except ImportError as error:  # pragma: no cover - platform packaging failure
-        raise TunnelBoardError(
-            "the cleanup failed and the retry dialog is unavailable"
-        ) from error
-
-    try:
-        locale = effective_locale(locale_preference)
-        text = lambda code: localize(message(code), locale)
-        root = tk.Tk()
-        root.title(text("dialog.cleanup.title"))
-        root.resizable(False, False)
-        root.attributes("-topmost", True)
-        result = {"action": "cancel"}
-
-        frame = ttk.Frame(root, padding=20)
-        frame.grid()
-        ttk.Label(
-            frame,
-            text=text("dialog.cleanup.heading"),
-            font=("TkDefaultFont", 13, "bold"),
-        ).grid(row=0, column=0, columnspan=2, sticky="w")
-        ttk.Label(
-            frame,
-            text=technical_detail,
-            wraplength=460,
-            justify="left",
-        ).grid(row=1, column=0, columnspan=2, sticky="w", pady=(10, 8))
-        ttk.Label(
-            frame,
-            text=text("dialog.cleanup.description"),
-            wraplength=460,
-            justify="left",
-        ).grid(row=2, column=0, columnspan=2, sticky="w", pady=(0, 18))
-
-        def choose(action: str) -> None:
-            result["action"] = action
-            root.destroy()
-
-        ttk.Button(
-            frame, text=text("dialog.cleanup.retry"), command=lambda: choose("retry")
-        ).grid(row=3, column=0, sticky="e", padx=(0, 8))
-        ttk.Button(
-            frame,
-            text=text("dialog.cleanup.force_exit"),
-            command=lambda: choose("force_exit"),
-        ).grid(row=3, column=1, sticky="w")
-        root.protocol("WM_DELETE_WINDOW", root.destroy)
-        root.update_idletasks()
-        root.eval("tk::PlaceWindow . center")
-        root.mainloop()
-        return result["action"]
-    except tk.TclError as error:  # pragma: no cover - requires a broken GUI session
-        raise TunnelBoardError(
-            "the cleanup failed and the retry dialog could not be displayed"
-        ) from error
-
-
 class DesktopTrayLifecycleAdapter:
     """Adapt the shared tray presentation to the pywebview process lifecycle."""
 
@@ -1063,55 +1034,13 @@ class DesktopTrayLifecycleAdapter:
         self.on_quit()
 
 
-class BrowserTrayLifecycleAdapter:
-    """Adapt the shared tray presentation to the legacy HTTP server lifecycle."""
-
-    def __init__(
-        self,
-        *,
-        url: str,
-        server: Any,
-        lifecycle: LifecycleController,
-        browser_opener: Callable[[str], Any],
-        cleanup_failure_dialog: Callable[[str], str],
-    ) -> None:
-        self.url = url
-        self.server = server
-        self.lifecycle = lifecycle
-        self.browser_opener = browser_opener
-        self.cleanup_failure_dialog = cleanup_failure_dialog
-
-    def open(self) -> None:
-        self.browser_opener(self.url)
-
-    def exit_started(self) -> None:
-        pass
-
-    def stop_all(self) -> str:
-        return self.lifecycle.stop_all()
-
-    def resolve_cleanup_failure(self, message: str) -> str:
-        return self.cleanup_failure_dialog(message)
-
-    @staticmethod
-    def schedule(callback: Callable[[], None]) -> None:
-        callback()
-
-    @staticmethod
-    def run_exit(callback: Callable[[], None]) -> None:
-        callback()
-
-    def quit(self) -> None:
-        self.server.should_exit = True
-
-
 class TrayPresentationController:
     """Own the tray visuals independently from its host process lifecycle."""
 
     def __init__(
         self,
         *,
-        lifecycle_adapter: DesktopTrayLifecycleAdapter | BrowserTrayLifecycleAdapter,
+        lifecycle_adapter: DesktopTrayLifecycleAdapter,
         autostart: AutostartManager,
         paths: ApplicationPaths = DEFAULT_PATHS,
         browser_opener: Callable[[str], Any] = webbrowser.open,
@@ -1119,9 +1048,13 @@ class TrayPresentationController:
         exit_delay: float = EXIT_ANIMATION_MINIMUM_SECONDS,
         locale_preference: str = "system",
         in_app_action_opener: Callable[[str], Any] | None = None,
+        autostart_setter: Callable[[bool], None] | None = None,
     ) -> None:
         self.lifecycle_adapter = lifecycle_adapter
         self.autostart = autostart
+        # The desktop routes the toggle through its saved preferences; writing
+        # the entry directly would be reverted by the next startup reconcile.
+        self.autostart_setter = autostart_setter
         self.paths = paths
         self.browser_opener = browser_opener
         self.in_app_action_opener = in_app_action_opener
@@ -1148,10 +1081,13 @@ class TrayPresentationController:
         on_action: Callable[[str, str], None],
         on_open_details: Callable[[str], None],
     ) -> None:
+        # Callers pass bound methods, which are new objects on every access:
+        # compare them by equality so an unchanged status poll does not rebuild
+        # (and, on some backends, destroy) an open menu.
         if (
             connections == self._connections
-            and on_action is self._connection_action
-            and on_open_details is self._open_details
+            and on_action == self._connection_action
+            and on_open_details == self._open_details
         ):
             return
         self._connections = connections
@@ -1162,6 +1098,9 @@ class TrayPresentationController:
 
     def _rebuild_menu(self) -> None:
         if self.icon is None:
+            return
+        if not self.is_idle():
+            # The exit flow hides the menu; _cancel_exit restores a fresh one.
             return
         self.create_menu()
         self.icon.menu = self.menu
@@ -1354,6 +1293,11 @@ class TrayPresentationController:
             raise TunnelBoardError("the tray presentation has not been created")
         self.icon.run()
 
+    def set_visible(self, visible: bool) -> None:
+        """Show or hide the status item without stopping the native event loop."""
+        if self.icon is not None:
+            self.icon.visible = visible
+
     def stop(self) -> None:
         if self.status_animation is not None:
             self.status_animation.stop()
@@ -1402,12 +1346,18 @@ class TrayPresentationController:
 
     def toggle_autostart(self, *_args: Any) -> None:
         try:
-            if self.autostart.enabled():
-                self.autostart.disable()
-                body = self.text("notification.autostart_disabled")
-            else:
+            enable = not self.autostart.enabled()
+            if self.autostart_setter is not None:
+                self.autostart_setter(enable)
+            elif enable:
                 self.autostart.enable()
-                body = self.text("notification.autostart_enabled")
+            else:
+                self.autostart.disable()
+            body = self.text(
+                "notification.autostart_enabled"
+                if enable
+                else "notification.autostart_disabled"
+            )
             self.notify(self.text("app.name"), body)
         except (OSError, TunnelBoardError) as error:
             self.notify(self.text("notification.autostart_failed.title"), str(error))
@@ -1477,6 +1427,7 @@ class TrayPresentationController:
         if self.exit_animation is not None:
             self.exit_animation.stop(restore=True)
         if selected is not None:
+            self.create_menu()
             selected.menu = self.menu
         self._set_busy(False)
         self._refresh_icon()
@@ -1509,6 +1460,7 @@ class DesktopTrayController:
         quit_scheduler: Callable[[Callable[[], None]], None] | None = None,
         locale_preference: str = "system",
         in_app_action_opener: Callable[[str], Any] | None = None,
+        autostart_setter: Callable[[bool], None] | None = None,
     ) -> None:
         scheduler = quit_scheduler or (lambda callback: callback())
         self.lifecycle_adapter = DesktopTrayLifecycleAdapter(
@@ -1529,6 +1481,7 @@ class DesktopTrayController:
             exit_delay=exit_delay,
             locale_preference=locale_preference,
             in_app_action_opener=in_app_action_opener,
+            autostart_setter=autostart_setter,
         )
 
     @property
@@ -1560,7 +1513,19 @@ class DesktopTrayController:
     def start(self, *, macos_application: Any | None = None) -> None:
         self.presentation.start(macos_application=macos_application)
 
+    @property
+    def started(self) -> bool:
+        return self.presentation.icon is not None
+
+    def hide(self) -> None:
+        """Hide the icon; ``stop`` would end the shared macOS application."""
+        self.presentation.set_visible(False)
+
+    def show(self) -> None:
+        self.presentation.set_visible(True)
+
     def stop(self) -> None:
+        """Stop the icon. On macOS this stops NSApplication: call only on quit."""
         self.presentation.stop()
 
     def notify(self, title: str, message: str, action_url: str | None = None) -> None:
@@ -1594,207 +1559,3 @@ class DesktopTrayController:
 
     def _stop_all_and_quit(self, icon: Any | None = None, *args: Any) -> None:
         self.presentation.stop_all_connections_and_quit(icon, *args)
-
-
-class TrayApplication:
-    def __init__(
-        self,
-        config_path: Path,
-        *,
-        port: int = 8844,
-        open_browser: bool = False,
-        controller: LifecycleController | None = None,
-        autostart: AutostartManager | None = None,
-        server_factory=None,
-        browser_opener: Callable[[str], Any] = webbrowser.open,
-        cleanup_failure_dialog: Callable[[str], str] = show_cleanup_failure_dialog,
-        action_notification_factory=MacOSActionNotificationCenter,
-        paths: ApplicationPaths = DEFAULT_PATHS,
-        exit_delay: float = EXIT_ANIMATION_MINIMUM_SECONDS,
-    ) -> None:
-        self.config_path = config_path
-        self.port = port
-        self.url = f"http://127.0.0.1:{port}/"
-        self.open_browser_on_start = open_browser
-        self.controller = controller or LifecycleController(config_path)
-        self.autostart = autostart or AutostartManager(config_path, port=port)
-        if server_factory is None:
-            from .web import create_server
-
-            server_factory = create_server
-        self.server = server_factory(
-            config_path,
-            port=port,
-            notification_sink=lambda title, message, action_url=None: self._notify(
-                message, title=title, action_url=action_url
-            ),
-            status_sink=self._update_tray_status,
-            activity_sink=self._update_tray_activity,
-        )
-        self.browser_opener = browser_opener
-        self.cleanup_failure_dialog = cleanup_failure_dialog
-        self.action_notification_factory = action_notification_factory
-        self.paths = paths
-        self.exit_delay = exit_delay
-        self.lifecycle_adapter = BrowserTrayLifecycleAdapter(
-            url=self.url,
-            server=self.server,
-            lifecycle=self.controller,
-            browser_opener=self.browser_opener,
-            cleanup_failure_dialog=self.cleanup_failure_dialog,
-        )
-        self.presentation = TrayPresentationController(
-            lifecycle_adapter=self.lifecycle_adapter,
-            autostart=self.autostart,
-            paths=self.paths,
-            browser_opener=self.browser_opener,
-            action_notification_factory=self.action_notification_factory,
-            exit_delay=self.exit_delay,
-            # The browser shell opens the review through the SPA's own address.
-            in_app_action_opener=lambda client: self.browser_opener(
-                f"{self.url}#/route-review/{client}"
-            ),
-        )
-        self.server_thread: threading.Thread | None = None
-        self._tray_status: TrayStatus = "standby"
-        self._connection_loading = False
-        self._operation_loading = False
-
-    @property
-    def action_notifications(self) -> MacOSActionNotificationCenter | None:
-        return self.presentation.action_notifications
-
-    @action_notifications.setter
-    def action_notifications(
-        self, value: MacOSActionNotificationCenter | None
-    ) -> None:
-        self.presentation.action_notifications = value
-
-    @property
-    def icon(self) -> Any | None:
-        return self.presentation.icon
-
-    @icon.setter
-    def icon(self, value: Any | None) -> None:
-        self.presentation.icon = value
-
-    @property
-    def menu(self) -> Any | None:
-        return self.presentation.menu
-
-    @menu.setter
-    def menu(self, value: Any | None) -> None:
-        self.presentation.menu = value
-
-    @property
-    def exit_animation(self) -> TrayExitAnimation | None:
-        return self.presentation.exit_animation
-
-    @exit_animation.setter
-    def exit_animation(self, value: TrayExitAnimation | None) -> None:
-        self.presentation.exit_animation = value
-
-    def _notify(
-        self,
-        message: str,
-        *,
-        title: str = "TunnelBoard",
-        action_url: str | None = None,
-    ) -> None:
-        self.presentation.notify(title, message, action_url)
-
-    def _update_tray_status(self, states: Mapping[str, Any]) -> None:
-        self._tray_status = tray_status(states)
-        self._connection_loading = tray_is_connecting(states)
-        self._apply_tray_status()
-
-    def _update_tray_activity(self, active: bool) -> None:
-        self._operation_loading = active
-        self._apply_tray_status()
-
-    def _apply_tray_status(self) -> None:
-        self.presentation.set_status(
-            self._tray_status,
-            loading=self._connection_loading or self._operation_loading,
-        )
-
-    def open_web_ui(self, *_args: Any) -> None:
-        self.lifecycle_adapter.open()
-
-    def stop_all_connections_and_exit(
-        self, icon: Any | None = None, *_args: Any
-    ) -> None:
-        self.presentation.stop_all_connections_and_quit(icon, *_args)
-
-    def _serve(self) -> None:
-        self.server.run()
-        if self.icon is not None:
-            self.icon.stop()
-
-    def _wait_for_server(self, timeout: float = 10.0) -> None:
-        deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
-            if getattr(self.server, "started", False):
-                return
-            if self.server_thread is not None and not self.server_thread.is_alive():
-                break
-            time.sleep(0.05)
-        raise TunnelBoardError(f"the loopback web server did not start at {self.url}")
-
-    def run(self) -> int:
-        macos_application = configure_macos_accessory_application()
-        self.presentation.create(macos_application=macos_application)
-        self.server_thread = threading.Thread(
-            target=self._serve, name="tunnelboard-web", daemon=True
-        )
-        self.server_thread.start()
-        try:
-            self._wait_for_server()
-            if self.open_browser_on_start:
-                self.open_web_ui()
-            self.presentation.run()
-        finally:
-            self.server.should_exit = True
-            self.presentation.stop()
-            self.server_thread.join(timeout=10)
-            if self.server_thread.is_alive():
-                self.server.force_exit = True
-        return 0
-
-
-def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
-        description=localize(
-            message("tray.description"), effective_locale("system")
-        )
-    )
-    parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
-    parser.add_argument("--port", type=int, default=8844)
-    parser.add_argument(
-        "--open-browser",
-        action="store_true",
-        help=localize(message("tray.open_browser_help"), effective_locale("system")),
-    )
-    return parser
-
-
-def main(arguments: list[str] | None = None) -> int:
-    options = build_parser().parse_args(arguments)
-    try:
-        return TrayApplication(
-            options.config,
-            port=options.port,
-            open_browser=options.open_browser,
-        ).run()
-    except (OSError, TunnelBoardError) as error:
-        print(
-            localize(
-                message("cli.error", detail=str(error)), effective_locale("system")
-            ),
-            file=sys.stderr,
-        )
-        return 1
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

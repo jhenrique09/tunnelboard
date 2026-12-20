@@ -24,6 +24,7 @@ from .application_models import (
 )
 from .clients import MAX_SUPPORT_FILES
 from .connection_archives import MAX_ARCHIVE_BYTES
+from .desktop_clipboard import MAX_CLIPBOARD_TEXT, write_desktop_clipboard
 from .desktop_security import (
     DesktopSession,
     DesktopUploadStore,
@@ -31,11 +32,13 @@ from .desktop_security import (
 )
 from .desktop_shell import DesktopShellManager
 from .diagnostic_logging import report_exception
+from .credentials import CredentialStoreError, CredentialStoreReadiness
 from .errors import (
     OrganizationConflictError,
     RouteConflictError,
     RouteReviewStaleError,
     TunnelBoardError,
+    operator_message_of,
 )
 from .runtime import ContainerRuntimeUnavailableError
 
@@ -49,7 +52,7 @@ class DesktopBridge:
             name: getattr(self, name)
             for name in (
                 "handshake", "invoke", "open_external", "save_connection_archive", "read_clipboard",
-                "upload_begin", "upload_chunk", "upload_cancel", "shell_open",
+                "write_clipboard", "upload_begin", "upload_chunk", "upload_cancel", "shell_open",
                 "shell_read", "shell_write", "shell_resize", "shell_close",
             )
         })
@@ -66,6 +69,7 @@ class DesktopBridge:
         external_opener: Callable[[str], Any] = webbrowser.open,
         archive_saver: Callable[[str, str], bool] | None = None,
         clipboard_reader: Callable[[], str | None] | None = None,
+        clipboard_writer: Callable[[str], bool] = write_desktop_clipboard,
         window_action: Callable[[str], Mapping[str, object]] | None = None,
         window_platform: str | None = None,
     ) -> None:
@@ -80,6 +84,7 @@ class DesktopBridge:
         self.external_opener = external_opener
         self.archive_saver = archive_saver
         self._clipboard_reader = clipboard_reader
+        self._clipboard_writer = clipboard_writer
         self.window_action = window_action
         self.window_platform = window_platform
         self._operations: dict[str, Callable[[dict[str, Any]], Any]] = {
@@ -182,11 +187,6 @@ class DesktopBridge:
         after = self._integer(payload.get("after"), "after", 0, 0, 2_147_483_647)
         return self.application.wait_for_status_change(after)
 
-    @property
-    def session_token(self) -> str:
-        """Used by the trusted desktop bootstrap, never persisted or logged."""
-        return self._session.token
-
     def invoke(
         self,
         token: object,
@@ -218,6 +218,13 @@ class DesktopBridge:
                 400,
                 {"code": "error.invalid_request", "arguments": {}},
             )
+        except Exception as error:
+            report_exception(error, context=f"[desktop request {correlation}] failed")
+            return self._failure(
+                correlation,
+                500,
+                {"code": "error.internal", "arguments": {}},
+            )
 
     def open_external(
         self, token: object, correlation_id: object, url: object
@@ -238,6 +245,18 @@ class DesktopBridge:
             token, correlation_id,
             lambda: {"text": self._clipboard_reader() if self._clipboard_reader else None},
         )
+
+    def write_clipboard(
+        self, token: object, correlation_id: object, text: object
+    ) -> dict[str, object]:
+        """Copy text for an explicit copy action; `written` false defers to the browser."""
+
+        def write() -> dict[str, bool]:
+            if not isinstance(text, str) or not text or len(text) > MAX_CLIPBOARD_TEXT:
+                raise TunnelBoardError("clipboard text is invalid")
+            return {"written": self._clipboard_writer(text) is True}
+
+        return self._guarded(token, correlation_id, write)
 
     def save_connection_archive(
         self,
@@ -396,23 +415,32 @@ class DesktopBridge:
 
         except TunnelBoardError as error:
             report_exception(error, context=f"[desktop request {correlation}] failed")
+            # The same mapping as the HTTP API: the message may come from a wrapped
+            # cause, and an unreachable vault is a temporary condition.
+            operator_message = operator_message_of(error)
+            unavailable = isinstance(error, CredentialStoreError) and error.outcome in {
+                CredentialStoreReadiness.SERVICE_UNAVAILABLE,
+                CredentialStoreReadiness.LOCKED_OR_DENIED,
+                CredentialStoreReadiness.DEPENDENCY_MISSING,
+            }
             return self._failure(
                 correlation,
-                400,
+                503 if unavailable else 400,
                 {
                     "code": (
-                        error.operator_message.code
-                        if error.operator_message
+                        operator_message.code
+                        if operator_message
                         else "error.invalid_request"
                     ),
                     "arguments": (
-                        dict(error.operator_message.arguments)
-                        if error.operator_message
+                        dict(operator_message.arguments)
+                        if operator_message
                         else {}
                     ),
                 },
             )
         except (TypeError, ValueError) as error:
+            report_exception(error, context=f"[desktop request {correlation}] rejected")
             return self._failure(
                 correlation,
                 422,

@@ -19,6 +19,7 @@ agent-owned SOCKS endpoint.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import ipaddress
 import json
 import os
@@ -39,6 +40,7 @@ from tunnelboard_tunnel_agent.dns_hook import restore as restore_dns
 from tunnelboard_tunnel_agent.interfaces import find_interface
 from tunnelboard_tunnel_agent.offered_routes import PROC_ROOT, read_interface_routes
 from tunnelboard_tunnel_agent.plugin import (
+    InvalidResponse,
     PluginContext,
     TunnelPlugin,
     VendorState,
@@ -69,12 +71,16 @@ LOGIN_TIMEOUT = 180
 STATUS_TIMEOUT = 2.0
 BOOTSTRAP_TIMEOUT = 15.0
 MAX_STATUS_BYTES = 1024 * 1024
+MAX_MALFORMED_STATUS_READS = 3
 MAX_BOOTSTRAP_BYTES = 1024 * 1024
 MAX_TRANSPORT_ENDPOINTS = 64
 MAX_INFRASTRUCTURE_NETWORKS = 64
 RETRY_INITIAL_DELAY = 5.0
 RETRY_MAX_DELAY = 60.0
 TUNNEL_RECOVERY_DELAY = 15.0
+# Peer endpoints are names or literals reported on every status read. A name is
+# resolved again only after this long, not once per supervision cycle.
+PEER_RESOLVE_TTL = 60.0
 SESSION_STATUS_ERRORS = frozenset({"INVALID_USER_SESSION", "USER_ID_MISMATCH"})
 CONFIG_STATUS_ERRORS = frozenset({
     "OLM_NOT_FOUND", "CLIENT_ID_NOT_FOUND", "CLIENT_NOT_FOUND", "CLIENT_BLOCKED",
@@ -191,14 +197,17 @@ class PangolinPlugin(TunnelPlugin):
         self._bootstrap_transport_endpoints: tuple[Endpoint, ...] = ()
         self._transport_endpoints: tuple[Endpoint, ...] = ()
         self._resolved_peers: dict[str, tuple[Endpoint, ...]] = {}
+        self._peer_resolved_at: dict[str, float] = {}
         self._bootstrap_ready = False
         self._bootstrap_approval_pending = False
         self._dns_proxy: str | None = None
         self._dns_configured = False
+        self._malformed_status_reads = 0
         self._session_available = False
         self._retry_at: float | None = None
         self._retry_delay = RETRY_INITIAL_DELAY
         self._disconnected_at: float | None = None
+        self._established = False
         self._stopped = False
         self._last_status: Mapping[str, Any] | None = None
         self._proc_root = PROC_ROOT
@@ -299,6 +308,9 @@ class PangolinPlugin(TunnelPlugin):
         if self._stopped:
             return VendorState(TunnelState.STOPPED)
         if self._retry_at is not None:
+            recovered = await self._recovered_while_waiting()
+            if recovered is not None:
+                return recovered
             if time.monotonic() >= self._retry_at:
                 await self._retry_session()
             if self._stopped:
@@ -309,6 +321,7 @@ class PangolinPlugin(TunnelPlugin):
         if self._stopped:
             return VendorState(TunnelState.STOPPED)
         if state.state is TunnelState.CONNECTED:
+            self._established = True
             self._disconnected_at = None
             self._retry_delay = RETRY_INITIAL_DELAY
         elif self._session_available:
@@ -328,7 +341,28 @@ class PangolinPlugin(TunnelPlugin):
                 if now - self._disconnected_at >= TUNNEL_RECOVERY_DELAY:
                     self._schedule_retry()
                     return self._retry_state()
-                return replace(state, retrying=True)
+                return replace(state, retrying=self._established)
+        return state
+
+    async def _recovered_while_waiting(self) -> VendorState | None:
+        """Keep observing a live client while a retry is pending.
+
+        Olm can reconnect on its own before the scheduled retry. Restarting it
+        then would drop a tunnel that is already back, so a connection seen here
+        cancels the retry instead.
+        """
+        if self._tunnel is None or not self._tunnel.running:
+            return None
+        state = await self._observe()
+        if self._stopped:
+            return VendorState(TunnelState.STOPPED)
+        if state.state is not TunnelState.CONNECTED:
+            return None
+        self._retry_at = None
+        self._established = True
+        self._disconnected_at = None
+        self._retry_delay = RETRY_INITIAL_DELAY
+        self.context.log("the Pangolin tunnel recovered before its scheduled retry")
         return state
 
     def _schedule_retry(self) -> None:
@@ -337,11 +371,14 @@ class PangolinPlugin(TunnelPlugin):
         self._retry_delay = min(self._retry_delay * 2, RETRY_MAX_DELAY)
 
     def _retry_state(self) -> VendorState:
+        # `retrying` suspends the agent's startup and reconnect bounds. Before a
+        # first connection there is nothing proven to come back to, so the bound
+        # stays in force and an endpoint that never works still ends the attempt.
         return VendorState(
             TunnelState.CONNECTING,
             message_code="driver.state.reconnecting",
             transport_endpoints=self._transport_endpoints,
-            retrying=True,
+            retrying=self._established,
         )
 
     async def _retry_session(self) -> None:
@@ -350,6 +387,9 @@ class PangolinPlugin(TunnelPlugin):
         await self._stop_processes()
         if self._stopped:
             return
+        # A killed Olm leaves the resolver on its own, now absent, DNS proxy when
+        # the restore above had no backup to use. Bootstrap must resolve by name.
+        self.context.reset_resolver()
         self._retry_at = None
         self._failure = None
         self._last_process_error = ""
@@ -629,53 +669,80 @@ class PangolinPlugin(TunnelPlugin):
                 raise ValueError("could not protect the Pangolin session store") from error
 
     async def _read_status(self) -> dict[str, Any] | None:
+        """Return Olm's status, or None while it cannot be read yet.
+
+        A malformed reply is tolerated a few times in a row, because Olm can answer
+        while it is still starting or restarting its listener; only a persistent
+        one is a failure.
+        """
         if not SOCKET_PATH.exists():
             return None
         try:
-            reader, writer = await asyncio.wait_for(
-                asyncio.open_unix_connection(str(SOCKET_PATH)), STATUS_TIMEOUT
-            )
-            writer.write(
-                b"GET /status HTTP/1.1\r\n"
-                b"Host: localhost\r\n"
-                b"Connection: close\r\n\r\n"
-            )
-            await writer.drain()
-            raw = await asyncio.wait_for(reader.read(MAX_STATUS_BYTES + 1), STATUS_TIMEOUT)
-            writer.close()
-            await writer.wait_closed()
+            raw = await asyncio.wait_for(self._request_status(), STATUS_TIMEOUT)
         except (OSError, asyncio.TimeoutError):
             return None
         if len(raw) > MAX_STATUS_BYTES:
             raise ValueError("the Pangolin status response exceeded its size limit")
-        head, separator, body = raw.partition(b"\r\n\r\n")
-        if not separator or not head.startswith(b"HTTP/1.1 200"):
-            raise ValueError("the Pangolin status socket returned an invalid response")
         try:
-            payload = json.loads(body)
-        except (UnicodeDecodeError, json.JSONDecodeError) as error:
-            raise ValueError("the Pangolin status socket returned invalid JSON") from error
-        if not isinstance(payload, dict):
-            raise ValueError("the Pangolin status response is not an object")
+            payload = _parse_status_response(raw)
+        except ValueError:
+            self._malformed_status_reads += 1
+            if self._malformed_status_reads >= MAX_MALFORMED_STATUS_READS:
+                raise
+            return None
+        self._malformed_status_reads = 0
         return payload
+
+    @staticmethod
+    async def _request_status() -> bytes:
+        reader, writer = await asyncio.open_unix_connection(str(SOCKET_PATH))
+        try:
+            # HTTP/1.0: the server answers with a plain body that ends when it
+            # closes the connection, so no chunked framing is needed to find it.
+            writer.write(b"GET /status HTTP/1.0\r\nHost: localhost\r\n\r\n")
+            await writer.drain()
+            raw = bytearray()
+            while chunk := await reader.read(64 * 1024):
+                raw.extend(chunk)
+                if len(raw) > MAX_STATUS_BYTES:
+                    break
+            return bytes(raw)
+        finally:
+            writer.close()
+            with contextlib.suppress(OSError):
+                await writer.wait_closed()
 
     async def _peer_endpoints(self, status: Mapping[str, Any]) -> tuple[Endpoint, ...]:
         peers = status.get("peers")
         if not isinstance(peers, Mapping):
             return self._transport_endpoints
         found: list[Endpoint] = []
-        current: set[str] = set()
+        current: list[str] = []
         for peer in peers.values():
             if not isinstance(peer, Mapping):
                 continue
             raw = peer.get("endpoint")
             if not isinstance(raw, str) or not raw.strip():
                 continue
-            value = raw.strip()
-            current.add(value)
-            resolved = await _resolve_udp_endpoint(value)
+            if raw.strip() not in current:
+                current.append(raw.strip())
+            if len(current) >= MAX_TRANSPORT_ENDPOINTS:
+                break
+        now = time.monotonic()
+        stale = [
+            value
+            for value in current
+            if value not in self._resolved_peers
+            or now - self._peer_resolved_at.get(value, float("-inf")) >= PEER_RESOLVE_TTL
+        ]
+        # Concurrently: each lookup is bounded, but in sequence they add up to a
+        # supervision cycle that no longer runs once a second.
+        results = await asyncio.gather(*(_resolve_udp_endpoint(value) for value in stale))
+        for value, resolved in zip(stale, results):
             if resolved:
                 self._resolved_peers[value] = resolved
+                self._peer_resolved_at[value] = now
+        for value in current:
             for endpoint in self._resolved_peers.get(value, ()):
                 if endpoint not in found:
                     found.append(endpoint)
@@ -685,6 +752,11 @@ class PangolinPlugin(TunnelPlugin):
             value: endpoints
             for value, endpoints in self._resolved_peers.items()
             if value in current
+        }
+        self._peer_resolved_at = {
+            value: moment
+            for value, moment in self._peer_resolved_at.items()
+            if value in self._resolved_peers
         }
         return tuple(found)
 
@@ -742,12 +814,7 @@ class PangolinPlugin(TunnelPlugin):
         return tuple(dict.fromkeys(found))[:MAX_INFRASTRUCTURE_NETWORKS]
 
     async def submit_auth(self, response: ChallengeResponse) -> None:
-        raise ValueError("Pangolin device authorization is completed in the browser")
-
-    async def cancel_auth(self, challenge_id: str) -> None:
-        if self._challenge is not None and challenge_id != self._challenge.id:
-            raise ValueError("the Pangolin sign-in challenge is no longer active")
-        await self.stop()
+        raise InvalidResponse("Pangolin device authorization is completed in the browser")
 
     async def stop(self) -> None:
         self._stopped = True
@@ -774,6 +841,7 @@ class PangolinPlugin(TunnelPlugin):
             self._transport_endpoints = ()
             self._resolved_peers.clear()
             self._last_status = None
+            self._peer_resolved_at.clear()
             SOCKET_PATH.unlink(missing_ok=True)
 
 
@@ -814,6 +882,46 @@ def _host_network(
     except ValueError:
         return None
     return ipaddress.ip_network(f"{address}/{address.max_prefixlen}")
+def _parse_status_response(raw: bytes) -> dict[str, Any]:
+    """Parse one complete HTTP response from Olm's status socket."""
+    head, separator, body = raw.partition(b"\r\n\r\n")
+    status_line, _, header_block = head.partition(b"\r\n")
+    if not separator or not re.fullmatch(rb"HTTP/1\.[01] 200( .*)?", status_line):
+        raise ValueError("the Pangolin status socket returned an invalid response")
+    headers = {
+        name.strip().lower(): value.strip().lower()
+        for name, _, value in (
+            line.partition(b":") for line in header_block.split(b"\r\n") if line
+        )
+    }
+    if b"chunked" in headers.get(b"transfer-encoding", b""):
+        body = _dechunk(body)
+    try:
+        payload = json.loads(body)
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise ValueError("the Pangolin status socket returned invalid JSON") from error
+    if not isinstance(payload, dict):
+        raise ValueError("the Pangolin status response is not an object")
+    return payload
+
+
+def _dechunk(body: bytes) -> bytes:
+    decoded = bytearray()
+    remainder = body
+    while True:
+        size_line, separator, remainder = remainder.partition(b"\r\n")
+        if not separator:
+            raise ValueError("the Pangolin status response has a truncated chunk")
+        try:
+            size = int(size_line.split(b";", 1)[0].strip(), 16)
+        except ValueError as error:
+            raise ValueError("the Pangolin status response has an invalid chunk") from error
+        if size == 0:
+            return bytes(decoded)
+        if len(remainder) < size + 2 or remainder[size : size + 2] != b"\r\n":
+            raise ValueError("the Pangolin status response has a truncated chunk")
+        decoded.extend(remainder[:size])
+        remainder = remainder[size + 2 :]
 
 
 def _merge_transport_endpoints(
@@ -921,7 +1029,9 @@ def _request_exit_nodes(
     try:
         payload = json.loads(raw)
     except (UnicodeDecodeError, json.JSONDecodeError) as error:
-        raise ValueError("the Pangolin bootstrap response is invalid") from error
+        # A 200 that is not JSON comes from something in front of the server, such
+        # as a maintenance page or a proxy, not from a rejected configuration.
+        raise ServerUnavailable("the Pangolin bootstrap response is not JSON") from error
     if not isinstance(payload, Mapping) or payload.get("success") is not True:
         raise ValueError("the Pangolin bootstrap request was rejected")
     return payload

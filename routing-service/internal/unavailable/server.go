@@ -21,8 +21,12 @@ const (
 	MaxConnections   = 64
 	HandshakeTimeout = 5 * time.Second
 	RequestTimeout   = 5 * time.Second
-	IdleTimeout      = 30 * time.Second
 	MaxRequestBytes  = 8 * 1024
+	// DrainTimeout and MaxDrainBytes bound how long, and how much, an unread
+	// request body is read after the response, so closing does not reset the
+	// connection before the client has read the page.
+	DrainTimeout  = time.Second
+	MaxDrainBytes = 64 * 1024
 )
 
 const (
@@ -77,6 +81,10 @@ type Server struct {
 	leaf     leafFunc
 	slots    chan struct{}
 	group    sync.WaitGroup
+
+	mutex       sync.Mutex
+	closed      bool
+	connections map[net.Conn]struct{}
 }
 
 func Listen(address string, lookup lookupFunc, leaf leafFunc) (*Server, error) {
@@ -89,7 +97,7 @@ func Listen(address string, lookup lookupFunc, leaf leafFunc) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	server := &Server{listener: listener, lookup: lookup, leaf: leaf, slots: make(chan struct{}, MaxConnections)}
+	server := &Server{listener: listener, lookup: lookup, leaf: leaf, slots: make(chan struct{}, MaxConnections), connections: map[net.Conn]struct{}{}}
 	server.group.Add(1)
 	go server.serve()
 	return server, nil
@@ -97,10 +105,34 @@ func Listen(address string, lookup lookupFunc, leaf leafFunc) (*Server, error) {
 
 func (server *Server) Address() string { return server.listener.Addr().String() }
 
+// Close stops accepting, closes every live connection, and waits for their
+// handlers, so an idle client never holds up a routing stop.
 func (server *Server) Close() error {
 	err := server.listener.Close()
+	server.mutex.Lock()
+	server.closed = true
+	for connection := range server.connections {
+		_ = connection.Close()
+	}
+	server.mutex.Unlock()
 	server.group.Wait()
 	return err
+}
+
+func (server *Server) track(connection net.Conn) bool {
+	server.mutex.Lock()
+	defer server.mutex.Unlock()
+	if server.closed {
+		return false
+	}
+	server.connections[connection] = struct{}{}
+	return true
+}
+
+func (server *Server) forget(connection net.Conn) {
+	server.mutex.Lock()
+	defer server.mutex.Unlock()
+	delete(server.connections, connection)
 }
 
 func (server *Server) serve() {
@@ -120,10 +152,16 @@ func (server *Server) serve() {
 			connection.Close()
 			continue
 		}
+		if !server.track(connection) {
+			<-server.slots
+			connection.Close()
+			continue
+		}
 		server.group.Add(1)
 		go func() {
 			defer server.group.Done()
 			defer func() { <-server.slots }()
+			defer server.forget(connection)
 			defer connection.Close()
 			server.handle(connection)
 		}()
@@ -164,36 +202,79 @@ func (server *Server) handle(connection net.Conn) {
 		requested = host
 	}
 	_ = connection.SetDeadline(time.Now().Add(RequestTimeout))
-	_ = writeResponse(stream, request, pageRequest{
+	if writeResponse(stream, request, pageRequest{
 		connection: entry.connection, reason: entry.reason, locale: entry.locale, requested: requested,
-	})
+	}) != nil {
+		return
+	}
+	finish(connection, stream)
+}
+
+// finish half-closes the stream and drains a bounded amount of whatever the
+// client still sends, such as an unread request body, before the connection
+// closes; closing with unread data would reset it and could truncate the page.
+func finish(connection net.Conn, stream net.Conn) {
 	if tlsStream, ok := stream.(*tls.Conn); ok {
 		_ = tlsStream.CloseWrite()
 	}
+	if closer, ok := connection.(interface{ CloseWrite() error }); ok {
+		_ = closer.CloseWrite()
+	}
+	_ = connection.SetDeadline(time.Now().Add(DrainTimeout))
+	_, _ = io.Copy(io.Discard, io.LimitReader(connection, MaxDrainBytes))
 }
 
 // tlsConfig issues a certificate only for a name or an address routed through
-// the parked connection. Any other name fails the handshake.
+// the parked connection. When the CONNECT names an address inside the parked
+// connection's routes, a name reached only through that network may present
+// itself as SNI and receives a leaf for that name (decision D1). Any other name
+// fails the handshake.
 func (server *Server) tlsConfig(target destination, entry parked) *tls.Config {
 	return &tls.Config{
 		MinVersion: tls.VersionTLS12,
 		NextProtos: []string{"http/1.1"},
 		GetCertificate: func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
 			name := strings.ToLower(strings.TrimSuffix(hello.ServerName, "."))
+			routedAddress := target.host == "" && target.address.IsValid() && entry.destinations.ContainsAddress(target.address)
 			switch {
 			case name != "" && entry.destinations.ContainsDomain(name):
+				return server.leaf(name, netip.Addr{})
+			case name != "" && routedAddress && issuableName(name):
 				return server.leaf(name, netip.Addr{})
 			case name != "":
 				return nil, errors.New("the requested name is not routed through this connection")
 			case target.host != "" && entry.destinations.ContainsDomain(target.host):
 				return server.leaf(target.host, netip.Addr{})
-			case target.address.IsValid() && entry.destinations.ContainsAddress(target.address):
+			case routedAddress:
 				return server.leaf("", target.address)
 			default:
 				return nil, errors.New("the destination is not routed through this connection")
 			}
 		},
 	}
+}
+
+// issuableName accepts a lowercase DNS host name that is not an address and not
+// under the reserved .invalid domain, which holds the trust probe name.
+func issuableName(name string) bool {
+	if name == "" || len(name) > 253 || strings.HasSuffix(name, ".invalid") || name == "invalid" {
+		return false
+	}
+	if _, err := netip.ParseAddr(name); err == nil {
+		return false
+	}
+	for _, label := range strings.Split(name, ".") {
+		if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
+		for index := 0; index < len(label); index++ {
+			character := label[index]
+			if (character < 'a' || character > 'z') && (character < '0' || character > '9') && character != '-' {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func requestHost(raw string) string {

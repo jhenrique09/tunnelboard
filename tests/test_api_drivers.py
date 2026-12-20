@@ -31,6 +31,7 @@ from tunnelboard.credentials import (
 )
 from tunnelboard.core import parse_clients
 from tunnelboard.errors import TunnelBoardError
+from tunnelboard.localization import Message
 from tunnelboard.operations import OperationExecutor, OperationStore
 from tunnelboard.prerequisites import CheckResult, PrerequisiteReport
 from tunnelboard.runtime import RuntimeAvailability
@@ -91,6 +92,8 @@ class FakeTunnelAdapter:
         return DriverStatus(observation) if observation else DriverStatus(None, "no driver")
 
     def submit_auth(self, _settings, _client, challenge_id, fields):
+        if isinstance(self.reject, BaseException):
+            raise self.reject
         if self.reject:
             raise TunnelBoardError(self.reject)
         self.submitted.append((challenge_id, dict(fields)))
@@ -805,6 +808,22 @@ class DriverApiTestCase(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(response.status_code, 400)
         self.assertEqual(response.json(), {"code": "error.invalid_request", "arguments": {}})
+
+    async def test_a_known_driver_refusal_reaches_the_interface_as_its_code(self):
+        await self.create_saml_client()
+        self.tunnels.reject = TunnelBoardError(
+            "control.auth.invalid_response",
+            operator_message=Message("control.auth.invalid_response", {}),
+        )
+        response = await self.client.post(
+            "/api/v1/vpns/customer-a/auth/" + "s" * 22 + "/submit",
+            json={"fields": {"password": "x"}},
+            headers=self.headers,
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(
+            response.json(), {"code": "control.auth.invalid_response", "arguments": {}}
+        )
 
     async def test_an_empty_answer_is_refused_by_the_schema(self):
         await self.create_saml_client()

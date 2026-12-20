@@ -1,0 +1,103 @@
+# SPDX-FileCopyrightText: 2026 José Henrique
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+"""The shared bounded command runner, file hasher and image record locator."""
+
+from __future__ import annotations
+
+import hashlib
+import subprocess
+import sys
+import tempfile
+import unittest
+from dataclasses import replace
+from pathlib import Path
+from unittest.mock import patch
+
+from tunnelboard.app_paths import ApplicationPaths, RuntimeEnvironment
+from tunnelboard.hashing import file_sha256
+from tunnelboard.images import record_store
+from tunnelboard.process import NOT_STARTED_EXIT_CODE, TIMEOUT_EXIT_CODE, run
+from tunnelboard.runtime import RUNTIME_LONG_TIMEOUT, RuntimeAdapter, runtime_command_timeout
+
+
+class RunTestCase(unittest.TestCase):
+    def test_output_and_exit_code_are_captured_as_text(self):
+        result = run(
+            [sys.executable, "-c", "import sys; print('out'); sys.exit(3)"], timeout=30
+        )
+        self.assertEqual(result.returncode, 3)
+        self.assertEqual(result.stdout.strip(), "out")
+
+    def test_stdin_is_delivered_without_entering_the_argument_list(self):
+        result = run(
+            [sys.executable, "-c", "import sys; print(sys.stdin.read()[::-1])"],
+            timeout=30,
+            stdin="secret",
+        )
+        self.assertEqual(result.stdout.strip(), "terces")
+        self.assertNotIn("secret", " ".join(result.args))
+
+    def test_a_command_that_does_not_finish_reads_as_a_timeout(self):
+        with patch(
+            "tunnelboard.process.subprocess.run",
+            side_effect=subprocess.TimeoutExpired(["x"], 5),
+        ):
+            default = run(["x"], timeout=5)
+            explained = run(["x"], timeout=5, timeout_message="the probe timed out")
+        self.assertEqual(default.returncode, TIMEOUT_EXIT_CODE)
+        self.assertIn("5 seconds", default.stderr)
+        self.assertEqual(explained.stderr, "the probe timed out")
+
+    def test_a_command_that_cannot_start_reads_as_not_started(self):
+        result = run(["/nonexistent/tunnelboard-command"], timeout=5)
+        self.assertEqual(result.returncode, NOT_STARTED_EXIT_CODE)
+        self.assertTrue(result.stderr)
+
+    def test_the_timeout_is_always_passed_to_the_process(self):
+        with patch("tunnelboard.process.subprocess.run") as runner:
+            run(["x"], timeout=7)
+        self.assertEqual(runner.call_args.kwargs["timeout"], 7)
+        self.assertNotIn("input", runner.call_args.kwargs)
+
+    def test_long_runtime_operations_are_bounded_too(self):
+        runtime = RuntimeAdapter("docker", "docker", "docker-engine")
+        for arguments in (
+            ["docker", "build", "."],
+            ["docker", "load", "-i", "images.tar"],
+            ["docker", "image", "save", "-o", "images.tar", "x"],
+            ["docker", "run", "--rm", "x"],
+            runtime.inspect_command("x"),
+        ):
+            with self.subTest(arguments=arguments):
+                bound = runtime_command_timeout(arguments)
+                self.assertIsNotNone(bound)
+                self.assertLessEqual(bound, RUNTIME_LONG_TIMEOUT)
+
+
+class HashingTestCase(unittest.TestCase):
+    def test_a_file_hash_matches_the_whole_content(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "payload.bin"
+            content = b"x" * (3 * 1024 * 1024 + 7)
+            path.write_bytes(content)
+            self.assertEqual(file_sha256(path), hashlib.sha256(content).hexdigest())
+
+    def test_an_unreadable_file_raises(self):
+        with self.assertRaises(OSError):
+            file_sha256(Path("/nonexistent/tunnelboard-file"))
+
+
+class ImageRecordLocatorTestCase(unittest.TestCase):
+    def test_the_record_store_is_the_one_application_paths_names(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            paths = ApplicationPaths(RuntimeEnvironment.BUNDLED, root / "resources", root)
+            self.assertEqual(record_store(root).path, paths.image_records)
+            self.assertEqual(paths.image_records, root / "data" / "driver-images.json")
+            moved = replace(paths, data_root=root / "elsewhere")
+            self.assertEqual(record_store(root / "elsewhere").path, moved.image_records)
+
+
+if __name__ == "__main__":
+    unittest.main()

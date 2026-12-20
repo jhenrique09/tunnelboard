@@ -105,21 +105,29 @@ class BuildLockTest(unittest.TestCase):
                 encoding="utf-8",
             )
             versions = {"alpha": "1.1"}
+            installed = {"alpha", "pip", "pywebview"}
             with (
                 patch.object(build_lock, "_installed_version", versions.get),
                 patch.object(build_lock, "_installed_pywebview_commit", return_value=commit),
+                patch.object(build_lock, "_installed_distributions", lambda: installed),
             ):
                 with self.assertRaisesRegex(TunnelBoardError, r"alpha 1\.1 \(locked 1\.0\)") as raised:
                     build_lock.verify_locked_environment(root)
                 self.assertNotIn("beta", str(raised.exception))
                 self.assertIn(build_lock.INSTALL_COMMAND, str(raised.exception))
 
-                versions["alpha"] = "1.0"
+                versions["alpha"] = "1.0.0"
                 build_lock.verify_locked_environment(root)
+
+                installed.add("unreviewed-package")
+                with self.assertRaisesRegex(TunnelBoardError, "unreviewed-package \\(not in the lock\\)"):
+                    build_lock.verify_locked_environment(root)
+                installed.discard("unreviewed-package")
 
             with (
                 patch.object(build_lock, "_installed_version", versions.get),
                 patch.object(build_lock, "_installed_pywebview_commit", return_value="b" * 40),
+                patch.object(build_lock, "_installed_distributions", lambda: installed),
             ):
                 with self.assertRaisesRegex(TunnelBoardError, "pywebview"):
                     build_lock.verify_locked_environment(root)
@@ -132,12 +140,7 @@ class BuildLockTest(unittest.TestCase):
                 self.assertEqual(
                     workflow.count("scripts/install-locked-build-environment.py"), 2
                 )
-        for name in ("build-linux-deb.sh", "build-linux-rpm.sh"):
-            script = (ROOT / "scripts/ci" / name).read_text(encoding="utf-8")
-            with self.subTest(script=name):
-                self.assertNotIn('pip install -e ".[desktop,packaging]"', script)
-                self.assertIn("scripts/install-locked-build-environment.py", script)
-        validation = (WORKFLOWS / "desktop-ci.yml").read_text(encoding="utf-8")
+        validation = (WORKFLOWS / "desktop-validate.yml").read_text(encoding="utf-8")
         self.assertIn('pip install -e ".[browser,desktop,dev,packaging]"', validation)
 
 

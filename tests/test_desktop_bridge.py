@@ -151,6 +151,26 @@ class DesktopBridgeTestCase(unittest.TestCase):
         )
         self.assertFalse(refused["ok"])
 
+    def test_a_known_driver_refusal_of_a_sign_in_answer_returns_its_code(self):
+        from tunnelboard.localization import Message
+
+        def refuse(*_arguments, **_options):
+            raise TunnelBoardError(
+                "control.auth.failed", operator_message=Message("control.auth.failed", {})
+            )
+
+        self.application.submit_auth = refuse
+        with redirect_stderr(io.StringIO()):
+            response = self.bridge.invoke(
+                self.session.token,
+                self.correlation,
+                "submit_auth",
+                {"client": "customer-a", "challenge": "c" * 22, "fields": {"password": "x"}},
+            )
+        self.assertFalse(response["ok"])
+        self.assertEqual(response["error"]["status"], 400)
+        self.assertEqual(response["error"]["code"], "control.auth.failed")
+
     def test_allowlisted_read_and_domain_error_use_one_envelope(self):
         success = self.bridge.invoke(
             self.session.token, self.correlation, "system", {}
@@ -189,6 +209,41 @@ class DesktopBridgeTestCase(unittest.TestCase):
         self.assertEqual(result["result"], {"text": "example-archive-key"})
         reader.assert_called_once_with()
 
+    def test_clipboard_write_requires_valid_session_origin_and_bounded_text(self):
+        writer = Mock(return_value=True)
+        self.bridge._clipboard_writer = writer
+        with redirect_stderr(io.StringIO()):
+            invalid_session = self.bridge.write_clipboard(
+                "invalid-token", self.correlation, "example-archive-key"
+            )
+            self.bridge.origin_checker = lambda: False
+            invalid_origin = self.bridge.write_clipboard(
+                self.session.token, self.correlation, "example-archive-key"
+            )
+            self.bridge.origin_checker = lambda: True
+            refused = [
+                self.bridge.write_clipboard(self.session.token, self.correlation, value)
+                for value in ("", "x" * 65537, None, 42, ["example-archive-key"])
+            ]
+        self.assertFalse(invalid_session["ok"])
+        self.assertFalse(invalid_origin["ok"])
+        self.assertTrue(all(not item["ok"] for item in refused))
+        self.assertNotIn("x" * 64, str(refused))
+        writer.assert_not_called()
+
+        result = self.bridge.write_clipboard(
+            self.session.token, self.correlation, "example-archive-key"
+        )
+        self.assertEqual(result["result"], {"written": True})
+        writer.assert_called_once_with("example-archive-key")
+
+    def test_clipboard_write_without_native_support_defers_to_the_browser(self):
+        self.bridge._clipboard_writer = Mock(return_value=False)
+        result = self.bridge.write_clipboard(
+            self.session.token, self.correlation, "example-archive-key"
+        )
+        self.assertEqual(result["result"], {"written": False})
+
     def test_clipboard_without_native_reader_defers_to_the_browser(self):
         result = self.bridge.read_clipboard(self.session.token, self.correlation)
         self.assertEqual(result["result"], {"text": None})
@@ -219,7 +274,7 @@ class DesktopBridgeTestCase(unittest.TestCase):
         functions = json.loads(declaration)
         self.assertEqual({item["func"] for item in functions}, {
             "handshake", "invoke", "open_external", "save_connection_archive", "read_clipboard",
-            "upload_begin", "upload_chunk", "upload_cancel", "shell_open",
+            "write_clipboard", "upload_begin", "upload_chunk", "upload_cancel", "shell_open",
             "shell_read", "shell_write", "shell_resize", "shell_close",
         })
         api = window._js_api
@@ -414,6 +469,25 @@ class DesktopBridgeTestCase(unittest.TestCase):
         self.assertNotIn("installer marker", json.dumps(response))
         self.assertIn("installer marker", output.getvalue())
 
+    def test_a_wrapped_operator_message_reaches_the_ui(self):
+        from tunnelboard.localization import Message
+
+        def fail(_payload):
+            try:
+                raise TunnelBoardError(
+                    "cause", operator_message=Message("error.credential_store.not_found", {})
+                )
+            except TunnelBoardError as cause:
+                raise TunnelBoardError("wrapper without its own message") from cause
+
+        self.bridge._operations["system"] = fail
+        with redirect_stderr(io.StringIO()):
+            response = self.bridge.invoke(self.session.token, self.correlation, "system", {})
+
+        self.assertFalse(response["ok"])
+        self.assertEqual(response["error"]["status"], 400)
+        self.assertEqual(response["error"]["code"], "error.credential_store.not_found")
+
     def test_unexpected_desktop_failure_is_generic_to_the_ui_and_keeps_a_stack_trace(self):
         self.bridge._operations["system"] = lambda _payload: (_ for _ in ()).throw(
             RuntimeError("unexpected marker")
@@ -498,6 +572,26 @@ class DesktopBridgeTestCase(unittest.TestCase):
         self.assertTrue(handshake["ok"])
         self.assertEqual(handshake["result"]["token"], self.session.token)
 
+    def test_an_unexpected_handshake_failure_returns_a_structured_error(self):
+        self.bridge.origin_checker = lambda: (_ for _ in ()).throw(RuntimeError("native"))
+
+        with redirect_stderr(io.StringIO()):
+            handshake = self.bridge.handshake(self.correlation)
+
+        self.assertFalse(handshake["ok"])
+        self.assertEqual(handshake["error"]["status"], 500)
+        self.assertEqual(handshake["error"]["code"], "error.internal")
+
+    def test_a_validation_failure_is_logged(self):
+        self.bridge._operations["system"] = lambda _payload: int("not a number")
+        output = io.StringIO()
+
+        with redirect_stderr(output):
+            result = self.bridge.invoke(self.session.token, self.correlation, "system", {})
+
+        self.assertEqual(result["error"]["status"], 422)
+        self.assertIn("ValueError", output.getvalue())
+
     def test_origin_is_checked_before_handshake_and_every_call(self):
         bridge = DesktopBridge(
             self.application,
@@ -507,7 +601,7 @@ class DesktopBridgeTestCase(unittest.TestCase):
         try:
             handshake = bridge.handshake(self.correlation)
             call = bridge.invoke(
-                bridge.session_token, self.correlation, "system", {}
+                bridge._session.token, self.correlation, "system", {}
             )
         finally:
             bridge.close()
@@ -526,12 +620,12 @@ class DesktopBridgeTestCase(unittest.TestCase):
         )
         try:
             accepted = bridge.open_external(
-                bridge.session_token,
+                bridge._session.token,
                 self.correlation,
                 "https://login.example.com/authorize",
             )
             refused = bridge.open_external(
-                bridge.session_token,
+                bridge._session.token,
                 self.correlation,
                 "file:///private/path",
             )
@@ -557,13 +651,13 @@ class DesktopBridgeTestCase(unittest.TestCase):
         )
         try:
             accepted = bridge.save_connection_archive(
-                bridge.session_token,
+                bridge._session.token,
                 self.correlation,
                 "tunnelboard-connections.json",
                 '{"schema":"app.tunnelboard.connections"}\n',
             )
             refused = bridge.save_connection_archive(
-                bridge.session_token,
+                bridge._session.token,
                 self.correlation,
                 "another-file.json",
                 "{}\n",
@@ -699,6 +793,16 @@ class DesktopUploadStoreTestCase(unittest.TestCase):
             DesktopUploadStore(staging)
 
             self.assertEqual(list(old.iterdir()), [])
+
+    def test_begin_recreates_a_staging_directory_removed_underneath_it(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            store = DesktopUploadStore(Path(temporary))
+            shutil.rmtree(store.root)
+
+            identifier = store.begin("profile.ovpn", 3, "profile")
+            store.append(identifier, base64.b64encode(b"abc").decode(), final=True)
+
+            self.assertEqual(store.consume(identifier), ("profile.ovpn", b"abc"))
 
     def test_clear_tolerates_removed_staging_directory(self):
         with tempfile.TemporaryDirectory() as temporary:

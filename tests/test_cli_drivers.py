@@ -326,6 +326,80 @@ class ListingTest(unittest.TestCase):
             )
             self.assertEqual(_cli_auth_method("password"), "senha")
 
+    def test_host_tun_codes_exist_in_the_catalogue(self):
+        from types import SimpleNamespace
+
+        from tunnelboard.host_tun import UnsupportedProvider, host_tun_provider
+
+        catalogue = json.loads(
+            (Path(__file__).resolve().parent.parent / "tunnelboard/localization/catalogues/en.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        documents = [UnsupportedProvider("Plan9").inspect().to_dict()]
+        settings = SimpleNamespace(
+            source=Path("/nonexistent/clients.json"), install_path=Path("/nonexistent/config.json")
+        )
+        for system in ("Darwin", "Linux", "Windows"):
+            provider = host_tun_provider(settings, system=system, runner=lambda *_a, **_k: None)
+            provider._manager = SimpleNamespace(
+                inspect=lambda: (_ for _ in ()).throw(TunnelBoardError("not installed"))
+            )
+            documents.append(provider.inspect().to_dict())
+        for document in documents:
+            for key in ("label_code", "message_code", "remediation_code"):
+                if document[key] is not None:
+                    self.assertIn(document[key], catalogue, (document["kind"], key))
+
+    def test_the_manifest_hashes_the_bytes_settings_were_parsed_from(self):
+        from tunnelboard.core import generate, load_settings
+
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        config = directory / "clients.json"
+        config.write_text(
+            json.dumps(
+                {
+                    "sing_box": {
+                        "tun_address": "172.19.0.1/30",
+                        "public_dns": "https://1.1.1.1/dns-query",
+                        "clash_api": "127.0.0.1:9090",
+                    },
+                    "clients": [],
+                }
+            ),
+            encoding="utf-8",
+        )
+        settings = load_settings(config)
+        original = settings.source_sha256
+        config.write_text(config.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+        generate(settings, skip_host_checks=True)
+        manifest = json.loads((directory / "generated/manifest.json").read_text(encoding="utf-8"))
+        self.assertEqual(manifest["source_sha256"], original)
+
+    def test_container_state_reads_the_runtime_inspect_output(self):
+        from types import SimpleNamespace
+
+        from tunnelboard.core import container_state
+
+        runtime = RuntimeAdapter("docker", "/usr/bin/docker", "docker")
+        client = SimpleNamespace(name="customer-a")
+        outputs = {
+            "running, health=healthy": {
+                "state": {"Status": "running", "Health": {"Status": "healthy"}},
+                "image": "sha256:" + "a" * 64,
+                "labels": {},
+            },
+            "exited": {"state": {"Status": "exited"}, "image": None, "labels": None},
+            "unknown": {"state": None, "image": None, "labels": None},
+        }
+        for expected, document in outputs.items():
+            with self.subTest(expected=expected), patch(
+                "tunnelboard.core.run_process",
+                return_value=subprocess.CompletedProcess([], 0, json.dumps(document), ""),
+            ) as run:
+                self.assertEqual(container_state(client, runtime), expected)
+                self.assertEqual(run.call_args.args[0], runtime.inspect_command("tunnelboard-customer-a"))
+
     def test_every_driver_is_listed_with_its_image_state(self):
         from tunnelboard.core import command_drivers
 
@@ -368,7 +442,13 @@ class ListingTest(unittest.TestCase):
 class EnsureImagesTest(unittest.TestCase):
     """A start in a checkout builds the diagnostics image with the driver image."""
 
-    def ensure(self, trusted: dict[str, list[bool]], *, failing: str | None = None):
+    def ensure(
+        self,
+        trusted: dict[str, list[bool]],
+        *,
+        failing: str | None = None,
+        base_error: Exception | None = None,
+    ):
         from types import SimpleNamespace
 
         from tunnelboard.build import ensure_image
@@ -398,7 +478,7 @@ class EnsureImagesTest(unittest.TestCase):
             "tunnelboard.build.settings_runtime",
             return_value=RuntimeAdapter("docker", "/usr/bin/docker", "orbstack"),
         ), patch(
-            "tunnelboard.build.build_base_image", return_value=base
+            "tunnelboard.build.build_base_image", return_value=base, side_effect=base_error
         ) as base_build, patch(
             "tunnelboard.build.build_local_image", side_effect=build
         ):
@@ -426,6 +506,41 @@ class EnsureImagesTest(unittest.TestCase):
         base_build.assert_called_once()
         self.assertEqual(built, [("openvpn", base), ("diagnostics", base)])
 
+    def test_an_image_check_resolves_the_runtime_once_and_bounds_inspections(self):
+        from types import SimpleNamespace
+
+        from tunnelboard.build import ensure_image
+        from tunnelboard.images import ImageTrust
+        from tunnelboard.runtime import RUNTIME_QUERY_TIMEOUT
+
+        runtime = RuntimeAdapter("docker", "/usr/bin/docker", "orbstack")
+        seen = []
+
+        def trust(_settings, image, runner=None, **options):
+            seen.append((image.kind, options.get("runtime")))
+            return ImageTrust(image.kind, "trusted", "ref")
+
+        timeouts = []
+
+        def run(arguments, **options):
+            timeouts.append(options.get("timeout"))
+            return subprocess.CompletedProcess(arguments, 0, "", "")
+
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        settings = SimpleNamespace(source=directory / "clients.json")
+        with patch("tunnelboard.build.image_trust", side_effect=trust), patch(
+            "tunnelboard.build.settings_runtime", return_value=runtime
+        ) as resolve:
+            ensure_image(settings, SimpleNamespace(driver="openvpn"))
+        resolve.assert_called_once()
+        self.assertEqual(seen, [("openvpn", runtime), ("diagnostics", runtime)])
+
+        from tunnelboard.build import inspect_runner
+
+        with patch("tunnelboard.build.subprocess.run", side_effect=run):
+            inspect_runner()(["docker", "image", "inspect", "ref"])
+        self.assertEqual(timeouts, [RUNTIME_QUERY_TIMEOUT])
+
     def test_nothing_is_built_when_both_images_are_trusted(self):
         _result, built, base_build, _base = self.ensure(
             {"openvpn": [True], "diagnostics": [True]}
@@ -451,6 +566,21 @@ class EnsureImagesTest(unittest.TestCase):
         self.assertTrue(result.trusted)
         self.assertEqual(built, [("openvpn", base), ("diagnostics", base)])
         self.assertEqual(self.progress[-1][0], "diagnostics_unavailable")
+
+    def test_a_failed_base_build_does_not_block_a_trusted_driver(self):
+        result, built, _base_build, _base = self.ensure(
+            {"openvpn": [True], "diagnostics": [False]},
+            base_error=TunnelBoardError("the base build failed: network unreachable"),
+        )
+        self.assertTrue(result.trusted)
+        self.assertEqual(built, [])
+        self.assertEqual(self.progress[-1][0], "diagnostics_unavailable")
+
+        with self.assertRaisesRegex(TunnelBoardError, "base build failed"):
+            self.ensure(
+                {"openvpn": [False], "diagnostics": [False]},
+                base_error=TunnelBoardError("the base build failed"),
+            )
 
     def test_a_failed_driver_build_still_fails_the_start(self):
         with self.assertRaisesRegex(TunnelBoardError, "openvpn build failed"):
@@ -492,12 +622,70 @@ class EnsureImagesTest(unittest.TestCase):
                 )
         build.assert_not_called()
 
+    def test_a_bundled_import_records_where_verification_reads(self):
+        # A packaged application started with --config outside AppData.
+        from types import SimpleNamespace
+
+        from tunnelboard.build import ensure_image
+        from tunnelboard.images import ImageTrust
+
+        stores = []
+
+        def trust(_settings, image, _runner=None, **_options):
+            return ImageTrust(image.kind, "trusted" if stores else "unbuilt", "ref", origin="bundled_release")
+
+        appdata = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        elsewhere = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        with patch("tunnelboard.build.image_trust", side_effect=trust), patch(
+            "tunnelboard.build.settings_runtime",
+            return_value=RuntimeAdapter("docker", "/usr/bin/docker", "orbstack"),
+        ), patch(
+            "tunnelboard.embedded_images.import_embedded_image",
+            side_effect=lambda *arguments: stores.append(arguments[-1].path),
+        ):
+            ensure_image(
+                SimpleNamespace(source=elsewhere / "clients.json"),
+                SimpleNamespace(driver="openvpn"),
+                runner=lambda arguments: None,
+                paths=SimpleNamespace(bundled=True, data_root=appdata),
+            )
+        self.assertEqual(stores[0].parent.parent.resolve(), elsewhere.resolve())
+
     def test_a_trusted_diagnostics_image_reports_nothing(self):
         self.ensure({"openvpn": [False, False, True], "diagnostics": [True]})
         self.assertNotIn(
             "diagnostics_unavailable", [entry[0] for entry in self.progress]
         )
 
+
+
+class ImageRecordConcurrencyTestCase(unittest.TestCase):
+    def test_concurrent_records_are_all_kept(self):
+        import threading
+
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        store = ImageRecordStore(directory / "driver-images.json")
+        kinds = [f"kind{index}" for index in range(16)]
+        errors = []
+
+        def record(kind):
+            try:
+                for _ in range(5):
+                    ImageRecordStore(store.path).record(kind, "sha256:" + "a" * 64)
+            except Exception as error:  # pragma: no cover - reported below
+                errors.append(error)
+
+        threads = [threading.Thread(target=record, args=(kind,)) for kind in kinds]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(10)
+        self.assertEqual(errors, [])
+        self.assertEqual(sorted(store._read()), sorted(kinds))
+        self.assertEqual(
+            [entry.name for entry in directory.iterdir() if entry.name.startswith(".driver-images.json.") and not entry.name.endswith(".lock")],
+            [],
+        )
 
 if __name__ == "__main__":
     unittest.main()

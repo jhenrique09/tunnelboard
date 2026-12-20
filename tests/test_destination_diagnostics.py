@@ -39,6 +39,7 @@ def client(name="customer-a", *, domains=(), subnets=(), aliases=(), internal_dn
         routes=(),
         test_hosts=(),
         databases=(),
+        services=(),
         internal_dns=internal_dns,
         socks_port=1081,
     )
@@ -122,6 +123,68 @@ class NetworkProbeTestCase(unittest.TestCase):
         self.assertEqual(aliases, ["canonical.example.com"])
 
 
+class DnsAnswerTestCase(unittest.TestCase):
+    name = b"\x07service\x07example\x03com\x00"
+
+    def response(self, flags, answers=b"", count=0):
+        header = struct.pack("!HHHHHH", 7, flags, 1, count, 0, 0)
+        return header + self.name + struct.pack("!HH", 1, 1) + answers
+
+    def test_nxdomain_is_an_empty_answer_not_a_failure(self):
+        from tunnelboard.network_probes import parse_dns_response
+
+        self.assertEqual(parse_dns_response(self.response(0x8183), 7), ([], []))
+        with self.assertRaisesRegex(TunnelBoardError, "response code 2"):
+            parse_dns_response(self.response(0x8182), 7)
+
+    def test_a_malformed_label_is_a_typed_dns_error(self):
+        from tunnelboard.network_probes import parse_dns_response
+
+        bad = b"\x03\xff\xfe\xfd\x00"
+        answer = b"\xc0\x0c" + struct.pack("!HHIH", 5, 1, 60, len(bad)) + bad
+        with self.assertRaisesRegex(TunnelBoardError, "DNS name is invalid"):
+            parse_dns_response(self.response(0x8180, answer, 1), 7)
+
+    def test_an_invalid_socks_hostname_is_a_typed_error(self):
+        stream = FakeSocket(b"\x05\x00")
+        with patch("tunnelboard.network_probes.socket.create_connection", return_value=stream):
+            with self.assertRaisesRegex(TunnelBoardError, "hostname is invalid"):
+                socks5_connect(1081, "a" * 64 + ".example.com", 443, timeout=1)
+
+    def test_a_cname_without_addresses_is_not_an_answer(self):
+        from tunnelboard.destination_diagnostics import DefaultSocksProbe
+
+        with patch(
+            "tunnelboard.destination_diagnostics.dns_query_via_socks_endpoint",
+            return_value=([], ["canonical.example.com"]),
+        ):
+            result = DefaultSocksProbe().dns(client(), "service.example.com", 1)
+
+        self.assertEqual(result.category, "no_records")
+        self.assertEqual(result.cnames, ("canonical.example.com",))
+
+
+class HostDnsProbeTestCase(unittest.TestCase):
+    def test_a_timed_out_lookup_never_blocks_interpreter_exit(self):
+        from tunnelboard.destination_diagnostics import DefaultHostProbe
+
+        release = threading.Event()
+        self.addCleanup(release.set)
+        with patch(
+            "tunnelboard.destination_diagnostics.socket.getaddrinfo",
+            side_effect=lambda *_args: release.wait(5) and [],
+        ):
+            with self.assertRaisesRegex(TunnelBoardError, "timed out"):
+                DefaultHostProbe().dns("service.example.com", 0.05)
+            lookups = [
+                thread for thread in threading.enumerate()
+                if thread.name.startswith("destination-dns")
+            ]
+
+        self.assertTrue(lookups)
+        self.assertTrue(all(thread.daemon for thread in lookups))
+
+
 class RouteIntentInspectorTestCase(unittest.TestCase):
     def setUp(self):
         self.alpha = client(
@@ -144,6 +207,19 @@ class RouteIntentInspectorTestCase(unittest.TestCase):
                 result = self.inspector.inspect(self.settings, parse_destination(value))
                 self.assertIs(result.client, self.alpha)
                 self.assertEqual(result.match, match)
+
+    def test_an_ip_literal_in_a_url_is_routed_by_address(self):
+        for value in ("http://10.10.0.5:8080/", "https://[2001:db8::5]/"):
+            with self.subTest(value=value):
+                inspector_settings = SimpleNamespace(
+                    clients=(
+                        client(subnets=("10.10.0.0/16", "2001:db8::/32")),
+                    )
+                )
+                result = self.inspector.inspect(
+                    inspector_settings, parse_destination(value)
+                )
+                self.assertEqual(result.match, "ip_route")
 
     def test_reports_final_direct_and_private_fallbacks(self):
         self.assertEqual(
@@ -180,7 +256,7 @@ class InstalledRouteInspectorTestCase(unittest.TestCase):
             inspector = DefaultInstalledRouteInspector()
 
             self.assertEqual(inspector.inspect(settings, selected).state, "missing")
-            settings.install_path.parent.mkdir(parents=True)
+            settings.install_path.parent.mkdir(parents=True, exist_ok=True)
             installed = build_sing_box_config(settings)
             settings.install_path.write_text(json.dumps(installed), encoding="utf-8")
             self.assertEqual(inspector.inspect(settings, selected).state, "current")
@@ -338,6 +414,16 @@ class DestinationDiagnosticServiceTestCase(unittest.TestCase):
         self.assertEqual(result.outcome, "degraded")
         self.assertEqual(result.primary_action.kind, "open_connection")
 
+    def test_an_ip_url_skips_every_dns_stage(self):
+        result = self.service().diagnose(
+            self.settings, self.selected, "http://10.20.0.5:8080/"
+        )
+        stages = {stage.id: stage for stage in result.stages}
+
+        self.assertEqual(stages["container_dns"].message_code, "diagnostics.stage.dns.not_needed")
+        self.assertEqual(stages["host_dns"].message_code, "diagnostics.stage.dns.not_needed")
+        self.assertEqual(result.outcome, "reachable")
+
     def test_portless_diagnosis_is_inconclusive_after_dns_and_ownership(self):
         result = self.service().diagnose(self.settings, self.selected, "service.example.com")
         self.assertEqual(result.outcome, "inconclusive")
@@ -359,6 +445,32 @@ class DestinationDiagnosticServiceTestCase(unittest.TestCase):
 
 
 class ControllerFixtureTestCase(unittest.TestCase):
+    def test_controller_requests_carry_the_clash_api_secret(self):
+        captured = []
+
+        class Response:
+            def __enter__(self): return self
+            def __exit__(self, *_): return False
+            def read(self, _limit): return b'{"connections": []}'
+
+        class Opener:
+            def open(self, request, timeout):
+                captured.append(request)
+                return Response()
+
+        settings = SimpleNamespace(clash_api="127.0.0.1:9090")
+        with patch(
+            "tunnelboard.destination_diagnostics.clash_api_headers",
+            return_value={"Authorization": "Bearer token"},
+        ) as headers, patch(
+            "tunnelboard.destination_diagnostics.build_opener", return_value=Opener()
+        ):
+            self.assertEqual(ClashObservedPathInspector().snapshot(settings, 1), frozenset())
+
+        headers.assert_called_once_with(settings)
+        self.assertEqual(captured[0].get_header("Authorization"), "Bearer token")
+        self.assertEqual(captured[0].full_url, "http://127.0.0.1:9090/connections")
+
     def test_pinned_sing_box_fixture_correlates_exact_destination_and_outbound(self):
         fixture = json.loads(
             (Path(__file__).parent / "fixtures/sing-box-1.14.10-connections.json").read_text(encoding="utf-8")
@@ -373,6 +485,30 @@ class ControllerFixtureTestCase(unittest.TestCase):
             "vpn-customer-a", frozenset(), 0, 1,
         )
         self.assertEqual(result.state, "matched")
+
+    def test_a_connection_that_reached_the_unavailable_page_is_not_matched(self):
+        fixture = json.loads(
+            (Path(__file__).parent / "fixtures/sing-box-1.14.10-connections.json").read_text(encoding="utf-8")
+        )["connections"]
+        cases = (
+            (["tunnelboard-unavailable", "vpn-customer-a"], "wrong_outbound"),
+            (["socks-customer-a", "vpn-customer-a"], "matched"),
+            (["direct", "vpn-customer-a"], "wrong_outbound"),
+            (["socks-customer-b", "vpn-customer-b"], "wrong_outbound"),
+        )
+        for chains, state in cases:
+            with self.subTest(chains=chains):
+                records = [{**fixture[0], "chains": chains}]
+
+                class FixtureInspector(ClashObservedPathInspector):
+                    def _records(self, _settings, _timeout): return tuple(records)
+
+                result = FixtureInspector().correlate(
+                    SimpleNamespace(clash_api="127.0.0.1:9090"),
+                    parse_destination("https://service.example.com"),
+                    "vpn-customer-a", frozenset(), 0, 1,
+                )
+                self.assertEqual(result.state, state)
 
     def test_two_matching_records_are_ambiguous(self):
         fixture = json.loads(

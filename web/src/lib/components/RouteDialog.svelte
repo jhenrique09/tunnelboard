@@ -12,7 +12,7 @@
   import { userFacingError } from '#lib/userError.ts';
   import ConfirmationDialog from './ConfirmationDialog.svelte';
   import { formatList, t } from '#lib/i18n.ts';
-  import { dialogFocus } from '#lib/dialogFocus.ts';
+  import { dialogEscape, dialogFocus } from '#lib/dialogFocus.ts';
 
   let {
     vpn,
@@ -228,7 +228,7 @@
 </script>
 
 <div class="scrim" role="presentation">
-  <div class="dialog" role="dialog" {@attach dialogFocus} aria-modal="true" aria-labelledby="route-title">
+  <div class="dialog" role="dialog" {@attach dialogFocus} {@attach dialogEscape(() => { if (busy) return; if (formVisible) backToRoutes(); else onclose(); })} aria-modal="true" aria-labelledby="route-title">
     <header>
       <div>
         <h2 id="route-title">

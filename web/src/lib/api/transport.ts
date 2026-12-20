@@ -83,10 +83,22 @@ export type OperationName =
 
 export type OperationPayload = Record<string, unknown>;
 
+/** File content to save: text, or raw bytes such as a downloaded response body. */
+export type SavedFileContent = string | Uint8Array;
+
+/**
+ * Everything the SPA asks of its host. Presentation code reaches the clipboard,
+ * external links and file saves only through here, so it never needs to know
+ * whether it runs in a browser or in the desktop window.
+ */
 export interface ApplicationTransport {
   request<T>(operation: OperationName, payload?: OperationPayload): Promise<T>;
-  saveFile(filename: string, content: string): Promise<boolean>;
+  /** Resolves to false when the operator cancelled the save. */
+  saveFile(filename: string, content: SavedFileContent, contentType?: string): Promise<boolean>;
   readClipboardText(): Promise<string>;
+  writeClipboardText(text: string): Promise<void>;
+  /** Opens an HTTP or HTTPS link outside the application window. */
+  openExternal(url: string): Promise<void>;
 }
 
 /** Compatibility boundary for callers that supplied the original HTTP transport. */

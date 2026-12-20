@@ -3,10 +3,15 @@
   // SPDX-License-Identifier: GPL-3.0-or-later
 
   import { ArrowLeftRight, ChevronRight } from '@lucide/svelte';
-  import type { CheckResult, HostTunProvider, PrerequisiteReport, VpnRouteOverlap } from '#lib/api/types.ts';
+  import type { HostTunProvider, PrerequisiteReport, VpnRouteOverlap } from '#lib/api/types.ts';
   import { serviceUpdateCopy } from '#lib/vpnTypes.ts';
+  import {
+    prerequisiteCheckMessage,
+    prerequisiteCheckRemediation,
+    prerequisiteCheckTitle
+  } from '#lib/prerequisiteChecks.ts';
   import StatusBadge from './StatusBadge.svelte';
-  import { formatList, formatNumber, t, type MessageId } from '#lib/i18n.ts';
+  import { formatList, t, type MessageId } from '#lib/i18n.ts';
 
   let {
     report, provider, busy, checking, oncheck, onsetup, onstop, onuninstall, onlogs, onoverlaps
@@ -64,50 +69,6 @@
     outdated: 'prerequisite_update_required', not_configured: 'prerequisite_not_configured'
   };
   const serviceLabel = $derived(t(serviceLabels[serviceState] ?? 'status_unknown'));
-
-  function checkTitle(check: CheckResult): string {
-    const labels: Record<string, MessageId> = {
-      container_runtime: 'prerequisite_container_runtime',
-      routing_service_resources: 'prerequisite_routing_resources',
-      tun_network: 'prerequisite_tun_network',
-      vpn_route_networks: 'prerequisite_route_compatibility'
-    };
-    return labels[check.id] ? t(labels[check.id]) : check.id.replaceAll('_', ' ');
-  }
-
-  function checkMessage(check: CheckResult): string {
-    if (check.id === 'container_runtime') {
-      return check.status === 'ready'
-        ? t('prerequisite_runtime_ready', {
-            provider: String(check.details.provider ?? check.details.kind ?? '')
-          })
-        : t('prerequisite_runtime_unavailable');
-    }
-    if (check.id === 'routing_service_resources') {
-      return check.status === 'ready'
-        ? t('prerequisite_routing_resources_ready')
-        : t('prerequisite_routing_resources_missing');
-    }
-    if (check.id === 'tun_network') {
-      return check.status === 'ready'
-        ? t('prerequisite_tun_ready')
-        : t('prerequisite_tun_conflict');
-    }
-    if (check.id === 'vpn_route_networks') {
-      return routeOverlaps.length
-        ? t('prerequisite_routes_overlap', { count: formatNumber(routeOverlaps.length) })
-        : t('prerequisite_routes_ready');
-    }
-    return t('prerequisite_check_state', { state: check.status });
-  }
-
-  function checkRemediation(check: CheckResult): string {
-    if (check.id === 'container_runtime') return t('prerequisite_runtime_remediation');
-    if (check.id === 'routing_service_resources') return t('prerequisite_routing_resources_remediation');
-    if (check.id === 'tun_network') return t('prerequisite_tun_remediation');
-    if (check.id === 'vpn_route_networks') return t('prerequisite_routes_remediation');
-    return t('prerequisite_generic_remediation');
-  }
 
   function bundledSingBoxMessage(): string {
     if (!bundledResources) return t('status_not_checked');
@@ -200,8 +161,8 @@
       {#each visibleChecks as check (check.id)}
         <article class:needs-attention={check.status !== 'ready'}>
           <StatusBadge status={check.status} />
-          <h3>{checkTitle(check)}</h3>
-          <p>{checkMessage(check)}</p>
+          <h3>{prerequisiteCheckTitle(check)}</h3>
+          <p>{prerequisiteCheckMessage(check, routeOverlaps.length)}</p>
           {#if check.id === 'vpn_route_networks' && routeOverlaps.length}
             <div class="overlap-summary">
               <small>{t('page_connections')}</small>
@@ -211,7 +172,7 @@
               {t('prerequisite_review_overlaps')} <ChevronRight size={14} />
             </button>
           {:else if check.status !== 'ready'}
-            <small>{checkRemediation(check)}</small>
+            <small>{prerequisiteCheckRemediation(check)}</small>
           {/if}
         </article>
       {/each}

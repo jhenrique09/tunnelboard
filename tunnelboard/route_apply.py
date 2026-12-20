@@ -158,7 +158,7 @@ class RouteApplyService:
         settings = load_settings(config_path)
         try:
             installed = json.loads(settings.install_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
             return False
         current_tags = {client.tag for client in settings.clients}
         installed_tags = {
@@ -194,7 +194,7 @@ class RouteApplyService:
             )
         try:
             installed = json.loads(settings.install_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
             installed = {}
         pending: list[str] = []
         for client in settings.clients:
@@ -277,7 +277,7 @@ class RouteApplyService:
             )
         try:
             installed = json.loads(settings.install_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as error:
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
             raise TunnelBoardError(
                 "installed sing-box configuration is invalid"
             ) from error

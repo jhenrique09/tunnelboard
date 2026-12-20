@@ -33,7 +33,9 @@ if str(AGENT_SOURCE) not in sys.path:
     sys.path.insert(0, str(AGENT_SOURCE))
 
 from tunnelboard_tunnel_agent.agent import (  # noqa: E402
+    RECONNECT_TIMEOUT,
     RECOVERY_ATTEMPT_DELAY,
+    STARTUP_TIMEOUT,
     DriverAgent,
 )
 from tunnelboard_tunnel_agent.bridge import LoopbackBridge  # noqa: E402
@@ -60,12 +62,14 @@ from tunnelboard_tunnel_agent.firewall import (  # noqa: E402
     render_transaction,
 )
 from tunnelboard_tunnel_agent.plugin import (  # noqa: E402
+    InvalidResponse,
     PluginContext,
     TunnelPlugin,
+    UnsupportedProfile,
     VendorState,
     new_challenge_id,
 )
-from tunnelboard_tunnel_agent.redact import redact, redact_command, redact_line  # noqa: E402
+from tunnelboard_tunnel_agent.redact import redact, redact_line  # noqa: E402
 from tunnelboard_tunnel_agent.socks import (  # noqa: E402
     REPLY_HOST_UNREACHABLE,
     REPLY_NETWORK_UNREACHABLE,
@@ -73,7 +77,13 @@ from tunnelboard_tunnel_agent.socks import (  # noqa: E402
     _reply_for,
 )
 from tunnelboard_tunnel_agent import uot  # noqa: E402
-from tunnelboard_tunnel_agent.dns_hook import activate, pushed_dns, restore  # noqa: E402
+from tunnelboard_tunnel_agent.dns_hook import (  # noqa: E402
+    DEFAULT_RESOLV_CONF,
+    activate,
+    pushed_dns,
+    reset_resolver,
+    restore,
+)
 from tunnelboard_tunnel_agent.supervise import SupervisedProcess  # noqa: E402
 from tunnelboard_tunnel_contract import (  # noqa: E402
     AuthMethod,
@@ -140,7 +150,40 @@ class DnsHookTest(unittest.TestCase):
             resolv_conf.parent.rmdir()
 
             self.assertFalse(restore(resolv_conf=resolv_conf, backup=backup))
+            # The original is the only copy of Docker's resolver left. Losing it
+            # here would leave the tunnel's nameservers for the next start.
+            self.assertTrue(backup.exists())
+
+    def test_reset_writes_the_host_default_and_discards_the_backup(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            resolv_conf = root / "resolv.conf"
+            backup = root / "runtime/resolv.conf.original"
+            resolv_conf.write_text("nameserver 10.20.0.10\n", encoding="utf-8")
+            backup.parent.mkdir()
+            backup.write_text("nameserver 10.20.0.10\n", encoding="utf-8")
+
+            self.assertTrue(reset_resolver(resolv_conf=resolv_conf, backup=backup))
+
+            self.assertEqual(
+                resolv_conf.read_text(encoding="utf-8"), DEFAULT_RESOLV_CONF
+            )
             self.assertFalse(backup.exists())
+
+    def test_reset_reports_a_resolver_it_cannot_write(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            self.assertFalse(
+                reset_resolver(
+                    resolv_conf=root / "missing/resolv.conf",
+                    backup=root / "runtime/resolv.conf.original",
+                )
+            )
+
+    def test_the_default_resolver_matches_the_one_the_host_generates(self):
+        from tunnelboard.core import DEFAULT_CONTAINER_RESOLV_CONF
+
+        self.assertEqual(DEFAULT_RESOLV_CONF, DEFAULT_CONTAINER_RESOLV_CONF)
 
 
 def driver_config(**overrides) -> DriverConfig:
@@ -174,6 +217,43 @@ class RedactionTest(unittest.TestCase):
         self.assertIn("https://vpn.example/remote/saml/start", line)
         self.assertNotIn("abc123", line)
 
+    def test_a_bearer_authorization_header_loses_its_credential(self):
+        line = redact("Authorization: Bearer eyJhbGciOi.payload-part")
+        self.assertNotIn("eyJhbGciOi", line)
+        self.assertNotIn("payload-part", line)
+        self.assertIn("Authorization", line)
+        self.assertNotIn("abc", redact("sent bearer abc to the gateway"))
+
+    def test_quoted_json_keys_are_redacted(self):
+        line = redact('{"password": "two words", "user": "ana", "access_token": "xyz"}')
+        self.assertNotIn("two words", line)
+        self.assertNotIn("ana", line)
+        self.assertNotIn("xyz", line)
+        self.assertIn("password", line)
+
+    def test_every_cookie_pair_is_redacted(self):
+        line = redact("Cookie: theme=dark; SVPNCOOKIE=9f8a7b; gw_state=xyz")
+        self.assertNotIn("9f8a7b", line)
+        self.assertNotIn("xyz", line)
+        self.assertIn("Cookie", line)
+
+    def test_a_multi_word_password_is_redacted_whole(self):
+        line = redact("password=correct horse battery user=ana")
+        for word in ("correct", "horse", "battery", "ana"):
+            self.assertNotIn(word, line)
+        self.assertIn("user", line)
+
+    def test_a_relative_url_loses_its_query(self):
+        line = redact("GET /auth/callback?code=abc123&state=s1 HTTP/1.1")
+        self.assertIn("/auth/callback", line)
+        self.assertNotIn("abc123", line)
+        self.assertNotIn("s1", line)
+        self.assertIn("HTTP/1.1", line)
+
+    def test_ordinary_text_is_left_alone(self):
+        text = "tunnel is up on tun0; peer 198.51.100.20:51820 is connected"
+        self.assertEqual(redact(text), text)
+
     def test_long_opaque_blobs_are_dropped(self):
         self.assertNotIn("A" * 80, redact("assertion " + "A" * 80))
 
@@ -183,8 +263,8 @@ class RedactionTest(unittest.TestCase):
         # bound is exercised with text that survives redaction.
         self.assertEqual(len(redact_line("word " * 400)), 500)
 
-    def test_command_rendering_does_not_leak_an_accidental_argument(self):
-        rendered = redact_command(["openfortivpn", "--password=hunter2"])
+    def test_an_accidental_argument_in_a_line_does_not_leak(self):
+        rendered = redact_line("openfortivpn --password=hunter2")
         self.assertNotIn("hunter2", rendered)
 
 
@@ -217,6 +297,86 @@ class ProcessSupervisionTest(unittest.IsolatedAsyncioTestCase):
             await asyncio.sleep(0)
         await process.stop()
         self.assertEqual(lines, ["descriptor-ok"])
+
+
+    async def test_a_failing_line_handler_does_not_stop_the_output_pump(self):
+        lines: list[str] = []
+
+        def handler(line: str) -> None:
+            if line == "first":
+                raise RuntimeError("a classifier bug")
+            lines.append(line)
+
+        process = SupervisedProcess(
+            [sys.executable, "-c", "print('first'); print('second')"],
+            on_line=handler,
+        )
+        await process.start()
+        await process.wait()
+        await _until(lambda: not process.running)
+        await process.stop()
+        self.assertEqual(lines, ["second"])
+
+    async def test_an_exit_is_reported_only_after_its_last_lines_are_read(self):
+        # A vendor's final line says why it exited. Reporting the exit before that
+        # line is classified turns a rejected sign-in into a generic process failure.
+        lines: list[str] = []
+
+        async def slow(line: str) -> None:
+            await asyncio.sleep(0.05)
+            lines.append(line)
+
+        process = SupervisedProcess(
+            [sys.executable, "-c", "print('progress'); print('final reason')"],
+            on_line=slow,
+        )
+        await process.start()
+        await process.wait()
+        await _until(lambda: not process.running)
+        self.assertEqual(lines, ["progress", "final reason"])
+        await process.stop()
+
+
+async def _until(condition, timeout: float = 5.0) -> None:
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    while not condition():
+        if loop.time() > deadline:
+            raise AssertionError("condition not reached")
+        await asyncio.sleep(0.001)
+
+
+class ManagementReadLoopTest(unittest.IsolatedAsyncioTestCase):
+    async def test_an_over_long_line_does_not_end_state_tracking(self):
+        from tunnelboard_tunnel_agent.management import ManagementClient
+
+        reader = asyncio.StreamReader(limit=1024)
+        client = ManagementClient("unused", on_password=_noop_password)
+        client._reader = reader
+        reader.feed_data(b">LOG:" + b"x" * 4096 + b"\n")
+        reader.feed_data(b">STATE:1,CONNECTED,SUCCESS,10.8.0.2,203.0.113.10\n")
+        reader.feed_eof()
+        await asyncio.wait_for(client._read_loop(), 1)
+        self.assertTrue(client.connected)
+
+    async def test_a_failing_password_handler_does_not_end_state_tracking(self):
+        from tunnelboard_tunnel_agent.management import ManagementClient
+
+        async def broken(_notice: str) -> None:
+            raise RuntimeError("handler bug")
+
+        reader = asyncio.StreamReader()
+        client = ManagementClient("unused", on_password=broken)
+        client._reader = reader
+        reader.feed_data(b">PASSWORD:Need 'Auth' username/password\n")
+        reader.feed_data(b">STATE:1,CONNECTED,SUCCESS,10.8.0.2,203.0.113.10\n")
+        reader.feed_eof()
+        await asyncio.wait_for(client._read_loop(), 1)
+        self.assertTrue(client.connected)
+
+
+async def _noop_password(_notice: str) -> None:
+    return None
 
 
 class FirewallRenderTest(unittest.TestCase):
@@ -309,6 +469,37 @@ class RecordingFirewall(Firewall):
         return "table inet tunnelboard { chain output { policy drop; } }"
 
 
+class FirewallSpawnFailureTest(unittest.IsolatedAsyncioTestCase):
+    async def test_a_query_that_cannot_spawn_is_a_firewall_error(self):
+        # Descriptor exhaustion makes the spawn itself fail. That must stay inside
+        # the kill-switch check, which fails closed, instead of killing the agent.
+        firewall = Firewall(binary="/nonexistent/tunnelboard-nft")
+        firewall._installed = True
+        self.assertFalse(await firewall.active())
+        with self.assertRaises(FirewallError):
+            await firewall._run("")
+
+
+class OpenFileLimitTest(unittest.TestCase):
+    def test_the_soft_limit_is_raised_to_the_hard_limit(self):
+        from tunnelboard_tunnel_agent import cli
+
+        resource = Mock(RLIMIT_NOFILE=7, RLIM_INFINITY=-1)
+        resource.getrlimit.return_value = (1024, 1048576)
+        with patch.object(cli, "resource", resource):
+            cli.raise_open_file_limit()
+        resource.setrlimit.assert_called_once_with(7, (cli.OPEN_FILE_TARGET, 1048576))
+
+    def test_a_refused_limit_change_is_not_fatal(self):
+        from tunnelboard_tunnel_agent import cli
+
+        resource = Mock(RLIMIT_NOFILE=7, RLIM_INFINITY=-1)
+        resource.getrlimit.return_value = (1024, 4096)
+        resource.setrlimit.side_effect = ValueError("not permitted")
+        with patch.object(cli, "resource", resource):
+            cli.raise_open_file_limit()
+
+
 class FirewallTransitionTest(unittest.IsolatedAsyncioTestCase):
     async def test_dynamic_transport_holes_replace_atomically_without_losing_state(self):
         firewall = RecordingFirewall()
@@ -348,14 +539,14 @@ class FirewallTransitionTest(unittest.IsolatedAsyncioTestCase):
         await firewall.allow_tunnel("tun0")
         await firewall.revoke_tunnel()
         self.assertNotIn("oifname", firewall.transactions[-1])
-        self.assertFalse(firewall.tunnel_allowed)
+        self.assertIsNone(firewall._policy.tunnel_interface)
 
     async def test_a_failed_transaction_leaves_the_previous_policy_recorded(self):
         firewall = RecordingFirewall(fail_on=2)
         await firewall.apply(FirewallPolicy())
         with self.assertRaises(FirewallError):
             await firewall.allow_tunnel("tun0")
-        self.assertFalse(firewall.tunnel_allowed)
+        self.assertIsNone(firewall._policy.tunnel_interface)
 
     async def test_the_tunnel_cannot_be_allowed_before_a_base_policy(self):
         with self.assertRaises(FirewallError):
@@ -468,6 +659,20 @@ class LoopbackBridgeTest(unittest.IsolatedAsyncioTestCase):
         await auxiliary_writer.wait_closed()
         self.assertFalse(any("session ended" in line for line in self.lines))
 
+    async def test_stopping_drops_a_connection_accepted_just_before_it(self):
+        reader, writer = await asyncio.open_connection("::1", self.port)
+        await asyncio.wait_for(self.bridge.stop(), 1)
+        self.assertFalse(self.bridge.listening)
+        # A vendor listener that appears afterwards must not receive it.
+        self.target = await asyncio.start_server(self._echo, "127.0.0.1", self.port)
+        writer.write(b"late")
+        with contextlib.suppress(OSError):
+            await writer.drain()
+        self.assertTrue(await _dropped(reader))
+        writer.close()
+        with contextlib.suppress(OSError):
+            await writer.wait_closed()
+
     async def test_a_vendor_callback_response_can_be_replaced_after_delivery(self):
         await self.bridge.stop()
         self.bridge = LoopbackBridge(
@@ -542,6 +747,20 @@ class Socks5ProxyTest(unittest.IsolatedAsyncioTestCase):
             pass
         finally:
             writer.close()
+
+    async def test_stopping_drops_a_connection_accepted_just_before_it(self):
+        # The handler task of a just-accepted connection has not run yet, so it is
+        # not tracked. Stopping must neither wait on it nor let it serve afterwards.
+        reader, writer = await asyncio.open_connection("127.0.0.1", self.proxy.port)
+        await asyncio.wait_for(self.proxy.stop(), 1)
+        self.assertFalse(self.proxy.listening)
+        writer.write(b"\x05\x01\x00")
+        with contextlib.suppress(OSError):
+            await writer.drain()
+        self.assertTrue(await _dropped(reader))
+        writer.close()
+        with contextlib.suppress(OSError):
+            await writer.wait_closed()
 
     async def test_a_connect_request_relays_both_directions(self):
         reader, writer = await _socks_connect(
@@ -739,6 +958,47 @@ class Socks5ProxyTest(unittest.IsolatedAsyncioTestCase):
             await asyncio.wait_for(reader.readexactly(1), timeout=2)
         writer.close()
 
+    async def test_sessions_beyond_the_cap_are_dropped(self):
+        self.proxy.max_sessions = 1
+        reader, writer = await _socks_connect(
+            self.proxy.port, "127.0.0.1", self.echo_port
+        )
+        extra_reader, extra_writer = await asyncio.open_connection(
+            "127.0.0.1", self.proxy.port
+        )
+        extra_writer.write(b"\x05\x01\x00")
+        with contextlib.suppress(OSError):
+            await extra_writer.drain()
+        self.assertTrue(await _dropped(extra_reader))
+        # The session within the cap is untouched.
+        writer.write(b"ping")
+        self.assertEqual(await reader.readexactly(4), b"ping")
+        for stream in (writer, extra_writer):
+            stream.close()
+
+    async def test_a_half_closed_relay_ends_once_it_goes_idle(self):
+        silent_reads: list[bytes] = []
+
+        async def silent(target_reader, target_writer):
+            # Reads the client's EOF and then neither answers nor closes.
+            silent_reads.append(await target_reader.read())
+            await asyncio.sleep(30)
+
+        server = await asyncio.start_server(silent, "127.0.0.1", 0)
+        port = server.sockets[0].getsockname()[1]
+        try:
+            with patch("tunnelboard_tunnel_agent.socks.HALF_CLOSE_IDLE", 0.1):
+                reader, writer = await _socks_connect(self.proxy.port, "127.0.0.1", port)
+                writer.write_eof()
+                self.assertEqual(await asyncio.wait_for(reader.read(), 2), b"")
+            self.assertEqual(silent_reads, [b""])
+            writer.close()
+        finally:
+            server.close()
+            for task in asyncio.all_tasks():
+                if task is not asyncio.current_task() and "silent" in repr(task.get_coro()):
+                    task.cancel()
+
     async def test_an_unsupported_command_is_refused_cleanly(self):
         reader, writer = await asyncio.open_connection("127.0.0.1", self.proxy.port)
         writer.write(b"\x05\x01\x00")
@@ -830,6 +1090,24 @@ class FakeProxy:
         self.listening = False
 
 
+async def _dropped(reader: asyncio.StreamReader) -> bool:
+    """Whether the peer closed or reset the connection without sending anything."""
+    try:
+        return await asyncio.wait_for(reader.read(), 1) == b""
+    except ConnectionResetError:
+        return True
+
+
+class SteppingClock:
+    """A loop stand-in whose time the test sets explicitly."""
+
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def time(self) -> float:
+        return self.now
+
+
 class FakeControl:
     def __init__(self) -> None:
         self.started = False
@@ -863,6 +1141,38 @@ class DriverAgentTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.plugin.started)
         # And the endpoint is still shut at that point.
         self.assertFalse(self.proxy.listening)
+
+    async def test_the_default_resolver_is_written_before_the_vendor_starts(self):
+        # After an unclean stop the generated resolver can still name the tunnel's
+        # nameservers, which the next start cannot reach to resolve its gateway.
+        order: list[str] = []
+        agent = self.build()
+        agent._reset_resolver = lambda: order.append("resolver") or True  # type: ignore[method-assign]
+        original_start = self.plugin.start
+
+        async def start() -> None:
+            order.append("vendor")
+            await original_start()
+
+        self.plugin.start = start  # type: ignore[method-assign]
+        await agent._startup()
+        self.assertEqual(order, ["resolver", "vendor"])
+
+    async def test_plugins_reset_the_resolver_through_their_context(self):
+        calls: list[str] = []
+        agent = self.build()
+        agent._reset_resolver = lambda: calls.append("reset") or True  # type: ignore[method-assign]
+        agent.context.reset_resolver()
+        self.assertEqual(calls, ["reset"])
+
+    async def test_a_resolver_that_cannot_be_reset_is_logged_not_fatal(self):
+        agent = self.build()
+        lines: list[str] = []
+        agent._sink = lines.append  # type: ignore[assignment]
+        agent._reset_resolver = lambda: False  # type: ignore[method-assign]
+        await agent._startup()
+        self.assertTrue(self.plugin.started)
+        self.assertTrue(any("resolver" in line for line in lines))
 
     async def test_a_vendor_can_request_narrow_pre_tunnel_dns(self):
         agent = self.build()
@@ -1053,6 +1363,74 @@ class DriverAgentTest(unittest.IsolatedAsyncioTestCase):
         self.assertIs(agent.observation().state, TunnelState.CONNECTING)
         self.assertFalse(self.proxy.listening)
 
+    async def test_the_startup_deadline_restarts_after_the_operator_answers(self):
+        # An operator who takes longer than the startup bound to answer must not see
+        # the tunnel fail on the very next cycle with the answer already spent.
+        agent = self.build(authentication=AuthMethod.SAML)
+        await agent._startup()
+        clock = SteppingClock()
+        agent._clock = lambda: clock  # type: ignore[assignment]
+        challenge = Challenge(
+            new_challenge_id(),
+            AuthMethod.SAML,
+            prompt_code="driver.auth.browser_required",
+            expires_in=900,
+        )
+        script = [
+            (0, VendorState(TunnelState.AUTH_REQUIRED, challenge=challenge)),
+            (STARTUP_TIMEOUT + 20, VendorState(TunnelState.AUTH_REQUIRED, challenge=challenge)),
+            (STARTUP_TIMEOUT + 21, VendorState(TunnelState.CONNECTING)),
+            (STARTUP_TIMEOUT + 60, VendorState(TunnelState.CONNECTING)),
+        ]
+        cycle = agent._cycle
+
+        async def scripted_cycle():
+            moment, state = script.pop(0)
+            clock.now = moment
+            self.plugin.next_state = state
+            await cycle()
+            if not script:
+                agent._stopping.set()
+
+        agent._cycle = scripted_cycle  # type: ignore[method-assign]
+        with patch("tunnelboard_tunnel_agent.agent.POLL_INTERVAL", 0):
+            await agent._supervise()
+
+        self.assertIs(agent.observation().state, TunnelState.CONNECTING)
+        self.assertIs(agent.observation().error_code, ErrorCode.NONE)
+
+    async def test_the_restarted_startup_deadline_still_bounds_the_tunnel(self):
+        agent = self.build(authentication=AuthMethod.SAML)
+        await agent._startup()
+        clock = SteppingClock()
+        agent._clock = lambda: clock  # type: ignore[assignment]
+        challenge = Challenge(
+            new_challenge_id(),
+            AuthMethod.SAML,
+            prompt_code="driver.auth.browser_required",
+            expires_in=900,
+        )
+        script = [
+            (0, VendorState(TunnelState.AUTH_REQUIRED, challenge=challenge)),
+            (200, VendorState(TunnelState.CONNECTING)),
+            (200 + STARTUP_TIMEOUT + 1, VendorState(TunnelState.CONNECTING)),
+        ]
+        cycle = agent._cycle
+
+        async def scripted_cycle():
+            moment, state = script.pop(0)
+            clock.now = moment
+            self.plugin.next_state = state
+            await cycle()
+            if not script:
+                agent._stopping.set()
+
+        agent._cycle = scripted_cycle  # type: ignore[method-assign]
+        with patch("tunnelboard_tunnel_agent.agent.POLL_INTERVAL", 0):
+            await agent._supervise()
+
+        self.assertIs(agent.observation().error_code, ErrorCode.TUNNEL_SETUP_FAILED)
+
     async def test_retry_flag_cannot_override_a_terminal_authentication_failure(self):
         agent = self.build()
         await agent._startup()
@@ -1105,6 +1483,31 @@ class DriverAgentTest(unittest.IsolatedAsyncioTestCase):
         await agent._cycle()
         self.assertFalse(self.proxy.listening)
         self.assertIs(agent.observation().state, TunnelState.DEGRADED)
+
+    async def test_an_internal_probe_that_never_recovers_is_bounded(self):
+        target = await asyncio.start_server(lambda _r, w: w.close(), "127.0.0.1", 0)
+        port = target.sockets[0].getsockname()[1]
+        agent = self.build(internal_probe=("127.0.0.1", port))
+        await agent._startup()
+        self.plugin.next_state = VendorState(TunnelState.CONNECTED, "tun0")
+        await agent._cycle()
+        self.assertTrue(self.proxy.listening)
+        target.close()
+        await target.wait_closed()
+
+        self.plugin.next_state = VendorState(TunnelState.CONNECTING)
+        await agent._cycle()
+        self.plugin.next_state = VendorState(TunnelState.CONNECTED, "tun0")
+        await agent._cycle()
+        self.assertIs(agent.observation().state, TunnelState.DEGRADED)
+        self.assertFalse(agent._stopping.is_set())
+
+        agent._reconnect_started_at = agent._clock().time() - RECONNECT_TIMEOUT
+        await agent._cycle()
+        observation = agent.observation()
+        self.assertIs(observation.state, TunnelState.FAILED)
+        self.assertIs(observation.error_code, ErrorCode.TUNNEL_SETUP_FAILED)
+        self.assertFalse(self.proxy.listening)
 
     async def test_a_broken_plugin_fails_closed(self):
         agent = self.build()
@@ -1166,6 +1569,53 @@ class DriverAgentTest(unittest.IsolatedAsyncioTestCase):
         with patch("tunnelboard_tunnel_agent.agent.OPERATOR_FAILURE_GRACE", 0.01):
             self.assertEqual(await agent.run(), 0)
 
+    async def test_an_invalid_configuration_is_typed_and_not_restarted(self):
+        agent = self.build()
+
+        def invalid(_config):
+            raise ValueError("options.gateway is not a valid host name")
+
+        self.plugin.validate = invalid  # type: ignore[method-assign]
+        with patch("tunnelboard_tunnel_agent.agent.OPERATOR_FAILURE_GRACE", 0.01):
+            self.assertEqual(await agent.run(), 0)
+        self.assertIs(agent.observation().error_code, ErrorCode.CONFIG_INVALID)
+        self.assertFalse(self.plugin.started)
+
+    async def test_an_unsupported_profile_is_typed_and_not_restarted(self):
+        agent = self.build()
+
+        async def unsupported() -> None:
+            raise UnsupportedProfile("this driver runs routed TUN profiles only")
+
+        self.plugin.prepare = unsupported  # type: ignore[method-assign]
+        with patch("tunnelboard_tunnel_agent.agent.OPERATOR_FAILURE_GRACE", 0.01):
+            self.assertEqual(await agent.run(), 0)
+        self.assertIs(agent.observation().error_code, ErrorCode.UNSUPPORTED_PROFILE)
+
+    async def test_a_kill_switch_that_cannot_be_installed_is_typed(self):
+        agent = self.build()
+        agent.firewall.available = lambda: False  # type: ignore[method-assign]
+        with patch("tunnelboard_tunnel_agent.agent.OPERATOR_FAILURE_GRACE", 0.01):
+            self.assertEqual(await agent.run(), 1)
+        self.assertIs(agent.observation().error_code, ErrorCode.KILLSWITCH_FAILED)
+        self.assertFalse(self.proxy.listening)
+
+    async def test_every_failure_stays_observable_before_the_container_exits(self):
+        agent = self.build()
+        agent.firewall.available = lambda: False  # type: ignore[method-assign]
+        seen: list[TunnelState] = []
+
+        async def watch() -> None:
+            while True:
+                seen.append(agent.observation().state)
+                await asyncio.sleep(0.005)
+
+        watcher = asyncio.create_task(watch())
+        with patch("tunnelboard_tunnel_agent.agent.OPERATOR_FAILURE_GRACE", 0.05):
+            await agent.run()
+        watcher.cancel()
+        self.assertGreater(seen.count(TunnelState.FAILED), 2)
+
     async def test_a_transient_failure_still_uses_the_bounded_restart_policy(self):
         agent = self.build()
         self.plugin.next_state = VendorState(
@@ -1173,7 +1623,8 @@ class DriverAgentTest(unittest.IsolatedAsyncioTestCase):
             error_code=ErrorCode.ENDPOINT_UNREACHABLE,
             message_code="driver.error.endpoint_unreachable",
         )
-        self.assertEqual(await agent.run(), 1)
+        with patch("tunnelboard_tunnel_agent.agent.OPERATOR_FAILURE_GRACE", 0.01):
+            self.assertEqual(await agent.run(), 1)
 
     async def test_a_failure_after_interactive_auth_needs_an_explicit_retry(self):
         agent = self.build(authentication=AuthMethod.SAML)
@@ -1437,6 +1888,41 @@ class ChallengeLifecycleTest(unittest.IsolatedAsyncioTestCase):
         agent._challenge.deadline = -1  # type: ignore[union-attr]
         self.assertIsNone(agent.observation().challenge)
 
+    async def test_an_expired_challenge_reaches_the_host_as_auth_timeout(self):
+        # The vendor still reports its question in the same cycle. That report must
+        # not replace the failure the agent just recorded.
+        agent = self.build()
+        await self.raise_challenge(agent)
+        agent._challenge.deadline = -1  # type: ignore[union-attr]
+
+        await agent._cycle()
+
+        observation = agent.observation()
+        self.assertIs(observation.state, TunnelState.FAILED)
+        self.assertIs(observation.error_code, ErrorCode.AUTH_TIMEOUT)
+
+    async def test_a_rejected_answer_is_not_overwritten_by_the_next_cycle(self):
+        agent = self.build()
+        challenge = await self.raise_challenge(agent)
+        self.plugin.reject = True
+        await agent._submit_auth(
+            {"response": {"challenge_id": challenge.id, "fields": {"password": "x"}}}
+        )
+
+        await agent._cycle()
+
+        observation = agent.observation()
+        self.assertIs(observation.state, TunnelState.FAILED)
+        self.assertIs(observation.error_code, ErrorCode.CREDENTIALS_REJECTED)
+
+    async def test_a_failure_can_still_move_to_stopping(self):
+        agent = self.build()
+        agent._fail(ErrorCode.AUTH_TIMEOUT)
+        agent._enter(TunnelState.CONNECTING)
+        self.assertIs(agent.observation().state, TunnelState.FAILED)
+        agent.request_stop()
+        self.assertIs(agent.observation().state, TunnelState.STOPPING)
+
     async def test_a_response_for_another_challenge_is_refused(self):
         agent = self.build()
         await self.raise_challenge(agent)
@@ -1497,6 +1983,53 @@ class ChallengeLifecycleTest(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(retried["code"], "control.auth.retry_required")
         self.assertEqual(retried["arguments"], {})
+
+    async def test_a_malformed_answer_can_be_corrected_within_the_window(self):
+        agent = self.build()
+        challenge = await self.raise_challenge(agent)
+
+        async def malformed(_response):
+            raise InvalidResponse("the gateway requires a valid username")
+
+        self.plugin.submit_auth = malformed  # type: ignore[method-assign]
+        payload = {"response": {"challenge_id": challenge.id, "fields": {"username": " "}}}
+        result = await agent._submit_auth(payload)
+
+        self.assertEqual(result["code"], "control.auth.invalid_response")
+        self.assertIsNot(agent.observation().state, TunnelState.FAILED)
+        self.assertFalse(agent._auth_rejected)
+        del self.plugin.submit_auth
+        self.assertTrue((await agent._submit_auth(payload))["ok"])
+
+    async def test_an_unexpected_delivery_failure_fails_closed(self):
+        agent = self.build()
+        challenge = await self.raise_challenge(agent)
+
+        async def broken(_response):
+            raise OSError("the management interface is gone")
+
+        self.plugin.submit_auth = broken  # type: ignore[method-assign]
+        result = await agent._submit_auth(
+            {"response": {"challenge_id": challenge.id, "fields": {"otp": "1"}}}
+        )
+
+        self.assertFalse(result["ok"])
+        observation = agent.observation()
+        self.assertIs(observation.state, TunnelState.FAILED)
+        self.assertIs(observation.error_code, ErrorCode.VENDOR_PROCESS_FAILED)
+
+    async def test_a_late_answer_does_not_restart_the_challenge_window(self):
+        agent = self.build()
+        challenge = await self.raise_challenge(agent)
+        agent._challenge.deadline = -1  # type: ignore[union-attr]
+        result = await agent._submit_auth(
+            {"response": {"challenge_id": challenge.id, "fields": {"password": "x"}}}
+        )
+        self.assertEqual(result["code"], "control.auth.expired")
+
+        await agent._cycle()
+
+        self.assertIs(agent.observation().error_code, ErrorCode.AUTH_TIMEOUT)
 
     async def test_cancelling_stops_the_attempt(self):
         agent = self.build()
@@ -1639,6 +2172,36 @@ class _FakeStdin:
 
     def read(self, size: int = -1) -> str:
         return self.value[:size] if size >= 0 else self.value
+
+
+class ServeEntrypointTest(unittest.IsolatedAsyncioTestCase):
+    async def test_the_container_entrypoint_resets_the_real_resolver(self):
+        from tunnelboard_tunnel_agent import cli
+        from tunnelboard_tunnel_agent.dns_hook import reset_resolver as real_reset
+
+        agent = Mock()
+
+        async def run() -> int:
+            return 0
+
+        agent.run = run
+        with (
+            patch.object(cli, "load_config", return_value=driver_config()),
+            patch.object(cli, "resolve", return_value=FakePlugin),
+            patch.object(cli, "DriverAgent", return_value=agent) as constructor,
+        ):
+            self.assertEqual(await cli.serve(Path("driver.json")), 0)
+        self.assertIs(constructor.call_args.kwargs["resolver_reset"], real_reset)
+
+
+class HealthCommandTest(unittest.TestCase):
+    def test_an_unreachable_driver_is_unhealthy_not_docker_reserved(self):
+        # Docker reserves health check exit status 2.
+        from tunnelboard_tunnel_agent import cli
+        from tunnelboard_tunnel_agent.control import ControlError
+
+        with patch.object(cli, "request", side_effect=ControlError("no socket")):
+            self.assertEqual(cli.command_health("/run/none.sock"), 1)
 
 
 class PluginValidationTest(unittest.TestCase):

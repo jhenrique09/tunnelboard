@@ -28,6 +28,20 @@
           Name="pv"
           Type="raw" />
     </Property>
+    <!-- Windows 11 is build 22000 or later. The string value compares as an
+         integer; an unreadable value refuses the installation. -->
+    <Property Id="WINDOWS_BUILD_NUMBER">
+      <RegistrySearch
+          Id="WindowsBuildNumberSearch"
+          Root="HKLM"
+          Key="SOFTWARE\Microsoft\Windows NT\CurrentVersion"
+          Name="CurrentBuildNumber"
+          Type="raw"
+          Bitness="always64" />
+    </Property>
+    <Launch
+        Condition="Installed OR WINDOWS_BUILD_NUMBER &gt;= 22000"
+        Message="TunnelBoard requires Windows 11 (build 22000) or later. Windows 10 is not supported." />
     <Launch
         Condition='Installed OR (WEBVIEW2_MACHINE AND WEBVIEW2_MACHINE &lt;&gt; "0.0.0.0") OR (WEBVIEW2_USER AND WEBVIEW2_USER &lt;&gt; "0.0.0.0")'
         Message="Microsoft Edge WebView2 Evergreen Runtime is required. Run TunnelBoard Setup or install WebView2 before this MSI." />
@@ -72,7 +86,7 @@
         ExeCommand='&quot;[INSTALLFOLDER]TunnelBoard.exe&quot; --uninstall-cleanup-runtime'
         Execute="immediate"
         Impersonate="yes"
-        Return="check" />
+        Return="ignore" />
     <CustomAction
         Id="CleanupTunnelBoardRoutingService"
         Directory="INSTALLFOLDER"
@@ -80,6 +94,10 @@
         Execute="deferred"
         Impersonate="no"
         Return="check" />
+    <!-- Runtime cleanup is best effort, as on Linux: a stopped container runtime
+         or an invalid clients.json must not abort the removal. The application
+         writes the outcome to its daily log, and the MSI log records the exit
+         status. -->
     <InstallExecuteSequence>
       <Custom
           Action="CleanupTunnelBoardRuntime"

@@ -5,6 +5,7 @@ package config
 
 import (
 	"encoding/json"
+	"errors"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -228,5 +229,50 @@ func TestValidationWithoutSelectorsHasNoPage(t *testing.T) {
 	metadata, err := Validate(raw)
 	if err != nil || metadata.UnavailablePage != "" || metadata.Selectors != nil {
 		t.Fatalf("unexpected metadata: %#v, %v", metadata, err)
+	}
+}
+
+func TestDuplicateMembersAreRejectedAtEveryDepth(t *testing.T) {
+	for _, document := range []string{
+		`{"log": {}, "log": {}}`,
+		`{"a": {"b": [{"c": 1, "C": 2}]}}`,
+		`[{"x": [1, {"y": 1, "y": 2}]}]`,
+	} {
+		if err := rejectDuplicateKeys([]byte(document)); !errors.Is(err, errDuplicateKey) {
+			t.Fatalf("duplicate accepted in %s: %v", document, err)
+		}
+	}
+	if err := rejectDuplicateKeys([]byte(`{"a": {"b": 1}, "c": [{"b": 1}, {"b": 2}], "d": "b"}`)); err != nil {
+		t.Fatalf("distinct members rejected: %v", err)
+	}
+}
+
+func TestTheControllerSecretIsValidatedAndNeverReported(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "testdata", "conformance", "accepted", "generated-controller-secret.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	metadata, err := Validate(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if metadata.ControllerSecret != "Q2xhc2gtc2VjcmV0LWZvci10ZXN0cw_-~" {
+		t.Fatalf("unexpected secret: %q", metadata.ControllerSecret)
+	}
+	encoded, err := json.Marshal(metadata)
+	if err != nil || strings.Contains(string(encoded), metadata.ControllerSecret) {
+		t.Fatalf("the secret leaked into reported metadata: %s %v", encoded, err)
+	}
+	base, err := os.ReadFile(filepath.Join("..", "..", "testdata", "conformance", "accepted", "generated-base.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if metadata, err := Validate(base); err != nil || metadata.ControllerSecret != "" {
+		t.Fatalf("a configuration without a secret must keep validating: %#v %v", metadata, err)
+	}
+	for _, secret := range []string{"\x7f", "tab\there", "é"} {
+		if validControllerSecret(secret) {
+			t.Fatalf("secret %q accepted", secret)
+		}
 	}
 }
