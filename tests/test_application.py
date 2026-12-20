@@ -695,6 +695,37 @@ class TunnelBoardApplicationTestCase(unittest.TestCase):
         outdated.error = TunnelBoardError("the routing service is not available")
         self.assertEqual(application.unavailable_page_info()["service_state"], "unavailable")
 
+    def test_a_lease_failure_is_logged_once_per_cause(self):
+        import contextlib
+        import io
+
+        application = TunnelBoardApplication(self.config, operation_executor=self.executor)
+        failures = ["service down", "service down", "service down", None, "refused", "refused"]
+
+        class Publisher:
+            last_error = None
+
+            def publish(self, _settings, _document):
+                Publisher.last_error = failures.pop(0)
+
+        application.unavailable_page = Publisher()
+        settings = SimpleNamespace(clients=())
+        stream = io.StringIO()
+        with contextlib.redirect_stderr(stream):
+            for _ in range(6):
+                application._publish_unavailable_page(
+                    settings, SimpleNamespace(ready=True), {}, {}
+                )
+        lines = stream.getvalue().splitlines()
+        self.assertEqual(
+            lines,
+            [
+                "Unavailable-page lease was not published: service down",
+                "Unavailable-page lease is published again",
+                "Unavailable-page lease was not published: refused",
+            ],
+        )
+
     def test_installing_the_routing_service_trusts_the_page_certificate(self):
         class Trust:
             supported = True

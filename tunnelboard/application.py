@@ -434,6 +434,7 @@ class TunnelBoardApplication:
             else None
         )
         self.unavailable_parking = ParkingTracker()
+        self._unavailable_page_failure: str | None = None
         self.unavailable_trust = unavailable_page_trust or (
             UnavailablePageTrust(unavailable_page_client_factory)
             if unavailable_page_client_factory is not None
@@ -678,9 +679,25 @@ class TunnelBoardApplication:
                 tracker=self.unavailable_parking,
             )
             self.unavailable_page.publish(settings, document)
-        except Exception:
+            failure = getattr(self.unavailable_page, "last_error", None)
+        except Exception as error:
             # The page is a courtesy: it must never disturb connection monitoring.
-            pass
+            failure = f"{type(error).__name__}: {error}"
+        self._report_unavailable_page_failure(failure)
+
+    def _report_unavailable_page_failure(self, failure: str | None) -> None:
+        """Log a lease failure once per distinct cause, and its recovery once."""
+        previous = self._unavailable_page_failure
+        if failure == previous:
+            return
+        self._unavailable_page_failure = failure
+        if failure is not None:
+            print(
+                f"Unavailable-page lease was not published: {failure}",
+                file=sys.stderr,
+            )
+        elif previous is not None:
+            print("Unavailable-page lease is published again", file=sys.stderr)
 
     def unavailable_page_info(self) -> dict[str, object]:
         settings = load_settings(self.config_path)

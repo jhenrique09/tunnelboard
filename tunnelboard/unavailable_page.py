@@ -253,6 +253,8 @@ class UnavailablePagePublisher:
         self._last_sent = float("-inf")
         self._retry_after = float("-inf")
         self.last_status: dict[str, Any] | None = None
+        # Why the last attempt failed, or None after a success.
+        self.last_error: str | None = None
 
     def publish(self, settings: Any, document: dict[str, Any]) -> bool:
         with self._lock:
@@ -285,7 +287,9 @@ class UnavailablePagePublisher:
                     else UNAVAILABLE_RETRY_SECONDS
                 )
                 self._last_document = None
+                self.last_error = str(error)
                 return False
+            self.last_error = None
             self._last_document = document
             self._last_sent = now
             self.last_status = status if isinstance(status, dict) else None
