@@ -37,6 +37,7 @@ from typing import Any
 from tunnelboard_tunnel_agent.dns_hook import activate as activate_dns
 from tunnelboard_tunnel_agent.dns_hook import restore as restore_dns
 from tunnelboard_tunnel_agent.interfaces import find_interface
+from tunnelboard_tunnel_agent.offered_routes import PROC_ROOT, read_interface_routes
 from tunnelboard_tunnel_agent.plugin import (
     PluginContext,
     TunnelPlugin,
@@ -70,6 +71,7 @@ BOOTSTRAP_TIMEOUT = 15.0
 MAX_STATUS_BYTES = 1024 * 1024
 MAX_BOOTSTRAP_BYTES = 1024 * 1024
 MAX_TRANSPORT_ENDPOINTS = 64
+MAX_INFRASTRUCTURE_NETWORKS = 64
 RETRY_INITIAL_DELAY = 5.0
 RETRY_MAX_DELAY = 60.0
 TUNNEL_RECOVERY_DELAY = 15.0
@@ -198,6 +200,8 @@ class PangolinPlugin(TunnelPlugin):
         self._retry_delay = RETRY_INITIAL_DELAY
         self._disconnected_at: float | None = None
         self._stopped = False
+        self._last_status: Mapping[str, Any] | None = None
+        self._proc_root = PROC_ROOT
 
     @classmethod
     def validate(cls, config: DriverConfig) -> Sequence[ValidationWarning]:
@@ -417,6 +421,7 @@ class PangolinPlugin(TunnelPlugin):
             )
 
         status = await self._read_status()
+        self._last_status = status
         if status is None:
             return VendorState(
                 TunnelState.CONNECTING,
@@ -683,6 +688,59 @@ class PangolinPlugin(TunnelPlugin):
         }
         return tuple(found)
 
+    def infrastructure_networks(
+        self,
+    ) -> tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...]:
+        """Olm's own control-plane routes on the tunnel, derived from client state.
+
+        Read from the pinned client (CLI 0.24.3, olm v1.11.2, newt v1.22.2):
+
+        - the utility subnet, which holds Olm's DNS proxy and every alias address,
+          is the most specific tunnel route containing the DNS proxy address this
+          plugin already accepts from Olm's lifecycle output;
+        - a site server address is each status-socket `peerAddress`, as a host
+          network. Olm v1.11.2 declares that field but never fills it, so with the
+          pinned client there is nothing to derive and nothing is guessed;
+        - the exit-node server is `exitNode.endpoint` in the status socket, which
+          Olm's exit-node monitor sets to the bare server address.
+
+        newt v1.22.2 installs server host routes in the kernel only on macOS, so on
+        Linux the last two normally match no route; they are declared anyway so an
+        upgrade that adds them cannot turn a server address into an offer.
+        """
+        found: list[ipaddress.IPv4Network | ipaddress.IPv6Network] = []
+        proxy = self._dns_proxy
+        if proxy is not None:
+            try:
+                routes = read_interface_routes(INTERFACE, self._proc_root)
+            except OSError:
+                routes = ()
+            address = ipaddress.ip_address(proxy)
+            containing = [
+                route
+                for route in routes
+                if route.version == address.version
+                and route.prefixlen > 1
+                and address in route
+            ]
+            if containing:
+                found.append(max(containing, key=lambda route: route.prefixlen))
+        status = self._last_status
+        if isinstance(status, Mapping):
+            peers = status.get("peers")
+            if isinstance(peers, Mapping):
+                for peer in peers.values():
+                    if isinstance(peer, Mapping):
+                        host = _host_network(peer.get("peerAddress"))
+                        if host is not None:
+                            found.append(host)
+            exit_node = status.get("exitNode")
+            if isinstance(exit_node, Mapping):
+                host = _host_network(exit_node.get("endpoint"))
+                if host is not None:
+                    found.append(host)
+        return tuple(dict.fromkeys(found))[:MAX_INFRASTRUCTURE_NETWORKS]
+
     async def submit_auth(self, response: ChallengeResponse) -> None:
         raise ValueError("Pangolin device authorization is completed in the browser")
 
@@ -715,6 +773,7 @@ class PangolinPlugin(TunnelPlugin):
             self._bootstrap_transport_endpoints = ()
             self._transport_endpoints = ()
             self._resolved_peers.clear()
+            self._last_status = None
             SOCKET_PATH.unlink(missing_ok=True)
 
 
@@ -737,6 +796,24 @@ def _cli_environment() -> dict[str, str]:
         }
     )
     return environment
+
+
+def _host_network(
+    value: Any,
+) -> ipaddress.IPv4Network | ipaddress.IPv6Network | None:
+    """A literal server address from the status socket as a host network.
+
+    Olm keeps server addresses with or without a prefix and routes them as host
+    routes, so any prefix is dropped. Hostnames and endpoints with ports are not
+    server addresses and are ignored.
+    """
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        address = ipaddress.ip_address(value.strip().split("/", 1)[0])
+    except ValueError:
+        return None
+    return ipaddress.ip_network(f"{address}/{address.max_prefixlen}")
 
 
 def _merge_transport_endpoints(

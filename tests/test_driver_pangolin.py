@@ -5,6 +5,9 @@
 
 from __future__ import annotations
 
+import asyncio
+import ipaddress
+import struct
 import sys
 import tempfile
 import unittest
@@ -20,6 +23,11 @@ for _source in ("drivers/agent/src", "drivers/plugins/pangolin/src"):
     if _path not in sys.path:
         sys.path.insert(0, _path)
 
+from tunnelboard_tunnel_agent.offered_routes import (  # noqa: E402
+    InterfaceAddresses,
+    classify_routes,
+    read_interface_routes,
+)
 from tunnelboard_tunnel_agent.plugin import PluginContext  # noqa: E402
 from tunnelboard_tunnel_contract import (  # noqa: E402
     AuthMethod,
@@ -750,3 +758,126 @@ class StatusTest(unittest.IsolatedAsyncioTestCase):
         self.assertIs(state.state, TunnelState.FAILED)
         self.assertEqual(state.message_code, "driver.error.vendor_process_failed")
         self.assertNotIn("secret-value", repr(state.message_arguments))
+
+
+def _proc_routes(directory: Path, routes: dict[str, list[str]]) -> Path:
+    """Write a `/proc/net/route` the way the kernel prints it."""
+    def encode(address) -> str:
+        return "%08X" % struct.unpack("=L", ipaddress.IPv4Address(address).packed)[0]
+
+    lines = ["Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT"]
+    for interface, cidrs in routes.items():
+        for cidr in cidrs:
+            network = ipaddress.IPv4Network(cidr)
+            lines.append(
+                "\t".join(
+                    [interface, encode(network.network_address), encode("0.0.0.0"),
+                     "0001", "0", "0", "0", encode(network.netmask), "0", "0", "0"]
+                )
+            )
+    (directory / "net").mkdir(exist_ok=True)
+    (directory / "net/route").write_text("\n".join(lines) + "\n", encoding="ascii")
+    (directory / "net/ipv6_route").write_text("", encoding="ascii")
+    return directory
+
+
+# Status-socket documents shaped like Olm v1.11.2's `StatusResponse`. The exit-node
+# endpoint is the bare server address its monitor publishes; `peerAddress` is the
+# declared field the pinned Olm never fills, used here as the forward-compatible form.
+STATUS_WITHOUT_PEER_ADDRESS = {
+    "connected": True,
+    "registered": True,
+    "peers": {
+        "5": {"siteId": 5, "name": "site-a", "connected": True,
+              "endpoint": "198.51.100.20:21820", "isRelay": False},
+    },
+}
+STATUS_WITH_SERVERS = {
+    "connected": True,
+    "registered": True,
+    "peers": {
+        "5": {"siteId": 5, "connected": True, "endpoint": "198.51.100.20:21820",
+              "peerAddress": "100.89.128.1"},
+        "6": {"siteId": 6, "connected": True, "endpoint": "relay.example:21820",
+              "peerAddress": "100.89.129.1/24"},
+        "7": {"siteId": 7, "connected": False, "peerAddress": "site.example"},
+    },
+    "exitNode": {"connected": True, "endpoint": "100.89.200.1"},
+}
+RESOURCE_ROUTES = [
+    "100.90.128.0/24",   # the client pool
+    "100.96.128.0/24",   # the utility subnet: DNS proxy and every alias address
+    "10.40.0.0/16",
+    "192.168.50.0/24",
+]
+
+
+class InfrastructureNetworksTest(unittest.TestCase):
+    def driver(self, status, routes, proxy="100.96.128.1"):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        driver = plugin()
+        driver._proc_root = _proc_routes(Path(directory.name), routes)
+        driver._dns_proxy = proxy
+        driver._last_status = status
+        return driver
+
+    def test_the_utility_subnet_is_the_route_holding_the_dns_proxy(self):
+        driver = self.driver(
+            STATUS_WITHOUT_PEER_ADDRESS,
+            {"pangolin": RESOURCE_ROUTES + ["100.96.0.0/16"], "eth0": ["100.96.128.0/25"]},
+        )
+        self.assertEqual(
+            driver.infrastructure_networks(), (ipaddress.ip_network("100.96.128.0/24"),)
+        )
+
+    def test_server_addresses_come_from_the_status_socket(self):
+        driver = self.driver(
+            STATUS_WITH_SERVERS,
+            {"pangolin": RESOURCE_ROUTES + ["100.89.128.1/32", "100.89.129.1/32"]},
+        )
+        self.assertEqual(
+            driver.infrastructure_networks(),
+            (
+                ipaddress.ip_network("100.96.128.0/24"),
+                ipaddress.ip_network("100.89.128.1/32"),
+                ipaddress.ip_network("100.89.129.1/32"),
+                ipaddress.ip_network("100.89.200.1/32"),
+            ),
+        )
+
+    def test_nothing_is_declared_before_the_client_reports_it(self):
+        driver = self.driver(None, {"pangolin": RESOURCE_ROUTES}, proxy=None)
+        self.assertEqual(driver.infrastructure_networks(), ())
+
+    def test_gateway_mode_halves_never_become_the_utility_subnet(self):
+        driver = self.driver(
+            STATUS_WITHOUT_PEER_ADDRESS,
+            {"pangolin": ["0.0.0.0/1", "128.0.0.0/1"]},
+        )
+        self.assertEqual(driver.infrastructure_networks(), ())
+
+    def test_no_fixture_offers_an_alias_address(self):
+        alias_addresses = [ipaddress.ip_network("100.96.128.10/32").network_address,
+                           ipaddress.ip_network("100.96.128.11/32").network_address]
+        for status in (STATUS_WITHOUT_PEER_ADDRESS, STATUS_WITH_SERVERS):
+            routes = {"pangolin": RESOURCE_ROUTES + ["100.89.128.1/32", "100.89.129.1/32"]}
+            driver = self.driver(status, routes)
+            result = classify_routes(
+                read_interface_routes("pangolin", driver._proc_root),
+                InterfaceAddresses(ipv4=ipaddress.IPv4Interface("100.90.128.5/24")),
+                driver.infrastructure_networks(),
+            )
+            with self.subTest(status=sorted(status)):
+                for offered in result.offered:
+                    for alias in alias_addresses:
+                        self.assertNotIn(alias, offered)
+                self.assertIn(ipaddress.ip_network("10.40.0.0/16"), result.offered)
+                self.assertNotIn(ipaddress.ip_network("100.96.128.0/24"), result.offered)
+
+    def test_stopping_forgets_the_status(self):
+        driver = self.driver(STATUS_WITH_SERVERS, {"pangolin": RESOURCE_ROUTES})
+        with patch("tunnelboard_tunnel_pangolin.driver.SOCKET_PATH") as socket_path:
+            socket_path.unlink = Mock()
+            asyncio.run(driver.stop())
+        self.assertEqual(driver.infrastructure_networks(), ())
