@@ -103,24 +103,16 @@ class TunnelBoardApplicationTestCase(unittest.TestCase):
         self.assertTrue(removed.wait(5))
         self.assertEqual(containers.calls, [(self.config.resolve(), None)])
 
-    def test_startup_migrates_a_configuration_pinned_to_an_older_sing_box(self):
+    def test_startup_keeps_a_configuration_that_names_another_sing_box(self):
         configured = empty_configuration()
         configured["sing_box"]["version"] = "1.13.14"
-        self.config.write_text(json.dumps(configured), encoding="utf-8")
+        content = json.dumps(configured)
+        self.config.write_text(content, encoding="utf-8")
 
-        with patch("builtins.print") as printed:
-            application = TunnelBoardApplication(
-                self.config, operation_executor=self.executor
-            )
+        application = TunnelBoardApplication(self.config, operation_executor=self.executor)
 
-        stored = json.loads(self.config.read_text(encoding="utf-8"))
-        self.assertEqual(stored["sing_box"]["version"], "1.14.10")
-        self.assertEqual(application.repository.read(), stored)
-        notices = [
-            call for call in printed.call_args_list if call.kwargs.get("file") is sys.stderr
-        ]
-        self.assertEqual(len(notices), 1)
-        self.assertIn("1.13.14", notices[0].args[0])
+        self.assertEqual(self.config.read_text(encoding="utf-8"), content)
+        self.assertEqual(application.repository.read(), configured)
 
     def test_an_explicit_runtime_check_drops_the_observation_runtime_cache(self):
         class Containers:

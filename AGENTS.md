@@ -58,8 +58,10 @@ evidence; it belongs to the future desktop shell, under its own review.
 
 ## Architecture invariants
 
-- Pin sing-box to the stable version documented in `README.md` and
-  `clients.example.json`.
+- Pin sing-box to the stable version documented in `README.md`, in one place:
+  `PINNED_SING_BOX_VERSION` in `tunnelboard/singbox.py`. The sing-box version is
+  never a `clients.json` setting, so a configuration keeps working across
+  application releases.
 - Publish SOCKS5 ports on `127.0.0.1` only.
 - Keep the dependency direction one-way: the host application depends on
   `drivers/contract` and nothing else under `drivers/`. It must never import the

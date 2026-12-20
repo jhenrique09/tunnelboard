@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import os
 import shutil
 import tempfile
@@ -21,6 +20,7 @@ from tunnelboard.desktop_packaging import (
 from tunnelboard.driver_bundles import source_commit
 from tunnelboard.errors import TunnelBoardError
 from tunnelboard.routing_service import verify_resources
+from tunnelboard.singbox import PINNED_SING_BOX_VERSION
 
 
 def routing_service_source_sha256(root: Path) -> str:
@@ -45,25 +45,12 @@ def routing_service_source_sha256(root: Path) -> str:
     return digest.hexdigest()
 
 
-def configured_sing_box_version(root: Path) -> str:
-    try:
-        document = json.loads((root / "clients.example.json").read_text(encoding="utf-8"))
-        version = document["sing_box"]["version"]
-    except (OSError, KeyError, TypeError, json.JSONDecodeError) as error:
-        raise TunnelBoardError(
-            "clients.example.json does not declare the development sing-box version"
-        ) from error
-    if not isinstance(version, str) or not version:
-        raise TunnelBoardError("the development sing-box version is invalid")
-    return version
-
-
 def prepare_development_native_resources(root: Path) -> bool:
     """Build a stale checkout payload and return whether files were replaced."""
     checkout = root.resolve()
     commit = source_commit(checkout)
     source_digest = routing_service_source_sha256(checkout)
-    sing_box_version = configured_sing_box_version(checkout)
+    sing_box_version = PINNED_SING_BOX_VERSION
     paths = ApplicationPaths(RuntimeEnvironment.CHECKOUT, checkout, checkout)
     try:
         catalogue = verify_resources(paths)

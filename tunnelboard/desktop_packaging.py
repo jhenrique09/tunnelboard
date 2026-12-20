@@ -36,7 +36,13 @@ from .embedded_images import (
 )
 from .errors import TunnelBoardError
 from .routing_service import SERVICE_PROTOCOL_VERSION, SERVICE_VERSION
-from .singbox import Fetcher, extract_binary, release_asset, url_fetcher
+from .singbox import (
+    PINNED_SING_BOX_VERSION,
+    Fetcher,
+    extract_binary,
+    release_asset,
+    url_fetcher,
+)
 
 
 VERSION_RE = re.compile(r"^[0-9A-Za-z][0-9A-Za-z._+-]{0,63}$")
@@ -1590,17 +1596,7 @@ def build_desktop_release(
         write_catalogue_module(catalogue_modules, catalogue)
         icon_directory = staging / "icons"
         generate_icons(icon_directory)
-        try:
-            example_configuration = json.loads(
-                (checkout / "clients.example.json").read_text(encoding="utf-8")
-            )
-            sing_box_version = example_configuration["sing_box"]["version"]
-        except (OSError, KeyError, TypeError, json.JSONDecodeError) as error:
-            raise TunnelBoardError(
-                "clients.example.json does not declare the bundled sing-box version"
-            ) from error
-        if not isinstance(sing_box_version, str) or VERSION_RE.fullmatch(sing_box_version) is None:
-            raise TunnelBoardError("the bundled sing-box version is invalid")
+        sing_box_version = PINNED_SING_BOX_VERSION
         native_resources = staging / "native-routing-resources"
         native_catalogue = prepare_native_routing_resources(
             root=checkout,

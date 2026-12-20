@@ -55,7 +55,6 @@
   "cli.sign_in_timeout": "{name} não informou o estado do acesso em {seconds} segundos; verifique tunnelboard.py status",
   "cli.installing_configuration": "Instalando a configuração do sing-box em {path}",
   "cli.configuration_installed": "Configuração instalada. Execute reload explicitamente para ativá-la.",
-  "cli.sing_box_version_migrated": "O clients.json indicava o sing-box {previous}; foi atualizado para {current}, exigido por esta versão do TunnelBoard.",
   "cli.auth_answer_accepted": "Resposta aceita para {name}.",
   "cli.auth_cancelled": "Acesso cancelado para {name}.",
   "cli.test_proxy_reachable": "Proxy SOCKS5: acessível em 127.0.0.1:{port}",
