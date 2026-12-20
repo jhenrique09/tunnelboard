@@ -31,6 +31,7 @@ from .images import (
     ImageTrust,
     inspect_image_id,
     inspect_image_layers,
+    layers_fingerprint,
     verify,
 )
 from .runtime import RuntimeAdapter
@@ -417,8 +418,9 @@ def build_base_image(
     """Build the shared base and record the content ID it produced.
 
     Every driver build runs this first. The runtime's build cache makes an unchanged
-    base a cache hit with the same content ID, so the drivers already built on it stay
-    trusted; a changed base gets a new ID, and every driver built on the old one is
+    base a cache hit with the same layers, so the drivers already built on it stay
+    trusted even when build attestations give the rebuilt base a new image ID; a
+    changed base has different layers, and every driver built on the old one is
     rebuilt the next time it is needed.
     """
     record = read_pins(BASE_IMAGE)
@@ -435,7 +437,7 @@ def build_base_image(
             f"the build reported success but {reference} is not present in this runtime"
         )
     if store is not None:
-        store.record(BASE_IMAGE.kind, image_id)
+        store.record(BASE_IMAGE.kind, image_id, layers=layers_fingerprint(base_layers))
     return BaseImage(reference, image_id, tuple(base_layers))
 
 
@@ -501,10 +503,10 @@ def build_local_image(
             "it will not be trusted"
         )
     if store is not None:
-        # The ID of what was just built, and of the base under it. Every later check
-        # compares against both, so an image wearing this tag that we did not build,
-        # or one built on another base, is never started.
-        store.record(driver.kind, digest, base_image_id=base.image_id)
+        # The ID of what was just built, and the layers of the base under it. Every
+        # later check compares against both, so an image wearing this tag that we did
+        # not build, or one built on another base, is never started.
+        store.record(driver.kind, digest, base_layers=layers_fingerprint(base.layers))
     return digest
 
 

@@ -93,8 +93,8 @@ produced, so the host can report an image that was never built rather than faili
 start time, and its `build_args` are optional overrides for when a build has to be
 reproduced exactly. The same command builds the shared base first and the
 diagnostics image after the driver; an unchanged base is a cache hit with the same
-content ID, while a changed one makes every image built on the previous base stale
-until it is rebuilt. See each image's README for what it
+layers, while a changed one makes every image built on the previous base stale until
+it is rebuilt. See each image's README for what it
 contains and what it needs from the container runtime.
 
 A packaged desktop release carries every driver image and the diagnostics image in

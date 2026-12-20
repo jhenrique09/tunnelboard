@@ -20,7 +20,7 @@ from tunnelboard import drivers
 from tunnelboard.core import build_parser, read_auth_response
 from tunnelboard.drivers import DRIVERS_BY_KIND, build_local_image, local_image_reference
 from tunnelboard.errors import TunnelBoardError
-from tunnelboard.images import ImageRecordStore
+from tunnelboard.images import ImageRecordStore, layers_fingerprint
 from tunnelboard.runtime import RuntimeAdapter
 
 
@@ -179,7 +179,42 @@ class LocalBuildTest(unittest.TestCase):
         self.assertEqual(digest, DIGEST)
         self.assertEqual(self.store.recorded("openvpn")[0], DIGEST)
         self.assertEqual(self.store.recorded("base")[0], BASE_DIGEST)
-        self.assertEqual(self.store.entry("openvpn")["base_image_id"], BASE_DIGEST)
+        self.assertEqual(
+            self.store.entry("openvpn")["base_layers"], layers_fingerprint(BASE_LAYERS)
+        )
+        self.assertEqual(self.store.entry("base")["layers"], layers_fingerprint(BASE_LAYERS))
+
+    def test_an_unchanged_base_with_a_new_image_id_keeps_its_drivers_trusted(self):
+        # Build attestations give every rebuild a new image ID even on a full cache
+        # hit. The layers are what identify the base, so nothing goes stale.
+        from tunnelboard.drivers import build_base_image
+        from tunnelboard.images import verify
+
+        self.build(store=self.store)
+        probe, layers = self.images(**{local_image_reference("base"): OTHER_DIGEST})
+        build_base_image(
+            self.runtime, self.runner(), probe=probe, layers=layers, store=self.store
+        )
+        self.assertEqual(self.store.recorded("base")[0], OTHER_DIGEST)
+        self.assertTrue(verify("openvpn", "ref", self.store).trusted)
+
+    def test_a_base_with_different_layers_makes_its_drivers_stale(self):
+        from tunnelboard.drivers import build_base_image
+        from tunnelboard.images import verify
+
+        self.build(store=self.store)
+        changed = {local_image_reference("base"): BASE_LAYERS[:1] + DRIVER_LAYERS}
+        probe, _layers = self.images()
+        build_base_image(
+            self.runtime,
+            self.runner(),
+            probe=probe,
+            layers=lambda reference: changed.get(reference),
+            store=self.store,
+        )
+        trust = verify("openvpn", "ref", self.store)
+        self.assertFalse(trust.trusted)
+        self.assertTrue(trust.stale_base)
 
     def test_the_base_is_built_before_the_driver_and_named_by_it(self):
         self.build()

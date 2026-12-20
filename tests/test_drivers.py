@@ -303,8 +303,8 @@ class ImageTrustTest(unittest.TestCase):
         self.assertEqual(result.state, "absent")
 
     def test_matching_content_is_trusted(self):
-        self.store.record("base", BASE_DIGEST)
-        self.store.record("openvpn", DIGEST, base_image_id=BASE_DIGEST)
+        self.store.record("base", BASE_DIGEST, layers=BASE_DIGEST)
+        self.store.record("openvpn", DIGEST, base_layers=BASE_DIGEST)
         result = trust(self.driver, self.store, self.runtime, self.runner(DIGEST))
         self.assertTrue(result.trusted)
         self.assertIsNone(result.reason)
@@ -312,8 +312,8 @@ class ImageTrustTest(unittest.TestCase):
     def test_a_driver_built_on_another_base_is_not_trusted(self):
         # Its own content still matches, but the base under it is no longer the one
         # this machine trusts, so it is rebuilt rather than started.
-        self.store.record("base", OTHER_DIGEST)
-        self.store.record("openvpn", DIGEST, base_image_id=BASE_DIGEST)
+        self.store.record("base", OTHER_DIGEST, layers=OTHER_DIGEST)
+        self.store.record("openvpn", DIGEST, base_layers=BASE_DIGEST)
         for runtime, runner in ((self.runtime, self.runner(DIGEST)), (None, None)):
             with self.subTest(with_runtime=runtime is not None):
                 result = trust(self.driver, self.store, runtime, runner)
@@ -325,14 +325,14 @@ class ImageTrustTest(unittest.TestCase):
 
     def test_a_driver_recorded_without_its_base_is_not_trusted(self):
         # Every local build before the shared base existed is in this state.
-        self.store.record("base", BASE_DIGEST)
+        self.store.record("base", BASE_DIGEST, layers=BASE_DIGEST)
         self.store.record("openvpn", DIGEST)
         result = trust(self.driver, self.store, self.runtime, self.runner(DIGEST))
         self.assertFalse(result.trusted)
         self.assertTrue(result.stale_base)
 
     def test_a_driver_is_not_trusted_while_no_base_is_recorded(self):
-        self.store.record("openvpn", DIGEST, base_image_id=BASE_DIGEST)
+        self.store.record("openvpn", DIGEST, base_layers=BASE_DIGEST)
         result = trust(self.driver, self.store, self.runtime, self.runner(DIGEST))
         self.assertFalse(result.trusted)
 

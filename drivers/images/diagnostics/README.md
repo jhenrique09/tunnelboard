@@ -28,7 +28,7 @@ driver images, on the same verified base, by the same explicit action:
   whichever is missing, on one base build.
 
 It is never built on demand from the diagnostics dialog. Its record names the base
-content ID it was built on, and an image built on any other base is not used.
+layers it was built on, and an image built on any other base is not used.
 
 A packaged release carries it inside the single multi-image archive and lists it in the
 embedded catalogue beside the drivers. The same explicit start or creation action that

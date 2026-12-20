@@ -25,10 +25,12 @@ The host builds it before any driver, in the same build path:
 python3 tunnelboard.py drivers build openvpn
 ```
 
-builds `tunnelboard/base:1` first, records its content ID in
-`data/driver-images.json`, and only then builds the driver with
-`--build-arg TUNNELBOARD_BASE=tunnelboard/base:1`. An unchanged base is a build-cache
-hit with the same content ID, so the drivers already built on it stay trusted.
+builds `tunnelboard/base:1` first, records its content ID and a fingerprint of its
+ordered layer digests in `data/driver-images.json`, and only then builds the driver
+with `--build-arg TUNNELBOARD_BASE=tunnelboard/base:1`. An unchanged base is a
+build-cache hit with the same layers, so the drivers already built on it stay
+trusted. Its image ID is not stable enough for that: Docker's BuildKit attaches a
+provenance attestation to every build, so even a full cache hit gets a new image ID.
 
 A container runtime that does not hold an image named in `FROM` resolves it from a
 registry. Nothing named `tunnelboard/base` is published, so that could only ever
@@ -40,9 +42,9 @@ fetch somebody else's image. The host therefore fails closed:
   Dockerfile names the base;
 - after the build it refuses to record a driver whose layers do not begin with the
   verified base's layers;
-- every driver record names the base content ID it was built on. A driver built on
-  any other base is reported as not matching the trusted build and is rebuilt
-  rather than started.
+- every driver record names the layer fingerprint of the base it was built on. A
+  driver built on any other base is reported as not matching the trusted build and
+  is rebuilt rather than started.
 
 `TUNNELBOARD_BASE` is reserved: a `digests.lock` cannot override it.
 

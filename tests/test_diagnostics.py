@@ -248,14 +248,14 @@ class DiagnosticServiceTestCase(unittest.TestCase):
             runtime_resolver=lambda _preference: self.runtime,
         )
         store = record_store(self.root)
-        store.record("openvpn", DRIVER_ID, base_image_id=BASE_ID)
-        store.record("base", BASE_ID)
-        store.record("diagnostics", DIAGNOSTICS_ID, base_image_id=BASE_ID)
+        store.record("openvpn", DRIVER_ID, base_layers=BASE_ID)
+        store.record("base", BASE_ID, layers=BASE_ID)
+        store.record("diagnostics", DIAGNOSTICS_ID, base_layers=BASE_ID)
         self.assertEqual(
             containers.diagnostics_image_id(self.settings, self.runtime), DIAGNOSTICS_ID
         )
         # A newer base makes the recorded diagnostics build stale.
-        store.record("base", "sha256:" + "c" * 64)
+        store.record("base", "sha256:" + "c" * 64, layers="sha256:" + "c" * 64)
         with self.assertRaisesRegex(TunnelBoardError, "restart the connection"):
             containers.diagnostics_image_id(self.settings, self.runtime)
 

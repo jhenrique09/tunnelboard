@@ -26,6 +26,7 @@ project directory has easier targets than this file.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -178,9 +179,10 @@ class ImageRecordStore:
             value = entry.get(name)
             if isinstance(value, str):
                 result[name] = value
-        base_image_id = entry.get("base_image_id")
-        if isinstance(base_image_id, str) and IMAGE_ID_RE.fullmatch(base_image_id):
-            result["base_image_id"] = base_image_id
+        for name in ("layers", "base_layers"):
+            value = entry.get(name)
+            if isinstance(value, str) and IMAGE_ID_RE.fullmatch(value):
+                result[name] = value
         return result
 
     def recorded(self, kind: str) -> tuple[str | None, str | None]:
@@ -200,14 +202,24 @@ class ImageRecordStore:
         origin: str = "local_build",
         release_version: str | None = None,
         archive_sha256: str | None = None,
-        base_image_id: str | None = None,
+        layers: str | None = None,
+        base_layers: str | None = None,
     ) -> None:
+        """Record one image.
+
+        `layers` is the fingerprint of this image's own layers, recorded for the
+        shared base. `base_layers` is the fingerprint of the base layers an image
+        was built on. Fingerprints rather than image IDs, because a runtime that
+        attaches build attestations gives every rebuild of an unchanged base a new
+        image ID while its layers stay exactly the same.
+        """
         if not IMAGE_ID_RE.fullmatch(image_id):
             raise TunnelBoardError(f"refusing to record an invalid image id: {image_id!r}")
-        if base_image_id is not None and not IMAGE_ID_RE.fullmatch(base_image_id):
-            raise TunnelBoardError(
-                f"refusing to record an invalid base image id: {base_image_id!r}"
-            )
+        for name, value in (("layers", layers), ("base_layers", base_layers)):
+            if value is not None and not IMAGE_ID_RE.fullmatch(value):
+                raise TunnelBoardError(
+                    f"refusing to record an invalid {name} fingerprint: {value!r}"
+                )
         if origin not in {"local_build", "bundled_release"}:
             raise TunnelBoardError(f"refusing to record an invalid image origin: {origin!r}")
         if origin == "bundled_release" and (not release_version or not archive_sha256):
@@ -222,8 +234,10 @@ class ImageRecordStore:
             record["release_version"] = release_version
         if archive_sha256 is not None:
             record["archive_sha256"] = archive_sha256
-        if base_image_id is not None:
-            record["base_image_id"] = base_image_id
+        if layers is not None:
+            record["layers"] = layers
+        if base_layers is not None:
+            record["base_layers"] = base_layers
         images[kind] = record
         self._write(images)
 
@@ -293,6 +307,12 @@ def inspect_image_id(
     return image_id if IMAGE_ID_RE.fullmatch(image_id) else None
 
 
+def layers_fingerprint(layers: Sequence[str]) -> str:
+    """One stable identifier for an ordered list of layer digests."""
+    digest = hashlib.sha256("\n".join(layers).encode("ascii")).hexdigest()
+    return f"sha256:{digest}"
+
+
 def inspect_image_layers(
     runtime: RuntimeAdapter, runner: Runner, reference: str
 ) -> tuple[str, ...] | None:
@@ -320,15 +340,18 @@ def _stale_base(
 ) -> bool:
     """Whether a local build was made on a base other than the trusted one.
 
-    A bundled release image is pinned by its own content ID, which already covers
-    every base layer, so only local builds carry this second condition.
+    The base is identified by its layers, which an unchanged rebuild reproduces
+    exactly, not by its image ID, which build attestations make differ on every
+    build. A bundled release image is pinned by its own content ID, which already
+    covers every base layer, so only local builds carry this second condition.
     """
     if base_kind is None or entry is None:
         return False
     if entry.get("origin", "local_build") != "local_build":
         return False
-    expected, _built_at = store.recorded(base_kind)
-    return expected is None or entry.get("base_image_id") != expected
+    base = store.entry(base_kind)
+    expected = base.get("layers") if base else None
+    return expected is None or entry.get("base_layers") != expected
 
 
 def verify(

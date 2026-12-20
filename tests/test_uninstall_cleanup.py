@@ -140,12 +140,12 @@ class UninstallCleanupTestCase(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             write_config(root)
-            record_store(root).record("base", "sha256:" + "f" * 64)
+            record_store(root).record("base", "sha256:" + "f" * 64, layers="sha256:" + "f" * 64)
             record_store(root).record(
-                "openvpn", TRUSTED_IMAGE, base_image_id="sha256:" + "f" * 64
+                "openvpn", TRUSTED_IMAGE, base_layers="sha256:" + "f" * 64
             )
             record_store(root).record(
-                "diagnostics", "sha256:" + "d" * 64, base_image_id="sha256:" + "f" * 64
+                "diagnostics", "sha256:" + "d" * 64, base_layers="sha256:" + "f" * 64
             )
             paths = ApplicationPaths(RuntimeEnvironment.CHECKOUT, root, root)
             runtime = RuntimeAdapter("docker", "docker", "docker-engine")

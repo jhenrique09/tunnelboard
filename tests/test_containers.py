@@ -30,8 +30,8 @@ TRUSTED_BASE = "sha256:" + "f" * 64
 def record_trusted_image(root: Path, kind: str) -> None:
     """Record a local build the way the build path does: on the recorded base."""
     store = record_store(root)
-    store.record("base", TRUSTED_BASE)
-    store.record(kind, TRUSTED_IMAGE, base_image_id=TRUSTED_BASE)
+    store.record("base", TRUSTED_BASE, layers=TRUSTED_BASE)
+    store.record(kind, TRUSTED_IMAGE, base_layers=TRUSTED_BASE)
 
 
 def inspection(state: dict, *, image: str = TRUSTED_IMAGE, project: str = "tunnelboard-alpha") -> str:
@@ -161,8 +161,8 @@ class ContainerServiceTestCase(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             settings, client = self.make_settings(temporary)
             store = record_store(Path(temporary))
-            store.record("base", "sha256:" + "e" * 64)
-            store.record(client.driver, TRUSTED_IMAGE, base_image_id=TRUSTED_BASE)
+            store.record("base", "sha256:" + "e" * 64, layers="sha256:" + "e" * 64)
+            store.record(client.driver, TRUSTED_IMAGE, base_layers=TRUSTED_BASE)
             runner = RecordingRunner()
             runtime = RuntimeAdapter("docker", "docker", "docker-engine")
             service = ContainerService(runner, lambda _preference: runtime)
