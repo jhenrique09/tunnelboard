@@ -509,6 +509,7 @@ class TunnelBoardApplication:
             stop=self._stop_group_member,
             restart=self._restart_group_member,
             cleanup=lambda settings, client: self.containers.stop(settings, client),
+            running=lambda settings, members: self._running_names(settings, members),
         )
         self._observation_lock = threading.RLock()
         self._status_condition = threading.Condition()
