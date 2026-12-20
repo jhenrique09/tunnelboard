@@ -1,0 +1,97 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tunnelboard.local/schema/routes-1.json",
+  "title": "TunnelBoard offered routes, contract version 1",
+  "description": "The bounded document returned by `tunnelboard-driver routes --json`: the networks routed through the tunnel interface inside the driver's own network namespace, after filtering. The command takes no arguments and no stdin. Lists are sorted by IP version, network address, and prefix length. Only a ready offer carries values and a fingerprint.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "contract_version",
+    "state",
+    "sha256",
+    "full_tunnel",
+    "truncated",
+    "count",
+    "networks",
+    "covered",
+    "pool",
+    "infrastructure"
+  ],
+  "properties": {
+    "contract_version": {
+      "const": "1"
+    },
+    "state": {
+      "enum": [
+        "settling",
+        "ready",
+        "unavailable"
+      ]
+    },
+    "sha256": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "SHA-256 of the canonical JSON {\"full_tunnel\", \"offered\", \"pool\"}, computed over the complete offer before containment collapse and truncation."
+    },
+    "full_tunnel": {
+      "type": "boolean",
+      "description": "The tunnel carries a default route (0.0.0.0/0, ::/0, or the two half-default routes). Never listed as an offered network."
+    },
+    "truncated": {
+      "type": "boolean",
+      "description": "A list was cut at its bound. The fingerprint still covers the complete offer."
+    },
+    "count": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Number of top-level offered networks after containment collapse, before truncation."
+    },
+    "networks": {
+      "type": "array",
+      "maxItems": 512,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/cidr"
+      },
+      "description": "Top-level offered networks after containment collapse."
+    },
+    "covered": {
+      "type": "array",
+      "maxItems": 512,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/cidr"
+      },
+      "description": "Offered networks contained in another offered network."
+    },
+    "pool": {
+      "type": "array",
+      "maxItems": 2,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/cidr"
+      },
+      "description": "The connected network of the tunnel's own address. Reported, never suggested by default."
+    },
+    "infrastructure": {
+      "type": "array",
+      "maxItems": 64,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/cidr"
+      },
+      "description": "Tunnel routes the driver declared, by exact match, as its own control plane. Diagnostic only."
+    }
+  },
+  "$defs": {
+    "cidr": {
+      "type": "string",
+      "maxLength": 43,
+      "pattern": "^[0-9a-f.:]+/[0-9]{1,3}$",
+      "description": "A canonical CIDR network with no host bits set."
+    }
+  }
+}

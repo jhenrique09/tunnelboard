@@ -11,6 +11,7 @@ application out of a privileged container.
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import json
 import re
 import tomllib
@@ -19,7 +20,9 @@ from pathlib import Path
 
 import tunnelboard  # noqa: F401  imports the contract source path in a bare checkout
 from tunnelboard_tunnel_contract import (
+    COMMAND_ROUTES,
     CONTRACT_VERSION,
+    MAX_OFFERED_NETWORKS,
     AuthMethod,
     Capabilities,
     Challenge,
@@ -29,7 +32,11 @@ from tunnelboard_tunnel_contract import (
     Endpoint,
     ErrorCode,
     Observation,
+    OfferedRoutesDocument,
+    OfferedRoutesState,
+    OfferedRoutesSummary,
     TunnelState,
+    offered_routes_fingerprint,
 )
 
 
@@ -189,6 +196,56 @@ class ObservationTest(unittest.TestCase):
     def test_error_codes_are_stable_identifiers(self):
         self.assertEqual(ErrorCode.TUNNEL_LOST.value, "tunnel_lost")
 
+    def test_an_observation_without_offered_routes_still_parses(self):
+        # Images built before route synchronization never send the field.
+        document = self.observation().to_dict()
+        self.assertNotIn("offered_routes", document)
+        self.assertIsNone(Observation.from_dict(document).offered_routes)
+
+    def test_offered_routes_round_trip_without_network_values(self):
+        summary = OfferedRoutesSummary(
+            OfferedRoutesState.READY, count=3, sha256="b" * 64
+        )
+        original = self.observation(offered_routes=summary)
+        document = original.to_dict()
+        self.assertEqual(
+            document["offered_routes"],
+            {
+                "state": "ready",
+                "count": 3,
+                "full_tunnel": False,
+                "truncated": False,
+                "sha256": "b" * 64,
+            },
+        )
+        self.assertEqual(Observation.from_dict(document), original)
+
+    def test_offered_routes_summary_is_validated_strictly(self):
+        valid = {
+            "state": "ready",
+            "count": 1,
+            "full_tunnel": False,
+            "truncated": False,
+            "sha256": "c" * 64,
+        }
+        for bad in (
+            {**valid, "state": "stable"},
+            {**valid, "count": -1},
+            {**valid, "count": True},
+            {**valid, "full_tunnel": "no"},
+            {**valid, "sha256": "C" * 64},
+            {**valid, "sha256": None},
+            {**valid, "networks": ["10.0.0.0/8"]},
+            {key: value for key, value in valid.items() if key != "truncated"},
+            {**valid, "state": "settling"},
+            {"state": "unavailable", "count": 2, "full_tunnel": False,
+             "truncated": False, "sha256": None},
+        ):
+            with self.subTest(bad=bad), self.assertRaises(ContractError):
+                Observation.from_dict(
+                    {**self.observation().to_dict(), "offered_routes": bad}
+                )
+
 
 class ChallengeTest(unittest.TestCase):
     def test_identifier_must_be_unpredictable_sized(self):
@@ -228,6 +285,148 @@ class ChallengeTest(unittest.TestCase):
             ChallengeResponse("a" * 22, {})
 
 
+def _networks(*values: str):
+    return tuple(ipaddress.ip_network(value) for value in values)
+
+
+class OfferedRoutesDocumentTest(unittest.TestCase):
+    def ready(self, **overrides) -> dict:
+        networks = _networks("10.20.0.0/16", "192.0.2.0/24")
+        covered = _networks("10.20.5.0/24")
+        pool = _networks("10.8.0.0/24")
+        document = {
+            "contract_version": CONTRACT_VERSION,
+            "state": "ready",
+            "sha256": offered_routes_fingerprint((*networks, *covered), pool, False),
+            "full_tunnel": False,
+            "truncated": False,
+            "count": 2,
+            "networks": ["10.20.0.0/16", "192.0.2.0/24"],
+            "covered": ["10.20.5.0/24"],
+            "pool": ["10.8.0.0/24"],
+            "infrastructure": [],
+        }
+        document.update(overrides)
+        return document
+
+    def test_round_trip(self):
+        document = self.ready()
+        parsed = OfferedRoutesDocument.from_dict(document)
+        self.assertEqual(parsed.to_dict(), document)
+        self.assertEqual(parsed.summary().count, 2)
+        self.assertEqual(parsed.summary().sha256, document["sha256"])
+
+    def test_the_fingerprint_is_canonical_and_order_independent(self):
+        first = offered_routes_fingerprint(
+            _networks("192.0.2.0/24", "10.0.0.0/8", "2001:db8::/32"), (), False
+        )
+        second = offered_routes_fingerprint(
+            _networks("2001:db8::/32", "10.0.0.0/8", "192.0.2.0/24"), (), False
+        )
+        self.assertEqual(first, second)
+        canonical = json.dumps(
+            {
+                "full_tunnel": False,
+                "offered": ["10.0.0.0/8", "192.0.2.0/24", "2001:db8::/32"],
+                "pool": [],
+            },
+            separators=(",", ":"),
+            sort_keys=True,
+        )
+        self.assertEqual(first, hashlib.sha256(canonical.encode()).hexdigest())
+        self.assertNotEqual(
+            first,
+            offered_routes_fingerprint(
+                _networks("192.0.2.0/24", "10.0.0.0/8", "2001:db8::/32"), (), True
+            ),
+        )
+
+    def test_a_settling_or_unavailable_document_carries_no_values(self):
+        for state in ("settling", "unavailable"):
+            empty = {
+                **self.ready(),
+                "state": state,
+                "sha256": None,
+                "count": 0,
+                "networks": [],
+                "covered": [],
+                "pool": [],
+            }
+            with self.subTest(state=state):
+                self.assertEqual(
+                    OfferedRoutesDocument.from_dict(empty).to_dict(), empty
+                )
+                with self.assertRaises(ContractError):
+                    OfferedRoutesDocument.from_dict({**self.ready(), "state": state})
+
+    def test_malformed_documents_are_rejected(self):
+        for name, bad in {
+            "extra field": {**self.ready(), "interface": "tun0"},
+            "missing field": {
+                key: value for key, value in self.ready().items() if key != "covered"
+            },
+            "foreign version": self.ready(contract_version="2"),
+            "unknown state": self.ready(state="stable"),
+            "host bits": self.ready(networks=["10.20.0.1/16", "192.0.2.0/24"]),
+            "bare address": self.ready(networks=["10.20.0.0", "192.0.2.0/24"]),
+            "loose spelling": self.ready(
+                networks=["10.20.0.0/16", "192.0.2.0/24"],
+                covered=["2001:0db8::/32"],
+            ),
+            "unsorted": self.ready(networks=["192.0.2.0/24", "10.20.0.0/16"]),
+            "duplicate": self.ready(networks=["10.20.0.0/16", "10.20.0.0/16"]),
+            "default route": self.ready(networks=["0.0.0.0/0"]),
+            "loopback": self.ready(networks=["127.0.0.0/8"]),
+            "link local": self.ready(networks=["169.254.0.0/16"]),
+            "multicast": self.ready(networks=["224.0.0.0/4"]),
+            "nested networks": self.ready(
+                networks=["10.0.0.0/8", "10.20.0.0/16"], covered=[]
+            ),
+            "orphan covered": self.ready(covered=["198.51.100.0/24"]),
+            "wrong count": self.ready(count=3),
+            "boolean count": self.ready(count=True),
+            "wrong digest": self.ready(sha256="d" * 64),
+            "uppercase digest": self.ready(sha256="D" * 64),
+            "no digest": self.ready(sha256=None),
+            "string flag": self.ready(full_tunnel="false"),
+            "too long": self.ready(networks=["x" * 44]),
+            "not a list": self.ready(networks="10.20.0.0/16"),
+            "too many pool": self.ready(
+                pool=["10.8.0.0/24", "10.9.0.0/24", "2001:db8:8::/64"]
+            ),
+        }.items():
+            with self.subTest(name), self.assertRaises(ContractError):
+                OfferedRoutesDocument.from_dict(bad)
+
+    def test_lists_are_bounded_and_truncation_is_explicit(self):
+        many = [str(ipaddress.ip_network(f"10.{n // 256}.{n % 256}.0/24"))
+                for n in range(MAX_OFFERED_NETWORKS + 1)]
+        with self.assertRaises(ContractError):
+            OfferedRoutesDocument.from_dict(
+                self.ready(networks=many, covered=[], count=len(many))
+            )
+        truncated = OfferedRoutesDocument.from_dict(
+            self.ready(
+                networks=many[:MAX_OFFERED_NETWORKS],
+                covered=[],
+                count=len(many),
+                truncated=True,
+                sha256="e" * 64,
+            )
+        )
+        self.assertTrue(truncated.summary().truncated)
+        self.assertEqual(truncated.summary().count, MAX_OFFERED_NETWORKS + 1)
+        with self.assertRaises(ContractError):
+            OfferedRoutesDocument.from_dict(
+                self.ready(
+                    networks=many[:MAX_OFFERED_NETWORKS],
+                    covered=[],
+                    count=len(many),
+                    truncated=False,
+                )
+            )
+
+
 class SchemaTest(unittest.TestCase):
     """The published schemas and the dataclasses must not drift apart."""
 
@@ -251,8 +450,9 @@ class SchemaTest(unittest.TestCase):
 
     def test_observation_schema_covers_every_state_and_error_code(self):
         schema = self.schema("observation")
+        # `offered_routes` is optional and omitted when absent; it has its own test.
         self.assertEqual(
-            sorted(schema["properties"]),
+            sorted(set(schema["properties"]) - {"offered_routes"}),
             sorted(Observation(TunnelState.STARTING, "openvpn", "customer-a").to_dict()),
         )
         self.assertEqual(
@@ -268,6 +468,45 @@ class SchemaTest(unittest.TestCase):
             sorted(schema["properties"]["challenge"]["properties"]),
             sorted(challenge),
         )
+
+    def test_observation_schema_describes_the_offered_routes_summary(self):
+        schema = self.schema("observation")
+        emitted = Observation(
+            TunnelState.CONNECTED,
+            "openvpn",
+            "customer-a",
+            offered_routes=OfferedRoutesSummary(OfferedRoutesState.SETTLING),
+        ).to_dict()
+        self.assertEqual(sorted(schema["properties"]), sorted(emitted))
+        offered = schema["properties"]["offered_routes"]
+        self.assertFalse(offered["additionalProperties"])
+        self.assertEqual(sorted(offered["properties"]), sorted(emitted["offered_routes"]))
+        self.assertEqual(sorted(offered["required"]), sorted(emitted["offered_routes"]))
+        self.assertNotIn("offered_routes", schema["required"])
+        self.assertEqual(
+            sorted(offered["properties"]["state"]["enum"]),
+            sorted(state.value for state in OfferedRoutesState),
+        )
+
+    def test_routes_schema_matches_the_emitted_document(self):
+        schema = self.schema("routes")
+        emitted = OfferedRoutesDocument(OfferedRoutesState.UNAVAILABLE).to_dict()
+        self.assertEqual(sorted(schema["properties"]), sorted(emitted))
+        self.assertEqual(sorted(schema["required"]), sorted(emitted))
+        self.assertFalse(schema["additionalProperties"])
+        self.assertEqual(schema["properties"]["contract_version"]["const"], CONTRACT_VERSION)
+        self.assertEqual(
+            sorted(schema["properties"]["state"]["enum"]),
+            sorted(state.value for state in OfferedRoutesState),
+        )
+        self.assertEqual(schema["properties"]["networks"]["maxItems"], MAX_OFFERED_NETWORKS)
+        self.assertEqual(schema["properties"]["covered"]["maxItems"], MAX_OFFERED_NETWORKS)
+        self.assertEqual(schema["properties"]["pool"]["maxItems"], 2)
+        self.assertEqual(schema["properties"]["infrastructure"]["maxItems"], 64)
+        self.assertEqual(schema["$defs"]["cidr"]["maxLength"], 43)
+        longest = "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff/128"
+        self.assertEqual(len(longest), 43)
+        self.assertEqual(COMMAND_ROUTES, "routes")
 
     def test_driver_config_schema_matches_the_emitted_document(self):
         schema = self.schema("driver-config")

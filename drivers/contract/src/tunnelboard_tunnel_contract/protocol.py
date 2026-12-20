@@ -14,6 +14,7 @@ from collections.abc import Sequence
 from typing import Protocol, runtime_checkable
 
 from .models import (
+    MAX_OFFERED_NETWORKS,  # noqa: F401  the routes command's list bound
     Capabilities,
     Challenge,
     ChallengeResponse,
@@ -35,6 +36,9 @@ COMMAND_HEALTH = "health"
 COMMAND_AUTH_SUBMIT = "auth-submit"
 COMMAND_AUTH_CANCEL = "auth-cancel"
 COMMAND_STOP = "stop"
+# Prints the bounded `routes-1.json` document. It takes no arguments and no stdin;
+# the host runs it only when the observation reports a new ready fingerprint.
+COMMAND_ROUTES = "routes"
 
 # `health` is also the container HEALTHCHECK, so its exit codes are part of the
 # contract rather than an implementation detail.

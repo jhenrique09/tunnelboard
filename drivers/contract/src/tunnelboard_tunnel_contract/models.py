@@ -10,6 +10,7 @@ versioned wire format: changing a field is a contract change for every image.
 
 from __future__ import annotations
 
+import hashlib
 import ipaddress
 import json
 import math
@@ -40,6 +41,13 @@ MAX_MESSAGE_CODE_LENGTH = 96
 MAX_MESSAGE_ARGUMENTS = 8
 MAX_MESSAGE_ARGUMENT_STRING_LENGTH = 80
 MAX_MESSAGE_PAYLOAD_BYTES = 1024
+
+# Bounds of the `routes --json` document (`routes-1.json`). The fingerprint always
+# covers the complete offer, so a truncated list still changes when the offer does.
+MAX_OFFERED_NETWORKS = 512
+MAX_POOL_NETWORKS = 2
+MAX_INFRASTRUCTURE_NETWORKS = 64
+MAX_CIDR_LENGTH = 43
 
 
 class ContractError(ValueError):
@@ -114,6 +122,350 @@ class ErrorCode(str, Enum):
     VENDOR_PROCESS_FAILED = "vendor_process_failed"
     UNSUPPORTED_PROFILE = "unsupported_profile"
     INTERNAL = "internal"
+
+
+class OfferedRoutesState(str, Enum):
+    """Whether the networks offered through the tunnel can be compared yet.
+
+    Only a `ready` offer carries a fingerprint. `settling` covers the window in
+    which a gateway is still installing routes, or a reconnect has briefly emptied
+    them; `unavailable` means the driver is not running a tunnel or cannot read its
+    own routing table.
+    """
+
+    SETTLING = "settling"
+    READY = "ready"
+    UNAVAILABLE = "unavailable"
+
+
+Network = ipaddress.IPv4Network | ipaddress.IPv6Network
+
+
+def network_sort_key(network: Network) -> tuple[int, int, int]:
+    """The one canonical order of networks: version, address, prefix length."""
+    return (network.version, int(network.network_address), network.prefixlen)
+
+
+def offered_routes_fingerprint(
+    offered: Sequence[Network], pool: Sequence[Network], full_tunnel: bool
+) -> str:
+    """SHA-256 of the canonical offer, computed before collapse and truncation.
+
+    The agent and the host compute it identically, so a document whose lists are
+    complete can be checked against the fingerprint it claims.
+    """
+    document = {
+        "full_tunnel": bool(full_tunnel),
+        "offered": [str(item) for item in sorted(set(offered), key=network_sort_key)],
+        "pool": [str(item) for item in sorted(set(pool), key=network_sort_key)],
+    }
+    canonical = json.dumps(document, separators=(",", ":"), sort_keys=True)
+    return hashlib.sha256(canonical.encode("ascii")).hexdigest()
+
+
+def _require_bool(value: Any, label: str) -> bool:
+    if not isinstance(value, bool):
+        raise ContractError(f"{label} must be a boolean")
+    return value
+
+
+def _require_count(value: Any, label: str) -> int:
+    if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+        raise ContractError(f"{label} must be a non-negative integer")
+    return value
+
+
+def _require_offered_state(value: Any, label: str) -> OfferedRoutesState:
+    try:
+        return OfferedRoutesState(value)
+    except ValueError as error:
+        raise ContractError(f"{label} is not a known state: {value!r}") from error
+
+
+def _require_digest(value: Any, label: str) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str) or not SHA256_DIGEST_RE.fullmatch(value):
+        raise ContractError(f"{label} must be a lowercase SHA-256 hex digest")
+    return value
+
+
+def _require_network(value: Any, label: str) -> Network:
+    """Parse one canonical CIDR string; host bits and loose spellings are refused."""
+    if isinstance(value, (ipaddress.IPv4Network, ipaddress.IPv6Network)):
+        return value
+    if not isinstance(value, str) or not value or len(value) > MAX_CIDR_LENGTH:
+        raise ContractError(f"{label} must be a CIDR string")
+    if "/" not in value:
+        raise ContractError(f"{label} must carry a prefix length")
+    try:
+        network = ipaddress.ip_network(value, strict=True)
+    except ValueError as error:
+        raise ContractError(f"{label} is not a valid network") from error
+    if str(network) != value:
+        raise ContractError(f"{label} is not in canonical form")
+    return network
+
+
+def _require_network_list(
+    value: Any, label: str, limit: int, *, routable: bool = False
+) -> tuple[Network, ...]:
+    if isinstance(value, tuple):
+        value = list(value)
+    if not isinstance(value, list):
+        raise ContractError(f"{label} must be an array")
+    if len(value) > limit:
+        raise ContractError(f"{label} has more than {limit} entries")
+    networks = tuple(
+        _require_network(item, f"{label}[{offset}]") for offset, item in enumerate(value)
+    )
+    keys = [network_sort_key(network) for network in networks]
+    if keys != sorted(set(keys)):
+        raise ContractError(f"{label} must be sorted and free of duplicates")
+    for offset, network in enumerate(networks):
+        if network.prefixlen == 0:
+            raise ContractError(f"{label}[{offset}] is a default route")
+        if routable and (
+            network.network_address.is_unspecified
+            or network.is_loopback
+            or network.is_link_local
+            or network.is_multicast
+        ):
+            raise ContractError(f"{label}[{offset}] is not a routable network")
+    return networks
+
+
+@dataclass(frozen=True)
+class OfferedRoutesSummary:
+    """The observation's view of the offer: a fingerprint, never a network value.
+
+    The observation reaches operation records and the UI status stream, so it
+    carries counts and a hash only. The networks themselves travel exclusively in
+    the `routes --json` document, fetched when the fingerprint is new.
+    """
+
+    state: OfferedRoutesState
+    count: int = 0
+    full_tunnel: bool = False
+    truncated: bool = False
+    sha256: str | None = None
+
+    def __post_init__(self) -> None:
+        label = "offered_routes"
+        object.__setattr__(
+            self, "state", _require_offered_state(self.state, f"{label}.state")
+        )
+        _require_count(self.count, f"{label}.count")
+        _require_bool(self.full_tunnel, f"{label}.full_tunnel")
+        _require_bool(self.truncated, f"{label}.truncated")
+        _require_digest(self.sha256, f"{label}.sha256")
+        _require_state_consistency(
+            label,
+            self.state,
+            self.sha256,
+            count=self.count,
+            full_tunnel=self.full_tunnel,
+            truncated=self.truncated,
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "state": self.state.value,
+            "count": self.count,
+            "full_tunnel": self.full_tunnel,
+            "truncated": self.truncated,
+            "sha256": self.sha256,
+        }
+
+    @classmethod
+    def from_dict(
+        cls, payload: Any, label: str = "offered_routes"
+    ) -> "OfferedRoutesSummary":
+        data = _require_mapping(payload, label)
+        expected = {"state", "count", "full_tunnel", "truncated", "sha256"}
+        if set(data) != expected:
+            raise ContractError(f"{label} must contain exactly {sorted(expected)}")
+        return cls(
+            state=_require_offered_state(data["state"], f"{label}.state"),
+            count=_require_count(data["count"], f"{label}.count"),
+            full_tunnel=_require_bool(data["full_tunnel"], f"{label}.full_tunnel"),
+            truncated=_require_bool(data["truncated"], f"{label}.truncated"),
+            sha256=_require_digest(data["sha256"], f"{label}.sha256"),
+        )
+
+
+def _require_state_consistency(
+    label: str,
+    state: OfferedRoutesState,
+    sha256: str | None,
+    *,
+    count: int,
+    full_tunnel: bool,
+    truncated: bool,
+    lists_empty: bool = True,
+) -> None:
+    """Only a ready offer has values; anything else is an explicit absence."""
+    if state is OfferedRoutesState.READY:
+        if sha256 is None:
+            raise ContractError(f"{label}.sha256 is required when the offer is ready")
+        return
+    if sha256 is not None:
+        raise ContractError(f"{label}.sha256 must be null unless the offer is ready")
+    if count or full_tunnel or truncated or not lists_empty:
+        raise ContractError(f"{label} carries values only when the offer is ready")
+
+
+@dataclass(frozen=True)
+class OfferedRoutesDocument:
+    """The bounded `routes --json` document, validated as `routes-1.json`.
+
+    `networks` holds the top-level offered networks after containment collapse,
+    `covered` the offered networks contained in one of them, `pool` the tunnel's
+    own address pool, and `infrastructure` the routes the driver declared as its
+    own control plane. `count` is the number of top-level networks before
+    truncation, and the fingerprint covers the complete offer.
+    """
+
+    state: OfferedRoutesState
+    sha256: str | None = None
+    full_tunnel: bool = False
+    truncated: bool = False
+    count: int = 0
+    networks: tuple[Network, ...] = ()
+    covered: tuple[Network, ...] = ()
+    pool: tuple[Network, ...] = ()
+    infrastructure: tuple[Network, ...] = ()
+    contract_version: str = CONTRACT_VERSION
+
+    def __post_init__(self) -> None:
+        label = "routes"
+        _require_version(self.contract_version, f"{label}.contract_version")
+        object.__setattr__(
+            self, "state", _require_offered_state(self.state, f"{label}.state")
+        )
+        _require_digest(self.sha256, f"{label}.sha256")
+        _require_bool(self.full_tunnel, f"{label}.full_tunnel")
+        _require_bool(self.truncated, f"{label}.truncated")
+        _require_count(self.count, f"{label}.count")
+        for name, limit, routable in (
+            ("networks", MAX_OFFERED_NETWORKS, True),
+            ("covered", MAX_OFFERED_NETWORKS, True),
+            ("pool", MAX_POOL_NETWORKS, False),
+            ("infrastructure", MAX_INFRASTRUCTURE_NETWORKS, False),
+        ):
+            object.__setattr__(
+                self,
+                name,
+                _require_network_list(
+                    getattr(self, name), f"{label}.{name}", limit, routable=routable
+                ),
+            )
+        _require_state_consistency(
+            label,
+            self.state,
+            self.sha256,
+            count=self.count,
+            full_tunnel=self.full_tunnel,
+            truncated=self.truncated,
+            lists_empty=not (
+                self.networks or self.covered or self.pool or self.infrastructure
+            ),
+        )
+        if self.count < len(self.networks):
+            raise ContractError(f"{label}.count is smaller than the network list")
+        if self.truncated:
+            return
+        if self.count != len(self.networks):
+            raise ContractError(f"{label}.count differs from an untruncated network list")
+        for offset, network in enumerate(self.networks):
+            if any(
+                network != other
+                and network.version == other.version
+                and network.subnet_of(other)  # type: ignore[arg-type]
+                for other in self.networks
+            ):
+                raise ContractError(
+                    f"{label}.networks[{offset}] is contained in another network"
+                )
+        for offset, network in enumerate(self.covered):
+            if not any(
+                network != other
+                and network.version == other.version
+                and network.subnet_of(other)  # type: ignore[arg-type]
+                for other in self.networks
+            ):
+                raise ContractError(
+                    f"{label}.covered[{offset}] is not contained in an offered network"
+                )
+        if self.state is OfferedRoutesState.READY:
+            expected = offered_routes_fingerprint(
+                (*self.networks, *self.covered), self.pool, self.full_tunnel
+            )
+            if expected != self.sha256:
+                raise ContractError(f"{label}.sha256 does not match the offered networks")
+
+    def summary(self) -> OfferedRoutesSummary:
+        return OfferedRoutesSummary(
+            state=self.state,
+            count=self.count,
+            full_tunnel=self.full_tunnel,
+            truncated=self.truncated,
+            sha256=self.sha256,
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "contract_version": self.contract_version,
+            "state": self.state.value,
+            "sha256": self.sha256,
+            "full_tunnel": self.full_tunnel,
+            "truncated": self.truncated,
+            "count": self.count,
+            "networks": [str(item) for item in self.networks],
+            "covered": [str(item) for item in self.covered],
+            "pool": [str(item) for item in self.pool],
+            "infrastructure": [str(item) for item in self.infrastructure],
+        }
+
+    @classmethod
+    def from_dict(cls, payload: Any, label: str = "routes") -> "OfferedRoutesDocument":
+        data = _require_mapping(payload, label)
+        expected = {
+            "contract_version",
+            "state",
+            "sha256",
+            "full_tunnel",
+            "truncated",
+            "count",
+            "networks",
+            "covered",
+            "pool",
+            "infrastructure",
+        }
+        if set(data) != expected:
+            raise ContractError(f"{label} must contain exactly {sorted(expected)}")
+        return cls(
+            contract_version=_require_version(
+                data["contract_version"], f"{label}.contract_version"
+            ),
+            state=_require_offered_state(data["state"], f"{label}.state"),
+            sha256=_require_digest(data["sha256"], f"{label}.sha256"),
+            full_tunnel=_require_bool(data["full_tunnel"], f"{label}.full_tunnel"),
+            truncated=_require_bool(data["truncated"], f"{label}.truncated"),
+            count=_require_count(data["count"], f"{label}.count"),
+            networks=_require_network_list(
+                data["networks"], f"{label}.networks", MAX_OFFERED_NETWORKS, routable=True
+            ),
+            covered=_require_network_list(
+                data["covered"], f"{label}.covered", MAX_OFFERED_NETWORKS, routable=True
+            ),
+            pool=_require_network_list(data["pool"], f"{label}.pool", MAX_POOL_NETWORKS),
+            infrastructure=_require_network_list(
+                data["infrastructure"],
+                f"{label}.infrastructure",
+                MAX_INFRASTRUCTURE_NETWORKS,
+            ),
+        )
 
 
 def _require_mapping(value: Any, label: str) -> dict[str, Any]:
@@ -533,10 +885,17 @@ class Observation:
     message_arguments: Mapping[str, Any] = field(default_factory=dict)
     challenge: Challenge | None = None
     gateway_certificate_sha256: str | None = None
+    # Absent in images older than route synchronization; the host then reports the
+    # check as unavailable for that connection rather than as an error.
+    offered_routes: OfferedRoutesSummary | None = None
     contract_version: str = CONTRACT_VERSION
 
     def __post_init__(self) -> None:
         _require_message_code(self.message_code, "observation.message_code")
+        if self.offered_routes is not None and not isinstance(
+            self.offered_routes, OfferedRoutesSummary
+        ):
+            raise ContractError("observation.offered_routes has an invalid value")
         object.__setattr__(
             self,
             "message_arguments",
@@ -559,7 +918,7 @@ class Observation:
         )
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        document: dict[str, Any] = {
             "contract_version": self.contract_version,
             "state": self.state.value,
             "kind": self.kind,
@@ -577,6 +936,9 @@ class Observation:
             "gateway_certificate_sha256": self.gateway_certificate_sha256,
             "healthy": self.healthy,
         }
+        if self.offered_routes is not None:
+            document["offered_routes"] = self.offered_routes.to_dict()
+        return document
 
     @classmethod
     def from_dict(cls, payload: Any, label: str = "observation") -> "Observation":
@@ -598,6 +960,7 @@ class Observation:
             "challenge",
             "gateway_certificate_sha256",
             "healthy",
+            "offered_routes",
         }
         if set(data) - allowed_fields:
             raise ContractError(f"{label} contains unsupported fields")
@@ -641,6 +1004,13 @@ class Observation:
                     SHA256_DIGEST_RE,
                 )
                 if data.get("gateway_certificate_sha256") is not None
+                else None
+            ),
+            offered_routes=(
+                OfferedRoutesSummary.from_dict(
+                    data["offered_routes"], f"{label}.offered_routes"
+                )
+                if data.get("offered_routes") is not None
                 else None
             ),
             contract_version=_require_version(
