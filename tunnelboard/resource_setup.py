@@ -42,6 +42,7 @@ class FirstResourcePreview:
     destination: DestinationSpec | None
     internal_dns: str | None
     changed_fields: tuple[str, ...]
+    removed_fields: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -52,6 +53,7 @@ class FirstResourcePreview:
             "destination": self.destination.to_dict() if self.destination else None,
             "internal_dns": self.internal_dns,
             "changed_fields": list(self.changed_fields),
+            "removed_fields": list(self.removed_fields),
             "testable": self.destination is not None and self.destination.port is not None,
         }
 
@@ -159,7 +161,7 @@ class FirstResourceSetupService:
             document, target, route.kind, route.value, route.end, route.alias
         )
         destination = self._destination(request)
-        internal_dns = self._internal_dns(request.internal_dns)
+        requested_dns = self._internal_dns(request.internal_dns)
         if request.service is not None:
             self.favorite_services.preview(target, request.service.to_dict())
         parsed_owner = next(
@@ -167,16 +169,25 @@ class FirstResourceSetupService:
             for client in parse_clients(document.get("clients", []))
             if client.name == target
         )
+        internal_dns = (
+            parsed_owner.internal_dns if request.internal_dns is None else requested_dns
+        )
         existing_routes = set(client_routes(parsed_owner))
         changed = []
+        removed = []
         if any(route not in existing_routes for route in preview.routes) or preview.conflicts:
             changed.append("routes")
-        if request.internal_dns is not None and parsed_owner.internal_dns != internal_dns:
+        if parsed_owner.internal_dns != internal_dns:
             changed.append("internal_dns")
+            if internal_dns is None:
+                removed.append("internal_dns")
         current_setup = setup_metadata(document, target)
         current_destination = current_setup.get("destination") if current_setup else None
         if destination is not None and current_destination != destination.to_dict():
             changed.append("setup_destination")
+        elif destination is None and current_setup is not None:
+            changed.append("setup_destination")
+            removed.append("setup_destination")
         if request.service is not None:
             changed.append("services")
         result = FirstResourcePreview(
@@ -187,6 +198,7 @@ class FirstResourceSetupService:
             destination,
             internal_dns,
             tuple(changed),
+            tuple(removed),
         )
         return result.to_dict()
 
@@ -239,10 +251,12 @@ class FirstResourceSetupService:
             RouteService._add_owned_routes(
                 owner, target, route.kind, requested, route.alias
             )
-            if internal_dns is None:
-                owner.pop("internal_dns", None)
-            else:
-                owner["internal_dns"] = internal_dns
+            # None leaves the saved resolver unchanged; an empty value clears it.
+            if request.internal_dns is not None:
+                if internal_dns is None:
+                    owner.pop("internal_dns", None)
+                else:
+                    owner["internal_dns"] = internal_dns
             if destination is None:
                 owner.pop("resource_setup", None)
             else:
@@ -279,7 +293,7 @@ class FirstResourceSetupService:
             "removed": changes["removed"],
             "transfers": acknowledged_transfers or changes["transfers"],
             "destination": destination.to_dict() if destination else None,
-            "internal_dns": internal_dns,
+            "internal_dns": updated_owner.internal_dns,
             "service": (
                 service_to_dict(
                     saved_service,
@@ -297,6 +311,11 @@ class FirstResourceSetupService:
 
     @staticmethod
     def _internal_dns(value: str | None) -> str | None:
+        """Normalize a requested resolver; ``None`` and blank both yield ``None``.
+
+        Callers distinguish the two through the raw request value: ``None`` keeps
+        the saved resolver and a blank string clears it.
+        """
         if value is None or not value.strip():
             return None
         try:
