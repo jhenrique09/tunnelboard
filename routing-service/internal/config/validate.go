@@ -895,6 +895,9 @@ func validateRoute(value any, outbounds validatedOutbounds, dnsTags map[string]b
 			return none, nil, invalid("route address override is not owned by its SOCKS outbound")
 		}
 	}
+	if err := validateDisjointDestinations(destinations); err != nil {
+		return none, nil, err
+	}
 	all := routedDestinations{}
 	for _, prefixes := range routed {
 		all.prefixes = append(all.prefixes, prefixes...)
@@ -903,6 +906,64 @@ func validateRoute(value any, outbounds validatedOutbounds, dnsTags map[string]b
 		all.overrides = append(all.overrides, item.address)
 	}
 	return all, destinations, nil
+}
+
+// validateDisjointDestinations refuses a destination that two parkable selectors
+// both route. The page maps a parked request back to exactly one connection, so an
+// overlap would make that mapping depend on map iteration order. The application
+// already rejects such overlaps; this keeps the privileged side independent of it.
+func validateDisjointDestinations(destinations map[string]Destinations) error {
+	selectors := make([]string, 0, len(destinations))
+	for selector := range destinations {
+		selectors = append(selectors, selector)
+	}
+	sort.Strings(selectors)
+	for index, first := range selectors {
+		for _, second := range selectors[index+1:] {
+			if destinationsOverlap(destinations[first], destinations[second]) {
+				return invalid(fmt.Sprintf("selectors %s and %s route the same destination", first, second))
+			}
+		}
+	}
+	return nil
+}
+
+func destinationsOverlap(first, second Destinations) bool {
+	for _, name := range first.Domains {
+		if second.ContainsDomain(name) {
+			return true
+		}
+	}
+	for _, name := range second.Domains {
+		if first.ContainsDomain(name) {
+			return true
+		}
+	}
+	for _, left := range first.Suffixes {
+		for _, right := range second.Suffixes {
+			if left == right || strings.HasSuffix(left, right) || strings.HasSuffix(right, left) {
+				return true
+			}
+		}
+	}
+	for _, left := range first.Prefixes {
+		for _, right := range second.Prefixes {
+			if left.Overlaps(right) {
+				return true
+			}
+		}
+	}
+	for _, address := range first.Addresses {
+		if second.ContainsAddress(address) {
+			return true
+		}
+	}
+	for _, address := range second.Addresses {
+		if first.ContainsAddress(address) {
+			return true
+		}
+	}
+	return false
 }
 
 func validateExperimental(value any) (string, error) {
