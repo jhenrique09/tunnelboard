@@ -29,7 +29,12 @@
         "properties": {
           "address": { "type": "string", "minLength": 2, "maxLength": 45 },
           "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
-          "protocol": { "enum": ["tcp", "udp"], "default": "tcp" }
+          "protocol": { "enum": ["tcp", "udp"], "default": "tcp" },
+          "role": {
+            "enum": ["gateway", "identity"],
+            "default": "gateway",
+            "description": "What the endpoint is for. Every endpoint is a kill-switch hole either way. A gateway carries the tunnel; an identity endpoint is a sign-in service the driver calls itself, connecting to these addresses while it keeps the real host name for TLS. Added within contract version 1: absent means gateway, and an older agent ignores it."
+          }
         }
       }
     },

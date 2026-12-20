@@ -20,6 +20,9 @@ from pathlib import Path
 import tunnelboard  # noqa: F401  imports the contract source path in a bare checkout
 from tunnelboard_tunnel_contract import (
     CONTRACT_VERSION,
+    ENDPOINT_ROLE_GATEWAY,
+    ENDPOINT_ROLE_IDENTITY,
+    ENDPOINT_ROLES,
     AuthMethod,
     Capabilities,
     Challenge,
@@ -103,6 +106,34 @@ class DriverConfigTest(unittest.TestCase):
     def test_round_trip(self):
         original = self.config(internal_probe=("10.0.0.5", 53))
         self.assertEqual(DriverConfig.from_dict(original.to_dict()), original)
+
+    def test_an_endpoint_role_round_trips_and_defaults_to_gateway(self):
+        identity = Endpoint("203.0.113.8", 443, "tcp", ENDPOINT_ROLE_IDENTITY)
+        original = self.config(endpoints=(Endpoint("203.0.113.10", 443), identity))
+        document = original.to_dict()
+        self.assertEqual(
+            [item["role"] for item in document["endpoints"]],
+            [ENDPOINT_ROLE_GATEWAY, ENDPOINT_ROLE_IDENTITY],
+        )
+        self.assertEqual(DriverConfig.from_dict(document), original)
+        self.assertEqual(ENDPOINT_ROLES, {"gateway", "identity"})
+
+    def test_a_document_from_an_older_host_reads_every_endpoint_as_a_gateway(self):
+        # The role was added within contract version 1: its absence is today's
+        # meaning, not an error.
+        document = self.config().to_dict()
+        for item in document["endpoints"]:
+            del item["role"]
+        parsed = DriverConfig.from_dict(document)
+        self.assertEqual(parsed.endpoints[0].role, ENDPOINT_ROLE_GATEWAY)
+
+    def test_an_unknown_endpoint_role_is_refused(self):
+        with self.assertRaises(ContractError):
+            Endpoint("203.0.113.8", 443, "tcp", "proxy")
+        document = self.config().to_dict()
+        document["endpoints"][0]["role"] = "proxy"
+        with self.assertRaises(ContractError):
+            DriverConfig.from_dict(document)
 
     def test_endpoints_must_be_literal_addresses(self):
         # The firewall is installed before any name can be resolved, so a hostname
@@ -293,6 +324,14 @@ class SchemaTest(unittest.TestCase):
             "openvpn", "customer-a", AuthMethod.PASSWORD
         ).to_dict()
         self.assertEqual(sorted(schema["properties"]), sorted(emitted))
+        endpoint = schema["properties"]["endpoints"]["items"]
+        self.assertEqual(
+            sorted(endpoint["properties"]),
+            sorted(Endpoint("192.0.2.10", 443).to_dict()),
+        )
+        self.assertEqual(sorted(endpoint["properties"]["role"]["enum"]), sorted(ENDPOINT_ROLES))
+        # Optional, so a document from a host older than the field still validates.
+        self.assertNotIn("role", endpoint["required"])
 
     def test_fully_populated_documents_validate_against_their_schemas(self):
         # Owner decision D11: the published schemas stay the contract's
@@ -318,6 +357,7 @@ class SchemaTest(unittest.TestCase):
                 endpoints=(
                     Endpoint("192.0.2.10", 443),
                     Endpoint("2001:db8::10", 1194, "udp"),
+                    Endpoint("192.0.2.20", 443, "tcp", ENDPOINT_ROLE_IDENTITY),
                 ),
                 options={"gateway": "vpn.example.com"},
                 internal_probe=("intranet.example.com", 443),

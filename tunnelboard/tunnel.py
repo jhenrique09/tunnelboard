@@ -28,6 +28,8 @@ from tunnelboard_tunnel_contract import (
     COMMAND_STATUS,
     COMMAND_STOP,
     DRIVER_ENTRYPOINT,
+    ENDPOINT_ROLE_GATEWAY,
+    ENDPOINT_ROLE_IDENTITY,
     AuthMethod,
     ContractError,
     Endpoint,
@@ -53,6 +55,7 @@ from .endpoints import (
     endpoint_port,
     profile_endpoints,
     profile_gateways,
+    profile_transport_endpoints,
     url_host,
 )
 from .errors import TunnelBoardError
@@ -140,15 +143,24 @@ def resolve_endpoints(
     hole, which is a wider policy than it should ever run with.
 
     Where the endpoint is read from is declared by the driver's profile format, not
-    decided by its name here.
+    decided by its name here. An endpoint the profile names that does not carry the
+    tunnel, such as Azure's Entra token service, is marked with the identity role,
+    so the driver reaches it through exactly the addresses approved here instead of
+    resolving its name again behind a kill switch that only knows these.
     """
     descriptor = client.descriptor
     endpoints: list[Endpoint] = []
     if descriptor.needs_profile and client.config:
         profile = settings.source.parent / "clients" / client.name / client.config
+        transport = set(profile_transport_endpoints(descriptor, profile))
         for host, port, protocol in profile_gateways(descriptor, profile):
+            role = (
+                ENDPOINT_ROLE_GATEWAY
+                if (host, port, protocol) in transport
+                else ENDPOINT_ROLE_IDENTITY
+            )
             for address in _addresses(host, resolver):
-                endpoints.append(Endpoint(address, port, protocol))
+                endpoints.append(Endpoint(address, port, protocol, role))
     else:
         host, port, protocol = configured_endpoint(
             descriptor, client.driver_options
