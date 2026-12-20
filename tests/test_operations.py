@@ -15,6 +15,65 @@ from tunnelboard.operations import OperationExecutor, OperationStore
 
 
 class OperationTestCase(unittest.TestCase):
+    def wait_settled(self, store, operation_id):
+        deadline = time.monotonic() + 2
+        record = store.get(operation_id)
+        while record.status not in {"succeeded", "failed"} and time.monotonic() < deadline:
+            time.sleep(0.01)
+            record = store.get(operation_id)
+        return record
+
+    def test_shutdown_settles_queued_work_and_refuses_new_work(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            store = OperationStore(Path(temporary) / "operations.sqlite3")
+            executor = OperationExecutor(store, max_workers=1)
+            release = threading.Event()
+            running = executor.submit("slow", lambda _update: (release.wait(5), {})[1])
+            queued = executor.submit("queued", lambda _update: {})
+            executor.shutdown()
+            with self.assertRaisesRegex(TunnelBoardError, "shutting down"):
+                executor.submit("late", lambda _update: {})
+            release.set()
+            self.assertEqual(self.wait_settled(store, running.id).status, "succeeded")
+            record = self.wait_settled(store, queued.id)
+            self.assertEqual(record.status, "failed")
+            self.assertEqual(record.error_code, "operation.interrupted")
+            # Workers are daemon threads, so a pending wait never holds up an exit.
+            self.assertTrue(
+                all(
+                    thread.daemon
+                    for thread in threading.enumerate()
+                    if thread.name.startswith("tunnelboard-operation")
+                )
+            )
+
+    def test_a_result_that_cannot_be_stored_still_settles_the_operation(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            store = OperationStore(Path(temporary) / "operations.sqlite3")
+            executor = OperationExecutor(store, max_workers=1)
+            with redirect_stderr(io.StringIO()):
+                operation = executor.submit("odd", lambda _update: {"value": object()})
+                record = self.wait_settled(store, operation.id)
+            executor.shutdown()
+            self.assertEqual(record.status, "failed")
+
+    def test_settled_operations_are_pruned(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "operations.sqlite3"
+            store = OperationStore(path)
+            for _ in range(5):
+                record = store.create("old")
+                store.update(
+                    record.id,
+                    status="succeeded",
+                    step="complete",
+                    operator_message=message("operation.completed"),
+                )
+            pending = store.create("pending")
+            self.assertEqual(store.prune(keep=2), 3)
+            self.assertEqual(store.get(pending.id).status, "queued")
+            self.assertEqual(store.prune(retention_days=-1, keep=100), 2)
+
     def test_operation_progress_and_result_are_persisted(self):
         with tempfile.TemporaryDirectory() as temporary:
             store = OperationStore(Path(temporary) / "operations.sqlite3")

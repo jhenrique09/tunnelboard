@@ -895,7 +895,7 @@ class TunnelBoardApplicationTestCase(unittest.TestCase):
         self.assertEqual(activity, [True, False])
         release.set()
         deadline = time.monotonic() + 1
-        while time.monotonic() < deadline and self.executor._futures:
+        while time.monotonic() < deadline and self.executor.active():
             time.sleep(0.01)
         self.assertEqual(activity, [True, False])
 
