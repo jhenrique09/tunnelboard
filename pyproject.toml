@@ -87,7 +87,7 @@ desktop = [
   "backports.tarfile==1.2.0; python_version < '3.12'",
   "importlib-metadata==9.0.0; python_version < '3.12'",
   "zipp==4.1.2; python_version < '3.12'",
-  "Pillow==12.3.0",
+  "Pillow==13.0.0",
   "pystray==0.19.5",
   "pywebview @ git+https://github.com/r0x0r/pywebview.git@2949408f0028511acc4cdd219d6cd4f08283d2d2 ; sys_platform != 'linux'",
   "pywebview[gtk] @ git+https://github.com/r0x0r/pywebview.git@2949408f0028511acc4cdd219d6cd4f08283d2d2 ; sys_platform == 'linux'",
