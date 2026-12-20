@@ -105,7 +105,6 @@
 <article
   data-vpn-card
   class:selected
-  class:runtime-unavailable={!runtimeAvailable}
   oncontextmenu={(event) => {
     event.preventDefault();
     actions.select(vpn);
@@ -182,7 +181,6 @@
   article { position: relative; display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; row-gap: 0.75rem; min-height: 2.75rem; padding: 0.375rem 0.5rem 0.375rem 0.625rem; border-radius: 8px; background: transparent; }
   article:hover { background: var(--sunk); }
   article.selected { background: var(--card); box-shadow: 0 0 0 1px var(--line); }
-  article.runtime-unavailable { opacity: 0.58; }
   .selection { display: grid; min-width: 0; grid-column: 1 / -2; grid-template-columns: subgrid; align-items: center; min-height: 2rem; padding: 0; border: 0; color: var(--ink); background: transparent; text-align: left; }
   .identity { display: flex; min-width: 0; align-items: baseline; gap: 0.5rem; }
   /* The group and driver give way before the name does. */
