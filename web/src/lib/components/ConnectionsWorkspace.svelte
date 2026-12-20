@@ -64,6 +64,15 @@
   let searchInput = $state<HTMLInputElement>();
   const applePlatform = typeof navigator !== 'undefined' && isApplePlatform(navigator.platform || navigator.userAgent);
 
+  // The command palette asks for the search through the dashboard state, since
+  // this workspace may not be shown yet when it does.
+  $effect(() => {
+    if (!dashboard.searchFocusRequested || !searchInput) return;
+    dashboard.searchFocusRequested = false;
+    searchInput.focus();
+    searchInput.select();
+  });
+
   // `/` or the platform find shortcut focuses the search, unless a dialog is open.
   function searchShortcut(event: KeyboardEvent) {
     if (!searchInput || document.querySelector('[aria-modal="true"]')) return;

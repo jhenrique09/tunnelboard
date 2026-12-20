@@ -56,6 +56,8 @@ export class DashboardState {
   activeTab = $state<WorkspaceTab>('connections');
   focusedVpnId = $state('');
   searchQuery = $state('');
+  /** Set to ask the connections workspace to focus its search field once it is shown. */
+  searchFocusRequested = $state(false);
   statusFilter = $state<StatusFilter>('all');
   collapsedOrganizationGroups = $state<Record<string, boolean>>({});
   organizationBusy = $state(false);

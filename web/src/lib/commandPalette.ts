@@ -1,0 +1,89 @@
+// SPDX-FileCopyrightText: 2026 José Henrique
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import type { VpnSummary } from '#lib/api/types.ts';
+import type { ConnectionActions } from '#lib/connectionActions.ts';
+import { connectionCommands, type ConnectionCommandId } from '#lib/connectionCommands.ts';
+import type { LifecycleAvailability } from '#lib/lifecycleAction.ts';
+import type { ShortcutKey } from '#lib/searchShortcut.ts';
+
+/**
+ * The command palette (owner decision I2): navigation targets, search focus,
+ * and for each connection the commands its row menu would enable right now.
+ *
+ * Every connection command comes from `connectionCommands`, the row menu's own
+ * list, so the palette can never offer what the row would disable.
+ */
+
+export interface PaletteNavigation {
+  id: string;
+  label: string;
+  run(): void;
+}
+
+export interface PaletteEntry {
+  id: string;
+  label: string;
+  /** The connection the entry acts on; navigation entries have none. */
+  vpn?: VpnSummary;
+  command?: ConnectionCommandId | 'details';
+  run(): void;
+}
+
+export interface PaletteSection {
+  /** Navigation, or the connection's name. */
+  key: string;
+  label: string;
+  entries: PaletteEntry[];
+}
+
+export interface PaletteInput {
+  vpns: VpnSummary[];
+  navigation: PaletteNavigation[];
+  navigationLabel: string;
+  detailsLabel: string;
+  availability(vpn: VpnSummary): LifecycleAvailability;
+  actions: ConnectionActions;
+  showDetails(vpn: VpnSummary): void;
+}
+
+export function paletteSections(input: PaletteInput): PaletteSection[] {
+  const sections: PaletteSection[] = [];
+  if (input.navigation.length) {
+    sections.push({ key: 'navigation', label: input.navigationLabel, entries: input.navigation.map((entry) => ({ ...entry })) });
+  }
+
+  for (const vpn of input.vpns) {
+    // Removals come with their confirmation handling in a later step.
+    const commands = connectionCommands(vpn, input.availability(vpn)).filter((command) => command.enabled && !command.danger);
+    sections.push({
+      key: `vpn:${vpn.id}`,
+      label: vpn.name,
+      entries: [
+        { id: `vpn:${vpn.id}:details`, label: input.detailsLabel, vpn, command: 'details', run: () => input.showDetails(vpn) },
+        ...commands.map((command): PaletteEntry => ({
+          id: `vpn:${vpn.id}:${command.id}`,
+          label: command.label,
+          vpn,
+          command: command.id,
+          run: () => command.run(input.actions, vpn)
+        }))
+      ]
+    });
+  }
+  return sections;
+}
+
+/** Command+K on Apple platforms, Control+K elsewhere. */
+export function isPaletteShortcut(event: ShortcutKey, apple: boolean): boolean {
+  if (event.key.toLowerCase() !== 'k' || event.altKey || event.shiftKey) return false;
+  return apple ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+}
+
+/** The entry Up or Down moves to in the flattened list, wrapping at either end. */
+export function paletteStep(current: number, count: number, key: string): number | null {
+  if (count === 0) return null;
+  if (key === 'ArrowDown') return current < 0 ? 0 : (current + 1) % count;
+  if (key === 'ArrowUp') return current < 0 ? count - 1 : (current - 1 + count) % count;
+  return null;
+}

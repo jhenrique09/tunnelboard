@@ -11,12 +11,16 @@ class FakeElement {
   children: FakeElement[] = [];
   attributes = new Map<string, string>();
   isConnected = true;
+  autofocus: FakeElement | null = null;
   constructor(private readonly page: { activeElement: FakeElement | null }) {}
   focus() {
     this.page.activeElement = this;
   }
   contains(other: unknown): boolean {
     return other === this || this.children.some((child) => child.contains(other));
+  }
+  querySelector() {
+    return this.autofocus;
   }
   hasAttribute(name: string) {
     return this.attributes.has(name);
@@ -78,6 +82,16 @@ describe('dialog focus', () => {
     opener.isConnected = false;
     close();
     expect(page.activeElement).toBe(dialog);
+  });
+
+  it('focuses the control a dialog marks with data-autofocus, and still returns focus', () => {
+    const { page, opener, dialog, field } = setup();
+    dialog.autofocus = field;
+    opener.focus();
+    const close = dialogFocus(dialog as unknown as HTMLElement);
+    expect(page.activeElement).toBe(field);
+    close();
+    expect(page.activeElement).toBe(opener);
   });
 
   it('keeps focus a dialog already placed inside itself', () => {

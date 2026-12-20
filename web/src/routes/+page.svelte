@@ -18,6 +18,7 @@
   } from '#lib/api/types.ts';
   import PrerequisitePanel from '#lib/components/PrerequisitePanel.svelte';
   import DialogHost from '#lib/components/DialogHost.svelte';
+  import CommandPalette from '#lib/components/CommandPalette.svelte';
   import ConnectionsWorkspace from '#lib/components/ConnectionsWorkspace.svelte';
   import WorkspaceBar from '#lib/components/WorkspaceBar.svelte';
   import OperationProgressBanner from '#lib/components/OperationProgressBanner.svelte';
@@ -396,6 +397,8 @@
     </div>
   </main>
 </div>
+
+<CommandPalette {dashboard} actions={connections} />
 
 <DialogHost
   {client}

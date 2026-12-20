@@ -1,0 +1,146 @@
+<script lang="ts">
+  // SPDX-FileCopyrightText: 2026 José Henrique
+  // SPDX-License-Identifier: GPL-3.0-or-later
+
+  // The command palette (owner decision I2). Its entries come from
+  // lib/commandPalette.ts; this component only shows them and runs the chosen one.
+  import { tick } from 'svelte';
+  import type { VpnSummary } from '#lib/api/types.ts';
+  import type { ConnectionActions } from '#lib/connectionActions.ts';
+  import type { DashboardState } from '#lib/dashboard/dashboardState.svelte.ts';
+  import { isPaletteShortcut, paletteSections, paletteStep, type PaletteEntry } from '#lib/commandPalette.ts';
+  import { dialogFocus } from '#lib/dialogFocus.ts';
+  import { t } from '#lib/i18n.ts';
+  import { isApplePlatform } from '#lib/searchShortcut.ts';
+
+  let { dashboard, actions }: { dashboard: DashboardState; actions: ConnectionActions } = $props();
+
+  const id = $props.id();
+  const apple = typeof navigator !== 'undefined' && isApplePlatform(navigator.platform || navigator.userAgent);
+  let open = $state(false);
+  let active = $state(0);
+
+  const sections = $derived(
+    open
+      ? paletteSections({
+          vpns: dashboard.vpns,
+          navigation: [
+            { id: 'nav:connections', label: t('page_connections'), run: () => (dashboard.activeTab = 'connections') },
+            { id: 'nav:troubleshooting', label: t('page_troubleshooting'), run: () => (dashboard.activeTab = 'troubleshooting') },
+            {
+              id: 'nav:search',
+              label: t('organization_search'),
+              run: () => {
+                dashboard.activeTab = 'connections';
+                dashboard.searchFocusRequested = true;
+              }
+            }
+          ],
+          navigationLabel: t('palette_navigation'),
+          detailsLabel: t('palette_show_details'),
+          availability: (vpn: VpnSummary) => ({
+            runtimeAvailable: dashboard.containerRuntimeReady,
+            busy: dashboard.vpnActionBusy(vpn.id) || dashboard.organizationBusy,
+            cancelling: Boolean(dashboard.cancellingVpns[vpn.id])
+          }),
+          actions,
+          showDetails: (vpn: VpnSummary) => {
+            dashboard.activeTab = 'connections';
+            actions.select(vpn);
+          }
+        })
+      : []
+  );
+  const entries = $derived(sections.flatMap((section) => section.entries));
+  const activeEntry = $derived(entries[Math.min(active, entries.length - 1)]);
+
+  function optionId(entry: PaletteEntry): string {
+    return `${id}-${entry.id}`;
+  }
+
+  // Close first, so the palette hands focus back before the entry runs: a
+  // dialog the entry opens then returns focus to the same control.
+  async function choose(entry: PaletteEntry | undefined) {
+    if (!entry) return;
+    open = false;
+    await tick();
+    entry.run();
+  }
+
+  function windowKeydown(event: KeyboardEvent) {
+    if (!isPaletteShortcut(event, apple)) return;
+    if (!open && document.querySelector('[aria-modal="true"]')) return;
+    event.preventDefault();
+    active = 0;
+    open = !open;
+  }
+
+  async function listKeydown(event: KeyboardEvent) {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      open = false;
+      return;
+    }
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      void choose(activeEntry);
+      return;
+    }
+    const next = paletteStep(Math.min(active, entries.length - 1), entries.length, event.key);
+    if (next === null) return;
+    event.preventDefault();
+    active = next;
+    await tick();
+    if (activeEntry) document.getElementById(optionId(activeEntry))?.scrollIntoView({ block: 'nearest' });
+  }
+</script>
+
+<svelte:window onkeydown={windowKeydown} />
+
+{#if open}
+  <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+  <div class="scrim" onclick={(event) => event.target === event.currentTarget && (open = false)}>
+    <div class="dialog palette" role="dialog" {@attach dialogFocus} aria-modal="true" aria-label={t('palette_title')}>
+      <div
+        class="list"
+        role="listbox"
+        tabindex="0"
+        data-autofocus
+        aria-label={t('palette_title')}
+        aria-activedescendant={activeEntry ? optionId(activeEntry) : undefined}
+        onkeydown={listKeydown}
+      >
+        {#each sections as section (section.key)}
+          <div role="group" aria-labelledby={`${id}-${section.key}`}>
+            <div class="section-label" id={`${id}-${section.key}`}>{section.label}</div>
+            {#each section.entries as entry (entry.id)}
+              <!-- svelte-ignore a11y_click_events_have_key_events -->
+              <div
+                id={optionId(entry)}
+                class={['option', { active: entry === activeEntry }]}
+                role="option"
+                tabindex="-1"
+                aria-selected={entry === activeEntry}
+                onclick={() => void choose(entry)}
+                onpointermove={() => (active = entries.indexOf(entry))}
+              >
+                <span class="text">{entry.label}</span>
+              </div>
+            {/each}
+          </div>
+        {/each}
+      </div>
+    </div>
+  </div>
+{/if}
+
+<style>
+  .scrim { position: fixed; inset: 0; z-index: 70; display: grid; align-items: start; justify-items: center; padding-top: 12vh; background: color-mix(in srgb, var(--ink) 18%, transparent); }
+  .palette { display: grid; width: min(38rem, calc(100vw - 2rem)); max-height: 70vh; overflow: hidden; padding: 0; }
+  .list { overflow-y: auto; padding: 0.375rem; }
+  .list:focus { outline: none; }
+  .section-label { padding: 0.55rem 0.7rem 0.25rem; color: var(--ink3); font-size: 0.72rem; font-weight: 600; }
+  .option { display: flex; min-height: 2rem; align-items: center; justify-content: space-between; gap: 1rem; padding: 0.4rem 0.7rem; border-radius: 8px; color: var(--ink); font-size: 0.84rem; cursor: pointer; }
+  .option.active { background: var(--acc-soft); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--acc) 40%, transparent); }
+  .text { display: grid; min-width: 0; }
+</style>
