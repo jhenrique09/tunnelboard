@@ -276,6 +276,8 @@ class TunnelBoardTestCase(unittest.TestCase):
 
         self.assertEqual(settings.clients, ())
         self.assertEqual(settings.sing_box_version, "1.14.10")
+        document = json.loads(template.read_text(encoding="utf-8"))
+        self.assertNotIn("version", document["sing_box"])
 
     def test_local_configuration_initialization_never_overwrites_existing_state(self):
         existing = base_config([valid_client()])
@@ -290,85 +292,23 @@ class TunnelBoardTestCase(unittest.TestCase):
             json.loads(self.config_path.read_text(encoding="utf-8")), existing
         )
 
-    def test_a_configuration_pinned_to_an_older_sing_box_is_migrated(self):
-        existing = base_config([valid_client()])
-        existing["sing_box"]["version"] = "1.13.14"
-        self.config_path.write_text(json.dumps(existing), encoding="utf-8")
-        self.config_path.chmod(0o644)
-
-        previous = vpn.migrate_local_config(self.config_path)
-
-        self.assertEqual(previous, "1.13.14")
-        migrated = json.loads(self.config_path.read_text(encoding="utf-8"))
-        existing["sing_box"]["version"] = vpn.SUPPORTED_SING_BOX_VERSION
-        self.assertEqual(migrated, existing)
-        self.assertEqual(list(migrated["sing_box"]), list(existing["sing_box"]))
-        self.assertEqual(self.config_path.stat().st_mode & 0o777, 0o600)
-        self.assertEqual(sorted(path.name for path in self.root.iterdir()), ["clients.json"])
-        self.write_client_files()
-        settings = vpn.load_settings(self.config_path)
-        self.assertEqual(settings.sing_box_version, vpn.SUPPORTED_SING_BOX_VERSION)
-        self.assertIsNone(vpn.migrate_local_config(self.config_path))
-
-    def test_configuration_migration_leaves_every_other_version_untouched(self):
-        cases = ("1.14.10", "1.15.0", "2.0.0", "1.14.0-beta.1", "1.13", "01.13.14", 113)
-        for version in cases:
+    def test_configuration_loads_whatever_sing_box_version_it_names(self):
+        for version in (None, "1.13.14", "1.14.10", "9.0.0", "1.14.0-beta.1", "", 113):
             with self.subTest(version=version):
-                configured = base_config()
-                configured["sing_box"]["version"] = version
+                configured = base_config([valid_client()])
+                if version is None:
+                    del configured["sing_box"]["version"]
+                else:
+                    configured["sing_box"]["version"] = version
                 content = json.dumps(configured)
                 self.config_path.write_text(content, encoding="utf-8")
+                if not (self.root / "clients" / "acme").exists():
+                    self.write_client_files()
 
-                self.assertIsNone(vpn.migrate_local_config(self.config_path))
+                settings = vpn.load_settings(self.config_path)
+
+                self.assertEqual(settings.sing_box_version, vpn.SUPPORTED_SING_BOX_VERSION)
                 self.assertEqual(self.config_path.read_text(encoding="utf-8"), content)
-
-        configured = base_config()
-        configured["sing_box"]["version"] = "1.15.0"
-        self.config_path.write_text(json.dumps(configured), encoding="utf-8")
-        vpn.migrate_local_config(self.config_path)
-        with self.assertRaisesRegex(vpn.TunnelBoardError, "sing_box.version must be"):
-            vpn.load_settings(self.config_path)
-
-    def test_configuration_migration_ignores_missing_invalid_and_linked_files(self):
-        self.assertIsNone(vpn.migrate_local_config(self.config_path))
-        self.assertFalse(self.config_path.exists())
-
-        self.config_path.write_text("{not json", encoding="utf-8")
-        self.assertIsNone(vpn.migrate_local_config(self.config_path))
-        self.assertEqual(self.config_path.read_text(encoding="utf-8"), "{not json")
-
-        self.config_path.unlink()
-        target = self.root / "elsewhere.json"
-        configured = base_config()
-        configured["sing_box"]["version"] = "1.13.14"
-        content = json.dumps(configured)
-        target.write_text(content, encoding="utf-8")
-        self.config_path.symlink_to(target)
-        self.assertIsNone(vpn.migrate_local_config(self.config_path))
-        self.assertEqual(target.read_text(encoding="utf-8"), content)
-
-    def test_the_cli_migrates_an_older_configuration_and_says_so(self):
-        configured = base_config()
-        configured["sing_box"]["version"] = "1.13.14"
-        self.config_path.write_text(json.dumps(configured), encoding="utf-8")
-
-        with (
-            patch("tunnelboard.core.command_status") as status,
-            patch("builtins.print") as printed,
-        ):
-            result = vpn.main(["--config", str(self.config_path), "status"])
-
-        self.assertEqual(result, 0)
-        status.assert_called_once()
-        self.assertEqual(
-            status.call_args.args[0].sing_box_version, vpn.SUPPORTED_SING_BOX_VERSION
-        )
-        notices = [
-            call for call in printed.call_args_list if call.kwargs.get("file") is vpn.sys.stderr
-        ]
-        self.assertEqual(len(notices), 1)
-        self.assertIn("1.13.14", notices[0].args[0])
-        self.assertIn(vpn.SUPPORTED_SING_BOX_VERSION, notices[0].args[0])
 
     def test_missing_custom_configuration_is_not_initialized_implicitly(self):
         with self.assertRaisesRegex(vpn.TunnelBoardError, "configuration file not found"):

@@ -23,8 +23,9 @@ from .errors import TunnelBoardError
 GITHUB_RELEASE_DOWNLOAD = "https://github.com/SagerNet/sing-box/releases/download/v{version}/{name}"
 MAX_ARCHIVE_SIZE = 150 * 1024 * 1024
 MAX_BINARY_SIZE = 100 * 1024 * 1024
+PINNED_SING_BOX_VERSION = "1.14.10"
 PINNED_RELEASE_ASSETS = {
-    "1.14.10": {
+    PINNED_SING_BOX_VERSION: {
         "sing-box-1.14.10-darwin-amd64.tar.gz": (
             30_104_543,
             "f76d7c2a27e2034f142d94b59f3fdd986822dc5ed7b970925e2098704731a993",
