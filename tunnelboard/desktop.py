@@ -227,6 +227,15 @@ def run_desktop_startup_task(callback: Callable[[], None]) -> None:
     ).start()
 
 
+def run_desktop_background_task(callback: Callable[[], None]) -> None:
+    """Run tray-selected lifecycle work away from the native GUI thread."""
+    threading.Thread(
+        target=callback,
+        name="tunnelboard-tray-action",
+        daemon=True,
+    ).start()
+
+
 def run_desktop_exit_task(callback: Callable[[], None]) -> None:
     """Stop the network for an AppKit termination without blocking its event loop."""
     threading.Thread(
@@ -341,6 +350,7 @@ class DesktopApplication:
         lifecycle_factory=LifecycleController,
         exit_task_runner=run_desktop_exit_task,
         tray_host_probe: Callable[[], bool] = linux_status_notifier_available,
+        tray_action_runner: Callable[[Callable[[], None]], None] = run_desktop_background_task,
     ) -> None:
         self.paths = paths
         self.config_path = config_path or paths.config
@@ -363,6 +373,14 @@ class DesktopApplication:
         self.lifecycle_factory = lifecycle_factory
         self.exit_task_runner = exit_task_runner
         self.tray_host_probe = tray_host_probe
+        self.tray_action_runner = tray_action_runner
+        # A positive origin check holds for one document. pywebview fires
+        # before_load for every new document before it exposes the bridge, and
+        # _before_load starts a new generation, so a cached approval never
+        # outlives its document. Negative answers are not cached.
+        self._origin_lock = threading.Lock()
+        self._origin_generation = 0
+        self._origin_approved_generation: int | None = None
         # True only after the tray started and the session can display it.
         self._tray_visible = False
         self.exit_cleanup: ExitNetworkCleanup | None = None
@@ -962,20 +980,28 @@ class DesktopApplication:
                 )
 
     def _run_tray_connection_action(self, target: str, action: str) -> None:
-        if self.application is None:
+        """Run a tray-selected action on a worker; the tray calls on the GUI thread."""
+        application = self.application
+        if application is None:
             return
-        try:
-            if target.startswith("group:"):
-                self.application.group_lifecycle(target[6:], action)
-                if action in {"start", "restart"}:
-                    self.open_window()
-            else:
-                self.application.lifecycle(target, action)
-                if action in {"start", "restart"}:
-                    self._open_tray_connection(target)
-        except (OSError, TunnelBoardError) as error:
-            if self.tray is not None:
-                self.tray.notify(self._text("app.name"), str(error))
+
+        def run() -> None:
+            try:
+                if target.startswith("group:"):
+                    application.group_lifecycle(target[6:], action)
+                    if action in {"start", "restart"}:
+                        self.desktop_scheduler(self.open_window)
+                else:
+                    application.lifecycle(target, action)
+                    if action in {"start", "restart"}:
+                        self.desktop_scheduler(lambda: self._open_tray_connection(target))
+            except (OSError, TunnelBoardError) as error:
+                detail = str(error)
+                self.desktop_scheduler(lambda: self._notify(self._text("app.name"), detail))
+            except Exception:
+                traceback.print_exc()
+
+        self.tray_action_runner(run)
 
     def _open_tray_connection(self, connection: str) -> None:
         self.open_window()
@@ -1065,6 +1091,18 @@ class DesktopApplication:
             self.bridge.close()
 
     def _origin_allowed(self) -> bool:
+        with self._origin_lock:
+            generation = self._origin_generation
+            if self._origin_approved_generation == generation:
+                return True
+        allowed = self._check_origin()
+        if allowed:
+            with self._origin_lock:
+                if self._origin_generation == generation:
+                    self._origin_approved_generation = generation
+        return allowed
+
+    def _check_origin(self) -> bool:
         if self.window is None:
             return False
         current = self.window.get_current_url()
@@ -1091,6 +1129,9 @@ class DesktopApplication:
         )
 
     def _before_load(self) -> None:
+        with self._origin_lock:
+            self._origin_generation += 1
+            self._origin_approved_generation = None
         if self.window is None or self.dev_url is not None or self._approved_origin is not None:
             return
         # pywebview exposes the resolved asset-server URL before its native view

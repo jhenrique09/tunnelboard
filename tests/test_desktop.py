@@ -1121,7 +1121,48 @@ class DesktopApplicationTestCase(unittest.TestCase):
 
         self.assertTrue(application._origin_allowed())
         application.window.url = "http://127.0.0.1:43124/"
+        application._before_load()
         self.assertFalse(application._origin_allowed())
+
+    def test_an_approved_document_is_checked_once_until_the_next_navigation(self):
+        application, _webview = self.application()
+        application.window = FakeWindow(
+            "http://127.0.0.1:43123/#tunnelboard_transport=pywebview"
+        )
+        lookups = []
+        original = application.window.get_current_url
+        application.window.get_current_url = lambda: lookups.append(1) or original()
+        application._before_load()
+
+        self.assertTrue(application._origin_allowed())
+        self.assertTrue(application._origin_allowed())
+        self.assertEqual(len(lookups), 1)
+
+        application.window.url = "https://example.com/"
+        application._before_load()
+
+        self.assertFalse(application._origin_allowed())
+        self.assertFalse(application._origin_allowed())
+        self.assertEqual(len(lookups), 3)
+
+    def test_tray_connection_actions_run_off_the_native_main_thread(self):
+        application, _webview = self.application()
+        background = []
+        scheduled = []
+        calls = []
+        application.tray_action_runner = background.append
+        application.desktop_scheduler = scheduled.append
+        application.application = SimpleNamespace(
+            lifecycle=lambda target, action: calls.append((target, action)),
+            group_lifecycle=lambda group, action: calls.append((group, action)),
+        )
+
+        application._run_tray_connection_action("customer-a", "stop")
+
+        self.assertEqual(calls, [])
+        self.assertEqual(len(background), 1)
+        background[0]()
+        self.assertEqual(calls, [("customer-a", "stop")])
 
     def test_non_loopback_dev_origin_is_refused(self):
         with self.assertRaisesRegex(TunnelBoardError, "loopback HTTP origin"):
