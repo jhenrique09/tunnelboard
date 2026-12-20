@@ -69,10 +69,11 @@ def client_config_slice(document: object, client: Client) -> dict[str, Any]:
     local aliases, which share one hosts server and are matched by alias name.
     """
     tag = client.tag
+    tags = {tag, client.socks_tag}
     alias_names = {alias.name for alias in client.aliases}
     dns = _section(document, "dns")
     servers = _objects(dns.get("servers"))
-    internal = [server for server in servers if server.get("detour") == tag]
+    internal = [server for server in servers if server.get("detour") in tags]
     internal_tags = {server.get("tag") for server in internal}
     predefined = next(
         (
@@ -87,7 +88,7 @@ def client_config_slice(document: object, client: Client) -> dict[str, Any]:
         "outbounds": [
             outbound
             for outbound in _objects(document.get("outbounds") if isinstance(document, dict) else None)
-            if outbound.get("tag") == tag
+            if outbound.get("tag") in tags
         ],
         "dns_servers": internal,
         "dns_rules": [
@@ -167,10 +168,10 @@ class RouteApplyService:
             and rule["outbound"].startswith("vpn-")
         }
         installed_tags.update(
-            server.get("detour")
+            "vpn-" + server["detour"].split("-", 1)[1]
             for server in _objects(_section(installed, "dns").get("servers"))
             if isinstance(server.get("detour"), str)
-            and server["detour"].startswith("vpn-")
+            and server["detour"].startswith(("vpn-", "socks-"))
         )
         return bool(installed_tags - current_tags)
 

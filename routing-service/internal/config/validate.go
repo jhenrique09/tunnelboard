@@ -30,6 +30,62 @@ type Metadata struct {
 	ResolverAddress string   `json:"resolver_address"`
 	Controller      string   `json:"controller"`
 	InterfaceName   string   `json:"interface_name"`
+	// UnavailablePage is the loopback address of the page listener named by the
+	// unavailable-page outbound, or empty when the configuration has none.
+	UnavailablePage string `json:"unavailable_page,omitempty"`
+	// Selectors maps each parkable selector tag to its VPN SOCKS member.
+	Selectors map[string]string `json:"selectors,omitempty"`
+	// Destinations holds what each selector routes, so the page listener can map
+	// a parked request back to its connection and issue certificates only for it.
+	Destinations map[string]Destinations `json:"-"`
+}
+
+// UnavailablePageOutbound is the one outbound tag a selector may park on.
+const UnavailablePageOutbound = "tunnelboard-unavailable"
+
+// Destinations is everything one selector routes: exact domains (aliases
+// included), domain suffixes in sing-box form (".example.com"), networks, and
+// alias override addresses.
+type Destinations struct {
+	Domains   []string
+	Suffixes  []string
+	Prefixes  []netip.Prefix
+	Addresses []netip.Addr
+}
+
+// ContainsDomain reports whether a normalized host name is routed here.
+func (destinations Destinations) ContainsDomain(name string) bool {
+	name = strings.ToLower(strings.TrimSuffix(name, "."))
+	if name == "" {
+		return false
+	}
+	for _, domain := range destinations.Domains {
+		if domain == name {
+			return true
+		}
+	}
+	for _, suffix := range destinations.Suffixes {
+		if strings.HasSuffix(name, suffix) && len(name) > len(suffix) {
+			return true
+		}
+	}
+	return false
+}
+
+// ContainsAddress reports whether an address is routed here.
+func (destinations Destinations) ContainsAddress(address netip.Addr) bool {
+	address = address.Unmap()
+	for _, prefix := range destinations.Prefixes {
+		if prefix.Contains(address) {
+			return true
+		}
+	}
+	for _, candidate := range destinations.Addresses {
+		if candidate == address {
+			return true
+		}
+	}
+	return false
 }
 
 // MaxTransportExclusions bounds route_exclude_address. On macOS every excluded
@@ -192,15 +248,15 @@ func Validate(raw []byte) (Metadata, error) {
 	if err != nil {
 		return Metadata{}, err
 	}
-	outboundTags, socksTags, err := validateOutbounds(config["outbounds"])
+	outbounds, err := validateOutbounds(config["outbounds"])
 	if err != nil {
 		return Metadata{}, err
 	}
-	dnsTags, resolverDomains, err := validateDNS(config["dns"], socksTags)
+	dnsTags, resolverDomains, err := validateDNS(config["dns"], outbounds.socks)
 	if err != nil {
 		return Metadata{}, err
 	}
-	routed, err := validateRoute(config["route"], outboundTags, socksTags, dnsTags)
+	routed, destinations, err := validateRoute(config["route"], outbounds, dnsTags)
 	if err != nil {
 		return Metadata{}, err
 	}
@@ -211,12 +267,28 @@ func Validate(raw []byte) (Metadata, error) {
 	if err != nil {
 		return Metadata{}, err
 	}
+	if outbounds.page != "" {
+		if samePort(outbounds.page, controller) {
+			return Metadata{}, invalid("the unavailable page must not share the local API port")
+		}
+		for _, address := range outbounds.socksAddresses {
+			if samePort(outbounds.page, address) {
+				return Metadata{}, invalid("the unavailable page must not share a VPN SOCKS port")
+			}
+		}
+	}
 	digest := sha256.Sum256(raw)
-	return Metadata{
+	metadata := Metadata{
 		SHA256: hex.EncodeToString(digest[:]), ResolverDomains: resolverDomains,
 		TUNAddress: tunAddress, ResolverAddress: resolverAddress,
 		Controller: controller, InterfaceName: interfaceName,
-	}, nil
+		UnavailablePage: outbounds.page,
+	}
+	if len(outbounds.selectors) > 0 {
+		metadata.Selectors = outbounds.selectors
+		metadata.Destinations = destinations
+	}
+	return metadata, nil
 }
 
 func validateLog(value any) error {
@@ -368,24 +440,49 @@ func validateExclusionOwnership(exclusions []netip.Prefix, routed routedDestinat
 	return nil
 }
 
-func validateOutbounds(value any) (map[string]bool, map[string]bool, error) {
+// validatedOutbounds is the outbound set the rest of the policy may reference.
+// vpn maps every tag that reaches a VPN, a SOCKS outbound or a selector over one,
+// to the SOCKS tag behind it.
+type validatedOutbounds struct {
+	tags           map[string]bool
+	socks          map[string]bool
+	vpn            map[string]string
+	selectors      map[string]string
+	page           string
+	socksAddresses []string
+}
+
+func validateOutbounds(value any) (validatedOutbounds, error) {
+	var none validatedOutbounds
 	values, err := array(value, "outbounds")
 	if err != nil || len(values) == 0 {
-		return nil, nil, invalid("configuration requires restricted outbounds")
+		return none, invalid("configuration requires restricted outbounds")
 	}
-	tags := map[string]bool{}
-	socks := map[string]bool{}
+	result := validatedOutbounds{
+		tags: map[string]bool{}, socks: map[string]bool{}, vpn: map[string]string{},
+		selectors: map[string]string{},
+	}
+	type selector struct{ tag, member string }
+	var selectors []selector
 	for index, value := range values {
 		field := fmt.Sprintf("outbounds[%d]", index)
 		outbound, err := object(value, field)
 		if err != nil {
-			return nil, nil, err
+			return none, err
 		}
 		kind, _ := outbound["type"].(string)
+		tag, ok := stringValue(outbound["tag"])
+		if !ok || result.tags[tag] {
+			return none, invalid("outbound tags must be unique non-empty strings")
+		}
 		switch kind {
 		case "direct":
 			err = keys(outbound, field, "type", "tag")
 		case "socks":
+			if tag == UnavailablePageOutbound {
+				result.page, err = validatePageOutbound(outbound, field)
+				break
+			}
 			err = keys(outbound, field, "type", "tag", "server", "server_port", "version", "network", "udp_over_tcp")
 			if err == nil && !loopback(outbound["server"]) {
 				err = invalid("privileged SOCKS outbounds must use loopback")
@@ -397,25 +494,91 @@ func validateOutbounds(value any) (map[string]bool, map[string]bool, error) {
 			if err == nil {
 				err = validateSOCKSTransport(outbound)
 			}
+			if err == nil {
+				result.socksAddresses = append(result.socksAddresses, net.JoinHostPort(fmt.Sprint(outbound["server"]), strconv.Itoa(port)))
+			}
+		case "selector":
+			var member string
+			member, err = validateSelector(outbound, field)
+			selectors = append(selectors, selector{tag, member})
 		default:
 			err = invalid("unsupported privileged outbound type")
 		}
 		if err != nil {
-			return nil, nil, err
+			return none, err
 		}
-		tag, ok := stringValue(outbound["tag"])
-		if !ok || tags[tag] {
-			return nil, nil, invalid("outbound tags must be unique non-empty strings")
-		}
-		tags[tag] = true
-		if kind == "socks" {
-			socks[tag] = true
+		result.tags[tag] = true
+		if kind == "socks" && tag != UnavailablePageOutbound {
+			result.socks[tag] = true
+			result.vpn[tag] = tag
 		}
 	}
-	if !tags["direct"] {
-		return nil, nil, invalid("the direct outbound is required")
+	if !result.tags["direct"] {
+		return none, invalid("the direct outbound is required")
 	}
-	return tags, socks, nil
+	members := map[string]bool{}
+	for _, item := range selectors {
+		if !result.socks[item.member] {
+			return none, invalid("a selector must choose between one VPN SOCKS outbound and the unavailable page")
+		}
+		if members[item.member] {
+			return none, invalid("a VPN SOCKS outbound may belong to one selector only")
+		}
+		members[item.member] = true
+		result.vpn[item.tag] = item.member
+		result.selectors[item.tag] = item.member
+	}
+	if len(selectors) > 0 && result.page == "" {
+		return none, invalid("selectors require the unavailable page outbound")
+	}
+	return result, nil
+}
+
+// validatePageOutbound accepts the unavailable page as a plain TCP SOCKS5
+// outbound on loopback and returns the address the service will listen on.
+func validatePageOutbound(outbound map[string]any, field string) (string, error) {
+	if err := keys(outbound, field, "type", "tag", "server", "server_port", "version", "network"); err != nil {
+		return "", err
+	}
+	if outbound["version"] != "5" || outbound["network"] != "tcp" {
+		return "", invalid("the unavailable page outbound must be TCP SOCKS5")
+	}
+	host, ok := outbound["server"].(string)
+	address, parseErr := netip.ParseAddr(host)
+	if !ok || parseErr != nil || !address.IsLoopback() {
+		return "", invalid("the unavailable page must listen on a literal loopback address")
+	}
+	port, ok := integer(outbound["server_port"])
+	if !ok || port < 1 || port > 65535 {
+		return "", invalid("the unavailable page port is invalid")
+	}
+	return net.JoinHostPort(address.String(), strconv.Itoa(port)), nil
+}
+
+// validateSelector accepts exactly the form the generator emits: a VPN SOCKS
+// outbound and the unavailable page, defaulting to the VPN and interrupting
+// existing connections on every switch. It returns the VPN member.
+func validateSelector(outbound map[string]any, field string) (string, error) {
+	if err := keys(outbound, field, "type", "tag", "outbounds", "default", "interrupt_exist_connections"); err != nil {
+		return "", err
+	}
+	members, err := stringList(outbound["outbounds"], field+".outbounds")
+	if err != nil || len(members) != 2 || members[1] != UnavailablePageOutbound || members[0] == UnavailablePageOutbound {
+		return "", invalid("a selector must choose between one VPN SOCKS outbound and the unavailable page")
+	}
+	if outbound["default"] != members[0] {
+		return "", invalid("a selector must default to its VPN SOCKS outbound")
+	}
+	if outbound["interrupt_exist_connections"] != true {
+		return "", invalid("a selector must interrupt existing connections when it switches")
+	}
+	return members[0], nil
+}
+
+func samePort(first, second string) bool {
+	_, firstPort, firstError := net.SplitHostPort(first)
+	_, secondPort, secondError := net.SplitHostPort(second)
+	return firstError == nil && secondError == nil && firstPort == secondPort
 }
 
 // Both supported forms use the existing loopback TCP listener. Native SOCKS UDP
@@ -549,29 +712,29 @@ type routedDestinations struct {
 	overrides []netip.Addr
 }
 
-func validateRoute(value any, tags, socks, dnsTags map[string]bool) (routedDestinations, error) {
+func validateRoute(value any, outbounds validatedOutbounds, dnsTags map[string]bool) (routedDestinations, map[string]Destinations, error) {
 	var none routedDestinations
 	route, err := object(value, "route")
 	if err != nil {
-		return none, err
+		return none, nil, err
 	}
 	if err = keys(route, "route", "rules", "final", "default_domain_resolver", "auto_detect_interface"); err != nil {
-		return none, err
+		return none, nil, err
 	}
 	final, _ := route["final"].(string)
-	if !tags[final] {
-		return none, invalid("the final route outbound is not defined")
+	if !outbounds.tags[final] || final == UnavailablePageOutbound {
+		return none, nil, invalid("the final route outbound is not defined")
 	}
 	resolver, _ := route["default_domain_resolver"].(string)
 	if !dnsTags[resolver] {
-		return none, invalid("the default domain resolver is not defined")
+		return none, nil, invalid("the default domain resolver is not defined")
 	}
 	if route["auto_detect_interface"] != true {
-		return none, invalid("automatic host interface detection is required")
+		return none, nil, invalid("automatic host interface detection is required")
 	}
 	rules, err := array(route["rules"], "route.rules")
 	if err != nil {
-		return none, err
+		return none, nil, err
 	}
 	routed := map[string][]netip.Prefix{}
 	type override struct {
@@ -579,49 +742,82 @@ func validateRoute(value any, tags, socks, dnsTags map[string]bool) (routedDesti
 		address  netip.Addr
 	}
 	var overrides []override
+	destinations := map[string]Destinations{}
 	for index, value := range rules {
 		field := fmt.Sprintf("route.rules[%d]", index)
 		rule, err := object(value, field)
 		if err != nil {
-			return none, err
+			return none, nil, err
 		}
 		if err = keys(rule, field, "action", "domain", "domain_suffix", "ip_cidr", "ip_is_private", "method", "network", "outbound", "override_address", "port", "protocol"); err != nil {
-			return none, err
+			return none, nil, err
 		}
 		action, _ := rule["action"].(string)
 		if action != "sniff" && action != "hijack-dns" && action != "route" && action != "reject" {
-			return none, invalid("unsupported route action")
+			return none, nil, invalid("unsupported route action")
 		}
 		outbound, _ := rule["outbound"].(string)
-		if outbound != "" && !tags[outbound] {
-			return none, invalid("route rule references an unknown outbound")
+		if outbound != "" && (!outbounds.tags[outbound] || outbound == UnavailablePageOutbound) {
+			return none, nil, invalid("route rule references an unknown outbound")
 		}
+		owner := outbounds.vpn[outbound]
+		_, parkable := outbounds.selectors[outbound]
+		collected := destinations[outbound]
 		cidrs, err := stringList(rule["ip_cidr"], field+".ip_cidr")
 		if err != nil {
-			return none, err
+			return none, nil, err
 		}
 		for _, cidr := range cidrs {
 			prefix, parseErr := netip.ParsePrefix(cidr)
 			if parseErr != nil {
-				return none, invalid("route rule contains an invalid IP network")
+				return none, nil, invalid("route rule contains an invalid IP network")
 			}
-			if socks[outbound] {
-				routed[outbound] = append(routed[outbound], prefix)
+			if owner != "" {
+				routed[owner] = append(routed[owner], prefix)
+				collected.Prefixes = append(collected.Prefixes, prefix.Masked())
+			}
+		}
+		if owner != "" && action == "route" {
+			exact, err := stringList(rule["domain"], field+".domain")
+			if err != nil {
+				return none, nil, err
+			}
+			for _, entry := range exact {
+				normalized, err := domain(entry)
+				if err != nil {
+					return none, nil, err
+				}
+				collected.Domains = append(collected.Domains, normalized)
+			}
+			suffixes, err := stringList(rule["domain_suffix"], field+".domain_suffix")
+			if err != nil {
+				return none, nil, err
+			}
+			for _, entry := range suffixes {
+				normalized, err := domain(entry)
+				if err != nil {
+					return none, nil, err
+				}
+				collected.Suffixes = append(collected.Suffixes, "."+normalized)
 			}
 		}
 		if raw := rule["override_address"]; raw != nil {
-			if action != "route" || !socks[outbound] {
-				return none, invalid("address overrides require a routed loopback SOCKS outbound")
+			if action != "route" || owner == "" {
+				return none, nil, invalid("address overrides require a routed loopback SOCKS outbound")
 			}
 			domains, err := stringList(rule["domain"], field+".domain")
 			if err != nil || len(domains) != 1 || rule["domain_suffix"] != nil {
-				return none, invalid("address overrides require one exact domain")
+				return none, nil, invalid("address overrides require one exact domain")
 			}
 			address, parseErr := netip.ParseAddr(fmt.Sprint(raw))
 			if parseErr != nil {
-				return none, invalid("route address override must be a literal IP")
+				return none, nil, invalid("route address override must be a literal IP")
 			}
-			overrides = append(overrides, override{outbound, address})
+			overrides = append(overrides, override{owner, address})
+			collected.Addresses = append(collected.Addresses, address)
+		}
+		if parkable {
+			destinations[outbound] = collected
 		}
 	}
 	for _, item := range overrides {
@@ -633,7 +829,7 @@ func validateRoute(value any, tags, socks, dnsTags map[string]bool) (routedDesti
 			}
 		}
 		if !owned {
-			return none, invalid("route address override is not owned by its SOCKS outbound")
+			return none, nil, invalid("route address override is not owned by its SOCKS outbound")
 		}
 	}
 	all := routedDestinations{}
@@ -643,7 +839,7 @@ func validateRoute(value any, tags, socks, dnsTags map[string]bool) (routedDesti
 	for _, item := range overrides {
 		all.overrides = append(all.overrides, item.address)
 	}
-	return all, nil
+	return all, destinations, nil
 }
 
 func validateExperimental(value any) (string, error) {

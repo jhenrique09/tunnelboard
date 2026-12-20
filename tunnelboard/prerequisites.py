@@ -378,6 +378,9 @@ def check_prerequisites(
     if settings:
         host, port_text = settings.clash_api.rsplit(":", 1)
         ports = [("clash_api", host, int(port_text), None)]
+        if settings.clients:
+            page_host, page_port = settings.unavailable_page.rsplit(":", 1)
+            ports.append(("unavailable_page", page_host, int(page_port), None))
         ports.extend(
             (
                 f"socks_{client.name}",
@@ -393,7 +396,7 @@ def check_prerequisites(
             binding = f"{name}={port_host}:{port}"
             if _port_available(port_host, port):
                 continue
-            if name == "clash_api" and native_service_running:
+            if name in {"clash_api", "unavailable_page"} and native_service_running:
                 managed.append(binding)
             elif (
                 runtime is not None

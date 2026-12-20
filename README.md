@@ -135,6 +135,16 @@ images and regenerate/apply routing configuration together when upgrading from a
 TCP-only agent. Routing Service version 15 or newer is required to accept the UoT
 configuration; update the service explicitly through the application before
 applying the new routes. `block_quic` still controls the explicit UDP/443 drop policy.
+Every rule routes through a per-connection `selector` tagged `vpn-<name>` whose two
+members are the connection's SOCKS5 outbound, `socks-<name>`, and the routing
+service's unavailable-destination page, `tunnelboard-unavailable`. The selector
+defaults to the connection and interrupts existing connections whenever it
+switches, so the routing service can park a connection that is not healthy without
+reloading sing-box. The page listens on `sing_box.unavailable_page`, a loopback
+`127.0.0.1:<port>` address that defaults to `127.0.0.1:9091` and must not share the
+`clash_api` port or a connection's SOCKS5 port. Routing Service version 21 or newer
+is required to accept the selectors; update the service and apply the regenerated
+routes once.
 Internal DNS is sent over TCP through the same client SOCKS5 outbound. Public
 gateway and authentication endpoints receive exact direct bootstrap rules so a
 wildcard route cannot capture the connection that must establish the tunnel.

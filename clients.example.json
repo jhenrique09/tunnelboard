@@ -4,6 +4,7 @@
     "tun_mtu": 1500,
     "public_dns": "https://1.1.1.1/dns-query",
     "clash_api": "127.0.0.1:9090",
+    "unavailable_page": "127.0.0.1:9091",
     "block_quic": true
   },
   "container_runtime": "auto",

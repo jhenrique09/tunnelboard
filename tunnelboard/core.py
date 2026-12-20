@@ -178,7 +178,13 @@ class Client:
 
     @property
     def tag(self) -> str:
+        """The selector every rule routes through: the VPN, or the unavailable page."""
         return f"vpn-{self.name}"
+
+    @property
+    def socks_tag(self) -> str:
+        """The loopback SOCKS5 outbound of the connection's own container."""
+        return f"socks-{self.name}"
 
     @property
     def descriptor(self) -> DriverDescriptor:
@@ -199,6 +205,8 @@ class Settings:
     clients: tuple[Client, ...]
     # Experimental: None follows the per-platform default in transport_exclusion.
     transport_endpoint_exclusion: bool | None = None
+    # Loopback address of the routing service's unavailable-destination page.
+    unavailable_page: str = "127.0.0.1:9091"
 
 
 def require_object(value: Any, label: str) -> dict[str, Any]:
@@ -487,6 +495,9 @@ def load_settings(config_path: Path) -> Settings:
         raise TunnelBoardError("sing_box.install_path must be absolute when provided")
 
     clients = parse_clients(require_list(root.get("clients"), "clients"))
+    unavailable_page = parse_unavailable_page(
+        sing_box.get("unavailable_page", DEFAULT_UNAVAILABLE_PAGE), clash_api, clients
+    )
     return Settings(
         source=source,
         sing_box_version=SUPPORTED_SING_BOX_VERSION,
@@ -499,7 +510,28 @@ def load_settings(config_path: Path) -> Settings:
         install_path=install_path,
         clients=clients,
         transport_endpoint_exclusion=transport_endpoint_exclusion,
+        unavailable_page=unavailable_page,
     )
+
+
+DEFAULT_UNAVAILABLE_PAGE = "127.0.0.1:9091"
+UNAVAILABLE_PAGE_OUTBOUND = "tunnelboard-unavailable"
+
+
+def parse_unavailable_page(
+    value: Any, clash_api: str, clients: Sequence["Client"]
+) -> str:
+    """The page listener must be a literal loopback address on a port of its own."""
+    raw = parse_host_port(value, "sing_box.unavailable_page")
+    host, port_text = raw.rsplit(":", 1)
+    if host != "127.0.0.1":
+        raise TunnelBoardError("sing_box.unavailable_page must bind to 127.0.0.1")
+    port = int(port_text)
+    if port == int(clash_api.rsplit(":", 1)[1]):
+        raise TunnelBoardError("sing_box.unavailable_page must not use the clash_api port")
+    if any(client.socks_port == port for client in clients):
+        raise TunnelBoardError("sing_box.unavailable_page must not use a connection SOCKS5 port")
+    return raw
 
 
 def parse_clients(items: list[Any]) -> tuple[Client, ...]:
@@ -1147,6 +1179,18 @@ def build_sing_box_config(
     dns_servers: list[dict[str, Any]] = [build_public_dns_server(settings.public_dns)]
     dns_rules: list[dict[str, Any]] = []
     outbounds: list[dict[str, Any]] = [{"type": "direct", "tag": "direct"}]
+    if settings.clients:
+        page_host, page_port = settings.unavailable_page.rsplit(":", 1)
+        outbounds.append(
+            {
+                "type": "socks",
+                "tag": UNAVAILABLE_PAGE_OUTBOUND,
+                "server": page_host,
+                "server_port": int(page_port),
+                "version": "5",
+                "network": "tcp",
+            }
+        )
     route_rules: list[dict[str, Any]] = early_tcp_route_rules(settings)
     route_rules += [
         {"action": "sniff"},
@@ -1181,11 +1225,23 @@ def build_sing_box_config(
         outbounds.append(
             {
                 "type": "socks",
-                "tag": client.tag,
+                "tag": client.socks_tag,
                 "server": "127.0.0.1",
                 "server_port": client.socks_port,
                 "version": "5",
                 "udp_over_tcp": {"enabled": True, "version": 2},
+            }
+        )
+        # Every rule routes through this selector. The routing service switches it
+        # to the unavailable page while the connection is not healthy, live and
+        # without a reload, and back to the container the moment it is.
+        outbounds.append(
+            {
+                "type": "selector",
+                "tag": client.tag,
+                "outbounds": [client.socks_tag, UNAVAILABLE_PAGE_OUTBOUND],
+                "default": client.socks_tag,
+                "interrupt_exist_connections": True,
             }
         )
         if client.aliases:
@@ -1218,7 +1274,7 @@ def build_sing_box_config(
                         "tag": dns_tag,
                         "server": client.internal_dns,
                         "server_port": 53,
-                        "detour": client.tag,
+                        "detour": client.socks_tag,
                     }
                 )
                 dns_rules.append(

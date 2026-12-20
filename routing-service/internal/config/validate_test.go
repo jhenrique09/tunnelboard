@@ -5,6 +5,7 @@ package config
 
 import (
 	"encoding/json"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -176,10 +177,56 @@ func TestSOCKSTransportValidation(t *testing.T) {
 			if err := decoder.Decode(&outbounds); err != nil {
 				t.Fatal(err)
 			}
-			_, _, err := validateOutbounds(outbounds)
+			_, err := validateOutbounds(outbounds)
 			if (err == nil) != test.accepted {
 				t.Fatalf("accepted=%v, error=%v", test.accepted, err)
 			}
 		})
+	}
+}
+
+func TestValidationDescribesParkableSelectors(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "testdata", "conformance", "accepted", "generated-unavailable-page.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	metadata, err := Validate(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if metadata.UnavailablePage != "127.0.0.1:9091" {
+		t.Fatalf("unexpected page address: %q", metadata.UnavailablePage)
+	}
+	if metadata.Selectors["vpn-customer-a"] != "socks-customer-a" || metadata.Selectors["vpn-customer-b"] != "socks-customer-b" || len(metadata.Selectors) != 2 {
+		t.Fatalf("unexpected selectors: %#v", metadata.Selectors)
+	}
+	first := metadata.Destinations["vpn-customer-a"]
+	for _, name := range []string{"internal.example.org", "Internal.Example.Org.", "web.apps.example.org", "database.customer-a.example"} {
+		if !first.ContainsDomain(name) {
+			t.Fatalf("%s is not routed through customer-a", name)
+		}
+	}
+	for _, name := range []string{"apps.example.org", "portal.example.net", "example.org", ""} {
+		if first.ContainsDomain(name) {
+			t.Fatalf("%q must not be routed through customer-a", name)
+		}
+	}
+	if !first.ContainsAddress(netip.MustParseAddr("10.20.30.40")) || first.ContainsAddress(netip.MustParseAddr("10.30.0.1")) {
+		t.Fatal("customer-a addresses are wrong")
+	}
+	second := metadata.Destinations["vpn-customer-b"]
+	if !second.ContainsDomain("portal.example.net") || !second.ContainsAddress(netip.MustParseAddr("10.30.4.5")) || second.ContainsAddress(netip.MustParseAddr("10.20.0.1")) {
+		t.Fatal("customer-b destinations are wrong")
+	}
+}
+
+func TestValidationWithoutSelectorsHasNoPage(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "testdata", "conformance", "accepted", "generated-base.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	metadata, err := Validate(raw)
+	if err != nil || metadata.UnavailablePage != "" || metadata.Selectors != nil {
+		t.Fatalf("unexpected metadata: %#v, %v", metadata, err)
 	}
 }

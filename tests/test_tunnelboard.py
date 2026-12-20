@@ -381,7 +381,8 @@ class TunnelBoardTestCase(unittest.TestCase):
         )
         internal_dns = next(server for server in generated["dns"]["servers"] if server["tag"] == "dns-acme")
         self.assertEqual(internal_dns["type"], "tcp")
-        self.assertEqual(internal_dns["detour"], "vpn-acme")
+        # Internal DNS uses the container directly; only routed traffic is parkable.
+        self.assertEqual(internal_dns["detour"], "socks-acme")
         route_rules = generated["route"]["rules"]
         # Ahead of the first sniff, only TCP to the client's own private network.
         sniff_position = route_rules.index({"action": "sniff"})
@@ -399,9 +400,54 @@ class TunnelBoardTestCase(unittest.TestCase):
         private_position = next(i for i, rule in enumerate(route_rules) if rule.get("ip_is_private"))
         self.assertLess(domain_position, cidr_position)
         self.assertLess(cidr_position, private_position)
-        socks = next(outbound for outbound in generated["outbounds"] if outbound["tag"] == "vpn-acme")
+        socks = next(outbound for outbound in generated["outbounds"] if outbound["tag"] == "socks-acme")
         self.assertNotIn("network", socks)
         self.assertEqual(socks["udp_over_tcp"], {"enabled": True, "version": 2})
+        # Every rule routes through a selector that can park the connection on the
+        # unavailable page, live, without reloading sing-box.
+        self.assertIn(
+            {
+                "type": "selector",
+                "tag": "vpn-acme",
+                "outbounds": ["socks-acme", "tunnelboard-unavailable"],
+                "default": "socks-acme",
+                "interrupt_exist_connections": True,
+            },
+            generated["outbounds"],
+        )
+        self.assertIn(
+            {
+                "type": "socks",
+                "tag": "tunnelboard-unavailable",
+                "server": "127.0.0.1",
+                "server_port": 9091,
+                "version": "5",
+                "network": "tcp",
+            },
+            generated["outbounds"],
+        )
+        self.assertTrue(
+            all(
+                rule.get("outbound") in {None, "direct", "vpn-acme"}
+                for rule in route_rules
+            )
+        )
+
+    def test_unavailable_page_address_is_validated(self):
+        for value, message in (
+            ("0.0.0.0:9091", "must bind to 127.0.0.1"),
+            ("localhost:9091", "must bind to 127.0.0.1"),
+            ("127.0.0.1:9090", "clash_api port"),
+            ("127.0.0.1:1081", "SOCKS5 port"),
+        ):
+            with self.subTest(value=value):
+                data = base_config([valid_client()])
+                data["sing_box"]["unavailable_page"] = value
+                with self.assertRaisesRegex(vpn.TunnelBoardError, message):
+                    self.write_config(data)
+        data = base_config([valid_client()])
+        data["sing_box"]["unavailable_page"] = "127.0.0.1:9191"
+        self.assertEqual(self.write_config(data).unavailable_page, "127.0.0.1:9191")
 
     @unittest.skipUnless(shutil.which("docker"), "Docker CLI is not installed")
     def test_generated_compose_is_accepted_by_docker_compose(self):
