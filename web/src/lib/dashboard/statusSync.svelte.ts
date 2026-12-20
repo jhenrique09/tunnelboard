@@ -123,8 +123,7 @@ export class StatusSync {
       } while (this.refreshRequested);
     } catch (reason) {
       if (!state.statusRefreshSuspended) {
-        state.failureTitle = t('page_status_refresh_failed');
-        state.setFailure(userFacingError(reason, t('page_connection_refresh_failed')), () => this.refreshVpns(true));
+        state.reportFailure(t('page_status_refresh_failed'), userFacingError(reason, t('page_connection_refresh_failed')), () => this.refreshVpns(true));
       }
     } finally {
       state.refreshingVpns = false;
@@ -222,8 +221,7 @@ export class StatusSync {
             current.error_code,
             current.error_arguments
           );
-          state.failureTitle = operationFailureTitle;
-          state.setFailure(operationError);
+          state.reportFailure(operationFailureTitle, operationError);
           this.releaseActiveOperation(operation.id);
           await onfailure?.(operationError);
           return null;
@@ -270,8 +268,7 @@ export class StatusSync {
           if (state.visibleChallenge?.client === vpnName) state.presentChallenge(null);
           if (!state.interruptedVpnOperations[vpnName]) {
             const operationError = formatMessage(current.error_code, current.error_arguments);
-            state.failureTitle = operationFailureTitle;
-            state.setFailure(operationError);
+            state.reportFailure(operationFailureTitle, operationError);
             await onfailure?.(operationError);
           }
           return;

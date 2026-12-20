@@ -53,8 +53,7 @@
         dashboard.noticeTitle = t('credential_saved_title');
         dashboard.notice = t('credential_saved', { name: item.name });
       } else {
-        dashboard.failureTitle = t('credential_save_failed_title');
-        dashboard.setFailure(t('credential_save_failed', { name: item.name }));
+        dashboard.reportFailure(t('credential_save_failed_title'), t('credential_save_failed', { name: item.name }));
       }
     }
   });
@@ -101,8 +100,7 @@
     try {
       return await client.windowAction(action);
     } catch (reason) {
-      dashboard.failureTitle = t('window_action_failed_title');
-      dashboard.setFailure(userFacingError(reason, t('window_action_failed')));
+      dashboard.reportFailure(t('window_action_failed_title'), userFacingError(reason, t('window_action_failed')));
       return null;
     }
   }
@@ -122,7 +120,7 @@
 
   async function load() {
     dashboard.loading = true;
-    dashboard.setFailure('');
+    dashboard.clearFailure();
     const preferencesRequest = settings.refresh(false);
     try {
       const nextSystemInfo = await client.system();
@@ -145,8 +143,7 @@
       dashboard.hostTun = nextHostTun;
       dashboard.routeApplyStatus = nextRouteStatus;
     } catch (reason) {
-      dashboard.failureTitle = t('page_api_unavailable');
-      dashboard.setFailure(userFacingError(reason, t('page_open_failed')), load);
+      dashboard.reportFailure(t('page_api_unavailable'), userFacingError(reason, t('page_open_failed')), load);
     } finally {
       await preferencesRequest;
       if (settings.preferences) {
@@ -176,10 +173,10 @@
       // the card turns green — but a connection that stopped waiting looks exactly
       // the same from here unless it is said out loud.
       if (connection && (connection.status === 'stopped' || connection.status === 'failed')) {
-        dashboard.failureTitle = t('page_sign_in_incomplete');
         // The driver's own reason when it has one — it knows whether the window
         // expired, the credential was refused, or the client stopped.
-        dashboard.setFailure(
+        dashboard.reportFailure(
+          t('page_sign_in_incomplete'),
           (connection.error_code ? formatMessage(`driver.error.${connection.error_code}`) : null) ??
           t('page_sign_in_stopped', { name: connection.name })
         );
@@ -285,7 +282,7 @@
           {#if dashboard.failureRetry}
             <button class="button secondary" onclick={() => dashboard.retryFailedRead()}>{t('common_retry')}</button>
           {:else}
-            <button class="button secondary" onclick={() => dashboard.setFailure('')}>{t('common_dismiss')}</button>
+            <button class="button secondary" onclick={() => dashboard.clearFailure()}>{t('common_dismiss')}</button>
           {/if}
         </div>
       {/if}

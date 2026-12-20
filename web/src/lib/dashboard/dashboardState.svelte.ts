@@ -199,15 +199,25 @@ export class DashboardState {
     return true;
   }
 
-  setFailure(message: string, retry: (() => Promise<void>) | null = null) {
-    // A failed operation must not inherit the recovery action of an earlier read.
+  /**
+   * Shows a failure. The title is required so a failure never inherits the title of
+   * an earlier, unrelated one.
+   */
+  reportFailure(title: string, message: string, retry: (() => Promise<void>) | null = null) {
+    this.failureTitle = title;
     this.failure = message;
+    // A failed operation must not inherit the recovery action of an earlier read.
     this.failureRetry = retry;
+  }
+
+  clearFailure() {
+    this.failure = '';
+    this.failureRetry = null;
   }
 
   retryFailedRead() {
     const retry = this.failureRetry;
-    this.setFailure('');
+    this.clearFailure();
     void retry?.();
   }
 
