@@ -73,6 +73,64 @@ class TunnelBoardApplicationTestCase(unittest.TestCase):
         self.assertNotIn("private-password", rendered)
         self.assertNotIn("private profile", rendered)
 
+    def test_startup_removes_leftover_diagnostics_containers(self):
+        removed = threading.Event()
+
+        class Containers:
+            calls = []
+
+            def remove_diagnostic_containers(self, settings, client=None):
+                self.calls.append((settings.source, client))
+                removed.set()
+                return ()
+
+        class Scheduler:
+            def start(self):
+                pass
+
+            def stop(self):
+                pass
+
+        containers = Containers()
+        application = TunnelBoardApplication(
+            self.config,
+            operation_executor=self.executor,
+            container_service=containers,
+            service_probe_scheduler=Scheduler(),
+        )
+        application.start_background_services()
+
+        self.assertTrue(removed.wait(5))
+        self.assertEqual(containers.calls, [(self.config.resolve(), None)])
+
+    def test_leftover_cleanup_never_fails_startup(self):
+        class Containers:
+            def remove_diagnostic_containers(self, _settings, client=None):
+                raise OSError("runtime client missing")
+
+        application = TunnelBoardApplication(
+            self.config,
+            operation_executor=self.executor,
+            container_service=Containers(),
+        )
+        application.remove_leftover_diagnostic_containers()
+
+    def test_an_error_with_an_operator_message_is_localized_for_text_channels(self):
+        from tunnelboard.localization import Message
+
+        application = TunnelBoardApplication(
+            self.config, operation_executor=self.executor
+        )
+        error = TunnelBoardError(
+            "missing",
+            operator_message=Message("error.diagnostics_image_unavailable", {}),
+        )
+        application.preferences = SimpleNamespace(
+            read=lambda: SimpleNamespace(locale="en")
+        )
+        self.assertIn("Restart the connection", application.operator_text(error))
+        self.assertIsNone(application.operator_text(TunnelBoardError("plain")))
+
     def test_favorite_web_service_exposes_open_and_copy_actions(self):
         application = TunnelBoardApplication(
             self.config,

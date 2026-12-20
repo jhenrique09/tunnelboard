@@ -282,8 +282,11 @@ then select **Check TCP port**. Results distinguish access through the VPN SOCKS
 endpoint from access through host routing and report observed outbound evidence
 when available. A successful TCP connection does not validate database credentials,
 an Oracle service name, or subsequent SCAN redirects; redirected listener IPs must
-also have VPN routes. Advanced ping and traceroute run inside the container and do
-not test host ICMP through SOCKS5.
+also have VPN routes. Advanced ping, traceroute, curl and the terminal run in a
+short-lived diagnostics container that shares only the VPN container's network, so
+they reach what the tunnel reaches, through its kill switch; they do not test host
+ICMP through SOCKS5. See `drivers/images/diagnostics/README.md`, which also lists
+the manual checks for this path.
 
 Routing Service 17 or newer rejects startup when an existing TUN or controller
 belongs to an unsupervised process. It also reports an unexpected sing-box exit as

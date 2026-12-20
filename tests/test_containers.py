@@ -52,10 +52,16 @@ def inspection(state: dict, *, image: str = TRUSTED_IMAGE, project: str = "tunne
 class RecordingRunner:
     def __init__(self, responses=None, *, image=TRUSTED_IMAGE):
         self.calls = []
+        self.diagnostic_listings = []
         self.responses = list(responses or [])
         self.image = image
 
     def __call__(self, arguments):
+        if list(arguments[1:3]) == ["ps", "--all"]:
+            # Leftover diagnostics containers are listed before a driver is stopped
+            # or removed. Recorded apart so each test can assert its own commands.
+            self.diagnostic_listings.append(list(arguments))
+            return subprocess.CompletedProcess(arguments, 0, "", "")
         self.calls.append(list(arguments))
         # The service verifies the image before starting anything, so a runner that
         # answers nothing would look like a runtime with no image at all.
@@ -461,6 +467,10 @@ class ContainerServiceTestCase(unittest.TestCase):
             ).stop_named(settings, client)
 
             self.assertEqual(runner.calls, [["docker", "stop", "tunnelboard-alpha"]])
+            self.assertEqual(
+                runner.diagnostic_listings[0][-3:],
+                ["label=app.tunnelboard.diagnostics=alpha", "--format", "{{.Names}}"],
+            )
 
     def test_stop_named_surfaces_the_runtime_failure(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -494,6 +504,7 @@ class ContainerServiceTestCase(unittest.TestCase):
                 runner.calls,
                 [["docker", "stop", "tunnelboard-alpha", "tunnelboard-beta"]],
             )
+            self.assertEqual(len(runner.diagnostic_listings), 2)
 
     def test_route_activation_waits_until_every_selected_container_is_stopped(self):
         with tempfile.TemporaryDirectory() as temporary:

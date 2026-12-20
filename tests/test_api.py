@@ -1493,5 +1493,46 @@ class ShellWebSocketTestCase(unittest.TestCase):
                     self.assertEqual(diagnostics.process.sizes, [(31, 97)])
 
 
+    def test_a_shell_that_cannot_open_explains_itself_in_the_operators_language(self):
+        from tunnelboard.errors import TunnelBoardError
+        from tunnelboard.localization import Message
+
+        class Unavailable:
+            def open_shell(self, _settings, _client):
+                raise TunnelBoardError(
+                    "the diagnostics image is missing",
+                    operator_message=Message("error.diagnostics_image_unavailable", {}),
+                )
+
+        class Preferences:
+            def read(self):
+                return ApplicationPreferences()
+
+        with tempfile.TemporaryDirectory() as temporary:
+            config = Path(temporary) / "clients.json"
+            config.write_text(json.dumps(configuration()), encoding="utf-8")
+            app = create_app(
+                config,
+                static_directory=None,
+                csrf_token="shell-token",
+                prerequisite_checker=prerequisite_report,
+                container_service=FakeContainerService(),
+                diagnostic_service=Unavailable(),
+                preference_service=Preferences(),
+            )
+            with TestClient(app, base_url="http://127.0.0.1:8844") as client:
+                with client.websocket_connect(
+                    "/api/v1/vpns/alpha/shell",
+                    headers={
+                        "Host": "127.0.0.1:8844",
+                        "Origin": "http://127.0.0.1:8844",
+                        "Accept-Language": "pt-BR,pt;q=0.9",
+                    },
+                    subprotocols=["tunnelboard", "shell-token"],
+                ) as websocket:
+                    text = websocket.receive_text()
+        self.assertIn("Reinicie a conexão", text)
+        self.assertNotIn("diagnostics image is missing", text)
+
 if __name__ == "__main__":
     unittest.main()

@@ -52,15 +52,18 @@ def write_config(root: Path) -> None:
 
 
 class CleanupRunner:
-    def __init__(self, *, container_image: str = TRUSTED_IMAGE):
+    def __init__(self, *, container_image: str = TRUSTED_IMAGE, diagnostics: str = ""):
         self.calls = []
         self.container_image = container_image
+        self.diagnostics = diagnostics
 
     def __call__(self, arguments):
         command = list(arguments)
         self.calls.append(command)
         if command[1:3] == ["image", "inspect"]:
             return subprocess.CompletedProcess(command, 0, TRUSTED_IMAGE + "\n", "")
+        if command[1] == "ps":
+            return subprocess.CompletedProcess(command, 0, self.diagnostics, "")
         if command[1] == "inspect":
             return subprocess.CompletedProcess(
                 command,
@@ -104,6 +107,34 @@ class UninstallCleanupTestCase(unittest.TestCase):
                 ["docker", "image", "rm", "tunnelboard/openvpn:1"], runner.calls
             )
             self.assertIsNone(record_store(root).entry("openvpn"))
+
+    def test_cleanup_removes_labelled_diagnostics_containers_before_drivers(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            write_config(root)
+            paths = ApplicationPaths(RuntimeEnvironment.CHECKOUT, root, root)
+            runtime = RuntimeAdapter("docker", "docker", "docker-engine")
+            runner = CleanupRunner(
+                diagnostics="tunnelboard-diag-alpha-0123abcd\nunrelated\n"
+            )
+
+            result = cleanup_managed_runtime(
+                paths,
+                runner=runner,
+                runtime_resolver=lambda _preference: runtime,
+            )
+
+            self.assertEqual(
+                result.containers_removed,
+                ("tunnelboard-diag-alpha-0123abcd", "tunnelboard-alpha"),
+            )
+            self.assertIn(
+                ["docker", "rm", "--force", "tunnelboard-diag-alpha-0123abcd"],
+                runner.calls,
+            )
+            self.assertFalse(
+                any("unrelated" in command for command in runner.calls)
+            )
 
     def test_cleanup_removes_the_recorded_shared_base_after_the_drivers(self):
         with tempfile.TemporaryDirectory() as temporary:

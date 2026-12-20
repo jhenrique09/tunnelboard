@@ -2344,13 +2344,28 @@ def command_auth_cancel(settings: Settings, name: str, challenge: str) -> None:
 
 
 def command_shell(settings: Settings, name: str) -> None:
+    """Open a shell in a diagnostics container beside the client's driver.
+
+    The shell shares the driver's network and nothing else, so it reaches what the
+    tunnel reaches, through the same kill switch, but never the driver's control
+    socket, configuration, credentials or state.
+    """
     client = selected_clients(settings, [name])[0]
-    arguments = settings_runtime(settings).exec_command(
-        f"tunnelboard-{client.name}",
-        ["/bin/sh"],
-        sys.stdin.isatty() and sys.stdout.isatty(),
+    # Imported here for the same reason as `_tunnel_adapter`: the container service
+    # depends on this module.
+    from .containers import ContainerService
+
+    containers = ContainerService()
+    arguments, container = containers.diagnostic_command(
+        settings,
+        client,
+        ["/bin/bash", "-l"],
+        interactive=sys.stdin.isatty() and sys.stdout.isatty(),
     )
-    run_process(arguments)
+    try:
+        run_process(arguments)
+    finally:
+        containers.remove_diagnostic_container(settings, container)
 
 
 def dns_query_via_socks(client: Client, hostname: str, query_type: int) -> tuple[list[str], list[str]]:

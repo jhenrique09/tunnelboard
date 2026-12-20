@@ -15,7 +15,7 @@ from .core import load_settings
 from .drivers import BASE_IMAGE, DIAGNOSTICS_IMAGE, DRIVERS, local_image_reference
 from .errors import TunnelBoardError
 from .images import record_store
-from .runtime import RuntimeAdapter, resolve_runtime
+from .runtime import DIAGNOSTIC_NAME_PREFIX, RuntimeAdapter, resolve_runtime
 
 
 Runner = Callable[[Sequence[str]], subprocess.CompletedProcess[str]]
@@ -82,6 +82,19 @@ def cleanup_managed_runtime(
     runtime = runtime_resolver(settings.container_runtime)
     removed_containers: list[str] = []
     removed_images: list[str] = []
+
+    # Diagnostics containers first: each one runs inside a driver's network.
+    listed = runner(runtime.diagnostic_list_command())
+    if listed.returncode == 0:
+        diagnostics = tuple(
+            name
+            for name in (line.strip() for line in (listed.stdout or "").splitlines())
+            if name.startswith(DIAGNOSTIC_NAME_PREFIX)
+        )
+        if diagnostics:
+            removal = runner(runtime.force_remove_many_command(diagnostics))
+            _require_success(removal, "remove diagnostics containers")
+            removed_containers.extend(diagnostics)
 
     for client in settings.clients:
         name = f"tunnelboard-{client.name}"

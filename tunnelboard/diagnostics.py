@@ -1,7 +1,14 @@
 # SPDX-FileCopyrightText: 2026 José Henrique
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""Bounded diagnostic commands inside an identified TunnelBoard container."""
+"""Bounded diagnostic commands beside an identified TunnelBoard driver container.
+
+Every tool, and the interactive terminal, runs in a throwaway container started from
+the verified diagnostics image inside the driver's network namespace. The driver
+image carries no troubleshooting tools and no NET_RAW, and nothing here enters the
+driver container: its control socket, configuration, credentials and state are in
+namespaces the diagnostics container does not share.
+"""
 
 from __future__ import annotations
 
@@ -87,6 +94,37 @@ class WindowsTerminalProcess:
         if self.process.isalive():
             self.process.terminate(force=True)
         self.process.close(force=True)
+
+
+class DiagnosticTerminal:
+    """A terminal whose diagnostics container is removed when it closes.
+
+    Closing an attached runtime client does not stop the container it started, so
+    the container is removed by its exact name as part of closing the terminal.
+    """
+
+    def __init__(self, process: TerminalProcess, remove: Callable[[], None]) -> None:
+        self.process = process
+        self._remove = remove
+        self._closed = False
+
+    def read(self, size: int = 4096) -> bytes:
+        return self.process.read(size)
+
+    def write(self, data: bytes) -> None:
+        self.process.write(data)
+
+    def resize(self, rows: int, columns: int) -> None:
+        self.process.resize(rows, columns)
+
+    def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        try:
+            self.process.close()
+        finally:
+            self._remove()
 
 
 def _without_debugger_subprocess_patch() -> ContextManager[None]:
@@ -213,17 +251,26 @@ class ContainerDiagnosticService:
         client: Client,
         command: Sequence[str],
         *,
-        stdin: bool = False,
-    ) -> list[str]:
-        runtime = self.containers.runtime_resolver(settings.container_runtime)
-        if not self.containers.is_running(settings, client):
-            raise TunnelBoardError("diagnostics are available only while the container is running")
-        identity = self.containers.identify(settings, client, runtime)
-        if not identity.ours:
-            raise TunnelBoardError(identity.reason or "the container identity could not be verified")
-        return runtime.exec_command(
-            f"tunnelboard-{client.name}", command, False, attach_stdin=stdin
+        interactive: bool = False,
+    ) -> tuple[list[str], str]:
+        return self.containers.diagnostic_command(
+            settings, client, command, interactive=interactive
         )
+
+    def _execute(
+        self,
+        settings: Settings,
+        client: Client,
+        command: Sequence[str],
+        timeout: float,
+    ) -> subprocess.CompletedProcess[bytes]:
+        arguments, name = self._command(settings, client, command)
+        try:
+            return self.binary_runner(arguments, timeout)
+        finally:
+            # `--rm` covers a tool that exits. A timeout kills only the runtime
+            # client, so the container is removed by its exact name either way.
+            self.containers.remove_diagnostic_container(settings, name)
 
     def run(
         self,
@@ -268,7 +315,7 @@ class ContainerDiagnosticService:
         *,
         timeout: float = 20,
     ) -> DiagnosticResult:
-        result = self.binary_runner(self._command(settings, client, command), timeout)
+        result = self._execute(settings, client, command, timeout)
         output = (result.stdout + result.stderr)[:MAX_DIAGNOSTIC_OUTPUT].decode(
             "utf-8", "replace"
         )
@@ -297,7 +344,7 @@ class ContainerDiagnosticService:
             write_out,
             url,
         ]
-        result = self.binary_runner(self._command(settings, client, command), 35)
+        result = self._execute(settings, client, command, 35)
         stderr = result.stderr.decode("utf-8", "replace")
         metadata = ""
         marker = stderr.rfind(CURL_METADATA_MARKER)
@@ -341,18 +388,9 @@ class ContainerDiagnosticService:
         rows: int = 24,
         columns: int = 80,
     ) -> TerminalProcess:
-        runtime = self.containers.runtime_resolver(settings.container_runtime)
-        if not self.containers.is_running(settings, client):
-            raise TunnelBoardError(
-                "diagnostics are available only while the container is running"
-            )
-        identity = self.containers.identify(settings, client, runtime)
-        if not identity.ours:
-            raise TunnelBoardError(
-                identity.reason or "the container identity could not be verified"
-            )
-        command = runtime.exec_command(
-            f"tunnelboard-{client.name}",
+        arguments, name = self._command(
+            settings,
+            client,
             [
                 "/usr/bin/env",
                 "TERM=xterm-256color",
@@ -360,6 +398,15 @@ class ContainerDiagnosticService:
                 "/bin/bash",
                 "-l",
             ],
-            True,
+            interactive=True,
         )
-        return self.terminal_factory(command, rows, columns)
+
+        def remove() -> None:
+            self.containers.remove_diagnostic_container(settings, name)
+
+        try:
+            process = self.terminal_factory(arguments, rows, columns)
+        except BaseException:
+            remove()
+            raise
+        return DiagnosticTerminal(process, remove)

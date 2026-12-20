@@ -111,7 +111,10 @@ the load before any of them is recorded as trusted.
 `tunnelboard/diagnostics` (`images/diagnostics/`) is the third kind of local image:
 built FROM the same base, together with the driver images and trusted the same way,
 but never a tunnel. It holds the operator's network tools (`curl`, `dig`, `ping`,
-`traceroute`, `nc`, `wget`, `bash`) and no VPN client, plugin or entry point. See
+`traceroute`, `nc`, `wget`, `bash`) and no VPN client, plugin or entry point. The
+host runs it per tool as a throwaway container in the driver's network namespace, with
+only `NET_RAW`, a read-only root and no access to the driver's files, so it reaches
+exactly what the tunnel reaches, through the same kill switch. See
 `images/diagnostics/README.md`.
 
 After an interactive challenge has been presented, any later failure exits cleanly
