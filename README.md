@@ -156,6 +156,46 @@ local NRPT rules. TunnelBoard reports that condition in the UI and refuses to
 activate domain-based routes; IP and CIDR routes remain available in configurations
 that do not require those rules.
 
+### Unavailable destination page
+
+When routing is active and a website routed through a connection is opened while
+that connection is not healthy, the browser shows a TunnelBoard page that names the
+connection, explains why it is unavailable (stopped, starting, waiting for sign-in,
+a one-time code, a certificate confirmation, an image update, and so on), and says
+what to do next, instead of a connection error. The page follows the application
+language and the computer's light or dark appearance, and it reloads by itself once the
+connection is back. It is on by default and can be turned off in **Settings**.
+
+- The routing service serves the page from its own process on the loopback
+  `sing_box.unavailable_page` address. It answers only TCP port 80 and, when its
+  certificate is trusted, port 443. Every other port, UDP, and every destination
+  outside the parked connection's routes is refused, so a terminal tool sees the
+  same refusal it saw before. A port scan of a parked network reports 80 and 443 as
+  open.
+- The application publishes a short-lived lease from connection monitoring that
+  lists which connections are parked and why. The lease expires after 30 seconds
+  without renewal; on expiry, on service stop, and on routing deactivation every
+  selector returns to its connection. The page therefore never holds traffic
+  away from a healthy connection when the application is gone.
+- Responses are `503` with `Cache-Control: no-store`, `Connection: close`, a
+  per-response content security policy, and no HSTS, so nothing about the page
+  survives the connection coming back. Clients that ask for JSON or plain text get
+  a matching body.
+- HTTPS uses a per-installation ECDSA certificate authority whose private key is
+  readable only by the routing service. Leaf certificates last 24 hours and are
+  issued only for names and addresses routed through a parked connection. On macOS,
+  **Settings → Install certificate** trusts that authority for SSL in the current
+  user's login keychain only; macOS asks for the user's password, never an
+  administrator's. **Remove certificate**, and preparing an uninstall, remove it
+  again. Without that trust, HTTPS websites keep showing a connection error. Other
+  platforms show the page on HTTP only.
+- Websites whose names resolve only through a connection's internal DNS cannot reach
+  the page while that connection is down, because the name never resolves; the
+  browser shows its usual name-resolution error.
+
+Routing Service version 21 or newer serves the page; update the service and apply
+the regenerated routes once.
+
 The host depends only on `tunnelboard_tunnel_contract`. Driver images carry
 `tunnelboard_tunnel_agent` and one vendor plugin; they never carry FastAPI, Uvicorn,
 or the local database.

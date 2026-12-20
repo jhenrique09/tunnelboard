@@ -103,6 +103,10 @@ before writing code.
   downloaded, compiled, discovered on `PATH`, or adopted from a host installation
   at runtime.
 - The application never receives, stores, or logs administrator credentials.
+- The unavailable-destination page parks a connection only under a live, expiring
+  lease from the application, answers only ports 80 and 443 for that connection's
+  routes, issues certificates only for routed names, and has its certificate
+  trusted only in the user domain after an explicit operator action.
 
 ## Validation
 

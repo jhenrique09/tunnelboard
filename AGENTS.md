@@ -114,6 +114,14 @@ evidence; it belongs to the future desktop shell, under its own review.
 - Keep the desktop entry point free of HTTP application frameworks. A pywebview
   loopback asset server may serve only the bundled static SPA and must expose no
   `/api` route, terminal channel, or generic Python object.
+- Keep the unavailable-destination page fail-safe. It parks a connection only under
+  a live, expiring lease from the application; on lease expiry, service stop, or
+  routing deactivation every selector returns to its connection. It answers only
+  TCP ports 80 and 443 for destinations routed through the parked connection and
+  refuses everything else. Its certificate authority key stays readable only by the
+  routing service, it issues leaf certificates only for routed names and addresses
+  (plus the reserved probe name, through the protected service channel only), and
+  its trust is installed only in the user domain after an explicit operator action.
 - Prerequisite checks are read-only by default. Deep runtime probes and sing-box
   installation require an explicit operator action.
 - Install only the pinned sing-box release, verify its published checksum, and
