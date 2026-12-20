@@ -57,6 +57,7 @@ describe('localized presentation helpers', () => {
     expect(formatMessage('error.route_sync_stale')).toContain('mudaram enquanto você revisava');
     expect(formatMessage('error.route_sync_not_running')).toContain('Inicie a conexão');
     expect(formatMessage('error.route_sync_rejected')).toContain('nunca são alteradas');
+    expect(formatMessage('error.route_sync_fetch_failed')).toContain('Não foi possível ler as redes da VPN');
 
     applyLocale('en');
     expect(formatMessage('error.route_sync_stale')).toBe(
@@ -64,6 +65,7 @@ describe('localized presentation helpers', () => {
     );
     expect(formatMessage('error.route_sync_not_running')).toContain('Start the connection');
     expect(formatMessage('error.route_sync_rejected')).toContain('never changed');
+    expect(formatMessage('error.route_sync_fetch_failed')).toContain('could not be read');
   });
 
   it('names route groups and origin changes without implementation terms', () => {

@@ -656,6 +656,36 @@ class DetectionTestCase(unittest.TestCase):
         self.assertIsNotNone(poll())
         self.assertEqual(self.offers.fetches.count("fresh"), 3)
 
+    def test_check_failures_and_invalid_values_carry_localized_codes(self):
+        from tunnelboard.errors import operator_message_of
+        from tunnelboard.localization import localize
+
+        document = routes_document(["10.10.0.0/16"])
+        self.offers.set("alpha", {**document, "networks": "invalid"})
+        with self.assertRaises(TunnelBoardError) as raised:
+            self.service.check("alpha", summary_of(document))
+        message = operator_message_of(raised.exception)
+        self.assertEqual(message.code, "error.route_sync_fetch_failed")
+        for locale in ("en", "pt-BR"):
+            self.assertNotEqual(localize(message, locale), message.code)
+
+        def timeout(_name):
+            raise TunnelBoardError("the driver did not return its offered routes")
+
+        self.service.fetch_routes = timeout
+        with self.assertRaises(TunnelBoardError) as raised:
+            self.service.check("alpha", summary_of(document))
+        self.assertEqual(operator_message_of(raised.exception).code, "error.route_sync_fetch_failed")
+        for call in (
+            lambda: self.service.origin_set("alpha", "10.2.0.0/16", "other", expected_revision="x"),
+            lambda: self.service.set_mode("alpha", "always"),
+            lambda: self.service.save("alpha", expected_fingerprint="a" * 64,
+                                      expected_revision="x", add=["10.2.0.1/16"]),
+        ):
+            with self.assertRaises(TunnelBoardError) as raised:
+                call()
+            self.assertEqual(operator_message_of(raised.exception).code, "error.validation")
+
     def test_check_without_an_observation_never_flags_the_image(self):
         self.service.check("alpha", None)
         self.assertFalse(self.service.summary("alpha")["image_supported"] is False)

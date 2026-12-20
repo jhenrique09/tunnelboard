@@ -17,7 +17,8 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Iterable, Sequence
 
 from .core import ROUTE_ORIGIN_VPN, Client, parse_clients
-from .errors import TunnelBoardError
+from .errors import TunnelBoardError, operator_message_of
+from .localization import Message
 from .route_sync import (
     ACTION_ORIGIN_KEPT,
     ACTION_ORIGIN_MANAGED,
@@ -89,23 +90,28 @@ def _iso(timestamp: float | None) -> str | None:
     return datetime.fromtimestamp(timestamp, timezone.utc).isoformat(timespec="seconds")
 
 
+def _invalid(detail: str) -> TunnelBoardError:
+    """A malformed request value, localized like the transports' own validation."""
+    return TunnelBoardError(detail, operator_message=Message("error.validation", {}))
+
+
 def _network(value: object, label: str) -> Network:
     if not isinstance(value, str) or not value or len(value) > 43:
-        raise TunnelBoardError(f"{label} must be a network")
+        raise _invalid(f"{label} must be a network")
     try:
         return ipaddress.ip_network(value.strip(), strict=True)
     except ValueError as error:
         # The parser's message repeats the value, and this can reach the desktop log.
-        raise TunnelBoardError(f"{label} must be a network") from error
+        raise _invalid(f"{label} must be a network") from error
 
 
 def _networks(values: Iterable[object], label: str) -> tuple[Network, ...]:
     items = tuple(values)
     if len(items) > 1024:
-        raise TunnelBoardError(f"{label} has too many networks")
+        raise _invalid(f"{label} has too many networks")
     parsed = tuple(_network(item, label) for item in items)
     if len(set(parsed)) != len(parsed):
-        raise TunnelBoardError(f"{label} contains duplicates")
+        raise _invalid(f"{label} contains duplicates")
     return parsed
 
 
@@ -426,7 +432,7 @@ class RouteSyncService:
     ) -> dict[str, object]:
         """"Keep this route" (origin manual) or "Let the VPN manage it" (origin vpn)."""
         if origin not in {"manual", ROUTE_ORIGIN_VPN}:
-            raise TunnelBoardError("origin must be manual or vpn")
+            raise _invalid("origin must be manual or vpn")
         network = _network(value, "route")
         with self.repository.locked():
             if self._current_revision_id() != expected_revision:
@@ -504,7 +510,7 @@ class RouteSyncService:
 
     def set_mode(self, name: str, mode: str) -> dict[str, object]:
         if mode not in SYNC_MODES:
-            raise TunnelBoardError("route update mode must be off, notify, or sync_automatically")
+            raise _invalid("route update mode must be off, notify, or sync_automatically")
         self._client(name, self._clients())
         self.store.update(name, lambda record: setattr(record, "mode", mode))
         return self.summary(name)
@@ -558,7 +564,16 @@ class RouteSyncService:
         self._live[name] = {"state": validated["state"], "sha256": validated["sha256"]}
         if validated["state"] != "ready":
             return
-        offer = self.fetch_offer(name)
+        try:
+            offer = self.fetch_offer(name)
+        except TunnelBoardError as error:
+            if operator_message_of(error) is not None:
+                raise
+            # A timeout or an invalid document: say so in the operator's language.
+            raise TunnelBoardError(
+                "the VPN networks could not be read from this connection",
+                operator_message=Message("error.route_sync_fetch_failed", {}),
+            ) from error
         if offer.state == "ready" and offer.sha256 == validated["sha256"]:
             self._fetch_failures.pop(name, None)
             self.store_offer(name, offer, self.clock())

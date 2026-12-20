@@ -324,6 +324,7 @@
   "error.route_sync_stale": "The VPN networks or your routes changed while you were reviewing. Review the updated list.",
   "error.route_sync_rejected": "This change would affect a route added by you or a network the VPN does not offer, so it was not saved.",
   "error.route_sync_not_running": "Start this connection to check the networks its VPN offers.",
+  "error.route_sync_fetch_failed": "The networks this VPN offers could not be read. Try again in a moment.",
   "callback.completed.title": "Sign-in completed",
   "callback.completed.body": "Return to TunnelBoard to continue.",
   "callback.failed.title": "Sign-in could not be completed",

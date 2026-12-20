@@ -130,6 +130,7 @@ const structuredMessages: Record<string, MessageId> = {
   'error.route_sync_stale': 'error_route_sync_stale',
   'error.route_sync_rejected': 'error_route_sync_rejected',
   'error.route_sync_not_running': 'error_route_sync_not_running',
+  'error.route_sync_fetch_failed': 'error_route_sync_fetch_failed',
   'error.organization_conflict': 'error_organization_conflict',
   'error.container_inspection_failed': 'error_container_inspection_failed',
   'error.container_exited_before_ready': 'error_container_exited_before_ready',

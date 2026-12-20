@@ -1040,6 +1040,7 @@
   "error_route_sync_stale": "The VPN networks or your routes changed while you were reviewing. The review was reloaded.",
   "error_route_sync_rejected": "This change cannot be saved: only networks offered by the VPN and routes from the VPN can change here. Routes added by you are never changed.",
   "error_route_sync_not_running": "Start the connection to check its VPN networks.",
+  "error_route_sync_fetch_failed": "The VPN networks could not be read. Try again in a moment.",
   "route_group_manual": "Added by you",
   "route_group_vpn": "From VPN",
   "route_group_filter": "Show routes",

@@ -324,6 +324,7 @@
   "error.route_sync_stale": "As redes da VPN ou suas rotas mudaram durante a revisão. Revise a lista atualizada.",
   "error.route_sync_rejected": "Esta alteração afetaria uma rota adicionada por você ou uma rede que a VPN não oferece, por isso não foi salva.",
   "error.route_sync_not_running": "Inicie esta conexão para verificar as redes que a VPN oferece.",
+  "error.route_sync_fetch_failed": "Não foi possível ler as redes que esta VPN oferece. Tente novamente em instantes.",
   "callback.completed.title": "Acesso concluído",
   "callback.completed.body": "Volte ao TunnelBoard para continuar.",
   "callback.failed.title": "Não foi possível concluir o acesso",
