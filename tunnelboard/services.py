@@ -21,6 +21,7 @@ from .routing_service import (
     expected_service_version,
     installation_marker_path,
     install_routing_service,
+    run_service_command,
     uninstall_routing_service,
 )
 
@@ -58,19 +59,6 @@ class ServiceSettings(Protocol):
 
 
 Runner = Callable[[Sequence[str]], subprocess.CompletedProcess[str]]
-
-
-def _run(arguments: Sequence[str]) -> subprocess.CompletedProcess[str]:
-    try:
-        return subprocess.run(
-            list(arguments),
-            check=False,
-            text=True,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-        )
-    except OSError as error:
-        return subprocess.CompletedProcess(arguments, 127, "", str(error))
 
 
 def native_service_logs(
@@ -150,7 +138,7 @@ class RoutingServiceManager:
         settings: ServiceSettings,
         *,
         system: str | None = None,
-        runner: Runner = _run,
+        runner: Runner = run_service_command,
         client: RoutingServiceClient | None = None,
         installer=install_routing_service,
         uninstaller=uninstall_routing_service,
@@ -311,7 +299,7 @@ def native_service_manager(
     settings: ServiceSettings,
     *,
     system: str | None = None,
-    runner: Runner = _run,
+    runner: Runner = run_service_command,
     paths: ApplicationPaths | None = None,
 ) -> RoutingServiceManager:
     selected = system or platform.system()

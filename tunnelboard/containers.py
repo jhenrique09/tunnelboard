@@ -30,6 +30,7 @@ from .core import (
 )
 from .errors import TunnelBoardError
 from .localization import Message
+from .process import run
 from .images import (
     DIAGNOSTICS_IMAGE_KIND,
     ContainerIdentity,
@@ -313,24 +314,11 @@ def run_command(
     """Run one runtime command, bounded by what it does unless told otherwise."""
     if timeout is None:
         timeout = runtime_command_timeout(arguments)
-    try:
-        return subprocess.run(
-            list(arguments),
-            check=False,
-            text=True,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            timeout=timeout,
-        )
-    except subprocess.TimeoutExpired:
-        detail = (
-            f"container runtime command timed out after {timeout:g} seconds"
-            if timeout is not None
-            else "container runtime command timed out"
-        )
-        return subprocess.CompletedProcess(arguments, 124, "", detail)
-    except OSError as error:
-        return subprocess.CompletedProcess(arguments, 127, "", str(error))
+    return run(
+        arguments,
+        timeout=timeout,
+        timeout_message=f"container runtime command timed out after {timeout:g} seconds",
+    )
 
 
 class ContainerService:

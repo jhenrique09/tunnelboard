@@ -10,7 +10,6 @@ then verified against its own content ID before any of them is recorded.
 
 from __future__ import annotations
 
-import hashlib
 import hmac
 import json
 import re
@@ -24,6 +23,7 @@ from tunnelboard_tunnel_contract import CONTRACT_VERSION
 from ._embedded_driver_catalogue import CATALOGUE, SCHEMA_VERSION
 from .app_paths import ApplicationPaths
 from .errors import TunnelBoardError
+from .hashing import file_sha256
 from .images import IMAGE_ID_RE, ImageRecordStore, normalize_image_id
 from .runtime import RuntimeAdapter
 
@@ -267,14 +267,11 @@ def verify_archive_file(
         raise TunnelBoardError("bundled driver image archive is unsafe")
     if archive.stat().st_size != expected.size:
         raise TunnelBoardError("bundled driver image archive has the wrong size")
-    digest = hashlib.sha256()
     try:
-        with archive.open("rb") as stream:
-            while chunk := stream.read(1024 * 1024):
-                digest.update(chunk)
+        actual = file_sha256(archive)
     except OSError as error:
         raise TunnelBoardError("bundled driver image archive cannot be read") from error
-    if not hmac.compare_digest(digest.hexdigest(), expected.sha256):
+    if not hmac.compare_digest(actual, expected.sha256):
         raise TunnelBoardError("bundled driver image archive failed SHA-256 verification")
     return archive
 

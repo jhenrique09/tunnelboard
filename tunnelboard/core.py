@@ -46,6 +46,7 @@ from .drivers import (
     resolve_driver_kind,
 )
 from .errors import TunnelBoardError
+from .hashing import file_sha256
 from .credentials import REFERENCE_RE
 from .endpoints import configured_endpoint, profile_gateways
 from .host_tun import host_tun_provider
@@ -2716,11 +2717,7 @@ def sha256_file(path: Path) -> str | None:
     try:
         if not path.is_file():
             return None
-        digest = hashlib.sha256()
-        with path.open("rb") as stream:
-            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-                digest.update(chunk)
-        return digest.hexdigest()
+        return file_sha256(path)
     except OSError:
         return None
 

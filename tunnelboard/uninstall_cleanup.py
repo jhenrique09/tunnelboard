@@ -15,7 +15,13 @@ from .core import driver_state_volume_name, load_settings, write_client_compose
 from .drivers import BASE_IMAGE, DIAGNOSTICS_IMAGE, DRIVERS, local_image_reference
 from .errors import TunnelBoardError
 from .images import record_store
-from .runtime import DIAGNOSTIC_NAME_PREFIX, RuntimeAdapter, resolve_runtime
+from .process import run
+from .runtime import (
+    DIAGNOSTIC_NAME_PREFIX,
+    RuntimeAdapter,
+    resolve_runtime,
+    runtime_command_timeout,
+)
 
 
 Runner = Callable[[Sequence[str]], subprocess.CompletedProcess[str]]
@@ -40,16 +46,7 @@ class UninstallCleanupResult:
 
 
 def run_command(arguments: Sequence[str]) -> subprocess.CompletedProcess[str]:
-    try:
-        return subprocess.run(
-            list(arguments),
-            check=False,
-            text=True,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-        )
-    except OSError as error:
-        return subprocess.CompletedProcess(list(arguments), 127, "", str(error))
+    return run(arguments, timeout=runtime_command_timeout(arguments))
 
 
 def _failure(result: subprocess.CompletedProcess[str], operation: str) -> str | None:

@@ -26,7 +26,8 @@ from pathlib import Path
 from typing import Iterable, Iterator, Mapping, Sequence
 
 from .app_paths import ApplicationPaths, RuntimeEnvironment
-from .driver_bundles import build_driver_bundles, file_sha256, source_commit
+from .driver_bundles import build_driver_bundles, source_commit
+from .hashing import file_sha256
 from .drivers import RELEASE_IMAGE_KINDS
 from .embedded_images import (
     CATALOGUE_SCHEMA_VERSION,

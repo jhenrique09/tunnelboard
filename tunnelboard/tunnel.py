@@ -57,6 +57,7 @@ from .endpoints import (
 )
 from .errors import TunnelBoardError
 from .localization import Message
+from .process import run
 from .transport_exclusion import write_runtime_record
 from .images import accepted_image_ids, identify_container, record_store
 from .runtime import RuntimeAdapter, resolve_runtime, runtime_command_timeout
@@ -104,20 +105,7 @@ def run_command(
 ) -> subprocess.CompletedProcess[str]:
     if timeout is None:
         timeout = runtime_command_timeout(arguments)
-    try:
-        return subprocess.run(
-            list(arguments),
-            check=False,
-            text=True,
-            input=stdin,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            timeout=timeout,
-        )
-    except subprocess.TimeoutExpired:
-        return subprocess.CompletedProcess(list(arguments), 124, "", "timed out")
-    except OSError as error:
-        return subprocess.CompletedProcess(list(arguments), 127, "", str(error))
+    return run(arguments, timeout=timeout, stdin=stdin, timeout_message="timed out")
 
 
 # --------------------------------------------------------------- endpoints

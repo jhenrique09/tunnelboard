@@ -34,11 +34,12 @@ import subprocess
 import tempfile
 import threading
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Callable, Collection, Mapping, Sequence
 
+from .app_paths import DEFAULT_PATHS
 from .errors import TunnelBoardError
 from .runtime import RuntimeAdapter
 
@@ -60,7 +61,8 @@ def normalize_image_id(value: object) -> str | None:
     if _BARE_IMAGE_ID_RE.fullmatch(candidate):
         candidate = f"sha256:{candidate}"
     return candidate if IMAGE_ID_RE.fullmatch(candidate) else None
-RECORD_NAME = "driver-images.json"
+
+
 RECORD_VERSION = 2
 # The shared local image every driver runtime stage builds FROM. It is recorded in
 # the same store as the drivers, under this key, and never started on its own.
@@ -319,7 +321,12 @@ class ImageRecordStore:
 
 
 def record_store(project_root: Path) -> ImageRecordStore:
-    return ImageRecordStore(project_root / "data" / RECORD_NAME)
+    """The record store of the data root that holds the configuration.
+
+    Located only through `ApplicationPaths`, so an import and every later
+    verification read the same store, including for a `--config` outside AppData.
+    """
+    return ImageRecordStore(replace(DEFAULT_PATHS, data_root=project_root).image_records)
 
 
 

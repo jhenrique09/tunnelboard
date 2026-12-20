@@ -24,6 +24,8 @@ from typing import Any, Callable, Iterator, Mapping, Protocol, Sequence
 
 from .app_paths import ApplicationPaths, DEFAULT_PATHS
 from .errors import ServiceSetupError, TunnelBoardError
+from .hashing import file_sha256
+from .process import run
 
 
 SERVICE_PROTOCOL_VERSION = 1
@@ -129,17 +131,13 @@ class ServiceSettings(Protocol):
 Runner = Callable[[Sequence[str]], subprocess.CompletedProcess[str]]
 
 
-def _run(arguments: Sequence[str]) -> subprocess.CompletedProcess[str]:
-    try:
-        return subprocess.run(
-            list(arguments),
-            check=False,
-            text=True,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-        )
-    except OSError as error:
-        return subprocess.CompletedProcess(arguments, 127, "", str(error))
+# An elevated install or removal waits on the operator's administrator prompt, so
+# its bound is generous: the longest runtime action, not a query.
+SERVICE_COMMAND_TIMEOUT = 300.0
+
+
+def run_service_command(arguments: Sequence[str]) -> subprocess.CompletedProcess[str]:
+    return run(arguments, timeout=SERVICE_COMMAND_TIMEOUT)
 
 
 def service_target(
@@ -571,14 +569,6 @@ class RoutingServiceClient:
         return self.request("logs", tail=tail)
 
 
-def _sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
 def verify_resources(
     paths: ApplicationPaths,
     *,
@@ -623,7 +613,7 @@ def verify_resources(
             or path.is_symlink()
             or not path.is_file()
             or path.stat().st_size != size
-            or _sha256(path) != digest
+            or file_sha256(path) != digest
         ):
             raise TunnelBoardError(f"{key} resource does not match its catalogue")
     if catalogue["routing_service"].get("version") != SERVICE_VERSION:
@@ -1141,7 +1131,7 @@ def install_routing_service(
     settings: ServiceSettings,
     *,
     paths: ApplicationPaths | None = None,
-    runner: Runner = _run,
+    runner: Runner = run_service_command,
     system: str | None = None,
     wait_timeout: float = 20.0,
 ) -> RoutingServiceClient:
@@ -1224,7 +1214,7 @@ def uninstall_routing_service(
     settings: ServiceSettings,
     *,
     paths: ApplicationPaths | None = None,
-    runner: Runner = _run,
+    runner: Runner = run_service_command,
     system: str | None = None,
 ) -> None:
     selected_paths = paths or DEFAULT_PATHS

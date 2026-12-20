@@ -28,7 +28,13 @@ from .credentials import CredentialStore, CredentialStoreReadiness, create_crede
 from .errors import TunnelBoardError
 from .preferences import unavailable_page_enabled as read_unavailable_page_preference
 from .localization import effective_locale, localize, message
-from .runtime import RuntimeAdapter, inspect_runtime_availability, resolve_runtime
+from .process import run
+from .runtime import (
+    RuntimeAdapter,
+    inspect_runtime_availability,
+    resolve_runtime,
+    runtime_command_timeout,
+)
 from .routing_service import verify_resources
 from .services import native_service_logs, native_service_manager
 
@@ -103,16 +109,7 @@ RuntimeResolver = Callable[[str], RuntimeAdapter]
 
 
 def command_runner(arguments: Sequence[str]) -> subprocess.CompletedProcess[str]:
-    try:
-        return subprocess.run(
-            list(arguments),
-            check=False,
-            text=True,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-        )
-    except OSError as error:
-        return subprocess.CompletedProcess(arguments, 127, stdout="", stderr=str(error))
+    return run(arguments, timeout=runtime_command_timeout(arguments))
 
 
 def _port_available(host: str, port: int) -> bool:

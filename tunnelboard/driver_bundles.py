@@ -12,7 +12,6 @@ once per driver.
 from __future__ import annotations
 
 import gzip
-import hashlib
 import json
 import os
 import re
@@ -42,8 +41,10 @@ from .embedded_images import (
     runtime_image_identity,
 )
 from .errors import TunnelBoardError
+from .hashing import file_sha256
 from .images import normalize_image_id
-from .runtime import RuntimeAdapter, resolve_runtime
+from .process import run
+from .runtime import RuntimeAdapter, resolve_runtime, runtime_command_timeout
 
 
 Runner = Callable[[Sequence[str]], subprocess.CompletedProcess[str]]
@@ -52,16 +53,7 @@ IGNORED_SOURCE_NAMES = {"__pycache__", ".DS_Store"}
 
 
 def command_runner(arguments: Sequence[str]) -> subprocess.CompletedProcess[str]:
-    try:
-        return subprocess.run(
-            list(arguments),
-            check=False,
-            text=True,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-        )
-    except OSError as error:
-        return subprocess.CompletedProcess(list(arguments), 127, "", str(error))
+    return run(arguments, timeout=runtime_command_timeout(arguments))
 
 
 def source_commit(root: Path, runner: Runner = command_runner) -> str:
@@ -70,14 +62,6 @@ def source_commit(root: Path, runner: Runner = command_runner) -> str:
     if result.returncode != 0 or SOURCE_COMMIT_RE.fullmatch(value) is None:
         raise TunnelBoardError("could not determine the source commit for driver images")
     return value
-
-
-def file_sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        while chunk := stream.read(1024 * 1024):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 def driver_source_hashes(root: Path, driver: LocalImage) -> dict[str, str]:

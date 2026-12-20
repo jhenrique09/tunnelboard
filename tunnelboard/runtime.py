@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Callable, Literal, Sequence
 
 from .errors import TunnelBoardError
+from .process import run
 
 
 RunResult = subprocess.CompletedProcess[str]
@@ -140,13 +141,15 @@ RUNTIME_PROBE_TIMEOUT = 15.0
 RUNTIME_QUERY_TIMEOUT = 20.0
 RUNTIME_STOP_TIMEOUT = 180.0
 RUNTIME_ACTION_TIMEOUT = 300.0
+# A build, an image load or save, a one-off container: long, but never unbounded.
+RUNTIME_LONG_TIMEOUT = 3600.0
 _RUNTIME_QUERY_VERBS = frozenset({"inspect", "ps", "port", "version", "info", "context"})
 _RUNTIME_STOP_VERBS = frozenset({"stop", "rm", "kill", "down"})
-# Explicit, potentially long operations that carry their own bounds, if any.
-_RUNTIME_UNBOUNDED_VERBS = frozenset({"build", "load", "save", "run", "pull", "push"})
+# Explicit, potentially long operations.
+_RUNTIME_LONG_VERBS = frozenset({"build", "load", "save", "run", "pull", "push"})
 
 
-def runtime_command_timeout(arguments: Sequence[str]) -> float | None:
+def runtime_command_timeout(arguments: Sequence[str]) -> float:
     """The bound for one container runtime command, from what it does."""
     words = [str(word) for word in arguments[1:]]
     if not words:
@@ -161,8 +164,8 @@ def runtime_command_timeout(arguments: Sequence[str]) -> float | None:
                 return RUNTIME_QUERY_TIMEOUT * 3
         return RUNTIME_ACTION_TIMEOUT
     verb = words[1] if words[0] in {"image", "container", "volume"} and len(words) > 1 else words[0]
-    if verb in _RUNTIME_UNBOUNDED_VERBS:
-        return None
+    if verb in _RUNTIME_LONG_VERBS:
+        return RUNTIME_LONG_TIMEOUT
     if verb in _RUNTIME_QUERY_VERBS:
         return RUNTIME_QUERY_TIMEOUT
     if verb in _RUNTIME_STOP_VERBS:
@@ -174,32 +177,14 @@ def runtime_command_timeout(arguments: Sequence[str]) -> float | None:
 
 def default_runner(arguments: Sequence[str]) -> RunResult:
     """Run a read-only runtime discovery command, bounded in time."""
-    try:
-        return subprocess.run(
-            list(arguments),
-            check=False,
-            text=True,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            timeout=RUNTIME_PROBE_TIMEOUT,
-        )
-    except subprocess.TimeoutExpired:
-        return subprocess.CompletedProcess(
-            list(arguments),
-            124,
-            stdout="",
-            stderr=(
-                "the container runtime did not answer within "
-                f"{RUNTIME_PROBE_TIMEOUT:g} seconds"
-            ),
-        )
-    except OSError as error:
-        return subprocess.CompletedProcess(
-            list(arguments),
-            127,
-            stdout="",
-            stderr=str(error),
-        )
+    return run(
+        arguments,
+        timeout=RUNTIME_PROBE_TIMEOUT,
+        timeout_message=(
+            "the container runtime did not answer within "
+            f"{RUNTIME_PROBE_TIMEOUT:g} seconds"
+        ),
+    )
 
 
 @dataclass(frozen=True)

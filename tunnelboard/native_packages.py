@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import gzip
 import json
 import os
@@ -20,6 +19,7 @@ from pathlib import Path
 from typing import Callable, Mapping, Sequence
 
 from .errors import TunnelBoardError
+from .hashing import file_sha256
 
 
 PACKAGE_INFO_FILENAME = "native-package.json"
@@ -99,14 +99,6 @@ class NativePackageResult:
             "uninstall_cleanup": True,
             "inventory": list(self.inventory),
         }
-
-
-def file_sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 def write_json(path: Path, document: object) -> None:

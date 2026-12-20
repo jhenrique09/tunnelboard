@@ -33,12 +33,13 @@ from .drivers import (
 from .errors import TunnelBoardError
 from .images import ImageTrust, inspect_image_id, record_store
 from .images import verify as verify_image
-from .runtime import RUNTIME_QUERY_TIMEOUT, RuntimeAdapter
+from .process import run
+from .runtime import RUNTIME_LONG_TIMEOUT, RUNTIME_QUERY_TIMEOUT, RuntimeAdapter
 
 
 Runner = Callable[[Sequence[str]], subprocess.CompletedProcess[str]]
 Progress = Callable[..., None]
-BUILD_TIMEOUT = 3600.0
+BUILD_TIMEOUT = RUNTIME_LONG_TIMEOUT
 
 
 def build_runner(
@@ -46,22 +47,10 @@ def build_runner(
 ) -> Runner:
     """Run a build. Long, but bounded: an image build is not an unbounded wait."""
 
-    def run(arguments: Sequence[str]) -> subprocess.CompletedProcess[str]:
-        try:
-            return subprocess.run(
-                list(arguments),
-                check=False,
-                text=True,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                timeout=timeout,
-            )
-        except subprocess.TimeoutExpired:
-            return subprocess.CompletedProcess(list(arguments), 124, "", timeout_message)
-        except OSError as error:
-            return subprocess.CompletedProcess(list(arguments), 127, "", str(error))
+    def bounded(arguments: Sequence[str]) -> subprocess.CompletedProcess[str]:
+        return run(arguments, timeout=timeout, timeout_message=timeout_message)
 
-    return run
+    return bounded
 
 
 def inspect_runner() -> Runner:
