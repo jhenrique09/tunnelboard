@@ -498,6 +498,26 @@ class DesktopBridgeTestCase(unittest.TestCase):
         self.assertTrue(handshake["ok"])
         self.assertEqual(handshake["result"]["token"], self.session.token)
 
+    def test_an_unexpected_handshake_failure_returns_a_structured_error(self):
+        self.bridge.origin_checker = lambda: (_ for _ in ()).throw(RuntimeError("native"))
+
+        with redirect_stderr(io.StringIO()):
+            handshake = self.bridge.handshake(self.correlation)
+
+        self.assertFalse(handshake["ok"])
+        self.assertEqual(handshake["error"]["status"], 500)
+        self.assertEqual(handshake["error"]["code"], "error.internal")
+
+    def test_a_validation_failure_is_logged(self):
+        self.bridge._operations["system"] = lambda _payload: int("not a number")
+        output = io.StringIO()
+
+        with redirect_stderr(output):
+            result = self.bridge.invoke(self.session.token, self.correlation, "system", {})
+
+        self.assertEqual(result["error"]["status"], 422)
+        self.assertIn("ValueError", output.getvalue())
+
     def test_origin_is_checked_before_handshake_and_every_call(self):
         bridge = DesktopBridge(
             self.application,
@@ -507,7 +527,7 @@ class DesktopBridgeTestCase(unittest.TestCase):
         try:
             handshake = bridge.handshake(self.correlation)
             call = bridge.invoke(
-                bridge.session_token, self.correlation, "system", {}
+                bridge._session.token, self.correlation, "system", {}
             )
         finally:
             bridge.close()
@@ -526,12 +546,12 @@ class DesktopBridgeTestCase(unittest.TestCase):
         )
         try:
             accepted = bridge.open_external(
-                bridge.session_token,
+                bridge._session.token,
                 self.correlation,
                 "https://login.example.com/authorize",
             )
             refused = bridge.open_external(
-                bridge.session_token,
+                bridge._session.token,
                 self.correlation,
                 "file:///private/path",
             )
@@ -557,13 +577,13 @@ class DesktopBridgeTestCase(unittest.TestCase):
         )
         try:
             accepted = bridge.save_connection_archive(
-                bridge.session_token,
+                bridge._session.token,
                 self.correlation,
                 "tunnelboard-connections.json",
                 '{"schema":"app.tunnelboard.connections"}\n',
             )
             refused = bridge.save_connection_archive(
-                bridge.session_token,
+                bridge._session.token,
                 self.correlation,
                 "another-file.json",
                 "{}\n",
@@ -699,6 +719,16 @@ class DesktopUploadStoreTestCase(unittest.TestCase):
             DesktopUploadStore(staging)
 
             self.assertEqual(list(old.iterdir()), [])
+
+    def test_begin_recreates_a_staging_directory_removed_underneath_it(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            store = DesktopUploadStore(Path(temporary))
+            shutil.rmtree(store.root)
+
+            identifier = store.begin("profile.ovpn", 3, "profile")
+            store.append(identifier, base64.b64encode(b"abc").decode(), final=True)
+
+            self.assertEqual(store.consume(identifier), ("profile.ovpn", b"abc"))
 
     def test_clear_tolerates_removed_staging_directory(self):
         with tempfile.TemporaryDirectory() as temporary:

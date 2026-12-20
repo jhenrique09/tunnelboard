@@ -1337,3 +1337,174 @@ class TrayApplicationTestCase(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TrayMenuRebuildTestCase(unittest.TestCase):
+    class Owner:
+        def action(self, _target, _action):
+            return None
+
+        def details(self, _name):
+            return None
+
+    def presentation(self, scheduled):
+        presentation = TrayPresentationController(
+            lifecycle_adapter=SimpleNamespace(schedule=scheduled.append),
+            autostart=SimpleNamespace(enabled=lambda: False),
+        )
+        presentation.icon = SimpleNamespace(menu="menu", update_menu=lambda: None)
+        return presentation
+
+    def items(self, status="connected"):
+        return (
+            TrayConnectionMenuItem(
+                "customer-a", status, False, None, ("stop", "restart"), False
+            ),
+        )
+
+    def test_unchanged_connections_with_fresh_bound_methods_do_not_rebuild(self):
+        scheduled = []
+        presentation = self.presentation(scheduled)
+        owner = self.Owner()
+
+        presentation.set_connections(
+            self.items(), on_action=owner.action, on_open_details=owner.details
+        )
+        presentation.set_connections(
+            self.items(), on_action=owner.action, on_open_details=owner.details
+        )
+
+        self.assertEqual(len(scheduled), 1)
+
+    def test_a_rebuild_during_exit_keeps_the_menu_hidden(self):
+        scheduled = []
+        presentation = self.presentation(scheduled)
+        owner = self.Owner()
+        presentation._busy = True
+        presentation.icon.menu = None
+
+        presentation.set_connections(
+            self.items(), on_action=owner.action, on_open_details=owner.details
+        )
+        for callback in scheduled:
+            callback()
+
+        self.assertIsNone(presentation.icon.menu)
+
+
+class TrayVisibilityTestCase(unittest.TestCase):
+    def test_hide_and_show_toggle_visibility_without_stopping_the_icon(self):
+        tray = DesktopTrayController(
+            on_open=lambda: None,
+            on_quit=lambda: None,
+            lifecycle=SimpleNamespace(),
+            autostart=SimpleNamespace(enabled=lambda: False),
+        )
+        self.assertFalse(tray.started)
+        tray.hide()
+        stops = []
+        tray.presentation.icon = SimpleNamespace(
+            visible=True, stop=lambda: stops.append(True)
+        )
+
+        tray.hide()
+        self.assertFalse(tray.presentation.icon.visible)
+        tray.show()
+
+        self.assertTrue(tray.started)
+        self.assertTrue(tray.presentation.icon.visible)
+        self.assertEqual(stops, [])
+
+
+class AutostartOwnJobTestCase(unittest.TestCase):
+    def manager(self, root, environ):
+        return AutostartManager(
+            root / "clients.json",
+            port=8844,
+            system="Darwin",
+            home=root / "home",
+            python_executable=root / ".venv/bin/python",
+            project_root=root,
+            launchctl_runner=FakeLaunchctl(),
+            environ=environ,
+        )
+
+    def test_the_login_job_never_boots_itself_out(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            manager = self.manager(root, {"XPC_SERVICE_NAME": "app.tunnelboard.tray"})
+            manager.enable()
+            launchctl = manager.launchctl_runner
+            self.assertEqual(launchctl.calls, [])
+
+            launchctl.arguments = ["/old/python", "-m", "tunnelboard.tray"]
+            stale = self.manager(root, {})
+            stale.python_executable = root / "old/bin/python"
+            manager.path.write_bytes(stale._content())
+            self.assertTrue(manager.reconcile())
+            self.assertEqual(manager.path.read_bytes(), manager._content())
+            self.assertFalse(manager.reconcile())
+
+            manager.disable()
+
+            self.assertFalse(manager.path.exists())
+            self.assertNotIn(
+                "bootout", [arguments[1] for arguments in launchctl.calls]
+            )
+
+    def test_a_manual_launch_still_registers_and_unregisters_the_job(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            manager = self.manager(Path(temporary), {"XPC_SERVICE_NAME": "0"})
+            manager.enable()
+            self.assertEqual(manager.launchctl_runner.arguments, manager.arguments)
+
+            manager.disable()
+
+            self.assertIsNone(manager.launchctl_runner.arguments)
+
+
+class TrayAutostartPreferenceTestCase(unittest.TestCase):
+    def test_toggle_goes_through_the_saved_preference(self):
+        requested = []
+        direct = []
+        autostart = SimpleNamespace(
+            enabled=lambda: False,
+            enable=lambda: direct.append("enable"),
+            disable=lambda: direct.append("disable"),
+        )
+        tray = DesktopTrayController(
+            on_open=lambda: None,
+            on_quit=lambda: None,
+            lifecycle=SimpleNamespace(),
+            autostart=autostart,
+            autostart_setter=requested.append,
+        )
+
+        tray._toggle_autostart()
+
+        self.assertEqual(requested, [True])
+        self.assertEqual(direct, [])
+
+
+class LoginLogRotationTestCase(unittest.TestCase):
+    def test_an_oversized_login_log_keeps_one_previous_generation(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            manager = AutostartManager(
+                root / "clients.json",
+                port=8844,
+                system="Darwin",
+                home=root / "home",
+                python_executable=root / ".venv/bin/python",
+                project_root=root,
+                launchctl_runner=FakeLaunchctl(),
+            )
+            log = manager.login_log_path
+            log.parent.mkdir(parents=True)
+            log.write_bytes(b"x" * 20)
+
+            self.assertFalse(manager.rotate_login_log(max_bytes=100))
+            self.assertTrue(manager.rotate_login_log(max_bytes=10))
+
+            self.assertFalse(log.exists())
+            self.assertEqual(log.with_name("tray.log.1").read_bytes(), b"x" * 20)

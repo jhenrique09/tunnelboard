@@ -7,7 +7,7 @@ name = "tunnelboard"
 version = "0.dev0"
 description = "Cross-platform desktop control center for multiple isolated VPN tunnels"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 license = "GPL-3.0-or-later"
 license-files = ["LICENSE"]
 keywords = ["vpn", "openvpn", "fortinet", "wireguard", "sing-box", "routing", "socks5"]

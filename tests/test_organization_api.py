@@ -120,7 +120,7 @@ class OrganizationDesktopBridgeTest(unittest.TestCase):
             uploads=SimpleNamespace(),
             shells=SimpleNamespace(),
         )
-        token = bridge.session_token
+        token = bridge._session.token
         assigned = bridge.invoke(
             token,
             "request_12345678",

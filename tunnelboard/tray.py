@@ -32,6 +32,9 @@ from .runtime import RuntimeUnavailableError
 
 AUTOSTART_MARKER = "TunnelBoardManaged"
 AUTOSTART_LABEL = "app.tunnelboard.tray"
+# launchd appends the login job's output to tray.log for ever; the startup
+# reconcile keeps one previous generation once the file passes this size.
+MAX_LOGIN_LOG_BYTES = 5 * 1024 * 1024
 MACOS_LOGIN_PATH = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 EXIT_ANIMATION_INTERVAL_SECONDS = 0.24
 EXIT_ANIMATION_MINIMUM_SECONDS = 2.0
@@ -249,8 +252,10 @@ class AutostartManager:
         launchctl_runner: Callable[
             ..., subprocess.CompletedProcess[str]
         ] = subprocess.run,
+        environ: Mapping[str, str] | None = None,
     ) -> None:
         self.config_path = config_path.resolve()
+        self.environ = os.environ if environ is None else environ
         self.port = port
         self.system = system or platform.system()
         self.home = (home or Path.home()).resolve()
@@ -291,9 +296,30 @@ class AutostartManager:
             str(self.config_path),
         ]
 
+    @property
+    def login_log_path(self) -> Path:
+        return self.home / "Library/Logs/TunnelBoard/tray.log"
+
+    def rotate_login_log(self, max_bytes: int = MAX_LOGIN_LOG_BYTES) -> bool:
+        """Move an oversized macOS login log aside, keeping one generation.
+
+        A running job keeps appending to the moved file until it exits, so the
+        log stays bounded to about two sessions.
+        """
+        if self.system != "Darwin":
+            return False
+        path = self.login_log_path
+        try:
+            if path.is_symlink() or not path.is_file() or path.stat().st_size <= max_bytes:
+                return False
+            os.replace(path, path.with_name(f"{path.name}.1"))
+        except OSError:
+            return False
+        return True
+
     def _content(self) -> bytes:
         if self.system == "Darwin":
-            log_path = self.home / "Library/Logs/TunnelBoard/tray.log"
+            log_path = self.login_log_path
             document = {
                 "Label": AUTOSTART_LABEL,
                 "ProgramArguments": self.arguments,
@@ -354,6 +380,19 @@ class AutostartManager:
             stderr=subprocess.PIPE,
         )
 
+    @property
+    def _runs_as_login_job(self) -> bool:
+        """Whether this process is the launchd job the entry registers.
+
+        launchd names the job in ``XPC_SERVICE_NAME``. Booting that job out
+        kills this process before its exit cleanup, so the running login job
+        only rewrites or removes its plist; launchd reads it at the next login.
+        """
+        return (
+            self.system == "Darwin"
+            and self.environ.get("XPC_SERVICE_NAME") == AUTOSTART_LABEL
+        )
+
     def _loaded_macos_arguments(self) -> list[str] | None:
         result = self._launchctl("print", self._launchd_service)
         if result.returncode != 0:
@@ -377,6 +416,8 @@ class AutostartManager:
         return None
 
     def _reload_macos_agent(self) -> None:
+        if self._runs_as_login_job:
+            return
         self._launchctl("bootout", self._launchd_service)
         loaded = None
         for attempt in range(20):
@@ -393,6 +434,8 @@ class AutostartManager:
         raise TunnelBoardError(f"could not register login startup: {detail}")
 
     def _unload_macos_agent(self) -> None:
+        if self._runs_as_login_job:
+            return
         result = self._launchctl("bootout", self._launchd_service)
         if result.returncode == 0:
             return
@@ -404,6 +447,7 @@ class AutostartManager:
         )
 
     def reconcile(self) -> bool:
+        self.rotate_login_log()
         path = self.path
         if not path.exists() and not path.is_symlink():
             self.enable()
@@ -417,7 +461,11 @@ class AutostartManager:
         if current != self._content():
             self.enable()
             return True
-        if self.system == "Darwin" and self._loaded_macos_arguments() != self.arguments:
+        if (
+            self.system == "Darwin"
+            and not self._runs_as_login_job
+            and self._loaded_macos_arguments() != self.arguments
+        ):
             self._reload_macos_agent()
             return True
         return False
@@ -1093,9 +1141,13 @@ class TrayPresentationController:
         action_notification_factory=MacOSActionNotificationCenter,
         exit_delay: float = EXIT_ANIMATION_MINIMUM_SECONDS,
         locale_preference: str = "system",
+        autostart_setter: Callable[[bool], None] | None = None,
     ) -> None:
         self.lifecycle_adapter = lifecycle_adapter
         self.autostart = autostart
+        # The desktop routes the toggle through its saved preferences; writing
+        # the entry directly would be reverted by the next startup reconcile.
+        self.autostart_setter = autostart_setter
         self.paths = paths
         self.browser_opener = browser_opener
         self.action_notification_factory = action_notification_factory
@@ -1121,10 +1173,13 @@ class TrayPresentationController:
         on_action: Callable[[str, str], None],
         on_open_details: Callable[[str], None],
     ) -> None:
+        # Callers pass bound methods, which are new objects on every access:
+        # compare them by equality so an unchanged status poll does not rebuild
+        # (and, on some backends, destroy) an open menu.
         if (
             connections == self._connections
-            and on_action is self._connection_action
-            and on_open_details is self._open_details
+            and on_action == self._connection_action
+            and on_open_details == self._open_details
         ):
             return
         self._connections = connections
@@ -1135,6 +1190,9 @@ class TrayPresentationController:
 
     def _rebuild_menu(self) -> None:
         if self.icon is None:
+            return
+        if not self.is_idle():
+            # The exit flow hides the menu; _cancel_exit restores a fresh one.
             return
         self.create_menu()
         self.icon.menu = self.menu
@@ -1318,6 +1376,11 @@ class TrayPresentationController:
             raise TunnelBoardError("the tray presentation has not been created")
         self.icon.run()
 
+    def set_visible(self, visible: bool) -> None:
+        """Show or hide the status item without stopping the native event loop."""
+        if self.icon is not None:
+            self.icon.visible = visible
+
     def stop(self) -> None:
         if self.status_animation is not None:
             self.status_animation.stop()
@@ -1355,12 +1418,18 @@ class TrayPresentationController:
 
     def toggle_autostart(self, *_args: Any) -> None:
         try:
-            if self.autostart.enabled():
-                self.autostart.disable()
-                body = self.text("notification.autostart_disabled")
-            else:
+            enable = not self.autostart.enabled()
+            if self.autostart_setter is not None:
+                self.autostart_setter(enable)
+            elif enable:
                 self.autostart.enable()
-                body = self.text("notification.autostart_enabled")
+            else:
+                self.autostart.disable()
+            body = self.text(
+                "notification.autostart_enabled"
+                if enable
+                else "notification.autostart_disabled"
+            )
             self.notify(self.text("app.name"), body)
         except (OSError, TunnelBoardError) as error:
             self.notify(self.text("notification.autostart_failed.title"), str(error))
@@ -1430,6 +1499,7 @@ class TrayPresentationController:
         if self.exit_animation is not None:
             self.exit_animation.stop(restore=True)
         if selected is not None:
+            self.create_menu()
             selected.menu = self.menu
         self._set_busy(False)
         self._refresh_icon()
@@ -1461,6 +1531,7 @@ class DesktopTrayController:
         exit_delay: float = EXIT_ANIMATION_MINIMUM_SECONDS,
         quit_scheduler: Callable[[Callable[[], None]], None] | None = None,
         locale_preference: str = "system",
+        autostart_setter: Callable[[bool], None] | None = None,
     ) -> None:
         scheduler = quit_scheduler or (lambda callback: callback())
         self.lifecycle_adapter = DesktopTrayLifecycleAdapter(
@@ -1480,6 +1551,7 @@ class DesktopTrayController:
             browser_opener=browser_opener,
             exit_delay=exit_delay,
             locale_preference=locale_preference,
+            autostart_setter=autostart_setter,
         )
 
     @property
@@ -1511,7 +1583,19 @@ class DesktopTrayController:
     def start(self, *, macos_application: Any | None = None) -> None:
         self.presentation.start(macos_application=macos_application)
 
+    @property
+    def started(self) -> bool:
+        return self.presentation.icon is not None
+
+    def hide(self) -> None:
+        """Hide the icon; ``stop`` would end the shared macOS application."""
+        self.presentation.set_visible(False)
+
+    def show(self) -> None:
+        self.presentation.set_visible(True)
+
     def stop(self) -> None:
+        """Stop the icon. On macOS this stops NSApplication: call only on quit."""
         self.presentation.stop()
 
     def notify(self, title: str, message: str, action_url: str | None = None) -> None:

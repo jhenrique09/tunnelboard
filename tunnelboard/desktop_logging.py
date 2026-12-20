@@ -19,6 +19,10 @@ from .diagnostic_logging import DiagnosticRedactor
 
 
 LOG_RETENTION_DAYS = 3
+# Bounds one day's log; a loop that logs on every poll cannot fill the disk.
+MAX_DAILY_LOG_BYTES = 20 * 1024 * 1024
+# A line longer than this is redacted and written without waiting for its end.
+MAX_PENDING_LINE_CHARACTERS = 64 * 1024
 LOG_NAME = re.compile(r"application-(\d{4}-\d{2}-\d{2})\.log\Z")
 
 
@@ -41,13 +45,20 @@ class RedactingDailyLog:
         directory: Path,
         *,
         today: Callable[[], date] = date.today,
+        max_bytes: int = MAX_DAILY_LOG_BYTES,
     ) -> None:
         self.directory = directory
         self.today = today
+        self.max_bytes = max_bytes
         self._day: date | None = None
         self._stream: TextIO | None = None
         self._redactor = DiagnosticRedactor()
         self._lock = threading.Lock()
+        # print() writes each argument separately; redact whole lines so a
+        # name and its secret value are always seen together.
+        self._pending = ""
+        self._written = 0
+        self._capped = False
 
     def writable(self) -> bool:
         return True
@@ -66,8 +77,14 @@ class RedactingDailyLog:
             value = str(value)
         with self._lock:
             self._ensure_stream()
-            assert self._stream is not None
-            self._stream.write(self._redact(value))
+            self._pending += value
+            complete, newline, partial = self._pending.rpartition("\n")
+            if newline:
+                self._pending = partial
+                self._emit(complete + newline)
+            if len(self._pending) > MAX_PENDING_LINE_CHARACTERS:
+                pending, self._pending = self._pending, ""
+                self._emit(pending)
         return len(value)
 
     def flush(self) -> None:
@@ -77,9 +94,28 @@ class RedactingDailyLog:
 
     def close(self) -> None:
         with self._lock:
+            if self._pending and self._stream is not None:
+                pending, self._pending = self._pending, ""
+                self._emit(pending)
             if self._stream is not None:
                 self._stream.close()
                 self._stream = None
+
+    def _emit(self, value: str) -> None:
+        assert self._stream is not None
+        if self._capped:
+            return
+        redacted = self._redact(value)
+        size = len(redacted.encode("utf-8", "replace"))
+        if self._written + size > self.max_bytes:
+            self._capped = True
+            self._stream.write(
+                "[TunnelBoard] daily log size limit reached; "
+                "further output is discarded until tomorrow.\n"
+            )
+            return
+        self._written += size
+        self._stream.write(redacted)
 
     def _ensure_stream(self) -> None:
         current = self.today()
@@ -98,6 +134,8 @@ class RedactingDailyLog:
             os.fchmod(descriptor, 0o600)
         self._stream = os.fdopen(descriptor, "a", encoding="utf-8", buffering=1)
         self._day = current
+        self._written = os.fstat(descriptor).st_size
+        self._capped = self._written >= self.max_bytes
 
     def _prune(self, current: date) -> None:
         cutoff = current - timedelta(days=LOG_RETENTION_DAYS - 1)

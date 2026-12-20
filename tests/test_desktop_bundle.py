@@ -304,6 +304,20 @@ Load command 9
         self.assertIn('"keyring.backends.file"', source)
         self.assertIn('"keyrings"', source)
 
+    def test_the_sbom_records_the_release_version_of_tunnelboard(self):
+        with patch(
+            "tunnelboard.desktop_packaging.importlib.metadata.version",
+            return_value="0.dev0",
+        ):
+            document = sbom_document("1.4.2")
+
+        application = next(
+            component for component in document["components"]
+            if component["name"] == "tunnelboard"
+        )
+        self.assertEqual(application["version"], "1.4.2")
+        self.assertEqual(document["metadata"]["component"]["version"], "1.4.2")
+
     def test_credential_dependencies_are_in_the_sbom_inventory(self):
         with patch(
             "tunnelboard.desktop_packaging.importlib.metadata.version",
@@ -915,6 +929,20 @@ class DesktopBundleTestCase(unittest.TestCase):
         self.assertEqual(result["minimum_system_version"], "26.0")
         self.assertEqual(result["sha256"], hashlib.sha256(artifact.read_bytes()).hexdigest())
 
+    def test_artifact_archive_is_opened_once(self):
+        artifact = self.artifact()
+        opened = []
+        original = zipfile.ZipFile
+
+        def counting(*arguments, **options):
+            opened.append(arguments[0] if arguments else None)
+            return original(*arguments, **options)
+
+        with patch("tunnelboard.desktop_packaging.zipfile.ZipFile", side_effect=counting):
+            _verify_archive_artifact(artifact, self.target)
+
+        self.assertEqual(len(opened), 1)
+
     def test_artifact_refuses_another_macos_minimum_version(self):
         artifact = self.artifact(minimum_system_version="27.0")
 
@@ -1096,3 +1124,170 @@ class DesktopBundleTestCase(unittest.TestCase):
                 self.target,
                 signed=True,
             )
+
+
+class EmbeddedNativeHashTestCase(unittest.TestCase):
+    def bundle(self, root):
+        from tunnelboard.desktop_packaging import write_json
+
+        native = root / "TunnelBoard/_internal/native/routing-service"
+        native.mkdir(parents=True)
+        (native / "tunnelboard-routing-service.exe").write_bytes(b"service")
+        (native / "sing-box.exe").write_bytes(b"sing-box")
+        write_json(
+            native / "routing-service.manifest.json",
+            {"routing_service": {"authenticode": "verified"}, "sing_box": {}},
+        )
+        return root / "TunnelBoard", native / "routing-service.manifest.json"
+
+    def test_unsigned_windows_build_does_not_claim_a_verified_signature(self):
+        from tunnelboard.desktop_packaging import refresh_embedded_native_hashes
+
+        target = DesktopTarget.detect(system="Windows", machine="x86_64")
+        with tempfile.TemporaryDirectory() as temporary:
+            bundle, manifest = self.bundle(Path(temporary))
+
+            refresh_embedded_native_hashes(bundle, target)
+            unsigned = json.loads(manifest.read_text(encoding="utf-8"))
+            refresh_embedded_native_hashes(bundle, target, authenticode_verified=True)
+            signed = json.loads(manifest.read_text(encoding="utf-8"))
+
+        self.assertNotIn("authenticode", unsigned["routing_service"])
+        self.assertEqual(unsigned["routing_service"]["size"], len(b"service"))
+        self.assertEqual(signed["routing_service"]["authenticode"], "verified")
+
+
+class ArchiveInventoryTestCase(unittest.TestCase):
+    def test_tar_inventory_reads_names_and_selected_entries_in_one_pass(self):
+        import io
+        import tarfile
+
+        from tunnelboard.desktop_packaging import read_archive_inventory
+
+        with tempfile.TemporaryDirectory() as temporary:
+            artifact = Path(temporary) / "TunnelBoard-linux.tar.gz"
+            with tarfile.open(artifact, "w:gz") as archive:
+                directory = tarfile.TarInfo("TunnelBoard/_internal")
+                directory.type = tarfile.DIRTYPE
+                archive.addfile(directory)
+                for name, contents in (
+                    ("TunnelBoard/_internal/native/routing-service/sing-box", b"binary"),
+                    ("TunnelBoard/_internal/driver-images.manifest.json", b"{}"),
+                    ("TunnelBoard/_internal/web/build/index.html", b"<html>"),
+                ):
+                    info = tarfile.TarInfo(name)
+                    info.size = len(contents)
+                    archive.addfile(info, io.BytesIO(contents))
+
+            inventory = read_archive_inventory(artifact)
+
+        self.assertEqual(len(inventory.names), 4)
+        self.assertEqual(len(inventory.file_names), 3)
+        self.assertEqual(
+            set(inventory.entries),
+            {
+                "TunnelBoard/_internal/native/routing-service/sing-box",
+                "TunnelBoard/_internal/driver-images.manifest.json",
+            },
+        )
+        self.assertEqual(
+            inventory.entry("TunnelBoard/_internal/native/routing-service/sing-box"), b"binary"
+        )
+        with self.assertRaisesRegex(TunnelBoardError, "missing index.html"):
+            inventory.entry("TunnelBoard/_internal/web/build/index.html")
+
+
+class MountedDmgTestCase(unittest.TestCase):
+    def mount(self, document: bytes) -> list[list[str]]:
+        from tunnelboard.desktop_packaging import mounted_dmg
+
+        commands = []
+
+        def captured(arguments, **_options):
+            commands.append(list(arguments))
+            return document
+
+        def checked(arguments, **_options):
+            commands.append(list(arguments))
+
+        with tempfile.TemporaryDirectory() as temporary:
+            artifact = Path(temporary) / "TunnelBoard.dmg"
+            artifact.write_bytes(b"disk image")
+            with patch(
+                "tunnelboard.desktop_packaging.shutil.which", return_value="/usr/bin/hdiutil"
+            ), patch(
+                "tunnelboard.desktop_packaging.run_captured", side_effect=captured
+            ), patch(
+                "tunnelboard.desktop_packaging.run_checked", side_effect=checked
+            ):
+                with self.assertRaises(TunnelBoardError):
+                    with mounted_dmg(artifact):
+                        self.fail("an unexpected mount layout must not be yielded")
+        return commands
+
+    def test_every_mount_point_is_detached_when_more_than_one_appears(self):
+        document = plistlib.dumps(
+            {
+                "system-entities": [
+                    {"dev-entry": "/dev/disk9", "mount-point": "/Volumes/One"},
+                    {"dev-entry": "/dev/disk9s1", "mount-point": "/Volumes/Two"},
+                ]
+            }
+        )
+
+        commands = self.mount(document)
+
+        detached = [command[2] for command in commands if command[1] == "detach"]
+        self.assertEqual(detached, ["/Volumes/One", "/Volumes/Two"])
+
+    def test_attached_device_is_detached_when_no_mount_point_appears(self):
+        document = plistlib.dumps({"system-entities": [{"dev-entry": "/dev/disk9"}]})
+
+        commands = self.mount(document)
+
+        detached = [command[2] for command in commands if command[1] == "detach"]
+        self.assertEqual(detached, ["/dev/disk9"])
+
+
+class ChecksumFileTestCase(unittest.TestCase):
+    def test_checksums_use_lf_line_endings_on_every_host(self):
+        from unittest.mock import patch as patched
+
+        from tunnelboard.desktop_packaging import write_checksums
+
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "tunnelboard.SHA256SUMS"
+            # Simulate a Windows text-mode default: any newline translation
+            # would have to come through open()/write_text, which is not used.
+            with patched("os.linesep", "\r\n"):
+                write_checksums(path, (("a" * 64, "one.zip"), ("b" * 64, "two.msi")))
+
+            self.assertEqual(
+                path.read_bytes(),
+                f"{'a' * 64}  one.zip\n{'b' * 64}  two.msi\n".encode(),
+            )
+
+
+class NativePackageManifestTestCase(unittest.TestCase):
+    def test_a_package_manifest_names_its_bundle_not_another_jobs_archive(self):
+        from tunnelboard.desktop_packaging import inventory_sha256, native_package_manifest
+
+        entries = [{"path": "TunnelBoard", "size": 3, "sha256": "c" * 64}]
+        manifest = native_package_manifest(
+            version="1.2.3",
+            channel="release",
+            commit="0" * 40,
+            target="linux-x86_64",
+            bundle_inventory=entries,
+            package={"format": "rpm", "signed": True},
+        )
+
+        self.assertNotIn("payload_artifact", manifest)
+        self.assertNotIn("payload_sha256", manifest)
+        self.assertEqual(manifest["payload_inventory_sha256"], inventory_sha256(entries))
+        self.assertEqual(manifest["payload_files"], 1)
+        self.assertEqual(manifest["package"]["format"], "rpm")
+        self.assertNotEqual(
+            inventory_sha256(entries),
+            inventory_sha256([{**entries[0], "size": 4}]),
+        )

@@ -1,64 +1,144 @@
 # SPDX-FileCopyrightText: 2026 José Henrique
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""Recoverable single-instance lock and file-based activation signal."""
+"""Single-instance lock held by the operating system and a file-based activation signal."""
 
 from __future__ import annotations
 
 import json
 import os
-import platform
 import secrets
-import subprocess
 import threading
 import time
-from datetime import datetime
 from pathlib import Path
-from typing import Callable
+from typing import Any, Callable, Protocol
 
 from .errors import TunnelBoardError
 
 
-class SingleInstance:
-    """Coordinate desktop activation without opening a network listener."""
+class FileLock(Protocol):
+    def try_lock(self, descriptor: int) -> bool: ...
+    def unlock(self, descriptor: int) -> None: ...
 
-    def __init__(self, runtime_root: Path, *, poll_interval: float = 0.25) -> None:
+
+class PosixFileLock:
+    """``flock`` on the open lock file; the kernel releases it when the process dies."""
+
+    def __init__(self, fcntl_module: Any = None) -> None:
+        if fcntl_module is None:
+            import fcntl as fcntl_module
+        self.fcntl = fcntl_module
+
+    def try_lock(self, descriptor: int) -> bool:
+        try:
+            self.fcntl.flock(descriptor, self.fcntl.LOCK_EX | self.fcntl.LOCK_NB)
+        except (BlockingIOError, PermissionError):
+            return False
+        return True
+
+    def unlock(self, descriptor: int) -> None:
+        self.fcntl.flock(descriptor, self.fcntl.LOCK_UN)
+
+
+class WindowsFileLock:
+    """A one-byte ``msvcrt`` region lock; Windows releases it with the handle."""
+
+    def __init__(self, msvcrt_module: Any = None) -> None:
+        if msvcrt_module is None:
+            import msvcrt as msvcrt_module
+        self.msvcrt = msvcrt_module
+
+    def try_lock(self, descriptor: int) -> bool:
+        os.lseek(descriptor, 0, os.SEEK_SET)
+        try:
+            self.msvcrt.locking(descriptor, self.msvcrt.LK_NBLCK, 1)
+        except OSError:
+            return False
+        return True
+
+    def unlock(self, descriptor: int) -> None:
+        os.lseek(descriptor, 0, os.SEEK_SET)
+        self.msvcrt.locking(descriptor, self.msvcrt.LK_UNLCK, 1)
+
+
+def default_file_lock() -> FileLock:
+    return WindowsFileLock() if os.name == "nt" else PosixFileLock()
+
+
+class SingleInstance:
+    """Coordinate desktop activation without opening a network listener.
+
+    Ownership is an OS lock held on ``desktop.lock`` for the life of the process,
+    never a PID probe: a PID can be reused after a crash or a reboot, and on
+    Windows ``os.kill(pid, 0)`` signals or terminates the process it names. The
+    lock file is never deleted, because removing it while another process opens
+    it would let two instances lock two different files.
+    """
+
+    def __init__(
+        self,
+        runtime_root: Path,
+        *,
+        poll_interval: float = 0.25,
+        file_lock: FileLock | None = None,
+    ) -> None:
         self.root = runtime_root.resolve()
         self.lock_path = self.root / "desktop.lock"
         self.activation_path = self.root / "activate.request"
         self.poll_interval = poll_interval
         self.identifier = secrets.token_urlsafe(24)
-        self._owned = False
+        self.file_lock = file_lock or default_file_lock()
+        self._descriptor: int | None = None
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
 
+    @property
+    def _owned(self) -> bool:
+        return self._descriptor is not None
+
     def acquire(self) -> bool:
+        if self._owned:
+            return True
         self.root.mkdir(parents=True, exist_ok=True)
         if os.name != "nt":
             self.root.chmod(0o700)
-        for _attempt in range(2):
-            try:
-                descriptor = os.open(
-                    self.lock_path,
-                    os.O_WRONLY | os.O_CREAT | os.O_EXCL,
-                    0o600,
-                )
-            except FileExistsError:
-                if self._existing_process_is_alive():
-                    return False
-                self._remove_stale_lock()
-                continue
-            with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
-                json.dump({"pid": os.getpid(), "instance": self.identifier}, stream)
-                stream.flush()
-                os.fsync(stream.fileno())
-            self._owned = True
-            return True
-        return False
+        if self.lock_path.is_symlink():
+            raise TunnelBoardError("refusing a symlink desktop instance lock")
+        flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
+        try:
+            descriptor = os.open(self.lock_path, flags, 0o600)
+        except OSError as error:
+            raise TunnelBoardError(
+                f"the desktop instance lock is unavailable: {self.lock_path}"
+            ) from error
+        try:
+            if not self.file_lock.try_lock(descriptor):
+                os.close(descriptor)
+                return False
+        except BaseException:
+            os.close(descriptor)
+            raise
+        self._descriptor = descriptor
+        self._record_owner(descriptor)
+        # A request left by an earlier session must not pop the window of a
+        # tray-only start.
+        self.activation_path.unlink(missing_ok=True)
+        return True
+
+    def _record_owner(self, descriptor: int) -> None:
+        """Write the owner for diagnostics only; ownership is the OS lock."""
+        content = json.dumps({"pid": os.getpid(), "instance": self.identifier}).encode()
+        try:
+            # Keep byte 0 (the Windows lock region) and write after it.
+            os.ftruncate(descriptor, 1)
+            os.lseek(descriptor, 1, os.SEEK_SET)
+            os.write(descriptor, content)
+            os.fsync(descriptor)
+        except OSError:
+            pass
 
     def activate_existing(self) -> None:
-        if not self._existing_process_is_alive():
-            raise TunnelBoardError("the existing desktop instance is unavailable")
+        """Ask the instance that holds the lock to show its window."""
         temporary = self.activation_path.with_name(
             f".{self.activation_path.name}.{os.getpid()}"
         )
@@ -102,54 +182,14 @@ class SingleInstance:
         if self._thread is not None:
             self._thread.join(timeout=2)
             self._thread = None
+        descriptor = self._descriptor
+        self._descriptor = None
+        if descriptor is None:
+            return
         self.activation_path.unlink(missing_ok=True)
-        if self._owned and self._lock_is_ours():
-            self.lock_path.unlink(missing_ok=True)
-        self._owned = False
-
-    def _existing_process_is_alive(self) -> bool:
         try:
-            document = json.loads(self.lock_path.read_text(encoding="utf-8"))
-            pid = document.get("pid")
-            if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
-                return False
-            os.kill(pid, 0)
-            return not self._macos_pid_was_reused(pid)
-        except (FileNotFoundError, PermissionError, ProcessLookupError, ValueError, json.JSONDecodeError):
-            return False
+            self.file_lock.unlock(descriptor)
         except OSError:
-            return False
-
-    def _macos_pid_was_reused(self, pid: int) -> bool:
-        if platform.system() != "Darwin":
-            return False
-        try:
-            result = subprocess.run(
-                ["ps", "-p", str(pid), "-o", "lstart="],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-            if result.returncode != 0:
-                return False
-            started = datetime.strptime(
-                result.stdout.strip(), "%a %b %d %H:%M:%S %Y"
-            ).timestamp()
-            return started > self.lock_path.stat().st_mtime + 1
-        except (OSError, ValueError):
-            return False
-
-    def _remove_stale_lock(self) -> None:
-        if self.lock_path.is_symlink():
-            raise TunnelBoardError("refusing a symlink desktop instance lock")
-        self.lock_path.unlink(missing_ok=True)
-
-    def _lock_is_ours(self) -> bool:
-        try:
-            document = json.loads(self.lock_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            return False
-        instance = document.get("instance") if isinstance(document, dict) else None
-        return isinstance(instance, str) and secrets.compare_digest(
-            instance, self.identifier
-        )
+            pass
+        finally:
+            os.close(descriptor)

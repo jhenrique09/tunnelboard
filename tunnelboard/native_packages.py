@@ -17,7 +17,7 @@ import tempfile
 import xml.etree.ElementTree as ElementTree
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Mapping, Sequence
+from typing import Callable, Mapping, Sequence
 
 from .errors import TunnelBoardError
 
@@ -165,24 +165,28 @@ def semantic_version(value: str) -> re.Match[str]:
     return match
 
 
-def debian_package_version(value: str) -> str:
+def linux_package_version(value: str) -> str:
+    """Map a semantic version onto a version valid for both dpkg and RPM.
+
+    ``~`` sorts a prerelease before its release in both. Neither an RPM
+    Version nor a Debian upstream version without a revision may contain
+    ``-``, which semantic identifiers allow, so it becomes ``.``.
+    """
     match = semantic_version(value)
     result = ".".join(match.group(name) for name in ("major", "minor", "patch"))
     if match.group("prerelease"):
-        result += "~" + match.group("prerelease")
+        result += "~" + match.group("prerelease").replace("-", ".")
     if match.group("build"):
-        result += "+" + match.group("build")
+        result += "+" + match.group("build").replace("-", ".")
     return result
+
+
+def debian_package_version(value: str) -> str:
+    return linux_package_version(value)
 
 
 def rpm_package_version(value: str) -> str:
-    match = semantic_version(value)
-    result = ".".join(match.group(name) for name in ("major", "minor", "patch"))
-    if match.group("prerelease"):
-        result += "~" + match.group("prerelease")
-    if match.group("build"):
-        result += "+" + match.group("build")
-    return result
+    return linux_package_version(value)
 
 
 def windows_package_version(value: str, *, unsigned: bool) -> str:
@@ -480,15 +484,22 @@ def debian_control(*, version: str, architecture: str) -> str:
     )
 
 
-def linux_uninstall_script(*, library_directory: str) -> str:
-    """Clean each local user's proven runtime resources, then the native service."""
-    application = f"/usr/{library_directory}/tunnelboard/TunnelBoard"
+def linux_uninstall_script(*, library_directory: str, prefix: str = "/usr") -> str:
+    """Clean each local user's proven runtime resources, then the native service.
+
+    ``prefix`` exists so tests can execute the script against stub binaries.
+    """
+    application = f"{prefix}/{library_directory}/tunnelboard/TunnelBoard"
     service = (
-        f"/usr/{library_directory}/tunnelboard/_internal/native/routing-service/"
+        f"{prefix}/{library_directory}/tunnelboard/_internal/native/routing-service/"
         "tunnelboard-routing-service"
     )
+    # Per-user cleanup is best effort: a stopped container runtime or an invalid
+    # clients.json for one user must neither skip the other users nor abort the
+    # package removal before the routing service is uninstalled. Only the
+    # service uninstall decides the script's exit status.
     return f"""#!/bin/sh
-set -eu
+set -u
 
 case "${{1:-}}" in
   remove|0)
@@ -502,8 +513,11 @@ case "${{1:-}}" in
       esac
       config="$home/.local/share/tunnelboard/clients.json"
       if [ -f "$config" ]; then
-        runuser -u "$user" -- env HOME="$home" XDG_RUNTIME_DIR="/run/user/$uid" \
-          "{application}" --config "$config" --uninstall-cleanup-runtime
+        if ! runuser -u "$user" -- env HOME="$home" XDG_RUNTIME_DIR="/run/user/$uid" \
+          timeout 300 "{application}" --config "$config" --uninstall-cleanup-runtime; then
+          echo "TunnelBoard: container cleanup for $user did not complete;" \
+            "remove its TunnelBoard containers and images manually." >&2
+        fi
       fi
     done
     "{service}" uninstall-package
@@ -670,6 +684,65 @@ def _source_archive(source: Path, staged: Path, version: str) -> Path:
     return archive
 
 
+RPM_KEY_ID_RE = re.compile(r"Key ID ([0-9A-Fa-f]{8,40})")
+
+
+def verify_rpm_signature(
+    *,
+    rpm: str,
+    artifact: Path,
+    signer: str,
+    root: Path,
+    gpg: str | None = None,
+    runner: Callable[..., str] = run_captured,
+) -> str:
+    """Verify an RPM signature against the signer's key alone.
+
+    A plain ``rpm -K`` checks digests and whatever keys the build host's RPM
+    database happens to trust, so it proves nothing about who signed. The
+    signer's public key is imported into a private, temporary database, the
+    signature must verify there, and its key ID must belong to that key.
+    Returns the primary key fingerprint.
+    """
+    gpg = gpg or shutil.which("gpg")
+    if gpg is None:
+        raise TunnelBoardError("gpg is required to verify the RPM signature")
+    listing = runner([gpg, "--batch", "--with-colons", "--fingerprint", signer], cwd=root)
+    keys: list[list[str]] = []
+    expect_fingerprint = False
+    for line in listing.splitlines():
+        fields = line.split(":")
+        if fields[0] in {"pub", "sub"}:
+            if fields[0] == "pub":
+                keys.append([])
+            expect_fingerprint = bool(keys)
+        elif fields[0] == "fpr" and expect_fingerprint and len(fields) > 9:
+            keys[-1].append(fields[9].lower())
+            expect_fingerprint = False
+    if len(keys) != 1 or not keys[0]:
+        raise TunnelBoardError("the RPM signer must name exactly one signing key")
+    fingerprints = keys[0]
+    with tempfile.TemporaryDirectory(prefix="tunnelboard-rpmdb-") as database:
+        key_file = Path(database) / "signer.asc"
+        key_file.write_text(
+            runner([gpg, "--batch", "--armor", "--export", fingerprints[0]], cwd=root),
+            encoding="utf-8",
+        )
+        runner([rpm, "--dbpath", database, "--import", str(key_file)], cwd=root)
+        checked = runner([rpm, "--dbpath", database, "-K", str(artifact)], cwd=root)
+    if "signatures ok" not in checked.lower() or "not ok" in checked.lower():
+        raise TunnelBoardError("the RPM signature did not verify against the signing key")
+    described = runner(
+        [rpm, "-qp", "--queryformat", "%{RSAHEADER:pgpsig}\n", str(artifact)], cwd=root
+    )
+    match = RPM_KEY_ID_RE.search(described)
+    if match is None or not any(
+        fingerprint.endswith(match.group(1).lower()) for fingerprint in fingerprints
+    ):
+        raise TunnelBoardError("the RPM is not signed by the expected key")
+    return fingerprints[0]
+
+
 def build_rpm(
     *,
     root: Path,
@@ -722,10 +795,12 @@ def build_rpm(
         built = sorted((top / "RPMS").rglob("tunnelboard-*.rpm"))
         if len(built) != 1:
             raise TunnelBoardError("RPM build did not produce exactly one binary package")
-        artifact = output_directory / (
+        # Validate and sign the package where rpmbuild left it; only a package
+        # that passed every check is moved to its published name.
+        artifact = built[0]
+        published = output_directory / (
             f"tunnelboard-{rpm_package_version(version)}-1.{architecture}.rpm"
         )
-        shutil.copy2(built[0], artifact)
         digest_inventory = run_captured(
             [
                 rpm,
@@ -767,9 +842,12 @@ def build_rpm(
         if any(token in scripts.lower() for token in FORBIDDEN_PACKAGE_ACTIONS):
             raise TunnelBoardError("RPM uninstall cleanup contains an unsafe action")
         run_checked([rpm, "-K", str(artifact)], cwd=root)
+        if signed:
+            verify_rpm_signature(rpm=rpm, artifact=artifact, signer=signer, root=root)
+        os.replace(artifact, published)
     return NativePackageResult(
         "rpm",
-        artifact,
+        published,
         architecture,
         rpm_package_version(version),
         signed,

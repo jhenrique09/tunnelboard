@@ -53,6 +53,16 @@ class NativePackageMetadataTestCase(unittest.TestCase):
         with self.assertRaisesRegex(TunnelBoardError, "stable semantic version"):
             windows_package_version("1.2.3-rc.1", unsigned=False)
 
+    def test_hyphenated_prerelease_and_build_identifiers_are_valid_linux_versions(self):
+        for version in ("1.2.0-rc-1", "1.2.0-rc.1+build-7"):
+            with self.subTest(version=version):
+                rpm = rpm_package_version(version)
+                deb = debian_package_version(version)
+                self.assertNotIn("-", rpm)
+                self.assertNotIn("-", deb)
+                self.assertEqual(rpm, deb)
+        self.assertEqual(rpm_package_version("1.2.0-rc-1"), "1.2.0~rc.1")
+
     def test_formats_are_strictly_bound_to_native_targets(self):
         self.assertEqual(package_architecture("linux-x86_64", "deb"), "amd64")
         self.assertEqual(package_architecture("linux-arm64", "rpm"), "aarch64")
@@ -668,3 +678,213 @@ class NativePackagePayloadTestCase(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LinuxUninstallScriptExecutionTestCase(unittest.TestCase):
+    """Run the generated maintainer script with /bin/sh against stub commands."""
+
+    def run_script(self, *, failing_user: str | None, argument: str = "remove"):
+        import os
+        import stat
+        import subprocess
+
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name)
+        bin_directory = root / "bin"
+        bin_directory.mkdir()
+        log = root / "calls.log"
+        homes = {}
+        passwd = []
+        for name, uid in (("customer-a", 1000), ("customer-b", 1001), ("service", 998)):
+            home = root / "home" / name
+            (home / ".local/share/tunnelboard").mkdir(parents=True)
+            (home / ".local/share/tunnelboard/clients.json").write_text("{}\n")
+            homes[name] = home
+            passwd.append(f"{name}:x:{uid}:{uid}::{home}:/bin/sh")
+
+        def stub(name, body):
+            path = bin_directory / name
+            path.write_text("#!/bin/sh\n" + body)
+            path.chmod(path.stat().st_mode | stat.S_IXUSR)
+
+        stub("getent", "cat <<'PASSWD'\n" + "\n".join(passwd) + "\nPASSWD\n")
+        stub("timeout", 'shift; exec "$@"\n')
+        # runuser -u USER -- command...: record the user, then run the command.
+        stub(
+            "runuser",
+            f'user="$2"; shift 3; echo "runuser $user" >> "{log}"\n'
+            f'TUNNELBOARD_TEST_USER="$user" exec "$@"\n',
+        )
+        install = root / "usr/lib64/tunnelboard"
+        (install / "_internal/native/routing-service").mkdir(parents=True)
+        application = install / "TunnelBoard"
+        application.write_text(
+            "#!/bin/sh\n"
+            f'echo "cleanup $TUNNELBOARD_TEST_USER $*" >> "{log}"\n'
+            + (
+                f'[ "$TUNNELBOARD_TEST_USER" = "{failing_user}" ] && exit 1\n'
+                if failing_user
+                else ""
+            )
+            + "exit 0\n"
+        )
+        service = install / "_internal/native/routing-service/tunnelboard-routing-service"
+        service.write_text(f'#!/bin/sh\necho "service $*" >> "{log}"\n')
+        for path in (application, service):
+            path.chmod(path.stat().st_mode | stat.S_IXUSR)
+
+        script = root / "prerm"
+        script.write_text(
+            linux_uninstall_script(library_directory="lib64", prefix=str(root / "usr"))
+        )
+        result = subprocess.run(
+            ["/bin/sh", str(script), argument],
+            env={**os.environ, "PATH": f"{bin_directory}:{os.environ['PATH']}"},
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        calls = log.read_text().splitlines() if log.exists() else []
+        return result, calls
+
+    def test_one_user_cleanup_failure_still_removes_the_service(self):
+        result, calls = self.run_script(failing_user="customer-a")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("runuser customer-b", calls)
+        self.assertEqual(calls[-1], "service uninstall-package")
+        self.assertIn("customer-a", result.stderr)
+        self.assertNotIn("runuser service", calls)
+
+    def test_a_clean_removal_runs_every_user_then_the_service(self):
+        result, calls = self.run_script(failing_user=None)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            [call.split()[0:2] for call in calls if call.startswith("cleanup")],
+            [["cleanup", "customer-a"], ["cleanup", "customer-b"]],
+        )
+        self.assertEqual(calls[-1], "service uninstall-package")
+
+    def test_an_upgrade_runs_nothing(self):
+        result, calls = self.run_script(failing_user=None, argument="upgrade")
+
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(calls, [])
+
+
+class RpmSignatureVerificationTestCase(unittest.TestCase):
+    FINGERPRINT = "0123456789ABCDEF0123456789ABCDEF01234567"
+    SUBKEY = "FEDCBA9876543210FEDCBA9876543210FEDCBA98"
+
+    def runner(self, *, key_id, check_output="pkg.rpm: digests signatures OK\n", keys=1):
+        calls = []
+
+        def run(arguments, *, cwd):
+            calls.append(list(arguments))
+            if "--fingerprint" in arguments:
+                return "".join(
+                    f"pub:u:4096:1:{index}:1:::u:::scESC:\nfpr:::::::::{self.FINGERPRINT}:\n"
+                    f"sub:u:4096:1:{index}:1::::::s:\nfpr:::::::::{self.SUBKEY}:\n"
+                    for index in range(keys)
+                )
+            if "--export" in arguments:
+                return "-----BEGIN PGP PUBLIC KEY BLOCK-----\nkey\n"
+            if "--import" in arguments:
+                return ""
+            if "-K" in arguments:
+                return check_output
+            if "--queryformat" in arguments:
+                return f"RSA/SHA256, Mon 24 Aug 2026, Key ID {key_id}\n"
+            raise AssertionError(arguments)
+
+        return run, calls
+
+    def verify(self, runner):
+        from tunnelboard.native_packages import verify_rpm_signature
+
+        verify_rpm_signature(
+            rpm="/usr/bin/rpm",
+            gpg="/usr/bin/gpg",
+            artifact=Path("/tmp/pkg.rpm"),
+            signer="Release Signing",
+            root=ROOT,
+            runner=runner,
+        )
+
+    def test_the_signature_is_checked_against_only_the_expected_key(self):
+        runner, calls = self.runner(key_id=self.SUBKEY[-16:].lower())
+
+        self.verify(runner)
+
+        imports = [call for call in calls if "--import" in call]
+        checks = [call for call in calls if "-K" in call]
+        self.assertEqual(len(imports), 1)
+        self.assertEqual(imports[0][1:3], ["--dbpath", imports[0][2]])
+        self.assertEqual(checks[0][1:3], ["--dbpath", imports[0][2]])
+
+    def test_a_signature_by_another_key_is_refused(self):
+        runner, _calls = self.runner(key_id="1111222233334444")
+
+        with self.assertRaisesRegex(TunnelBoardError, "not signed by the expected key"):
+            self.verify(runner)
+
+    def test_an_unverified_signature_is_refused(self):
+        runner, _calls = self.runner(
+            key_id=self.FINGERPRINT[-16:].lower(),
+            check_output="pkg.rpm: digests SIGNATURES NOT OK\n",
+        )
+
+        with self.assertRaisesRegex(TunnelBoardError, "signature did not verify"):
+            self.verify(runner)
+
+    def test_an_ambiguous_signer_is_refused(self):
+        runner, _calls = self.runner(key_id=self.FINGERPRINT[-16:], keys=2)
+
+        with self.assertRaisesRegex(TunnelBoardError, "exactly one signing key"):
+            self.verify(runner)
+
+
+class RpmArtifactPublicationTestCase(unittest.TestCase):
+    def test_a_package_that_fails_validation_never_reaches_the_output(self):
+        import tunnelboard.native_packages as native
+
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary) / "out"
+            output.mkdir()
+
+            def run_checked(arguments, *, cwd, environment=None):
+                if "-bb" in arguments:
+                    top = Path(arguments[arguments.index("--define") + 1].split(" ", 1)[1])
+                    built = top / "RPMS/x86_64/tunnelboard-1.2.3-1.x86_64.rpm"
+                    built.parent.mkdir(parents=True)
+                    built.write_bytes(b"rpm")
+
+            def run_captured(arguments, *, cwd):
+                if "--requires" in arguments:
+                    return "libtiff.so.6(LIBTIFF_4.0)(64bit)\n"
+                return ""
+
+            with (
+                patch.object(native.shutil, "which", return_value="/usr/bin/tool"),
+                patch.object(native, "stage_linux_tree", return_value=[]),
+                patch.object(native, "_linux_metadata_checks"),
+                patch.object(native, "_source_archive", return_value=Path("source.tar.gz")),
+                patch.object(native, "validate_rpm_payload_digests"),
+                patch.object(native, "run_checked", side_effect=run_checked),
+                patch.object(native, "run_captured", side_effect=run_captured),
+                patch.object(native, "RPM_PRIVATE_SYMBOL_REQUIRES", r"libtiff.*"),
+            ):
+                with self.assertRaisesRegex(TunnelBoardError, "private bundled library"):
+                    native.build_rpm(
+                        root=ROOT,
+                        bundle=Path(temporary) / "bundle",
+                        output_directory=output,
+                        version="1.2.3",
+                        target="linux-x86_64",
+                        source_commit="0" * 40,
+                        unsigned=True,
+                    )
+
+            self.assertEqual(list(output.iterdir()), [])

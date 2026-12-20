@@ -17,10 +17,11 @@ import os
 import re
 import subprocess
 import sys
+import threading
 from contextlib import nullcontext
 from dataclasses import asdict, dataclass
 from pathlib import PurePosixPath
-from typing import Callable, ContextManager, Protocol, Sequence
+from typing import Any, Callable, ContextManager, Protocol, Sequence
 from urllib.parse import urlparse
 
 from .containers import ContainerService
@@ -147,25 +148,63 @@ def spawn_terminal(
 
 
 def run_binary(
-    arguments: Sequence[str], timeout: float
+    arguments: Sequence[str],
+    timeout: float,
+    *,
+    max_output: int = MAX_CURL_BODY,
 ) -> subprocess.CompletedProcess[bytes]:
+    """Run a diagnostic tool, keeping at most ``max_output + 1`` bytes per stream.
+
+    One extra byte tells the caller the limit was passed. A tool that exceeds it
+    is stopped, so a chunked HTTP body without a declared length (which curl's
+    --max-filesize cannot refuse up front) cannot exhaust memory.
+    """
+    command = list(arguments)
     try:
-        return subprocess.run(
-            list(arguments),
-            check=False,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            timeout=timeout,
-        )
-    except subprocess.TimeoutExpired as error:
-        return subprocess.CompletedProcess(
-            list(arguments),
-            124,
-            error.stdout or b"",
-            error.stderr or b"Diagnostic timed out",
+        process = subprocess.Popen(
+            command, stdout=subprocess.PIPE, stderr=subprocess.PIPE
         )
     except OSError as error:
-        return subprocess.CompletedProcess(list(arguments), 127, b"", str(error).encode())
+        return subprocess.CompletedProcess(command, 127, b"", str(error).encode())
+    captured = {"stdout": bytearray(), "stderr": bytearray()}
+
+    def pump(stream: Any, buffer: bytearray) -> None:
+        try:
+            while True:
+                chunk = stream.read1(65_536)
+                if not chunk:
+                    return
+                room = max_output + 1 - len(buffer)
+                if room > 0:
+                    buffer.extend(chunk[:room])
+                if len(chunk) >= room:
+                    process.kill()
+                    return
+        except (OSError, ValueError):
+            return
+
+    readers = [
+        threading.Thread(target=pump, args=(process.stdout, captured["stdout"]), daemon=True),
+        threading.Thread(target=pump, args=(process.stderr, captured["stderr"]), daemon=True),
+    ]
+    for reader in readers:
+        reader.start()
+    try:
+        returncode = process.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait()
+        returncode = 124
+        if not captured["stderr"]:
+            captured["stderr"].extend(b"Diagnostic timed out")
+    for reader in readers:
+        reader.join(timeout=2)
+    for stream in (process.stdout, process.stderr):
+        if stream is not None:
+            stream.close()
+    return subprocess.CompletedProcess(
+        command, returncode, bytes(captured["stdout"]), bytes(captured["stderr"])
+    )
 
 
 @dataclass(frozen=True)
@@ -294,6 +333,10 @@ class ContainerDiagnosticService:
                 [
                     "traceroute",
                     "-n",
+                    # One probe per hop: 20 hops x 2 s stays inside the timeout;
+                    # the default three probes could need 120 s.
+                    "-q",
+                    "1",
                     "-m",
                     "20",
                     "-w",
@@ -358,6 +401,13 @@ class ContainerDiagnosticService:
             status_code = int(raw_status) if raw_status.isdigit() else None
             content_type = raw_type or None
         body = result.stdout
+        oversized = len(body) > MAX_CURL_BODY
+        if oversized:
+            body = body[:MAX_CURL_BODY]
+            stderr += (
+                f"\nThe response passed the {MAX_CURL_BODY // (1024 * 1024)} MiB "
+                "diagnostic size limit and was cut.\n"
+            )
         common = {
             "tool": "curl",
             "exit_code": result.returncode,
@@ -371,11 +421,12 @@ class ContainerDiagnosticService:
             return DiagnosticResult(
                 **common,
                 body=decoded[:TEXT_BODY_PREVIEW],
-                body_truncated=len(decoded) > TEXT_BODY_PREVIEW,
+                body_truncated=oversized or len(decoded) > TEXT_BODY_PREVIEW,
             )
         filename = PurePosixPath(urlparse(url).path).name or "response.bin"
         return DiagnosticResult(
             **common,
+            body_truncated=oversized,
             download_name=filename,
             download_base64=base64.b64encode(body).decode("ascii"),
         )

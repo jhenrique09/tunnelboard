@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Callable, Sequence
 
 from .app_paths import ApplicationPaths
-from .core import load_settings
+from .core import driver_state_volume_name, load_settings, write_client_compose
 from .drivers import BASE_IMAGE, DIAGNOSTICS_IMAGE, DRIVERS, local_image_reference
 from .errors import TunnelBoardError
 from .images import record_store
@@ -26,12 +26,16 @@ class UninstallCleanupResult:
     containers_removed: tuple[str, ...]
     images_removed: tuple[str, ...]
     foreign_resources_preserved: tuple[str, ...]
+    projects_removed: tuple[str, ...] = ()
+    failures: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, object]:
         return {
             "containers_removed": list(self.containers_removed),
             "images_removed": list(self.images_removed),
             "foreign_resources_preserved": list(self.foreign_resources_preserved),
+            "projects_removed": list(self.projects_removed),
+            "failures": list(self.failures),
         }
 
 
@@ -48,10 +52,11 @@ def run_command(arguments: Sequence[str]) -> subprocess.CompletedProcess[str]:
         return subprocess.CompletedProcess(list(arguments), 127, "", str(error))
 
 
-def _require_success(result: subprocess.CompletedProcess[str], operation: str) -> None:
-    if result.returncode != 0:
-        detail = (result.stderr or result.stdout or operation).strip()
-        raise TunnelBoardError(f"uninstall cleanup could not {operation}: {detail}")
+def _failure(result: subprocess.CompletedProcess[str], operation: str) -> str | None:
+    if result.returncode == 0:
+        return None
+    detail = (result.stderr or result.stdout or "").strip()
+    return f"could not {operation}: {detail}" if detail else f"could not {operation}"
 
 
 def cleanup_managed_runtime(
@@ -61,7 +66,18 @@ def cleanup_managed_runtime(
     runner: Runner = run_command,
     runtime_resolver: Callable[[str], RuntimeAdapter] = resolve_runtime,
 ) -> UninstallCleanupResult:
-    """Remove only containers and image IDs proven to be owned by TunnelBoard."""
+    """Remove the runtime resources TunnelBoard creates for its configuration.
+
+    That is: labelled diagnostics containers, each configured client's Compose
+    project (its container, network and declared state volume), a container still
+    answering to a configured client's name, and the local images recorded in the
+    image store. A configured name is treated as TunnelBoard's even when its image
+    changed, because uninstall must not leave a client container behind. Nothing
+    outside those names, labels, projects and records is touched.
+
+    Every removal is attempted even when an earlier one fails; failures are
+    returned rather than raised so the caller can report all of them at once.
+    """
     selected_config = (config_path or paths.config).resolve()
     if not selected_config.is_file():
         return UninstallCleanupResult((), (), ())
@@ -81,29 +97,69 @@ def cleanup_managed_runtime(
         return UninstallCleanupResult((), (), ())
     runtime = runtime_resolver(settings.container_runtime)
     removed_containers: list[str] = []
+    removed_projects: list[str] = []
     removed_images: list[str] = []
+    failures: list[str] = []
+
+    def record(failure: str | None) -> bool:
+        if failure is not None:
+            failures.append(failure)
+            return False
+        return True
 
     # Diagnostics containers first: each one runs inside a driver's network.
+    # The listing doubles as the reachability probe: without an answering
+    # runtime there is nothing this cleanup could remove.
     listed = runner(runtime.diagnostic_list_command())
-    if listed.returncode == 0:
+    runtime_reachable = listed.returncode == 0
+    if runtime_reachable:
         diagnostics = tuple(
             name
             for name in (line.strip() for line in (listed.stdout or "").splitlines())
             if name.startswith(DIAGNOSTIC_NAME_PREFIX)
         )
-        if diagnostics:
-            removal = runner(runtime.force_remove_many_command(diagnostics))
-            _require_success(removal, "remove diagnostics containers")
+        if diagnostics and record(
+            _failure(
+                runner(runtime.force_remove_many_command(diagnostics)),
+                "remove diagnostics containers",
+            )
+        ):
             removed_containers.extend(diagnostics)
 
-    for client in settings.clients:
+    for client in settings.clients if runtime_reachable else ():
         name = f"tunnelboard-{client.name}"
-        inspection = runner(runtime.inspect_command(name))
-        if inspection.returncode != 0:
-            continue
-        removal = runner(runtime.force_remove_command(name))
-        _require_success(removal, f"remove container {name}")
-        removed_containers.append(name)
+        present = runner(runtime.inspect_command(name)).returncode == 0
+        project_down = False
+        try:
+            compose = runtime.compose_command(name, write_client_compose(settings, client))
+        except (OSError, TunnelBoardError) as error:
+            failures.append(f"could not render the Compose file for {name}: {error}")
+        else:
+            project_down = record(
+                _failure(
+                    runner([*compose, "down", "--volumes", "--remove-orphans"]),
+                    f"take down Compose project {name}",
+                )
+            )
+            if project_down:
+                removed_projects.append(name)
+        if present and runner(runtime.inspect_command(name)).returncode == 0:
+            # Still there: not from this project, or Compose failed.
+            if not record(
+                _failure(
+                    runner(runtime.force_remove_command(name)),
+                    f"remove container {name}",
+                )
+            ):
+                continue
+        if present:
+            removed_containers.append(name)
+        state_volume = driver_state_volume_name(client)
+        if state_volume is not None and not project_down:
+            removal = runner(runtime.volume_remove_command(state_volume))
+            detail = (removal.stderr or removal.stdout or "").lower()
+            if "no such volume" not in detail:
+                record(_failure(removal, f"remove volume {state_volume}"))
 
     for kind in recorded_kinds:
         reference = local_image_reference(kind)
@@ -111,11 +167,21 @@ def cleanup_managed_runtime(
         if inspection.returncode != 0:
             store.forget(kind)
             continue
-        removal = runner(runtime.image_remove_command(reference))
-        _require_success(removal, f"remove image {reference}")
+        if not record(
+            _failure(
+                runner(runtime.image_remove_command(reference)),
+                f"remove image {reference}",
+            )
+        ):
+            # Keep the record so a later cleanup still knows the image is ours.
+            continue
         store.forget(kind)
         removed_images.append(reference)
 
     return UninstallCleanupResult(
-        tuple(removed_containers), tuple(removed_images), ()
+        tuple(removed_containers),
+        tuple(removed_images),
+        (),
+        tuple(removed_projects),
+        tuple(failures),
     )
