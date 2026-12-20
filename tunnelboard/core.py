@@ -243,8 +243,21 @@ def default_install_path(project_root: Path = ROOT) -> Path:
 RESERVED_PROBE_DOMAIN = "tunnelboard.invalid"
 
 
+def _ascii_domain(value: str) -> str:
+    """Encode an internationalized name the way DNS carries it (IDNA)."""
+    if value.isascii():
+        return value
+    try:
+        return ".".join(
+            label.encode("idna").decode("ascii") if label and not label.isascii() else label
+            for label in value.split(".")
+        )
+    except UnicodeError:
+        return value
+
+
 def normalized_domain(value: Any, label: str) -> str:
-    domain = require_string(value, label).lower().rstrip(".")
+    domain = _ascii_domain(require_string(value, label).strip().lower()).rstrip(".")
     if not DOMAIN_RE.fullmatch(domain):
         raise TunnelBoardError(f"{label} is not a valid domain: {value!r}")
     if domain == RESERVED_PROBE_DOMAIN or domain.endswith("." + RESERVED_PROBE_DOMAIN):
@@ -344,8 +357,47 @@ def service_route_is_covered(
     return any(address.version == subnet.version and address in subnet for subnet in subnets)
 
 
+def validate_route_network(
+    network: ipaddress.IPv4Network | ipaddress.IPv6Network, raw: str, label: str
+) -> None:
+    """Refuse a route that parses but cannot work through a tunnel."""
+    if "%" in raw:
+        raise TunnelBoardError(f"{label} must not carry an IPv6 zone id: {raw!r}")
+    if network.prefixlen == 0:
+        raise TunnelBoardError(f"{label} must not route every address: {raw!r}")
+    if isinstance(network, ipaddress.IPv6Network) and network.subnet_of(
+        ipaddress.ip_network("::ffff:0:0/96")
+    ):
+        raise TunnelBoardError(f"{label} is an IPv4-mapped address; use its IPv4 form: {raw!r}")
+    for kind in ("loopback", "multicast", "link_local", "unspecified"):
+        if getattr(network.network_address, f"is_{kind}") and getattr(
+            network.broadcast_address, f"is_{kind}"
+        ):
+            raise TunnelBoardError(
+                f"{label} is a {kind.replace('_', '-')} range that cannot be routed: {raw!r}"
+            )
+    for reserved in FAKEIP_RANGES:
+        if network.version == reserved.version and network.overlaps(reserved):
+            raise TunnelBoardError(
+                f"{label} overlaps the range sing-box uses for FakeIP ({reserved}): {raw!r}"
+            )
+
+
+def validate_routes_outside_tun(
+    clients: Sequence["Client"], tun_address: ipaddress.IPv4Interface
+) -> None:
+    """A route into the TUN interface's own network would loop back into it."""
+    for client in clients:
+        for subnet in client.subnets:
+            if subnet.version == 4 and subnet.overlaps(tun_address.network):
+                raise TunnelBoardError(
+                    f"client {client.name} routes {subnet}, which overlaps "
+                    f"sing_box.tun_address {tun_address.network}"
+                )
+
+
 def normalized_domain_pattern(value: Any, label: str) -> str:
-    pattern = require_string(value, label).lower().rstrip(".")
+    pattern = _ascii_domain(require_string(value, label).strip().lower()).rstrip(".")
     wildcard = pattern.startswith("*.")
     domain = normalized_domain(pattern[2:] if wildcard else pattern, label)
     return f"*.{domain}" if wildcard else domain
@@ -549,6 +601,7 @@ def _parse_settings(source: Path, content: bytes) -> Settings:
 
     clients = parse_clients(require_list(root.get("clients"), "clients"))
     validate_reserved_ports(clients, clash_api)
+    validate_routes_outside_tun(clients, tun_address)
     unavailable_page = (
         parse_unavailable_page(sing_box["unavailable_page"], clash_api, clients)
         if "unavailable_page" in sing_box
@@ -760,8 +813,9 @@ def parse_clients(items: list[Any]) -> tuple[Client, ...]:
                 raise TunnelBoardError(
                     f"{label}.driver_config.{required} is required by {driver_kind}"
                 )
+        gateway_host: str | None = None
         if descriptor.endpoint_option:
-            configured_endpoint(descriptor, driver_options)
+            gateway_host = configured_endpoint(descriptor, driver_options)[0]
         if driver_kind == "fortinet":
             trusted_certificate = driver_options.get("trusted_cert")
             if trusted_certificate is not None and (
@@ -844,6 +898,9 @@ def parse_clients(items: list[Any]) -> tuple[Client, ...]:
                         address = ipaddress.ip_address(raw_address)
                 except ValueError as error:
                     raise TunnelBoardError(f"invalid {route_label}.value: {error}") from error
+                validate_route_network(
+                    ipaddress.ip_network(address), raw_address, f"{route_label}.value"
+                )
                 alias_name = (
                     normalized_domain(alias_value, f"{route_label}.alias")
                     if alias_value is not None
@@ -873,9 +930,19 @@ def parse_clients(items: list[Any]) -> tuple[Client, ...]:
                 subnet = ipaddress.ip_network(route_value.strip(), strict=True)
             except ValueError as error:
                 raise TunnelBoardError(f"invalid {route_label}.value: {error}") from error
+            validate_route_network(subnet, route_value.strip(), f"{route_label}.value")
             subnets.append(subnet)
             configured_routes.append(ConfiguredRoute("network", str(subnet)))
 
+        if gateway_host is not None and is_ip_address(gateway_host):
+            gateway_address = ipaddress.ip_address(gateway_host)
+            if any(gateway_address in subnet for subnet in subnets):
+                # The tunnel's own traffic to its gateway would be routed into
+                # the tunnel.
+                raise TunnelBoardError(
+                    f"{label}.routes must not include the connection's own gateway "
+                    f"{gateway_host}"
+                )
         domains = tuple(parsed_domains)
         if len(domains) != len(set(domains)):
             raise TunnelBoardError(f"{label}.domains contains duplicates")

@@ -110,6 +110,41 @@ class ClientConfigurationTest(unittest.TestCase):
             with self.subTest(gateway=gateway, port=port), self.assertRaises(TunnelBoardError):
                 self.parse({"driver": "fortinet", "driver_config": options})
 
+    def test_routes_that_cannot_work_are_refused(self):
+        def route(kind, value):
+            return {"driver": "openvpn", "config": "customer-a.ovpn", "routes": [{"type": kind, "value": value}]}
+
+        for kind, value in (
+            ("ip", "fe80::1%en0"),
+            ("ip", "::ffff:10.0.0.1"),
+            ("network", "0.0.0.0/0"),
+            ("ip", "127.0.0.1"),
+            ("network", "224.0.0.0/4"),
+            ("network", "169.254.0.0/16"),
+            ("network", "198.18.0.0/16"),
+        ):
+            with self.subTest(value=value), self.assertRaises(TunnelBoardError):
+                self.parse(route(kind, value))
+        with self.assertRaisesRegex(TunnelBoardError, "own gateway"):
+            self.parse(
+                {
+                    "driver": "fortinet",
+                    "driver_config": {"gateway": "203.0.113.10"},
+                    "routes": [{"type": "network", "value": "203.0.113.0/24"}],
+                }
+            )
+        import ipaddress
+
+        from tunnelboard.core import validate_routes_outside_tun
+
+        with self.assertRaisesRegex(TunnelBoardError, "tun_address"):
+            validate_routes_outside_tun(
+                (self.parse(route("network", "172.16.255.0/24")),),
+                ipaddress.ip_interface("172.16.255.253/30"),
+            )
+        client = self.parse(route("domain", "*.bücher.example"))
+        self.assertEqual(client.routes[0].value, "*.xn--bcher-kva.example")
+
     def test_the_saml_sign_in_url_brackets_an_ipv6_gateway(self):
         client = self.parse(
             {

@@ -17,6 +17,7 @@ from .core import (
     normalized_domain_pattern,
     parse_clients,
     service_route_is_covered,
+    validate_route_network,
 )
 from .errors import RouteConflictError, TunnelBoardError
 from .storage import ConfigDocument, ConfigRepository
@@ -63,6 +64,7 @@ def normalize_routes(
                 address = ipaddress.ip_address(raw_address)
         except ValueError as error:
             raise TunnelBoardError(f"route.value is not a valid IP address: {value!r}") from error
+        validate_route_network(ipaddress.ip_network(address), raw_address, "route.value")
         normalized_alias = (
             normalized_domain(alias, "route.alias") if alias is not None else None
         )
@@ -75,11 +77,14 @@ def normalize_routes(
             end_address = ipaddress.ip_address(end.strip())
             if start_address.version != end_address.version or start_address > end_address:
                 raise ValueError("range endpoints must use the same family and be ordered")
-            networks = ipaddress.summarize_address_range(start_address, end_address)
+            networks = tuple(ipaddress.summarize_address_range(start_address, end_address))
+            for network in networks:
+                validate_route_network(network, f"{value}-{end}", "route.value")
             return tuple(RouteValue("network", str(network)) for network in networks)
         network = ipaddress.ip_network(value.strip(), strict=True)
     except ValueError as error:
         raise TunnelBoardError(f"route range is invalid: {error}") from error
+    validate_route_network(network, value.strip(), "route.value")
     return (RouteValue("network", str(network)),)
 
 
