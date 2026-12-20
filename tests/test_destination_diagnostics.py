@@ -255,7 +255,7 @@ class InstalledRouteInspectorTestCase(unittest.TestCase):
             inspector = DefaultInstalledRouteInspector()
 
             self.assertEqual(inspector.inspect(settings, selected).state, "missing")
-            settings.install_path.parent.mkdir(parents=True)
+            settings.install_path.parent.mkdir(parents=True, exist_ok=True)
             installed = build_sing_box_config(settings)
             settings.install_path.write_text(json.dumps(installed), encoding="utf-8")
             self.assertEqual(inspector.inspect(settings, selected).state, "current")
@@ -444,6 +444,32 @@ class DestinationDiagnosticServiceTestCase(unittest.TestCase):
 
 
 class ControllerFixtureTestCase(unittest.TestCase):
+    def test_controller_requests_carry_the_clash_api_secret(self):
+        captured = []
+
+        class Response:
+            def __enter__(self): return self
+            def __exit__(self, *_): return False
+            def read(self, _limit): return b'{"connections": []}'
+
+        class Opener:
+            def open(self, request, timeout):
+                captured.append(request)
+                return Response()
+
+        settings = SimpleNamespace(clash_api="127.0.0.1:9090")
+        with patch(
+            "tunnelboard.destination_diagnostics.clash_api_headers",
+            return_value={"Authorization": "Bearer token"},
+        ) as headers, patch(
+            "tunnelboard.destination_diagnostics.build_opener", return_value=Opener()
+        ):
+            self.assertEqual(ClashObservedPathInspector().snapshot(settings, 1), frozenset())
+
+        headers.assert_called_once_with(settings)
+        self.assertEqual(captured[0].get_header("Authorization"), "Bearer token")
+        self.assertEqual(captured[0].full_url, "http://127.0.0.1:9090/connections")
+
     def test_pinned_sing_box_fixture_correlates_exact_destination_and_outbound(self):
         fixture = json.loads(
             (Path(__file__).parent / "fixtures/sing-box-1.14.10-connections.json").read_text(encoding="utf-8")

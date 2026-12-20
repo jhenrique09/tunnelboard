@@ -1460,11 +1460,10 @@ def early_tcp_route_rules(settings: Settings) -> list[dict[str, Any]]:
 
 
 CLASH_API_SECRET_RE = re.compile(r"^[A-Za-z0-9_-]{32,128}$")
-# Emit the secret in the generated configuration. Routing Service releases that
-# do not accept `experimental.clash_api.secret` reject such a configuration, so
-# this is switched on together with the service release that accepts it and
-# authenticates its own selector calls.
-CLASH_API_SECRET_IN_CONFIG = False
+# The generated configuration always carries the Clash API secret. Routing Service
+# releases before 22 reject `experimental.clash_api.secret`, but a configuration
+# is applied only to a service whose version equals the one this application
+# expects (`RoutingServiceClient.available`), so an older service never sees it.
 
 
 def clash_api_secret_path(settings: Settings) -> Path:
@@ -1687,8 +1686,7 @@ def build_sing_box_config(
         config = json.loads(rendered)
     except json.JSONDecodeError as error:
         raise TunnelBoardError(f"the sing-box template produced invalid JSON: {error}") from error
-    if CLASH_API_SECRET_IN_CONFIG:
-        config["experimental"]["clash_api"]["secret"] = clash_api_secret(settings)
+    config["experimental"]["clash_api"]["secret"] = clash_api_secret(settings)
     if (system or platform.system()) == "Darwin":
         config["inbounds"][0].pop("interface_name", None)
     if transport_exclusions:

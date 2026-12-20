@@ -515,9 +515,8 @@ class TunnelBoardTestCase(unittest.TestCase):
         settings = self.write_config(base_config([valid_client()]))
         self.assertEqual(vpn.clash_api_headers(settings), {})
         self.assertIsNone(vpn.clash_api_secret(settings, create=False))
-        with patch.object(vpn, "CLASH_API_SECRET_IN_CONFIG", True):
-            generated = vpn.build_sing_box_config(settings, system="Linux")
-            again = vpn.build_sing_box_config(settings, system="Linux")
+        generated = vpn.build_sing_box_config(settings, system="Linux")
+        again = vpn.build_sing_box_config(settings, system="Linux")
         secret = generated["experimental"]["clash_api"]["secret"]
         self.assertRegex(secret, r"^[A-Za-z0-9_-]{32,}$")
         self.assertEqual(again["experimental"]["clash_api"]["secret"], secret)
@@ -527,7 +526,6 @@ class TunnelBoardTestCase(unittest.TestCase):
         self.assertEqual(
             vpn.clash_api_headers(settings), {"Authorization": f"Bearer {secret}"}
         )
-        self.assertNotIn("secret", vpn.build_sing_box_config(settings, system="Linux")["experimental"]["clash_api"])
 
     def test_routes_under_the_reserved_probe_domain_are_rejected(self):
         from tunnelboard.routes import normalize_routes

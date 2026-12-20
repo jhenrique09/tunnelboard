@@ -145,9 +145,12 @@ reloading sing-box. The page listens on `sing_box.unavailable_page`, a loopback
 connection's SOCKS5 port or a sign-in callback port. When the key is absent it
 defaults to `127.0.0.1:9091`, or the next port that is none of those. A port
 already in use is a prerequisite warning, checked only while the page is on in
-Settings, and never blocks a connection. Routing Service version 21 or newer
+Settings, and never blocks a connection. Routing Service version 22 or newer
 is required to accept the selectors; update the service and apply the regenerated
-routes once.
+routes once. The generated configuration protects the local `clash_api`
+controller with a secret, created once under `data/runtime/sing-box/` and readable
+only by the operator; the Routing Service and the destination diagnostic send it
+as a bearer token.
 The template's `sing_box.tun_address` is `172.16.255.253/30`, outside Docker's
 default address pools (`172.17.0.0/16` to `172.31.0.0/16`, and `192.168.0.0/16`):
 every connection is its own Compose project with its own bridge network, and on
@@ -206,7 +209,7 @@ connection is back. It is on by default and can be turned off in **Settings**.
   the page while that connection is down, because the name never resolves; the
   browser shows its usual name-resolution error.
 
-Routing Service version 21 or newer serves the page; update the service and apply
+Routing Service version 22 or newer serves the page; update the service and apply
 the regenerated routes once.
 
 The host depends only on `tunnelboard_tunnel_contract`. Driver images carry

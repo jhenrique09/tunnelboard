@@ -153,7 +153,7 @@ class RoutingServiceClientTestCase(unittest.TestCase):
             "routing_service": {
                 "name": "TunnelBoard Routing Service",
                 "filename": "tunnelboard-routing-service",
-                "version": "21",
+                "version": "22",
                 "target": "darwin/arm64",
                 "size": self.paths.routing_service.stat().st_size,
                 "sha256": hashlib.sha256(
@@ -214,7 +214,7 @@ class RoutingServiceClientTestCase(unittest.TestCase):
             "ping",
             return_value={
                 "service_protocol_version": 1,
-                "service_version": "21",
+                "service_version": "22",
                 "platform": "darwin",
             },
         ):
@@ -484,7 +484,7 @@ class RoutingServiceClientTestCase(unittest.TestCase):
                 "target": "darwin/arm64",
                 "routing_service": {
                     "filename": "tunnelboard-routing-service",
-                    "version": "21",
+                    "version": "22",
                     "target": "darwin/arm64",
                     "size": paths.routing_service.stat().st_size,
                     "sha256": hashlib.sha256(paths.routing_service.read_bytes()).hexdigest(),

@@ -21,7 +21,13 @@ from urllib.parse import urlsplit
 from urllib.request import ProxyHandler, Request, build_opener
 
 from .containers import ContainerObservation, ContainerService
-from .core import Client, Settings, build_sing_box_config, client_routing_domains
+from .core import (
+    Client,
+    Settings,
+    build_sing_box_config,
+    clash_api_headers,
+    client_routing_domains,
+)
 from .errors import TunnelBoardError
 from .network_probes import dns_query_via_socks_endpoint, socks5_connect
 from .route_apply import client_config_slice
@@ -432,7 +438,10 @@ class ClashObservedPathInspector:
     """Read only the bounded connection view exposed by the pinned sing-box controller."""
 
     def _records(self, settings: Settings, timeout: float) -> tuple[dict[str, Any], ...]:
-        request = Request(_controller_url(settings), headers={"Accept": "application/json"})
+        request = Request(
+            _controller_url(settings),
+            headers={"Accept": "application/json", **clash_api_headers(settings)},
+        )
         try:
             with build_opener(ProxyHandler({})).open(request, timeout=timeout) as response:
                 encoded = response.read(MAX_CONTROLLER_BYTES + 1)
