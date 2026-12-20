@@ -455,6 +455,20 @@ class TransportExclusionCoordinatorTestCase(unittest.TestCase):
         )
         self.assertEqual(outcomes[-1][1]["kept_fallback_restarts"], 1)
 
+    def test_a_kept_connection_unhealthy_before_activation_is_left_alone(self):
+        # Waiting for a sign-in, for instance: restarting it would discard that.
+        run, events, _progress, _outcomes, _route_apply = self.make(
+            plan_keeping("alpha"),
+            {"alpha": [observation(status="auth_required", socks=False)]},
+        )
+
+        result = run()
+
+        self.assertNotIn(("start", "alpha"), events)
+        self.assertEqual(result["kept_fallback_restarts"], [])
+        self.assertEqual(result["kept_connections"], ["alpha"])
+        self.assertEqual([event for event in events if event == ("health", "alpha")], [("health", "alpha")])
+
     def test_health_requires_a_stable_window(self):
         flapping = [observation()] + [observation(), observation(status="degraded")] * 10
         run, events, _progress, _outcomes, _route_apply = self.make(

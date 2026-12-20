@@ -314,21 +314,30 @@ class RouteActivationCoordinator:
 
     def _baseline(
         self, settings: Settings, kept: tuple[Client, ...]
-    ) -> dict[str, int | None]:
-        baseline: dict[str, int | None] = {}
+    ) -> dict[str, tuple[int | None, bool | None]]:
+        """Each kept connection's restart count and health before activation.
+
+        Health is None when it could not be read, which is verified as before.
+        """
+        baseline: dict[str, tuple[int | None, bool | None]] = {}
         for client in kept:
             try:
-                count = getattr(self.health_inspector(settings, client), "restart_count", None)
+                observation = self.health_inspector(settings, client)
             except Exception:
-                count = None
-            baseline[client.name] = count if isinstance(count, int) else None
+                baseline[client.name] = (None, None)
+                continue
+            count = getattr(observation, "restart_count", None)
+            baseline[client.name] = (
+                count if isinstance(count, int) else None,
+                connection_healthy(observation),
+            )
         return baseline
 
     def _verify_kept(
         self,
         settings: Settings,
         kept: tuple[Client, ...],
-        baseline: dict[str, int | None],
+        baseline: dict[str, tuple[int | None, bool | None]],
         update: Callable[..., None],
     ) -> dict[str, list[str]]:
         """Require every kept connection to stay healthy, else restart it as today.
@@ -338,8 +347,15 @@ class RouteActivationCoordinator:
         through the same path as an uncovered connection, and the fallback is
         reported in the activation outcome. A kept connection that is healthy but
         whose driver reconnected meanwhile is reported, not restarted.
+
+        A connection that was not healthy before activation, such as one waiting
+        for a sign-in, is left alone: waiting for it to become healthy stalled the
+        activation and the fallback restart discarded the pending sign-in.
         """
         outcome: dict[str, list[str]] = {"restarted": [], "reconnected": [], "failures": []}
+        kept = tuple(
+            client for client in kept if baseline.get(client.name, (None, None))[1] is not False
+        )
         if not kept:
             return outcome
         update(
@@ -364,7 +380,7 @@ class RouteActivationCoordinator:
                 first = healthy_since.setdefault(name, now)
                 if now - first >= self.kept_health_stable:
                     count = getattr(observation, "restart_count", None)
-                    previous = baseline.get(name)
+                    previous = baseline.get(name, (None, None))[0]
                     if isinstance(count, int) and previous is not None and count > previous:
                         outcome["reconnected"].append(name)
                     del pending[name]
