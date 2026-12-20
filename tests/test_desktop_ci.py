@@ -17,7 +17,10 @@ class DesktopCiTestCase(unittest.TestCase):
         self.assertIn("  pull_request:", trigger)
         self.assertIn("  workflow_dispatch:", trigger)
         jobs = source.split("jobs:\n", 1)[1]
-        self.assertEqual(re.findall(r"^  ([a-z-]+):$", jobs, re.MULTILINE), ["validate"])
+        self.assertEqual(
+            re.findall(r"^  ([a-z-]+):$", jobs, re.MULTILINE),
+            ["validate", "routing-service-windows"],
+        )
         self.assertNotIn("    if:", jobs)
         for command in (
             "python -m unittest discover -s tests -v",
@@ -33,6 +36,32 @@ class DesktopCiTestCase(unittest.TestCase):
         self.assertNotIn("actions/upload-artifact@", source)
         self.assertNotIn("run: python scripts/build-", source)
         self.assertNotIn("inputs.platform", source)
+
+    def test_pull_requests_run_for_every_validated_input(self):
+        source = (ROOT / ".github/workflows/desktop-ci.yml").read_text(encoding="utf-8")
+        paths = source.split("  pull_request:\n", 1)[1].split("  workflow_dispatch:", 1)[0]
+        for path in (
+            "tests/**",
+            "tunnelboard.py",
+            "scripts/native_resources.py",
+            "scripts/check-rpm.py",
+            "clients.example.json",
+            "routing-service/**",
+        ):
+            with self.subTest(path=path):
+                self.assertIn(f'      - "{path}"', paths)
+
+    def test_validation_vets_every_routing_service_platform(self):
+        for name in ("desktop-ci.yml", "desktop-build.yml", "desktop-release.yml"):
+            source = (ROOT / ".github/workflows" / name).read_text(encoding="utf-8")
+            validate = source.split("  validate:\n", 1)[1].split("\n\n  ", 1)[0]
+            with self.subTest(workflow=name):
+                self.assertIn("for goos in linux windows darwin; do", validate)
+                self.assertIn('GOOS="$goos" go vet ./...', validate)
+        source = (ROOT / ".github/workflows/desktop-ci.yml").read_text(encoding="utf-8")
+        windows = source.split("  routing-service-windows:\n", 1)[1]
+        self.assertIn("runs-on: windows-2025", windows)
+        self.assertIn("run: go test ./...", windows)
 
     def test_release_keeps_driver_and_package_builds_behind_validation(self):
         source = (ROOT / ".github/workflows/desktop-release.yml").read_text(encoding="utf-8")

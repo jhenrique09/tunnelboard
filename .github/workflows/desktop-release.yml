@@ -122,6 +122,12 @@ jobs:
       - run: npm --prefix web run build
       - run: go test -race ./...
         working-directory: routing-service
+      - name: Vet the routing service for every target platform
+        working-directory: routing-service
+        run: |
+          for goos in linux windows darwin; do
+            GOOS="$goos" go vet ./...
+          done
 
   driver-images:
     needs: [prepare, validate]
