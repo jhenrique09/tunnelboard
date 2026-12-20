@@ -1025,5 +1025,14 @@ class TunnelBoardTestCase(unittest.TestCase):
             self.write_config(data)
 
 
+
+class RunProcessTimeoutTestCase(unittest.TestCase):
+    def test_a_bounded_command_that_hangs_is_reported_not_waited_for(self):
+        sleep = shutil.which("sleep")
+        if sleep is None:  # pragma: no cover - every supported host has sleep
+            self.skipTest("sleep is not available")
+        with self.assertRaisesRegex(vpn.TunnelBoardError, "did not finish within"):
+            vpn.run_process([sleep, "5"], capture=True, timeout=0.1)
+
 if __name__ == "__main__":
     unittest.main()

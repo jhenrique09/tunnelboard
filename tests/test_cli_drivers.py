@@ -426,6 +426,41 @@ class EnsureImagesTest(unittest.TestCase):
         base_build.assert_called_once()
         self.assertEqual(built, [("openvpn", base), ("diagnostics", base)])
 
+    def test_an_image_check_resolves_the_runtime_once_and_bounds_inspections(self):
+        from types import SimpleNamespace
+
+        from tunnelboard.build import ensure_image
+        from tunnelboard.images import ImageTrust
+        from tunnelboard.runtime import RUNTIME_QUERY_TIMEOUT
+
+        runtime = RuntimeAdapter("docker", "/usr/bin/docker", "orbstack")
+        seen = []
+
+        def trust(_settings, image, runner=None, **options):
+            seen.append((image.kind, options.get("runtime")))
+            return ImageTrust(image.kind, "trusted", "ref")
+
+        timeouts = []
+
+        def run(arguments, **options):
+            timeouts.append(options.get("timeout"))
+            return subprocess.CompletedProcess(arguments, 0, "", "")
+
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        settings = SimpleNamespace(source=directory / "clients.json")
+        with patch("tunnelboard.build.image_trust", side_effect=trust), patch(
+            "tunnelboard.build.settings_runtime", return_value=runtime
+        ) as resolve:
+            ensure_image(settings, SimpleNamespace(driver="openvpn"))
+        resolve.assert_called_once()
+        self.assertEqual(seen, [("openvpn", runtime), ("diagnostics", runtime)])
+
+        from tunnelboard.build import inspect_runner
+
+        with patch("tunnelboard.build.subprocess.run", side_effect=run):
+            inspect_runner()(["docker", "image", "inspect", "ref"])
+        self.assertEqual(timeouts, [RUNTIME_QUERY_TIMEOUT])
+
     def test_nothing_is_built_when_both_images_are_trusted(self):
         _result, built, base_build, _base = self.ensure(
             {"openvpn": [True], "diagnostics": [True]}

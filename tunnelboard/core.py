@@ -59,7 +59,12 @@ from .network_probes import (
     socks5_connect,
     socks5_reachable,
 )
-from .runtime import RuntimeAdapter, default_runner, resolve_runtime
+from .runtime import (
+    RuntimeAdapter,
+    default_runner,
+    resolve_runtime,
+    runtime_command_timeout,
+)
 from .services import native_service_manager, uninstall_native_service
 from .singbox import PINNED_SING_BOX_VERSION
 from .app_paths import DEFAULT_PATHS
@@ -2199,7 +2204,9 @@ def validate_host(settings: Settings, generated_config: Path) -> None:
         raise TunnelBoardError(
             f"bundled sing-box {settings.sing_box_version} is required; found {bundled_version}"
         )
-    version_result = run_process([binary, "version"], capture=True)
+    version_result = run_process(
+        [binary, "version"], capture=True, timeout=LOCAL_QUERY_TIMEOUT
+    )
     actual = parse_sing_box_version(version_result.stdout)
     if actual != settings.sing_box_version:
         raise TunnelBoardError(
@@ -2213,14 +2220,20 @@ def validate_host(settings: Settings, generated_config: Path) -> None:
         settings.tun_address.network,
         allow_active_tun=allow_active_tun,
     )
-    run_process([binary, "check", "-c", str(generated_config)], capture=True)
+    run_process(
+        [binary, "check", "-c", str(generated_config)],
+        capture=True,
+        timeout=LOCAL_QUERY_TIMEOUT,
+    )
 
 
 def local_interface_networks() -> tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...]:
     system = platform.system()
     networks: list[ipaddress.IPv4Network | ipaddress.IPv6Network] = []
     if system == "Linux" and shutil.which("ip"):
-        result = run_process(["ip", "-j", "address", "show"], capture=True)
+        result = run_process(
+            ["ip", "-j", "address", "show"], capture=True, timeout=LOCAL_QUERY_TIMEOUT
+        )
         for interface in json.loads(result.stdout):
             if interface.get("ifname") == "tunnelboard0":
                 continue
@@ -2230,7 +2243,7 @@ def local_interface_networks() -> tuple[ipaddress.IPv4Network | ipaddress.IPv6Ne
                 if local is not None and prefix is not None:
                     networks.append(ipaddress.ip_interface(f"{local}/{prefix}").network)
     elif system == "Darwin" and shutil.which("ifconfig"):
-        result = run_process(["ifconfig"], capture=True)
+        result = run_process(["ifconfig"], capture=True, timeout=LOCAL_QUERY_TIMEOUT)
         interface = ""
         for line in result.stdout.splitlines():
             if line and not line[0].isspace() and ":" in line:
@@ -2261,9 +2274,18 @@ def validate_tun_collision(
             )
 
 
+# Bound for a short local query (an interface listing, a version, a check).
+LOCAL_QUERY_TIMEOUT = 60.0
+
+
 def run_process(
-    arguments: Sequence[str], *, capture: bool = False, check: bool = True
+    arguments: Sequence[str],
+    *,
+    capture: bool = False,
+    check: bool = True,
+    timeout: float | None = None,
 ) -> subprocess.CompletedProcess[str]:
+    """Run a command; `timeout` bounds it, None only for interactive or build work."""
     try:
         return subprocess.run(
             list(arguments),
@@ -2271,7 +2293,12 @@ def run_process(
             text=True,
             stdout=subprocess.PIPE if capture else None,
             stderr=subprocess.PIPE if capture else None,
+            timeout=timeout,
         )
+    except subprocess.TimeoutExpired as error:
+        raise TunnelBoardError(
+            f"command did not finish within {timeout:g} seconds: {arguments[0]}"
+        ) from error
     except FileNotFoundError as error:
         raise TunnelBoardError(f"required command not found: {arguments[0]}") from error
     except subprocess.CalledProcessError as error:
@@ -2309,7 +2336,7 @@ def run_compose(settings: Settings, client: Client, action: str) -> None:
         arguments.extend(["down", "--remove-orphans"])
     else:
         raise TunnelBoardError(f"unsupported Compose action: {action}")
-    run_process(arguments)
+    run_process(arguments, timeout=runtime_command_timeout(arguments))
 
 
 def running_client_names(settings: Settings) -> tuple[str, ...]:
@@ -2532,10 +2559,12 @@ def socket_reachable(host: str, port: int, timeout: float = 1.0) -> bool:
 def container_state(client: Client, runtime: RuntimeAdapter | None = None) -> str:
     try:
         runtime = runtime or resolve_runtime("auto")
+        arguments = runtime.inspect_command(f"tunnelboard-{client.name}")
         result = run_process(
-            runtime.inspect_command(f"tunnelboard-{client.name}"),
+            arguments,
             capture=True,
             check=False,
+            timeout=runtime_command_timeout(arguments),
         )
     except TunnelBoardError as error:
         return str(error)
@@ -2568,7 +2597,9 @@ def tun_interface_state(*, system: str | None = None) -> str:
             else ["ip", "link", "show", "tunnelboard0"]
         )
         try:
-            result = run_process(command, capture=True, check=False)
+            result = run_process(
+                command, capture=True, check=False, timeout=LOCAL_QUERY_TIMEOUT
+            )
         except TunnelBoardError:
             return "inspection_unavailable"
         return "present" if result.returncode == 0 else "absent"
