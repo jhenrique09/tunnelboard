@@ -254,7 +254,8 @@ describe('TunnelBoardClient', () => {
     await client.updateApplicationPreferences({
       show_in_tray: false,
       start_at_login: true,
-      locale: 'pt-BR'
+      locale: 'pt-BR',
+      unavailable_page: false
     });
 
     expect(transport.calls).toEqual([
@@ -263,9 +264,24 @@ describe('TunnelBoardClient', () => {
         path: '/api/v1/preferences',
         init: {
           method: 'PUT',
-          body: JSON.stringify({ show_in_tray: false, start_at_login: true, locale: 'pt-BR' })
+          body: JSON.stringify({ show_in_tray: false, start_at_login: true, locale: 'pt-BR', unavailable_page: false })
         }
       }
+    ]);
+  });
+
+  it('reads the unavailable page and changes its certificate as operations', async () => {
+    const transport = new RecordingTransport();
+    const client = new TunnelBoardClient(transport);
+
+    await client.unavailablePage();
+    await client.installUnavailablePageCertificate();
+    await client.removeUnavailablePageCertificate();
+
+    expect(transport.calls).toEqual([
+      { path: '/api/v1/unavailable-page', init: undefined },
+      { path: '/api/v1/unavailable-page/certificate', init: { method: 'POST' } },
+      { path: '/api/v1/unavailable-page/certificate', init: { method: 'DELETE' } }
     ]);
   });
 

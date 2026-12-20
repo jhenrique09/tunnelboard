@@ -3,7 +3,7 @@
   // SPDX-License-Identifier: GPL-3.0-or-later
 
   import type { TunnelBoardClient } from '#lib/api/client.ts';
-  import type { ApplicationPreferences } from '#lib/api/types.ts';
+  import type { ApplicationPreferences, UnavailablePageInfo } from '#lib/api/types.ts';
   import type { ThemePreference } from '#lib/theme.ts';
   import type { DashboardState } from '#lib/dashboard/dashboardState.svelte.ts';
   import type { DialogHandlers, DialogState } from '#lib/dashboard/dialogState.svelte.ts';
@@ -34,6 +34,8 @@
     themePreference,
     savingPreferences,
     settingsFailure,
+    unavailablePage = null,
+    certificateBusy = false,
     handlers
   }: {
     client: TunnelBoardClient;
@@ -43,6 +45,8 @@
     themePreference: ThemePreference;
     savingPreferences: boolean;
     settingsFailure: string;
+    unavailablePage?: UnavailablePageInfo | null;
+    certificateBusy?: boolean;
     handlers: DialogHandlers;
   } = $props();
 
@@ -258,5 +262,9 @@
     onclose={handlers.closeApplicationSettings}
     onsave={handlers.saveApplicationPreferences}
     onprepareuninstall={handlers.prepareApplicationUninstall}
+    {unavailablePage}
+    {certificateBusy}
+    oninstallcertificate={handlers.installUnavailablePageCertificate}
+    onremovecertificate={handlers.removeUnavailablePageCertificate}
   />
 {/if}

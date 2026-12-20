@@ -66,7 +66,10 @@ export type OperationName =
   | 'setup_routing_service'
   | 'stop_routing_service'
   | 'uninstall_routing_service'
-  | 'prepare_uninstall';
+  | 'prepare_uninstall'
+  | 'unavailable_page'
+  | 'install_unavailable_page_certificate'
+  | 'remove_unavailable_page_certificate';
 
 export type OperationPayload = Record<string, unknown>;
 

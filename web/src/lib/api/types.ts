@@ -60,6 +60,21 @@ export interface ApplicationPreferences {
   show_in_tray: boolean;
   start_at_login: boolean;
   locale: 'system' | 'en' | 'pt-BR';
+  unavailable_page: boolean;
+}
+
+/** The page routed websites show while their connection is not healthy. */
+export interface UnavailablePageInfo {
+  enabled: boolean;
+  address: string;
+  service_state: 'listening' | 'inactive' | 'failed' | 'unavailable';
+  parked?: string[];
+  https: {
+    supported: boolean;
+    available?: boolean;
+    installed: boolean;
+    trusted: boolean;
+  };
 }
 
 export interface ConnectionArchiveExport {

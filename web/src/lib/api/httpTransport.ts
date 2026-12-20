@@ -123,6 +123,9 @@ export function httpRequest(
     case 'stop_routing_service': return { path: '/api/v1/routing-service/stop', init: { method: 'POST' } };
     case 'uninstall_routing_service': return { path: '/api/v1/routing-service/uninstall', init: { method: 'POST' } };
     case 'prepare_uninstall': return { path: '/api/v1/application/uninstall-preparation', init: { method: 'POST' } };
+    case 'unavailable_page': return { path: '/api/v1/unavailable-page' };
+    case 'install_unavailable_page_certificate': return { path: '/api/v1/unavailable-page/certificate', init: { method: 'POST' } };
+    case 'remove_unavailable_page_certificate': return { path: '/api/v1/unavailable-page/certificate', init: { method: 'DELETE' } };
   }
 }
 

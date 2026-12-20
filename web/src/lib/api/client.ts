@@ -4,6 +4,7 @@
 import type {
   AuthMethod,
   ApplicationPreferences,
+  UnavailablePageInfo,
   ComposeLogs,
   ConnectionArchiveExport,
   ConnectionArchiveInspection,
@@ -237,6 +238,22 @@ export class TunnelBoardClient {
   async uninstallRoutingService(): Promise<OperationRecord> {
     return (
       await this.request<{ operation: OperationRecord }>('uninstall_routing_service')
+    ).operation;
+  }
+
+  unavailablePage(): Promise<UnavailablePageInfo> {
+    return this.request('unavailable_page');
+  }
+
+  async installUnavailablePageCertificate(): Promise<OperationRecord> {
+    return (
+      await this.request<{ operation: OperationRecord }>('install_unavailable_page_certificate')
+    ).operation;
+  }
+
+  async removeUnavailablePageCertificate(): Promise<OperationRecord> {
+    return (
+      await this.request<{ operation: OperationRecord }>('remove_unavailable_page_certificate')
     ).operation;
   }
 
