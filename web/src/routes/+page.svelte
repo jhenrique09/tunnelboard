@@ -203,7 +203,9 @@
   });
 
   async function vpnCreated(_name: string) {
-    await load();
+    // A refresh, not load(): reloading remounts the workspace and refetches the
+    // drivers, system information and preferences that did not change.
+    await statusSync.refreshVpns(true);
   }
 
   async function connectionsImported(operation: OperationRecord) {
