@@ -2,7 +2,7 @@
   // SPDX-FileCopyrightText: 2026 José Henrique
   // SPDX-License-Identifier: GPL-3.0-or-later
 
-  import { tick } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import type { FavoriteServiceProtocol, OperationRecord, ResourceSetupPreview, ResourceSetupRequest, ResourceTestResult, RouteChangeReview, RouteKind, VpnSummary } from '#lib/api/types.ts';
   import { TunnelBoardClient } from '#lib/api/client.ts';
   import { formatMessage, t, tDynamic } from '#lib/i18n.ts';
@@ -116,8 +116,18 @@
     }
   }
 
+  // Load the review once when the activation step is reached. Retrying a failed
+  // load is the operator's choice; reacting to `busy` re-ran it in a tight loop.
+  let reviewRequestedForStep = false;
   $effect(() => {
-    if (step === 4 && review === null && !busy) void loadReview();
+    if (step !== 4) {
+      reviewRequestedForStep = false;
+      return;
+    }
+    if (review === null && !reviewRequestedForStep) {
+      reviewRequestedForStep = true;
+      void untrack(loadReview);
+    }
   });
 
   async function waitForOperation(id: string): Promise<OperationRecord> {
@@ -259,7 +269,8 @@
           {#if review.interruptions.length}<div class="warning" role="status"><strong>{t('route_review_interruptions')}</strong><ul>{#each review.interruptions as item}<li>{item.connection} — {item.risk === 'automatic' ? t('route_review_auth_automatic') : t('route_review_auth_may_need_sign_in')}</li>{/each}</ul><label class="check"><input type="checkbox" bind:checked={interruptionsAcknowledged} /> <span>{t('route_review_acknowledge_interruptions')}</span></label></div>{/if}
           {#if !review.provider_ready}<p class="warning" role="alert">{t('route_review_provider_not_ready')}</p>{/if}
           {#if operation}<p role="status">{formatMessage(operation.message_code, operation.message_arguments)}</p>{/if}
-        {:else}<p role="status">{t('common_loading')}</p>{/if}
+        {:else if busy}<p role="status">{t('common_loading')}</p>
+        {:else if error}<button class="text-action" onclick={loadReview}>{t('common_retry')}</button>{/if}
       {:else if step === 5}
         <div class="summary">
           <p><strong>{t('resource_setup_connection')}</strong><span>{vpn.name}</span></p>
