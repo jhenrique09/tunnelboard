@@ -30,6 +30,7 @@
             {
               id: 'nav:search',
               label: t('organization_search'),
+              shortcut: ['/', apple ? '⌘F' : 'Ctrl+F'],
               run: () => {
                 dashboard.activeTab = 'connections';
                 dashboard.searchFocusRequested = true;
@@ -117,14 +118,15 @@
               <!-- svelte-ignore a11y_click_events_have_key_events -->
               <div
                 id={optionId(entry)}
-                class={['option', { active: entry === activeEntry }]}
+                class={['option', { active: entry === activeEntry, danger: entry.danger }]}
                 role="option"
                 tabindex="-1"
                 aria-selected={entry === activeEntry}
                 onclick={() => void choose(entry)}
                 onpointermove={() => (active = entries.indexOf(entry))}
               >
-                <span class="text">{entry.label}</span>
+                <span class="text">{entry.label}{#if entry.hint}<small>{entry.hint}</small>{/if}</span>
+                {#if entry.shortcut}<span class="keys">{#each entry.shortcut as keys (keys)}<kbd>{keys}</kbd>{/each}</span>{/if}
               </div>
             {/each}
           </div>
@@ -142,5 +144,9 @@
   .section-label { padding: 0.55rem 0.7rem 0.25rem; color: var(--ink3); font-size: 0.72rem; font-weight: 600; }
   .option { display: flex; min-height: 2rem; align-items: center; justify-content: space-between; gap: 1rem; padding: 0.4rem 0.7rem; border-radius: 8px; color: var(--ink); font-size: 0.84rem; cursor: pointer; }
   .option.active { background: var(--acc-soft); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--acc) 40%, transparent); }
+  .option.danger { color: var(--danger); }
   .text { display: grid; min-width: 0; }
+  .text small { color: var(--ink3); font-size: 0.72rem; }
+  .keys { display: inline-flex; flex: 0 0 auto; gap: 0.3rem; }
+  kbd { padding: 0.05rem 0.4rem; border: 1px solid var(--line2); border-radius: 5px; color: var(--ink2); background: var(--sunk); font: 0.72rem ui-monospace, SFMono-Regular, Menlo, monospace; }
 </style>

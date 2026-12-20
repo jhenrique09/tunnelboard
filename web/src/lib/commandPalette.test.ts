@@ -37,7 +37,7 @@ function input(overrides: Partial<PaletteInput> = {}): PaletteInput {
     ],
     navigation: [
       { id: 'nav:connections', label: 'Connections', run: vi.fn() },
-      { id: 'nav:search', label: 'Search connections', run: vi.fn() }
+      { id: 'nav:search', label: 'Search connections', shortcut: ['/'], run: vi.fn() }
     ],
     navigationLabel: 'Go to',
     detailsLabel: 'Show details',
@@ -52,6 +52,7 @@ describe('command palette', () => {
   it('lists navigation first, then every connection with its details entry', () => {
     const sections = paletteSections(input());
     expect(sections.map((section) => section.label)).toEqual(['Go to', 'customer-b', 'customer-a', 'example-c']);
+    expect(sections[0].entries[1].shortcut).toEqual(['/']);
     expect(sections[1].entries[0]).toMatchObject({ command: 'details', label: 'Show details' });
   });
 
@@ -59,9 +60,7 @@ describe('command palette', () => {
     const options = input();
     for (const section of paletteSections(options).slice(1)) {
       const target = options.vpns.find((candidate) => candidate.name === section.label)!;
-      const enabled = connectionCommands(target, ready)
-        .filter((command) => command.enabled && !command.danger)
-        .map((command) => command.id);
+      const enabled = connectionCommands(target, ready).filter((command) => command.enabled).map((command) => command.id);
       expect(section.entries.slice(1).map((entry) => entry.command)).toEqual(enabled);
     }
     const connected = paletteSections(options).find((section) => section.label === 'customer-a')!;
@@ -85,6 +84,19 @@ describe('command palette', () => {
     expect(options.actions.lifecycle).toHaveBeenCalledWith(options.vpns[1], 'stop');
     paletteSections(options)[1].entries[0].run();
     expect(options.showDetails).toHaveBeenCalledWith(options.vpns[0]);
+  });
+
+  it('sends removals to the same actions as the row, which ask for confirmation first', () => {
+    const options = input();
+    const section = paletteSections(options).find((candidate) => candidate.label === 'customer-a')!;
+    const removeContainer = section.entries.find((entry) => entry.command === 'remove-container')!;
+    const removeConnection = section.entries.find((entry) => entry.command === 'remove-connection')!;
+    expect(removeContainer).toMatchObject({ danger: true, hint: expect.any(String) });
+    expect(removeConnection).toMatchObject({ danger: true, hint: expect.any(String) });
+    removeContainer.run();
+    removeConnection.run();
+    expect(options.actions.lifecycle).toHaveBeenCalledWith(options.vpns[1], 'remove-container');
+    expect(options.actions.remove).toHaveBeenCalledWith(options.vpns[1]);
   });
 
   it('opens with Command+K on Apple platforms and Control+K elsewhere', () => {

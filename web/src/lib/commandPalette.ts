@@ -12,18 +12,24 @@ import type { ShortcutKey } from '#lib/searchShortcut.ts';
  * and for each connection the commands its row menu would enable right now.
  *
  * Every connection command comes from `connectionCommands`, the row menu's own
- * list, so the palette can never offer what the row would disable.
+ * list, so the palette can never offer what the row would disable, and a
+ * removal still opens its existing confirmation dialog.
  */
 
 export interface PaletteNavigation {
   id: string;
   label: string;
+  /** Keys shown next to the entry, such as `/`. */
+  shortcut?: string[];
   run(): void;
 }
 
 export interface PaletteEntry {
   id: string;
   label: string;
+  hint?: string;
+  shortcut?: string[];
+  danger: boolean;
   /** The connection the entry acts on; navigation entries have none. */
   vpn?: VpnSummary;
   command?: ConnectionCommandId | 'details';
@@ -50,20 +56,21 @@ export interface PaletteInput {
 export function paletteSections(input: PaletteInput): PaletteSection[] {
   const sections: PaletteSection[] = [];
   if (input.navigation.length) {
-    sections.push({ key: 'navigation', label: input.navigationLabel, entries: input.navigation.map((entry) => ({ ...entry })) });
+    sections.push({ key: 'navigation', label: input.navigationLabel, entries: input.navigation.map((entry): PaletteEntry => ({ ...entry, danger: false })) });
   }
 
   for (const vpn of input.vpns) {
-    // Removals come with their confirmation handling in a later step.
-    const commands = connectionCommands(vpn, input.availability(vpn)).filter((command) => command.enabled && !command.danger);
+    const commands = connectionCommands(vpn, input.availability(vpn)).filter((command) => command.enabled);
     sections.push({
       key: `vpn:${vpn.id}`,
       label: vpn.name,
       entries: [
-        { id: `vpn:${vpn.id}:details`, label: input.detailsLabel, vpn, command: 'details', run: () => input.showDetails(vpn) },
+        { id: `vpn:${vpn.id}:details`, label: input.detailsLabel, danger: false, vpn, command: 'details', run: () => input.showDetails(vpn) },
         ...commands.map((command): PaletteEntry => ({
           id: `vpn:${vpn.id}:${command.id}`,
           label: command.label,
+          hint: command.hint,
+          danger: command.danger,
           vpn,
           command: command.id,
           run: () => command.run(input.actions, vpn)
