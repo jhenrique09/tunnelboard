@@ -35,7 +35,7 @@
     <div class="body">
       {#if review.activated_revision_unknown}
         <p class="unknown" role="status">{t('route_review_previous_unknown')}</p>
-      {:else if review.changes.added.length === 0 && review.changes.removed.length === 0 && review.changes.transfers.length === 0 && review.changes.internal_dns_changes.length === 0 && review.changes.service_changes.length === 0}
+      {:else if review.changes.added.length === 0 && review.changes.removed.length === 0 && review.changes.transfers.length === 0 && review.changes.internal_dns_changes.length === 0 && review.changes.service_changes.length === 0 && (review.changes.origin_changes ?? []).length === 0}
         <p>{t('route_review_no_semantic_changes')}</p>
       {/if}
 
@@ -47,6 +47,9 @@
       {/if}
       {#if review.changes.transfers.length > 0}
         <section aria-labelledby="route-review-transfers"><h3 id="route-review-transfers">{t('route_review_transfers')}</h3><ul>{#each review.changes.transfers as item}<li>{routeLabel(item.route)}: <strong>{item.from_connection}</strong> → <strong>{item.to_connection}</strong></li>{/each}</ul></section>
+      {/if}
+      {#if (review.changes.origin_changes ?? []).length > 0}
+        <section aria-labelledby="route-review-origins"><h3 id="route-review-origins">{t('route_review_origin_changes')}</h3><ul>{#each review.changes.origin_changes ?? [] as item}<li><strong>{item.connection}</strong>: {routeLabel(item.route)} — {item.after === 'vpn' ? t('route_review_now_vpn') : t('route_review_now_manual')}</li>{/each}</ul></section>
       {/if}
       {#if review.changes.internal_dns_changes.length > 0}
         <section aria-labelledby="route-review-dns"><h3 id="route-review-dns">{t('route_review_dns')}</h3><ul>{#each review.changes.internal_dns_changes as item}<li><strong>{item.connection}</strong>: {item.before ?? '—'} → {item.after ?? '—'}</li>{/each}</ul></section>

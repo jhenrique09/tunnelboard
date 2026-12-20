@@ -11,6 +11,8 @@
   import { canCopyService, canOpenService, serviceAvailabilityMessage } from '#lib/favoriteServices.ts';
   import { needsResourceSetup } from '#lib/resourceSetup.ts';
   import { currentLifecycleAction, lifecycleActionEnabled } from '#lib/lifecycleAction.ts';
+  import { isVpnRoute, routeFilterAvailable, routesAreGrouped, visibleRouteGroups, type RouteGroupFilter as GroupFilter } from '#lib/routeGroups.ts';
+  import RouteGroupFilter from './RouteGroupFilter.svelte';
 
   let {
     vpn,
@@ -28,6 +30,9 @@
     actions: ConnectionActions;
   } = $props();
   let serviceEditor = $state<FavoriteService | null | undefined>(undefined);
+  let groupFilter = $state<GroupFilter>('all');
+  const routeGroups = $derived(visibleRouteGroups(vpn.routes, groupFilter));
+  const routesGrouped = $derived(routesAreGrouped(vpn.routes));
 
   const statusMessages: Record<string, MessageId> = {
     connected: 'status_connected', connecting: 'status_connecting', auth_required: 'status_auth_required',
@@ -126,14 +131,25 @@
   </div>
 
   {#if vpn.routes.length}
-    <div class="route-list">
-      {#each vpn.routes as route (`${route.kind}:${route.value}`)}
-        <div>
-          <code>{route.value}</code>
-          <span class:pending={vpn.routes_pending_apply}>{vpn.routes_pending_apply ? t('card_routes_pending') : route.alias || routeType(route.kind)}</span>
-        </div>
-      {/each}
-    </div>
+    {#if routeFilterAvailable(vpn.routes)}
+      <div class="route-filter"><RouteGroupFilter routes={vpn.routes} bind:value={groupFilter} /></div>
+    {/if}
+    {#each routeGroups as group (group.key)}
+      {#if routesGrouped}
+        <h4 class="route-group-heading">{t(group.key === 'vpn' ? 'route_group_vpn' : 'route_group_manual')} <span>{group.routes.length}</span></h4>
+      {/if}
+      <div class="route-list">
+        {#each group.routes as route (`${route.kind}:${route.value}`)}
+          <div>
+            <span class="route-value">
+              <code>{route.value}</code>
+              {#if isVpnRoute(route)}<span class="vpn-badge" role="img" aria-label={t('route_vpn_badge_label')} title={t('route_vpn_badge_label')}>{t('route_vpn_badge')}</span>{/if}
+            </span>
+            <span class:pending={vpn.routes_pending_apply}>{vpn.routes_pending_apply ? t('card_routes_pending') : route.alias || routeType(route.kind)}</span>
+          </div>
+        {/each}
+      </div>
+    {/each}
   {:else}
     <p class="empty-routes">{t('card_no_routes')}</p>
   {/if}
@@ -201,8 +217,13 @@
   .route-list { display: flex; flex-direction: column; gap: 0.7rem; margin-top: 0.8rem; }
   .route-list div { display: flex; min-width: 0; align-items: baseline; justify-content: space-between; gap: 0.85rem; }
   code { overflow: hidden; color: var(--ink); font-family: "Google Sans Code", ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.8rem; text-overflow: ellipsis; white-space: nowrap; }
-  .route-list span { flex: 0 0 auto; color: var(--ink3); font-size: 0.76rem; }
-  .route-list span.pending { color: var(--warn); }
+  .route-list > div > span:last-child { flex: 0 0 auto; color: var(--ink3); font-size: 0.76rem; }
+  .route-filter { margin-top: 0.75rem; }
+  .route-group-heading { display: flex; align-items: baseline; gap: 0.4rem; margin: 0.95rem 0 0; color: var(--ink2); font-size: 0.78rem; font-weight: 500; }
+  .route-group-heading span { color: var(--ink3); font-variant-numeric: tabular-nums; }
+  .route-value { display: flex; min-width: 0; align-items: center; gap: 0.4rem; }
+  .vpn-badge { flex: 0 0 auto; padding: 0.02rem 0.3rem; border: 1px solid color-mix(in srgb, var(--acc) 35%, var(--line)); border-radius: 5px; color: var(--acc); background: var(--acc-soft); font-size: 0.62rem; font-weight: 600; letter-spacing: 0.02em; }
+  .route-list > div > span.pending { color: var(--warn); }
   .empty-routes { margin: 0.8rem 0 0; color: var(--ink3); font-size: 0.8rem; }
   .pending-note { margin-top: 1.15rem; padding-top: 1.1rem; border-top: 1px solid var(--line); }
   .pending-note strong { color: var(--warn); font-size: 0.84rem; font-weight: 500; }

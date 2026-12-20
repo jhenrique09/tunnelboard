@@ -6,15 +6,21 @@
   import { Check, Info, X } from '@lucide/svelte';
   import type { TunnelBoardClient } from '#lib/api/client.ts';
   import type { RoutingHistoryRevision, RoutingRevisionDiff } from '#lib/api/types.ts';
-  import { t } from '#lib/i18n.ts';
+  import { formatPlural, t } from '#lib/i18n.ts';
   import { userFacingError } from '#lib/userError.ts';
   import { dialogFocus } from '#lib/dialogFocus.ts';
+  import ConfirmationDialog from './ConfirmationDialog.svelte';
 
-  let { client, onclose, onrestored }: {
+  let { client, onclose, onrestored, vpnRouteCount = 0, onoriginscleared }: {
     client: TunnelBoardClient;
     onclose: () => void;
     onrestored: () => void;
+    /** Routes from the VPN across every connection; "Make all routes manual" needs one. */
+    vpnRouteCount?: number;
+    onoriginscleared?: () => void | Promise<void>;
   } = $props();
+  let confirmingClear = $state(false);
+  let notice = $state('');
   let items = $state<RoutingHistoryRevision[]>([]);
   let selected = $state<RoutingRevisionDiff | null>(null);
   let selectedId = $state('');
@@ -27,6 +33,7 @@
       + selected.changes.transfers.length
       + selected.changes.internal_dns_changes.length
       + selected.changes.service_changes.length
+      + (selected.changes.origin_changes ?? []).length
     : 0);
 
   onMount(async () => {
@@ -45,6 +52,23 @@
     finally { busy = false; }
   }
 
+  // Origin-only: nothing reaches sing-box, so nothing needs to be applied.
+  async function clearOrigins() {
+    confirmingClear = false;
+    failure = ''; notice = ''; busy = true;
+    try {
+      const { cleared } = await client.clearRouteOrigins(selected?.current_revision_id ?? null);
+      notice = formatPlural(cleared, { one: 'route_origins_cleared_one', other: 'route_origins_cleared_other' });
+      await onoriginscleared?.();
+      items = (await client.routingHistory()).items;
+      if (items[0]) {
+        selectedId = items[0].id;
+        selected = await client.restoreRoutingRevisionPreview(items[0].id);
+      }
+    } catch (reason) { failure = userFacingError(reason, t('route_origins_clear_failed')); }
+    finally { busy = false; }
+  }
+
   async function restore() {
     if (!selected || changeCount === 0) return;
     failure = ''; busy = true;
@@ -56,13 +80,14 @@
   }
 </script>
 
-<svelte:window onkeydown={(event) => event.key === 'Escape' && !busy && onclose()} />
+<svelte:window onkeydown={(event) => event.key === 'Escape' && !busy && !confirmingClear && onclose()} />
 
 <div class="scrim" role="presentation">
   <div class="dialog history-dialog" role="dialog" {@attach dialogFocus} aria-modal="true" aria-labelledby="route-history-title">
     <header><div><h2 id="route-history-title">{t('route_history_title')}</h2><p>{t('route_history_description')}</p></div><button class="icon-button" aria-label={t('confirmation_close')} disabled={busy} onclick={onclose}><X size={16} /></button></header>
     <div class="body">
       {#if failure && (!selectedId || selected)}<p class="failure" role="alert">{failure}</p>{/if}
+      {#if notice}<p class="notice" role="status">{notice}</p>{/if}
       {#if loading}<p role="status">{t('route_history_loading')}</p>{/if}
       {#if !loading && items.length === 0}<div class="empty"><p>{t('route_history_empty')}</p></div>{/if}
       {#if items.length}
@@ -86,7 +111,17 @@
                   <div><strong>{selected.changes.transfers.length}</strong><span>{t('route_review_transfers')}</span></div>
                   <div><strong>{selected.changes.internal_dns_changes.length}</strong><span>{t('route_review_dns')}</span></div>
                   <div><strong>{selected.changes.service_changes.length}</strong><span>{t('route_review_services')}</span></div>
+                  {#if (selected.changes.origin_changes ?? []).length > 0}
+                    <div><strong>{(selected.changes.origin_changes ?? []).length}</strong><span>{t('route_review_origin_changes')}</span></div>
+                  {/if}
                 </div>
+                {#if (selected.changes.origin_changes ?? []).length > 0}
+                  <ul class="origin-changes">
+                    {#each selected.changes.origin_changes ?? [] as item}
+                      <li><strong>{item.connection}</strong>: {item.route.value} — {item.after === 'vpn' ? t('route_review_now_vpn') : t('route_review_now_manual')}</li>
+                    {/each}
+                  </ul>
+                {/if}
               {:else}
                 <p class="no-changes">{t('route_history_no_changes')}</p>
               {/if}
@@ -98,9 +133,20 @@
         </div>
       {/if}
     </div>
-    <footer><button class="button secondary" disabled={busy} onclick={onclose}>{t('common_cancel')}</button><button class="button" disabled={!selected || changeCount === 0 || busy} onclick={restore}>{t('route_history_restore_action')}</button></footer>
+    <footer>{#if vpnRouteCount > 0}<button class="button secondary clear-origins" disabled={busy} onclick={() => (confirmingClear = true)}>{t('route_origins_clear_action')}</button><span class="spacer"></span>{/if}<button class="button secondary" disabled={busy} onclick={onclose}>{t('common_cancel')}</button><button class="button" disabled={!selected || changeCount === 0 || busy} onclick={restore}>{t('route_history_restore_action')}</button></footer>
   </div>
 </div>
+
+{#if confirmingClear}
+  <ConfirmationDialog
+    eyebrow={t('route_eyebrow')}
+    title={t('route_origins_clear_title')}
+    message={t('route_origins_clear_description')}
+    confirmLabel={t('route_origins_clear_confirm')}
+    onclose={() => (confirmingClear = false)}
+    onconfirm={() => void clearOrigins()}
+  />
+{/if}
 
 <style>
   .scrim { position: fixed; inset: 0; z-index: 90; display: grid; place-items: center; padding: 1rem; background: rgba(24, 26, 29, 0.42); backdrop-filter: blur(4px); }
@@ -130,6 +176,9 @@
   .pending-note { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .55rem; margin-top: .85rem; padding: .7rem; border-radius: 8px; color: var(--acc); background: var(--acc-soft); }
   .pending-note p, .no-changes, .selection-help, .failure, .empty p { margin: 0; color: var(--ink2); font-size: 0.8rem; line-height: 1.45; }
   .no-changes { margin-top: .85rem; }
+  .origin-changes { margin: .75rem 0 0; padding-left: 1.1rem; color: var(--ink2); font-size: .76rem; line-height: 1.5; }
+  .notice { margin: 0; padding: .65rem .8rem; border-radius: 8px; color: var(--ink2); background: var(--sunk); font-size: .8rem; }
+  .spacer { flex: 1; }
   .selection-help { margin-top: .7rem; }
   .empty { display: grid; min-height: 12rem; place-items: center; text-align: center; }
   @media (max-width: 700px) { .history-content { grid-template-columns: 1fr; } .revision-meta { white-space: normal; } }

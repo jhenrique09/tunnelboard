@@ -7,6 +7,7 @@
   import type { ThemePreference } from '#lib/theme.ts';
   import type { DashboardState } from '#lib/dashboard/dashboardState.svelte.ts';
   import type { DialogHandlers, DialogState } from '#lib/dashboard/dialogState.svelte.ts';
+  import { isVpnRoute } from '#lib/routeGroups.ts';
   import AboutDialog from './AboutDialog.svelte';
   import ApplicationSettingsDialog from './ApplicationSettingsDialog.svelte';
   import AuthChallengeDialog from './AuthChallengeDialog.svelte';
@@ -73,6 +74,8 @@
     {client}
     onclose={() => (dialogs.routingHistoryOpen = false)}
     onrestored={handlers.routingRevisionRestored}
+    vpnRouteCount={dashboard.vpns.reduce((count, vpn) => count + vpn.routes.filter(isVpnRoute).length, 0)}
+    onoriginscleared={handlers.routeSaved}
   />
 {/if}
 

@@ -4,8 +4,10 @@
 
   import { onMount } from 'svelte';
   import { ApiError, TunnelBoardClient } from '#lib/api/client.ts';
-  import type { RouteConflict, RouteKind, RouteValue, VpnSummary } from '#lib/api/types.ts';
+  import type { RouteConflict, RouteKind, RouteOrigin, RouteSyncReview, RouteValue, VpnSummary } from '#lib/api/types.ts';
   import { validateRouteOwnership } from '#lib/routeValidation.ts';
+  import { isVpnRoute, manageableNetworks, routeFilterAvailable, routesAreGrouped, visibleRouteGroups, type RouteGroupFilter as GroupFilter } from '#lib/routeGroups.ts';
+  import RouteGroupFilter from './RouteGroupFilter.svelte';
   import { userFacingError } from '#lib/userError.ts';
   import ConfirmationDialog from './ConfirmationDialog.svelte';
   import { formatList, t } from '#lib/i18n.ts';
@@ -40,9 +42,29 @@
   let error = $state('');
   let serverConflicts = $state<RouteConflict[]>([]);
   let routeToRemove = $state<RouteValue | null>(null);
+  let groupFilter = $state<GroupFilter>('all');
+  // The review knows the routing revision an origin change must name, and which
+  // manual routes the VPN offers exactly; the route list alone cannot tell.
+  let syncReview = $state<RouteSyncReview | null>(null);
+  let removedVpnNetwork = $state<string | null>(null);
+  let notice = $state('');
+  const groups = $derived(visibleRouteGroups(vpn.routes, groupFilter));
+  const grouped = $derived(routesAreGrouped(vpn.routes));
+  const manageable = $derived(manageableNetworks(syncReview));
+
+  async function loadSyncReview(): Promise<RouteSyncReview | null> {
+    try {
+      syncReview = await client.routeSyncReview(vpn.id);
+    } catch {
+      syncReview = null;
+    }
+    return syncReview;
+  }
 
   function resetFeedback() {
     error = '';
+    notice = '';
+    removedVpnNetwork = null;
     serverConflicts = [];
   }
 
@@ -67,6 +89,7 @@
 
   onMount(() => {
     if (initialRoute) addRoute(initialRoute);
+    void loadSyncReview();
   });
 
   function editRoute(route: RouteValue) {
@@ -121,6 +144,7 @@
       }
       await onsaved();
       backToRoutes();
+      void loadSyncReview();
     } catch (reason) {
       if (reason instanceof ApiError && reason.body.code === 'error.route_conflict') {
         serverConflicts = [reason.body as RouteConflict];
@@ -136,11 +160,54 @@
     routeToRemove = null;
     busy = true;
     error = '';
+    notice = '';
+    removedVpnNetwork = null;
     try {
-      await client.removeRoute(vpn.id, route);
+      const removed = await client.removeRoute(vpn.id, route);
       await onsaved();
+      if (removed.ignored) {
+        removedVpnNetwork = route.value;
+        notice = t('route_removed_vpn_notice', { route: route.value });
+      }
+      void loadSyncReview();
     } catch (reason) {
       error = userFacingError(reason, t('route_remove_failed'));
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function allowSuggestionAgain(network: string) {
+    busy = true;
+    error = '';
+    try {
+      syncReview = await client.routeSyncRestoreIgnored(vpn.id, [network]);
+      removedVpnNetwork = null;
+      notice = t('route_suggest_again_done', { route: network });
+      await onsaved();
+    } catch (reason) {
+      error = userFacingError(reason, t('route_origin_failed'));
+    } finally {
+      busy = false;
+    }
+  }
+
+  // "Keep this route" (manual) and "Let the VPN manage this route" (vpn) change who
+  // keeps the route, nothing else, so they need no activation. The review is read
+  // again first: any route edit moves the revision the change must name.
+  async function changeOrigin(route: RouteValue, origin: RouteOrigin) {
+    busy = true;
+    error = '';
+    notice = '';
+    removedVpnNetwork = null;
+    try {
+      const current = await client.routeSyncReview(vpn.id);
+      if (!current.expected_revision) throw new Error(t('route_origin_failed'));
+      syncReview = await client.setRouteOrigin(vpn.id, route.value, origin, current.expected_revision);
+      await onsaved();
+    } catch (reason) {
+      error = userFacingError(reason, t('route_origin_failed'));
+      void loadSyncReview();
     } finally {
       busy = false;
     }
@@ -205,6 +272,9 @@
           </label>
         {/if}
 
+        {#if original && isVpnRoute(original)}
+          <p class="vpn-note" role="note">{t('route_edit_vpn_note')}</p>
+        {/if}
         {#if conflicts.length}
           <div class="conflict" role="alert">
             <strong>{t('route_already_owned')}</strong>
@@ -250,22 +320,48 @@
     {:else}
       <div class="route-list">
         {#if vpn.routes.length}
-          <div class="route-rows">
-            {#each vpn.routes as route}
-              <div class="route-row">
-                <code>{route.value}</code>
-                <span>{route.alias ?? routeKindLabel(route.kind)}</span>
-                <div class="row-actions">
-                  <button disabled={busy} onclick={() => editRoute(route)}>{t('common_edit')}</button>
-                  <button class="danger-text" disabled={busy} onclick={() => (routeToRemove = route)}>{t('common_remove')}</button>
-                </div>
+          {#if routeFilterAvailable(vpn.routes)}
+            <RouteGroupFilter routes={vpn.routes} bind:value={groupFilter} />
+          {/if}
+          {#each groups as group (group.key)}
+            <section class="route-group" aria-label={grouped ? t(group.key === 'vpn' ? 'route_group_vpn' : 'route_group_manual') : undefined}>
+              {#if grouped}
+                <h3>{t(group.key === 'vpn' ? 'route_group_vpn' : 'route_group_manual')} <span>{group.routes.length}</span></h3>
+              {/if}
+              <div class="route-rows">
+                {#each group.routes as route (`${route.kind}:${route.value}`)}
+                  <div class="route-row">
+                    <div class="route-value">
+                      <code>{route.value}</code>
+                      {#if isVpnRoute(route)}<span class="vpn-badge" role="img" aria-label={t('route_vpn_badge_label')} title={t('route_vpn_badge_label')}>{t('route_vpn_badge')}</span>{/if}
+                    </div>
+                    <span>{route.alias ?? routeKindLabel(route.kind)}</span>
+                    <div class="row-actions">
+                      {#if isVpnRoute(route)}
+                        <button disabled={busy} title={t('route_keep_help')} onclick={() => changeOrigin(route, 'manual')}>{t('route_keep_action')}</button>
+                      {:else if route.kind === 'network' && manageable.has(route.value)}
+                        <button disabled={busy} title={t('route_manage_help')} onclick={() => changeOrigin(route, 'vpn')}>{t('route_manage_action')}</button>
+                      {/if}
+                      <button disabled={busy} onclick={() => editRoute(route)}>{t('common_edit')}</button>
+                      <button class="danger-text" disabled={busy} onclick={() => (routeToRemove = route)}>{t('common_remove')}</button>
+                    </div>
+                  </div>
+                {/each}
               </div>
-            {/each}
-          </div>
+            </section>
+          {/each}
         {:else}
           <div class="empty-routes">
             <strong>{t('route_empty_title')}</strong>
             <p>{t('route_empty_description')}</p>
+          </div>
+        {/if}
+        {#if notice}
+          <div class="notice" role="status">
+            <p>{notice}</p>
+            {#if removedVpnNetwork}
+              <button class="button secondary" disabled={busy} onclick={() => removedVpnNetwork && allowSuggestionAgain(removedVpnNetwork)}>{t('route_allow_suggest_again')}</button>
+            {/if}
           </div>
         {/if}
         {#if error}<p class="error" role="alert">{error}</p>{/if}
@@ -283,7 +379,9 @@
   <ConfirmationDialog
     eyebrow={t('route_eyebrow')}
     title={t('route_remove_title', { route: routeToRemove.value })}
-    message={t('route_remove_description', { name: vpn.name })}
+    message={isVpnRoute(routeToRemove)
+      ? t('route_remove_vpn_description', { name: vpn.name })
+      : t('route_remove_description', { name: vpn.name })}
     confirmLabel={t('route_remove_action')}
     danger={true}
     onclose={() => (routeToRemove = null)}
@@ -310,6 +408,14 @@
   .error { margin: 0; color: var(--danger); font-size: 0.8rem; }
   .route-list { display: grid; gap: 1rem; padding: 1.25rem 1.75rem 1.5rem; overflow-y: auto; }
   .route-rows { display: flex; flex-direction: column; gap: 2px; }
+  .route-group { display: grid; gap: 0.35rem; }
+  .route-group h3 { display: flex; align-items: baseline; gap: 0.45rem; margin: 0; padding: 0 0.75rem; color: var(--ink2); font-size: 0.8rem; font-weight: 500; }
+  .route-group h3 span { color: var(--ink3); font-variant-numeric: tabular-nums; }
+  .route-value { display: flex; min-width: 0; align-items: center; gap: 0.45rem; }
+  .vpn-badge { flex: 0 0 auto; padding: 0.05rem 0.35rem; border: 1px solid color-mix(in srgb, var(--acc) 35%, var(--line)); border-radius: 5px; color: var(--acc); background: var(--acc-soft); font-size: 0.64rem; font-weight: 600; letter-spacing: 0.02em; }
+  .vpn-note { margin: 0; padding: 0.75rem 1rem; border-radius: 10px; color: var(--ink2); background: var(--sunk); font-size: 0.78rem; line-height: 1.5; }
+  .notice { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem; padding: 0.75rem 1rem; border-radius: 10px; background: var(--sunk); }
+  .notice p { margin: 0; color: var(--ink2); font-size: 0.8rem; }
   .route-row { display: grid; grid-template-columns: minmax(0, 1fr) 12rem auto; align-items: center; gap: 1rem; padding: 0.75rem; border-radius: 10px; }
   .route-row:hover { background: var(--sunk); }
   .route-row code { overflow: hidden; color: var(--ink); font-size: 0.86rem; text-overflow: ellipsis; white-space: nowrap; }

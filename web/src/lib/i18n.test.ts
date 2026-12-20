@@ -66,6 +66,30 @@ describe('localized presentation helpers', () => {
     expect(formatMessage('error.route_sync_rejected')).toContain('never changed');
   });
 
+  it('names route groups and origin changes without implementation terms', () => {
+    browserGlobals();
+
+    applyLocale('pt-BR');
+    expect([t('route_group_manual'), t('route_group_vpn'), t('route_keep_action')]).toEqual([
+      'Adicionadas por você', 'Da VPN', 'Manter esta rota'
+    ]);
+    expect(t('route_review_now_vpn')).toBe('Agora gerenciada pela VPN');
+    expect(formatPlural(3, { one: 'route_origins_cleared_one', other: 'route_origins_cleared_other' })).toBe(
+      '3 rotas agora são adicionadas por você.'
+    );
+
+    applyLocale('en');
+    expect([t('route_group_manual'), t('route_group_vpn'), t('route_allow_suggest_again')]).toEqual([
+      'Added by you', 'From VPN', 'Allow the VPN to suggest it again'
+    ]);
+    expect([t('route_review_now_vpn'), t('route_review_now_manual')]).toEqual([
+      'Now managed by the VPN', 'Now added by you'
+    ]);
+    expect(formatPlural(1, { one: 'route_origins_cleared_one', other: 'route_origins_cleared_other' })).toBe(
+      '1 route is now added by you.'
+    );
+  });
+
   it('switches messages immediately and preserves named interpolation', () => {
     browserGlobals();
 
