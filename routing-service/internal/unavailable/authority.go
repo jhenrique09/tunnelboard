@@ -47,6 +47,12 @@ type Authority struct {
 	key         *ecdsa.PrivateKey
 	pem         []byte
 	leaves      map[string]*tls.Certificate
+	// checked records that the files were read and held no usable authority;
+	// loadError is what that read found. Both stay until create or remove, so a
+	// missing authority is not looked up on disk on every status or tick.
+	checked   bool
+	loadError error
+	reads     int
 }
 
 func NewAuthority(directory string, now func() time.Time) *Authority {
@@ -81,6 +87,7 @@ func (authority *Authority) Remove() error {
 	defer authority.mutex.Unlock()
 	authority.certificate, authority.key, authority.pem = nil, nil, nil
 	authority.leaves = map[string]*tls.Certificate{}
+	authority.checked, authority.loadError = false, nil
 	var result error
 	for _, name := range []string{authorityKeyFile, authorityCertificateFile} {
 		if err := os.Remove(filepath.Join(authority.directory, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -101,6 +108,16 @@ func (authority *Authority) loadLocked() error {
 	if authority.certificate != nil {
 		return nil
 	}
+	if authority.checked {
+		return authority.loadError
+	}
+	authority.loadError = authority.readLocked()
+	authority.checked = authority.certificate == nil
+	return authority.loadError
+}
+
+func (authority *Authority) readLocked() error {
+	authority.reads++
 	certificatePEM, certificateError := os.ReadFile(filepath.Join(authority.directory, authorityCertificateFile))
 	keyPEM, keyError := os.ReadFile(filepath.Join(authority.directory, authorityKeyFile))
 	if errors.Is(certificateError, os.ErrNotExist) && errors.Is(keyError, os.ErrNotExist) {
@@ -180,6 +197,7 @@ func (authority *Authority) createLocked() error {
 	}
 	authority.certificate, authority.key, authority.pem = certificate, key, certificatePEM
 	authority.leaves = map[string]*tls.Certificate{}
+	authority.checked, authority.loadError = false, nil
 	return nil
 }
 

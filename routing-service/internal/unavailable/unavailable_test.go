@@ -29,20 +29,65 @@ import (
 
 type selection struct{ selector, member string }
 
+// fakeController models the Clash API of one sing-box: positions holds where
+// each selector really is, which a foreign process may change behind the
+// manager's back.
 type fakeController struct {
-	mutex   sync.Mutex
-	calls   []selection
-	failing map[string]bool
+	mutex     sync.Mutex
+	calls     []selection
+	failing   map[string]bool
+	positions map[string]string
+	reads     int
+	block     chan struct{}
 }
 
 func (controller *fakeController) Select(_ Endpoint, selector, member string) error {
+	controller.wait()
 	controller.mutex.Lock()
 	defer controller.mutex.Unlock()
 	if controller.failing[selector] {
 		return errors.New("controller unavailable")
 	}
 	controller.calls = append(controller.calls, selection{selector, member})
+	if controller.positions == nil {
+		controller.positions = map[string]string{}
+	}
+	controller.positions[selector] = member
 	return nil
+}
+
+func (controller *fakeController) Positions(Endpoint) (map[string]string, error) {
+	controller.wait()
+	controller.mutex.Lock()
+	defer controller.mutex.Unlock()
+	controller.reads++
+	positions := map[string]string{}
+	for selector, member := range controller.positions {
+		positions[selector] = member
+	}
+	return positions, nil
+}
+
+func (controller *fakeController) wait() {
+	controller.mutex.Lock()
+	block := controller.block
+	controller.mutex.Unlock()
+	if block != nil {
+		<-block
+	}
+}
+
+// move changes a selector the way a foreign Clash API client would.
+func (controller *fakeController) move(selector, member string) {
+	controller.mutex.Lock()
+	defer controller.mutex.Unlock()
+	controller.positions[selector] = member
+}
+
+func (controller *fakeController) position(selector string) string {
+	controller.mutex.Lock()
+	defer controller.mutex.Unlock()
+	return controller.positions[selector]
 }
 
 func (controller *fakeController) take() []selection {
@@ -511,5 +556,142 @@ func TestTheHTTPControllerSendsTheConfiguredSecret(t *testing.T) {
 	}
 	if len(authorization) != 2 || authorization[0] != "Bearer s3cr3t-token" || authorization[1] != "" {
 		t.Fatalf("unexpected authorization headers: %#v", authorization)
+	}
+}
+
+func TestAForeignSwitchIsCorrectedFromTheRealPosition(t *testing.T) {
+	manager, controller, current := newManager(t)
+	manager.Activate(fixtureMetadata(t))
+	controller.take()
+	// A local process moves a healthy connection to the page listener, or to a
+	// listener it owns on the same port.
+	controller.move("vpn-customer-a", serviceconfig.UnavailablePageOutbound)
+	current.advance(3 * time.Second)
+	manager.Tick()
+	if got := controller.position("vpn-customer-a"); got != "socks-customer-a" {
+		t.Fatalf("the selector was left where a foreign client put it: %s", got)
+	}
+}
+
+func TestASelectorIsHeldOnItsConnectionWhileThePageCannotListen(t *testing.T) {
+	manager, controller, current := newManager(t)
+	manager.listen = func(string, lookupFunc, leafFunc) (*Server, error) {
+		return nil, errors.New("address in use")
+	}
+	manager.Activate(fixtureMetadata(t))
+	controller.move("vpn-customer-b", serviceconfig.UnavailablePageOutbound)
+	current.advance(3 * time.Second)
+	manager.Tick()
+	if got := controller.position("vpn-customer-b"); got != "socks-customer-b" {
+		t.Fatalf("without the listener every selector must be re-asserted on its connection: %s", got)
+	}
+}
+
+func TestIdleTicksVerifyAtABoundedRate(t *testing.T) {
+	manager, controller, current := newManager(t)
+	manager.Activate(fixtureMetadata(t))
+	controller.take()
+	controller.mutex.Lock()
+	controller.reads = 0
+	controller.mutex.Unlock()
+	for range 8 {
+		current.advance(250 * time.Millisecond)
+		manager.Tick()
+	}
+	controller.mutex.Lock()
+	reads := controller.reads
+	controller.mutex.Unlock()
+	if reads > 1 || len(controller.take()) != 0 {
+		t.Fatalf("two idle seconds made %d reads", reads)
+	}
+}
+
+func TestDeactivationReturnsParkedSelectors(t *testing.T) {
+	manager, controller, _ := newManager(t)
+	manager.Activate(fixtureMetadata(t))
+	lease(t, manager, `{"ttl_seconds":30,"locale":"en","https":false,"parked":{"vpn-customer-a":"stopped"}}`)
+	if got := controller.position("vpn-customer-a"); got != serviceconfig.UnavailablePageOutbound {
+		t.Fatalf("the selector was not parked: %s", got)
+	}
+	manager.Deactivate()
+	if got := controller.position("vpn-customer-a"); got != "socks-customer-a" {
+		t.Fatalf("a parked selector outlived the listener: %s", got)
+	}
+}
+
+func TestStatusIsNotBlockedByASlowController(t *testing.T) {
+	manager, controller, _ := newManager(t)
+	manager.Activate(fixtureMetadata(t))
+	block := make(chan struct{})
+	controller.mutex.Lock()
+	controller.block = block
+	controller.mutex.Unlock()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _ = manager.UpdateLease([]byte(`{"ttl_seconds":30,"locale":"en","https":false,"parked":{"vpn-customer-a":"stopped"}}`))
+	}()
+	time.Sleep(50 * time.Millisecond)
+	answered := make(chan struct{})
+	go func() {
+		manager.Status()
+		close(answered)
+	}()
+	select {
+	case <-answered:
+	case <-time.After(time.Second):
+		close(block)
+		<-done
+		t.Fatal("status waited for the Clash API")
+	}
+	controller.mutex.Lock()
+	controller.block = nil
+	controller.mutex.Unlock()
+	close(block)
+	<-done
+}
+
+func TestTheHTTPControllerReadsSelectorPositions(t *testing.T) {
+	var authorization, path string
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		authorization, path = request.Header.Get("Authorization"), request.URL.Path
+		writer.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(writer, `{"proxies":{"vpn-customer-a":{"type":"Selector","now":"tunnelboard-unavailable","all":["socks-customer-a","tunnelboard-unavailable"]},"direct":{"type":"Direct"}}}`)
+	}))
+	defer server.Close()
+	positions, err := NewHTTPController().Positions(Endpoint{Address: strings.TrimPrefix(server.URL, "http://"), Secret: "token"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if path != "/proxies" || authorization != "Bearer token" || len(positions) != 1 || positions["vpn-customer-a"] != serviceconfig.UnavailablePageOutbound {
+		t.Fatalf("unexpected read: %s %s %#v", path, authorization, positions)
+	}
+}
+
+func TestAMissingAuthorityIsNotReadOnEveryTick(t *testing.T) {
+	manager, _, current := newManager(t)
+	manager.Activate(fixtureMetadata(t))
+	for range 20 {
+		current.advance(250 * time.Millisecond)
+		manager.Tick()
+		manager.Status()
+	}
+	manager.authority.mutex.Lock()
+	reads := manager.authority.reads
+	manager.authority.mutex.Unlock()
+	if reads > 1 {
+		t.Fatalf("a missing authority was read %d times", reads)
+	}
+	if _, err := manager.Authority("create"); err != nil {
+		t.Fatal(err)
+	}
+	if !manager.Status().HTTPSAvailable {
+		t.Fatal("a created authority must be seen at once")
+	}
+	if _, err := manager.Authority("remove"); err != nil {
+		t.Fatal(err)
+	}
+	if manager.Status().HTTPSAvailable {
+		t.Fatal("a removed authority must be forgotten at once")
 	}
 }

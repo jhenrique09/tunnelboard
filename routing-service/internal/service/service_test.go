@@ -446,15 +446,30 @@ func TestInitializeKeepsAStoppedIntentStopped(t *testing.T) {
 }
 
 type recordingController struct {
-	mutex sync.Mutex
-	calls []string
+	mutex     sync.Mutex
+	calls     []string
+	positions map[string]string
 }
 
 func (controller *recordingController) Select(_ unavailable.Endpoint, selector, member string) error {
 	controller.mutex.Lock()
 	defer controller.mutex.Unlock()
 	controller.calls = append(controller.calls, selector+"="+member)
+	if controller.positions == nil {
+		controller.positions = map[string]string{}
+	}
+	controller.positions[selector] = member
 	return nil
+}
+
+func (controller *recordingController) Positions(unavailable.Endpoint) (map[string]string, error) {
+	controller.mutex.Lock()
+	defer controller.mutex.Unlock()
+	positions := map[string]string{}
+	for selector, member := range controller.positions {
+		positions[selector] = member
+	}
+	return positions, nil
 }
 
 func (controller *recordingController) take() []string {
