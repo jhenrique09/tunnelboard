@@ -28,6 +28,20 @@
           Name="pv"
           Type="raw" />
     </Property>
+    <!-- Windows 11 is build 22000 or later. The string value compares as an
+         integer; an unreadable value refuses the installation. -->
+    <Property Id="WINDOWS_BUILD_NUMBER">
+      <RegistrySearch
+          Id="WindowsBuildNumberSearch"
+          Root="HKLM"
+          Key="SOFTWARE\Microsoft\Windows NT\CurrentVersion"
+          Name="CurrentBuildNumber"
+          Type="raw"
+          Bitness="always64" />
+    </Property>
+    <Launch
+        Condition="Installed OR WINDOWS_BUILD_NUMBER &gt;= 22000"
+        Message="TunnelBoard requires Windows 11 (build 22000) or later. Windows 10 is not supported." />
     <Launch
         Condition='Installed OR (WEBVIEW2_MACHINE AND WEBVIEW2_MACHINE &lt;&gt; "0.0.0.0") OR (WEBVIEW2_USER AND WEBVIEW2_USER &lt;&gt; "0.0.0.0")'
         Message="Microsoft Edge WebView2 Evergreen Runtime is required. Run TunnelBoard Setup or install WebView2 before this MSI." />

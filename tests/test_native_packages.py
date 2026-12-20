@@ -251,6 +251,26 @@ class NativePackageMetadataTestCase(unittest.TestCase):
         self.assertIn("<ExePackage", bundle)
         self.assertIn("<MsiPackage", bundle)
         self.assertIn('Id="CleanupTunnelBoardRuntime"', package)
+        document = ElementTree.parse(ROOT / "packaging/windows/package.wxs").getroot()
+        wix = "{http://wixtoolset.org/schemas/v4/wxs}"
+        actions = {
+            action.get("Id"): action for action in document.iter(f"{wix}CustomAction")
+        }
+        self.assertEqual(actions["CleanupTunnelBoardRoutingService"].get("Return"), "check")
+        # Owner decision D16: Windows 10 is refused with a clear message.
+        search = next(
+            item
+            for item in document.iter(f"{wix}RegistrySearch")
+            if item.get("Id") == "WindowsBuildNumberSearch"
+        )
+        self.assertEqual(search.get("Key"), r"SOFTWARE\Microsoft\Windows NT\CurrentVersion")
+        self.assertEqual(search.get("Name"), "CurrentBuildNumber")
+        launches = {
+            launch.get("Condition"): launch.get("Message")
+            for launch in document.iter(f"{wix}Launch")
+        }
+        self.assertIn("Installed OR WINDOWS_BUILD_NUMBER >= 22000", launches)
+        self.assertIn("Windows 10 is not supported", launches["Installed OR WINDOWS_BUILD_NUMBER >= 22000"])
         self.assertIn('Id="CleanupTunnelBoardRoutingService"', package)
         self.assertIn("--uninstall-cleanup-runtime", package)
         self.assertIn("uninstall-package", package)
