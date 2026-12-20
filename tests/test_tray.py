@@ -1390,3 +1390,27 @@ class TrayMenuRebuildTestCase(unittest.TestCase):
             callback()
 
         self.assertIsNone(presentation.icon.menu)
+
+
+class TrayVisibilityTestCase(unittest.TestCase):
+    def test_hide_and_show_toggle_visibility_without_stopping_the_icon(self):
+        tray = DesktopTrayController(
+            on_open=lambda: None,
+            on_quit=lambda: None,
+            lifecycle=SimpleNamespace(),
+            autostart=SimpleNamespace(enabled=lambda: False),
+        )
+        self.assertFalse(tray.started)
+        tray.hide()
+        stops = []
+        tray.presentation.icon = SimpleNamespace(
+            visible=True, stop=lambda: stops.append(True)
+        )
+
+        tray.hide()
+        self.assertFalse(tray.presentation.icon.visible)
+        tray.show()
+
+        self.assertTrue(tray.started)
+        self.assertTrue(tray.presentation.icon.visible)
+        self.assertEqual(stops, [])

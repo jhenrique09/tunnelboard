@@ -324,6 +324,9 @@ class DesktopApplication:
         self.bridge: DesktopBridge | None = None
         self.application: TunnelBoardApplication | None = None
         self.tray: DesktopTrayController | None = None
+        # A tray turned off in Settings stays registered but hidden: stopping a
+        # pystray icon on macOS stops the NSApplication that pywebview shares.
+        self._hidden_tray: DesktopTrayController | None = None
         self.monitor: DesktopMonitor | None = None
         self._quitting = False
         self._quit_lock = threading.Lock()
@@ -885,6 +888,14 @@ class DesktopApplication:
 
     def _apply_tray_visibility(self, show_in_tray: bool) -> None:
         if show_in_tray:
+            hidden = self._hidden_tray
+            if self.tray is None and hidden is not None:
+                self._hidden_tray = None
+                self.tray = hidden
+                if hidden.started:
+                    hidden.show()
+                    self._refresh_tray_presentation()
+                    return
             self._create_tray()
             if self.window is not None and self.window.events.loaded.is_set():
                 self._schedule_tray_start()
@@ -894,7 +905,10 @@ class DesktopApplication:
         with self._tray_start_lock:
             self._tray_start_scheduled = False
         if tray is not None:
-            tray.stop()
+            # Hide, never stop: pystray's macOS stop ends the shared AppKit run
+            # loop and with it the whole application. Stop only when quitting.
+            tray.hide()
+            self._hidden_tray = tray
 
     def _notify(self, title: str, message: str, action_url: str | None = None) -> None:
         if self.tray is not None:
@@ -992,9 +1006,11 @@ class DesktopApplication:
         if self.bridge is not None:
             self.bridge.close()
             self.bridge = None
-        if self.tray is not None:
-            self.tray.stop()
-            self.tray = None
+        for tray in (self.tray, self._hidden_tray):
+            if tray is not None:
+                tray.stop()
+        self.tray = None
+        self._hidden_tray = None
         if self.application is not None:
             self.application.shutdown()
             self.application = None

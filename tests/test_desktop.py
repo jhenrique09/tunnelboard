@@ -188,6 +188,8 @@ class FakeTray:
         self.options = options
         self.started = 0
         self.stopped = 0
+        self.hidden = 0
+        self.shown = 0
         self.locales = []
         self.statuses = []
 
@@ -196,6 +198,12 @@ class FakeTray:
 
     def stop(self):
         self.stopped += 1
+
+    def hide(self):
+        self.hidden += 1
+
+    def show(self):
+        self.shown += 1
 
     def notify(self, *_args):
         return None
@@ -886,8 +894,30 @@ class DesktopApplicationTestCase(unittest.TestCase):
 
         application._apply_tray_visibility(False)
         self.assertIsNone(application.tray)
-        self.assertEqual(tray.stopped, 1)
+        self.assertEqual(tray.stopped, 0)
         self.assertTrue(application._on_closing())
+
+    def test_hiding_the_tray_never_stops_the_shared_native_application(self):
+        application, _webview = self.application()
+        application.window = FakeWindow(application.url)
+        application.window.events.loaded.emit()
+        application._apply_tray_visibility(True)
+        tray = application.tray
+
+        application._apply_tray_visibility(False)
+
+        self.assertIsNone(application.tray)
+        self.assertEqual((tray.stopped, tray.hidden), (0, 1))
+
+        application._apply_tray_visibility(True)
+
+        self.assertIs(application.tray, tray)
+        self.assertEqual((tray.started, tray.shown), (1, 1))
+
+        application._apply_tray_visibility(False)
+        application._cleanup()
+
+        self.assertEqual(tray.stopped, 1)
 
     def test_preference_callback_schedules_every_appkit_tray_change(self):
         callbacks = []

@@ -1324,6 +1324,11 @@ class TrayPresentationController:
             raise TunnelBoardError("the tray presentation has not been created")
         self.icon.run()
 
+    def set_visible(self, visible: bool) -> None:
+        """Show or hide the status item without stopping the native event loop."""
+        if self.icon is not None:
+            self.icon.visible = visible
+
     def stop(self) -> None:
         if self.status_animation is not None:
             self.status_animation.stop()
@@ -1518,7 +1523,19 @@ class DesktopTrayController:
     def start(self, *, macos_application: Any | None = None) -> None:
         self.presentation.start(macos_application=macos_application)
 
+    @property
+    def started(self) -> bool:
+        return self.presentation.icon is not None
+
+    def hide(self) -> None:
+        """Hide the icon; ``stop`` would end the shared macOS application."""
+        self.presentation.set_visible(False)
+
+    def show(self) -> None:
+        self.presentation.set_visible(True)
+
     def stop(self) -> None:
+        """Stop the icon. On macOS this stops NSApplication: call only on quit."""
         self.presentation.stop()
 
     def notify(self, title: str, message: str, action_url: str | None = None) -> None:
