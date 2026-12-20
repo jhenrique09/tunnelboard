@@ -105,11 +105,19 @@ export class ConnectionController implements ConnectionActions {
   }
 
   async testService(vpn: VpnSummary, service: FavoriteService) {
+    // Mark the connection busy before the request so a second click (on this or
+    // another service) cannot start an overlapping operation in the gap.
+    if (this.dashboard.vpnActionBusy(vpn.id)) return;
+    this.dashboard.pendingVpnActions = { ...this.dashboard.pendingVpnActions, [vpn.id]: true };
     try {
       const operation = await this.client.testFavoriteService(vpn.id, service.id);
       await this.statusSync.waitForVpnOperation(vpn.id, operation, t('services_test_failed'));
     } catch (reason) {
+      this.dashboard.failureTitle = t('services_test_failed');
       this.dashboard.setFailure(userFacingError(reason, t('services_test_failed')));
+    } finally {
+      const { [vpn.id]: _finished, ...remaining } = this.dashboard.pendingVpnActions;
+      this.dashboard.pendingVpnActions = remaining;
     }
   }
 

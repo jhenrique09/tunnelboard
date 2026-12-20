@@ -21,6 +21,8 @@ export type StatusClient = Pick<
 
 export const OPERATION_POLL_INTERVAL_MS = 650;
 export const STATUS_EVENT_RETRY_MS = 1_000;
+/** Consecutive failed reads of an operation record before tracking gives up. */
+export const OPERATION_POLL_ATTEMPTS = 4;
 
 export interface StatusSyncOptions {
   sleep?: (milliseconds: number) => Promise<void>;
@@ -152,6 +154,21 @@ export class StatusSync {
     }
   }
 
+  /**
+   * Reads an operation record, riding out a few transient failures (a busy host, a
+   * dropped request) instead of abandoning an operation that is still running.
+   */
+  private async pollOperation(id: string): Promise<OperationRecord> {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await this.client.operation(id);
+      } catch (reason) {
+        if (attempt >= OPERATION_POLL_ATTEMPTS) throw reason;
+        await this.sleep(OPERATION_POLL_INTERVAL_MS);
+      }
+    }
+  }
+
   async waitForOperation(
     operation: OperationRecord,
     operationFailureTitle = t('operation_failed'),
@@ -160,38 +177,48 @@ export class StatusSync {
   ): Promise<OperationRecord | null> {
     const state = this.state;
     state.activeOperation = operation;
-    for (;;) {
-      this.acceptOperationProgress(await this.client.operation(operation.id));
-      const current = state.activeOperation as OperationRecord;
-      // An operation that pauses for a sign-in carries the challenge on its own
-      // record, so polling it is all the UI needs to know to ask. A challenge the
-      // operator hid is not asked again until they ask for it from the connection.
-      const pending = current.challenge ?? null;
-      if (!pending) {
-        state.presentChallenge(null);
-      } else if (pending.id !== state.hiddenChallenge) {
-        state.presentChallenge(pending);
+    // This call's own record: another operation may take the shared slot meanwhile.
+    let current = operation;
+    try {
+      for (;;) {
+        const polled = await this.pollOperation(operation.id);
+        current = newestOperation(current, polled);
+        this.acceptOperationProgress(polled);
+        // An operation that pauses for a sign-in carries the challenge on its own
+        // record, so polling it is all the UI needs to know to ask. A challenge the
+        // operator hid is not asked again until they ask for it from the connection.
+        const pending = current.challenge ?? null;
+        if (!pending) {
+          state.presentChallenge(null);
+        } else if (pending.id !== state.hiddenChallenge) {
+          state.presentChallenge(pending);
+        }
+        if (current.status === 'succeeded') {
+          state.presentChallenge(null);
+          if (refreshAfterSuccess) await this.refreshVpns();
+          return current;
+        }
+        if (current.status === 'failed') {
+          state.presentChallenge(null);
+          const operationError = formatMessage(
+            current.error_code,
+            current.error_arguments
+          );
+          state.failureTitle = operationFailureTitle;
+          state.setFailure(operationError);
+          this.releaseActiveOperation(operation.id);
+          await onfailure?.(operationError);
+          return null;
+        }
+        await this.sleep(OPERATION_POLL_INTERVAL_MS);
       }
-      if (current.status === 'succeeded') {
-        state.presentChallenge(null);
-        if (refreshAfterSuccess) await this.refreshVpns();
-        state.activeOperation = null;
-        return current;
-      }
-      if (current.status === 'failed') {
-        state.presentChallenge(null);
-        const operationError = formatMessage(
-          current.error_code,
-          current.error_arguments
-        );
-        state.failureTitle = operationFailureTitle;
-        state.setFailure(operationError);
-        state.activeOperation = null;
-        await onfailure?.(operationError);
-        return null;
-      }
-      await this.sleep(OPERATION_POLL_INTERVAL_MS);
+    } finally {
+      this.releaseActiveOperation(operation.id);
     }
+  }
+
+  private releaseActiveOperation(id: string) {
+    if (this.state.activeOperation?.id === id) this.state.activeOperation = null;
   }
 
   async waitForVpnOperation(
@@ -202,10 +229,14 @@ export class StatusSync {
   ) {
     const state = this.state;
     state.vpnOperations = { ...state.vpnOperations, [vpnName]: operation };
+    // The slot shows the newest operation of this connection; this call decides
+    // from its own record so an overlapping operation cannot steer it.
+    let current = operation;
     try {
       for (;;) {
-        this.acceptOperationProgress(await this.client.operation(operation.id));
-        const current = state.vpnOperations[vpnName];
+        const polled = await this.pollOperation(operation.id);
+        current = newestOperation(current, polled);
+        this.acceptOperationProgress(polled);
         const pending = current.challenge ?? null;
         if (!pending) {
           if (state.visibleChallenge?.client === vpnName) state.presentChallenge(null);
@@ -230,10 +261,12 @@ export class StatusSync {
         await this.sleep(OPERATION_POLL_INTERVAL_MS);
       }
     } finally {
-      const { [vpnName]: _finished, ...remaining } = state.vpnOperations;
-      state.vpnOperations = remaining;
-      const { [vpnName]: _interrupted, ...uninterrupted } = state.interruptedVpnOperations;
-      state.interruptedVpnOperations = uninterrupted;
+      if (state.vpnOperations[vpnName]?.id === operation.id) {
+        const { [vpnName]: _finished, ...remaining } = state.vpnOperations;
+        state.vpnOperations = remaining;
+        const { [vpnName]: _interrupted, ...uninterrupted } = state.interruptedVpnOperations;
+        state.interruptedVpnOperations = uninterrupted;
+      }
     }
   }
 

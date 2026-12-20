@@ -151,6 +151,62 @@ describe('dashboard operation progress polling', () => {
     expect(state.interruptedVpnOperations).toEqual({});
   });
 
+  it('tolerates a transient poll failure', async () => {
+    const state = new DashboardState();
+    const client = fakeClient({
+      operation: vi.fn()
+        .mockRejectedValueOnce(new Error('offline'))
+        .mockResolvedValue(operation({ status: 'succeeded', updated_at: '2026-12-20T12:00:02Z' }))
+    });
+
+    const completed = await new StatusSync(state, client, { sleep: noSleep }).waitForOperation(operation());
+
+    expect(completed?.status).toBe('succeeded');
+    expect(state.activeOperation).toBeNull();
+  });
+
+  it('releases the busy state when polling keeps failing', async () => {
+    const state = new DashboardState();
+    const client = fakeClient({ operation: vi.fn().mockRejectedValue(new Error('offline')) });
+
+    await expect(new StatusSync(state, client, { sleep: noSleep }).waitForOperation(operation()))
+      .rejects.toThrow('offline');
+
+    expect(state.activeOperation).toBeNull();
+  });
+
+  it('keeps overlapping operations of one connection apart', async () => {
+    const state = new DashboardState();
+    let finishFirst: () => void = () => undefined;
+    const firstDone = new Promise<void>((resolve) => { finishFirst = resolve; });
+    const client = fakeClient({
+      operation: vi.fn(async (id: string) => {
+        if (id === 'operation-a') {
+          await firstDone;
+          return operation({ id, status: 'failed', error_code: 'error.generic', updated_at: '2026-12-20T12:00:05Z' });
+        }
+        return operation({ id, status: 'running' });
+      })
+    });
+    const sleeps: Array<() => void> = [];
+    const status = new StatusSync(state, client, {
+      sleep: () => new Promise<void>((resolve) => { sleeps.push(resolve); })
+    });
+
+    const first = status.waitForVpnOperation('customer-a', operation({ id: 'operation-a' }), 'First failed');
+    const second = status.waitForVpnOperation('customer-a', operation({ id: 'operation-b' }), 'Second failed');
+    await vi.waitFor(() => expect(sleeps.length).toBeGreaterThan(0));
+    finishFirst();
+    await first;
+
+    expect(state.failureTitle).toBe('First failed');
+    expect(state.vpnOperations['customer-a']?.id).toBe('operation-b');
+    vi.mocked(client.operation).mockImplementation(async (id: string) => operation({ id, status: 'succeeded', updated_at: '2026-12-20T12:00:09Z' }));
+    for (const resume of sleeps.splice(0)) resume();
+    await second;
+    expect(state.vpnOperations).toEqual({});
+  });
+
   it('keeps only the newest record of an operation it tracks', () => {
     const state = new DashboardState();
     state.activeOperation = operation({ updated_at: '2026-12-20T12:00:05Z', step: 'newer' });

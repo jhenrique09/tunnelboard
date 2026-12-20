@@ -51,3 +51,28 @@ describe('favorite service saving', () => {
     expect(refreshVpns).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('favorite service tests', () => {
+  it('ignores a second test while the first one is being requested', async () => {
+    let release: () => void = () => undefined;
+    const testFavoriteService = vi.fn(() => new Promise((resolve) => {
+      release = () => resolve({ id: 'operation-a' });
+    }));
+    const dashboard = new DashboardState();
+    const waitForVpnOperation = vi.fn(async () => {});
+    const sync = { refreshVpns: vi.fn(), waitForVpnOperation } as unknown as StatusSync;
+    const actions = new ConnectionController(
+      dashboard, sync, new DialogState(), { testFavoriteService } as unknown as TunnelBoardClient
+    );
+    const service = { id: 'service-a' } as never;
+
+    const first = actions.testService(vpn, service);
+    await actions.testService(vpn, service);
+    release();
+    await first;
+
+    expect(testFavoriteService).toHaveBeenCalledTimes(1);
+    expect(dashboard.pendingVpnActions).toEqual({});
+  });
+});
+
