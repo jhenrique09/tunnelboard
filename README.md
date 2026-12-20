@@ -640,8 +640,7 @@ once empty. Two limits apply to the per-user cleanup:
   `~/.local/share/tunnelboard`. A configuration kept under a custom
   `XDG_DATA_HOME` is not cleaned; stop its connections, or run the installed
   `TunnelBoard` executable with `--uninstall-cleanup-runtime --config <path>` as
-  that user, before
-  removing the package.
+  that user, before removing the package.
 - On Windows, the MSI cleans the containers and images of the user who runs the
   uninstall only, from that user's AppData. Other users of the same machine should
   stop their connections before an administrator removes TunnelBoard.
