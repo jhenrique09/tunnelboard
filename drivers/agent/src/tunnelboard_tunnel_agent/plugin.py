@@ -122,7 +122,13 @@ class PluginContext:
 
 
 class TunnelPlugin:
-    """Base class for a vendor implementation. Satisfies `TunnelDriver`."""
+    """Base class for a vendor implementation.
+
+    The agent, not the plugin, presents the host-facing behaviour that
+    `tunnelboard_tunnel_contract.TunnelDriver` describes; a plugin reports vendor
+    state and the agent turns it into observations. Cancelling a challenge is an
+    ordered agent shutdown that ends in `stop()`, so plugins need no cancel hook.
+    """
 
     kind: str = ""
     auth_methods: tuple[AuthMethod, ...] = ()
@@ -172,10 +178,6 @@ class TunnelPlugin:
         raise NotImplementedError(
             f"{self.kind} declared an interactive method but cannot accept a response"
         )
-
-    async def cancel_auth(self, challenge_id: str) -> None:
-        """Abandon the pending login. The default is to stop the vendor client."""
-        await self.stop()
 
     async def recover(self) -> bool:
         """Request one in-process recovery after an established tunnel is lost.

@@ -131,14 +131,6 @@ class Firewall:
     def installed(self) -> bool:
         return self._installed
 
-    @property
-    def policy(self) -> FirewallPolicy | None:
-        return self._policy
-
-    @property
-    def tunnel_allowed(self) -> bool:
-        return bool(self._policy and self._policy.tunnel_interface)
-
     def available(self) -> bool:
         return shutil.which(self.binary) is not None
 

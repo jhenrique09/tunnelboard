@@ -105,17 +105,12 @@ class Socks5Proxy:
         self._log = logger or (lambda _message: None)
         self._server: asyncio.AbstractServer | None = None
         self._sessions: set[asyncio.Task[None]] = set()
-        self._connections = 0
         self._generation = 0
         self.max_sessions = MAX_SESSIONS
 
     @property
     def listening(self) -> bool:
         return self._server is not None and self._server.is_serving()
-
-    @property
-    def connections(self) -> int:
-        return self._connections
 
     async def start(self) -> None:
         """Bind and accept. The caller must have installed the policy already."""
@@ -186,7 +181,6 @@ class Socks5Proxy:
         session = asyncio.current_task()
         if session is not None:
             self._sessions.add(session)
-        self._connections += 1
         try:
             await self._negotiate(reader, writer)
         except asyncio.CancelledError:

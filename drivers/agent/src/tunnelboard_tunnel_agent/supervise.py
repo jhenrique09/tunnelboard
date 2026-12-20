@@ -106,24 +106,6 @@ class SupervisedProcess:
         if self._process.stdout is not None:
             self._pumps.append(asyncio.create_task(self._pump(self._process.stdout)))
 
-    async def write_secret(self, value: str, *, close: bool = True) -> None:
-        """Deliver a credential on stdin, and by default close it immediately.
-
-        stdin, not argv: an argument list is visible in `/proc` to anything that can
-        read it, and it ends up in every diagnostic that records a command line.
-
-        `close=False` keeps the pipe open for a client that prompts again later,
-        such as one asking for a token after the password.
-        """
-        if self._process is None or self._process.stdin is None:
-            raise ProcessError("the vendor process has no open standard input")
-        if self._stdin_closed:
-            raise ProcessError("the vendor process already consumed its input")
-        self._process.stdin.write(value.encode("utf-8"))
-        await self._process.stdin.drain()
-        if close:
-            self.close_stdin()
-
     def close_stdin(self) -> None:
         if self._process is not None and self._process.stdin is not None:
             if not self._stdin_closed:
@@ -214,18 +196,3 @@ async def _call_handler(handler: LineHandler, line: str) -> None:
         raise
     except Exception:  # noqa: BLE001 - diagnostics must not stall the vendor
         pass
-
-
-async def reap_orphans() -> None:
-    """Reap any process reparented to the agent, which runs as PID 1.
-
-    Without this a forked vendor helper becomes a zombie and, as the FortiClient
-    spike found the hard way, a session bus daemon that looks alive is not.
-    """
-    while True:
-        try:
-            pid, _ = os.waitpid(-1, os.WNOHANG)
-        except ChildProcessError:
-            return
-        if pid == 0:
-            return

@@ -59,7 +59,7 @@ from tunnelboard_tunnel_agent.plugin import (  # noqa: E402
     VendorState,
     new_challenge_id,
 )
-from tunnelboard_tunnel_agent.redact import redact, redact_command, redact_line  # noqa: E402
+from tunnelboard_tunnel_agent.redact import redact, redact_line  # noqa: E402
 from tunnelboard_tunnel_agent.socks import (  # noqa: E402
     REPLY_HOST_UNREACHABLE,
     REPLY_NETWORK_UNREACHABLE,
@@ -253,8 +253,8 @@ class RedactionTest(unittest.TestCase):
         # bound is exercised with text that survives redaction.
         self.assertEqual(len(redact_line("word " * 400)), 500)
 
-    def test_command_rendering_does_not_leak_an_accidental_argument(self):
-        rendered = redact_command(["openfortivpn", "--password=hunter2"])
+    def test_an_accidental_argument_in_a_line_does_not_leak(self):
+        rendered = redact_line("openfortivpn --password=hunter2")
         self.assertNotIn("hunter2", rendered)
 
 
@@ -529,14 +529,14 @@ class FirewallTransitionTest(unittest.IsolatedAsyncioTestCase):
         await firewall.allow_tunnel("tun0")
         await firewall.revoke_tunnel()
         self.assertNotIn("oifname", firewall.transactions[-1])
-        self.assertFalse(firewall.tunnel_allowed)
+        self.assertIsNone(firewall._policy.tunnel_interface)
 
     async def test_a_failed_transaction_leaves_the_previous_policy_recorded(self):
         firewall = RecordingFirewall(fail_on=2)
         await firewall.apply(FirewallPolicy())
         with self.assertRaises(FirewallError):
             await firewall.allow_tunnel("tun0")
-        self.assertFalse(firewall.tunnel_allowed)
+        self.assertIsNone(firewall._policy.tunnel_interface)
 
     async def test_the_tunnel_cannot_be_allowed_before_a_base_policy(self):
         with self.assertRaises(FirewallError):

@@ -758,11 +758,6 @@ class PangolinPlugin(TunnelPlugin):
     async def submit_auth(self, response: ChallengeResponse) -> None:
         raise InvalidResponse("Pangolin device authorization is completed in the browser")
 
-    async def cancel_auth(self, challenge_id: str) -> None:
-        if self._challenge is not None and challenge_id != self._challenge.id:
-            raise ValueError("the Pangolin sign-in challenge is no longer active")
-        await self.stop()
-
     async def stop(self) -> None:
         self._stopped = True
         self._retry_at = None

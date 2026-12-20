@@ -133,7 +133,6 @@ class DriverAgent:
         self.proxy = proxy or Socks5Proxy(port=proxy_port, logger=self._log)
         self.control = control or ControlServer(self._handle_control)
         self._clock = clock
-        self._logs: list[str] = []
         self._state = TunnelState.STOPPED
         self._error_code = ErrorCode.NONE
         self._message_code = "driver.state.stopped"
@@ -150,7 +149,6 @@ class DriverAgent:
         self._restart_count = 0
         self._startup_deadline = float("inf")
         self._stopping = asyncio.Event()
-        self._fatal: str | None = None
         self._transport_endpoints: tuple[Endpoint, ...] = tuple(config.endpoints)
         self._gateway_certificate_sha256: str | None = None
 
@@ -163,8 +161,6 @@ class DriverAgent:
         # Diagnostics only. The control socket is the protocol; this is for a human
         # reading `compose logs`.
         self._sink(f"[{self.config.kind}] {line}")
-        self._logs.append(line)
-        del self._logs[:-200]
 
     def _reset_container_resolver(self) -> None:
         if not self._reset_resolver():
@@ -542,9 +538,8 @@ class DriverAgent:
         return True
 
     def _fail(self, error_code: ErrorCode, message: str = "") -> None:
-        self._fatal = redact_line(message)
-        if self._fatal:
-            self._log(self._fatal)
+        if message:
+            self._log(message)
         self._enter(
             TunnelState.FAILED,
             error_code=error_code,

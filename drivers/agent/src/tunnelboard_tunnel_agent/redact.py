@@ -76,12 +76,3 @@ def redact(text: str) -> str:
 def redact_line(text: str, limit: int = MAX_LINE) -> str:
     """Redact and flatten one line to a bounded, single-line operator message."""
     return " ".join(redact(text).split())[:limit]
-
-
-def redact_command(arguments: list[str]) -> str:
-    """Render an argument array for logging without exposing what it carries.
-
-    Secrets are never passed as arguments in the first place; this exists so an
-    accidental one does not become the exception that proves it.
-    """
-    return " ".join(redact_line(argument, limit=120) for argument in arguments)

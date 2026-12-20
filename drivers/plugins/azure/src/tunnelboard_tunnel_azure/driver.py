@@ -566,10 +566,6 @@ class AzurePlugin(TunnelPlugin):
             "this sign-in is completed in the browser, not by submitting a value"
         )
 
-    async def cancel_auth(self, challenge_id: str) -> None:
-        self._challenge = None
-        await self.stop()
-
     # ------------------------------------------------------------------- stop
 
     async def stop(self) -> None:

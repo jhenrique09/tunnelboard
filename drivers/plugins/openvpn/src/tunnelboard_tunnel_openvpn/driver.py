@@ -362,10 +362,6 @@ class OpenvpnPlugin(TunnelPlugin):
         self._challenge = None
         await self._answer()
 
-    async def cancel_auth(self, challenge_id: str) -> None:
-        self._challenge = None
-        await self.stop()
-
     async def recover(self) -> bool:
         """Ask OpenVPN to restart its connection without losing held credentials."""
         management = self._management

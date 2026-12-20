@@ -678,10 +678,6 @@ class FortinetPlugin(TunnelPlugin):
         self._password = password
         self._challenge = None
 
-    async def cancel_auth(self, challenge_id: str) -> None:
-        self._challenge = None
-        await self.stop()
-
     async def recover(self) -> bool:
         """Restart a password-authenticated vendor process with in-memory credentials."""
         if (

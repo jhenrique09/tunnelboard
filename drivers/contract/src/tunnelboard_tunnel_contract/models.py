@@ -16,7 +16,7 @@ import math
 import re
 from dataclasses import asdict, dataclass, field
 from enum import Enum
-from typing import Any, Mapping, Sequence
+from typing import Any, Mapping
 
 
 CONTRACT_VERSION = "1"
@@ -657,16 +657,3 @@ class Observation:
                 data.get("contract_version"), f"{label}.contract_version"
             ),
         )
-
-
-def parse_auth_methods(values: Sequence[str], label: str) -> tuple[AuthMethod, ...]:
-    """Parse a declared method list, rejecting anything outside the closed set."""
-    methods: list[AuthMethod] = []
-    for offset, value in enumerate(values):
-        try:
-            methods.append(AuthMethod(value))
-        except ValueError as error:
-            raise ContractError(
-                f"{label}[{offset}] is not a known authentication method: {value!r}"
-            ) from error
-    return tuple(methods)
