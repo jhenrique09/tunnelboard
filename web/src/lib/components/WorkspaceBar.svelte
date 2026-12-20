@@ -15,7 +15,6 @@
     dialogs,
     windowControls,
     loadingPreferences,
-    applicationMenuOpen = $bindable(),
     onapplyroutes,
     onopensettings,
     onwindowaction
@@ -24,7 +23,6 @@
     dialogs: DialogState;
     windowControls: SystemInfo['window_controls'] | null;
     loadingPreferences: boolean;
-    applicationMenuOpen: boolean;
     onapplyroutes: (force: boolean) => void;
     onopensettings: () => void;
     onwindowaction: (action: DesktopWindowAction) => Promise<DesktopWindowActionResult | null>;
@@ -70,8 +68,8 @@
     {/if}
     <details
       class="application-menu"
-      open={applicationMenuOpen}
-      ontoggle={(event) => (applicationMenuOpen = event.currentTarget.open)}
+      open={dialogs.applicationMenuOpen}
+      ontoggle={(event) => (dialogs.applicationMenuOpen = event.currentTarget.open)}
     >
       <summary aria-label={t('page_menu_open')} title={t('page_menu_title')}>
         <Settings size={17} />
@@ -80,22 +78,22 @@
         <button
           disabled={dashboard.connectionActionsBusy || !dashboard.singBoxServiceReady}
           title={!dashboard.singBoxServiceReady ? t('page_routing_must_run_reapply') : undefined}
-          onclick={() => { applicationMenuOpen = false; onapplyroutes(true); }}
+          onclick={() => { dialogs.applicationMenuOpen = false; onapplyroutes(true); }}
         ><span class="menu-label"><RefreshCw size={15} /> {t('page_reapply_action')}</span></button>
-        <button onclick={() => { applicationMenuOpen = false; dialogs.routingHistoryOpen = true; }}><span class="menu-label"><RouteIcon size={15} /> {t('route_history_title')}</span></button>
+        <button onclick={() => { dialogs.applicationMenuOpen = false; dialogs.routingHistoryOpen = true; }}><span class="menu-label"><RouteIcon size={15} /> {t('route_history_title')}</span></button>
         <button
-          onclick={() => { applicationMenuOpen = false; dashboard.activeTab = 'troubleshooting'; }}
+          onclick={() => { dialogs.applicationMenuOpen = false; dashboard.activeTab = 'troubleshooting'; }}
         ><span class="menu-label"><Wrench size={15} /> {t('page_routing_setup_action')}</span></button>
         <button
           aria-busy={loadingPreferences}
           onclick={onopensettings}
         ><span class="menu-label"><Settings size={15} /> {t('settings_title')}</span></button>
         <div class="menu-separator"></div>
-        <button disabled={dashboard.vpns.length === 0 || dashboard.connectionActionsBusy} onclick={() => { applicationMenuOpen = false; dialogs.transferMode = 'export'; }}><span class="menu-label"><Download size={15} /> {t('transfer_export_title')}</span></button>
-        <button disabled={dashboard.connectionActionsBusy} onclick={() => { applicationMenuOpen = false; dialogs.transferMode = 'import'; }}><span class="menu-label"><Upload size={15} /> {t('transfer_import_title')}</span></button>
+        <button disabled={dashboard.vpns.length === 0 || dashboard.connectionActionsBusy} onclick={() => { dialogs.applicationMenuOpen = false; dialogs.transferMode = 'export'; }}><span class="menu-label"><Download size={15} /> {t('transfer_export_title')}</span></button>
+        <button disabled={dashboard.connectionActionsBusy} onclick={() => { dialogs.applicationMenuOpen = false; dialogs.transferMode = 'import'; }}><span class="menu-label"><Upload size={15} /> {t('transfer_import_title')}</span></button>
         <div class="menu-separator"></div>
         <button disabled title={t('page_updates_future')}><span class="menu-label"><RefreshCw size={15} /> {t('page_check_updates')}</span></button>
-        <button onclick={() => { applicationMenuOpen = false; dialogs.aboutOpen = true; }}><span class="menu-label"><Info size={15} /> {t('about_title')}</span></button>
+        <button onclick={() => { dialogs.applicationMenuOpen = false; dialogs.aboutOpen = true; }}><span class="menu-label"><Info size={15} /> {t('about_title')}</span></button>
       </div>
     </details>
   </div>

@@ -6,7 +6,6 @@
   import { Network } from '@lucide/svelte';
   import { TunnelBoardClient } from '#lib/api/client.ts';
   import type {
-    ApplicationPreferences,
     DesktopWindowAction,
     DesktopWindowActionResult,
     DestinationDiagnosis,
@@ -26,7 +25,7 @@
   import { userFacingError } from '#lib/userError.ts';
   import { credentialSaveNotices } from '#lib/vpnTypes.ts';
   import { applyLocale, formatMessage, formatPlural, t, type MessageId } from '#lib/i18n.ts';
-  import { applyThemePreference, initializeTheme, themePreference, type ThemePreference } from '#lib/theme.ts';
+  import { initializeTheme } from '#lib/theme.ts';
   import { closeDropdownMenusOutside } from '#lib/dropdownMenus.ts';
   import { DashboardState, serviceStateFrom } from '#lib/dashboard/dashboardState.svelte.ts';
   import { StatusSync } from '#lib/dashboard/statusSync.svelte.ts';
@@ -34,6 +33,7 @@
   import { ConnectionController } from '#lib/dashboard/connectionController.ts';
   import { OrganizationController } from '#lib/dashboard/organizationController.ts';
   import { RoutingController } from '#lib/dashboard/routingController.ts';
+  import { ApplicationSettings } from '#lib/dashboard/applicationSettings.svelte.ts';
 
   const INFORMATION_BANNER_TIMEOUT_MS = 5_000;
   const client = new TunnelBoardClient();
@@ -66,14 +66,8 @@
       ? { enabled: true, platform: window.__TUNNELBOARD_WINDOW_PLATFORM__ }
       : null
   );
-  let preferences = $state<ApplicationPreferences | null>(null);
-  let savingPreferences = $state(false);
-  let applicationMenuOpen = $state(false);
-  let loadingPreferences = $state(false);
-  let settingsFailure = $state('');
-  let preferencesRequest: Promise<void> | null = null;
   initializeTheme();
-  let currentThemePreference = $state<ThemePreference>(themePreference());
+  const settings = new ApplicationSettings(dashboard, statusSync, dialogs, client);
   $effect(() => {
     if (!dashboard.notice) return;
     const timer = window.setTimeout(() => {
@@ -143,43 +137,10 @@
     dashboard.focusedVpnId = '';
   }
 
-  function refreshApplicationPreferences(reportFailure = true): Promise<void> {
-    if (preferencesRequest) return preferencesRequest;
-    loadingPreferences = true;
-    preferencesRequest = (async () => {
-      try {
-        preferences = await client.applicationPreferences();
-        const previousLocale = document.documentElement.lang;
-        const nextLocale = applyLocale(preferences.locale, dashboard.systemInfo?.effective_locale);
-        if (previousLocale && previousLocale !== nextLocale) window.location.reload();
-      } catch (reason) {
-        if (reportFailure) {
-          dashboard.failureTitle = t('page_settings_unavailable');
-          dashboard.setFailure(userFacingError(reason, t('page_settings_load_failed')), openApplicationSettings);
-        }
-      } finally {
-        loadingPreferences = false;
-        preferencesRequest = null;
-      }
-    })();
-    return preferencesRequest;
-  }
-
-  async function openApplicationSettings() {
-    applicationMenuOpen = false;
-    if (!preferences) await refreshApplicationPreferences();
-    if (preferences) {
-      dialogs.settingsOpen = true;
-    } else {
-      dashboard.failureTitle = t('page_settings_unavailable');
-      dashboard.setFailure(t('page_settings_load_failed'), openApplicationSettings);
-    }
-  }
-
   async function load() {
     dashboard.loading = true;
     dashboard.setFailure('');
-    const preferencesRequest = refreshApplicationPreferences(false);
+    const preferencesRequest = settings.refresh(false);
     try {
       const nextSystemInfo = await client.system();
       dashboard.systemInfo = nextSystemInfo;
@@ -206,90 +167,12 @@
       dashboard.setFailure(userFacingError(reason, t('page_open_failed')), load);
     } finally {
       await preferencesRequest;
-      if (preferences) {
+      if (settings.preferences) {
         const previousLocale = document.documentElement.lang;
-        const nextLocale = applyLocale(preferences.locale, dashboard.systemInfo?.effective_locale);
+        const nextLocale = applyLocale(settings.preferences.locale, dashboard.systemInfo?.effective_locale);
         if (previousLocale && previousLocale !== nextLocale) window.location.reload();
       }
       dashboard.loading = false;
-    }
-  }
-
-  async function saveApplicationPreferences(nextPreferences: ApplicationPreferences, nextTheme: ThemePreference) {
-    savingPreferences = true;
-    dashboard.setFailure('');
-    try {
-      const localeChanged = preferences?.locale !== nextPreferences.locale;
-      preferences = await client.updateApplicationPreferences(nextPreferences);
-      applyLocale(preferences.locale, dashboard.systemInfo?.effective_locale);
-      currentThemePreference = nextTheme;
-      applyThemePreference(nextTheme);
-      dialogs.settingsOpen = false;
-      if (localeChanged) {
-        window.location.reload();
-        return;
-      }
-      dashboard.noticeTitle = t('page_settings_saved');
-      dashboard.notice = t('page_settings_saved_description');
-    } catch (reason) {
-      dashboard.failureTitle = t('page_settings_update_failed');
-      dashboard.setFailure(userFacingError(reason, t('page_settings_save_failed')));
-    } finally {
-      savingPreferences = false;
-    }
-  }
-
-  function prepareApplicationUninstall() {
-    settingsFailure = '';
-    dialogs.confirm({
-      eyebrow: t('settings_uninstall_title'),
-      title: t('settings_uninstall_confirm_title'),
-      message: t('settings_uninstall_confirm_description'),
-      confirmLabel: t('settings_uninstall_action'),
-      danger: true,
-      action: () => void performApplicationUninstallPreparation()
-    });
-  }
-
-  async function performApplicationUninstallPreparation() {
-    dashboard.statusRefreshSuspended = true;
-    savingPreferences = true;
-    dashboard.setFailure('');
-    settingsFailure = '';
-    try {
-      const completed = await statusSync.waitForOperation(
-        await client.prepareUninstall(),
-        t('settings_uninstall_failed'),
-        (message) => {
-          settingsFailure = message;
-        },
-        // Runtime and routing resources were intentionally removed, so the normal
-        // post-operation connection refresh would report their absence as a failure.
-        false
-      );
-      if (!completed) {
-        dashboard.statusRefreshSuspended = false;
-        return;
-      }
-      dashboard.setFailure('');
-      dialogs.settingsOpen = false;
-      dashboard.noticeTitle = t('settings_uninstall_ready_title');
-      const platform = dashboard.systemInfo?.window_controls.platform
-        ?? (dashboard.systemInfo?.build_target?.startsWith('macos-')
-          ? 'macos'
-          : dashboard.systemInfo?.build_target?.startsWith('windows-')
-            ? 'windows'
-            : 'linux');
-      dashboard.notice = t(`settings_uninstall_ready_description_${platform}`);
-    } catch (reason) {
-      dashboard.statusRefreshSuspended = false;
-      dashboard.activeOperation = null;
-      dashboard.failureTitle = t('settings_uninstall_failed');
-      dashboard.setFailure(userFacingError(reason, t('settings_uninstall_failed')));
-      settingsFailure = dashboard.failure;
-    } finally {
-      await refreshApplicationPreferences(false);
-      savingPreferences = false;
     }
   }
 
@@ -403,10 +286,9 @@
       {dashboard}
       {dialogs}
       {windowControls}
-      {loadingPreferences}
-      bind:applicationMenuOpen
+      loadingPreferences={settings.loading}
       onapplyroutes={(force) => void routing.applyRoutes(force)}
-      onopensettings={openApplicationSettings}
+      onopensettings={() => void settings.open()}
       onwindowaction={controlDesktopWindow}
     />
 
@@ -531,10 +413,10 @@
   {client}
   {dashboard}
   {dialogs}
-  {preferences}
-  themePreference={currentThemePreference}
-  {savingPreferences}
-  {settingsFailure}
+  preferences={settings.preferences}
+  themePreference={settings.theme}
+  savingPreferences={settings.saving}
+  settingsFailure={settings.failure}
   handlers={{
     applyReviewedRoutes: (force, review) => void routing.performRouteApply(force, review),
     routingRevisionRestored: () => void routing.routingRevisionRestored(),
@@ -549,9 +431,9 @@
     configurationSaved,
     vpnCreated,
     connectionsImported: (operation) => void connectionsImported(operation),
-    saveApplicationPreferences: (nextPreferences, nextTheme) => void saveApplicationPreferences(nextPreferences, nextTheme),
-    prepareApplicationUninstall,
-    closeApplicationSettings: () => { dialogs.settingsOpen = false; settingsFailure = ''; }
+    saveApplicationPreferences: (nextPreferences, nextTheme) => void settings.save(nextPreferences, nextTheme),
+    prepareApplicationUninstall: () => settings.prepareUninstall(),
+    closeApplicationSettings: () => settings.close()
   }}
 />
 

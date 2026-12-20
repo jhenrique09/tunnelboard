@@ -72,6 +72,7 @@ export class DialogState {
   resourceSetupVpn = $state<VpnSummary | null>(null);
   transferMode = $state<TransferMode | null>(null);
   confirmation = $state<ConfirmationRequest | null>(null);
+  applicationMenuOpen = $state(false);
   aboutOpen = $state(false);
   settingsOpen = $state(false);
 

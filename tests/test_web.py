@@ -292,9 +292,12 @@ class IntegratedWebServerTestCase(unittest.TestCase):
         self.assertNotIn("t('page_coming_soon')", bar)
         self.assertIn("t('settings_tray_label')", settings)
         self.assertIn("t('settings_login_label')", settings)
-        self.assertIn("client.updateApplicationPreferences", page)
+        application_settings = (
+            root / "web/src/lib/dashboard/applicationSettings.svelte.ts"
+        ).read_text(encoding="utf-8")
+        self.assertIn("client.updateApplicationPreferences", application_settings)
         self.assertIn("onclick={onopensettings}", bar)
-        self.assertIn("onopensettings={openApplicationSettings}", page)
+        self.assertIn("onopensettings={() => void settings.open()}", page)
         self.assertNotIn("disabled={!preferences}", bar)
         self.assertIn("class:empty-workspace", page)
         self.assertIn("vpns.length === 0", page)
