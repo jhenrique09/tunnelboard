@@ -21,7 +21,6 @@ const (
 	MaxConnections   = 64
 	HandshakeTimeout = 5 * time.Second
 	RequestTimeout   = 5 * time.Second
-	IdleTimeout      = 30 * time.Second
 	MaxRequestBytes  = 8 * 1024
 	// DrainTimeout and MaxDrainBytes bound how long, and how much, an unread
 	// request body is read after the response, so closing does not reset the
