@@ -100,6 +100,37 @@ class RoutingHistoryTestCase(unittest.TestCase):
             self.assertEqual(activated.activation_state, "activated")
             self.assertEqual(activated.outcome, {"stage": "baseline_verified"})
 
+    def test_a_clock_that_steps_back_never_reorders_revisions(self):
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as root:
+            with patch("tunnelboard.routing_history.utc_now", return_value="2099-01-01T00:00:00+00:00"):
+                _path, history, repository = self.make_repository(root, [client("alpha", 1)])
+            baseline = history.latest()
+            with patch("tunnelboard.routing_history.utc_now", return_value="2026-01-01T00:00:00+00:00"):
+                RouteService(repository).add("alpha", "domain", "internal.example.com")
+                latest = history.latest()
+                self.assertEqual(latest.action, "route_added")
+                # No poll keeps inserting revisions while real time catches up.
+                self.assertEqual(repository.initialize_history().id, latest.id)
+                self.assertEqual(repository.initialize_history().id, latest.id)
+                history.mark_activation(baseline.id, "activated")
+            with patch("tunnelboard.routing_history.utc_now", return_value="2025-01-01T00:00:00+00:00"):
+                history.mark_activation(latest.id, "activated")
+            self.assertEqual(history.last_activated().id, latest.id)
+
+    def test_a_failed_reapply_keeps_the_installed_revision_activated(self):
+        with tempfile.TemporaryDirectory() as root:
+            _path, history, _repository = self.make_repository(root, [client("alpha", 1)])
+            baseline = history.latest()
+            history.mark_activation(baseline.id, "activated", {"stage": "verified"})
+            history.mark_activation(baseline.id, "failed", {"stage": "apply"})
+            revision = history.get(baseline.id)
+            self.assertEqual(revision.activation_state, "activated")
+            self.assertEqual(history.last_activated().id, baseline.id)
+            self.assertEqual(revision.outcome["stage"], "verified")
+            self.assertEqual(revision.outcome["last_failed_attempt"]["outcome"], {"stage": "apply"})
+
     def test_failed_replace_discards_prepared_revision(self):
         with tempfile.TemporaryDirectory() as root:
             _path, history, repository = self.make_repository(root, [client("alpha", 1)])
