@@ -9,6 +9,7 @@
   import { formatTime, t, type MessageId } from '#lib/i18n.ts';
   import { groupActionCounts, type GroupActionCounts } from '#lib/vpnTypes.ts';
   import { listKeyTarget } from '#lib/listNavigation.ts';
+  import { isApplePlatform, isSearchShortcut } from '#lib/searchShortcut.ts';
   import VpnCard from './VpnCard.svelte';
   import VpnDetailsPanel from './VpnDetailsPanel.svelte';
 
@@ -59,7 +60,21 @@
     event.preventDefault();
     rows[target].focus();
   }
+
+  let searchInput = $state<HTMLInputElement>();
+  const applePlatform = typeof navigator !== 'undefined' && isApplePlatform(navigator.platform || navigator.userAgent);
+
+  // `/` or the platform find shortcut focuses the search, unless a dialog is open.
+  function searchShortcut(event: KeyboardEvent) {
+    if (!searchInput || document.querySelector('[aria-modal="true"]')) return;
+    if (!isSearchShortcut(event, document.activeElement as HTMLElement | null, applePlatform)) return;
+    event.preventDefault();
+    searchInput.focus();
+    searchInput.select();
+  }
 </script>
+
+<svelte:window onkeydown={searchShortcut} />
 
 <div class="connections-workspace">
   <section class="connection-list" aria-label={t('page_connection_summary')}>
@@ -87,7 +102,7 @@
       <label class="search-field">
         <Search size={15} />
         <span class="sr-only">{t('organization_search')}</span>
-        <input bind:value={dashboard.searchQuery} type="search" placeholder={t('organization_search_placeholder')} />
+        <input bind:this={searchInput} bind:value={dashboard.searchQuery} type="search" placeholder={t('organization_search_placeholder')} aria-keyshortcuts={applePlatform ? '/ Meta+F' : '/ Control+F'} />
         {#if dashboard.searchQuery}<button aria-label={t('organization_clear_search')} onclick={() => (dashboard.searchQuery = '')}><X size={14} /></button>{/if}
       </label>
       <div class="organization-toolbar-actions">
