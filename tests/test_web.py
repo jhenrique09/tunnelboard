@@ -96,13 +96,13 @@ class IntegratedWebServerTestCase(unittest.TestCase):
         self.assertNotIn("window.confirm", combined)
         self.assertNotIn('class="scrim" role="presentation" onclick=', combined)
         self.assertIn("ConfirmationDialog", combined)
+        bar = (web_source / "lib/components/WorkspaceBar.svelte").read_text(encoding="utf-8")
         self.assertIn(
             "<span class=\"menu-label\"><RefreshCw size={15} /> {t('page_reapply_action')}</span>",
-            (web_source / "routes/+page.svelte").read_text(encoding="utf-8"),
+            bar,
         )
-        page = (web_source / "routes/+page.svelte").read_text(encoding="utf-8")
-        self.assertIn("t('page_routing_setup_action')", page)
-        self.assertIn("activeTab = 'troubleshooting'", page)
+        self.assertIn("t('page_routing_setup_action')", bar)
+        self.assertIn("activeTab = 'troubleshooting'", bar)
 
     def test_connection_archive_key_flow_prevents_duplicate_exports_and_supports_paste(self):
         root = Path(__file__).resolve().parent.parent
@@ -196,13 +196,17 @@ class IntegratedWebServerTestCase(unittest.TestCase):
             root / "web/src/lib/components/PrerequisitePanel.svelte"
         ).read_text(encoding="utf-8")
 
-        self.assertNotIn("<aside>", page)
-        self.assertNotIn("Private routing workspace", page)
-        self.assertNotIn("Local only", page)
-        self.assertIn('class="brand"', page)
-        self.assertIn('role="tablist"', page)
-        self.assertIn("t('page_troubleshooting')", page)
-        self.assertIn("attentionCount", page)
+        bar = (root / "web/src/lib/components/WorkspaceBar.svelte").read_text(
+            encoding="utf-8"
+        )
+
+        self.assertNotIn("<aside>", page + bar)
+        self.assertNotIn("Private routing workspace", page + bar)
+        self.assertNotIn("Local only", page + bar)
+        self.assertIn('class="brand"', bar)
+        self.assertIn('role="tablist"', bar)
+        self.assertIn("t('page_troubleshooting')", bar)
+        self.assertIn("attentionCount", bar)
         self.assertIn("t('prerequisite_routing_service')", checks)
         for hidden in (
             "'platform'",
@@ -243,10 +247,14 @@ class IntegratedWebServerTestCase(unittest.TestCase):
             root / "web/src/lib/components/RouteOverlapDialog.svelte"
         ).read_text(encoding="utf-8")
 
-        self.assertNotIn("page_review_changes", page)
-        self.assertIn("t('page_apply_route_changes')", page)
-        self.assertIn('class="button top-route-action"', page)
-        self.assertNotIn('class="review-routes"', page)
+        bar = (root / "web/src/lib/components/WorkspaceBar.svelte").read_text(
+            encoding="utf-8"
+        )
+
+        self.assertNotIn("page_review_changes", page + bar)
+        self.assertIn("t('page_apply_route_changes')", bar)
+        self.assertIn('class="button top-route-action"', bar)
+        self.assertNotIn('class="review-routes"', page + bar)
         self.assertNotIn("lastVisibleVpnId", page)
         self.assertNotIn("Owned routes", page)
         self.assertIn("t('page_connections')", checks)
@@ -265,21 +273,26 @@ class IntegratedWebServerTestCase(unittest.TestCase):
             root / "web/src/lib/components/ApplicationSettingsDialog.svelte"
         ).read_text(encoding="utf-8")
 
-        self.assertIn('class="application-menu"', page)
-        self.assertIn("t('about_title')", page)
+        bar = (root / "web/src/lib/components/WorkspaceBar.svelte").read_text(
+            encoding="utf-8"
+        )
+
+        self.assertIn('class="application-menu"', bar)
+        self.assertIn("t('about_title')", bar)
         about = (root / "web/src/lib/components/AboutDialog.svelte").read_text(
             encoding="utf-8"
         )
         self.assertIn("about_build_channel", about)
         self.assertIn("about_source_commit", about)
         self.assertIn("about_build_target", about)
-        self.assertIn("t('page_check_updates')", page)
-        self.assertNotIn("t('page_coming_soon')", page)
+        self.assertIn("t('page_check_updates')", bar)
+        self.assertNotIn("t('page_coming_soon')", bar)
         self.assertIn("t('settings_tray_label')", settings)
         self.assertIn("t('settings_login_label')", settings)
         self.assertIn("client.updateApplicationPreferences", page)
-        self.assertIn("onclick={openApplicationSettings}", page)
-        self.assertNotIn("disabled={!preferences}", page)
+        self.assertIn("onclick={onopensettings}", bar)
+        self.assertIn("onopensettings={openApplicationSettings}", page)
+        self.assertNotIn("disabled={!preferences}", bar)
         self.assertIn("class:empty-workspace", page)
         self.assertIn("vpns.length === 0", page)
         connections = (
