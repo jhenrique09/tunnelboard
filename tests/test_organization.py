@@ -111,6 +111,22 @@ class ConnectionOrganizationTest(unittest.TestCase):
         self.assertTrue(restored["favorite"])
         self.assertEqual(restored["group"], "Development")
 
+    def test_export_skips_hidden_files_and_reports_missing_credentials(self):
+        document = json.loads(self.path.read_text(encoding="utf-8"))
+        document["clients"][0]["credential_ref"] = "vpn_" + "a" * 32
+        self.path.write_text(json.dumps(document), encoding="utf-8")
+        bundle = Path(self.temporary.name) / "clients/customer-a"
+        bundle.mkdir(parents=True)
+        (bundle / ".DS_Store").write_bytes(b"finder")
+        (bundle / "ca.crt").write_bytes(b"certificate")
+        archive = ConnectionArchiveService(
+            ConfigRepository(self.path), Path(self.temporary.name) / "clients", MemoryCredentialStore()
+        )
+        exported = archive.export(("customer-a",), True)
+        self.assertEqual(exported["omitted_credentials"], ["customer-a"])
+        parsed = archive.parse(exported["content"].encode("utf-8"))
+        self.assertEqual([name for name, _content in parsed.connections[0].files], ["ca.crt"])
+
     def test_import_reuses_an_existing_group_spelling(self):
         revision = self.service.snapshot()["revision"]
         self.service.assign_group("customer-a", "Development", revision)

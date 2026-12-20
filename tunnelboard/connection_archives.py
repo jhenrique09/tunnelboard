@@ -112,6 +112,19 @@ def decrypt_password(key_text: str, name: str, encrypted: Mapping[str, str]) -> 
         raise InvalidArchiveKeyError() from error
 
 
+def archive_file_name_allowed(filename: object) -> bool:
+    """Whether a bundle file can travel in an archive; shared by export and import."""
+    return (
+        isinstance(filename, str)
+        and bool(filename)
+        and len(filename) <= 255
+        and filename == filename.split("/")[-1]
+        and "\\" not in filename
+        and "\x00" not in filename
+        and not filename.startswith(".")
+    )
+
+
 class ConnectionArchiveService:
     def __init__(self, repository: ConfigRepository, files_root, credentials: CredentialStore) -> None:
         self.repository = repository
@@ -132,6 +145,7 @@ class ConnectionArchiveService:
             raise TunnelBoardError(f"unknown client: {missing[0]}")
         key = secrets.token_bytes(32) if include_credentials else None
         exported = []
+        omitted_credentials: list[str] = []
         for name in names:
             client = parsed[name]
             configuration = json.loads(json.dumps(entries[name]))
@@ -144,6 +158,10 @@ class ConnectionArchiveService:
                     raise TunnelBoardError(f"client directory is missing or unsafe: {name}")
                 total = 0
                 for path in sorted(directory.iterdir(), key=lambda item: item.name.casefold()):
+                    if not archive_file_name_allowed(path.name):
+                        # Hidden files such as .DS_Store or .env are never part
+                        # of a bundle, and import would refuse the archive.
+                        continue
                     if path.is_symlink() or not path.is_file():
                         raise TunnelBoardError(f"client bundle contains an unsafe entry: {name}")
                     content = path.read_bytes()
@@ -151,6 +169,8 @@ class ConnectionArchiveService:
                     if total > MAX_BUNDLE_BYTES:
                         raise TunnelBoardError(f"client bundle is too large: {name}")
                     files.append({"name": path.name, "content": _b64encode(content)})
+                if len(files) > MAX_SUPPORT_FILES + 1:
+                    raise TunnelBoardError(f"client bundle has too many files: {name}")
             item: dict[str, object] = {"name": name, "configuration": configuration, "files": files}
             if include_credentials and client.credential_ref is not None:
                 credential = self.credentials.get(client.credential_ref)
@@ -159,12 +179,20 @@ class ConnectionArchiveService:
                         "username": credential.username,
                         "password": encrypt_password(key, name, credential.password),
                     }
+                else:
+                    # Reported rather than silently left out of the archive.
+                    omitted_credentials.append(name)
             exported.append(item)
         archive = {"schema": ARCHIVE_SCHEMA, "version": ARCHIVE_VERSION, "connections": exported}
         payload = json.dumps(archive, ensure_ascii=False, indent=2) + "\n"
         if len(payload.encode("utf-8")) > MAX_ARCHIVE_BYTES:
             raise TunnelBoardError("the connection archive is too large")
-        return {"filename": "tunnelboard-connections.json", "content": payload, "secret_key": _b64encode(key) if key else None}
+        return {
+            "filename": "tunnelboard-connections.json",
+            "content": payload,
+            "secret_key": _b64encode(key) if key else None,
+            "omitted_credentials": omitted_credentials,
+        }
 
     def parse(self, content: bytes) -> ParsedArchive:
         if not content or len(content) > MAX_ARCHIVE_BYTES:
@@ -208,7 +236,7 @@ class ConnectionArchiveService:
                 if not isinstance(raw_file, dict) or set(raw_file) != {"name", "content"}:
                     raise TunnelBoardError(f"connections[{offset}].files is invalid")
                 filename = raw_file.get("name")
-                if not isinstance(filename, str) or not filename or filename != filename.split("/")[-1] or "\\" in filename or filename.startswith(".") or filename.casefold() in file_names:
+                if not archive_file_name_allowed(filename) or filename.casefold() in file_names:
                     raise TunnelBoardError(f"connections[{offset}] contains an unsafe filename")
                 decoded = _b64decode(raw_file.get("content"), "file content")
                 total += len(decoded)
