@@ -1478,6 +1478,61 @@ class FakeDiagnosticService:
         return self.process
 
 
+class BlockingFacadeTestCase(unittest.IsolatedAsyncioTestCase):
+    async def test_create_and_shell_never_run_the_facade_on_the_event_loop(self):
+        on_loop = {}
+
+        def running_on_loop():
+            try:
+                asyncio.get_running_loop()
+            except RuntimeError:
+                return False
+            return True
+
+        class Domain:
+            abandoned_operations = 0
+
+            def start_background_services(self):
+                pass
+
+            def create_vpn(self, _payload):
+                on_loop["create"] = running_on_loop()
+                return {"operation": {"id": "op"}}
+
+            def open_shell(self, _client):
+                on_loop["shell"] = running_on_loop()
+                raise OSError("no shell here")
+
+        with tempfile.TemporaryDirectory() as temporary:
+            config = Path(temporary) / "clients.json"
+            config.write_text(json.dumps(configuration()), encoding="utf-8")
+            app = create_app(
+                config, static_directory=None, csrf_token="t", application=Domain()
+            )
+            async with AsyncClient(
+                transport=ASGITransport(app=app), base_url="http://127.0.0.1:8844"
+            ) as client:
+                response = await client.post(
+                    "/api/v1/vpns",
+                    data={"name": "alpha"},
+                    files={"profile": ("alpha.ovpn", b"client\nremote 192.0.2.1\n")},
+                    headers={"Origin": "http://127.0.0.1:8844", "X-TunnelBoard-CSRF": "t"},
+                )
+            self.assertEqual(response.status_code, 202, response.text)
+
+        def shell():
+            with TestClient(app, base_url="http://127.0.0.1:8844") as client:
+                with client.websocket_connect(
+                    "/api/v1/vpns/alpha/shell",
+                    headers={"Host": "127.0.0.1:8844", "Origin": "http://127.0.0.1:8844"},
+                    subprotocols=["tunnelboard", "t"],
+                ) as websocket:
+                    websocket.receive_text()
+
+        await asyncio.to_thread(shell)
+        self.assertEqual(on_loop, {"create": False, "shell": False})
+
+
 class ShellWebSocketTestCase(unittest.TestCase):
     def test_shell_requires_loopback_origin_and_csrf_subprotocol(self):
         with tempfile.TemporaryDirectory() as temporary:

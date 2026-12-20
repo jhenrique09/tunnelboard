@@ -577,7 +577,8 @@ def create_app(
             return
         await websocket.accept(subprotocol="tunnelboard")
         try:
-            process = domain.open_shell(client)
+            # Opening a shell inspects the runtime and spawns a process.
+            process = await asyncio.to_thread(domain.open_shell, client)
         except (OSError, TunnelBoardError) as error:
             localized = getattr(domain, "operator_text", None)
             text = (
@@ -673,7 +674,9 @@ def create_app(
     @app.post(f"/api/{API_VERSION}/vpns", status_code=status.HTTP_202_ACCEPTED)
     async def create_vpn(name: str = Form(min_length=1, max_length=63), username: str = Form(default="", max_length=1024), password: str = Form(default="", max_length=4096), driver: str = Form(default="openvpn", max_length=63), authentication: str = Form(default="", max_length=32), driver_config: str = Form(default="{}", max_length=MAX_DRIVER_CONFIG_BYTES), profile: UploadFile | None = File(default=None), support_files: list[UploadFile] | None = File(default=None)):
         primary, files = await _uploads(profile, support_files)
-        return domain.create_vpn(CreateVpnInput(name=name, username=username, password=password, driver=driver, authentication=authentication, driver_config=_driver_options(driver_config), profile=primary, support_files=files))
+        # Creation validates, stores the profile and writes the vault before it
+        # queues the start; none of that may run on the event loop.
+        return await asyncio.to_thread(domain.create_vpn, CreateVpnInput(name=name, username=username, password=password, driver=driver, authentication=authentication, driver_config=_driver_options(driver_config), profile=primary, support_files=files))
 
     @app.get(f"/api/{API_VERSION}/vpns/{{client}}/routes")
     def list_routes(client: str):
