@@ -12,9 +12,12 @@ its connection, so a closed or crashed application leaves the previous behavior.
 
 from __future__ import annotations
 
+import base64
+import binascii
 import hashlib
 import os
 import platform
+import re
 import ssl
 import subprocess
 import tempfile
@@ -35,6 +38,126 @@ LEASE_RETRY_SECONDS = 5.0
 UNAVAILABLE_RETRY_SECONDS = 30.0
 TRUST_CACHE_SECONDS = 300.0
 SECURITY = "/usr/bin/security"
+# The subject the routing service gives its authority (authority.go).
+AUTHORITY_COMMON_NAME = "TunnelBoard Local Unavailable Page"
+AUTHORITY_ORGANIZATION = "TunnelBoard"
+_PEM_CERTIFICATE_RE = re.compile(
+    r"-----BEGIN CERTIFICATE-----\r?\n([A-Za-z0-9+/=\r\n]+?)-----END CERTIFICATE-----"
+)
+_OID_COMMON_NAME = bytes.fromhex("550403")
+_OID_ORGANIZATION = bytes.fromhex("55040a")
+_OID_BASIC_CONSTRAINTS = bytes.fromhex("551d13")
+
+
+def _tlv(data: bytes, offset: int) -> tuple[int, int, int]:
+    """One DER element at `offset`: its tag, where its value starts and ends."""
+    if offset + 2 > len(data):
+        raise ValueError("truncated DER element")
+    tag = data[offset]
+    length = data[offset + 1]
+    offset += 2
+    if length & 0x80:
+        count = length & 0x7F
+        if not 1 <= count <= 4 or offset + count > len(data):
+            raise ValueError("invalid DER length")
+        length = int.from_bytes(data[offset : offset + count], "big")
+        offset += count
+    end = offset + length
+    if end > len(data):
+        raise ValueError("truncated DER element")
+    return tag, offset, end
+
+
+def _children(data: bytes, start: int, end: int) -> list[tuple[int, int, int, int]]:
+    """The elements inside a constructed value: (tag, element start, value start, end)."""
+    items = []
+    offset = start
+    while offset < end:
+        tag, value_start, value_end = _tlv(data, offset)
+        items.append((tag, offset, value_start, value_end))
+        offset = value_end
+    if offset != end:
+        raise ValueError("invalid DER structure")
+    return items
+
+
+def _name_attributes(data: bytes, start: int, end: int) -> dict[bytes, list[str]]:
+    attributes: dict[bytes, list[str]] = {}
+    for _set_tag, _element, set_start, set_end in _children(data, start, end):
+        for _tag, _item, pair_start, pair_end in _children(data, set_start, set_end):
+            pair = _children(data, pair_start, pair_end)
+            if len(pair) != 2 or pair[0][0] != 0x06:
+                raise ValueError("invalid name attribute")
+            oid = data[pair[0][2] : pair[0][3]]
+            value = data[pair[1][2] : pair[1][3]].decode("utf-8", "strict")
+            attributes.setdefault(oid, []).append(value)
+    return attributes
+
+
+def validate_authority_certificate(certificate: str) -> bytes:
+    """Accept exactly the routing service's own root, and return its DER.
+
+    One PEM certificate and nothing else; self-issued with the authority's
+    subject; a CA by its basic constraints. Anything else the service might return
+    is refused before it can reach the trust store.
+    """
+    if not isinstance(certificate, str) or len(certificate) > 16_384:
+        raise TunnelBoardError("the routing service returned an invalid certificate")
+    blocks = _PEM_CERTIFICATE_RE.findall(certificate)
+    if len(blocks) != 1 or _PEM_CERTIFICATE_RE.sub("", certificate).strip():
+        raise TunnelBoardError("the routing service must return exactly one certificate")
+    try:
+        der = base64.b64decode("".join(blocks[0].split()), validate=True)
+        tag, start, end = _tlv(der, 0)
+        if tag != 0x30 or end != len(der):
+            raise ValueError("not a certificate")
+        tbs_tag, _tbs, tbs_start, tbs_end = _children(der, start, end)[0]
+        if tbs_tag != 0x30:
+            raise ValueError("not a certificate")
+        fields = _children(der, tbs_start, tbs_end)
+        if fields and fields[0][0] == 0xA0:
+            fields = fields[1:]
+        # serial, signature algorithm, issuer, validity, subject, key, extras
+        if len(fields) < 6:
+            raise ValueError("incomplete certificate")
+        issuer, subject = fields[2], fields[4]
+        if der[issuer[1] : issuer[3]] != der[subject[1] : subject[3]]:
+            raise ValueError("not self-issued")
+        names = _name_attributes(der, subject[2], subject[3])
+        if names.get(_OID_COMMON_NAME) != [AUTHORITY_COMMON_NAME] or names.get(
+            _OID_ORGANIZATION
+        ) != [AUTHORITY_ORGANIZATION]:
+            raise ValueError("unexpected subject")
+        is_authority = False
+        for field_tag, _element, field_start, field_end in fields[6:]:
+            if field_tag != 0xA3:
+                continue
+            (_seq, _e, extensions_start, extensions_end), = _children(
+                der, field_start, field_end
+            )
+            for _tag, _ext, ext_start, ext_end in _children(
+                der, extensions_start, extensions_end
+            ):
+                parts = _children(der, ext_start, ext_end)
+                if der[parts[0][2] : parts[0][3]] != _OID_BASIC_CONSTRAINTS:
+                    continue
+                octets = parts[-1]
+                (_c, _ce, constraints_start, constraints_end), = _children(
+                    der, octets[2], octets[3]
+                )
+                values = _children(der, constraints_start, constraints_end)
+                is_authority = bool(
+                    values
+                    and values[0][0] == 0x01
+                    and der[values[0][2] : values[0][3]] == b"\xff"
+                )
+        if not is_authority:
+            raise ValueError("not a certificate authority")
+    except (ValueError, IndexError, binascii.Error, UnicodeDecodeError) as error:
+        raise TunnelBoardError(
+            "the routing service returned a certificate that is not its authority"
+        ) from error
+    return der
 
 REASONS = frozenset(
     {
@@ -358,13 +481,41 @@ class UnavailablePageTrust:
         if not isinstance(result, dict):
             raise TunnelBoardError("the routing service returned an invalid certificate")
         certificate = result.get("certificate")
-        if certificate is not None and (
-            not isinstance(certificate, str)
-            or not certificate.startswith("-----BEGIN CERTIFICATE-----")
-            or len(certificate) > 16_384
-        ):
-            raise TunnelBoardError("the routing service returned an invalid certificate")
+        if certificate is not None:
+            validate_authority_certificate(certificate)
         return result
+
+    @staticmethod
+    def _record_path(settings: Any) -> Path:
+        return Path(settings.source).parent / "data/runtime/unavailable-page/trusted-authority.pem"
+
+    def _recorded(self, settings: Any) -> str | None:
+        """The authority this application last added to the trust store, if any."""
+        try:
+            path = self._record_path(settings)
+            if path.is_symlink():
+                return None
+            certificate = path.read_text(encoding="ascii")
+            validate_authority_certificate(certificate)
+        except (OSError, TypeError, UnicodeDecodeError, TunnelBoardError):
+            return None
+        return certificate
+
+    def _record(self, settings: Any, certificate: str | None) -> None:
+        path = self._record_path(settings)
+        if certificate is None:
+            path.unlink(missing_ok=True)
+            return
+        path.parent.mkdir(parents=True, exist_ok=True)
+        descriptor, name = tempfile.mkstemp(prefix=".trusted-authority.", dir=path.parent)
+        try:
+            with os.fdopen(descriptor, "w", encoding="ascii") as stream:
+                stream.write(certificate)
+            os.chmod(name, 0o600)
+            os.replace(name, path)
+        except BaseException:
+            Path(name).unlink(missing_ok=True)
+            raise
 
     def _files(self, documents: Mapping[str, str]):
         directory = tempfile.TemporaryDirectory(
@@ -520,6 +671,16 @@ class UnavailablePageTrust:
         self._forget()
         if result.returncode != 0:
             raise TunnelBoardError("the certificate was not trusted; the request was cancelled or refused")
+        previous = self._recorded(settings)
+        # Remembered so the trust can be removed later even when the service, or
+        # its authority, is already gone.
+        self._record(settings, certificate)
+        if previous is not None and previous.strip() != certificate.strip():
+            # The service replaced its authority; the old root is no longer used.
+            try:
+                self._untrust(previous)
+            except (TunnelBoardError, OSError, subprocess.SubprocessError, ValueError):
+                pass
         if not self.trusted(settings, refresh=True):
             raise TunnelBoardError("macOS did not confirm trust in the certificate")
         return self.status(settings)

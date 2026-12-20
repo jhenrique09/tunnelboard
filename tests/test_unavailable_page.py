@@ -26,7 +26,35 @@ from tunnelboard.unavailable_page import (
 )
 
 
-CERTIFICATE = "-----BEGIN CERTIFICATE-----\nMIIBszCCAVmgAwIBAgIQ\n-----END CERTIFICATE-----\n"
+# A self-signed authority with the routing service's subject, generated for these
+# tests only; its key was discarded.
+CERTIFICATE = """-----BEGIN CERTIFICATE-----
+MIIB9jCCAZygAwIBAgIUeM970mdWJZFQsQw7yFoWFBovNoUwCgYIKoZIzj0EAwIw
+ZzErMCkGA1UEAwwiVHVubmVsQm9hcmQgTG9jYWwgVW5hdmFpbGFibGUgUGFnZTEU
+MBIGA1UECgwLVHVubmVsQm9hcmQxIjAgBgNVBAsMGUluc3RhbGxhdGlvbiAwYTFi
+MmMzZDRlNWYwHhcNMjYxMjIwMTY1MTUwWhcNMzYxMjE3MTY1MTUwWjBnMSswKQYD
+VQQDDCJUdW5uZWxCb2FyZCBMb2NhbCBVbmF2YWlsYWJsZSBQYWdlMRQwEgYDVQQK
+DAtUdW5uZWxCb2FyZDEiMCAGA1UECwwZSW5zdGFsbGF0aW9uIDBhMWIyYzNkNGU1
+ZjBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABCsbl9Nhl3n3dqVo+Cg7x1Xgl1O9
+2hQgox+ZQtBNjmL9jikwsjGZta4HqRLuLVwgdidfYM2pDvxh/ynCwyq0an+jJjAk
+MBIGA1UdEwEB/wQIMAYBAf8CAQAwDgYDVR0PAQH/BAQDAgIEMAoGCCqGSM49BAMC
+A0gAMEUCIQCab6hvQo7W2JGKSYs/O389kRL1+YwJ+IsjkdO5+6oetwIgYMb9U6HF
+im6m7sWMPkyS/mgZ04kn294l81vBMS/gLbs=
+-----END CERTIFICATE-----
+"""
+# The same subject, but not a certificate authority.
+LEAF_CERTIFICATE = """-----BEGIN CERTIFICATE-----
+MIIBmTCCAT6gAwIBAgIULmESZQ+i5ma6UvC7Y8C8+XrmaR4wCgYIKoZIzj0EAwIw
+QzErMCkGA1UEAwwiVHVubmVsQm9hcmQgTG9jYWwgVW5hdmFpbGFibGUgUGFnZTEU
+MBIGA1UECgwLVHVubmVsQm9hcmQwHhcNMjYxMjIwMTY1MTQ2WhcNMzYxMjE3MTY1
+MTQ2WjBDMSswKQYDVQQDDCJUdW5uZWxCb2FyZCBMb2NhbCBVbmF2YWlsYWJsZSBQ
+YWdlMRQwEgYDVQQKDAtUdW5uZWxCb2FyZDBZMBMGByqGSM49AgEGCCqGSM49AwEH
+A0IABMrXqC45gfLhO7RdS9sqxB3pXTUzeJzG9arsncFM805z2TM/VXVVECfiKwqs
+YOIsn+XQSkEzQo9qpLr5/LS5jZWjEDAOMAwGA1UdEwEB/wQCMAAwCgYIKoZIzj0E
+AwIDSQAwRgIhAMCy+z9/hA1xHVk1pJs44kZMXcHEQBfutu4bZzBrjJtmAiEAlsL4
+oevLAN/dF2wm/aaypt0goLJblIWl744Gqy7egS4=
+-----END CERTIFICATE-----
+"""
 
 
 def observation(**values):
@@ -286,9 +314,14 @@ class TrustTestCase(unittest.TestCase):
             },
         }
         self.clock = Clock()
+        self.settings_root = tempfile.TemporaryDirectory()
+        self.settings = SimpleNamespace(
+            source=Path(self.settings_root.name) / "clients.json"
+        )
 
     def tearDown(self):
         self.temporary.cleanup()
+        self.settings_root.cleanup()
 
     def trust(self, runner, system="Darwin"):
         return UnavailablePageTrust(
@@ -302,8 +335,8 @@ class TrustTestCase(unittest.TestCase):
     def test_trust_is_verified_by_the_operating_system_and_cached(self):
         runner = RecordingRunner()
         trust = self.trust(runner)
-        self.assertTrue(trust.trusted(None))
-        self.assertTrue(trust.trusted(None))
+        self.assertTrue(trust.trusted(self.settings))
+        self.assertTrue(trust.trusted(self.settings))
         verify = [call for call in runner.calls if call[1] == "verify-cert"]
         self.assertEqual(len(verify), 1)
         self.assertEqual(verify[0][-6:], ["-p", "ssl", "-n", "trust-check.tunnelboard.invalid", "-L", "-q"])
@@ -323,8 +356,8 @@ class TrustTestCase(unittest.TestCase):
 
         trust = self.trust(runner)
         started = time.monotonic()
-        self.assertFalse(trust.trusted_cached(None))
-        self.assertFalse(trust.trusted_cached(None))
+        self.assertFalse(trust.trusted_cached(self.settings))
+        self.assertFalse(trust.trusted_cached(self.settings))
         self.assertLess(time.monotonic() - started, 1)
         # A reader of the cached answer is not blocked by the running check.
         with trust._lock:
@@ -332,10 +365,10 @@ class TrustTestCase(unittest.TestCase):
         release.set()
         self.assertTrue(verified.wait(5))
         for _ in range(100):
-            if trust.trusted_cached(None):
+            if trust.trusted_cached(self.settings):
                 break
             time.sleep(0.01)
-        self.assertTrue(trust.trusted_cached(None))
+        self.assertTrue(trust.trusted_cached(self.settings))
         verify = [call for call in inner.calls if call[1] == "verify-cert"]
         self.assertEqual(len(verify), 1, "one refresh at a time")
 
@@ -344,17 +377,17 @@ class TrustTestCase(unittest.TestCase):
         self.client.error = RoutingServiceRequestError(
             "unsupported_action", "the routing service does not support this action"
         )
-        self.assertTrue(trust.status(None)["service_outdated"])
+        self.assertTrue(trust.status(self.settings)["service_outdated"])
         self.client.error = TunnelBoardError("the routing service is not available")
-        self.assertFalse(trust.status(None)["service_outdated"])
+        self.assertFalse(trust.status(self.settings)["service_outdated"])
 
     def test_an_untrusted_authority_is_reported(self):
         trust = self.trust(RecordingRunner({"verify-cert": 1}))
-        self.assertEqual(trust.status(None), {"supported": True, "available": True, "installed": True, "trusted": False})
+        self.assertEqual(trust.status(self.settings), {"supported": True, "available": True, "installed": True, "trusted": False})
 
     def test_install_trusts_for_ssl_in_the_login_keychain_only(self):
         runner = RecordingRunner()
-        status = self.trust(runner).install(None)
+        status = self.trust(runner).install(self.settings)
         add = next(call for call in runner.calls if call[1] == "add-trusted-cert")
         self.assertEqual(
             add[:8],
@@ -364,16 +397,44 @@ class TrustTestCase(unittest.TestCase):
         self.assertEqual(runner.files["authority.pem"], CERTIFICATE)
         self.assertTrue(status["trusted"])
 
+    def test_only_the_services_own_authority_can_reach_the_trust_store(self):
+        from tunnelboard.unavailable_page import validate_authority_certificate
+
+        self.assertTrue(validate_authority_certificate(CERTIFICATE))
+        for refused in (
+            LEAF_CERTIFICATE,
+            CERTIFICATE + LEAF_CERTIFICATE,
+            CERTIFICATE + "trailing text",
+            "-----BEGIN CERTIFICATE-----\nMIIBszCCAVmgAwIBAgIQ\n-----END CERTIFICATE-----\n",
+        ):
+            with self.subTest(refused=refused[-40:]):
+                with self.assertRaises(TunnelBoardError):
+                    validate_authority_certificate(refused)
+        runner = RecordingRunner()
+        self.client.responses[("unavailable-certificate", "create")] = {
+            "certificate": LEAF_CERTIFICATE
+        }
+        with self.assertRaises(TunnelBoardError):
+            self.trust(runner).install(self.settings)
+        self.assertFalse([call for call in runner.calls if call[1] == "add-trusted-cert"])
+
+    def test_the_trusted_authority_is_remembered(self):
+        trust = self.trust(RecordingRunner())
+        trust.install(self.settings)
+        record = Path(self.settings_root.name) / "data/runtime/unavailable-page/trusted-authority.pem"
+        self.assertEqual(record.read_text(encoding="ascii"), CERTIFICATE)
+        self.assertEqual(record.stat().st_mode & 0o777, 0o600)
+
     def test_a_cancelled_prompt_is_an_error(self):
         with self.assertRaisesRegex(TunnelBoardError, "not trusted"):
-            self.trust(RecordingRunner({"add-trusted-cert": 1})).install(None)
+            self.trust(RecordingRunner({"add-trusted-cert": 1})).install(self.settings)
 
     def test_remove_untrusts_deletes_and_drops_the_authority(self):
         runner = RecordingRunner()
         trust = self.trust(runner)
-        trust.trusted(None)
+        trust.trusted(self.settings)
         self.client.responses[("unavailable-certificate", "read")] = {"certificate": CERTIFICATE}
-        trust.remove(None)
+        trust.remove(self.settings)
         verbs = [call[1] for call in runner.calls]
         self.assertIn("remove-trusted-cert", verbs)
         delete = next(call for call in runner.calls if call[1] == "delete-certificate")
@@ -384,10 +445,10 @@ class TrustTestCase(unittest.TestCase):
     def test_other_platforms_serve_http_only(self):
         runner = RecordingRunner()
         trust = self.trust(runner, system="Linux")
-        self.assertFalse(trust.trusted(None))
-        self.assertEqual(trust.status(None)["supported"], False)
+        self.assertFalse(trust.trusted(self.settings))
+        self.assertEqual(trust.status(self.settings)["supported"], False)
         with self.assertRaises(TunnelBoardError):
-            trust.install(None)
+            trust.install(self.settings)
         self.assertEqual(runner.calls, [])
 
 
