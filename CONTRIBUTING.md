@@ -44,6 +44,8 @@ Because of that:
 
 Generic WireGuard profiles, remote administration, and dynamic route discovery are
 deliberately deferred. Partial implementations of them will not be merged.
+Reviewed import of the networks a VPN gateway already offers to a connection is a
+separate, planned feature. Open an issue before contributing to it.
 
 ## Development setup
 

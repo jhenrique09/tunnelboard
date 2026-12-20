@@ -40,7 +40,11 @@ constraints.
 Generic WireGuard profiles, remote administration, and dynamic route discovery are
 future work. Record ideas for them in `FUTURE_FEATURES.md` (private docs
 repository); do not
-add partial implementations. Pangolin is the reviewed exception: its official CLI
+add partial implementations. Reviewed import of the networks a gateway already
+installs in a driver's own namespace is not route discovery and is in scope: it
+follows `VPN_ROUTE_SYNC_IMPLEMENTATION_PLAN.md` (private docs repository), keeps
+routes with `origin: vpn` distinct from manual routes, never changes a manual
+route, and never activates routing without an operator action. Pangolin is the reviewed exception: its official CLI
 owns the WireGuard transport behind the same isolated driver contract, kill switch,
 and loopback-only SOCKS5 boundary as every other registered driver.
 
