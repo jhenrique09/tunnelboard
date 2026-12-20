@@ -16,21 +16,48 @@ import re
 PLACEHOLDER = "[redacted]"
 MAX_LINE = 500
 
+# Values that may hold several words (a passphrase, a client secret) and values
+# that are a single token. A key may be quoted, as in JSON.
+_SECRET_NAMES = r"passwd|password|passphrase|secret|client[_-]?secret"
+_TOKEN_NAMES = (
+    r"svpncookie|[\w-]*token|assertion|samlresponse|auth_id|session[_-]?id|"
+    r"username|user|otp|api[_-]?key|code_verifier"
+)
+_QUOTED_VALUE = r""""(?:[^"\\\r\n]|\\.)*"|'[^'\r\n]*'"""
+_SINGLE_VALUE = r"""[^\s,;}\]"']+"""
+# Further words belong to the value until something that looks like the next key.
+_WORDS_VALUE = _SINGLE_VALUE + r"""(?:[ \t]+(?!["']?[\w.-]+["']?\s*[:=])[^\s,;}\]"']+)*"""
+
 # Ordered from most specific to least. Each pattern keeps the identifying prefix
 # so an operator can still tell *which* value was withheld.
 _PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
-    # Session material by name, in headers, cookies, JSON, and key=value output.
+    # Whole header values: an Authorization scheme and its credential are separate
+    # words, and a Cookie header carries any number of pairs with arbitrary names.
     (
         re.compile(
-            r"(?i)\b(svpncookie|set-cookie|cookie|authorization|bearer|token|"
-            r"assertion|samlresponse|auth_id|session[_-]?id|username|user|passwd|password|"
-            r"passphrase|secret|otp|api[_-]?key)\b\s*[:=]\s*\S+"
+            r"(?i)\b((?:proxy-)?authorization|set-cookie|cookie)\b[\"']?\s*[:=][^\r\n]*"
         ),
         r"\1=" + PLACEHOLDER,
+    ),
+    (re.compile(r"(?i)\b(bearer|basic)\s+[^\s,;\"']+"), r"\1 " + PLACEHOLDER),
+    # Session material by name, in headers, JSON, and key=value output.
+    (
+        re.compile(
+            rf"""(?i)(["']?)\b({_SECRET_NAMES})\b\1\s*[:=]\s*(?:{_QUOTED_VALUE}|{_WORDS_VALUE})"""
+        ),
+        r"\2=" + PLACEHOLDER,
+    ),
+    (
+        re.compile(
+            rf"""(?i)(["']?)\b({_TOKEN_NAMES})\b\1\s*[:=]\s*(?:{_QUOTED_VALUE}|{_SINGLE_VALUE})"""
+        ),
+        r"\2=" + PLACEHOLDER,
     ),
     # Any URL query string. A SAML sign-in URL is a credential once it carries one,
     # and the contract forbids a complete one from crossing the boundary.
     (re.compile(r"(https?://[^\s?#]+)\?[^\s]*"), r"\1?" + PLACEHOLDER),
+    # The same for a path without an origin, such as a logged request line.
+    (re.compile(r"(?<![\w/:.?])(/[^\s?#\"']*)\?[^\s\"']+"), r"\1?" + PLACEHOLDER),
     # Long opaque blobs that no legitimate status line needs to contain.
     (re.compile(r"\b[A-Za-z0-9+/_-]{64,}={0,2}\b"), PLACEHOLDER),
 )

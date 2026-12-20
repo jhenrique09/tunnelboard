@@ -205,6 +205,43 @@ class RedactionTest(unittest.TestCase):
         self.assertIn("https://vpn.example/remote/saml/start", line)
         self.assertNotIn("abc123", line)
 
+    def test_a_bearer_authorization_header_loses_its_credential(self):
+        line = redact("Authorization: Bearer eyJhbGciOi.payload-part")
+        self.assertNotIn("eyJhbGciOi", line)
+        self.assertNotIn("payload-part", line)
+        self.assertIn("Authorization", line)
+        self.assertNotIn("abc", redact("sent bearer abc to the gateway"))
+
+    def test_quoted_json_keys_are_redacted(self):
+        line = redact('{"password": "two words", "user": "ana", "access_token": "xyz"}')
+        self.assertNotIn("two words", line)
+        self.assertNotIn("ana", line)
+        self.assertNotIn("xyz", line)
+        self.assertIn("password", line)
+
+    def test_every_cookie_pair_is_redacted(self):
+        line = redact("Cookie: theme=dark; SVPNCOOKIE=9f8a7b; gw_state=xyz")
+        self.assertNotIn("9f8a7b", line)
+        self.assertNotIn("xyz", line)
+        self.assertIn("Cookie", line)
+
+    def test_a_multi_word_password_is_redacted_whole(self):
+        line = redact("password=correct horse battery user=ana")
+        for word in ("correct", "horse", "battery", "ana"):
+            self.assertNotIn(word, line)
+        self.assertIn("user", line)
+
+    def test_a_relative_url_loses_its_query(self):
+        line = redact("GET /auth/callback?code=abc123&state=s1 HTTP/1.1")
+        self.assertIn("/auth/callback", line)
+        self.assertNotIn("abc123", line)
+        self.assertNotIn("s1", line)
+        self.assertIn("HTTP/1.1", line)
+
+    def test_ordinary_text_is_left_alone(self):
+        text = "tunnel is up on tun0; peer 198.51.100.20:51820 is connected"
+        self.assertEqual(redact(text), text)
+
     def test_long_opaque_blobs_are_dropped(self):
         self.assertNotIn("A" * 80, redact("assertion " + "A" * 80))
 
