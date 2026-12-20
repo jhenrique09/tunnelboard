@@ -995,6 +995,28 @@ class InfrastructureNetworksTest(unittest.TestCase):
             driver.infrastructure_networks(), (ipaddress.ip_network("100.96.128.0/24"),)
         )
 
+    def test_a_wide_resource_is_never_the_utility_subnet(self):
+        # The utility route is missing: the narrowest route holding the DNS proxy is
+        # a resource network, which stays offered.
+        driver = self.driver(
+            STATUS_WITHOUT_PEER_ADDRESS,
+            {"pangolin": ["100.90.128.0/24", "100.64.0.0/10", "10.40.0.0/16"]},
+        )
+        self.assertEqual(driver.infrastructure_networks(), ())
+
+    def test_a_listed_resource_is_never_the_utility_subnet(self):
+        status = {
+            **STATUS_WITHOUT_PEER_ADDRESS,
+            "peers": {
+                "5": {
+                    **STATUS_WITHOUT_PEER_ADDRESS["peers"]["5"],
+                    "remoteSubnets": ["100.96.128.0/24", "10.40.0.0/16"],
+                }
+            },
+        }
+        driver = self.driver(status, {"pangolin": ["100.96.128.0/24", "10.40.0.0/16"]})
+        self.assertEqual(driver.infrastructure_networks(), ())
+
     def test_server_addresses_come_from_the_status_socket(self):
         driver = self.driver(
             STATUS_WITH_SERVERS,

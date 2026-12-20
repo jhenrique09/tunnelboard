@@ -75,6 +75,13 @@ MAX_MALFORMED_STATUS_READS = 3
 MAX_BOOTSTRAP_BYTES = 1024 * 1024
 MAX_TRANSPORT_ENDPOINTS = 64
 MAX_INFRASTRUCTURE_NETWORKS = 64
+# Olm's utility subnet is a /24 (100.96.128.0/24 by default). A wider route holding
+# the DNS proxy is a resource network that happens to contain it, never the utility
+# subnet, so it is never declared as infrastructure.
+UTILITY_SUBNET_MIN_PREFIX = 24
+# Status-socket peer fields that may list a site's resource networks. A route listed
+# there is a resource, whatever else it contains.
+STATUS_RESOURCE_FIELDS = ("remoteSubnets", "subnets")
 RETRY_INITIAL_DELAY = 5.0
 RETRY_MAX_DELAY = 60.0
 TUNNEL_RECOVERY_DELAY = 15.0
@@ -769,7 +776,10 @@ class PangolinPlugin(TunnelPlugin):
 
         - the utility subnet, which holds Olm's DNS proxy and every alias address,
           is the most specific tunnel route containing the DNS proxy address this
-          plugin already accepts from Olm's lifecycle output;
+          plugin already accepts from Olm's lifecycle output. It must be at least a
+          /24 and not a resource network the status socket lists, so a resource
+          that merely contains the proxy is never hidden when the utility route is
+          missing;
         - a site server address is each status-socket `peerAddress`, as a host
           network. Olm v1.11.2 declares that field but never fills it, so with the
           pinned client there is nothing to derive and nothing is guessed;
@@ -782,22 +792,27 @@ class PangolinPlugin(TunnelPlugin):
         """
         found: list[ipaddress.IPv4Network | ipaddress.IPv6Network] = []
         proxy = self._dns_proxy
+        status = self._last_status
         if proxy is not None:
             try:
                 routes = read_interface_routes(INTERFACE, self._proc_root)
             except OSError:
                 routes = ()
             address = ipaddress.ip_address(proxy)
+            resources = _status_resource_networks(status)
+            # Without the utility route, a wide resource holding the proxy address
+            # would be the narrowest match. Only a route as narrow as the utility
+            # subnet, and not listed as a resource, can be it.
             containing = [
                 route
                 for route in routes
                 if route.version == address.version
-                and route.prefixlen > 1
+                and route.prefixlen >= UTILITY_SUBNET_MIN_PREFIX
                 and address in route
+                and route not in resources
             ]
             if containing:
                 found.append(max(containing, key=lambda route: route.prefixlen))
-        status = self._last_status
         if isinstance(status, Mapping):
             peers = status.get("peers")
             if isinstance(peers, Mapping):
@@ -864,6 +879,31 @@ def _cli_environment() -> dict[str, str]:
         }
     )
     return environment
+
+
+def _status_resource_networks(
+    status: Any,
+) -> frozenset[ipaddress.IPv4Network | ipaddress.IPv6Network]:
+    """Resource networks a status-socket document lists for its peers, if any."""
+    found: set[ipaddress.IPv4Network | ipaddress.IPv6Network] = set()
+    peers = status.get("peers") if isinstance(status, Mapping) else None
+    if not isinstance(peers, Mapping):
+        return frozenset()
+    for peer in peers.values():
+        if not isinstance(peer, Mapping):
+            continue
+        for name in STATUS_RESOURCE_FIELDS:
+            values = peer.get(name)
+            if not isinstance(values, list):
+                continue
+            for value in values[:MAX_INFRASTRUCTURE_NETWORKS * 16]:
+                if not isinstance(value, str):
+                    continue
+                try:
+                    found.add(ipaddress.ip_network(value.strip(), strict=False))
+                except ValueError:
+                    continue
+    return frozenset(found)
 
 
 def _host_network(
