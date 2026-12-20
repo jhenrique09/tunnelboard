@@ -380,8 +380,20 @@ class IntegratedWebServerTestCase(unittest.TestCase):
             root / "web/src/lib/components/ConnectionSettingsDialog.svelte"
         ).read_text(encoding="utf-8")
 
+        options = (root / "web/src/lib/gatewayOptions.ts").read_text(encoding="utf-8")
+        options_test = (root / "web/src/lib/gatewayOptions.test.ts").read_text(
+            encoding="utf-8"
+        )
+
         self.assertNotIn("name: 'trusted_cert'", types)
-        self.assertIn("config.trusted_cert = trustedCertificate", settings)
+        # Every saved option the form does not define, including the certificate
+        # pin, is carried over by editedDriverConfig; the vitest proves the pin.
+        self.assertIn(
+            "editedDriverConfig(vpn.driver_config, gatewayFieldNames(driver), fields, options)",
+            settings,
+        )
+        self.assertIn("!formFieldNames.includes(name)", options)
+        self.assertIn("trusted_cert: 'pin'", options_test)
 
     def test_keyboard_interrupt_is_a_clean_server_shutdown(self):
         server = SimpleNamespace(run=lambda: (_ for _ in ()).throw(KeyboardInterrupt()))
