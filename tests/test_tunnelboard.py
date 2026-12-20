@@ -449,6 +449,16 @@ class TunnelBoardTestCase(unittest.TestCase):
         data["sing_box"]["unavailable_page"] = "127.0.0.1:9191"
         self.assertEqual(self.write_config(data).unavailable_page, "127.0.0.1:9191")
 
+    def test_routes_under_the_reserved_probe_domain_are_rejected(self):
+        from tunnelboard.routes import normalize_routes
+
+        for value in ("tunnelboard.invalid", "trust-check.tunnelboard.invalid", "*.tunnelboard.invalid"):
+            with self.subTest(value=value):
+                with self.assertRaisesRegex(vpn.TunnelBoardError, "reserved"):
+                    normalize_routes("domain", value)
+                with self.assertRaisesRegex(vpn.TunnelBoardError, "reserved"):
+                    vpn.normalized_domain_pattern(value, "route.value")
+
     def test_an_absent_unavailable_page_never_fails_a_configuration(self):
         data = base_config([valid_client()])
         data["sing_box"]["clash_api"] = "127.0.0.1:9091"

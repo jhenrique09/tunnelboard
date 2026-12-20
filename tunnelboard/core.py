@@ -232,10 +232,17 @@ def default_install_path(project_root: Path = ROOT) -> Path:
     return project_root.resolve() / "data/runtime/sing-box/config.json"
 
 
+# The routing service issues its trust probe certificate for a name under this
+# domain; a route there could let the page answer for the probe.
+RESERVED_PROBE_DOMAIN = "tunnelboard.invalid"
+
+
 def normalized_domain(value: Any, label: str) -> str:
     domain = require_string(value, label).lower().rstrip(".")
     if not DOMAIN_RE.fullmatch(domain):
         raise TunnelBoardError(f"{label} is not a valid domain: {value!r}")
+    if domain == RESERVED_PROBE_DOMAIN or domain.endswith("." + RESERVED_PROBE_DOMAIN):
+        raise TunnelBoardError(f"{label} uses a domain reserved by TunnelBoard: {value!r}")
     return domain
 
 
