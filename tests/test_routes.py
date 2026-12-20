@@ -289,6 +289,54 @@ class RouteServiceTestCase(unittest.TestCase):
                 [{"type": "domain", "value": "service.internal"}],
             )
 
+    def service_client(self):
+        owner = client("alpha", 1, subnets=["10.20.0.0/24"])
+        owner["services"] = [
+            {
+                "id": "svc_0000000000000001",
+                "name": "Console",
+                "protocol": "https",
+                "host": "10.20.0.5",
+                "port": 443,
+                "path": None,
+                "action": "open",
+                "probe_interval_seconds": None,
+            }
+        ]
+        return owner
+
+    def test_a_route_a_service_depends_on_can_be_edited_removed_and_transferred(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path, service = self.make_service(temporary, [self.service_client()])
+            service.replace("alpha", "network", "10.20.0.0/24", "network", "10.20.0.0/16")
+            stored = json.loads(path.read_text())["clients"][0]["services"][0]
+            self.assertNotEqual(stored.get("routing_pending"), True)
+
+            service.replace("alpha", "network", "10.20.0.0/16", "network", "10.30.0.0/16")
+            stored = json.loads(path.read_text())["clients"][0]["services"][0]
+            self.assertTrue(stored["routing_pending"])
+
+        with tempfile.TemporaryDirectory() as temporary:
+            path, service = self.make_service(temporary, [self.service_client()])
+            service.remove("alpha", "network", "10.20.0.0/24")
+            self.assertTrue(json.loads(path.read_text())["clients"][0]["services"][0]["routing_pending"])
+
+        with tempfile.TemporaryDirectory() as temporary:
+            path, service = self.make_service(
+                temporary, [self.service_client(), client("bravo", 2)]
+            )
+            service.add("bravo", "network", "10.20.0.0/24", transfer=True)
+            alpha = json.loads(path.read_text())["clients"][0]
+            self.assertTrue(alpha["services"][0]["routing_pending"])
+
+    def test_a_domain_another_client_routes_through_a_service_is_a_conflict(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            owner = client("alpha", 1, domains=["*.example.com"])
+            owner["test_hosts"] = ["app.example.org"]
+            _path, service = self.make_service(temporary, [owner, client("bravo", 2)])
+            preview = service.preview("bravo", "domain", "app.example.org")
+            self.assertEqual(preview.conflicts[0]["owner"], "alpha")
+
     def test_remove_requires_exact_ownership(self):
         with tempfile.TemporaryDirectory() as temporary:
             path, service = self.make_service(
