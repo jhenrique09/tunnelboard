@@ -354,5 +354,41 @@ class RoutingHistoryTestCase(unittest.TestCase):
         )
 
 
+
+
+class ReplaceFileTestCase(unittest.TestCase):
+    def test_a_briefly_held_target_is_replaced_on_windows_and_never_elsewhere(self):
+        from unittest.mock import patch
+
+        from tunnelboard.storage import replace_file
+
+        real_replace = __import__("os").replace
+        attempts = []
+
+        def held_twice(source, destination):
+            attempts.append(destination)
+            if len(attempts) <= 2:
+                raise PermissionError(32, "The process cannot access the file")
+            real_replace(source, destination)
+
+        with tempfile.TemporaryDirectory() as root:
+            source = Path(root) / "new.json"
+            target = Path(root) / "clients.json"
+            source.write_text("{}", encoding="utf-8")
+            with patch("tunnelboard.storage.os.replace", side_effect=held_twice), patch(
+                "tunnelboard.storage.time.sleep"
+            ):
+                replace_file(source, target, windows=True)
+            self.assertEqual(len(attempts), 3)
+            self.assertEqual(target.read_text(encoding="utf-8"), "{}")
+
+            attempts.clear()
+            source.write_text("{}", encoding="utf-8")
+            with patch("tunnelboard.storage.os.replace", side_effect=held_twice):
+                with self.assertRaises(PermissionError):
+                    replace_file(source, target, windows=False)
+            self.assertEqual(len(attempts), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

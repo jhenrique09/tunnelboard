@@ -9,6 +9,7 @@ import json
 import os
 import tempfile
 import threading
+import time
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Callable
@@ -16,6 +17,27 @@ from typing import Callable
 from .core import load_settings
 from .errors import TunnelBoardError
 from .routing_history import RoutingHistoryError, RoutingHistoryStore, canonical_snapshot, routing_sha256, source_sha256_bytes
+
+
+# Windows refuses to replace a file another process holds open without delete
+# sharing (an editor, an indexer, an antivirus scan) with a sharing violation,
+# reported as PermissionError. Such a hold is normally brief.
+REPLACE_RETRY_SECONDS = 2.0
+REPLACE_RETRY_INTERVAL = 0.05
+
+
+def replace_file(source: Path, destination: Path, *, windows: bool | None = None) -> None:
+    """`os.replace`, retried briefly on Windows while the target is held open."""
+    retry = os.name == "nt" if windows is None else windows
+    deadline = time.monotonic() + REPLACE_RETRY_SECONDS
+    while True:
+        try:
+            os.replace(source, destination)
+            return
+        except PermissionError:
+            if not retry or time.monotonic() >= deadline:
+                raise
+            time.sleep(REPLACE_RETRY_INTERVAL)
 
 
 ConfigDocument = dict[str, object]
@@ -179,7 +201,7 @@ class ConfigRepository:
                 os.fsync(stream.fileno())
             os.chmod(temporary, 0o600)
             load_settings(temporary)
-            os.replace(temporary, self.path)
+            replace_file(temporary, self.path)
         except Exception:
             temporary.unlink(missing_ok=True)
             raise
