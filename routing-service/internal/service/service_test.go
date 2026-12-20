@@ -450,7 +450,7 @@ type recordingController struct {
 	calls []string
 }
 
-func (controller *recordingController) Select(_, selector, member string) error {
+func (controller *recordingController) Select(_ unavailable.Endpoint, selector, member string) error {
 	controller.mutex.Lock()
 	defer controller.mutex.Unlock()
 	controller.calls = append(controller.calls, selector+"="+member)

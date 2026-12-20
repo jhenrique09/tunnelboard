@@ -22,9 +22,16 @@ import (
 
 const retryInterval = 2 * time.Second
 
+// Endpoint is the loopback Clash API of the supervised sing-box and the optional
+// secret its validated configuration declares.
+type Endpoint struct {
+	Address string
+	Secret  string
+}
+
 // Controller switches one sing-box selector.
 type Controller interface {
-	Select(controller, selector, member string) error
+	Select(endpoint Endpoint, selector, member string) error
 }
 
 // HTTPController uses the loopback Clash API of the supervised sing-box. It
@@ -41,16 +48,17 @@ func NewHTTPController() HTTPController {
 	}}
 }
 
-func (controller HTTPController) Select(address, selector, member string) error {
+func (controller HTTPController) Select(endpoint Endpoint, selector, member string) error {
 	body, err := json.Marshal(map[string]string{"name": member})
 	if err != nil {
 		return err
 	}
-	request, err := http.NewRequest(http.MethodPut, "http://"+address+"/proxies/"+url.PathEscape(selector), bytes.NewReader(body))
+	request, err := http.NewRequest(http.MethodPut, "http://"+endpoint.Address+"/proxies/"+url.PathEscape(selector), bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
 	request.Header.Set("Content-Type", "application/json")
+	authorize(request, endpoint)
 	response, err := controller.Client.Do(request)
 	if err != nil {
 		return err
@@ -60,6 +68,14 @@ func (controller HTTPController) Select(address, selector, member string) error 
 		return fmt.Errorf("the routing controller answered %d", response.StatusCode)
 	}
 	return nil
+}
+
+// authorize adds the bearer secret the configuration declares. sing-box refuses
+// every Clash API call without it once a secret is configured.
+func authorize(request *http.Request, endpoint Endpoint) {
+	if endpoint.Secret != "" {
+		request.Header.Set("Authorization", "Bearer "+endpoint.Secret)
+	}
 }
 
 // Status is what the application can show about the page.
@@ -268,7 +284,7 @@ func (manager *Manager) reconcileLocked() {
 		if applied, known := manager.applied[selector]; known && applied == member {
 			continue
 		}
-		if err := manager.controller.Select(manager.metadata.Controller, selector, member); err != nil {
+		if err := manager.controller.Select(Endpoint{Address: manager.metadata.Controller, Secret: manager.metadata.ControllerSecret}, selector, member); err != nil {
 			delete(manager.applied, selector)
 			failures = append(failures, selector)
 			continue

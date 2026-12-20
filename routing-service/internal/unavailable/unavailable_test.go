@@ -35,7 +35,7 @@ type fakeController struct {
 	failing map[string]bool
 }
 
-func (controller *fakeController) Select(_, selector, member string) error {
+func (controller *fakeController) Select(_ Endpoint, selector, member string) error {
 	controller.mutex.Lock()
 	defer controller.mutex.Unlock()
 	if controller.failing[selector] {
@@ -426,7 +426,7 @@ func TestTheHTTPControllerSwitchesOneSelector(t *testing.T) {
 	}))
 	defer server.Close()
 	address := strings.TrimPrefix(server.URL, "http://")
-	if err := NewHTTPController().Select(address, "vpn-customer-a", serviceconfig.UnavailablePageOutbound); err != nil {
+	if err := NewHTTPController().Select(Endpoint{Address: address}, "vpn-customer-a", serviceconfig.UnavailablePageOutbound); err != nil {
 		t.Fatal(err)
 	}
 	if method != http.MethodPut || path != "/proxies/vpn-customer-a" || body != `{"name":"tunnelboard-unavailable"}` {
@@ -492,5 +492,24 @@ func TestTheProbeIsIssuedOnlyThroughTheServiceChannel(t *testing.T) {
 	}
 	if (serviceconfig.Destinations{}).ContainsDomain(ProbeName) {
 		t.Fatal("the probe name must never be routed")
+	}
+}
+
+func TestTheHTTPControllerSendsTheConfiguredSecret(t *testing.T) {
+	var authorization []string
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		authorization = append(authorization, request.Header.Get("Authorization"))
+		writer.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+	address := strings.TrimPrefix(server.URL, "http://")
+	if err := NewHTTPController().Select(Endpoint{Address: address, Secret: "s3cr3t-token"}, "vpn-customer-a", "socks-customer-a"); err != nil {
+		t.Fatal(err)
+	}
+	if err := NewHTTPController().Select(Endpoint{Address: address}, "vpn-customer-a", "socks-customer-a"); err != nil {
+		t.Fatal(err)
+	}
+	if len(authorization) != 2 || authorization[0] != "Bearer s3cr3t-token" || authorization[1] != "" {
+		t.Fatalf("unexpected authorization headers: %#v", authorization)
 	}
 }

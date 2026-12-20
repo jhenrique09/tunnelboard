@@ -30,7 +30,9 @@ type Metadata struct {
 	TUNAddress      string   `json:"tun_address"`
 	ResolverAddress string   `json:"resolver_address"`
 	Controller      string   `json:"controller"`
-	InterfaceName   string   `json:"interface_name"`
+	// ControllerSecret is the optional Clash API secret. It is never reported.
+	ControllerSecret string `json:"-"`
+	InterfaceName    string `json:"interface_name"`
 	// UnavailablePage is the loopback address of the page listener named by the
 	// unavailable-page outbound, or empty when the configuration has none.
 	UnavailablePage string `json:"unavailable_page,omitempty"`
@@ -326,7 +328,7 @@ func Validate(raw []byte) (Metadata, error) {
 	if err := validateExclusionOwnership(exclusions, routed); err != nil {
 		return Metadata{}, err
 	}
-	controller, err := validateExperimental(config["experimental"])
+	controller, controllerSecret, err := validateExperimental(config["experimental"])
 	if err != nil {
 		return Metadata{}, err
 	}
@@ -344,7 +346,7 @@ func Validate(raw []byte) (Metadata, error) {
 	metadata := Metadata{
 		SHA256: hex.EncodeToString(digest[:]), ResolverDomains: resolverDomains,
 		TUNAddress: tunAddress, ResolverAddress: resolverAddress,
-		Controller: controller, InterfaceName: interfaceName,
+		Controller: controller, ControllerSecret: controllerSecret, InterfaceName: interfaceName,
 		UnavailablePage: outbounds.page,
 	}
 	if len(outbounds.selectors) > 0 {
@@ -966,42 +968,67 @@ func destinationsOverlap(first, second Destinations) bool {
 	return false
 }
 
-func validateExperimental(value any) (string, error) {
+// MaxControllerSecret bounds the optional Clash API secret.
+const MaxControllerSecret = 256
+
+func validateExperimental(value any) (string, string, error) {
 	experimental, err := object(value, "experimental")
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	if err = keys(experimental, "experimental", "cache_file", "clash_api"); err != nil {
-		return "", err
+		return "", "", err
 	}
 	cache, err := object(experimental["cache_file"], "experimental.cache_file")
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	if err = keys(cache, "experimental.cache_file", "enabled", "path", "store_fakeip"); err != nil {
-		return "", err
+		return "", "", err
 	}
 	if cache["enabled"] != true || cache["path"] != "cache.db" || cache["store_fakeip"] != true {
-		return "", invalid("the persistent FakeIP cache is invalid")
+		return "", "", invalid("the persistent FakeIP cache is invalid")
 	}
 	clash, err := object(experimental["clash_api"], "experimental.clash_api")
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
-	if err = keys(clash, "experimental.clash_api", "external_controller"); err != nil {
-		return "", err
+	if err = keys(clash, "experimental.clash_api", "external_controller", "secret"); err != nil {
+		return "", "", err
 	}
 	controller, ok := clash["external_controller"].(string)
 	if !ok {
-		return "", invalid("the local API controller is invalid")
+		return "", "", invalid("the local API controller is invalid")
 	}
 	host, portText, err := net.SplitHostPort(controller)
 	if err != nil || !loopback(host) {
-		return "", invalid("the privileged local API must bind to loopback")
+		return "", "", invalid("the privileged local API must bind to loopback")
 	}
 	port, err := strconv.Atoi(portText)
 	if err != nil || port < 1 || port > 65535 {
-		return "", invalid("the local API controller port is invalid")
+		return "", "", invalid("the local API controller port is invalid")
 	}
-	return controller, nil
+	secret := ""
+	if raw, present := clash["secret"]; present {
+		value, ok := raw.(string)
+		if !ok || !validControllerSecret(value) {
+			return "", "", invalid("the local API secret must be 1 to 256 printable ASCII characters without spaces")
+		}
+		secret = value
+	}
+	return controller, secret, nil
+}
+
+// validControllerSecret accepts a non-empty, bounded token of printable ASCII
+// without whitespace, so it travels in an HTTP header unchanged.
+func validControllerSecret(secret string) bool {
+	if secret == "" || len(secret) > MaxControllerSecret {
+		return false
+	}
+	for index := 0; index < len(secret); index++ {
+		if secret[index] < 0x21 || secret[index] > 0x7e {
+			return false
+		}
+	}
+	return true
 }

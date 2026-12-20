@@ -246,3 +246,33 @@ func TestDuplicateMembersAreRejectedAtEveryDepth(t *testing.T) {
 		t.Fatalf("distinct members rejected: %v", err)
 	}
 }
+
+func TestTheControllerSecretIsValidatedAndNeverReported(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "testdata", "conformance", "accepted", "generated-controller-secret.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	metadata, err := Validate(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if metadata.ControllerSecret != "Q2xhc2gtc2VjcmV0LWZvci10ZXN0cw_-~" {
+		t.Fatalf("unexpected secret: %q", metadata.ControllerSecret)
+	}
+	encoded, err := json.Marshal(metadata)
+	if err != nil || strings.Contains(string(encoded), metadata.ControllerSecret) {
+		t.Fatalf("the secret leaked into reported metadata: %s %v", encoded, err)
+	}
+	base, err := os.ReadFile(filepath.Join("..", "..", "testdata", "conformance", "accepted", "generated-base.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if metadata, err := Validate(base); err != nil || metadata.ControllerSecret != "" {
+		t.Fatalf("a configuration without a secret must keep validating: %#v %v", metadata, err)
+	}
+	for _, secret := range []string{"\x7f", "tab\there", "é"} {
+		if validControllerSecret(secret) {
+			t.Fatalf("secret %q accepted", secret)
+		}
+	}
+}
