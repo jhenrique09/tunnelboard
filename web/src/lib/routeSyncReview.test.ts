@@ -1,0 +1,222 @@
+// SPDX-FileCopyrightText: 2026 José Henrique
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ApiError } from '#lib/api/transport.ts';
+import type { RouteSyncReview, RouteSyncRow, RouteSyncSummary } from '#lib/api/types.ts';
+import { applyLocale } from '#lib/i18n.ts';
+import {
+  OFFER_WAIT_LIMIT_MS,
+  canMarkReviewed,
+  canSaveReview,
+  clearSelection,
+  defaultChoices,
+  isStaleReview,
+  mergeChoices,
+  offerStage,
+  reviewSections,
+  reviewSummaryLine,
+  savePayload,
+  selectAll,
+  toggleIgnored,
+  toggleSelected
+} from './routeSyncReview';
+
+const fingerprint = 'f'.repeat(64);
+
+export function summary(overrides: Partial<RouteSyncSummary> = {}): RouteSyncSummary {
+  return {
+    status: 'changes_available', severity: 'info', mode: 'notify', live: true, image_supported: true,
+    checked_at: '2026-12-20T12:00:00Z', reviewed_at: null, changing: false, full_tunnel: false,
+    empty_offer: false, truncated: false, offer_count: 4, new_count: 2, withdrawn_count: 0,
+    counts: {}, connected_to_ready_seconds: 4, largest_offer: 4, ...overrides
+  };
+}
+
+function row(network: string, type: RouteSyncRow['type'], overrides: Partial<RouteSyncRow> = {}): RouteSyncRow {
+  return {
+    network, type, selected: type === 'new' || type === 'withdrawn', conflict: null, host_overlap: null,
+    declined: false, manageable: false, covered_by: null, ...overrides
+  };
+}
+
+function review(rows: RouteSyncRow[], overrides: Partial<RouteSyncReview> = {}): RouteSyncReview {
+  return {
+    connection: 'customer-a',
+    available: true,
+    summary: summary(),
+    rows,
+    manual_routes: [
+      { kind: 'domain', value: 'intranet.example.com' },
+      { kind: 'network', value: '10.10.0.0/16' },
+      { kind: 'network', value: '10.60.0.0/16' },
+      { kind: 'ip', value: '10.30.0.8/32', alias: 'db.internal' },
+      { kind: 'network', value: '172.16.0.0/12' }
+    ],
+    manual_count: 5,
+    vpn_count: 2,
+    expected_fingerprint: fingerprint,
+    expected_revision: 'revision-9',
+    offer: null,
+    ignored: [],
+    ...overrides
+  };
+}
+
+const rows: RouteSyncRow[] = [
+  row('10.90.0.0/16', 'withdrawn'),
+  row('10.20.0.0/16', 'new'),
+  row('10.21.0.0/16', 'new'),
+  row('10.22.0.0/16', 'new'),
+  row('10.23.0.0/16', 'new', { selected: false, host_overlap: '10.23.0.0/24' }),
+  row('10.24.0.0/16', 'new_conflict', { selected: false, conflict: { owner: 'customer-b', existing: '10.24.0.0/16' } }),
+  row('10.40.0.0/16', 'vpn_current'),
+  row('10.10.0.0/16', 'covered_by_manual', { selected: false, manageable: true, covered_by: '10.10.0.0/16' }),
+  row('10.60.4.0/24', 'covered_by_manual', { selected: false, covered_by: '10.60.0.0/16' }),
+  row('172.16.0.0/12', 'manual_unoffered', { selected: false }),
+  row('10.70.0.0/16', 'ignored', { selected: false })
+];
+
+afterEach(() => vi.unstubAllGlobals());
+
+function english() {
+  const values = new Map<string, string>();
+  vi.stubGlobal('navigator', { languages: ['en-US'] });
+  vi.stubGlobal('document', { documentElement: { lang: '', dir: '' } });
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => values.set(key, value)
+  });
+}
+
+describe('route update review', () => {
+  it('selects withdrawn routes and safe new networks by default, never conflicts or overlaps', () => {
+    expect([...defaultChoices(rows).selected]).toEqual(['10.90.0.0/16', '10.20.0.0/16', '10.21.0.0/16', '10.22.0.0/16']);
+  });
+
+  it('states the change and always the untouched routes added by you', () => {
+    english();
+    applyLocale('en');
+    const current = review(rows);
+
+    expect(reviewSummaryLine(current, defaultChoices(rows))).toBe(
+      '+3 from VPN, −1 from VPN · 5 routes added by you are not changed'
+    );
+    expect(reviewSummaryLine(current, clearSelection(defaultChoices(rows)))).toBe(
+      'No changes to routes from the VPN · 5 routes added by you are not changed'
+    );
+    expect(reviewSummaryLine(review(rows, { manual_count: 1 }), defaultChoices(rows))).toContain(
+      '1 route added by you is not changed'
+    );
+    expect(reviewSummaryLine(review(rows, { manual_count: 0, manual_routes: [] }), defaultChoices(rows))).toContain(
+      'No routes added by you'
+    );
+
+    applyLocale('pt-BR');
+    expect(reviewSummaryLine(current, defaultChoices(rows))).toBe(
+      '+3 da VPN, −1 da VPN · 5 rotas adicionadas por você não são alteradas'
+    );
+    applyLocale('en');
+  });
+
+  it('lists routes added by you read-only, marking what the VPN offers and what it may manage', () => {
+    const sections = reviewSections(review(rows, { ignored: ['10.71.0.0/16'] }));
+
+    expect(sections.withdrawn.map((item) => item.network)).toEqual(['10.90.0.0/16']);
+    expect(sections.added.map((item) => item.type)).toEqual(['new', 'new', 'new', 'new', 'new_conflict']);
+    expect(sections.unchanged.map((item) => item.network)).toEqual(['10.40.0.0/16']);
+    expect(sections.ignored).toEqual(['10.70.0.0/16', '10.71.0.0/16']);
+    expect(sections.manual.map((entry) => [entry.route.value, entry.offered, entry.manageable, entry.unoffered])).toEqual([
+      ['intranet.example.com', false, null, false],
+      ['10.10.0.0/16', true, '10.10.0.0/16', false],
+      ['10.60.0.0/16', true, null, false],
+      ['10.30.0.8/32', false, null, false],
+      ['172.16.0.0/12', false, null, true]
+    ]);
+  });
+
+  it('saves only VPN rows: selected additions and removals, and networks not to suggest again', () => {
+    let choices = defaultChoices(rows);
+    choices = toggleSelected(choices, '10.21.0.0/16', false);
+    choices = toggleIgnored(choices, '10.22.0.0/16', true);
+    choices = toggleIgnored(choices, '10.24.0.0/16', true);
+    // Crafted selections of rows a save may not change are dropped here as well.
+    choices = toggleSelected(choices, '10.24.0.0/16', true);
+    choices = toggleSelected(choices, '10.10.0.0/16', true);
+    choices = toggleSelected(choices, '172.16.0.0/12', true);
+
+    expect(savePayload(review(rows), choices)).toEqual({
+      expected_fingerprint: fingerprint,
+      expected_revision: 'revision-9',
+      add: ['10.20.0.0/16'],
+      remove: ['10.90.0.0/16'],
+      ignore: ['10.22.0.0/16', '10.24.0.0/16']
+    });
+  });
+
+  it('applies select all and clear to VPN rows only', () => {
+    const ignored = toggleIgnored(defaultChoices(rows), '10.22.0.0/16', true);
+    const all = selectAll(rows, ignored);
+
+    expect([...all.selected]).toEqual(['10.90.0.0/16', '10.20.0.0/16', '10.21.0.0/16', '10.23.0.0/16']);
+    expect([...all.ignore]).toEqual(['10.22.0.0/16']);
+    expect(clearSelection(all).selected.size).toBe(0);
+  });
+
+  it('keeps mark as reviewed unavailable while a withdrawn VPN route is unresolved', () => {
+    expect(canMarkReviewed(review(rows))).toBe(false);
+    expect(canMarkReviewed(review(rows.filter((item) => item.type !== 'withdrawn')))).toBe(true);
+    expect(canMarkReviewed(review([], { available: false, expected_fingerprint: null }))).toBe(false);
+  });
+
+  it('saves only a ready offer the review was computed from', () => {
+    expect(canSaveReview(review(rows))).toBe(true);
+    expect(canSaveReview(review(rows, { summary: summary({ status: 'settling' }) }))).toBe(false);
+    expect(canSaveReview(review(rows, { expected_fingerprint: null }))).toBe(false);
+    expect(savePayload(review(rows, { available: false }), defaultChoices(rows))).toBeNull();
+  });
+
+  it('keeps choices where rows still exist after a stale save, and proposes the rest anew', () => {
+    let choices = toggleSelected(defaultChoices(rows), '10.20.0.0/16', false);
+    choices = toggleIgnored(choices, '10.21.0.0/16', true);
+    const next = [
+      row('10.20.0.0/16', 'new'),
+      row('10.21.0.0/16', 'new'),
+      row('10.22.0.0/16', 'vpn_current'),
+      row('10.25.0.0/16', 'new'),
+      row('10.90.0.0/16', 'withdrawn')
+    ];
+
+    const merged = mergeChoices(rows, choices, next);
+
+    expect([...merged.selected]).toEqual(['10.25.0.0/16', '10.90.0.0/16']);
+    expect([...merged.ignore]).toEqual(['10.21.0.0/16']);
+  });
+
+  it('recognizes the stale-review refusal from either transport', () => {
+    expect(isStaleReview(new ApiError(409, { code: 'error.route_sync_stale' }))).toBe(true);
+    expect(isStaleReview(new ApiError(400, { code: 'error.route_sync_rejected' }))).toBe(false);
+    expect(isStaleReview(new Error('error.route_sync_stale'))).toBe(false);
+  });
+});
+
+describe('offer stage', () => {
+  it('waits for a settling offer up to the limit, then offers to check later', () => {
+    expect(offerStage(summary({ status: 'settling' }), 0, true)).toBe('waiting');
+    expect(offerStage(summary({ status: 'settling' }), OFFER_WAIT_LIMIT_MS - 1, true)).toBe('waiting');
+    expect(offerStage(summary({ status: 'settling' }), OFFER_WAIT_LIMIT_MS, true)).toBe('timed_out');
+  });
+
+  it('waits for a first offer only where the caller asked to wait', () => {
+    expect(offerStage(summary({ status: 'unavailable' }), 0, true)).toBe('waiting');
+    expect(offerStage(null, 0, true)).toBe('waiting');
+    expect(offerStage(summary({ status: 'unavailable' }), 0, false)).toBe('unavailable');
+  });
+
+  it('explains a full tunnel, an empty offer, and an image that cannot report networks', () => {
+    expect(offerStage(summary({ status: 'full_tunnel', full_tunnel: true }), 0, true)).toBe('full_tunnel');
+    expect(offerStage(summary({ status: 'in_sync', empty_offer: true }), 0, true)).toBe('empty');
+    expect(offerStage(summary({ status: 'unavailable', image_supported: false }), 0, true)).toBe('unsupported');
+    expect(offerStage(summary({ status: 'first_sync' }), 0, true)).toBe('review');
+  });
+});

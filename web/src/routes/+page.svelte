@@ -34,6 +34,7 @@
   import { OrganizationController } from '#lib/dashboard/organizationController.ts';
   import { RoutingController } from '#lib/dashboard/routingController.ts';
   import { ApplicationSettings } from '#lib/dashboard/applicationSettings.svelte.ts';
+  import { latestRouteReview, routeReviewFromHash, routeReviewsFromUiActions } from '#lib/routeReviewIntent.ts';
 
   const INFORMATION_BANNER_TIMEOUT_MS = 5_000;
   const client = new TunnelBoardClient();
@@ -199,6 +200,27 @@
     }
   });
 
+  // A route-update notification asks for the review of its connection: the browser
+  // shell through the URL hash, the desktop shell through a queued action.
+  function openRouteReviewFromHash() {
+    const name = routeReviewFromHash(window.location.hash);
+    if (!name) return;
+    history.replaceState(history.state, '', `${window.location.pathname}${window.location.search}`);
+    dashboard.activeTab = 'connections';
+    dialogs.openRouteSyncReview(name);
+  }
+
+  async function takeUiActions() {
+    try {
+      const name = latestRouteReview(routeReviewsFromUiActions(await client.takeUiActions()));
+      if (!name) return;
+      dashboard.activeTab = 'connections';
+      dialogs.openRouteSyncReview(name);
+    } catch {
+      // The next status revision asks again; a missed action only means no dialog.
+    }
+  }
+
   async function vpnCreated(_name: string) {
     await load();
   }
@@ -237,6 +259,9 @@
       }
     };
     window.addEventListener('tunnelboard:open-connection', openTrayConnection);
+    window.addEventListener('hashchange', openRouteReviewFromHash);
+    openRouteReviewFromHash();
+    void takeUiActions();
     let uptimeTimer: number | null = null;
     const syncUptimeClock = () => {
       if (uptimeTimer !== null) {
@@ -251,13 +276,14 @@
     };
     syncUptimeClock();
     document.addEventListener('visibilitychange', syncUptimeClock);
-    const stopStatusSync = statusSync.start({ wizardOpen: () => dialogs.showWizard });
+    const stopStatusSync = statusSync.start({ wizardOpen: () => dialogs.showWizard, onRevision: takeUiActions });
     return () => {
       stopStatusSync();
       if (uptimeTimer !== null) window.clearInterval(uptimeTimer);
       document.removeEventListener('visibilitychange', syncUptimeClock);
       document.removeEventListener('click', openDesktopLink);
       window.removeEventListener('tunnelboard:open-connection', openTrayConnection);
+      window.removeEventListener('hashchange', openRouteReviewFromHash);
     };
   });
 </script>

@@ -213,6 +213,23 @@ describe('dashboard status polling', () => {
     stop();
   });
 
+  it('takes queued in-application actions after each newer status revision', async () => {
+    const state = new DashboardState();
+    const client = fakeClient({
+      waitForVpnStatus: vi.fn()
+        .mockResolvedValueOnce({ revision: 2 })
+        .mockResolvedValueOnce({ revision: 2 })
+        .mockImplementation(() => new Promise<VpnStatusEvent>(() => undefined))
+    });
+    const onRevision = vi.fn();
+    const stop = new StatusSync(state, client, { sleep: noSleep }).start({ ...environment({ value: 'hidden' }), onRevision });
+
+    await vi.waitFor(() => expect(client.waitForVpnStatus).toHaveBeenCalledTimes(3));
+    expect(client.vpnSnapshot).toHaveBeenCalledTimes(1);
+    expect(onRevision).toHaveBeenCalledTimes(1);
+    stop();
+  });
+
   it('refreshes when the host reports a newer status revision', async () => {
     const state = new DashboardState();
     let next: (event: VpnStatusEvent) => void = () => undefined;

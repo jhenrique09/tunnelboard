@@ -19,6 +19,8 @@ export interface ConnectionActions {
   signIn(vpn: VpnSummary): void;
   cancel(vpn: VpnSummary): void;
   routes(vpn: VpnSummary): void;
+  /** Open "Update networks from VPN" for this connection. */
+  reviewRouteUpdates(vpn: VpnSummary): void;
   logs(vpn: VpnSummary): void;
   debug(vpn: VpnSummary): void;
   configure(vpn: VpnSummary): void;

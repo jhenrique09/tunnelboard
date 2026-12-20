@@ -25,6 +25,7 @@
   import RouteDialog from './RouteDialog.svelte';
   import RouteOverlapDialog from './RouteOverlapDialog.svelte';
   import RoutingHistoryDialog from './RoutingHistoryDialog.svelte';
+  import RouteSyncReview from './RouteSyncReview.svelte';
   import ServiceLogsDialog from './ServiceLogsDialog.svelte';
 
   let {
@@ -51,6 +52,10 @@
     handlers: DialogHandlers;
   } = $props();
 
+  function routeSyncTarget() {
+    return dashboard.vpns.find((vpn) => vpn.id === dialogs.routeSyncConnection) ?? null;
+  }
+
   const configurationDriver = $derived(
     dialogs.vpnToConfigure
       ? dashboard.drivers.find((driver) => driver.kind === dialogs.vpnToConfigure?.driver)
@@ -67,6 +72,31 @@
     onconfirm={() => handlers.applyReviewedRoutes(dialogs.routeReviewForce, dialogs.routeReview!)}
     onhistory={() => { dialogs.routeReview = null; dialogs.routingHistoryOpen = true; }}
   />
+{/if}
+
+{#if dialogs.routeSyncConnection}
+  {#key dialogs.routeSyncConnection}
+    <RouteSyncReview
+      {client}
+      connection={dialogs.routeSyncConnection}
+      onclose={() => (dialogs.routeSyncConnection = null)}
+      onsaved={handlers.routeSaved}
+      onapply={(review) => {
+        dialogs.routeSyncConnection = null;
+        handlers.applyReviewedRoutes(false, review);
+      }}
+      ontransfer={(row) => {
+        const vpn = routeSyncTarget();
+        dialogs.routeSyncConnection = null;
+        if (vpn) dialogs.openRoutes(vpn, { kind: 'network', value: row.network });
+      }}
+      onresourcesetup={() => {
+        const vpn = routeSyncTarget();
+        dialogs.routeSyncConnection = null;
+        if (vpn) dialogs.resourceSetupVpn = vpn;
+      }}
+    />
+  {/key}
 {/if}
 
 {#if dialogs.routingHistoryOpen}

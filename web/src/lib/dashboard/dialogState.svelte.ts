@@ -77,11 +77,17 @@ export class DialogState {
   applicationMenuOpen = $state(false);
   aboutOpen = $state(false);
   settingsOpen = $state(false);
+  /** The connection whose "Update networks from VPN" review is open. */
+  routeSyncConnection = $state<string | null>(null);
 
   openRoutes(vpn: VpnSummary, candidate: RouteCandidate | null = null) {
     this.returnToRouteOverlaps = false;
     this.routeCandidate = candidate;
     this.selectedVpn = vpn;
+  }
+
+  openRouteSyncReview(connection: string) {
+    this.routeSyncConnection = connection;
   }
 
   editOverlappingRoutes(vpn: VpnSummary) {

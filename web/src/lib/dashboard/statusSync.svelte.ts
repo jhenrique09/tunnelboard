@@ -34,6 +34,11 @@ export interface StatusPollingEnvironment {
   clearInterval?: (handle: number) => void;
   addVisibilityListener?: (listener: () => void) => void;
   removeVisibilityListener?: (listener: () => void) => void;
+  /**
+   * Called after each newer status revision. The desktop shell queues in-application
+   * actions, such as a notification's route review, behind a revision bump.
+   */
+  onRevision?: () => void | Promise<void>;
 }
 
 /**
@@ -271,6 +276,7 @@ export class StatusSync {
           if (event.revision > revision) {
             revision = event.revision;
             if (!state.statusRefreshSuspended) await this.refreshVpns();
+            await environment.onRevision?.();
           }
         } catch {
           await this.sleep(STATUS_EVENT_RETRY_MS);

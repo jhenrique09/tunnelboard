@@ -1,0 +1,262 @@
+// SPDX-FileCopyrightText: 2026 José Henrique
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import { ApiError } from '#lib/api/transport.ts';
+import type {
+  RouteSyncReview,
+  RouteSyncRow,
+  RouteSyncSaveRequest,
+  RouteSyncSummary,
+  RouteValue
+} from '#lib/api/types.ts';
+import { formatNumber, formatPlural, t } from '#lib/i18n.ts';
+
+/**
+ * The "Update networks from VPN" review, as data. The dialog renders these
+ * sections in impact order and keeps only the operator's selection; what may be
+ * saved is decided here and enforced again by the host, which never lets a save
+ * touch a route added by the operator.
+ */
+
+/** Networks the operator decided on: what to save, and what never to suggest again. */
+export interface ReviewChoices {
+  selected: ReadonlySet<string>;
+  ignore: ReadonlySet<string>;
+}
+
+export interface ManualEntry {
+  route: RouteValue;
+  /** The VPN offers this network or one inside it. */
+  offered: boolean;
+  /** The exact offered network the VPN may manage on request, if any. */
+  manageable: string | null;
+  /** The VPN offers nothing that overlaps it; information only. */
+  unoffered: boolean;
+}
+
+export interface ReviewSections {
+  /** VPN routes the VPN no longer offers; selected for removal by default. */
+  withdrawn: RouteSyncRow[];
+  /** New networks, including those another connection already routes. */
+  added: RouteSyncRow[];
+  /** VPN routes that are still offered; collapsed. */
+  unchanged: RouteSyncRow[];
+  /** Routes added by the operator; read-only, collapsed. */
+  manual: ManualEntry[];
+  /** Networks the operator asked never to be suggested again; restorable. */
+  ignored: string[];
+}
+
+/** Rows a save may change: withdrawn VPN routes and conflict-free new networks. */
+export function isActionableRow(row: RouteSyncRow): boolean {
+  return row.type === 'withdrawn' || row.type === 'new';
+}
+
+/** The host's proposal: withdrawn routes removed, safe new networks added. */
+export function defaultChoices(rows: RouteSyncRow[]): ReviewChoices {
+  return {
+    selected: new Set(rows.filter((row) => isActionableRow(row) && row.selected).map((row) => row.network)),
+    ignore: new Set()
+  };
+}
+
+/**
+ * After a stale save the review is read again. A choice survives where the same
+ * network is still offered as the same kind of row; anything new starts from the
+ * host's proposal.
+ */
+export function mergeChoices(
+  previousRows: RouteSyncRow[],
+  previous: ReviewChoices,
+  nextRows: RouteSyncRow[]
+): ReviewChoices {
+  const before = new Map(previousRows.map((row) => [row.network, row.type]));
+  const selected = new Set<string>();
+  const ignore = new Set<string>();
+  for (const row of nextRows) {
+    const kept = before.get(row.network) === row.type;
+    if (kept && previous.ignore.has(row.network) && isIgnorable(row)) ignore.add(row.network);
+    if (!isActionableRow(row) || ignore.has(row.network)) continue;
+    if (kept ? previous.selected.has(row.network) : row.selected) selected.add(row.network);
+  }
+  return { selected, ignore };
+}
+
+/** Rows "Don't suggest again" applies to. */
+export function isIgnorable(row: RouteSyncRow): boolean {
+  return row.type === 'new' || row.type === 'new_conflict';
+}
+
+/** "Select all" acts on VPN rows only; routes added by the operator are never selectable. */
+export function selectAll(rows: RouteSyncRow[], choices: ReviewChoices): ReviewChoices {
+  return {
+    selected: new Set(
+      rows.filter((row) => isActionableRow(row) && !choices.ignore.has(row.network)).map((row) => row.network)
+    ),
+    ignore: choices.ignore
+  };
+}
+
+export function clearSelection(choices: ReviewChoices): ReviewChoices {
+  return { selected: new Set(), ignore: choices.ignore };
+}
+
+export function toggleSelected(choices: ReviewChoices, network: string, selected: boolean): ReviewChoices {
+  const next = new Set(choices.selected);
+  if (selected) next.add(network);
+  else next.delete(network);
+  return { selected: next, ignore: choices.ignore };
+}
+
+export function toggleIgnored(choices: ReviewChoices, network: string, ignored: boolean): ReviewChoices {
+  const ignore = new Set(choices.ignore);
+  const selected = new Set(choices.selected);
+  if (ignored) {
+    ignore.add(network);
+    selected.delete(network);
+  } else {
+    ignore.delete(network);
+  }
+  return { selected, ignore };
+}
+
+export function reviewSections(review: RouteSyncReview): ReviewSections {
+  const rows = review.rows;
+  const coveredByManual = rows.filter((row) => row.type === 'covered_by_manual');
+  const unoffered = new Set(rows.filter((row) => row.type === 'manual_unoffered').map((row) => row.network));
+  const manual = review.manual_routes.map((route): ManualEntry => {
+    const offeredRows = coveredByManual.filter((row) => row.covered_by === route.value || row.network === route.value);
+    const exact = offeredRows.find((row) => row.manageable && row.network === route.value);
+    return {
+      route,
+      offered: offeredRows.length > 0,
+      manageable: route.kind === 'network' && exact ? exact.network : null,
+      unoffered: unoffered.has(route.value)
+    };
+  });
+  const ignored = [
+    ...rows.filter((row) => row.type === 'ignored').map((row) => row.network),
+    ...review.ignored
+  ];
+  return {
+    withdrawn: rows.filter((row) => row.type === 'withdrawn'),
+    added: rows.filter((row) => row.type === 'new' || row.type === 'new_conflict'),
+    unchanged: rows.filter((row) => row.type === 'vpn_current'),
+    manual,
+    ignored: [...new Set(ignored)]
+  };
+}
+
+/** Routes added by the operator; the summary always states how many are left alone. */
+export function manualRouteCount(review: RouteSyncReview): number {
+  return review.manual_count ?? review.manual_routes.length;
+}
+
+export function selectedCounts(review: RouteSyncReview, choices: ReviewChoices): { add: number; remove: number } {
+  let add = 0;
+  let remove = 0;
+  for (const row of review.rows) {
+    if (!choices.selected.has(row.network)) continue;
+    if (row.type === 'new') add += 1;
+    if (row.type === 'withdrawn') remove += 1;
+  }
+  return { add, remove };
+}
+
+/** "+3 from VPN, −1 from VPN · 5 routes added by you are not changed". */
+export function reviewSummaryLine(review: RouteSyncReview, choices: ReviewChoices): string {
+  const { add, remove } = selectedCounts(review, choices);
+  const changes = [
+    ...(add ? [t('route_sync_summary_add', { count: formatNumber(add) })] : []),
+    ...(remove ? [t('route_sync_summary_remove', { count: formatNumber(remove) })] : [])
+  ];
+  const vpnPart = changes.length ? changes.join(', ') : t('route_sync_summary_no_changes');
+  const manual = manualRouteCount(review);
+  const manualPart = formatPlural(manual, {
+    zero: 'route_sync_summary_manual_none',
+    one: 'route_sync_summary_manual_one',
+    other: 'route_sync_summary_manual_other'
+  }, { count: formatNumber(manual) });
+  return `${vpnPart} · ${manualPart}`;
+}
+
+/** A save needs a ready offer the review was computed from. */
+export function canSaveReview(review: RouteSyncReview | null): boolean {
+  return Boolean(
+    review?.available &&
+    review.expected_fingerprint &&
+    review.expected_revision &&
+    review.summary.status !== 'settling'
+  );
+}
+
+/**
+ * "Mark as reviewed" accepts the offer without changing routes. It is not
+ * available while a withdrawn VPN route is unresolved, so the warning that
+ * traffic to it fails cannot be silenced by accident.
+ */
+export function canMarkReviewed(review: RouteSyncReview | null): boolean {
+  return Boolean(
+    review?.available &&
+    review.expected_fingerprint &&
+    !review.rows.some((row) => row.type === 'withdrawn')
+  );
+}
+
+/** The request a save sends; conflict rows are never added here. */
+export function savePayload(review: RouteSyncReview, choices: ReviewChoices): RouteSyncSaveRequest | null {
+  if (!canSaveReview(review)) return null;
+  const add: string[] = [];
+  const remove: string[] = [];
+  const ignore: string[] = [];
+  for (const row of review.rows) {
+    if (choices.ignore.has(row.network) && isIgnorable(row)) {
+      ignore.push(row.network);
+      continue;
+    }
+    if (!choices.selected.has(row.network)) continue;
+    if (row.type === 'new') add.push(row.network);
+    if (row.type === 'withdrawn') remove.push(row.network);
+  }
+  return {
+    expected_fingerprint: review.expected_fingerprint as string,
+    expected_revision: review.expected_revision as string,
+    add,
+    remove,
+    ignore
+  };
+}
+
+export function isStaleReview(reason: unknown): boolean {
+  return reason instanceof ApiError && reason.body.code === 'error.route_sync_stale';
+}
+
+/** What the review shows instead of rows, or `review` when it lists them. */
+export type OfferStage = 'waiting' | 'timed_out' | 'unsupported' | 'unavailable' | 'full_tunnel' | 'empty' | 'review';
+
+/** How long the wizard waits for the VPN to finish setting up its networks. */
+export const OFFER_WAIT_LIMIT_MS = 30_000;
+export const OFFER_POLL_INTERVAL_MS = 3_000;
+
+/**
+ * Where an offer stands. While the VPN is still installing its networks the
+ * wizard waits up to `OFFER_WAIT_LIMIT_MS`, then offers "Check later". A connection
+ * that has not been observed yet is waited on the same way when `waiting` is
+ * allowed, because a new connection has its first offer only seconds after it
+ * is ready.
+ */
+export function offerStage(
+  summary: RouteSyncSummary | null | undefined,
+  elapsedMs = 0,
+  waiting = false
+): OfferStage {
+  if (summary && !summary.image_supported) return 'unsupported';
+  const pending = !summary || summary.status === 'settling' || summary.status === 'unavailable';
+  if (pending) {
+    if (summary?.status === 'settling' || waiting) return elapsedMs < OFFER_WAIT_LIMIT_MS ? 'waiting' : 'timed_out';
+    return 'unavailable';
+  }
+  if (summary.full_tunnel || summary.status === 'full_tunnel') return 'full_tunnel';
+  if (summary.empty_offer) return 'empty';
+  return 'review';
+}
