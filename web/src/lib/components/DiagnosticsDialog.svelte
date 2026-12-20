@@ -53,6 +53,7 @@
   let shellState = $state<'connecting' | 'open' | 'closed' | 'failed'>('connecting');
   let shell: ShellConnection | null = null;
   let shellConnectionPending = false;
+  let destroyed = false;
   let terminalElement = $state<HTMLDivElement>();
   let terminal: Terminal | null = null;
   let fitAddon: FitAddon | null = null;
@@ -115,6 +116,12 @@
     shellState = 'connecting';
     try {
       const nextShell = await client.openShell(vpn.id);
+      // The dialog can close while the session is still opening; nothing would
+      // ever close a session that arrives after that.
+      if (destroyed) {
+        nextShell.close();
+        return;
+      }
       shell = nextShell;
       nextShell.onData(writeTerminal);
       nextShell.onClose(() => {
@@ -260,6 +267,7 @@
 
   onMount(() => {
     return () => {
+      destroyed = true;
       shell?.close();
       resizeObserver?.disconnect();
       terminal?.dispose();

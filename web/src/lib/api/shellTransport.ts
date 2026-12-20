@@ -41,11 +41,25 @@ export class ShellWebSocketTransport implements ShellTransport {
       if (!hasDataCallback) buffered.push(data);
       else dataCallback(data);
     };
-    socket.onclose = () => closeCallback();
+    let closeReported = false;
+    const reportClose = () => {
+      if (closeReported) return;
+      closeReported = true;
+      closeCallback();
+    };
     await new Promise<void>((resolve, reject) => {
+      const failed = () => reject(new Error(t('diagnostics_shell_failed')));
       socket.onopen = () => resolve();
-      socket.onerror = () => reject(new Error(t('diagnostics_shell_failed')));
+      socket.onerror = failed;
+      socket.onclose = failed;
     });
+    socket.onclose = reportClose;
+    // An error after the socket opened ends the session; without this the terminal
+    // keeps accepting input that is silently dropped.
+    socket.onerror = () => {
+      socket.close();
+      reportClose();
+    };
     return {
       onData: (callback) => {
         dataCallback = callback;
@@ -101,6 +115,10 @@ export class ShellBridgeTransport implements ShellTransport {
     let hasDataCallback = false;
     const buffered: Uint8Array[] = [];
     let closePending = false;
+    let outgoing: Promise<unknown> = Promise.resolve();
+    const enqueue = (send: () => Promise<unknown>) => {
+      outgoing = outgoing.then(() => (closed ? undefined : send())).catch(() => undefined);
+    };
     const poll = async () => {
       while (!closed) {
         try {
@@ -137,8 +155,10 @@ export class ShellBridgeTransport implements ShellTransport {
         closeCallback = callback;
         if (closePending) callback();
       },
-      write: (data) => { void this.desktop.api.shell_write(this.desktop.token, correlation(), session, toBase64(data)); },
-      resize: (rows, columns) => { void this.desktop.api.shell_resize(this.desktop.token, correlation(), session, rows, columns); },
+      // Bridge calls are independent requests; chain them so keystrokes and resizes
+      // reach the session in the order they were typed.
+      write: (data) => { enqueue(() => this.desktop.api.shell_write(this.desktop.token, correlation(), session, toBase64(data))); },
+      resize: (rows, columns) => { enqueue(() => this.desktop.api.shell_resize(this.desktop.token, correlation(), session, rows, columns)); },
       close: () => {
         if (closed) return;
         closed = true;
