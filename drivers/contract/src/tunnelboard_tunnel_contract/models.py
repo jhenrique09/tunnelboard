@@ -383,8 +383,19 @@ class OfferedRoutesDocument:
         if self.count < len(self.networks):
             raise ContractError(f"{label}.count is smaller than the network list")
         if self.truncated:
-            return
-        if self.count != len(self.networks):
+            # Only a list that reached its bound can have been cut, and the order,
+            # overlap, and containment checks below still hold for what remains.
+            networks_cut = (
+                self.count > MAX_OFFERED_NETWORKS
+                and len(self.networks) == MAX_OFFERED_NETWORKS
+            )
+            covered_cut = (
+                self.count == len(self.networks)
+                and len(self.covered) == MAX_OFFERED_NETWORKS
+            )
+            if not (networks_cut or covered_cut):
+                raise ContractError(f"{label}.truncated is set on lists below the limit")
+        elif self.count != len(self.networks):
             raise ContractError(f"{label}.count differs from an untruncated network list")
         # Both lists are sorted, and two networks are either nested or disjoint, so
         # one pass and one bisection per entry decide containment for 512 entries
@@ -415,7 +426,7 @@ class OfferedRoutesDocument:
                 raise ContractError(
                     f"{label}.covered[{offset}] is not contained in an offered network"
                 )
-        if self.state is OfferedRoutesState.READY:
+        if self.state is OfferedRoutesState.READY and not self.truncated:
             expected = offered_routes_fingerprint(
                 (*self.networks, *self.covered), self.pool, self.full_tunnel
             )
@@ -1045,7 +1056,9 @@ class Observation:
                 OfferedRoutesSummary.from_dict(
                     data["offered_routes"], f"{label}.offered_routes"
                 )
-                if data.get("offered_routes") is not None
+                # Absent in older images; a present field must be an object, as
+                # observation-1.json requires, so null is refused like any value.
+                if "offered_routes" in data
                 else None
             ),
             contract_version=_require_version(

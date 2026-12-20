@@ -512,6 +512,33 @@ class DocumentTest(unittest.TestCase):
         self.assertEqual(OfferedRoutesDocument.from_dict(document.to_dict()), document)
 
 
+    def test_the_limit_boundary_and_covered_networks_after_a_cut(self):
+        exact = tuple(
+            ipaddress.ip_network(f"10.{n // 256}.{n % 256}.0/24")
+            for n in range(MAX_OFFERED_NETWORKS)
+        )
+        document = build_document(OfferedRoutesState.READY, classify_routes(exact))
+        self.assertFalse(document.truncated)
+        self.assertEqual(OfferedRoutesDocument.from_dict(document.to_dict()), document)
+
+        # One more network: the cut one takes its covered child with it, so what
+        # remains still checks for containment.
+        over = tuple(
+            ipaddress.ip_network(f"10.{n // 256}.{n % 256}.0/24")
+            for n in range(MAX_OFFERED_NETWORKS + 1)
+        )
+        kept_child = ipaddress.ip_network("10.0.0.128/25")
+        cut_child = ipaddress.ip_network(f"{over[-1].network_address + 128}/25")
+        document = build_document(
+            OfferedRoutesState.READY, classify_routes(over + (kept_child, cut_child))
+        )
+        self.assertTrue(document.truncated)
+        self.assertEqual(document.count, MAX_OFFERED_NETWORKS + 1)
+        self.assertEqual(document.networks, over[:MAX_OFFERED_NETWORKS])
+        self.assertEqual(document.covered, (kept_child,))
+        self.assertEqual(OfferedRoutesDocument.from_dict(document.to_dict()), document)
+
+
 class FakeClock:
     def __init__(self) -> None:
         self.now = 1000.0

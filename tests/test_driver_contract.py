@@ -271,6 +271,7 @@ class ObservationTest(unittest.TestCase):
             {**valid, "state": "settling"},
             {"state": "unavailable", "count": 2, "full_tunnel": False,
              "truncated": False, "sha256": None},
+            None,
         ):
             with self.subTest(bad=bad), self.assertRaises(ContractError):
                 Observation.from_dict(
@@ -474,6 +475,55 @@ class OfferedRoutesDocumentTest(unittest.TestCase):
                     truncated=False,
                 )
             )
+
+
+    def _many(self, total: int) -> list[str]:
+        return [str(ipaddress.ip_network(f"10.{n // 256}.{n % 256}.0/24"))
+                for n in range(total)]
+
+    def test_exactly_the_limit_is_not_truncated_and_one_more_is(self):
+        exact = self._many(MAX_OFFERED_NETWORKS)
+        networks = _networks(*exact)
+        document = OfferedRoutesDocument.from_dict(
+            self.ready(
+                networks=exact,
+                covered=[],
+                pool=[],
+                count=MAX_OFFERED_NETWORKS,
+                sha256=offered_routes_fingerprint(networks, (), False),
+            )
+        )
+        self.assertFalse(document.truncated)
+        # A truncation flag on a list that never reached the limit is a lie.
+        with self.assertRaises(ContractError):
+            OfferedRoutesDocument.from_dict(
+                self.ready(truncated=True)
+            )
+        with self.assertRaises(ContractError):
+            OfferedRoutesDocument.from_dict(
+                self.ready(networks=exact[:-1], covered=[], count=MAX_OFFERED_NETWORKS + 1,
+                           truncated=True, sha256="e" * 64)
+            )
+
+    def test_a_truncated_document_is_still_checked_for_order_and_containment(self):
+        many = self._many(MAX_OFFERED_NETWORKS + 1)
+        base = dict(
+            networks=many[:MAX_OFFERED_NETWORKS],
+            covered=[],
+            count=len(many),
+            truncated=True,
+            sha256="e" * 64,
+        )
+        OfferedRoutesDocument.from_dict(self.ready(**base))
+        nested = ["10.0.0.0/8", *many[1:MAX_OFFERED_NETWORKS]]
+        orphan = {**base, "covered": ["198.51.100.0/24"]}
+        for name, bad in {
+            "nested networks": {**base, "networks": nested},
+            "orphan covered": orphan,
+            "count below the list": {**base, "count": MAX_OFFERED_NETWORKS - 1},
+        }.items():
+            with self.subTest(name), self.assertRaises(ContractError):
+                OfferedRoutesDocument.from_dict(self.ready(**bad))
 
 
 class SchemaTest(unittest.TestCase):

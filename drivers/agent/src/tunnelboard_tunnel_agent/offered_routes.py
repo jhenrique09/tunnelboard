@@ -18,6 +18,7 @@ container only in the `routes --json` document.
 
 from __future__ import annotations
 
+import bisect
 import ipaddress
 import socket
 import struct
@@ -437,6 +438,26 @@ def build_document(
         raise ValueError("a ready offer needs a classification")
     networks = classification.networks
     covered = classification.covered
+    retained = networks[:MAX_OFFERED_NETWORKS]
+    if len(networks) > MAX_OFFERED_NETWORKS:
+        # A covered network is listed only with the network that contains it, so the
+        # document stays checkable for containment after the cut. Both lists are in
+        # canonical order, so those are a prefix of the covered list.
+        starts = [network_sort_key(network) for network in retained]
+        kept: list[Network] = []
+        for network in covered:
+            index = bisect.bisect_right(
+                starts, (network.version, int(network.network_address), 129)
+            ) - 1
+            if index < 0 or not (
+                retained[index].version == network.version
+                and network.subnet_of(retained[index])  # type: ignore[arg-type]
+            ):
+                break
+            kept.append(network)
+        covered_listed = tuple(kept)
+    else:
+        covered_listed = covered
     return OfferedRoutesDocument(
         state=OfferedRoutesState.READY,
         sha256=classification.sha256,
@@ -445,8 +466,8 @@ def build_document(
             len(networks) > MAX_OFFERED_NETWORKS or len(covered) > MAX_OFFERED_NETWORKS
         ),
         count=len(networks),
-        networks=networks[:MAX_OFFERED_NETWORKS],
-        covered=covered[:MAX_OFFERED_NETWORKS],
+        networks=retained,
+        covered=covered_listed[:MAX_OFFERED_NETWORKS],
         pool=classification.pool,
         infrastructure=classification.infrastructure,
     )
