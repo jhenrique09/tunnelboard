@@ -12,7 +12,7 @@
   import type { RouteChangeReview, RouteSyncReview, RouteSyncRow } from '#lib/api/types.ts';
   import { formatDate, formatNumber, formatPlural, t } from '#lib/i18n.ts';
   import { userFacingError } from '#lib/userError.ts';
-  import { dialogFocus } from '#lib/dialogFocus.ts';
+  import { dialogEscape, dialogFocus } from '#lib/dialogFocus.ts';
   import {
     OFFER_POLL_INTERVAL_MS,
     canMarkReviewed,
@@ -209,8 +209,6 @@
   }
 </script>
 
-<svelte:window onkeydown={(event) => !embedded && event.key === 'Escape' && !busy && onclose()} />
-
 {#snippet row(item: RouteSyncRow, kind: 'withdrawn' | 'new')}
   <li class={['sync-row', { ignored: choices.ignore.has(item.network) }]}>
     <label class="check">
@@ -370,7 +368,7 @@
   </div>
 {:else}
   <div class="scrim" role="presentation">
-    <div class="dialog route-sync" role="dialog" {@attach dialogFocus} aria-modal="true" aria-labelledby="route-sync-title">
+    <div class="dialog route-sync" role="dialog" {@attach dialogFocus} {@attach dialogEscape(() => !busy && onclose())} aria-modal="true" aria-labelledby="route-sync-title">
       <header>
         <div>
           <h2 id="route-sync-title">{t('route_sync_title')}</h2>
