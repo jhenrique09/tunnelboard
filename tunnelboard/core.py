@@ -1195,6 +1195,75 @@ def early_tcp_route_rules(settings: Settings) -> list[dict[str, Any]]:
     ]
 
 
+CLASH_API_SECRET_RE = re.compile(r"^[A-Za-z0-9_-]{32,128}$")
+# Emit the secret in the generated configuration. Routing Service releases that
+# do not accept `experimental.clash_api.secret` reject such a configuration, so
+# this is switched on together with the service release that accepts it and
+# authenticates its own selector calls.
+CLASH_API_SECRET_IN_CONFIG = False
+
+
+def clash_api_secret_path(settings: Settings) -> Path:
+    """Where the generated Clash API secret lives, beside the routing runtime."""
+    return settings.source.parent / "data" / "runtime" / "sing-box" / "clash-api-secret"
+
+
+def _read_clash_api_secret(path: Path) -> str | None:
+    if path.is_symlink() or not path.is_file():
+        return None
+    try:
+        value = path.read_text(encoding="ascii").strip()
+    except (OSError, UnicodeError):
+        return None
+    return value if CLASH_API_SECRET_RE.fullmatch(value) else None
+
+
+def clash_api_secret(settings: Settings, *, create: bool = True) -> str | None:
+    """The secret every Clash API client must present (owner decision D7).
+
+    Generated once and kept readable only by the operator, so a local process
+    cannot move a selector through the controller. Returns None when it does not
+    exist yet and ``create`` is false.
+    """
+    path = clash_api_secret_path(settings)
+    existing = _read_clash_api_secret(path)
+    if existing is not None or not create:
+        return existing
+    if path.is_symlink() or (path.exists() and not path.is_file()):
+        raise TunnelBoardError(f"the Clash API secret path is invalid: {path}")
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    value = secrets.token_urlsafe(32)
+    temporary = path.with_name(f".{path.name}.{os.getpid()}-{secrets.token_hex(4)}")
+    descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        with os.fdopen(descriptor, "w", encoding="ascii") as stream:
+            stream.write(value + "\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        if os.name != "nt":
+            os.chmod(temporary, 0o600)
+        try:
+            # Never replace a secret another process wrote in the meantime.
+            os.link(temporary, path)
+        except FileExistsError:
+            pass
+        except OSError:
+            if not path.exists():
+                os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
+    stored = _read_clash_api_secret(path)
+    if stored is None:
+        raise TunnelBoardError(f"the Clash API secret could not be stored: {path}")
+    return stored
+
+
+def clash_api_headers(settings: Settings) -> dict[str, str]:
+    """HTTP headers that authenticate a request to the local Clash API."""
+    secret = clash_api_secret(settings, create=False)
+    return {"Authorization": f"Bearer {secret}"} if secret else {}
+
+
 def build_sing_box_config(
     settings: Settings,
     *,
@@ -1350,6 +1419,8 @@ def build_sing_box_config(
         config = json.loads(rendered)
     except json.JSONDecodeError as error:
         raise TunnelBoardError(f"the sing-box template produced invalid JSON: {error}") from error
+    if CLASH_API_SECRET_IN_CONFIG:
+        config["experimental"]["clash_api"]["secret"] = clash_api_secret(settings)
     if (system or platform.system()) == "Darwin":
         config["inbounds"][0].pop("interface_name", None)
     if transport_exclusions:

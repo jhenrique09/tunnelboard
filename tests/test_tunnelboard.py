@@ -449,6 +449,27 @@ class TunnelBoardTestCase(unittest.TestCase):
         data["sing_box"]["unavailable_page"] = "127.0.0.1:9191"
         self.assertEqual(self.write_config(data).unavailable_page, "127.0.0.1:9191")
 
+    def test_the_clash_api_secret_is_generated_once_private_and_sent_as_a_bearer(self):
+        import os
+        import stat
+
+        settings = self.write_config(base_config([valid_client()]))
+        self.assertEqual(vpn.clash_api_headers(settings), {})
+        self.assertIsNone(vpn.clash_api_secret(settings, create=False))
+        with patch.object(vpn, "CLASH_API_SECRET_IN_CONFIG", True):
+            generated = vpn.build_sing_box_config(settings, system="Linux")
+            again = vpn.build_sing_box_config(settings, system="Linux")
+        secret = generated["experimental"]["clash_api"]["secret"]
+        self.assertRegex(secret, r"^[A-Za-z0-9_-]{32,}$")
+        self.assertEqual(again["experimental"]["clash_api"]["secret"], secret)
+        path = vpn.clash_api_secret_path(settings)
+        if os.name != "nt":
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+        self.assertEqual(
+            vpn.clash_api_headers(settings), {"Authorization": f"Bearer {secret}"}
+        )
+        self.assertNotIn("secret", vpn.build_sing_box_config(settings, system="Linux")["experimental"]["clash_api"])
+
     def test_routes_under_the_reserved_probe_domain_are_rejected(self):
         from tunnelboard.routes import normalize_routes
 
