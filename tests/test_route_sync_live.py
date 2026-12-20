@@ -103,7 +103,8 @@ def _profile_redirects_gateway(paths, client) -> bool | None:
 
 @unittest.skipUnless(_requested_connections(), f"{LIVE_VARIABLE} is not set")
 class RouteSyncLiveTest(unittest.TestCase):
-    maxDiff = None
+    maxDiff = 0
+    longMessage = False  # Never echo route values in a failure.
 
     def setUp(self) -> None:
         from tunnelboard.app_paths import ApplicationPaths
@@ -259,8 +260,9 @@ class RouteSyncLiveTest(unittest.TestCase):
             records_copy.chmod(0o600)
             self.assertEqual(records_copy.read_bytes(), records.read_bytes())
         # Verify the backup is readable before anything changes.
-        self.assertEqual(
-            json.loads(config_copy.read_text(encoding="utf-8")), self._document()
+        self.assertTrue(
+            json.loads(config_copy.read_text(encoding="utf-8")) == self._document(),
+            "the configuration backup differs",
         )
         with sqlite3.connect(database_copy) as connection:
             self.assertEqual(connection.execute("PRAGMA integrity_check").fetchone()[0], "ok")
@@ -290,34 +292,33 @@ class RouteSyncLiveTest(unittest.TestCase):
         self.assertEqual(missing, [], "a requested connection does not exist")
 
         backup = self._backup()
-        original_images = self._backup_images()
-        self.report["images_backed_up"] = len(original_images)
-        build = subprocess.run(
-            [sys.executable, str(ROOT / "tunnelboard.py"), "drivers", "build", "openvpn"],
-            cwd=ROOT,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            check=False,
-        )
-        self.assertEqual(build.returncode, 0, "the openvpn driver image did not build")
-        self.new_openvpn_image = self._image_id("tunnelboard/openvpn:1")
-
         original_revision = self._revision()
         original_states = self._states()
         original_document = self._document()
-        provider = self.app.host_tun_provider_info()
-        routing_active = provider.get("state") == "ready"
+        routing_active = self.app.host_tun_provider_info().get("state") == "ready"
         self.report["backup_verified"] = True
         self.report["routing_active_at_start"] = routing_active
-
-        saved_networks: dict[str, list[str]] = {}
-        for name in self.connections:
-            saved_networks[name] = self._exercise_connection(name, settings)
-
-        self._activation_round(saved_networks, routing_active)
+        self.report["running_at_start"] = sum(original_states.values())
+        original_images = self._backup_images()
+        self.report["images_backed_up"] = len(original_images)
         try:
-            self._restore(original_revision, original_document, original_states, routing_active)
+            try:
+                build = subprocess.run(
+                    [sys.executable, str(ROOT / "tunnelboard.py"), "drivers", "build", "openvpn"],
+                    cwd=ROOT,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    check=False,
+                )
+                self.assertEqual(build.returncode, 0, "the openvpn driver image did not build")
+                self.new_openvpn_image = self._image_id("tunnelboard/openvpn:1")
+                saved_networks: dict[str, list[str]] = {}
+                for name in self.connections:
+                    saved_networks[name] = self._exercise_connection(name, settings)
+                self._activation_round(saved_networks, routing_active)
+            finally:
+                self._restore(original_revision, original_document, original_states, routing_active)
         finally:
             self._restore_images(original_images)
             records = backup / "driver-images.json"
@@ -327,8 +328,8 @@ class RouteSyncLiveTest(unittest.TestCase):
                 target.chmod(0o600)
                 self.assertEqual(target.read_bytes(), records.read_bytes())
                 self.report["image_records_restored"] = True
-        self.report["backup_directory_kept"] = backup.is_dir()
-        print(json.dumps(self.report, indent=2, sort_keys=True))
+            self.report["backup_directory_kept"] = backup.is_dir()
+            print(json.dumps(self.report, indent=2, sort_keys=True))
 
     def _exercise_connection(self, name: str, settings) -> list[str]:
         result: dict[str, object] = {}
@@ -403,7 +404,7 @@ class RouteSyncLiveTest(unittest.TestCase):
                 expected_revision=review["expected_revision"],
                 add=new,
             )
-        self.assertEqual(_manual_routes(self._document()), manual_before)
+        self.assertTrue(_manual_routes(self._document()) == manual_before, "manual routes changed on save")
         result["saved"] = len(new)
         result["manual_unchanged_after_save"] = True
 
@@ -430,9 +431,10 @@ class RouteSyncLiveTest(unittest.TestCase):
             self.assertEqual(
                 set(self.app.route_apply.pending_clients(self.app.config_path)), pending_before
             )
-        self.assertEqual(
-            {key: value for key, value in _manual_routes(self._document()).items() if key != name},
-            {key: value for key, value in manual_before.items() if key != name},
+        self.assertTrue(
+            {key: value for key, value in _manual_routes(self._document()).items() if key != name}
+            == {key: value for key, value in manual_before.items() if key != name},
+            "manual routes of another connection changed",
         )
         result["outcome"] = "ready"
         return list(new)
@@ -452,7 +454,7 @@ class RouteSyncLiveTest(unittest.TestCase):
         installed = load_installed_networks(self.app.config_path)
         for name, networks in saved.items():
             for network in networks:
-                self.assertIn(str(ip_network(network)), installed)
+                self.assertTrue(str(ip_network(network)) in installed, "a saved route is not installed")
         self.report["installed_reflects_new_routes"] = True
         for name in self.connections:
             entry = self.report["connections"][name]
@@ -491,7 +493,7 @@ class RouteSyncLiveTest(unittest.TestCase):
         current = self._revision()
         if current != revision:
             self.app.restore_routing_revision(revision, current)
-        self.assertEqual(_semantic_routes(self._document()), _semantic_routes(document))
+        self.assertTrue(_semantic_routes(self._document()) == _semantic_routes(document), "routes differ from the backup")
         self.report["routes_equal_backup"] = True
         if self.activations:
             record = self._activate()
