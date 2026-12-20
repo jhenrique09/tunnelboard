@@ -14,7 +14,6 @@
   import { userFacingError } from '#lib/userError.ts';
   import { dialogEscape, dialogFocus } from '#lib/dialogFocus.ts';
   import {
-    OFFER_POLL_INTERVAL_MS,
     canMarkReviewed,
     canSaveReview,
     clearSelection,
@@ -25,10 +24,16 @@
     offerStage,
     reviewSections,
     reviewSummaryLine,
+    rowActionLabel,
+    rowCheckboxLabel,
     savePayload,
+    saveThenRefresh,
     selectAll,
+    startOfferWait,
     toggleIgnored,
     toggleSelected,
+    transferConflictToVpn,
+    type OfferWait,
     type ReviewChoices
   } from '#lib/routeSyncReview.ts';
 
@@ -40,7 +45,7 @@
     onclose,
     onsaved,
     onapply,
-    ontransfer,
+    onbusy,
     onresourcesetup
   }: {
     client: TunnelBoardClient;
@@ -54,8 +59,8 @@
     onsaved?: () => void | Promise<void>;
     /** "Apply now" after a save that needs activation. */
     onapply?: (review: RouteChangeReview) => void;
-    /** A conflicting network goes through the route transfer flow instead of a save. */
-    ontransfer?: (row: RouteSyncRow) => void;
+    /** A save or a route change is in flight, so the review must not be replaced. */
+    onbusy?: (busy: boolean) => void;
     onresourcesetup?: () => void;
   } = $props();
 
@@ -65,66 +70,77 @@
   let busy = $state(false);
   let failure = $state('');
   let notice = $state('');
-  let elapsed = $state(0);
+  let timedOut = $state(false);
   let saved = $state(false);
+  let savedWithoutActivation = $state(false);
   let applyReview = $state<RouteChangeReview | null>(null);
+  let transferRow = $state<RouteSyncRow | null>(null);
+  // False once the dialog is gone: a late answer must not close or refresh a
+  // dialog that replaced this one.
   let active = true;
+  let wait: OfferWait | null = null;
+  const blockedHelpId = `route-sync-blocked-${Math.random().toString(36).slice(2)}`;
 
-  const stage = $derived(offerStage(review?.summary, elapsed, waitForOffer));
+  const stage = $derived(offerStage(review?.summary, timedOut ? Number.POSITIVE_INFINITY : 0, waitForOffer));
   const sections = $derived(review ? reviewSections(review) : null);
   const actionableRows = $derived((review?.rows ?? []).filter(isActionableRow));
   const summaryLine = $derived(review ? reviewSummaryLine(review, choices) : '');
   const markReviewedAllowed = $derived(canMarkReviewed(review));
+  const markReviewedBlocked = $derived(Boolean(review?.rows.some((item) => item.type === 'withdrawn')));
   const offerTime = $derived(review?.offer?.observed_at ?? review?.summary.checked_at ?? null);
+
+  $effect(() => {
+    onbusy?.(busy);
+  });
 
   function accept(next: RouteSyncReview, keepChoices: boolean) {
     choices = keepChoices && review ? mergeChoices(review.rows, choices, next.rows) : defaultChoices(next.rows);
     review = next;
+    failure = '';
   }
 
   async function load(keepChoices = false) {
     try {
-      accept(await client.routeSyncReview(connection), keepChoices);
+      const next = await client.routeSyncReview(connection);
+      if (active) accept(next, keepChoices);
     } catch (reason) {
-      failure = userFacingError(reason, t('route_sync_load_failed'));
+      if (active) failure = userFacingError(reason, t('route_sync_load_failed'));
     }
   }
 
-  const sleep = (milliseconds: number) => new Promise((resolve) => setTimeout(resolve, milliseconds));
-
-  // Only the wizard waits: a new connection has its first offer seconds after it is
-  // ready. The explicit check is what reads it; a refused check falls back to the
-  // stored review.
-  async function waitForNetworks() {
-    const started = Date.now();
-    while (active && offerStage(review?.summary, Date.now() - started, true) === 'waiting') {
-      await sleep(OFFER_POLL_INTERVAL_MS);
-      if (!active) return;
-      try {
-        accept(await client.routeSyncCheck(connection), true);
-      } catch {
-        await load(true);
-      }
-      elapsed = Date.now() - started;
-    }
-    elapsed = Date.now() - started;
+  function close() {
+    if (active) onclose();
   }
 
   onMount(async () => {
     await load();
+    if (!active) return;
     loading = false;
-    if (waitForOffer) await waitForNetworks();
+    if (waitForOffer && offerStage(review?.summary, 0, true) === 'waiting') {
+      // Read-only polling: the background observation fetches the offer.
+      wait = startOfferWait({
+        poll: async () => {
+          await load(true);
+          return !active || offerStage(review?.summary, 0, true) !== 'waiting';
+        },
+        ontimeout: () => {
+          if (active) timedOut = true;
+        }
+      });
+    }
   });
 
   onDestroy(() => {
     active = false;
+    wait?.stop();
+    onbusy?.(false);
   });
 
   async function recover(reason: unknown, fallback: string) {
     if (isStaleReview(reason)) {
       notice = t('error_route_sync_stale');
       await load(true);
-    } else {
+    } else if (active) {
       failure = userFacingError(reason, fallback);
     }
   }
@@ -147,19 +163,27 @@
     const payload = savePayload(review, choices);
     if (!payload) return;
     return run(async () => {
-      const result = await client.routeSyncSave(connection, payload);
-      accept(result.review, false);
-      await onsaved?.();
+      const { result, refreshed } = await saveThenRefresh(
+        () => client.routeSyncSave(connection, payload),
+        onsaved
+      );
+      if (!active) return;
+      // Saved: the choices stay as the operator left them, so an unchecked
+      // withdrawn route is not selected for removal again by a second Save.
+      accept(result.review, true);
+      if (!refreshed) notice = t('route_sync_saved_refresh_failed');
       // An origin-only or decline-only save changes nothing sing-box sees.
       if (!result.activation_needed) {
-        onclose();
+        if (refreshed) close();
+        else savedWithoutActivation = true;
         return;
       }
       saved = true;
       try {
-        applyReview = await client.routeChangeReview();
+        const next = await client.routeChangeReview();
+        if (active) applyReview = next;
       } catch (reason) {
-        failure = userFacingError(reason, t('route_review_load_failed'));
+        if (active) failure = userFacingError(reason, t('route_review_load_failed'));
       }
     }, t('route_sync_save_failed'));
   }
@@ -168,9 +192,15 @@
     if (!review?.expected_fingerprint) return;
     const fingerprint = review.expected_fingerprint;
     return run(async () => {
-      accept(await client.routeSyncMarkReviewed(connection, fingerprint), false);
-      await onsaved?.();
-      onclose();
+      const next = await client.routeSyncMarkReviewed(connection, fingerprint);
+      if (!active) return;
+      accept(next, false);
+      try {
+        await onsaved?.();
+      } catch {
+        // The review is marked; the dashboard catches up with the next revision.
+      }
+      close();
     }, t('route_sync_save_failed'));
   }
 
@@ -178,16 +208,34 @@
     if (!review?.expected_revision) return;
     const revision = review.expected_revision;
     return run(async () => {
-      accept(await client.setRouteOrigin(connection, network, origin, revision), true);
+      const next = await client.setRouteOrigin(connection, network, origin, revision);
+      if (!active) return;
+      accept(next, true);
       await onsaved?.();
     }, t('route_origin_failed'));
   }
 
+  function transfer(row: RouteSyncRow) {
+    transferRow = null;
+    return run(async () => {
+      const next = await transferConflictToVpn(client, connection, row.network);
+      if (!active) return;
+      accept(next, true);
+      await onsaved?.();
+    }, t('route_sync_transfer_failed'));
+  }
+
   function restoreIgnored(networks: string[] | null) {
     return run(async () => {
-      accept(await client.routeSyncRestoreIgnored(connection, networks), true);
+      const next = await client.routeSyncRestoreIgnored(connection, networks);
+      if (!active) return;
+      accept(next, true);
       await onsaved?.();
     }, t('route_sync_save_failed'));
+  }
+
+  function reload() {
+    return run(() => load(true), t('route_sync_load_failed'));
   }
 
   function applyLabel(next: RouteChangeReview): string {
@@ -204,7 +252,7 @@
   }
 
   function dismissLabel(): string {
-    if (stage === 'timed_out') return t('route_sync_check_later');
+    if (embedded && (stage === 'timed_out' || stage === 'waiting')) return t('route_sync_check_later');
     return embedded ? t('route_sync_later') : t('common_close');
   }
 </script>
@@ -214,6 +262,7 @@
     <label class="check">
       <input
         type="checkbox"
+        aria-label={rowCheckboxLabel(item)}
         checked={choices.selected.has(item.network)}
         disabled={busy || item.type === 'new_conflict' || choices.ignore.has(item.network)}
         onchange={(event) => (choices = toggleSelected(choices, item.network, event.currentTarget.checked))}
@@ -228,20 +277,33 @@
     </span>
     <span class="row-actions">
       {#if kind === 'withdrawn'}
-        <button disabled={busy} title={t('route_keep_help')} onclick={() => changeOrigin(item.network, 'manual')}>{t('route_keep_action')}</button>
+        <button disabled={busy} title={t('route_keep_help')} aria-label={rowActionLabel('keep', item.network)} onclick={() => changeOrigin(item.network, 'manual')}>{t('route_keep_action')}</button>
       {:else}
-        {#if item.type === 'new_conflict' && ontransfer}
-          <button disabled={busy} onclick={() => ontransfer?.(item)}>{t('route_sync_transfer')}</button>
+        {#if item.type === 'new_conflict' && item.conflict}
+          <button disabled={busy} aria-label={rowActionLabel('transfer', item.network)} onclick={() => (transferRow = item)}>{t('route_sync_transfer')}</button>
         {/if}
-        <button disabled={busy} onclick={() => (choices = toggleIgnored(choices, item.network, !choices.ignore.has(item.network)))}>{choices.ignore.has(item.network) ? t('route_sync_undo') : t('route_sync_dont_suggest')}</button>
+        <button
+          disabled={busy}
+          aria-label={rowActionLabel(choices.ignore.has(item.network) ? 'undo' : 'dont_suggest', item.network)}
+          onclick={() => (choices = toggleIgnored(choices, item.network, !choices.ignore.has(item.network)))}
+        >{choices.ignore.has(item.network) ? t('route_sync_undo') : t('route_sync_dont_suggest')}</button>
       {/if}
     </span>
+    {#if transferRow?.network === item.network && item.conflict}
+      <div class="transfer-confirm" role="group" aria-label={rowActionLabel('transfer', item.network)}>
+        <p>{t('route_sync_transfer_confirm', { network: item.network, owner: item.conflict.owner })}</p>
+        <button class="button secondary" disabled={busy} onclick={() => (transferRow = null)}>{t('common_cancel')}</button>
+        <button class="button" disabled={busy} onclick={() => transfer(item)}>{t('route_sync_transfer_confirm_action')}</button>
+      </div>
+    {/if}
   </li>
 {/snippet}
 
 {#snippet content()}
   {#if loading}
     <p class="state" role="status">{t('route_history_loading')}</p>
+  {:else if savedWithoutActivation}
+    <div class="saved" role="status"><strong>{t('route_sync_saved_done')}</strong></div>
   {:else if saved}
     <div class="saved" role="status">
       <strong>{t('route_sync_saved_title')}</strong>
@@ -263,6 +325,8 @@
       <p class="state waiting" role="status"><span class="spinner" aria-hidden="true"></span>{t('route_sync_waiting')}</p>
     {:else if stage === 'timed_out'}
       <p class="state" role="status">{t('route_sync_timed_out')}</p>
+    {:else if stage === 'settling'}
+      <p class="state settling" role="status">{t('route_sync_settling')} <button class="link-button" disabled={busy} onclick={reload}>{t('route_sync_reload')}</button></p>
     {:else if stage === 'unsupported'}
       <p class="state">{t('route_sync_unsupported')}</p>
     {:else if stage === 'unavailable'}
@@ -305,7 +369,7 @@
               <code>{entry.route.value}</code>
               {#if entry.offered}<small>{t('route_sync_also_offered')}</small>{:else if entry.unoffered}<small>{t('route_sync_not_offered')}</small>{/if}
               {#if entry.manageable}
-                <button disabled={busy || !review.expected_revision} title={t('route_manage_help')} onclick={() => entry.manageable && changeOrigin(entry.manageable, 'vpn')}>{t('route_sync_manage')}</button>
+                <button disabled={busy || !review.expected_revision} title={t('route_manage_help')} aria-label={rowActionLabel('manage', entry.manageable)} onclick={() => entry.manageable && changeOrigin(entry.manageable, 'vpn')}>{t('route_sync_manage')}</button>
               {/if}
             </li>
           {/each}
@@ -319,7 +383,7 @@
         <p class="help">{t('route_sync_ignored_help')}</p>
         <ul class="plain">
           {#each sections.ignored as network (network)}
-            <li><code>{network}</code><button disabled={busy} onclick={() => restoreIgnored([network])}>{t('route_sync_suggest_again')}</button></li>
+            <li><code>{network}</code><button disabled={busy} aria-label={rowActionLabel('suggest_again', network)} onclick={() => restoreIgnored([network])}>{t('route_sync_suggest_again')}</button></li>
           {/each}
         </ul>
         {#if sections.ignored.length > 1}<button class="restore-all" disabled={busy} onclick={() => restoreIgnored(null)}>{t('route_sync_suggest_all_again')}</button>{/if}
@@ -331,9 +395,12 @@
 {/snippet}
 
 {#snippet actions()}
-  {#if saved}
+  {#if savedWithoutActivation}
     <span class="spacer"></span>
-    <button class="button secondary" disabled={busy} onclick={onclose}>{t('route_sync_later')}</button>
+    <button class="button" disabled={busy} onclick={close}>{t('common_close')}</button>
+  {:else if saved}
+    <span class="spacer"></span>
+    <button class="button secondary" disabled={busy} onclick={close}>{t('route_sync_later')}</button>
     {#if applyReview && onapply}
       <button class="button" disabled={busy || !applyReview.provider_ready} onclick={() => applyReview && onapply?.(applyReview)}>{applyLabel(applyReview)}</button>
     {/if}
@@ -343,17 +410,17 @@
       <button class="button secondary bulk" disabled={busy} onclick={() => (choices = clearSelection(choices))}>{t('route_sync_clear')}</button>
     {/if}
     <span class="spacer"></span>
-    {#if stage !== 'waiting' || !embedded}
-      <button class="button secondary" disabled={busy} onclick={onclose}>{dismissLabel()}</button>
-    {/if}
+    <!-- Always present: the wizard's wait must never leave the operator without a way out. -->
+    <button class="button secondary" disabled={busy} onclick={close}>{dismissLabel()}</button>
     {#if (stage === 'full_tunnel' || stage === 'empty') && onresourcesetup}
       <button class="button" disabled={busy} onclick={onresourcesetup}>{t('route_sync_resource_setup')}</button>
     {/if}
     {#if stage === 'review'}
+      {#if markReviewedBlocked}<p class="blocked-help" id={blockedHelpId}>{t('route_sync_mark_reviewed_blocked')}</p>{/if}
       <button
         class="button secondary"
         disabled={busy || !markReviewedAllowed}
-        title={review?.rows.some((item) => item.type === 'withdrawn') ? t('route_sync_mark_reviewed_blocked') : undefined}
+        aria-describedby={markReviewedBlocked ? blockedHelpId : undefined}
         onclick={markReviewed}
       >{t('route_sync_mark_reviewed')}</button>
       <button class="button" disabled={busy || !canSaveReview(review)} onclick={save}>{t('route_sync_save')}</button>
@@ -368,13 +435,13 @@
   </div>
 {:else}
   <div class="scrim" role="presentation">
-    <div class="dialog route-sync" role="dialog" {@attach dialogFocus} {@attach dialogEscape(() => !busy && onclose())} aria-modal="true" aria-labelledby="route-sync-title">
+    <div class="dialog route-sync" role="dialog" {@attach dialogFocus} {@attach dialogEscape(() => !busy && close())} aria-modal="true" aria-labelledby="route-sync-title">
       <header>
         <div>
           <h2 id="route-sync-title">{t('route_sync_title')}</h2>
           <p class="connection">{connection}</p>
         </div>
-        <button class="icon-button" aria-label={t('confirmation_close')} disabled={busy} onclick={onclose}><X size={16} /></button>
+        <button class="icon-button" aria-label={t('confirmation_close')} disabled={busy} onclick={close}><X size={16} /></button>
       </header>
       <div class="body">{@render content()}</div>
       <footer>{@render actions()}</footer>
@@ -429,6 +496,10 @@
   .warning-text { color: var(--warn); }
   .notice { margin: 0; padding: 0.65rem 0.8rem; border-radius: 8px; color: var(--ink2); background: var(--sunk); font-size: 0.8rem; }
   .failure { margin: 0; color: var(--danger); font-size: 0.8rem; }
+  .blocked-help { flex-basis: 100%; order: -1; margin: 0; color: var(--ink2); font-size: 0.76rem; line-height: 1.45; }
+  .transfer-confirm { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; padding: 0.55rem 0.65rem; border-radius: 8px; background: var(--sunk); }
+  .transfer-confirm p { flex-basis: 100%; margin: 0; color: var(--ink2); font-size: 0.78rem; line-height: 1.45; }
+  .link-button { padding: 0; border: 0; color: var(--acc); background: transparent; font-size: inherit; }
   @media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }
   @media (max-width: 640px) { .sync-row { grid-template-columns: 1fr auto; } .chips { grid-column: 1 / -1; grid-row: 2; } }
 </style>

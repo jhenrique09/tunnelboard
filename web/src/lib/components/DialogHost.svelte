@@ -82,20 +82,16 @@
     <RouteSyncReview
       {client}
       connection={dialogs.routeSyncConnection}
-      onclose={() => (dialogs.routeSyncConnection = null)}
+      onclose={() => dialogs.closeRouteSyncReview()}
       onsaved={handlers.routeSaved}
+      onbusy={(busy) => (dialogs.routeSyncBusy = busy)}
       onapply={(review) => {
-        dialogs.routeSyncConnection = null;
+        dialogs.closeRouteSyncReview();
         handlers.applyReviewedRoutes(false, review);
-      }}
-      ontransfer={(row) => {
-        const vpn = routeSyncTarget();
-        dialogs.routeSyncConnection = null;
-        if (vpn) dialogs.openRoutes(vpn, { kind: 'network', value: row.network });
       }}
       onresourcesetup={() => {
         const vpn = routeSyncTarget();
-        dialogs.routeSyncConnection = null;
+        dialogs.closeRouteSyncReview();
         if (vpn) dialogs.resourceSetupVpn = vpn;
       }}
     />
@@ -124,7 +120,7 @@
     onreview={() => {
       const connection = dialogs.selectedVpn?.id;
       dialogs.closeRouteDialog();
-      if (connection) dialogs.openRouteSyncReview(connection);
+      if (connection) dialogs.requestRouteSyncReview(connection);
     }}
   />
 {/if}

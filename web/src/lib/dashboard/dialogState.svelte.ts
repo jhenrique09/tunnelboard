@@ -80,6 +80,10 @@ export class DialogState {
   settingsOpen = $state(false);
   /** The connection whose "Update networks from VPN" review is open. */
   routeSyncConnection = $state<string | null>(null);
+  /** The open review is saving or changing a route; it must not be replaced. */
+  routeSyncBusy = $state(false);
+  /** A review asked for while something was in the way; opened once nothing is. */
+  pendingRouteSyncConnection = $state<string | null>(null);
 
   openRoutes(vpn: VpnSummary, candidate: RouteCandidate | null = null) {
     this.returnToRouteOverlaps = false;
@@ -88,7 +92,64 @@ export class DialogState {
   }
 
   openRouteSyncReview(connection: string) {
+    if (this.routeSyncConnection !== connection) this.routeSyncBusy = false;
     this.routeSyncConnection = connection;
+  }
+
+  closeRouteSyncReview() {
+    this.routeSyncConnection = null;
+    this.routeSyncBusy = false;
+  }
+
+  /**
+   * Whether a review must wait: another dialog is open (a review never stacks
+   * over the wizard or the route dialog), or the open review is busy and must not
+   * be replaced under its own save.
+   */
+  routeSyncReviewBlocked(): boolean {
+    return Boolean(
+      this.selectedVpn ||
+        this.routeOverlapDialogOpen ||
+        this.routeReview ||
+        this.routingHistoryOpen ||
+        this.vpnToRemove ||
+        this.vpnToConfigure ||
+        this.vpnToOrganize ||
+        this.groupManagerOpen ||
+        this.diagnosticsOpen ||
+        this.logVpnName ||
+        this.showServiceLogs ||
+        this.showWizard ||
+        this.resourceSetupVpn ||
+        this.transferMode ||
+        this.confirmation ||
+        this.aboutOpen ||
+        this.settingsOpen ||
+        (this.routeSyncConnection !== null && this.routeSyncBusy)
+    );
+  }
+
+  /**
+   * A review asked for by a notification, the URL hash, or a menu: opened now when
+   * nothing is in the way, otherwise remembered (the latest wins) and opened by
+   * `openPendingRouteSyncReview` once the way is clear.
+   */
+  requestRouteSyncReview(connection: string): boolean {
+    if (this.routeSyncReviewBlocked()) {
+      this.pendingRouteSyncConnection = connection;
+      return false;
+    }
+    this.pendingRouteSyncConnection = null;
+    this.openRouteSyncReview(connection);
+    return true;
+  }
+
+  openPendingRouteSyncReview(): boolean {
+    const pending = this.pendingRouteSyncConnection;
+    if (pending === null || this.routeSyncReviewBlocked()) return false;
+    this.pendingRouteSyncConnection = null;
+    this.openRouteSyncReview(pending);
+    return true;
   }
 
   editOverlappingRoutes(vpn: VpnSummary) {

@@ -72,7 +72,7 @@
         <Menu class="route-updates-menu" variant="toolbar" label={t('workspace_route_updates_label')} title={t('workspace_route_updates', { count: routeUpdates.length })}>
           {#snippet trigger()}<RouteIcon size={15} /> <span>{t('workspace_route_updates', { count: routeUpdates.length })}</span>{/snippet}
           {#each routeUpdates as vpn (vpn.id)}
-            <button class="menu-item" role="menuitem" tabindex="-1" onclick={() => dialogs.openRouteSyncReview(vpn.id)}>
+            <button class="menu-item" role="menuitem" tabindex="-1" onclick={() => dialogs.requestRouteSyncReview(vpn.id)}>
               <span class="update-item"><strong>{vpn.name}</strong><small class={routeUpdateMark(vpn)?.tone}>{routeUpdateMark(vpn)?.label}</small></span>
             </button>
           {/each}

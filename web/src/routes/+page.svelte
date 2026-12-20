@@ -197,7 +197,7 @@
     if (!name) return;
     history.replaceState(history.state, '', `${window.location.pathname}${window.location.search}`);
     dashboard.activeTab = 'connections';
-    dialogs.openRouteSyncReview(name);
+    dialogs.requestRouteSyncReview(name);
   }
 
   async function takeUiActions() {
@@ -205,11 +205,16 @@
       const name = latestRouteReview(routeReviewsFromUiActions(await client.takeUiActions()));
       if (!name) return;
       dashboard.activeTab = 'connections';
-      dialogs.openRouteSyncReview(name);
+      dialogs.requestRouteSyncReview(name);
     } catch {
       // The next status revision asks again; a missed action only means no dialog.
     }
   }
+
+  // A review asked for while another dialog was open waits for it to close.
+  $effect(() => {
+    dialogs.openPendingRouteSyncReview();
+  });
 
   async function vpnCreated(_name: string) {
     // A refresh, not load(): reloading remounts the workspace and refetches the

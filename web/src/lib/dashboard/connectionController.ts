@@ -55,7 +55,7 @@ export class ConnectionController implements ConnectionActions {
   }
 
   reviewRouteUpdates(vpn: VpnSummary) {
-    this.dialogs.openRouteSyncReview(vpn.id);
+    this.dialogs.requestRouteSyncReview(vpn.id);
   }
 
   async checkRouteUpdates(vpn: VpnSummary) {

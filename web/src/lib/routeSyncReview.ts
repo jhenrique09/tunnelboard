@@ -6,10 +6,12 @@ import type {
   RouteSyncReview,
   RouteSyncRow,
   RouteSyncSaveRequest,
+  RouteSyncSaveResult,
   RouteSyncSummary,
   RouteValue,
   VpnSummary
 } from '#lib/api/types.ts';
+import type { TunnelBoardClient } from '#lib/api/client.ts';
 import { formatNumber, formatPlural, t } from '#lib/i18n.ts';
 import { networkKey } from '#lib/routeValidation.ts';
 
@@ -248,8 +250,21 @@ export function offersNetworkImport(vpn: Pick<VpnSummary, 'routes'>): boolean {
   return !vpn.routes.some((route) => route.kind === 'network' || route.kind === 'ip');
 }
 
-/** What the review shows instead of rows, or `review` when it lists them. */
-export type OfferStage = 'waiting' | 'timed_out' | 'unsupported' | 'unavailable' | 'full_tunnel' | 'empty' | 'review';
+/**
+ * What the review shows instead of rows, or `review` when it lists them. Only the
+ * wizard waits (`waiting`, then `timed_out`); a review opened elsewhere while the
+ * VPN is still setting up shows `settling` with a reload action instead of a
+ * spinner that nothing would ever stop.
+ */
+export type OfferStage =
+  | 'waiting'
+  | 'timed_out'
+  | 'settling'
+  | 'unsupported'
+  | 'unavailable'
+  | 'full_tunnel'
+  | 'empty'
+  | 'review';
 
 /** How long the wizard waits for the VPN to finish setting up its networks. */
 export const OFFER_WAIT_LIMIT_MS = 30_000;
@@ -270,10 +285,120 @@ export function offerStage(
   if (summary && !summary.image_supported) return 'unsupported';
   const pending = !summary || summary.status === 'settling' || summary.status === 'unavailable';
   if (pending) {
-    if (summary?.status === 'settling' || waiting) return elapsedMs < OFFER_WAIT_LIMIT_MS ? 'waiting' : 'timed_out';
-    return 'unavailable';
+    if (waiting) return elapsedMs < OFFER_WAIT_LIMIT_MS ? 'waiting' : 'timed_out';
+    return summary?.status === 'settling' ? 'settling' : 'unavailable';
   }
   if (summary.full_tunnel || summary.status === 'full_tunnel') return 'full_tunnel';
   if (summary.empty_offer) return 'empty';
   return 'review';
+}
+
+/**
+ * The wizard's wait for a first offer. Polling reads the stored review only: the
+ * background observation fetches a new offer on its own, and an explicit check
+ * would publish a status change on every poll. The time limit is a timer of its
+ * own, so a poll that never answers cannot keep the wait open, and `stop` clears
+ * everything when the dialog goes away.
+ */
+export interface OfferWait {
+  stop(): void;
+}
+
+export function startOfferWait(options: {
+  poll: () => Promise<boolean>;
+  ontimeout: () => void;
+  interval?: number;
+  limit?: number;
+}): OfferWait {
+  const interval = options.interval ?? OFFER_POLL_INTERVAL_MS;
+  let stopped = false;
+  let pollTimer: ReturnType<typeof setTimeout> | null = null;
+  const limitTimer = setTimeout(() => {
+    if (stopped) return;
+    stopped = true;
+    if (pollTimer !== null) clearTimeout(pollTimer);
+    options.ontimeout();
+  }, options.limit ?? OFFER_WAIT_LIMIT_MS);
+  const schedule = () => {
+    if (stopped) return;
+    pollTimer = setTimeout(async () => {
+      pollTimer = null;
+      if (stopped) return;
+      let done = false;
+      try {
+        done = await options.poll();
+      } catch {
+        done = false;
+      }
+      if (done) {
+        stopped = true;
+        clearTimeout(limitTimer);
+        return;
+      }
+      schedule();
+    }, interval);
+  };
+  schedule();
+  return {
+    stop() {
+      stopped = true;
+      clearTimeout(limitTimer);
+      if (pollTimer !== null) clearTimeout(pollTimer);
+    }
+  };
+}
+
+/**
+ * A save, then the dashboard refresh. Only the save decides success: a refresh
+ * that fails afterwards is reported separately and never makes a saved change
+ * look unsaved, which would invite a second save from a reset selection.
+ */
+export async function saveThenRefresh(
+  save: () => Promise<RouteSyncSaveResult>,
+  refresh?: () => void | Promise<void>
+): Promise<{ result: RouteSyncSaveResult; refreshed: boolean }> {
+  const result = await save();
+  try {
+    await refresh?.();
+    return { result, refreshed: true };
+  } catch {
+    return { result, refreshed: false };
+  }
+}
+
+/**
+ * Accept a conflicting network as a VPN route of this connection: the existing
+ * transfer takes it from the other connection, then the origin change hands it
+ * to the VPN, both through the revision-aware route mutations.
+ */
+export async function transferConflictToVpn(
+  client: Pick<TunnelBoardClient, 'addRoute' | 'routeSyncReview' | 'setRouteOrigin'>,
+  connection: string,
+  network: string
+): Promise<RouteSyncReview> {
+  await client.addRoute(connection, { kind: 'network', value: network, transfer: true });
+  const reviewed = await client.routeSyncReview(connection);
+  if (!reviewed.expected_revision) return reviewed;
+  return client.setRouteOrigin(connection, network, 'vpn', reviewed.expected_revision);
+}
+
+/** The checkbox of a row is named by what saving it does, not by the network alone. */
+export function rowCheckboxLabel(row: RouteSyncRow): string {
+  return row.type === 'withdrawn'
+    ? t('route_sync_row_remove', { network: row.network })
+    : t('route_sync_row_add', { network: row.network });
+}
+
+/** A row action named with its network, so a list of them stays distinguishable. */
+const ROW_ACTION_LABELS = {
+  keep: 'route_sync_row_action_keep',
+  transfer: 'route_sync_row_action_transfer',
+  dont_suggest: 'route_sync_row_action_dont_suggest',
+  undo: 'route_sync_row_action_undo',
+  suggest_again: 'route_sync_row_action_suggest_again',
+  manage: 'route_sync_row_action_manage'
+} as const;
+
+export function rowActionLabel(action: keyof typeof ROW_ACTION_LABELS, network: string): string {
+  return t(ROW_ACTION_LABELS[action], { network });
 }

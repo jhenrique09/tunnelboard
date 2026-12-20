@@ -17,10 +17,15 @@ import {
   offersNetworkImport,
   reviewSections,
   reviewSummaryLine,
+  rowActionLabel,
+  rowCheckboxLabel,
   savePayload,
+  saveThenRefresh,
   selectAll,
+  startOfferWait,
   toggleIgnored,
-  toggleSelected
+  toggleSelected,
+  transferConflictToVpn
 } from './routeSyncReview';
 
 const fingerprint = 'f'.repeat(64);
@@ -235,6 +240,11 @@ describe('offer stage', () => {
     expect(offerStage(summary({ status: 'unavailable' }), 0, false)).toBe('unavailable');
   });
 
+  it('reports a settling offer outside the wizard instead of an unavailable one', () => {
+    expect(offerStage(summary({ status: 'settling' }), 0, false)).toBe('settling');
+    expect(offerStage(summary({ status: 'settling' }), OFFER_WAIT_LIMIT_MS * 2, false)).toBe('settling');
+  });
+
   it('explains a full tunnel, an empty offer, and an image that cannot report networks', () => {
     expect(offerStage(summary({ status: 'full_tunnel', full_tunnel: true }), 0, true)).toBe('full_tunnel');
     expect(offerStage(summary({ status: 'in_sync', empty_offer: true }), 0, true)).toBe('empty');
@@ -261,5 +271,97 @@ describe('wizard networks step', () => {
   it('links a full tunnel and an empty offer to resource setup instead of a review', () => {
     expect(offerStage(summary({ status: 'full_tunnel', full_tunnel: true, empty_offer: false }), 31_000, true)).toBe('full_tunnel');
     expect(offerStage(summary({ status: 'in_sync', empty_offer: true }), 31_000, true)).toBe('empty');
+  });
+});
+
+describe('offer wait', () => {
+  afterEach(() => vi.useRealTimers());
+
+  it('times out on its own timer even while a poll never answers', async () => {
+    vi.useFakeTimers();
+    const poll = vi.fn(() => new Promise<boolean>(() => undefined));
+    const ontimeout = vi.fn();
+    startOfferWait({ poll, ontimeout, interval: 1_000, limit: 5_000 });
+
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(poll).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(4_000);
+
+    expect(ontimeout).toHaveBeenCalledTimes(1);
+    expect(poll).toHaveBeenCalledTimes(1);
+  });
+
+  it('polls until an offer is ready and then stops without timing out', async () => {
+    vi.useFakeTimers();
+    const poll = vi.fn().mockResolvedValueOnce(false).mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(true);
+    const ontimeout = vi.fn();
+    startOfferWait({ poll, ontimeout, interval: 1_000, limit: 10_000 });
+
+    await vi.advanceTimersByTimeAsync(20_000);
+
+    expect(poll).toHaveBeenCalledTimes(3);
+    expect(ontimeout).not.toHaveBeenCalled();
+  });
+
+  it('clears every timer when stopped', async () => {
+    vi.useFakeTimers();
+    const poll = vi.fn(async () => false);
+    const ontimeout = vi.fn();
+    const wait = startOfferWait({ poll, ontimeout, interval: 1_000, limit: 5_000 });
+
+    wait.stop();
+    await vi.advanceTimersByTimeAsync(10_000);
+
+    expect(poll).not.toHaveBeenCalled();
+    expect(ontimeout).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe('saving and transferring', () => {
+  const saved = { review: null, pending_apply: true } as never;
+
+  it('keeps a successful save when the refresh afterwards fails', async () => {
+    const outcome = await saveThenRefresh(async () => saved, async () => {
+      throw new Error('offline');
+    });
+
+    expect(outcome).toEqual({ result: saved, refreshed: false });
+  });
+
+  it('reports a save that fails as a failure, without refreshing', async () => {
+    const refresh = vi.fn();
+    await expect(saveThenRefresh(async () => {
+      throw new Error('rejected');
+    }, refresh)).rejects.toThrow('rejected');
+    expect(refresh).not.toHaveBeenCalled();
+  });
+
+  it('transfers a conflicting network, then hands it to the VPN at the new revision', async () => {
+    const calls: string[] = [];
+    const client = {
+      addRoute: vi.fn(async () => { calls.push('add'); return {}; }),
+      routeSyncReview: vi.fn(async () => { calls.push('review'); return { expected_revision: 'r2' }; }),
+      setRouteOrigin: vi.fn(async () => { calls.push('origin'); return { expected_revision: 'r3' }; })
+    };
+
+    const result = await transferConflictToVpn(client as never, 'customer-a', '10.20.0.0/16');
+
+    expect(calls).toEqual(['add', 'review', 'origin']);
+    expect(client.addRoute).toHaveBeenCalledWith('customer-a', { kind: 'network', value: '10.20.0.0/16', transfer: true });
+    expect(client.setRouteOrigin).toHaveBeenCalledWith('customer-a', '10.20.0.0/16', 'vpn', 'r2');
+    expect(result).toEqual({ expected_revision: 'r3' });
+  });
+});
+
+describe('row labels', () => {
+  it('names checkboxes by what saving does and actions by their network', () => {
+    english();
+    applyLocale('en');
+
+    expect(rowCheckboxLabel(row('10.20.0.0/16', 'new'))).toBe('Add 10.20.0.0/16 as a route from the VPN');
+    expect(rowCheckboxLabel(row('10.30.0.0/16', 'withdrawn'))).toBe('Remove 10.30.0.0/16, which the VPN no longer offers');
+    expect(rowActionLabel('keep', '10.40.0.0/16')).toBe('Keep this route: 10.40.0.0/16');
+    expect(rowActionLabel('transfer', '10.40.0.0/16')).toBe('Move to this connection: 10.40.0.0/16');
   });
 });
