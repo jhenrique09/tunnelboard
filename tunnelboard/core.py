@@ -2924,6 +2924,10 @@ def build_parser() -> argparse.ArgumentParser:
     cancel_parser.add_argument("client")
     cancel_parser.add_argument("challenge")
 
+    from .route_sync_cli import add_parsers as add_route_parsers
+
+    add_route_parsers(subparsers, _cli_text)
+
     shell_parser = subparsers.add_parser("shell", help=_cli_text("cli.shell_help"))
     shell_parser.add_argument("client")
     test_parser = subparsers.add_parser("test", help=_cli_text("cli.test_help"))
@@ -2974,6 +2978,10 @@ def main(arguments: Sequence[str] | None = None) -> int:
                 command_auth_submit(settings, options.client, options.challenge)
             else:
                 command_auth_cancel(settings, options.client, options.challenge)
+        elif options.command == "routes":
+            from .route_sync_cli import run as run_routes
+
+            run_routes(settings, options)
         elif options.command == "shell":
             command_shell(settings, options.client)
         elif options.command == "test":
