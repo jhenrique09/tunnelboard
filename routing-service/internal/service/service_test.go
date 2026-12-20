@@ -686,3 +686,55 @@ func TestThePageListensBeforeSingBoxStarts(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+type blockingRunner struct {
+	shutdownRunner
+	release chan struct{}
+	checked chan struct{}
+}
+
+func (runner *blockingRunner) Check(context.Context, string) error {
+	close(runner.checked)
+	<-runner.release
+	return nil
+}
+
+func TestStatusAnswersWhileAnApplyIsRunning(t *testing.T) {
+	directory := t.TempDir()
+	raw, err := os.ReadFile(filepath.Join("..", "..", "testdata", "conformance", "accepted", "generated-linux.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner := &blockingRunner{shutdownRunner: shutdownRunner{child: &shutdownChild{}}, release: make(chan struct{}), checked: make(chan struct{})}
+	manager := supervisor.New(runner, filepath.Join(directory, "config.json"), directory, filepath.Join(directory, "child.log"), time.Second)
+	engine := New(Paths{Config: filepath.Join(directory, "config.json"), State: filepath.Join(directory, "state.json"), UnavailablePage: filepath.Join(directory, "page")}, manager, &fakeResolver{}, "owner")
+	engine.Status()
+	applied := make(chan error, 1)
+	go func() {
+		_, err := engine.Apply(context.Background(), raw)
+		applied <- err
+	}()
+	<-runner.checked
+	answered := make(chan Status, 1)
+	go func() { answered <- engine.Status() }()
+	select {
+	case status := <-answered:
+		if !status.OperationInProgress || status.DaemonState != "ready" {
+			t.Fatalf("unexpected status during apply: %#v", status)
+		}
+	case <-time.After(time.Second):
+		close(runner.release)
+		<-applied
+		t.Fatal("status waited for the apply")
+	}
+	close(runner.release)
+	if err := <-applied; err != nil {
+		t.Fatal(err)
+	}
+	if status := engine.Status(); status.OperationInProgress || status.RoutingState != "active" {
+		t.Fatalf("unexpected status after apply: %#v", status)
+	}
+	if _, err := engine.Stop(); err != nil {
+		t.Fatal(err)
+	}
+}

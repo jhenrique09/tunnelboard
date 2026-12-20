@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jhenrique09/tunnelboard/routing-service/internal/buildinfo"
@@ -70,6 +71,12 @@ type Engine struct {
 	owner      string
 	page       *unavailable.Manager
 
+	// operations counts Apply and Stop calls in progress or waiting for the
+	// mutex; status answers from cachedStatus while it is non-zero instead of
+	// waiting behind a long activation.
+	operations   atomic.Int32
+	cachedStatus atomic.Pointer[Status]
+
 	mutex   sync.Mutex
 	current state.RoutingState
 	// running is the metadata of the configuration sing-box runs now, so the
@@ -95,6 +102,9 @@ type Status struct {
 	LastError           string `json:"last_error,omitempty"`
 	PID                 int    `json:"pid,omitempty"`
 	UnavailablePage     string `json:"unavailable_page_state"`
+	// OperationInProgress marks a status answered from the last snapshot while
+	// an apply or stop is running; the application waits for its result.
+	OperationInProgress bool `json:"operation_in_progress,omitempty"`
 }
 
 func New(paths Paths, manager *supervisor.Manager, resolver Resolver, owner string) *Engine {
@@ -218,9 +228,19 @@ func (engine *Engine) Handle(ctx context.Context, request protocol.Request) prot
 	}
 }
 
-func (engine *Engine) Apply(ctx context.Context, raw []byte) (Status, error) {
+// beginOperation marks a state-changing operation before it waits for the
+// engine mutex, so status never queues behind it.
+func (engine *Engine) beginOperation() func() {
+	engine.operations.Add(1)
 	engine.mutex.Lock()
-	defer engine.mutex.Unlock()
+	return func() {
+		engine.mutex.Unlock()
+		engine.operations.Add(-1)
+	}
+}
+
+func (engine *Engine) Apply(ctx context.Context, raw []byte) (Status, error) {
+	defer engine.beginOperation()()
 	metadata, err := serviceconfig.Validate(raw)
 	if err != nil {
 		return Status{}, err
@@ -316,8 +336,7 @@ func (engine *Engine) Apply(ctx context.Context, raw []byte) (Status, error) {
 }
 
 func (engine *Engine) Stop() (Status, error) {
-	engine.mutex.Lock()
-	defer engine.mutex.Unlock()
+	defer engine.beginOperation()()
 	stopError, resolverError := engine.stopRouting(false)
 	engine.current.Enabled = false
 	engine.current.LastExitCategory = ""
@@ -350,6 +369,14 @@ func (engine *Engine) Shutdown() error {
 }
 
 func (engine *Engine) Status() Status {
+	if engine.operations.Load() > 0 {
+		status := Status{InstallationState: "ready", DaemonState: "ready", RoutingState: "inactive", SingBoxState: "stopped", ResolverState: "inactive", UnavailablePage: "inactive"}
+		if cached := engine.cachedStatus.Load(); cached != nil {
+			status = *cached
+		}
+		status.OperationInProgress = true
+		return status
+	}
 	engine.mutex.Lock()
 	defer engine.mutex.Unlock()
 	return engine.statusLocked()
@@ -417,6 +444,8 @@ func (engine *Engine) statusLocked() Status {
 		status.LastExitCategory = "sing_box_exit"
 		status.LastError = "The supervised sing-box process exited unexpectedly. Review routing-service logs and apply routes again."
 	}
+	cached := status
+	engine.cachedStatus.Store(&cached)
 	return status
 }
 

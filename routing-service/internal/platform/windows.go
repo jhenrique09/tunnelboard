@@ -925,7 +925,14 @@ func handlePipeClient(ctx context.Context, pipe windows.Handle, owner string, se
 		_ = windows.FlushFileBuffers(pipe)
 		return
 	}
-	request, readErr := protocol.Read(file)
+	// A synchronous pipe read has no deadline; cancel it so an idle client
+	// cannot hold a slot or keep the service from stopping.
+	request, readErr := readBounded(requestReadTimeout, func() (protocol.Request, error) {
+		return protocol.Read(file)
+	}, func() {
+		_ = windows.CancelIoEx(pipe, nil)
+		_ = windows.DisconnectNamedPipe(pipe)
+	})
 	if readErr != nil {
 		_ = protocol.Write(file, protocol.Failure("invalid_request", "the routing service request is invalid", "Retry with a compatible TunnelBoard build."))
 	} else {
