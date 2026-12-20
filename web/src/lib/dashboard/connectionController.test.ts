@@ -31,7 +31,7 @@ describe('favorite service saving', () => {
   it('reports a rejected save to the dialog instead of closing it', async () => {
     const { actions, dashboard, refreshVpns } = controller({
       addFavoriteService: vi.fn(async () => {
-        throw new ApiError(400, { code: 'error.validation', message: 'rejected' });
+        throw new ApiError(400, { code: 'error.validation' });
       })
     });
 
@@ -44,7 +44,7 @@ describe('favorite service saving', () => {
 
   it('resolves to null once the service is saved', async () => {
     const addFavoriteService = vi.fn(async () => ({}));
-    const { actions, refreshVpns } = controller({ addFavoriteService } as Partial<TunnelBoardClient>);
+    const { actions, refreshVpns } = controller({ addFavoriteService } as unknown as Partial<TunnelBoardClient>);
 
     expect(await actions.saveService(vpn, null, input)).toBeNull();
     expect(addFavoriteService).toHaveBeenCalledWith('customer-a', input);
