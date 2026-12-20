@@ -10,6 +10,7 @@ versioned wire format: changing a field is a contract change for every image.
 
 from __future__ import annotations
 
+import bisect
 import hashlib
 import ipaddress
 import json
@@ -377,22 +378,31 @@ class OfferedRoutesDocument:
             return
         if self.count != len(self.networks):
             raise ContractError(f"{label}.count differs from an untruncated network list")
+        # Both lists are sorted, and two networks are either nested or disjoint, so
+        # one pass and one bisection per entry decide containment for 512 entries
+        # without a quadratic scan.
+        previous: Network | None = None
         for offset, network in enumerate(self.networks):
-            if any(
-                network != other
-                and network.version == other.version
-                and network.subnet_of(other)  # type: ignore[arg-type]
-                for other in self.networks
+            if (
+                previous is not None
+                and previous.version == network.version
+                and network.network_address <= previous.broadcast_address  # type: ignore[operator]
             ):
                 raise ContractError(
                     f"{label}.networks[{offset}] is contained in another network"
                 )
+            previous = network
+        starts = [network_sort_key(network) for network in self.networks]
         for offset, network in enumerate(self.covered):
-            if not any(
-                network != other
-                and network.version == other.version
-                and network.subnet_of(other)  # type: ignore[arg-type]
-                for other in self.networks
+            index = bisect.bisect_right(
+                starts, (network.version, int(network.network_address), 129)
+            ) - 1
+            container = self.networks[index] if index >= 0 else None
+            if (
+                container is None
+                or container == network
+                or container.version != network.version
+                or not network.subnet_of(container)  # type: ignore[arg-type]
             ):
                 raise ContractError(
                     f"{label}.covered[{offset}] is not contained in an offered network"
