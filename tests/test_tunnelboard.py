@@ -612,6 +612,17 @@ class TunnelBoardTestCase(unittest.TestCase):
 
         self.assertEqual(generated["inbounds"][0]["interface_name"], "tunnelboard0")
 
+    def test_tun_completes_tcp_handshakes_only_after_the_outbound_connects(self):
+        # The system and mixed stacks let the host kernel accept every SYN before
+        # the SOCKS5 CONNECT runs, so a closed remote port looks open. gVisor
+        # holds the SYN until the outbound succeeds and answers a failure with RST.
+        settings = self.write_config(base_config())
+
+        for system in ("Darwin", "Linux", "Windows"):
+            with self.subTest(system=system):
+                generated = vpn.build_sing_box_config(settings, system=system)
+                self.assertEqual(generated["inbounds"][0]["stack"], "gvisor")
+
     def test_local_ip_alias_uses_fakeip_then_overrides_the_socks_destination(self):
         client = valid_client()
         client["internal_dns"] = None

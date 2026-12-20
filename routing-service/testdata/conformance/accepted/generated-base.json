@@ -9,7 +9,7 @@
     "cache_file": {"enabled": true, "path": "cache.db", "store_fakeip": true},
     "clash_api": {"external_controller": "127.0.0.1:9090"}
   },
-  "inbounds": [{"address": ["172.19.0.1/30"], "auto_route": true, "mtu": 1500, "stack": "mixed", "strict_route": true, "tag": "tun-in", "type": "tun"}],
+  "inbounds": [{"address": ["172.19.0.1/30"], "auto_route": true, "mtu": 1500, "stack": "gvisor", "strict_route": true, "tag": "tun-in", "type": "tun"}],
   "log": {"level": "info", "timestamp": true},
   "outbounds": [{"tag": "direct", "type": "direct"}],
   "route": {
