@@ -187,6 +187,7 @@ class ContainerServiceTestCase(unittest.TestCase):
             service.start(settings, client)
             rendered = compose.read_text()
             self.assertIn("container_name: tunnelboard-alpha", rendered)
+            self.assertIn("pull_policy: never", rendered)
             self.assertIn("127.0.0.1:1081:1080/tcp", rendered)
             resolver = compose.parent / "resolv.conf"
             resolver.write_text("nameserver 10.20.0.10\n", encoding="utf-8")
@@ -216,9 +217,11 @@ class ContainerServiceTestCase(unittest.TestCase):
 
             self.assertEqual(prepared, ["alpha", "alpha"])
             self.assertEqual(
-                runner.calls[-1][-4:],
-                ["up", "--detach", "--remove-orphans", "--force-recreate"],
+                runner.calls[-1][-6:],
+                ["up", "--detach", "--remove-orphans", "--force-recreate", "--pull", "never"],
             )
+            starts = [call for call in runner.calls if "up" in call]
+            self.assertTrue(all(call[-2:] == ["--pull", "never"] for call in starts))
 
     def test_removing_a_container_that_is_gone_is_not_a_failure(self):
         # Removal is what an operator reaches for when something is wrong, so a

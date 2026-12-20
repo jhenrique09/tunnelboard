@@ -449,6 +449,39 @@ class TunnelBoardTestCase(unittest.TestCase):
         data["sing_box"]["unavailable_page"] = "127.0.0.1:9191"
         self.assertEqual(self.write_config(data).unavailable_page, "127.0.0.1:9191")
 
+    def test_cli_up_uses_the_application_start_path_and_keeps_running_runtimes(self):
+        settings = self.write_config(base_config([valid_client()]))
+        calls = []
+
+        class Containers:
+            def start(self, _settings, client):
+                calls.append(("start", client.name))
+
+        with (
+            patch.object(vpn, "running_client_names", return_value=("acme",)),
+            patch.object(
+                vpn, "generate",
+                side_effect=lambda *_a, **options: calls.append(("generate", options)) or [],
+            ),
+            patch("tunnelboard.build.ensure_image", side_effect=lambda _s, client, **_o: calls.append(("image", client.name))),
+            patch("tunnelboard.containers.ContainerService", return_value=Containers()),
+            patch.object(vpn, "complete_sign_in"),
+        ):
+            vpn.command_up(settings, ["acme"])
+
+        self.assertEqual(calls[0][0], "generate")
+        self.assertEqual(calls[0][1]["preserve_runtime"], ("acme",))
+        self.assertEqual(calls[1:], [("image", "acme"), ("start", "acme")])
+
+    def test_cli_gen_preserves_running_connections(self):
+        settings = self.write_config(base_config([valid_client()]))
+        with (
+            patch.object(vpn, "running_client_names", return_value=("acme",)),
+            patch.object(vpn, "generate", return_value=[]) as generate,
+        ):
+            vpn.command_gen(settings, True)
+        self.assertEqual(generate.call_args.kwargs["preserve_runtime"], ("acme",))
+
     def test_every_domain_rule_precedes_every_cidr_rule_across_clients(self):
         network_owner = valid_client("alpha", 1)
         network_owner["routes"] = [{"type": "network", "value": "10.30.0.0/16"}]

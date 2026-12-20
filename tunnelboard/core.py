@@ -2158,18 +2158,42 @@ def run_compose(settings: Settings, client: Client, action: str) -> None:
     arguments = settings_runtime(settings).compose_command(
         f"tunnelboard-{client.name}", compose
     )
-    if action == "up":
-        prepare_openvpn_runtime_profile(settings, client)
-        arguments.extend(["up", "--detach", "--remove-orphans"])
-    elif action == "down":
+    if action == "down":
         arguments.extend(["down", "--remove-orphans"])
     else:
         raise TunnelBoardError(f"unsupported Compose action: {action}")
     run_process(arguments)
 
 
+def running_client_names(settings: Settings) -> tuple[str, ...]:
+    """Connections whose container is up, so generation leaves their runtime alone.
+
+    A connection whose state cannot be read is treated as running: regenerating
+    the files a live container mounts is the harm this prevents. A runtime that is
+    not available runs nothing.
+    """
+    from .containers import ContainerService
+    from .runtime import RuntimeUnavailableError
+
+    containers = ContainerService()
+    names: list[str] = []
+    for client in settings.clients:
+        try:
+            if containers.is_running(settings, client):
+                names.append(client.name)
+        except RuntimeUnavailableError:
+            return ()
+        except (OSError, TunnelBoardError):
+            names.append(client.name)
+    return tuple(names)
+
+
 def command_gen(settings: Settings, skip_host_checks: bool) -> None:
-    warnings = generate(settings, skip_host_checks=skip_host_checks)
+    warnings = generate(
+        settings,
+        skip_host_checks=skip_host_checks,
+        preserve_runtime=running_client_names(settings),
+    )
     print(_cli_text("cli.generated", path=str(settings.source.parent / "generated")))
     if skip_host_checks:
         print(_cli_text("cli.host_checks_skipped"))
@@ -2178,13 +2202,28 @@ def command_gen(settings: Settings, skip_host_checks: bool) -> None:
 
 
 def command_up(settings: Settings, names: Sequence[str]) -> None:
+    """Start connections through the same path as the application.
+
+    The image is built or verified first, the runtime configuration (including
+    the endpoints the kill switch needs) is prepared, and Compose never pulls.
+    Connections already running keep the runtime files their containers mount.
+    """
+    from .build import ensure_image
+    from .containers import ContainerService
+
     clients = selected_clients(settings, names)
-    warnings = generate(settings, skip_host_checks=False)
+    warnings = generate(
+        settings,
+        skip_host_checks=False,
+        preserve_runtime=running_client_names(settings),
+    )
     for warning in warnings:
         print(_cli_warning(warning), file=sys.stderr)
+    containers = ContainerService()
     for client in clients:
         print(_cli_text("cli.connection_starting", name=client.name))
-        run_compose(settings, client, "up")
+        ensure_image(settings, client, paths=DEFAULT_PATHS)
+        containers.start(settings, client)
         complete_sign_in(settings, client)
 
 

@@ -174,6 +174,21 @@ class RuntimeAdapter:
             str(compose_file),
         ]
 
+    def compose_up_arguments(self, *, recreate: bool = False) -> list[str]:
+        """The `compose up` arguments that never pull a driver image.
+
+        Driver images are built or imported locally and never pulled. The Compose
+        file also carries `pull_policy: never`; Docker Compose is told again on
+        the command line so a registry is never consulted even if the file was
+        edited. Podman's Compose provider varies, so it relies on the file.
+        """
+        arguments = ["up", "--detach", "--remove-orphans"]
+        if recreate:
+            arguments.append("--force-recreate")
+        if self.kind == "docker":
+            arguments.extend(["--pull", "never"])
+        return arguments
+
     def inspect_command(self, container: str) -> list[str]:
         """Read state, image identity and labels in one call.
 

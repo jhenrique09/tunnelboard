@@ -3,6 +3,8 @@ name: tunnelboard-$client_name
 services:
   tunnel:
     image: $driver_image
+    # Driver images are built or imported locally and never pulled.
+    pull_policy: never
     container_name: tunnelboard-$client_name
     hostname: $container_hostname
     environment:

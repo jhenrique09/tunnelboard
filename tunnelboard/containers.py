@@ -466,7 +466,9 @@ class ContainerService:
         self._invalidate_socks_probe(client)
         self._require_trusted_image(settings, client)
         self.profile_preparer(settings, client)
-        self._compose_action(settings, client, ["up", "--detach", "--remove-orphans"])
+        self._compose_action(
+            settings, client, lambda runtime: runtime.compose_up_arguments()
+        )
 
     def stop(self, settings: Settings, client: Client) -> None:
         self.invalidate_runtime_cache()
@@ -484,11 +486,14 @@ class ContainerService:
         self._compose_action(
             settings,
             client,
-            ["up", "--detach", "--remove-orphans", "--force-recreate"],
+            lambda runtime: runtime.compose_up_arguments(recreate=True),
         )
 
     def _compose_command(
-        self, settings: Settings, client: Client, action: list[str]
+        self,
+        settings: Settings,
+        client: Client,
+        action: Sequence[str] | Callable[[RuntimeAdapter], Sequence[str]],
     ) -> list[str]:
         """Render the Compose file, then the command that acts on it.
 
@@ -499,11 +504,14 @@ class ContainerService:
         command = runtime.compose_command(
             f"tunnelboard-{client.name}", write_client_compose(settings, client)
         )
-        command.extend(action)
+        command.extend(action(runtime) if callable(action) else action)
         return command
 
     def _compose_action(
-        self, settings: Settings, client: Client, action: list[str]
+        self,
+        settings: Settings,
+        client: Client,
+        action: Sequence[str] | Callable[[RuntimeAdapter], Sequence[str]],
     ) -> None:
         result = self.runner(self._compose_command(settings, client, action))
         if result.returncode != 0:
