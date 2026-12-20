@@ -22,6 +22,7 @@ from tunnelboard.operations import OperationExecutor, OperationStore
 from tunnelboard.prerequisites import CheckResult, PrerequisiteReport
 from tunnelboard.preferences import ApplicationPreferences, PreferenceService
 from tunnelboard.runtime import RuntimeFailure, RuntimeUnavailableError
+from tunnelboard.unavailable_page import UnavailablePageTrustDeclined
 
 
 def empty_configuration():
@@ -730,18 +731,32 @@ class TunnelBoardApplicationTestCase(unittest.TestCase):
         class Trust:
             supported = True
 
-            def __init__(self, trusted=False, refuse=False):
+            def __init__(self, trusted=False, refuse=False, ready=True, declined=False, fail=False):
                 self.state = trusted
                 self.refuse = refuse
+                self.ready = ready
+                self.declined_before = declined
+                self.fail = fail
                 self.installs = 0
+                self.probes = 0
+
+            def wait_until_available(self, _settings):
+                return self.ready
+
+            def declined(self, _settings):
+                return self.declined_before
 
             def trusted(self, _settings, *, refresh=False):
+                self.probes += 1
                 return self.state
 
             def install(self, _settings):
                 self.installs += 1
+                if self.fail:
+                    raise TunnelBoardError("the routing service did not create the certificate")
                 if self.refuse:
-                    raise TunnelBoardError("the certificate was not trusted")
+                    self.declined_before = True
+                    raise UnavailablePageTrustDeclined("the certificate was not trusted")
                 self.state = True
 
         publisher = SimpleNamespace(resets=0)
@@ -781,6 +796,30 @@ class TunnelBoardApplicationTestCase(unittest.TestCase):
             application._trust_unavailable_page_after_service_install(settings, update),
             "declined",
             "a cancelled macOS prompt must not fail the service setup",
+        )
+
+        trust = Trust(refuse=True)
+        application.unavailable_trust = trust
+        application._trust_unavailable_page_after_service_install(settings, update)
+        self.assertEqual(
+            application._trust_unavailable_page_after_service_install(settings, update),
+            "declined",
+        )
+        self.assertEqual(trust.installs, 1, "a remembered decline must not prompt again")
+
+        application.unavailable_trust = Trust(ready=False)
+        self.assertEqual(
+            application._trust_unavailable_page_after_service_install(settings, update),
+            "unavailable",
+            "a service that never answered was not declined",
+        )
+        self.assertEqual(application.unavailable_trust.probes, 0)
+        self.assertEqual(application.unavailable_trust.installs, 0)
+
+        application.unavailable_trust = Trust(fail=True)
+        self.assertEqual(
+            application._trust_unavailable_page_after_service_install(settings, update),
+            "failed",
         )
 
         application.unavailable_trust = SimpleNamespace(supported=False)

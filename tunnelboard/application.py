@@ -94,7 +94,13 @@ from .routing_service import (
     RoutingServiceRequestError,
     routing_service_config_sha256,
 )
-from .unavailable_page import ParkingTracker, UnavailablePagePublisher, UnavailablePageTrust, lease_document
+from .unavailable_page import (
+    ParkingTracker,
+    UnavailablePagePublisher,
+    UnavailablePageTrust,
+    UnavailablePageTrustDeclined,
+    lease_document,
+)
 from .runtime import (
     ContainerRuntimeUnavailableError,
     RuntimeUnavailableError,
@@ -754,6 +760,9 @@ class TunnelBoardApplication:
             if self.unavailable_trust is None:
                 raise TunnelBoardError("the routing service is not available")
             result = self.unavailable_trust.remove(settings)
+            # Removing trust from Settings is a decline: a later service update
+            # must not ask again.
+            self.unavailable_trust.remember_decline(settings, True)
             if self.unavailable_page is not None:
                 self.unavailable_page.reset()
             return result
@@ -2262,12 +2271,21 @@ class TunnelBoardApplication:
         try:
             if not self.preferences.read().unavailable_page:
                 return "disabled"
+            # The service was just (re)started; probing before it listens would
+            # read as "not trusted" and skip or misreport the prompt.
+            if not trust.wait_until_available(settings):
+                return "unavailable"
             if trust.trusted(settings, refresh=True):
                 return "trusted"
+            if trust.declined(settings):
+                # The operator said no before: only Settings asks again.
+                return "declined"
             update("trusting_certificate", "operation.unavailable_page.trusting")
             trust.install(settings)
-        except (TunnelBoardError, OSError, subprocess.SubprocessError):
+        except UnavailablePageTrustDeclined:
             return "declined"
+        except (TunnelBoardError, OSError, subprocess.SubprocessError, ValueError):
+            return "failed"
         finally:
             if self.unavailable_page is not None:
                 self.unavailable_page.reset()

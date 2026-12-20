@@ -37,6 +37,9 @@ LEASE_RETRY_SECONDS = 5.0
 # A service older than this application cannot take a lease at all.
 UNAVAILABLE_RETRY_SECONDS = 30.0
 TRUST_CACHE_SECONDS = 300.0
+# A freshly installed service needs a moment before its socket accepts requests.
+SERVICE_READY_TIMEOUT_SECONDS = 20.0
+SERVICE_READY_INTERVAL_SECONDS = 0.5
 SECURITY = "/usr/bin/security"
 # The subject the routing service gives its authority (authority.go).
 AUTHORITY_COMMON_NAME = "TunnelBoard Local Unavailable Page"
@@ -446,6 +449,10 @@ def _run(arguments: Sequence[str], **options: Any) -> subprocess.CompletedProces
     )
 
 
+class UnavailablePageTrustDeclined(TunnelBoardError):
+    """The operator cancelled or refused the macOS trust confirmation."""
+
+
 class UnavailablePageTrust:
     """Trust the service's authority for SSL in the user's login keychain (macOS).
 
@@ -462,12 +469,14 @@ class UnavailablePageTrust:
         system: str | None = None,
         runner: Runner = _run,
         clock: Callable[[], float] = time.monotonic,
+        sleep: Callable[[float], None] = time.sleep,
         temporary_root: Path | None = None,
     ) -> None:
         self.client_factory = client_factory
         self.system = system or platform.system()
         self.runner = runner
         self.clock = clock
+        self.sleep = sleep
         self.temporary_root = temporary_root
         self._lock = threading.Lock()
         self._cached: tuple[float, bool] | None = None
@@ -494,6 +503,54 @@ class UnavailablePageTrust:
     @staticmethod
     def _record_path(settings: Any) -> Path:
         return Path(settings.source).parent / "data/runtime/unavailable-page/trusted-authority.pem"
+
+    @staticmethod
+    def _decline_path(settings: Any) -> Path:
+        return Path(settings.source).parent / "data/runtime/unavailable-page/trust-declined"
+
+    def declined(self, settings: Any) -> bool:
+        """Whether the operator turned down trust and has not asked for it since."""
+        try:
+            return self._decline_path(settings).is_file()
+        except (OSError, TypeError):
+            return False
+
+    def remember_decline(self, settings: Any, declined: bool) -> None:
+        """Stop, or resume, the automatic prompt after a service install or update.
+
+        Only an explicit request from Settings clears a remembered decline.
+        """
+        path = self._decline_path(settings)
+        if not declined:
+            path.unlink(missing_ok=True)
+            return
+        path.parent.mkdir(parents=True, exist_ok=True)
+        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+        os.close(descriptor)
+
+    def wait_until_available(
+        self, settings: Any, timeout: float = SERVICE_READY_TIMEOUT_SECONDS
+    ) -> bool:
+        """Wait until the service answers certificate requests, or give up.
+
+        A service that answers but does not know the action is outdated, and
+        waiting longer would not change that.
+        """
+        if not self.supported:
+            return False
+        deadline = self.clock() + timeout
+        while True:
+            try:
+                self._certificate(settings, "read")
+                return True
+            except TunnelBoardError as error:
+                if getattr(error, "code", None) == "unsupported_action":
+                    return False
+            except (OSError, ValueError):
+                pass
+            if self.clock() >= deadline:
+                return False
+            self.sleep(SERVICE_READY_INTERVAL_SECONDS)
 
     def _recorded(self, settings: Any) -> str | None:
         """The authority this application last added to the trust store, if any."""
@@ -676,7 +733,13 @@ class UnavailablePageTrust:
             )
         self._forget()
         if result.returncode != 0:
-            raise TunnelBoardError("the certificate was not trusted; the request was cancelled or refused")
+            # Remembered so a later service update does not ask again; asking
+            # from Settings always prompts.
+            self.remember_decline(settings, True)
+            raise UnavailablePageTrustDeclined(
+                "the certificate was not trusted; the request was cancelled or refused"
+            )
+        self.remember_decline(settings, False)
         previous = self._recorded(settings)
         # Remembered so the trust can be removed later even when the service, or
         # its authority, is already gone.

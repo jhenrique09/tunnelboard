@@ -21,6 +21,7 @@ from tunnelboard.unavailable_page import (
     ParkingTracker,
     UnavailablePagePublisher,
     UnavailablePageTrust,
+    UnavailablePageTrustDeclined,
     lease_document,
     parked_reason,
 )
@@ -428,6 +429,47 @@ class TrustTestCase(unittest.TestCase):
     def test_a_cancelled_prompt_is_an_error(self):
         with self.assertRaisesRegex(TunnelBoardError, "not trusted"):
             self.trust(RecordingRunner({"add-trusted-cert": 1})).install(self.settings)
+
+    def test_a_decline_is_remembered_until_trust_is_installed(self):
+        trust = self.trust(RecordingRunner({"add-trusted-cert": 1}))
+        self.assertFalse(trust.declined(self.settings))
+        with self.assertRaises(UnavailablePageTrustDeclined):
+            trust.install(self.settings)
+        self.assertTrue(trust.declined(self.settings))
+        self.trust(RecordingRunner()).install(self.settings)
+        self.assertFalse(trust.declined(self.settings))
+        trust.remember_decline(self.settings, True)
+        self.assertTrue(trust.declined(self.settings))
+        trust.remember_decline(self.settings, False)
+        self.assertFalse(trust.declined(self.settings))
+
+    def test_waits_for_a_freshly_installed_service_to_answer(self):
+        trust = self.trust(RecordingRunner())
+        failures = [TunnelBoardError("not listening yet")] * 3
+        original = self.client.request
+
+        def request(action, **payload):
+            if failures:
+                raise failures.pop()
+            return original(action, **payload)
+
+        self.client.request = request
+        sleeps = []
+        trust.sleep = lambda seconds: (sleeps.append(seconds), setattr(self.clock, "value", self.clock.value + seconds))
+        self.assertTrue(trust.wait_until_available(self.settings))
+        self.assertEqual(len(sleeps), 3)
+
+        self.client.request = lambda *_args, **_payload: (_ for _ in ()).throw(
+            TunnelBoardError("not listening")
+        )
+        self.assertFalse(trust.wait_until_available(self.settings, timeout=2))
+
+        outdated = TunnelBoardError("unknown action")
+        outdated.code = "unsupported_action"
+        self.client.request = lambda *_args, **_payload: (_ for _ in ()).throw(outdated)
+        sleeps.clear()
+        self.assertFalse(trust.wait_until_available(self.settings))
+        self.assertEqual(sleeps, [], "an outdated service will not start answering")
 
     def test_remove_untrusts_deletes_and_drops_the_authority(self):
         runner = RecordingRunner()
