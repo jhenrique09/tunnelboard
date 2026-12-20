@@ -442,6 +442,42 @@ class TrustTestCase(unittest.TestCase):
         self.assertRegex(delete[3], r"^[0-9A-F]{40}$")
         self.assertIn(("unavailable-certificate", {"operation": "remove"}), self.client.requests)
 
+    def test_a_refused_untrust_stops_before_the_service_deletes_the_authority(self):
+        runner = RecordingRunner({"remove-trusted-cert": 1})
+        with self.assertRaisesRegex(TunnelBoardError, "still trusted"):
+            self.trust(runner).remove(self.settings)
+        self.assertNotIn(
+            ("unavailable-certificate", {"operation": "remove"}), self.client.requests
+        )
+
+    def test_the_recorded_authority_is_untrusted_when_the_service_is_gone(self):
+        trust = self.trust(RecordingRunner())
+        trust.install(self.settings)
+        runner = RecordingRunner()
+        trust = self.trust(runner)
+        self.client.error = TunnelBoardError("the routing service is not available")
+        trust.remove(self.settings)
+        self.assertEqual(runner.files.get("authority.pem"), CERTIFICATE)
+        self.assertIn("delete-certificate", [call[1] for call in runner.calls])
+        record = Path(self.settings_root.name) / "data/runtime/unavailable-page/trusted-authority.pem"
+        self.assertFalse(record.exists())
+
+    def test_without_any_record_roots_are_found_by_their_subject(self):
+        class Finder(RecordingRunner):
+            def __call__(self, arguments, **options):
+                result = super().__call__(arguments, **options)
+                if arguments[1] == "find-certificate" and "-p" in arguments:
+                    return subprocess.CompletedProcess(
+                        arguments, 0, CERTIFICATE + LEAF_CERTIFICATE, ""
+                    )
+                return result
+
+        runner = Finder()
+        self.client.error = TunnelBoardError("the routing service is not available")
+        self.trust(runner).remove(self.settings)
+        removed = [call for call in runner.calls if call[1] == "remove-trusted-cert"]
+        self.assertEqual(len(removed), 1, "only the authority, never another certificate")
+
     def test_other_platforms_serve_http_only(self):
         runner = RecordingRunner()
         trust = self.trust(runner, system="Linux")

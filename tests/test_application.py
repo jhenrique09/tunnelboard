@@ -1139,6 +1139,35 @@ class TunnelBoardApplicationTestCase(unittest.TestCase):
 
         self.assertFalse(application.reconcile_host_routing_at_startup())
 
+    def test_uninstalling_the_routing_service_untrusts_the_page_authority_first(self):
+        events = []
+
+        class Trust:
+            supported = True
+
+            def remove(self, _settings):
+                events.append("untrust")
+
+        class Provider:
+            def uninstall(self):
+                events.append("uninstall")
+
+        application = TunnelBoardApplication(
+            self.config,
+            operation_executor=self.executor,
+            host_tun_provider_factory=lambda _settings: Provider(),
+        )
+        application.unavailable_trust = Trust()
+        operation = application.uninstall_routing_service()["operation"]
+        for _ in range(200):
+            current = application.operation(operation["id"])
+            if current["status"] in {"succeeded", "failed"}:
+                break
+            time.sleep(0.01)
+        self.assertEqual(current["status"], "succeeded")
+        self.assertEqual(events, ["untrust", "uninstall"])
+        self.assertEqual(current["result"]["unavailable_page_certificate"], "removed")
+
     def test_uninstall_preparation_cleans_runtime_service_and_autostart(self):
         class Preferences:
             def __init__(self):

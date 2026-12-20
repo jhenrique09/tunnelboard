@@ -2293,14 +2293,38 @@ class TunnelBoardApplication:
                 "operation.service.removing",
             )
             settings = load_settings(self.config_path)
+            certificate = self._untrust_unavailable_page_before_uninstall(settings)
             self.host_tun_provider_factory(settings).uninstall()
-            return {"state": sing_box_service_state(settings)}
+            return {
+                "state": sing_box_service_state(settings),
+                "unavailable_page_certificate": certificate,
+            }
 
         return {
             "operation": self._submit_operation(
                 "uninstall_routing_service", work
             ).to_dict()
         }
+
+    def _untrust_unavailable_page_before_uninstall(self, settings) -> str:
+        """Remove the page authority's trust while the service can still name it.
+
+        Uninstalling deletes the authority's key; a root left trusted after that
+        is an orphan the operator would have to find in Keychain Access. A
+        declined or failed removal does not block the uninstall, and the recorded
+        authority lets Settings remove it later.
+        """
+        trust = self.unavailable_trust
+        if trust is None or not trust.supported:
+            return "unsupported"
+        try:
+            trust.remove(settings)
+        except (TunnelBoardError, OSError, subprocess.SubprocessError, ValueError):
+            return "left_trusted"
+        finally:
+            if self.unavailable_page is not None:
+                self.unavailable_page.reset()
+        return "removed"
 
     def prepare_uninstall(self):
         """Remove machine/runtime resources while preserving user-owned AppData."""

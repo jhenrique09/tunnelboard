@@ -94,6 +94,12 @@ def _name_attributes(data: bytes, start: int, end: int) -> dict[bytes, list[str]
     return attributes
 
 
+def _not_found(result: subprocess.CompletedProcess) -> bool:
+    """Whether `security` failed only because the item is not there."""
+    detail = f"{result.stdout or ''} {result.stderr or ''}".lower()
+    return "could not be found" in detail or "not found" in detail
+
+
 def validate_authority_certificate(certificate: str) -> bytes:
     """Accept exactly the routing service's own root, and return its DER.
 
@@ -686,23 +692,88 @@ class UnavailablePageTrust:
         return self.status(settings)
 
     def remove(self, settings: Any) -> dict[str, Any]:
+        """Untrust the authority, then let the service delete it.
+
+        The trust is removed first and every step is checked: deleting the
+        authority while its root stays trusted would leave an orphaned root in the
+        login keychain. The authority this application recorded trusting is
+        untrusted even when the service is not running; with neither, roots with
+        the authority's subject are looked up by name. A failure stops before the
+        service deletes anything.
+        """
         if not self.supported:
             return {"supported": False, "installed": False, "trusted": False}
-        certificate = self._certificate(settings, "read").get("certificate")
-        if certificate:
-            self._untrust(certificate)
+        try:
+            certificate = self._certificate(settings, "read").get("certificate")
+            service_available = True
+        except TunnelBoardError:
+            certificate, service_available = None, False
+        recorded = self._recorded(settings)
+        candidates = []
+        for candidate in (certificate, recorded):
+            if candidate and candidate.strip() not in {item.strip() for item in candidates}:
+                candidates.append(candidate)
+        if not candidates:
+            candidates = self._certificates_by_name()
+        for candidate in candidates:
+            self._untrust(candidate)
+        self._record(settings, None)
         self._forget()
-        self._certificate(settings, "remove")
+        if service_available:
+            self._certificate(settings, "remove")
         self._forget()
         return self.status(settings)
 
+    def _certificates_by_name(self) -> list[str]:
+        """Authorities with the service's subject in the login keychain."""
+        result = self.runner(
+            [
+                SECURITY,
+                "find-certificate",
+                "-a",
+                "-p",
+                "-c",
+                AUTHORITY_COMMON_NAME,
+                self._login_keychain(),
+            ],
+            timeout=20,
+        )
+        if result.returncode != 0:
+            return []
+        found = []
+        for match in _PEM_CERTIFICATE_RE.finditer(result.stdout or ""):
+            candidate = match.group(0) + "\n"
+            try:
+                validate_authority_certificate(candidate)
+            except TunnelBoardError:
+                continue
+            found.append(candidate)
+        return found
+
     def _untrust(self, certificate: str) -> None:
-        der = ssl.PEM_cert_to_DER_cert(certificate)
+        der = validate_authority_certificate(certificate)
         fingerprint = hashlib.sha1(der, usedforsecurity=False).hexdigest().upper()
         directory, paths = self._files({"authority": certificate})
         with directory:
-            self.runner([SECURITY, "remove-trusted-cert", paths["authority"]])
-        self.runner(
-            [SECURITY, "delete-certificate", "-Z", fingerprint, self._login_keychain()],
+            untrusted = self.runner(
+                [SECURITY, "remove-trusted-cert", paths["authority"]], timeout=120
+            )
+        if untrusted.returncode != 0 and not _not_found(untrusted):
+            raise TunnelBoardError(
+                "the certificate is still trusted; the request was cancelled or refused"
+            )
+        keychain = self._login_keychain()
+        deleted = self.runner(
+            [SECURITY, "delete-certificate", "-Z", fingerprint, keychain], timeout=20
+        )
+        if deleted.returncode != 0 and self._present(fingerprint, keychain):
+            raise TunnelBoardError("the certificate could not be deleted from the keychain")
+
+    def _present(self, fingerprint: str, keychain: str) -> bool:
+        listed = self.runner(
+            [SECURITY, "find-certificate", "-a", "-Z", "-c", AUTHORITY_COMMON_NAME, keychain],
             timeout=20,
         )
+        if listed.returncode != 0:
+            return _not_found(listed) is False
+        return fingerprint in (listed.stdout or "").upper()
