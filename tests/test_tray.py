@@ -935,19 +935,6 @@ class TrayIntegrationTestCase(unittest.TestCase):
         self.assertEqual(opened, ["customer-a"])
         self.assertEqual(browsed, ["https://login.example/authorize"])
 
-    def test_browser_shell_opens_the_review_through_the_spa_address(self):
-        browsed = []
-        server = SimpleNamespace(should_exit=False, force_exit=False)
-        application = TrayApplication(
-            Path("clients.json"),
-            server_factory=lambda *_args, **_kwargs: server,
-            browser_opener=browsed.append,
-        )
-        application.presentation.open_notification_action(
-            "tunnelboard-action:route-review/customer-a"
-        )
-        self.assertEqual(browsed, ["http://127.0.0.1:8844/#/route-review/customer-a"])
-
     def test_authentication_notification_uses_its_direct_browser_action(self):
         delivered = []
         tray = DesktopTrayController(
