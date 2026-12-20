@@ -135,6 +135,7 @@
   "cli.driver_authentication": "  authentication: {methods}; configuration: {configuration}",
   "cli.driver_fields": "fields",
   "cli.test_dns": "{target}: internal DNS returned {addresses}; CNAME {aliases}",
+  "cli.test_dns_not_checked": "{target}: DNS not checked; the connection has no internal DNS, so the name is resolved inside the tunnel",
   "cli.no_addresses": "no addresses",
   "cli.test_tcp": "{target}: TCP {address}:{port} reachable through {name} ({milliseconds} ms)",
   "driver.openvpn.description": "OpenVPN 2 in an isolated container, with its own kill switch and local SOCKS5 endpoint.",

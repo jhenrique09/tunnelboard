@@ -3142,6 +3142,47 @@ def dns_query_via_socks(client: Client, hostname: str, query_type: int) -> tuple
     )
 
 
+def _test_dns(client: Client, target: str, hostname: str, failures: list[str]) -> list[str]:
+    """Resolve one name through the client's internal DNS and print the answer."""
+    addresses: list[str] = []
+    aliases: list[str] = []
+    for query_type in (1, 28):
+        try:
+            found, found_aliases = dns_query_via_socks(client, hostname, query_type)
+            addresses.extend(found)
+            aliases.extend(found_aliases)
+        except (TunnelBoardError, OSError) as error:
+            # A socket timeout is a failed check, not the end of the run.
+            failures.append(f"{target} DNS: {error}")
+    addresses = list(dict.fromkeys(addresses))
+    aliases = list(dict.fromkeys(aliases))
+    print(
+        _cli_text(
+            "cli.test_dns",
+            target=target,
+            addresses=", ".join(addresses) if addresses else _cli_text("cli.no_addresses"),
+            aliases=", ".join(aliases) if aliases else "-",
+        )
+    )
+    return addresses
+
+
+def _test_tcp(client: Client, target: str, host: str, port: int) -> None:
+    started = time.monotonic()
+    with socks5_connect(client.socks_port, host, port):
+        elapsed_ms = (time.monotonic() - started) * 1000
+    print(
+        _cli_text(
+            "cli.test_tcp",
+            target=target,
+            address=host,
+            port=port,
+            name=client.name,
+            milliseconds=round(elapsed_ms),
+        )
+    )
+
+
 def command_test(settings: Settings, name: str) -> None:
     client = selected_clients(settings, [name])[0]
     if not socks5_reachable("127.0.0.1", client.socks_port):
@@ -3154,71 +3195,24 @@ def command_test(settings: Settings, name: str) -> None:
     for hostname in client.test_hosts:
         if hostname in database_hosts:
             continue
-        addresses: list[str] = []
-        aliases: list[str] = []
-        for query_type in (1, 28):
-            try:
-                found, found_aliases = dns_query_via_socks(client, hostname, query_type)
-                addresses.extend(found)
-                aliases.extend(found_aliases)
-            except TunnelBoardError as error:
-                failures.append(f"{hostname} DNS: {error}")
-        addresses = list(dict.fromkeys(addresses))
-        aliases = list(dict.fromkeys(aliases))
-        print(
-            _cli_text(
-                "cli.test_dns",
-                target=hostname,
-                addresses=", ".join(addresses)
-                if addresses
-                else _cli_text("cli.no_addresses"),
-                aliases=", ".join(aliases) if aliases else "-",
-            )
-        )
-        if not addresses:
+        if not client.internal_dns:
+            print(_cli_text("cli.test_dns_not_checked", target=hostname))
+            continue
+        if not _test_dns(client, hostname, hostname, failures):
             failures.append(f"{hostname}: internal DNS returned no A or AAAA address")
     for database in client.databases:
-        addresses: list[str]
-        if is_ip_address(database.host):
+        if is_ip_address(database.host) or not client.internal_dns:
+            # Without an internal DNS server the name is handed to the SOCKS5
+            # endpoint, which resolves it inside the tunnel.
+            if not is_ip_address(database.host):
+                print(_cli_text("cli.test_dns_not_checked", target=database.name))
             addresses = [database.host]
         else:
-            addresses = []
-            aliases: list[str] = []
-            for query_type in (1, 28):
-                try:
-                    found, found_aliases = dns_query_via_socks(client, database.host, query_type)
-                    addresses.extend(found)
-                    aliases.extend(found_aliases)
-                except TunnelBoardError as error:
-                    failures.append(f"{database.name} DNS: {error}")
-            addresses = list(dict.fromkeys(addresses))
-            aliases = list(dict.fromkeys(aliases))
-            print(
-                _cli_text(
-                    "cli.test_dns",
-                    target=database.name,
-                    addresses=", ".join(addresses)
-                    if addresses
-                    else _cli_text("cli.no_addresses"),
-                    aliases=", ".join(aliases) if aliases else "-",
-                )
-            )
+            addresses = _test_dns(client, database.name, database.host, failures)
         connected = False
         for address in addresses:
             try:
-                started = time.monotonic()
-                with socks5_connect(client.socks_port, address, database.port):
-                    elapsed_ms = (time.monotonic() - started) * 1000
-                print(
-                    _cli_text(
-                        "cli.test_tcp",
-                        target=database.name,
-                        address=address,
-                        port=database.port,
-                        name=client.name,
-                        milliseconds=round(elapsed_ms),
-                    )
-                )
+                _test_tcp(client, database.name, address, database.port)
                 connected = True
                 break
             except (OSError, TunnelBoardError) as error:
@@ -3227,19 +3221,7 @@ def command_test(settings: Settings, name: str) -> None:
             failures.append(f"{database.name}: no address available for TCP test")
     for service in client.services:
         try:
-            started = time.monotonic()
-            with socks5_connect(client.socks_port, service.host, service.port):
-                elapsed_ms = (time.monotonic() - started) * 1000
-            print(
-                _cli_text(
-                    "cli.test_tcp",
-                    target=service.name,
-                    address=service.host,
-                    port=service.port,
-                    name=client.name,
-                    milliseconds=round(elapsed_ms),
-                )
-            )
+            _test_tcp(client, service.name, service.host, service.port)
         except (OSError, TunnelBoardError):
             failures.append(f"{service.id}: service TCP test failed")
     if failures:

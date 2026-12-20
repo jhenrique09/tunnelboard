@@ -7,6 +7,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import tunnelboard.core as vpn
@@ -978,6 +979,51 @@ class TunnelBoardTestCase(unittest.TestCase):
                 settings, settings.clients[0], lambda _hostname: ()
             )
         self.assertEqual(generated.read_text(encoding="utf-8"), previous)
+
+    def test_connectivity_test_without_internal_dns_connects_by_name(self):
+        import contextlib
+        import io
+        import socket as socket_module
+
+        def client(internal_dns):
+            entry = {
+                "name": "alpha",
+                "index": 1,
+                "driver": "openvpn",
+                "config": "alpha.ovpn",
+                "routes": [{"type": "domain", "value": "example.com"}],
+                "test_hosts": ["app.example.com"],
+                "databases": [
+                    {"name": "orders", "type": "postgres", "host": "db.example.com", "port": 5432}
+                ],
+            }
+            if internal_dns:
+                entry["internal_dns"] = internal_dns
+            return vpn.parse_clients([entry])[0]
+
+        connected = []
+
+        @contextlib.contextmanager
+        def connect(_port, host, port):
+            connected.append((host, port))
+            yield None
+
+        settings = SimpleNamespace(clients=(client(None),))
+        with patch.object(vpn, "socks5_reachable", return_value=True), patch.object(
+            vpn, "socks5_connect", connect
+        ), patch.object(
+            vpn, "dns_query_via_socks_endpoint", side_effect=AssertionError("no DNS server")
+        ), contextlib.redirect_stdout(io.StringIO()):
+            vpn.command_test(settings, "alpha")
+        self.assertEqual(connected, [("db.example.com", 5432)])
+
+        # A DNS timeout is one failed check, reported with the rest.
+        settings = SimpleNamespace(clients=(client("10.20.0.53"),))
+        with patch.object(vpn, "socks5_reachable", return_value=True), patch.object(
+            vpn, "dns_query_via_socks_endpoint", side_effect=socket_module.timeout("timed out")
+        ), contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaisesRegex(vpn.TunnelBoardError, "app.example.com DNS: timed out"):
+                vpn.command_test(settings, "alpha")
 
     def test_openvpn_endpoint_resolution_prefers_ipv4(self):
         answers = [
