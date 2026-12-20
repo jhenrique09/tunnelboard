@@ -60,6 +60,7 @@ from tunnelboard_tunnel_agent.supervise import SupervisedProcess
 from tunnelboard_tunnel_agent.recovery import SessionRecovery
 from tunnelboard_tunnel_contract import (
     CONFIG_MOUNT,
+    ENDPOINT_ROLE_IDENTITY,
     RUNTIME_DIRECTORY,
     AuthMethod,
     Challenge,
@@ -79,6 +80,8 @@ from .entra import (
     EntraError,
     PkceExchange,
     Tokens,
+    pinned_connect,
+    pinned_opener,
 )
 
 
@@ -141,6 +144,8 @@ class AzurePlugin(TunnelPlugin):
         # driver still believed valid (revoked, or the clock was wrong).
         self._force_refresh = False
         self._forced_refresh_used = False
+        # How a pinned Entra request dials one address; replaced in tests.
+        self._connector = pinned_connect
 
     # ------------------------------------------------------------- validation
 
@@ -160,12 +165,45 @@ class AzurePlugin(TunnelPlugin):
             self._profile = profiles.parse(raw)
         except profiles.ProfileError as error:
             raise UnsupportedProfile(str(error)) from error
-        self._entra = EntraClient(
-            self._profile.token_endpoint, self._profile.scope, clock=self._clock
-        )
+        self._entra = self._entra_client(self._profile)
         # Declared before the policy is rendered, so the inbound hole for the
         # sign-in redirect is in the very first ruleset rather than added later.
         self.context.request_inbound_port(REDIRECT_PORT)
+
+    def _entra_client(self, profile: profiles.AzureProfile) -> EntraClient:
+        """Reach Entra through the addresses the host approved, when it named them.
+
+        The kill switch admits only addresses resolved before the container started;
+        a name resolved again here, after Entra's addresses moved, would point at a
+        hole that does not exist. A host older than the endpoint role names none,
+        and then the token endpoint is resolved by name as before.
+        """
+        endpoint = profile.token_endpoint
+        port = urllib.parse.urlsplit(endpoint).port or 443
+        addresses = tuple(
+            dict.fromkeys(
+                item.address
+                for item in self.context.config.endpoints
+                if item.role == ENDPOINT_ROLE_IDENTITY
+                and item.protocol == "tcp"
+                and item.port == port
+            )
+        )
+        if not addresses:
+            self.context.log(
+                "the host named no approved Entra addresses; resolving the token "
+                "endpoint by name"
+            )
+            return EntraClient(endpoint, profile.scope, clock=self._clock)
+        self.context.log(
+            f"Entra is reached through {len(addresses)} approved address(es)"
+        )
+        return EntraClient(
+            endpoint,
+            profile.scope,
+            opener=pinned_opener(endpoint, addresses, connector=self._connector),
+            clock=self._clock,
+        )
 
     def _read_profile(self) -> str:
         path = Path(CONFIG_MOUNT) / str(self.context.config.require_option("profile"))

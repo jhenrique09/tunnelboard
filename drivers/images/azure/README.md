@@ -117,6 +117,16 @@ the host resolves both the VPN gateway and the profile's Entra tenant; the kill 
 allows the token service on TCP 443 so the driver can exchange the authorization code
 before a tunnel interface exists.
 
+The host marks the token service's addresses with the `identity` endpoint role, and
+the driver connects to exactly those addresses for the code exchange and every
+renewal instead of resolving the name again: the kill switch knows only the addresses
+resolved at start, so a fresh lookup after Entra's addresses move would aim at a hole
+that does not exist. TLS still sends the real host name as SNI and verifies the
+certificate against it, and the request carries it as `Host`; only the lookup is
+skipped. The addresses are tried in order within one 30-second budget per request,
+inside the 45-second bound on a renewal. A host older than the role names no identity
+endpoint, and the driver then resolves the token service by name as before.
+
 A successful redirect uses the agent's shared callback page, also used after a
 Fortinet SAML callback. It tells the operator that the tab can be closed and that
 TunnelBoard will continue establishing the connection. Browsers do not let this page close a
