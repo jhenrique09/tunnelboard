@@ -19,6 +19,7 @@ agent-owned SOCKS endpoint.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import ipaddress
 import json
 import os
@@ -68,6 +69,7 @@ LOGIN_TIMEOUT = 180
 STATUS_TIMEOUT = 2.0
 BOOTSTRAP_TIMEOUT = 15.0
 MAX_STATUS_BYTES = 1024 * 1024
+MAX_MALFORMED_STATUS_READS = 3
 MAX_BOOTSTRAP_BYTES = 1024 * 1024
 MAX_TRANSPORT_ENDPOINTS = 64
 RETRY_INITIAL_DELAY = 5.0
@@ -193,6 +195,7 @@ class PangolinPlugin(TunnelPlugin):
         self._bootstrap_approval_pending = False
         self._dns_proxy: str | None = None
         self._dns_configured = False
+        self._malformed_status_reads = 0
         self._session_available = False
         self._retry_at: float | None = None
         self._retry_delay = RETRY_INITIAL_DELAY
@@ -627,35 +630,48 @@ class PangolinPlugin(TunnelPlugin):
                 raise ValueError("could not protect the Pangolin session store") from error
 
     async def _read_status(self) -> dict[str, Any] | None:
+        """Return Olm's status, or None while it cannot be read yet.
+
+        A malformed reply is tolerated a few times in a row, because Olm can answer
+        while it is still starting or restarting its listener; only a persistent
+        one is a failure.
+        """
         if not SOCKET_PATH.exists():
             return None
         try:
-            reader, writer = await asyncio.wait_for(
-                asyncio.open_unix_connection(str(SOCKET_PATH)), STATUS_TIMEOUT
-            )
-            writer.write(
-                b"GET /status HTTP/1.1\r\n"
-                b"Host: localhost\r\n"
-                b"Connection: close\r\n\r\n"
-            )
-            await writer.drain()
-            raw = await asyncio.wait_for(reader.read(MAX_STATUS_BYTES + 1), STATUS_TIMEOUT)
-            writer.close()
-            await writer.wait_closed()
+            raw = await asyncio.wait_for(self._request_status(), STATUS_TIMEOUT)
         except (OSError, asyncio.TimeoutError):
             return None
         if len(raw) > MAX_STATUS_BYTES:
             raise ValueError("the Pangolin status response exceeded its size limit")
-        head, separator, body = raw.partition(b"\r\n\r\n")
-        if not separator or not head.startswith(b"HTTP/1.1 200"):
-            raise ValueError("the Pangolin status socket returned an invalid response")
         try:
-            payload = json.loads(body)
-        except (UnicodeDecodeError, json.JSONDecodeError) as error:
-            raise ValueError("the Pangolin status socket returned invalid JSON") from error
-        if not isinstance(payload, dict):
-            raise ValueError("the Pangolin status response is not an object")
+            payload = _parse_status_response(raw)
+        except ValueError:
+            self._malformed_status_reads += 1
+            if self._malformed_status_reads >= MAX_MALFORMED_STATUS_READS:
+                raise
+            return None
+        self._malformed_status_reads = 0
         return payload
+
+    @staticmethod
+    async def _request_status() -> bytes:
+        reader, writer = await asyncio.open_unix_connection(str(SOCKET_PATH))
+        try:
+            # HTTP/1.0: the server answers with a plain body that ends when it
+            # closes the connection, so no chunked framing is needed to find it.
+            writer.write(b"GET /status HTTP/1.0\r\nHost: localhost\r\n\r\n")
+            await writer.drain()
+            raw = bytearray()
+            while chunk := await reader.read(64 * 1024):
+                raw.extend(chunk)
+                if len(raw) > MAX_STATUS_BYTES:
+                    break
+            return bytes(raw)
+        finally:
+            writer.close()
+            with contextlib.suppress(OSError):
+                await writer.wait_closed()
 
     async def _peer_endpoints(self, status: Mapping[str, Any]) -> tuple[Endpoint, ...]:
         peers = status.get("peers")
@@ -740,6 +756,48 @@ def _cli_environment() -> dict[str, str]:
         }
     )
     return environment
+
+
+def _parse_status_response(raw: bytes) -> dict[str, Any]:
+    """Parse one complete HTTP response from Olm's status socket."""
+    head, separator, body = raw.partition(b"\r\n\r\n")
+    status_line, _, header_block = head.partition(b"\r\n")
+    if not separator or not re.fullmatch(rb"HTTP/1\.[01] 200( .*)?", status_line):
+        raise ValueError("the Pangolin status socket returned an invalid response")
+    headers = {
+        name.strip().lower(): value.strip().lower()
+        for name, _, value in (
+            line.partition(b":") for line in header_block.split(b"\r\n") if line
+        )
+    }
+    if b"chunked" in headers.get(b"transfer-encoding", b""):
+        body = _dechunk(body)
+    try:
+        payload = json.loads(body)
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise ValueError("the Pangolin status socket returned invalid JSON") from error
+    if not isinstance(payload, dict):
+        raise ValueError("the Pangolin status response is not an object")
+    return payload
+
+
+def _dechunk(body: bytes) -> bytes:
+    decoded = bytearray()
+    remainder = body
+    while True:
+        size_line, separator, remainder = remainder.partition(b"\r\n")
+        if not separator:
+            raise ValueError("the Pangolin status response has a truncated chunk")
+        try:
+            size = int(size_line.split(b";", 1)[0].strip(), 16)
+        except ValueError as error:
+            raise ValueError("the Pangolin status response has an invalid chunk") from error
+        if size == 0:
+            return bytes(decoded)
+        if len(remainder) < size + 2 or remainder[size : size + 2] != b"\r\n":
+            raise ValueError("the Pangolin status response has a truncated chunk")
+        decoded.extend(remainder[:size])
+        remainder = remainder[size + 2 :]
 
 
 def _merge_transport_endpoints(

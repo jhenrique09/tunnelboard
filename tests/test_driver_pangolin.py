@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import sys
 import tempfile
 import unittest
@@ -30,6 +31,7 @@ from tunnelboard_tunnel_contract import (  # noqa: E402
 )
 from tunnelboard_tunnel_pangolin.driver import (  # noqa: E402
     LOGIN_TIMEOUT,
+    MAX_MALFORMED_STATUS_READS,
     PangolinPlugin,
     CertificateRejected,
     ServerUnavailable,
@@ -349,6 +351,70 @@ class BootstrapTest(unittest.IsolatedAsyncioTestCase):
         ):
             with self.assertRaisesRegex(ValueError, "no usable bootstrap endpoints"):
                 await driver._bootstrap_endpoints()
+
+
+class StatusSocketTest(unittest.IsolatedAsyncioTestCase):
+    """Olm's status socket, served by a real Unix socket with scripted replies."""
+
+    async def asyncSetUp(self) -> None:
+        self.directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.socket_path = self.directory / "olm.sock"
+        self.enterContext(
+            patch("tunnelboard_tunnel_pangolin.driver.SOCKET_PATH", self.socket_path)
+        )
+        self.requests: list[bytes] = []
+        self.replies: list[list[bytes]] = []
+        self.server = await asyncio.start_unix_server(
+            self._serve, str(self.socket_path)
+        )
+
+    async def asyncTearDown(self) -> None:
+        self.server.close()
+        await self.server.wait_closed()
+
+    async def _serve(self, reader, writer) -> None:
+        self.requests.append(await reader.readuntil(b"\r\n\r\n"))
+        for part in self.replies.pop(0):
+            writer.write(part)
+            await writer.drain()
+            await asyncio.sleep(0.01)
+        writer.close()
+
+    async def test_a_reply_split_across_reads_is_read_to_the_end(self):
+        self.replies.append([
+            b"HTTP/1.0 200 OK\r\nContent-Type: application/json\r\n\r\n",
+            b'{"connected": true,',
+            b' "registered": true}',
+        ])
+        status = await plugin()._read_status()
+        self.assertEqual(status, {"connected": True, "registered": True})
+        # HTTP/1.0 asks the server for a plain body that ends at close.
+        self.assertTrue(self.requests[0].startswith(b"GET /status HTTP/1.0\r\n"))
+
+    async def test_a_chunked_reply_is_decoded(self):
+        body = b'{"connected": true, "registered": false}'
+        self.replies.append([
+            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n",
+            b"%x\r\n%s\r\n" % (10, body[:10]),
+            b"%x\r\n%s\r\n0\r\n\r\n" % (len(body) - 10, body[10:]),
+        ])
+        status = await plugin()._read_status()
+        self.assertEqual(status, {"connected": True, "registered": False})
+
+    async def test_a_few_malformed_replies_are_tolerated_before_failing(self):
+        driver = plugin()
+        for _ in range(MAX_MALFORMED_STATUS_READS - 1):
+            self.replies.append([b"HTTP/1.0 200 OK\r\n\r\n{not json"])
+            self.assertIsNone(await driver._read_status())
+        # A good reply resets the count.
+        self.replies.append([b"HTTP/1.0 200 OK\r\n\r\n{}"])
+        self.assertEqual(await driver._read_status(), {})
+        for _ in range(MAX_MALFORMED_STATUS_READS - 1):
+            self.replies.append([b"HTTP/1.0 500 Internal Server Error\r\n\r\n"])
+            self.assertIsNone(await driver._read_status())
+        self.replies.append([b"garbage"])
+        with self.assertRaises(ValueError):
+            await driver._read_status()
 
 
 class RecoveryTest(unittest.IsolatedAsyncioTestCase):
