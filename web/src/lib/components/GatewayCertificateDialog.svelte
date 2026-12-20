@@ -8,6 +8,7 @@
   import { formatCountdown } from '#lib/vpnTypes.ts';
   import { t } from '#lib/i18n.ts';
   import { userFacingError } from '#lib/userError.ts';
+  import { dialogFocus } from '#lib/dialogFocus.ts';
 
   let {
     challenge,
@@ -76,7 +77,7 @@
 <div class="scrim" role="presentation">
   <div
     class="dialog"
-    role="alertdialog"
+    role="alertdialog" {@attach dialogFocus}
     aria-modal="true"
     aria-labelledby="gateway-certificate-title"
   >

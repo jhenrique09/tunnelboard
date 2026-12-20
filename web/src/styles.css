@@ -194,6 +194,8 @@ main {
 /* Shared modal system from the prototype. Component styles keep only layout-specific details. */
 body .scrim.scrim { --dialog-inset: 1.75rem; padding: var(--dialog-inset); background: rgba(24, 26, 29, 0.36); backdrop-filter: blur(4px); }
 body .dialog.dialog, body .wizard.wizard { border: 0; border-radius: 14px; color: var(--ink); background: var(--card); box-shadow: var(--dialog-shadow); }
+/* A dialog takes focus when it opens (lib/dialogFocus.ts); the container itself is not a control. */
+[role='dialog']:focus, [role='alertdialog']:focus { outline: none; }
 /* Action dialogs reserve space for their header and footer; only content scrolls. */
 body .dialog.dialog:has(> footer),
 body .dialog.dialog:has(> form > footer),
