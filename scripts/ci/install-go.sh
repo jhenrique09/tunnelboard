@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-go_series="${GO_VERSION_SERIES:-1.24}"
+go_series="${GO_VERSION_SERIES:-1.27}"
 if ! [[ "$go_series" =~ ^[0-9]+[.][0-9]+$ ]]; then
   echo "GO_VERSION_SERIES must be a major.minor version" >&2
   exit 1

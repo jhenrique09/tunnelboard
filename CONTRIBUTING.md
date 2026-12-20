@@ -49,7 +49,7 @@ deliberately deferred. Partial implementations of them will not be merged.
 
 Requirements are listed in the [README](README.md) and in detail in
 [QUICK_START.md](QUICK_START.md). In short you need Python 3.10 or newer, Node.js
-and npm, a Docker-compatible container runtime, Git, and Go 1.24 if you build native
+and npm, a Docker-compatible container runtime, Git, and Go 1.27 if you build native
 desktop artifacts.
 
 ```bash

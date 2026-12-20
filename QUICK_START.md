@@ -23,7 +23,7 @@ All commands must be run from the repository root unless stated otherwise.
 - a few GiB of free disk space if you intend to build driver images locally, which
   is the checkout workflow; packaged desktop releases carry one verified multi-image
   archive.
-- Go 1.24 when building a desktop artifact or the native routing service;
+- Go 1.27 when building a desktop artifact or the native routing service;
 - Windows desktop: the Microsoft Edge WebView2 Evergreen Runtime;
 - Linux desktop: GTK 3, WebKitGTK 4.1, an Ayatana AppIndicator implementation, a
   graphical polkit agent, systemd, and systemd-resolved.

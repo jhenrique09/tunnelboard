@@ -152,7 +152,7 @@ or the local database.
   declared by the tested official sing-box release;
 - a native credential backend: Keychain on macOS, Credential Manager on Windows, or
   Secret Service in the Linux graphical session;
-- Go 1.24 only when building native desktop artifacts from source.
+- Go 1.27 only when building native desktop artifacts from source.
 
 TunnelBoard never silently installs the container runtime or its native routing
 service. Each desktop artifact carries exactly one native service v1 executable and
