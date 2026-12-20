@@ -343,7 +343,13 @@ using them so two application processes do not share mutable AppData concurrentl
 
 `clients.json` is created atomically from the versioned, empty
 [`clients.example.json`](clients.example.json) template. Existing local configuration
-is never overwritten during initialization.
+is never overwritten during initialization. The one exception is
+`sing_box.version`: when an upgraded application starts, or the CLI runs, with a
+`clients.json` that names an older stable sing-box release, that single field is moved
+atomically to the pinned version and a notice is written to standard error. A newer,
+pre-release, or malformed version is left unchanged and refused, so a downgrade is
+never silent. With the CLI, run `gen` again before `install`, because the generated
+manifest records the previous `clients.json`.
 
 The top-level configuration selects the pinned sing-box settings and the container
 runtime. Each client has a stable name and index, a registered driver, a supported
