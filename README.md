@@ -102,7 +102,7 @@ state created by pre-rebrand development builds.
 host application
       │
       ▼
-sing-box 1.13.14 (native TUN, auto_route)
+sing-box 1.14.10 (native TUN, auto_route)
       │
       ├── domain/IP/CIDR for connection A ─► SOCKS5 127.0.0.1:1081
       │                                          │
@@ -147,7 +147,7 @@ or the local database.
 - Python 3.10 or newer;
 - Docker Compose v2, Docker-compatible OrbStack, or a validated Podman setup;
 - Node.js and npm for frontend development;
-- the pinned sing-box `1.13.14` release embedded in packaged desktop artifacts;
+- the pinned sing-box `1.14.10` release embedded in packaged desktop artifacts;
 - macOS 26 or newer for either supported macOS architecture, matching the minimum
   declared by the tested official sing-box release;
 - a native credential backend: Keychain on macOS, Credential Manager on Windows, or

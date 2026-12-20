@@ -81,7 +81,7 @@ class DesktopTargetTestCase(unittest.TestCase):
                     output_directory=output,
                     target=DesktopTarget.detect(system="Darwin", machine="arm64"),
                     commit="a" * 40,
-                    sing_box_version="1.13.14",
+                    sing_box_version="1.14.10",
                     fetcher=lambda _url: b"archive",
                 )
 
@@ -103,7 +103,7 @@ class DesktopTargetTestCase(unittest.TestCase):
                 Path(arguments[arguments.index("-o") + 1]).write_bytes(b"service")
 
             asset = ReleaseAsset(
-                "sing-box-1.13.14-windows-arm64.zip",
+                "sing-box-1.14.10-windows-arm64.zip",
                 "https://example.invalid/sing-box",
                 "a" * 64,
                 7,
@@ -118,7 +118,7 @@ class DesktopTargetTestCase(unittest.TestCase):
                     output_directory=output,
                     target=DesktopTarget.detect(system="Windows", machine="ARM64"),
                     commit="a" * 40,
-                    sing_box_version="1.13.14",
+                    sing_box_version="1.14.10",
                     fetcher=lambda _url: b"archive",
                 )
 
@@ -827,7 +827,7 @@ class DesktopBundleTestCase(unittest.TestCase):
                 "sing_box": {
                     "name": "sing-box",
                     "filename": "sing-box",
-                    "version": "1.13.14",
+                    "version": "1.14.10",
                     "target": "darwin/arm64",
                     "size": len(sing_box),
                     "sha256": hashlib.sha256(sing_box).hexdigest(),

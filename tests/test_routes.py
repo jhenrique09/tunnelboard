@@ -15,7 +15,7 @@ from tunnelboard.storage import ConfigRepository
 def configuration(clients):
     return {
         "sing_box": {
-            "version": "1.13.14",
+            "version": "1.14.10",
             "tun_address": "172.19.0.1/30",
             "tun_mtu": 1500,
             "public_dns": "https://1.1.1.1/dns-query",

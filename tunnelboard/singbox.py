@@ -24,30 +24,30 @@ GITHUB_RELEASE_DOWNLOAD = "https://github.com/SagerNet/sing-box/releases/downloa
 MAX_ARCHIVE_SIZE = 150 * 1024 * 1024
 MAX_BINARY_SIZE = 100 * 1024 * 1024
 PINNED_RELEASE_ASSETS = {
-    "1.13.14": {
-        "sing-box-1.13.14-darwin-amd64.tar.gz": (
-            20_308_662,
-            "5245d645e847f90bb708da74bc020ae078c28489690756419685c04f56b4e3bb",
+    "1.14.10": {
+        "sing-box-1.14.10-darwin-amd64.tar.gz": (
+            30_104_543,
+            "f76d7c2a27e2034f142d94b59f3fdd986822dc5ed7b970925e2098704731a993",
         ),
-        "sing-box-1.13.14-darwin-arm64.tar.gz": (
-            18_646_813,
-            "73e8967b0fc08e17bce4263ca56ebc394822401a16497a1c4e02316c888202ab",
+        "sing-box-1.14.10-darwin-arm64.tar.gz": (
+            27_799_682,
+            "6a50c4b429911288d4a204d26d17030f113bd2158d0aa4493960baba52740675",
         ),
-        "sing-box-1.13.14-linux-amd64.tar.gz": (
-            23_832_905,
-            "f48703461a15476951ac4967cdad339d986f4b8096b4eb3ff0829a500502d697",
+        "sing-box-1.14.10-linux-amd64.tar.gz": (
+            30_345_421,
+            "735c69efe07748af75f29ab5cb6c75b233980cc8591cb8439b037e2d1d1d00ef",
         ),
-        "sing-box-1.13.14-linux-arm64.tar.gz": (
-            22_028_804,
-            "4742df6a4314e8ecc41736849fca6d73b8f9e91b6e8b06ee794ff17ba180579e",
+        "sing-box-1.14.10-linux-arm64.tar.gz": (
+            27_877_054,
+            "93eb704158172adbc85b44670a3dc547db43efd4613a99400e84fdc079de7578",
         ),
-        "sing-box-1.13.14-windows-amd64.zip": (
-            20_961_591,
-            "f580782c6dd10f7691c66cea1d7c421813c5fbf7e305d1ee7ce0c3a40d196341",
+        "sing-box-1.14.10-windows-amd64.zip": (
+            31_424_990,
+            "d7511909646e200c4e37ca518755d9c111d890eb41db7314e88c92c5f8005a77",
         ),
-        "sing-box-1.13.14-windows-arm64.zip": (
-            18_760_915,
-            "b22b597063ccb0e2e4fff53f677fe896e882ec5560d74d8db4fca5a0fed0a7b6",
+        "sing-box-1.14.10-windows-arm64.zip": (
+            28_082_355,
+            "d222b986517aaf285e3ded7caa957dadf6f2a5b589ccad853b02fcf33025e2b4",
         ),
     },
 }

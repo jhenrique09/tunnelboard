@@ -17,7 +17,7 @@ LOCAL_SING_BOX = (
     / "data"
     / "runtime"
     / "sing-box"
-    / "1.13.14"
+    / "1.14.10"
     / "sing-box"
 )
 SING_BOX_BINARY = shutil.which("sing-box") or (
@@ -54,7 +54,7 @@ class Socks5ProbeSocket:
 def base_config(clients=None):
     return {
         "sing_box": {
-            "version": "1.13.14",
+            "version": "1.14.10",
             "tun_address": "172.19.0.1/30",
             "tun_mtu": 1500,
             "public_dns": "https://1.1.1.1/dns-query",
@@ -275,7 +275,7 @@ class TunnelBoardTestCase(unittest.TestCase):
         settings = vpn.load_settings(template)
 
         self.assertEqual(settings.clients, ())
-        self.assertEqual(settings.sing_box_version, "1.13.14")
+        self.assertEqual(settings.sing_box_version, "1.14.10")
 
     def test_local_configuration_initialization_never_overwrites_existing_state(self):
         existing = base_config([valid_client()])
@@ -314,7 +314,7 @@ class TunnelBoardTestCase(unittest.TestCase):
             (self.root / "generated/manifest.json").read_text(encoding="utf-8")
         )
         self.assertFalse(manifest["host_checks_passed"])
-        self.assertEqual(manifest["sing_box_version"], "1.13.14")
+        self.assertEqual(manifest["sing_box_version"], "1.14.10")
 
     def test_install_rejects_offline_generation(self):
         data = base_config()
@@ -773,8 +773,8 @@ class TunnelBoardTestCase(unittest.TestCase):
 
     def test_version_output_parser(self):
         self.assertEqual(
-            vpn.parse_sing_box_version("sing-box version 1.13.14\nEnvironment: go1.25"),
-            "1.13.14",
+            vpn.parse_sing_box_version("sing-box version 1.14.10\nEnvironment: go1.25"),
+            "1.14.10",
         )
 
     def test_public_dns_must_be_https(self):

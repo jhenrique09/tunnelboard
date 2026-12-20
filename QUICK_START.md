@@ -29,7 +29,7 @@ All commands must be run from the repository root unless stated otherwise.
   graphical polkit agent, systemd, and systemd-resolved.
 
 Every desktop artifact contains exactly one TunnelBoard Routing Service v1 executable
-and one official precompiled sing-box 1.13.14 executable for its native target. The
+and one official precompiled sing-box 1.14.10 executable for its native target. The
 application verifies both against the embedded catalogue and never downloads,
 compiles, discovers on `PATH`, or adopts sing-box at runtime. Explicit service setup
 installs both protected executables after the operating system presents its native
