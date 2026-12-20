@@ -807,3 +807,19 @@ func TestStatusPollsDoNotRepeatResolverChecks(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestInitializeRecoversFromAnUndecodableState(t *testing.T) {
+	directory := t.TempDir()
+	paths := Paths{Config: filepath.Join(directory, "config.json"), State: filepath.Join(directory, "state.json")}
+	if err := os.WriteFile(paths.State, []byte("{\"enabled\": tr"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	engine := New(paths, supervisor.New(&shutdownRunner{child: &shutdownChild{}}, paths.Config, directory, filepath.Join(directory, "log"), time.Second), &fakeResolver{}, "owner")
+	if err := engine.Initialize(context.Background()); err != nil {
+		t.Fatalf("a corrupt state file stopped the service: %v", err)
+	}
+	persisted, err := state.Read(paths.State)
+	if err != nil || persisted.Enabled {
+		t.Fatalf("the corrupt state was not replaced: %#v %v", persisted, err)
+	}
+}

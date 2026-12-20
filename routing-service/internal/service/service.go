@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"regexp"
 	"strings"
@@ -186,7 +187,15 @@ func (engine *Engine) Initialize(_ context.Context) error {
 	engine.mutex.Lock()
 	defer engine.mutex.Unlock()
 	current, err := state.Read(engine.paths.State)
-	if err != nil {
+	if errors.Is(err, state.ErrCorrupt) {
+		// A torn or damaged state file must not crash-loop the service. Routing
+		// starts stopped anyway, so the state is treated as empty and rewritten.
+		log.Printf("routing service: %v; starting with routing stopped", err)
+		current = state.RoutingState{}
+		if writeErr := state.Write(engine.paths.State, current); writeErr != nil {
+			return errors.Join(err, writeErr)
+		}
+	} else if err != nil {
 		return err
 	}
 	engine.current = current
