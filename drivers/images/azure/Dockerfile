@@ -36,7 +36,7 @@ ENV DEBIAN_FRONTEND=noninteractive PIP_NO_INDEX=1 PIP_DISABLE_PIP_VERSION_CHECK=
 RUN apt-get update \
  && apt-get install --yes --no-install-recommends \
       build-essential ca-certificates curl gpg gpgv patch pkg-config \
-      libssl-dev liblzo2-dev libpam0g-dev libcap-ng-dev libnl-genl-3-dev \
+      libssl-dev liblzo2-dev libcap-ng-dev \
       python3-pip python3-setuptools python3-wheel \
  && rm -rf /var/lib/apt/lists/*
 
@@ -53,6 +53,12 @@ COPY images/azure/patches/ /src/patches/
 # does not fail here: it fails at connect time, as a gateway reset that is
 # indistinguishable from a rejected token. That is a very long way from the cause,
 # so it is worth a few lines to make it impossible.
+# Configured like the generic OpenVPN image. Data channel offload stays off, so a
+# kernel with the `ovpn` module cannot give the tunnel a kernel device instead of
+# the `/dev/net/tun` interface the kill switch and the endpoint are validated
+# against. No plugins: the rendered profile loads none. The installed default
+# `dns-updown` script is not used either; DNS belongs to the image's own `up` hook.
+# Without plugins and offload, PAM and netlink are not build or runtime needs.
 RUN set -eu; \
     cd /src/patches; \
     printf '%s  %s\n' \
@@ -66,7 +72,8 @@ RUN set -eu; \
     grep -q "#define TLS_CHANNEL_BUF_SIZE 16384" src/openvpn/common.h; \
     grep -q "#define USER_PASS_LEN 8192" src/openvpn/misc.h; \
     grep -q "experimental-azure-compat" src/openvpn/options.c; \
-    ./configure --prefix=/opt/openvpn-azure --disable-lz4; \
+    ./configure --prefix=/opt/openvpn-azure --disable-lz4 \
+      --disable-dco --disable-plugins --disable-dns-updown-by-default; \
     make -j"$(nproc)"; \
     make install
 
@@ -96,8 +103,6 @@ RUN set -eu; \
     apt-get install --yes --no-install-recommends \
       libcap-ng0 \
       liblzo2-2 \
-      libnl-genl-3-200 \
-      libpam0g \
       libssl3t64; \
     rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*.deb
 

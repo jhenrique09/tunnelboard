@@ -653,6 +653,14 @@ class DependencyDirectionTest(unittest.TestCase):
         ):
             with self.subTest(verification=verification):
                 self.assertIn(verification, builder)
+        # Owner decision D10: configured like the generic OpenVPN image, so the
+        # tunnel is a /dev/net/tun device and DNS stays with the image's own hook.
+        for flag in ("--disable-dco", "--disable-plugins", "--disable-dns-updown-by-default"):
+            with self.subTest(flag=flag):
+                self.assertIn(flag, builder)
+        for unused in ("libpam0g", "libnl-genl"):
+            with self.subTest(unused=unused):
+                self.assertNotIn(unused, dockerfile)
         lock = json.loads((image / "digests.lock").read_text(encoding="utf-8"))
         self.assertEqual(lock["build_args"]["OPENVPN_VERSION"], "")
         self.assertEqual(lock["build_args"]["OPENVPN_SHA256"], "")
