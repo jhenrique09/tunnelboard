@@ -321,5 +321,35 @@ class UninstallCleanupCommandTestCase(unittest.TestCase):
         self.assertIn("tunnelboard/openvpn:1", stderr.getvalue())
 
 
+    def test_a_packaged_cleanup_writes_its_outcome_to_the_daily_log(self):
+        import io
+        from contextlib import redirect_stderr, redirect_stdout
+        from unittest.mock import patch
+
+        from tunnelboard import desktop
+        from tunnelboard.uninstall_cleanup import UninstallCleanupResult
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            paths = ApplicationPaths(RuntimeEnvironment.BUNDLED, root / "resources", root / "data")
+            failed = UninstallCleanupResult(
+                (), (), (), (), ("could not remove image tunnelboard/openvpn:1: in use",)
+            )
+            stdout, stderr = io.StringIO(), io.StringIO()
+            with patch.object(desktop.ApplicationPaths, "detect", return_value=paths), patch(
+                "tunnelboard.uninstall_cleanup.cleanup_managed_runtime", return_value=failed
+            ), redirect_stdout(stdout), redirect_stderr(stderr):
+                # Without AppData nothing is created.
+                self.assertEqual(desktop.main(["--uninstall-cleanup-runtime"]), 1)
+                self.assertFalse(paths.data_root.exists())
+                paths.data_root.mkdir(parents=True)
+                self.assertEqual(desktop.main(["--uninstall-cleanup-runtime"]), 1)
+
+            logged = "".join(
+                path.read_text(encoding="utf-8") for path in paths.logs.iterdir()
+            )
+        self.assertIn("tunnelboard/openvpn:1", logged)
+        self.assertIn('"images_removed"', logged)
+
 if __name__ == "__main__":
     unittest.main()

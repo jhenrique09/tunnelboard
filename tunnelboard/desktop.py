@@ -17,6 +17,7 @@ import sys
 import tempfile
 import threading
 import traceback
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any, Callable, Mapping
 from urllib.parse import parse_qs, unquote, urlparse
@@ -1322,22 +1323,31 @@ def main(arguments: list[str] | None = None) -> int:
             print(_desktop_text("cli.error", detail=str(error)), file=sys.stderr)
             return 1
     if options.uninstall_cleanup_runtime:
-        try:
-            from .uninstall_cleanup import cleanup_managed_runtime
+        # A packaged application runs without a console during package removal
+        # (the MSI ignores its status, owner decision D13), so its outcome goes to
+        # the private daily log. AppData that does not exist is not created.
+        output = (
+            desktop_output(paths)
+            if paths.bundled and paths.data_root.is_dir()
+            else nullcontext()
+        )
+        with output:
+            try:
+                from .uninstall_cleanup import cleanup_managed_runtime
 
-            result = cleanup_managed_runtime(
-                paths,
-                config_path=options.config,
-            )
-            print(json.dumps(result.to_dict(), sort_keys=True))
-            for failure in result.failures:
-                print(_desktop_text("cli.error", detail=failure), file=sys.stderr)
-            # Every removal was attempted; a non-zero status still tells the
-            # package uninstaller that something was left behind.
-            return 1 if result.failures else 0
-        except (OSError, TunnelBoardError) as error:
-            print(_desktop_text("cli.error", detail=str(error)), file=sys.stderr)
-            return 1
+                result = cleanup_managed_runtime(
+                    paths,
+                    config_path=options.config,
+                )
+                print(json.dumps(result.to_dict(), sort_keys=True))
+                for failure in result.failures:
+                    print(_desktop_text("cli.error", detail=failure), file=sys.stderr)
+                # Every removal was attempted; a non-zero status still tells the
+                # package uninstaller that something was left behind.
+                return 1 if result.failures else 0
+            except (OSError, TunnelBoardError) as error:
+                print(_desktop_text("cli.error", detail=str(error)), file=sys.stderr)
+                return 1
     try:
         with desktop_output(paths):
             try:

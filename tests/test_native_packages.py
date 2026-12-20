@@ -256,6 +256,9 @@ class NativePackageMetadataTestCase(unittest.TestCase):
         actions = {
             action.get("Id"): action for action in document.iter(f"{wix}CustomAction")
         }
+        # Owner decision D13: runtime cleanup never aborts the removal; the
+        # routing service uninstall still does.
+        self.assertEqual(actions["CleanupTunnelBoardRuntime"].get("Return"), "ignore")
         self.assertEqual(actions["CleanupTunnelBoardRoutingService"].get("Return"), "check")
         # Owner decision D16: Windows 10 is refused with a clear message.
         search = next(

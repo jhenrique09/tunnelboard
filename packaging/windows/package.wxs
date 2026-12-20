@@ -86,7 +86,7 @@
         ExeCommand='&quot;[INSTALLFOLDER]TunnelBoard.exe&quot; --uninstall-cleanup-runtime'
         Execute="immediate"
         Impersonate="yes"
-        Return="check" />
+        Return="ignore" />
     <CustomAction
         Id="CleanupTunnelBoardRoutingService"
         Directory="INSTALLFOLDER"
@@ -94,6 +94,10 @@
         Execute="deferred"
         Impersonate="no"
         Return="check" />
+    <!-- Runtime cleanup is best effort, as on Linux: a stopped container runtime
+         or an invalid clients.json must not abort the removal. The application
+         writes the outcome to its daily log, and the MSI log records the exit
+         status. -->
     <InstallExecuteSequence>
       <Custom
           Action="CleanupTunnelBoardRuntime"
