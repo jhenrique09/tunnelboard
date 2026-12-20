@@ -614,7 +614,8 @@ Native packages use the TunnelBoard identity throughout:
 - application and tray assets: `packaging/icons/`.
 
 The native release matrix is macOS 26 arm64 and x86_64, Ubuntu x86_64 and arm64,
-Fedora Workstation 44 x86_64 and aarch64, and Windows x86_64 and arm64. Normal
+Fedora Workstation 44 x86_64 and aarch64, and Windows 11 x86_64 and arm64; the MSI
+refuses to install on Windows 10. Normal
 Windows users install the signed WiX Burn Setup executable; managed environments may deploy its
 signed MSI directly. Ubuntu uses DEB and Fedora uses signed RPM packages, all with
 native launcher, icon, dependency, upgrade, and uninstall integration. ZIP and
@@ -629,6 +630,21 @@ installed routing service and its protected sing-box copy. The cleanup preserves
 AppData, imported profiles, credentials, and the database. On macOS, use **Prepare uninstall** in Settings before
 quitting the app and moving it to the Trash because Finder provides no application
 uninstall hook.
+
+Container cleanup during package removal is best effort on every platform: a stopped
+container runtime or an invalid `clients.json` is reported, and removal continues.
+The routing service's own directories (its executables, state and logs) are removed
+once empty. Two limits apply to the per-user cleanup:
+
+- Linux package removal looks for each user's configuration only under
+  `~/.local/share/tunnelboard`. A configuration kept under a custom
+  `XDG_DATA_HOME` is not cleaned; stop its connections, or run the installed
+  `TunnelBoard` executable with `--uninstall-cleanup-runtime --config <path>` as
+  that user, before
+  removing the package.
+- On Windows, the MSI cleans the containers and images of the user who runs the
+  uninstall only, from that user's AppData. Other users of the same machine should
+  stop their connections before an administrator removes TunnelBoard.
 
 Pushes, pull requests, and manual Desktop CI runs perform validation only.
 For internal testing on another machine, open **Actions > Desktop Build > Run
