@@ -61,6 +61,24 @@ marginally smaller. Debian 13 would have moved `pppd` to 2.5 and downgraded the
 OpenVPN package, with no measured benefit to offset an unvalidated Fortinet path.
 `fortinet` and `pangolin` move from Python 3.11 to 3.12, which the agent supports.
 
+### Moved to Ubuntu 26.04
+
+On 2026-12-20 the base moved to Ubuntu 26.04, the current LTS, as part of the
+dependency upgrade. Measured for `linux/arm64`:
+
+| Evidence | Ubuntu 24.04 | Ubuntu 26.04 |
+| --- | --- | --- |
+| OpenVPN package | 2.6.19 | 2.7.0 |
+| `ppp` | 2.4.9 | 2.5.2, a new major series for `openfortivpn` |
+| OpenSSL (`libssl3t64`) | 3.0.13 | 3.5.5 |
+| Python for the agent (needs 3.11 or newer) | 3.12.3 | 3.14.4 |
+| glibc | 2.39 | 2.43 |
+| Built base image, compressed export | 44.7 MB | 61.8 MB |
+| Built base image, reported size | 209.8 MB | 266.7 MB |
+
+The `fortinet` path on `pppd` 2.5 has not been validated against a live gateway yet;
+that is part of the owner's acceptance for this move.
+
 | Driver | Client | Auth methods | Image |
 | --- | --- | --- | --- |
 | `openvpn` | OpenVPN 2, over the client's own management interface | password, certificate, otp | `images/openvpn/` |

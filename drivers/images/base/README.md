@@ -5,7 +5,7 @@ holds what the drivers have in common, once:
 
 | Component | Why it is here |
 | --- | --- |
-| Ubuntu 24.04 | The one distribution every driver runs on; see `../../README.md` for the measurements behind the choice |
+| Ubuntu 26.04 | The one distribution every driver runs on; see `../../README.md` for the measurements behind the choice |
 | `python3` | The agent's interpreter |
 | `tini` | Reaps whatever a vendor client leaves behind; the agent runs as PID 2 |
 | `nftables` | The transactional default-deny kill switch |

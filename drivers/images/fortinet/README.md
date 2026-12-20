@@ -23,7 +23,7 @@ is the future desktop shell, outside the container contract.
 | `ppp` 2.4.9 | The tunnel is PPP over TLS |
 | `openssl` | TLS tooling beside the client |
 | plugin wheel | Built offline in the builder stage |
-| shared base | Ubuntu 24.04, `python3`, `tini` (reaps whatever `pppd` leaves behind), `nftables` for the default-deny policy, `iproute2`, `ca-certificates`, `tzdata`, the contract and the agent; see `../base/` |
+| shared base | Ubuntu 26.04, `python3`, `tini` (reaps whatever `pppd` leaves behind), `nftables` for the default-deny policy, `iproute2`, `ca-certificates`, `tzdata`, the contract and the agent; see `../base/` |
 
 Both stages build FROM the shared base, so `openfortivpn` is compiled against exactly
 the OpenSSL the runtime stage loads.

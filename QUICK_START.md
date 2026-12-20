@@ -143,7 +143,7 @@ allowed no dependency of its own. The runtime stage then installs from that offl
 wheelhouse and keeps no compiler, no package cache and no index access.
 
 Every driver image builds FROM the local shared base `tunnelboard/base`, which holds
-Ubuntu 24.04, the interpreter, the kill-switch tooling, the contract and the agent.
+Ubuntu 26.04, the interpreter, the kill-switch tooling, the contract and the agent.
 Each `drivers build` builds that base first; an unchanged base is a cache hit, so it
 costs seconds. A driver is never built while the exact base just verified is missing,
 so the container runtime cannot substitute an image from a registry. The same

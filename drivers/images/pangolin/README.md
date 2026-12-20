@@ -7,7 +7,7 @@ publishes only the agent-owned SOCKS5 endpoint.
 The Dockerfile pins Pangolin CLI 0.15.1 and verifies the upstream SHA-256 digest
 for both `linux/amd64` and `linux/arm64`. The CLI is statically linked, so it needs
 nothing from the C library. Both stages build FROM the shared base (`../base/`), which
-supplies Ubuntu 24.04, `python3`, `tini`, `nftables`, `tzdata`, `ca-certificates`,
+supplies Ubuntu 26.04, `python3`, `tini`, `nftables`, `tzdata`, `ca-certificates`,
 the contract, the agent and `iproute2`; a minimal Ubuntu image does not provide the
 `ip` command used while inspecting or configuring the WireGuard interface.
 

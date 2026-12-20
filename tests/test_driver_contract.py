@@ -346,7 +346,7 @@ class DependencyDirectionTest(unittest.TestCase):
         source = (ROOT / "drivers/images/base/Dockerfile").read_text(encoding="utf-8")
         runtime = source.split(" AS runtime", 1)[1]
         for requirement in (
-            "ARG BASE_REF=ubuntu:24.04",
+            "ARG BASE_REF=ubuntu:26.04",
             "PIP_NO_INDEX=1",
             "PYTHONDONTWRITEBYTECODE=1",
             "ca-certificates",

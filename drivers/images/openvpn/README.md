@@ -19,7 +19,7 @@ tunnel needs `NET_ADMIN` and nothing else.
 | --- | --- |
 | `openvpn` | The client, from the distribution's own suite |
 | plugin wheel | Built offline in the builder stage |
-| shared base | Ubuntu 24.04, `python3`, `tini` (reaps whatever the client leaves behind), `nftables` for the default-deny policy, `iproute2`, `ca-certificates` for profiles that verify the gateway against public roots, `tzdata`, the contract and the agent; see `../base/` |
+| shared base | Ubuntu 26.04, `python3`, `tini` (reaps whatever the client leaves behind), `nftables` for the default-deny policy, `iproute2`, `ca-certificates` for profiles that verify the gateway against public roots, `tzdata`, the contract and the agent; see `../base/` |
 
 There is no D-Bus, no compiler, no package cache, no HTTP framework and no database.
 The web application never ships inside a container that holds `NET_ADMIN`.

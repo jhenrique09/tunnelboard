@@ -13,12 +13,11 @@
 # runs it, so following upstream means a rebuild picks up security fixes instead of
 # freezing a base that no longer has them.
 #
-# Ubuntu 24.04 was chosen over Debian stable slim from measurements recorded in
-# `drivers/README.md`: it keeps the OpenVPN 2.6 security stream the `openvpn` image
-# already used and the PPP 2.4.9 that `openfortivpn` was validated against, while
-# the slim Debian suite would have moved `pppd` to the 2.5 series.
+# Ubuntu was chosen over Debian stable slim from measurements recorded in
+# `drivers/README.md`. The base follows the current Ubuntu LTS, 26.04, whose
+# standard support runs until 2031; see that file for what the move changed.
 
-ARG BASE_REF=ubuntu:24.04
+ARG BASE_REF=ubuntu:26.04
 
 # --------------------------------------------------------------------- builder
 FROM ${BASE_REF} AS builder

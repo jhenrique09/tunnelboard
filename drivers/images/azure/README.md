@@ -76,7 +76,7 @@ it remains protected by the private `generated/` tree on the host, and the image
 root remains read-only.
 
 This is the same runtime envelope as the generic `openvpn` image, because both build
-FROM the shared base (`../base/`): Ubuntu 24.04, `python3`, `tini`, `nftables`,
+FROM the shared base (`../base/`): Ubuntu 26.04, `python3`, `tini`, `nftables`,
 `iproute2`, `ca-certificates`, `tzdata`, the contract and the agent. This image adds an
 offline-built plugin wheel, a Unix management socket under `/run/tunnelboard`, the
 agent-owned healthcheck, and no compiler, package cache, HTTP framework or database in
