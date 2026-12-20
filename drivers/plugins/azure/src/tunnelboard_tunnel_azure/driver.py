@@ -93,6 +93,9 @@ MANAGEMENT_SOCKET = f"{RUNTIME_DIRECTORY}/management.sock"
 # truncated silently and rejected by the gateway for no visible reason.
 MAX_PASSWORD_BYTES = 8191
 SIGN_IN_EXPIRY = 180
+# One renewal attempt, end to end. urllib's timeout applies per connection
+# attempt and per address, so on its own a renewal could take minutes.
+RENEWAL_TIMEOUT = 45.0
 REDIRECT_BODY = SUCCESS_CALLBACK_BODY
 REDIRECT_FAILED = callback_body("failed")
 # A code that belongs to a different request is not a missing code, and saying it is
@@ -131,6 +134,7 @@ class AzurePlugin(TunnelPlugin):
         self._refresh_retry_at = 0.0
         self._refresh_retry_delay = 5.0
         self._refresh_lock = asyncio.Lock()
+        self._renewal: asyncio.Task[None] | None = None
 
     # ------------------------------------------------------------- validation
 
@@ -301,7 +305,9 @@ class AzurePlugin(TunnelPlugin):
                     ErrorCode.CREDENTIALS_REJECTED,
                     "the gateway rejected the Entra token",
                 )
-        await self._renew_if_expiring()
+        # In the background: supervision, and the kill-switch check it starts
+        # with, must not wait on Entra.
+        self._schedule_renewal()
         if self._failure is not None:
             code, message = self._failure
             return VendorState(TunnelState.FAILED, error_code=code, message_code=f"driver.error.{code.value}")
@@ -390,7 +396,10 @@ class AzurePlugin(TunnelPlugin):
             # profile configures neither.
             return
         self._password_requested = True
-        await self._renew_if_expiring()
+        # The current token answers now while it is still valid; a renewal that
+        # is due runs in the background and answers once it completes, so the
+        # management read loop keeps reading meanwhile.
+        self._schedule_renewal()
         await self._send_pending_password()
 
     async def _send_pending_password(self) -> None:
@@ -419,6 +428,28 @@ class AzurePlugin(TunnelPlugin):
             AUTH_REALM, self._tokens.username, self._tokens.access_token
         )
 
+    def _schedule_renewal(self) -> None:
+        tokens = self._tokens
+        if (
+            tokens is None
+            or self._failure is not None
+            or self._recovery.stopped
+            or not tokens.expiring(self._clock())
+            or self._clock() < self._refresh_retry_at
+            or (self._renewal is not None and not self._renewal.done())
+        ):
+            return
+        self._renewal = asyncio.create_task(self._renew_in_background())
+
+    async def _renew_in_background(self) -> None:
+        try:
+            await self._renew_if_expiring()
+            await self._send_pending_password()
+        except asyncio.CancelledError:
+            raise
+        except Exception as error:  # noqa: BLE001 - reported, then retried
+            self.context.log(f"token renewal could not complete: {error}")
+
     async def _renew_if_expiring(self) -> None:
         async with self._refresh_lock:
             await self._refresh_tokens()
@@ -434,7 +465,12 @@ class AzurePlugin(TunnelPlugin):
         try:
             # Blocking HTTP, so it runs off the event loop; the supervision cycle
             # and the management interface both keep running while it does.
-            refreshed = await asyncio.to_thread(entra.refresh, tokens)
+            try:
+                refreshed = await asyncio.wait_for(
+                    asyncio.to_thread(entra.refresh, tokens), RENEWAL_TIMEOUT
+                )
+            except asyncio.TimeoutError as error:
+                raise EntraError("Microsoft Entra ID did not answer in time") from error
             if self._recovery.stopped:
                 return
             self._tokens = refreshed
@@ -499,6 +535,10 @@ class AzurePlugin(TunnelPlugin):
 
     async def stop(self) -> None:
         self._recovery.stop()
+        renewal, self._renewal = self._renewal, None
+        if renewal is not None and not renewal.done():
+            renewal.cancel()
+            await asyncio.gather(renewal, return_exceptions=True)
         await self._close_redirect()
         await self._stop_client()
         # The rendered profile carries the gateway's static key, so it does not

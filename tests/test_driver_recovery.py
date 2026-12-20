@@ -38,6 +38,13 @@ from tunnelboard_tunnel_contract import (  # noqa: E402
 )
 
 
+async def settle(driver) -> None:
+    """Wait for an Azure renewal the last cycle started in the background."""
+    renewal = getattr(driver, "_renewal", None)
+    if renewal is not None:
+        await renewal
+
+
 class RecoveryTest(unittest.IsolatedAsyncioTestCase):
     async def connected(self, kind, *, authentication=None, persistent_interval=5):
         self.resets: list[str] = []
@@ -286,13 +293,16 @@ class RecoveryTest(unittest.IsolatedAsyncioTestCase):
         driver._management.send.reset_mock()
         await driver._answer_password("Need 'Auth' username/password")
         driver._management.send.assert_not_awaited()
+        await settle(driver)
         await agent._cycle()
+        await settle(driver)
         driver._entra.refresh.assert_called_once()
         self.assertFalse(agent.proxy.listening)
         driver._clock.return_value = 4005
         driver._entra.refresh.side_effect = None
         driver._entra.refresh.return_value = Tokens("new-access", "new-refresh", 7605, "operator@example.com")
         await agent._cycle()
+        await settle(driver)
         self.assertEqual(driver._tokens.refresh_token, "new-refresh")
         sent = [call.args[0] for call in driver._management.send.call_args_list]
         self.assertEqual(sent[-3:], ['password "Auth"', base64.b64encode(b"new-access").decode("ascii"), "END"])
@@ -305,6 +315,8 @@ class RecoveryTest(unittest.IsolatedAsyncioTestCase):
                 agent, driver, _interface = await self.connected("azure")
                 driver._clock.return_value = 4000
                 driver._entra.refresh.side_effect = error
+                await agent._cycle()
+                await settle(driver)
                 await agent._cycle()
                 self.assertIs(agent.observation().state, TunnelState.FAILED)
                 self.assertIs(agent.observation().error_code, code)
@@ -324,14 +336,17 @@ class RecoveryTest(unittest.IsolatedAsyncioTestCase):
         driver._entra.refresh.side_effect = EntraError("unavailable")
         driver._clock.return_value = 4000
         await driver._answer_password("Need 'Auth' username/password")
+        await settle(driver)
         now = 4000
         for count, delay in enumerate((5, 10, 20, 40, 60, 60), start=1):
             driver._clock.return_value = now + delay - 1
             await agent._cycle()
+            await settle(driver)
             self.assertEqual(driver._entra.refresh.call_count, count)
             now += delay
             driver._clock.return_value = now
             await agent._cycle()
+            await settle(driver)
             self.assertEqual(driver._entra.refresh.call_count, count + 1)
             self.assertTrue(driver._password_requested)
             self.assertFalse(agent.proxy.listening)
@@ -354,6 +369,37 @@ class RecoveryTest(unittest.IsolatedAsyncioTestCase):
             await task
         self.assertIsNone(driver._tokens)
         self.assertIs((await driver.observe()).state, TunnelState.STOPPED)
+
+    async def test_azure_supervision_does_not_wait_for_a_slow_renewal(self):
+        agent, driver, _interface = await self.connected("azure")
+        driver._clock.return_value = 4000
+        release = asyncio.Event()
+
+        async def slow(*_args):
+            await release.wait()
+            return Tokens("new-access", "new-refresh", 8000, "operator@example.com")
+
+        with patch("tunnelboard_tunnel_azure.driver.asyncio.to_thread", new=slow):
+            await asyncio.wait_for(agent._cycle(), 0.5)
+            self.assertTrue(agent.observation().healthy)
+            release.set()
+            await settle(driver)
+        self.assertEqual(driver._tokens.access_token, "new-access")
+
+    async def test_azure_renewal_that_never_answers_is_a_temporary_failure(self):
+        _agent, driver, _interface = await self.connected("azure")
+        driver._clock.return_value = 4000
+
+        async def hung(*_args):
+            await asyncio.Event().wait()
+
+        with (
+            patch("tunnelboard_tunnel_azure.driver.asyncio.to_thread", new=hung),
+            patch("tunnelboard_tunnel_azure.driver.RENEWAL_TIMEOUT", 0.05),
+        ):
+            await driver._renew_if_expiring()
+        self.assertIsNone(driver._failure)
+        self.assertEqual(driver._refresh_retry_at, 4005)
 
     def test_entra_certificate_errors_are_not_classified_as_temporary_network_failures(self):
         client = EntraClient("https://login.example.com/token", "scope", opener=Mock(
