@@ -224,7 +224,9 @@ def _ensure_image(
             paths,
             runtime,
             runner,
-            record_store(paths.data_root),
+            # The store beside the configuration in use, which every verification
+            # reads; the AppData store differs when --config points elsewhere.
+            record_store(settings.source.parent),
         )
         imported = trust(driver)
         if not imported.trusted or imported.origin != "bundled_release":

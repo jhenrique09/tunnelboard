@@ -170,9 +170,7 @@ def service_target(
         ) from error
 
 
-def service_endpoint(
-    *, system: str | None = None, uid: int | None = None
-) -> str:
+def service_endpoint(*, system: str | None = None) -> str:
     selected = system or platform.system()
     if selected == "Darwin":
         return "/var/run/tunnelboard-routing-service.sock"

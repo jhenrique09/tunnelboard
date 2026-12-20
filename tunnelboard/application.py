@@ -1081,7 +1081,7 @@ class TunnelBoardApplication:
 
     def driver_catalogue(self) -> list[dict[str, object]]:
         settings = load_settings(self.config_path)
-        store = record_store(self.paths.data_root)
+        store = record_store(settings.source.parent)
         try:
             runtime = self.runtime_resolver(settings.container_runtime)
             runner = default_runner

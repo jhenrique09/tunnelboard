@@ -622,6 +622,35 @@ class EnsureImagesTest(unittest.TestCase):
                 )
         build.assert_not_called()
 
+    def test_a_bundled_import_records_where_verification_reads(self):
+        # A packaged application started with --config outside AppData.
+        from types import SimpleNamespace
+
+        from tunnelboard.build import ensure_image
+        from tunnelboard.images import ImageTrust
+
+        stores = []
+
+        def trust(_settings, image, _runner=None, **_options):
+            return ImageTrust(image.kind, "trusted" if stores else "unbuilt", "ref", origin="bundled_release")
+
+        appdata = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        elsewhere = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        with patch("tunnelboard.build.image_trust", side_effect=trust), patch(
+            "tunnelboard.build.settings_runtime",
+            return_value=RuntimeAdapter("docker", "/usr/bin/docker", "orbstack"),
+        ), patch(
+            "tunnelboard.embedded_images.import_embedded_image",
+            side_effect=lambda *arguments: stores.append(arguments[-1].path),
+        ):
+            ensure_image(
+                SimpleNamespace(source=elsewhere / "clients.json"),
+                SimpleNamespace(driver="openvpn"),
+                runner=lambda arguments: None,
+                paths=SimpleNamespace(bundled=True, data_root=appdata),
+            )
+        self.assertEqual(stores[0].parent.parent.resolve(), elsewhere.resolve())
+
     def test_a_trusted_diagnostics_image_reports_nothing(self):
         self.ensure({"openvpn": [False, False, True], "diagnostics": [True]})
         self.assertNotIn(

@@ -322,6 +322,7 @@ def record_store(project_root: Path) -> ImageRecordStore:
     return ImageRecordStore(project_root / "data" / RECORD_NAME)
 
 
+
 def accepted_image_ids(
     kind: str,
     store: ImageRecordStore,
