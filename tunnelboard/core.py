@@ -2227,6 +2227,20 @@ def validate_host(settings: Settings, generated_config: Path) -> None:
     )
 
 
+def interface_networks_inspectable() -> bool:
+    """Whether `local_interface_networks` can list this host's networks.
+
+    It cannot on Windows, or without `ip` on Linux or `ifconfig` on macOS; an
+    empty answer there means "not inspected", never "no networks".
+    """
+    system = platform.system()
+    if system == "Linux":
+        return shutil.which("ip") is not None
+    if system == "Darwin":
+        return shutil.which("ifconfig") is not None
+    return False
+
+
 def local_interface_networks() -> tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...]:
     system = platform.system()
     networks: list[ipaddress.IPv4Network | ipaddress.IPv6Network] = []
@@ -2250,10 +2264,19 @@ def local_interface_networks() -> tuple[ipaddress.IPv4Network | ipaddress.IPv6Ne
                 interface = line.split(":", 1)[0]
             if interface == "tunnelboard0":
                 continue
-            match = re.search(r"\binet\s+(\d+(?:\.\d+){3})\s+netmask\s+(0x[0-9a-f]+)", line, re.I)
+            # A point-to-point interface (utun) prints its peer between the local
+            # address and the netmask: "inet 10.8.0.2 --> 10.8.0.1 netmask ...".
+            match = re.search(
+                r"\binet\s+(\d+(?:\.\d+){3})(?:\s+-->\s+(\d+(?:\.\d+){3}))?"
+                r"\s+netmask\s+(0x[0-9a-f]+)",
+                line,
+                re.I,
+            )
             if match:
-                prefix = bin(int(match.group(2), 16)).count("1")
+                prefix = bin(int(match.group(3), 16)).count("1")
                 networks.append(ipaddress.ip_interface(f"{match.group(1)}/{prefix}").network)
+                if match.group(2) is not None:
+                    networks.append(ipaddress.ip_network(f"{match.group(2)}/32"))
             match6 = re.search(r"\binet6\s+([^%\s]+)(?:%\S+)?\s+prefixlen\s+(\d+)", line)
             if match6:
                 networks.append(ipaddress.ip_interface(f"{match6.group(1)}/{match6.group(2)}").network)

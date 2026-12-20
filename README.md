@@ -148,6 +148,13 @@ already in use is a prerequisite warning, checked only while the page is on in
 Settings, and never blocks a connection. Routing Service version 21 or newer
 is required to accept the selectors; update the service and apply the regenerated
 routes once.
+The template's `sing_box.tun_address` is `172.16.255.253/30`, outside Docker's
+default address pools (`172.17.0.0/16` to `172.31.0.0/16`, and `192.168.0.0/16`):
+every connection is its own Compose project with its own bridge network, and on
+Linux the second one used to take `172.19.0.1`, the previous default. A
+configuration that already exists keeps its address; change it only if it
+overlaps a local network. The prerequisite check compares it with the host's
+networks on macOS and Linux, and reports it as not checked on Windows.
 Internal DNS is sent over TCP through the same client SOCKS5 outbound. Public
 gateway and authentication endpoints receive exact direct bootstrap rules so a
 wildcard route cannot capture the connection that must establish the tunnel.

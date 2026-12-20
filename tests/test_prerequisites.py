@@ -283,6 +283,7 @@ class PrerequisiteTestCase(unittest.TestCase):
             config = self.make_project(temporary)
             with (
                 patch("tunnelboard.prerequisites.platform.system", return_value="Darwin"),
+                patch("tunnelboard.prerequisites.interface_networks_inspectable", return_value=True),
                 patch(
                     "tunnelboard.prerequisites.local_interface_networks",
                     return_value=(ipaddress.ip_network("172.19.0.0/30"),),
@@ -305,6 +306,49 @@ class PrerequisiteTestCase(unittest.TestCase):
             ["clash_api=127.0.0.1:9090"],
         )
         self.assertEqual(checks["tun_network"].status, "ready")
+
+    def test_networks_that_cannot_be_listed_are_not_checked_rather_than_ready(self):
+        runtime = RuntimeAdapter("docker", "docker", "orbstack", "28", "28", "2")
+        with tempfile.TemporaryDirectory() as temporary:
+            config = self.make_project(temporary)
+            with (
+                patch("tunnelboard.prerequisites.interface_networks_inspectable", return_value=False),
+                patch("tunnelboard.prerequisites.local_interface_networks", return_value=()),
+                patch("tunnelboard.prerequisites._port_available", return_value=True),
+            ):
+                report = check_prerequisites(
+                    config,
+                    runner=RecordingRunner(),
+                    runtime_resolver=lambda _preference: runtime,
+                    credential_store=ReadyCredentialStore(),
+                )
+        checks = {check.id: check for check in report.checks}
+        for check_id in ("tun_network", "vpn_route_networks"):
+            self.assertEqual(checks[check_id].status, "not_checked")
+            self.assertFalse(checks[check_id].required)
+        self.assertTrue(report.ready)
+
+    def test_macos_point_to_point_interfaces_are_listed(self):
+        from tunnelboard import core
+
+        ifconfig = (
+            "lo0: flags=8049<UP,LOOPBACK,RUNNING,MULTICAST> mtu 16384\n"
+            "\tinet 127.0.0.1 netmask 0xff000000\n"
+            "utun4: flags=8051<UP,POINTOPOINT,RUNNING,MULTICAST> mtu 1400\n"
+            "\tinet 10.8.0.2 --> 10.8.0.1 netmask 0xffffff00\n"
+        )
+        with (
+            patch("tunnelboard.core.platform.system", return_value="Darwin"),
+            patch("tunnelboard.core.shutil.which", return_value="/sbin/ifconfig"),
+            patch(
+                "tunnelboard.core.run_process",
+                return_value=subprocess.CompletedProcess([], 0, ifconfig, ""),
+            ),
+        ):
+            networks = core.local_interface_networks()
+        self.assertIn(ipaddress.ip_network("10.8.0.0/24"), networks)
+        self.assertIn(ipaddress.ip_network("10.8.0.1/32"), networks)
+        self.assertIn(ipaddress.ip_network("127.0.0.0/8"), networks)
 
     def test_fixed_and_range_routes_warn_when_they_overlap_a_local_network(self):
         runtime = RuntimeAdapter("docker", "docker", "orbstack", "28", "28", "2")

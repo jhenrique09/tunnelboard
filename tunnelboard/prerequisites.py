@@ -20,6 +20,7 @@ from typing import Callable, Sequence
 from .core import (
     Settings,
     load_settings,
+    interface_networks_inspectable,
     local_interface_networks,
 )
 from .app_paths import ApplicationPaths, DEFAULT_PATHS, RuntimeEnvironment
@@ -456,74 +457,92 @@ def check_prerequisites(
                     details={"binding": settings.unavailable_page},
                 )
             )
-        interface_networks = local_interface_networks()
-        overlaps = []
-        for network in interface_networks:
-            if (
-                network.version == settings.tun_address.network.version
-                and network.overlaps(settings.tun_address.network)
+        if not interface_networks_inspectable():
+            # Windows (and a host without the listing tool) cannot be inspected
+            # here. Saying "ready" would claim a check that never ran.
+            for check_id, subject in (
+                ("tun_network", f"TUN network {settings.tun_address.network}"),
+                ("vpn_route_networks", "VPN routes"),
             ):
-                if (
-                    system == "Darwin"
-                    and native_service_running
-                    and network.subnet_of(settings.tun_address.network)
-                ):
-                    continue
-                overlaps.append(str(network))
-        checks.append(
-            CheckResult(
-                "tun_network",
-                "ready" if not overlaps else "incompatible",
-                True,
-                f"TUN network {settings.tun_address.network} is available" if not overlaps else f"TUN network overlaps {', '.join(overlaps)}",
-                None if not overlaps else "Choose a non-overlapping sing_box.tun_address.",
-            )
-        )
-        route_overlaps = [
-            {
-                "client": client.name,
-                "route": str(route),
-                "local_network": str(network),
-            }
-            for client in settings.clients
-            for route in client.subnets
-            for network in interface_networks
-            if route.version == network.version and route.overlaps(network)
-        ]
-        overlapping_route_count = len(
-            {(overlap["client"], overlap["route"]) for overlap in route_overlaps}
-        )
-        if overlapping_route_count == 1:
-            route_overlap_message = (
-                "1 VPN route overlaps a network attached to this host"
-            )
-        elif overlapping_route_count:
-            route_overlap_message = (
-                f"{overlapping_route_count} VPN routes overlap networks attached "
-                "to this host"
-            )
+                checks.append(
+                    CheckResult(
+                        check_id,
+                        "not_checked",
+                        False,
+                        f"{subject} could not be compared with this host's networks",
+                        "Confirm that no local network overlaps it.",
+                    )
+                )
         else:
-            route_overlap_message = (
-                "VPN routes do not overlap networks attached to this host"
+            interface_networks = local_interface_networks()
+            overlaps = []
+            for network in interface_networks:
+                if (
+                    network.version == settings.tun_address.network.version
+                    and network.overlaps(settings.tun_address.network)
+                ):
+                    if (
+                        system == "Darwin"
+                        and native_service_running
+                        and network.subnet_of(settings.tun_address.network)
+                    ):
+                        continue
+                    overlaps.append(str(network))
+            checks.append(
+                CheckResult(
+                    "tun_network",
+                    "ready" if not overlaps else "incompatible",
+                    True,
+                    f"TUN network {settings.tun_address.network} is available" if not overlaps else f"TUN network overlaps {', '.join(overlaps)}",
+                    None if not overlaps else "Choose a non-overlapping sing_box.tun_address.",
+                )
             )
-        checks.append(
-            CheckResult(
-                "vpn_route_networks",
-                "warning" if route_overlaps else "ready",
-                False,
-                route_overlap_message,
-                (
-                    "Use a local DNS alias for an exact TCP destination, or a domain "
-                    "route when available. Direct IP ranges cannot be disambiguated."
-                    if route_overlaps
-                    else None
-                ),
-                details={
-                    "local_networks": sorted({str(network) for network in interface_networks}),
-                    "overlaps": route_overlaps,
-                },
+            route_overlaps = [
+                {
+                    "client": client.name,
+                    "route": str(route),
+                    "local_network": str(network),
+                }
+                for client in settings.clients
+                for route in client.subnets
+                for network in interface_networks
+                if route.version == network.version and route.overlaps(network)
+            ]
+            overlapping_route_count = len(
+                {(overlap["client"], overlap["route"]) for overlap in route_overlaps}
             )
-        )
+            if overlapping_route_count == 1:
+                route_overlap_message = (
+                    "1 VPN route overlaps a network attached to this host"
+                )
+            elif overlapping_route_count:
+                route_overlap_message = (
+                    f"{overlapping_route_count} VPN routes overlap networks attached "
+                    "to this host"
+                )
+            else:
+                route_overlap_message = (
+                    "VPN routes do not overlap networks attached to this host"
+                )
+            checks.append(
+                CheckResult(
+                    "vpn_route_networks",
+                    "warning" if route_overlaps else "ready",
+                    False,
+                    route_overlap_message,
+                    (
+                        "Use a local DNS alias for an exact TCP destination, or a domain "
+                        "route when available. Direct IP ranges cannot be disambiguated."
+                        if route_overlaps
+                        else None
+                    ),
+                    details={
+                        "local_networks": sorted({str(network) for network in interface_networks}),
+                        "overlaps": route_overlaps,
+                    },
+                )
+            )
+
 
     return PrerequisiteReport(
         platform=system,
