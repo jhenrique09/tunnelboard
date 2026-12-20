@@ -144,9 +144,12 @@ or the local database.
 
 ## Requirements
 
-- Python 3.10 or newer;
+- Python 3.10 or newer for the standard-library CLI, and Python 3.11 or newer for
+  the `browser`, `desktop`, and `credentials` extras, whose pinned dependencies no
+  longer support 3.10;
 - Docker Compose v2, Docker-compatible OrbStack, or a validated Podman setup;
-- Node.js and npm for frontend development;
+- Node.js 26 LTS and npm for frontend development (22.17 or a later 22.x release,
+  and 24, also satisfy SvelteKit 3 and Vitest 5);
 - the pinned sing-box `1.14.10` release embedded in packaged desktop artifacts;
 - macOS 26 or newer for either supported macOS architecture, matching the minimum
   declared by the tested official sing-box release;
@@ -347,8 +350,13 @@ runtime. Each client has a stable name and index, a registered driver, a support
 authentication method, driver-specific non-secret configuration, and an ordered
 `routes` list. The optional `favorite` boolean and `group` string organize the local
 dashboard and connection archive without changing routing or tunnel behavior. Group
-names are normalized, limited to 64 characters, and compared without case. Route
-entries persist an explicit type:
+names are normalized, limited to 64 characters, and compared without case. A
+favorite is listed in Favorites and also in its own group, and a group's count and
+its start, stop, and restart actions always target the same connections, whatever filter is
+applied. In the dashboard, `/` or Command+F (Control+F outside Apple platforms)
+focuses the connection search, Command+K (Control+K) opens the command palette, the
+arrow, Home, and End keys move between rows, and Shift+F10 or the context menu key
+opens a row's actions. Route entries persist an explicit type:
 
 ```json
 {"type": "domain", "value": "internal.customer-a.example"}
