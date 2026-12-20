@@ -32,6 +32,7 @@
   "cli.transport_exclusion.reason.routed_domain": "the gateway name is inside a routed domain (not excludable)",
   "cli.transport_exclusion.reason.limit_exceeded": "the exclusion address limit is exceeded",
   "cli.transport_exclusion.reason.not_active": "not excluded by the active routes yet; the next activation restarts it",
+  "cli.transport_exclusion.reason.configuration_changed": "the driver configuration changed since the container started; the next activation restarts it",
   "cli.drivers_help": "inspect and build tunnel drivers",
   "cli.drivers_list_help": "list drivers and their availability",
   "cli.capabilities_help": "print one driver's declared capabilities",

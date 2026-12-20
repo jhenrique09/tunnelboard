@@ -20,6 +20,7 @@ from tunnelboard.transport_exclusion import (
     INVALID_ENDPOINT,
     LIMIT_EXCEEDED,
     NO_RUNTIME_RECORD,
+    CONFIGURATION_CHANGED,
     NOT_ACTIVE,
     NOT_GLOBAL_UNICAST,
     PLATFORM_DEFAULTS,
@@ -31,6 +32,7 @@ from tunnelboard.transport_exclusion import (
     active_transport_exclusions,
     address_rejection,
     bounded_resolver,
+    configuration_fingerprint,
     default_enabled,
     exclusion_enabled,
     exclusion_prefixes,
@@ -441,6 +443,82 @@ class PlanTestCase(TransportExclusionTestCase):
 
         self.assertEqual(self.coverage(plan, "customer-b").reason, NO_RUNTIME_RECORD)
 
+    def test_a_driver_input_change_restarts_an_otherwise_covered_connection(self):
+        settings = self.settings_with([fortinet_client("198.51.100.20")])
+        self.record(settings, "customer-b", ())
+        changed = fortinet_client("198.51.100.20")
+        changed["internal_dns"] = "10.30.0.53"
+        settings = self.settings_with([changed])
+
+        plan = plan_transport_exclusions(
+            settings, ("customer-b",), resolver=None, active_exclusions={"198.51.100.20"}
+        )
+
+        self.assertEqual(self.coverage(plan, "customer-b").reason, CONFIGURATION_CHANGED)
+        self.assertFalse(plan.keeps("customer-b"))
+        # The transport address stays excluded while the old container still runs.
+        self.assertEqual(plan.addresses, ("198.51.100.20",))
+
+    def test_a_profile_change_restarts_an_otherwise_covered_connection(self):
+        self.write_profile("customer-a", ["203.0.113.10 1194"])
+        settings = self.settings_with([openvpn_client()])
+        self.record(settings, "customer-a", ())
+        profile = self.root / "clients" / "customer-a" / "customer-a.ovpn"
+        profile.write_text(profile.read_text() + "verb 4\n", encoding="utf-8")
+
+        plan = plan_transport_exclusions(
+            settings, ("customer-a",), resolver=None, active_exclusions={"203.0.113.10"}
+        )
+
+        self.assertEqual(self.coverage(plan, "customer-a").reason, CONFIGURATION_CHANGED)
+        self.assertFalse(plan.keeps("customer-a"))
+
+    def test_a_route_only_change_keeps_the_connection(self):
+        settings = self.settings_with([fortinet_client("198.51.100.20")])
+        self.record(settings, "customer-b", ())
+        changed = fortinet_client("198.51.100.20")
+        changed["routes"] = [
+            {"type": "network", "value": "10.30.0.0/24"},
+            {"type": "network", "value": "10.31.0.0/24"},
+        ]
+        settings = self.settings_with([changed])
+
+        plan = plan_transport_exclusions(
+            settings, ("customer-b",), resolver=None, active_exclusions={"198.51.100.20"}
+        )
+
+        self.assertTrue(self.coverage(plan, "customer-b").covered)
+        self.assertTrue(plan.keeps("customer-b"))
+
+    def test_a_record_without_a_configuration_fingerprint_is_not_trusted(self):
+        settings = self.settings_with([fortinet_client("198.51.100.20")])
+        client = self.record(settings, "customer-b", ())
+        path = runtime_record_path(settings, client)
+        document = json.loads(path.read_text(encoding="utf-8"))
+        document["configuration"] = None
+        path.write_text(json.dumps(document), encoding="utf-8")
+
+        plan = plan_transport_exclusions(
+            settings, ("customer-b",), resolver=None, active_exclusions={"198.51.100.20"}
+        )
+
+        self.assertEqual(self.coverage(plan, "customer-b").reason, CONFIGURATION_CHANGED)
+
+    def test_a_first_schema_record_is_not_trusted(self):
+        settings = self.settings_with([fortinet_client("198.51.100.20")])
+        client = self.record(settings, "customer-b", ())
+        path = runtime_record_path(settings, client)
+        document = json.loads(path.read_text(encoding="utf-8"))
+        document["schema_version"] = 1
+        del document["configuration"]
+        path.write_text(json.dumps(document), encoding="utf-8")
+
+        plan = plan_transport_exclusions(
+            settings, ("customer-b",), resolver=None, active_exclusions={"198.51.100.20"}
+        )
+
+        self.assertEqual(self.coverage(plan, "customer-b").reason, NO_RUNTIME_RECORD)
+
     def test_pangolin_is_not_covered_and_contributes_no_address(self):
         settings = self.settings_with([pangolin_client()])
 
@@ -562,9 +640,10 @@ class PlanTestCase(TransportExclusionTestCase):
         path.write_text(
             json.dumps(
                 {
-                    "schema_version": 1,
+                    "schema_version": 2,
                     "discovered_at_runtime": False,
                     "addresses": ["10.0.0.1", "198.51.100.20"],
+                    "configuration": configuration_fingerprint(settings, client),
                 }
             ),
             encoding="utf-8",
@@ -590,6 +669,7 @@ class PlanTestCase(TransportExclusionTestCase):
                 "routed_domain",
                 "limit_exceeded",
                 "not_active",
+                "configuration_changed",
             },
         )
 

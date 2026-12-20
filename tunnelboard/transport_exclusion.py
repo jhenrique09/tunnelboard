@@ -18,6 +18,7 @@ a VPN may be excluded.
 
 from __future__ import annotations
 
+import hashlib
 import ipaddress
 import json
 import os
@@ -30,7 +31,14 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Callable, Collection, Mapping, Sequence
 
-from .core import Client, Settings, domain_is_routed, routed_domain_patterns
+from .core import (
+    Client,
+    Settings,
+    build_driver_config,
+    domain_is_routed,
+    render_driver_compose,
+    routed_domain_patterns,
+)
 from .endpoints import configured_endpoint, profile_transport_endpoints
 from .errors import TunnelBoardError
 
@@ -72,8 +80,14 @@ _IPV6_GLOBAL_UNICAST = ipaddress.ip_network("2000::/3")
 # Host-only record, beside (never inside) the directory a driver container mounts,
 # of the transport addresses its kill switch was opened for at its last start.
 RUNTIME_RECORD_NAME = "transport.json"
-RUNTIME_RECORD_SCHEMA = 1
+# Schema 2 adds the configuration fingerprint. A schema 1 record is unusable, so a
+# container started before it is restarted once rather than trusted blindly.
+RUNTIME_RECORD_SCHEMA = 2
 MAX_RECORD_BYTES = 16 * 1024
+# Bounds for fingerprinting a client's input directory. Larger inputs are treated
+# as changed, which only costs the restart the connection would get anyway.
+MAX_FINGERPRINT_FILES = 256
+MAX_FINGERPRINT_BYTES = 16 * 1024 * 1024
 MAX_ADDRESSES_PER_HOST = 8
 RESOLVE_TIMEOUT = 3.0
 
@@ -88,6 +102,7 @@ INVALID_ENDPOINT = "invalid_endpoint"
 UNRESOLVED = "unresolved"
 NO_RUNTIME_RECORD = "no_runtime_record"
 NOT_ACTIVE = "not_active"
+CONFIGURATION_CHANGED = "configuration_changed"
 COVERAGE_REASONS = (
     RUNTIME_ENDPOINT,
     INVALID_ENDPOINT,
@@ -98,6 +113,7 @@ COVERAGE_REASONS = (
     ROUTED_DOMAIN,
     LIMIT_EXCEEDED,
     NOT_ACTIVE,
+    CONFIGURATION_CHANGED,
 )
 
 Resolver = Callable[[str], Sequence[str]]
@@ -250,6 +266,44 @@ def resolve_transport_addresses(
     return tuple(addresses)
 
 
+def configuration_fingerprint(settings: Settings, client: Client) -> str | None:
+    """Identify everything a driver container is started from, except routes.
+
+    The fingerprint covers the driver document and the Compose file, both pure
+    functions of the client entry, and every file under the client's input
+    directory. Host-side routing (domains, CIDRs, aliases) is not part of it,
+    because route activation changes exactly that without touching the container.
+    None means the inputs could not be read, which never matches a record.
+    """
+    digest = hashlib.sha256()
+    try:
+        document = build_driver_config(client).to_dict()
+        digest.update(json.dumps(document, sort_keys=True).encode("utf-8"))
+        digest.update(b"\0compose\0")
+        digest.update(render_driver_compose(client).encode("utf-8"))
+        source = Path(settings.source).parent / "clients" / client.name
+        if source.is_symlink():
+            return None
+        if source.is_dir():
+            files = sorted(path for path in source.rglob("*") if not path.is_dir())
+            if len(files) > MAX_FINGERPRINT_FILES:
+                return None
+            total = 0
+            for path in files:
+                if path.is_symlink() or not path.is_file():
+                    return None
+                content = path.read_bytes()
+                total += len(content)
+                if total > MAX_FINGERPRINT_BYTES:
+                    return None
+                relative = path.relative_to(source).as_posix()
+                digest.update(b"\0file\0" + relative.encode("utf-8") + b"\0")
+                digest.update(hashlib.sha256(content).digest())
+    except (TunnelBoardError, OSError, ValueError, TypeError):
+        return None
+    return f"sha256:{digest.hexdigest()}"
+
+
 def write_runtime_record(
     settings: Settings, client: Client, resolver: Resolver
 ) -> None:
@@ -269,6 +323,7 @@ def write_runtime_record(
         "schema_version": RUNTIME_RECORD_SCHEMA,
         "discovered_at_runtime": addresses is None,
         "addresses": list(addresses or ()),
+        "configuration": configuration_fingerprint(settings, client),
     }
     target.parent.mkdir(parents=True, exist_ok=True)
     temporary = target.with_name(f".{target.name}.{os.getpid()}-{secrets.token_hex(4)}")
@@ -282,8 +337,7 @@ def write_runtime_record(
         temporary.unlink(missing_ok=True)
 
 
-def read_runtime_record(settings: Settings, client: Client) -> tuple[str, ...] | None:
-    """The recorded transport addresses, or None when absent or unusable."""
+def _read_record_document(settings: Settings, client: Client) -> dict | None:
     path = runtime_record_path(settings, client)
     try:
         if path.is_symlink() or not path.is_file() or path.stat().st_size > MAX_RECORD_BYTES:
@@ -301,7 +355,20 @@ def read_runtime_record(settings: Settings, client: Client) -> tuple[str, ...] |
     addresses = document["addresses"]
     if not addresses or not all(isinstance(value, str) for value in addresses):
         return None
-    return tuple(addresses)
+    return document
+
+
+def read_runtime_record(settings: Settings, client: Client) -> tuple[str, ...] | None:
+    """The recorded transport addresses, or None when absent or unusable."""
+    document = _read_record_document(settings, client)
+    return tuple(document["addresses"]) if document is not None else None
+
+
+def recorded_configuration(settings: Settings, client: Client) -> str | None:
+    """The configuration fingerprint the running container was started with."""
+    document = _read_record_document(settings, client)
+    value = document.get("configuration") if document is not None else None
+    return value if isinstance(value, str) else None
 
 
 def active_transport_exclusions(settings: Settings) -> frozenset[str]:
@@ -493,6 +560,13 @@ def plan_transport_exclusions(
             else:
                 connection_addresses[client.name] = recorded
                 ordered.extend(recorded)
+                # A container started from other driver inputs must restart to pick
+                # up the current ones; keeping it would silently run stale settings.
+                started_from = recorded_configuration(settings, client)
+                if started_from is None or started_from != configuration_fingerprint(
+                    settings, client
+                ):
+                    reason = reason or CONFIGURATION_CHANGED
         else:
             connection_addresses[client.name] = tuple(dict.fromkeys(current))
         connection_reasons[client.name] = reason

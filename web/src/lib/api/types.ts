@@ -216,7 +216,8 @@ export type TransportExclusionReason =
   | 'route_overlap'
   | 'routed_domain'
   | 'limit_exceeded'
-  | 'not_active';
+  | 'not_active'
+  | 'configuration_changed';
 
 export interface TransportExclusionCoverage {
   name: string;

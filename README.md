@@ -386,8 +386,12 @@ update the service explicitly through the application before enabling the settin
 
 When the setting is enabled, route activation keeps a running connection up only if
 every address its container was started with is excludable and already excluded by
-the active routes. Each container start records those addresses beside its runtime
-directory, and regeneration moves a kept connection's runtime directory unchanged.
+the active routes, and its driver inputs are unchanged since it started. Each
+container start records those addresses, with a fingerprint of the driver document,
+the Compose file and the client's input files (not its routes), beside its runtime
+directory, and regeneration moves a kept connection's runtime directory unchanged. A
+connection whose profile or driver settings changed is reported as
+`configuration_changed` and restarted, so it never keeps running stale settings.
 Progress messages name the connections that stay up and those that restart. Every
 other running connection, including Pangolin, whose WireGuard peer is learned only
 at runtime, is stopped and restarted as before, as is the first activation after

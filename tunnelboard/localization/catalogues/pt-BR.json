@@ -32,6 +32,7 @@
   "cli.transport_exclusion.reason.routed_domain": "o nome do gateway está dentro de um domínio roteado (não excluível)",
   "cli.transport_exclusion.reason.limit_exceeded": "o limite de endereços excluídos foi excedido",
   "cli.transport_exclusion.reason.not_active": "ainda não excluída pelas rotas ativas; a próxima ativação a reinicia",
+  "cli.transport_exclusion.reason.configuration_changed": "a configuração do driver mudou desde que o contêiner iniciou; a próxima ativação o reinicia",
   "cli.drivers_help": "inspecionar e compilar drivers de túnel",
   "cli.drivers_list_help": "listar drivers e sua disponibilidade",
   "cli.capabilities_help": "exibir os recursos declarados de um driver",
