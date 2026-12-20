@@ -49,6 +49,13 @@ CONNECT_TIMEOUT = 20.0
 RELAY_CHUNK = 64 * 1024
 MAX_DOMAIN_LENGTH = 255
 STOP_TIMEOUT = 2.0
+# Bounds that keep a misbehaving or abandoned client from exhausting descriptors:
+# the agent spawns `nft` every cycle, and a spawn that fails is a kill-switch
+# failure. Each session holds two descriptors.
+MAX_SESSIONS = 1024
+# Once one direction of a relay has ended, the other may stay open only while it
+# still carries data.
+HALF_CLOSE_IDLE = 300.0
 
 
 class ProxyError(RuntimeError):
@@ -58,6 +65,17 @@ class ProxyError(RuntimeError):
 def _reply(code: int) -> bytes:
     """A minimal, well-formed reply. Clients only need the code and a bind stub."""
     return struct.pack("!BBBB", SOCKS_VERSION, code, 0x00, ATYP_IPV4) + b"\x00" * 6
+
+
+def _enable_keepalive(writer: asyncio.StreamWriter) -> None:
+    """Let the kernel notice a peer that disappeared without closing."""
+    sock = writer.get_extra_info("socket")
+    if sock is None:
+        return
+    try:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+    except OSError:
+        pass
 
 
 def _reply_for(error: OSError) -> int:
@@ -89,6 +107,7 @@ class Socks5Proxy:
         self._sessions: set[asyncio.Task[None]] = set()
         self._connections = 0
         self._generation = 0
+        self.max_sessions = MAX_SESSIONS
 
     @property
     def listening(self) -> bool:
@@ -159,6 +178,11 @@ class Socks5Proxy:
         if generation != self._generation or self._server is None:
             abort_connection(writer)
             return
+        if len(self._sessions) >= self.max_sessions:
+            abort_connection(writer)
+            self._log("SOCKS5 session refused: the session limit is reached")
+            return
+        _enable_keepalive(writer)
         session = asyncio.current_task()
         if session is not None:
             self._sessions.add(session)
@@ -219,6 +243,7 @@ class Socks5Proxy:
             await writer.drain()
             return
 
+        _enable_keepalive(target_writer)
         writer.write(_reply(REPLY_SUCCEEDED))
         await writer.drain()
         try:
@@ -273,11 +298,16 @@ class Socks5Proxy:
         target_reader: asyncio.StreamReader,
         target_writer: asyncio.StreamWriter,
     ) -> None:
+        loop = asyncio.get_running_loop()
+        last_activity = loop.time()
+
         async def pump(
             source: asyncio.StreamReader, sink: asyncio.StreamWriter
         ) -> None:
+            nonlocal last_activity
             try:
                 while chunk := await source.read(RELAY_CHUNK):
+                    last_activity = loop.time()
                     sink.write(chunk)
                     await sink.drain()
             except (OSError, asyncio.IncompleteReadError):
@@ -292,9 +322,15 @@ class Socks5Proxy:
 
         upstream = asyncio.create_task(pump(client_reader, target_writer))
         downstream = asyncio.create_task(pump(target_reader, client_writer))
+        pumps = {upstream, downstream}
         try:
-            await asyncio.gather(upstream, downstream)
-        except asyncio.CancelledError:
-            upstream.cancel()
-            downstream.cancel()
-            raise
+            _, pending = await asyncio.wait(pumps, return_when=asyncio.FIRST_COMPLETED)
+            # Half-closed: the remaining direction lives only while it is active.
+            while pending:
+                _, pending = await asyncio.wait(pending, timeout=HALF_CLOSE_IDLE)
+                if pending and loop.time() - last_activity >= HALF_CLOSE_IDLE:
+                    break
+        finally:
+            for task in pumps:
+                task.cancel()
+            await asyncio.gather(*pumps, return_exceptions=True)

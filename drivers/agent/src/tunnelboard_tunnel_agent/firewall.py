@@ -217,15 +217,25 @@ class Firewall:
         self._installed = False
         self._policy = None
 
+    async def _spawn(self, *arguments: str, stdin: int | None = None):
+        # A spawn can fail on its own, most likely from descriptor exhaustion.
+        # That is a firewall failure, which every caller already fails closed on,
+        # not an exception that escapes the supervision loop.
+        try:
+            return await asyncio.create_subprocess_exec(
+                self.binary,
+                *arguments,
+                stdin=stdin,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+        except OSError as error:
+            raise FirewallError(
+                f"could not run {self.binary}: {redact_line(str(error))}"
+            ) from error
+
     async def _run(self, ruleset: str) -> None:
-        process = await asyncio.create_subprocess_exec(
-            self.binary,
-            "-f",
-            "-",
-            stdin=asyncio.subprocess.PIPE,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-        )
+        process = await self._spawn("-f", "-", stdin=asyncio.subprocess.PIPE)
         try:
             _, stderr = await asyncio.wait_for(
                 process.communicate(ruleset.encode("utf-8")), self.timeout
@@ -243,12 +253,7 @@ class Firewall:
             )
 
     async def _run_output(self, arguments: Sequence[str]) -> str:
-        process = await asyncio.create_subprocess_exec(
-            self.binary,
-            *arguments,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-        )
+        process = await self._spawn(*arguments)
         try:
             stdout, stderr = await asyncio.wait_for(process.communicate(), self.timeout)
         except asyncio.TimeoutError as error:

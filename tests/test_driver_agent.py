@@ -458,6 +458,37 @@ class RecordingFirewall(Firewall):
         return "table inet tunnelboard { chain output { policy drop; } }"
 
 
+class FirewallSpawnFailureTest(unittest.IsolatedAsyncioTestCase):
+    async def test_a_query_that_cannot_spawn_is_a_firewall_error(self):
+        # Descriptor exhaustion makes the spawn itself fail. That must stay inside
+        # the kill-switch check, which fails closed, instead of killing the agent.
+        firewall = Firewall(binary="/nonexistent/tunnelboard-nft")
+        firewall._installed = True
+        self.assertFalse(await firewall.active())
+        with self.assertRaises(FirewallError):
+            await firewall._run("")
+
+
+class OpenFileLimitTest(unittest.TestCase):
+    def test_the_soft_limit_is_raised_to_the_hard_limit(self):
+        from tunnelboard_tunnel_agent import cli
+
+        resource = Mock(RLIMIT_NOFILE=7, RLIM_INFINITY=-1)
+        resource.getrlimit.return_value = (1024, 1048576)
+        with patch.object(cli, "resource", resource):
+            cli.raise_open_file_limit()
+        resource.setrlimit.assert_called_once_with(7, (cli.OPEN_FILE_TARGET, 1048576))
+
+    def test_a_refused_limit_change_is_not_fatal(self):
+        from tunnelboard_tunnel_agent import cli
+
+        resource = Mock(RLIMIT_NOFILE=7, RLIM_INFINITY=-1)
+        resource.getrlimit.return_value = (1024, 4096)
+        resource.setrlimit.side_effect = ValueError("not permitted")
+        with patch.object(cli, "resource", resource):
+            cli.raise_open_file_limit()
+
+
 class FirewallTransitionTest(unittest.IsolatedAsyncioTestCase):
     async def test_dynamic_transport_holes_replace_atomically_without_losing_state(self):
         firewall = RecordingFirewall()
@@ -915,6 +946,47 @@ class Socks5ProxyTest(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises((asyncio.IncompleteReadError, ConnectionError, OSError)):
             await asyncio.wait_for(reader.readexactly(1), timeout=2)
         writer.close()
+
+    async def test_sessions_beyond_the_cap_are_dropped(self):
+        self.proxy.max_sessions = 1
+        reader, writer = await _socks_connect(
+            self.proxy.port, "127.0.0.1", self.echo_port
+        )
+        extra_reader, extra_writer = await asyncio.open_connection(
+            "127.0.0.1", self.proxy.port
+        )
+        extra_writer.write(b"\x05\x01\x00")
+        with contextlib.suppress(OSError):
+            await extra_writer.drain()
+        self.assertTrue(await _dropped(extra_reader))
+        # The session within the cap is untouched.
+        writer.write(b"ping")
+        self.assertEqual(await reader.readexactly(4), b"ping")
+        for stream in (writer, extra_writer):
+            stream.close()
+
+    async def test_a_half_closed_relay_ends_once_it_goes_idle(self):
+        silent_reads: list[bytes] = []
+
+        async def silent(target_reader, target_writer):
+            # Reads the client's EOF and then neither answers nor closes.
+            silent_reads.append(await target_reader.read())
+            await asyncio.sleep(30)
+
+        server = await asyncio.start_server(silent, "127.0.0.1", 0)
+        port = server.sockets[0].getsockname()[1]
+        try:
+            with patch("tunnelboard_tunnel_agent.socks.HALF_CLOSE_IDLE", 0.1):
+                reader, writer = await _socks_connect(self.proxy.port, "127.0.0.1", port)
+                writer.write_eof()
+                self.assertEqual(await asyncio.wait_for(reader.read(), 2), b"")
+            self.assertEqual(silent_reads, [b""])
+            writer.close()
+        finally:
+            server.close()
+            for task in asyncio.all_tasks():
+                if task is not asyncio.current_task() and "silent" in repr(task.get_coro()):
+                    task.cancel()
 
     async def test_an_unsupported_command_is_refused_cleanly(self):
         reader, writer = await asyncio.open_connection("127.0.0.1", self.proxy.port)

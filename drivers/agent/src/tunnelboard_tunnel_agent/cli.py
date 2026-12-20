@@ -16,6 +16,11 @@ import contextlib
 import json
 import signal
 import sys
+
+try:
+    import resource
+except ImportError:  # pragma: no cover - not available off POSIX
+    resource = None  # type: ignore[assignment]
 from pathlib import Path
 
 from tunnelboard_tunnel_contract import (
@@ -45,6 +50,9 @@ MAX_RESPONSE_BYTES = 32 * 1024
 EXIT_OK = 0
 EXIT_ERROR = 1
 EXIT_UNAVAILABLE = 2
+# Each relayed SOCKS5 session holds two descriptors. Container runtimes commonly
+# start PID 1 with a soft limit of 1024 and a much higher hard limit.
+OPEN_FILE_TARGET = 65536
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -126,7 +134,21 @@ def read_response_fields() -> dict[str, str]:
     return fields
 
 
+def raise_open_file_limit() -> None:
+    """Raise the soft descriptor limit towards the hard one. Best effort."""
+    if resource is None:
+        return
+    try:
+        soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+        target = OPEN_FILE_TARGET if hard == resource.RLIM_INFINITY else min(OPEN_FILE_TARGET, hard)
+        if soft != resource.RLIM_INFINITY and soft < target:
+            resource.setrlimit(resource.RLIMIT_NOFILE, (target, hard))
+    except (OSError, ValueError):
+        pass
+
+
 async def serve(config_path: Path) -> int:
+    raise_open_file_limit()
     config = load_config(config_path)
     plugin_class = resolve(config.kind)
     agent = DriverAgent(config, plugin_class, resolver_reset=reset_resolver)
