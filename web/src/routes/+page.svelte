@@ -33,6 +33,7 @@
   import { DialogState } from '#lib/dashboard/dialogState.svelte.ts';
   import { ConnectionController } from '#lib/dashboard/connectionController.ts';
   import { OrganizationController } from '#lib/dashboard/organizationController.ts';
+  import { RoutingController } from '#lib/dashboard/routingController.ts';
 
   const INFORMATION_BANNER_TIMEOUT_MS = 5_000;
   const client = new TunnelBoardClient();
@@ -41,6 +42,7 @@
   const dialogs = new DialogState();
   const connections = new ConnectionController(dashboard, statusSync, dialogs, client);
   const organization = new OrganizationController(dashboard, statusSync, dialogs, client);
+  const routing = new RoutingController(dashboard, statusSync, dialogs, client);
   // Plain, not reactive: it only remembers which save outcomes were announced.
   let seenCredentialSaves: Record<string, number> | null = null;
   $effect(() => {
@@ -128,23 +130,6 @@
       dashboard.failureTitle = t('window_action_failed_title');
       dashboard.setFailure(userFacingError(reason, t('window_action_failed')));
       return null;
-    }
-  }
-
-  function handleDiagnosticAction(
-    action: DestinationDiagnosticAction,
-    _result: DestinationDiagnosis
-  ) {
-    const target = dashboard.vpns.find((item) => item.id === (action.client ?? dialogs.debugSessionVpn?.id));
-    dialogs.diagnosticsOpen = false;
-    if (action.kind === 'open_route_editor' && target && action.route_kind && action.route_value) {
-      dialogs.openRoutes(target, { kind: action.route_kind, value: action.route_value });
-    } else if (action.kind === 'apply_routes') {
-      applyRoutes();
-    } else if (action.kind === 'open_connection' && target) {
-      dashboard.focusedVpnId = target.id;
-    } else if (action.kind === 'open_routing_setup') {
-      setupSingBoxService();
     }
   }
 
@@ -340,269 +325,6 @@
     }
   });
 
-  async function check() {
-    dashboard.checking = true;
-    dashboard.setFailure('');
-    try {
-      dashboard.prerequisites = await client.checkPrerequisites();
-      const vpnSnapshot = await client.vpnSnapshot();
-      dashboard.vpns = vpnSnapshot.items;
-      dashboard.organizationRevision = vpnSnapshot.organization_revision;
-      dashboard.containerRuntime = vpnSnapshot.runtime;
-    } catch (reason) {
-      dashboard.failureTitle = t('page_system_check_failed');
-      dashboard.setFailure(userFacingError(reason, t('page_health_refresh_failed')), check);
-    } finally {
-      dashboard.checking = false;
-    }
-  }
-
-  async function applyRoutes(force = false) {
-    dashboard.setFailure('');
-    try {
-      dialogs.routeReview = await client.routeChangeReview();
-      dialogs.routeReviewForce = force;
-    } catch (reason) {
-      dashboard.failureTitle = t('page_route_activation_failed');
-      dashboard.setFailure(userFacingError(reason, t('route_review_load_failed')));
-    }
-  }
-
-  async function performRouteApply(force: boolean, review: RouteChangeReview) {
-    dialogs.routeReview = null;
-    dashboard.setFailure('');
-    dashboard.notice = '';
-    dashboard.noticeTitle = t('page_routes_activated');
-    try {
-      const completed = await statusSync.waitForOperation(
-        await client.applyRoutes(review, force),
-        t('page_route_activation_failed')
-      );
-      if (completed) {
-        const restarted = Number(completed.result?.restarted_connections ?? 0);
-        const partial = completed.result?.reconnection_partial === true;
-        const activation = force
-          ? t('page_routes_reapplied')
-          : t('page_routes_applied');
-        dashboard.notice = partial
-          ? t('page_routes_applied_reconnection_partial', {
-              count: Number(completed.result?.restart_failure_count ?? 0)
-            })
-          : restarted > 0
-          ? formatPlural(
-              restarted,
-              {
-                one: 'page_one_connection_restarted_notice',
-                other: 'page_connections_restarted_notice'
-              },
-              { summary: activation }
-            )
-          : activation;
-      } else {
-        dialogs.routeReview = await client.routeChangeReview();
-        dialogs.routeReviewForce = force;
-      }
-    } catch (reason) {
-      dashboard.activeOperation = null;
-      dashboard.failureTitle = t('page_route_activation_failed');
-      dashboard.setFailure(userFacingError(reason, t('page_routes_apply_failed')));
-      try {
-        dialogs.routeReview = await client.routeChangeReview();
-        dialogs.routeReviewForce = force;
-      } catch {
-        // The regular status refresh remains available when review also fails.
-      }
-    } finally {
-      try {
-        dashboard.prerequisites = await client.prerequisites();
-      } catch {
-        // Preserve the activation result; the next explicit check can retry diagnostics.
-      }
-    }
-  }
-
-  async function routingRevisionRestored() {
-    dialogs.routingHistoryOpen = false;
-    dashboard.routeApplyStatus = await client.routeApplyStatus();
-    await applyRoutes(false);
-  }
-
-  function setupSingBoxService() {
-    const action = dashboard.routingServiceState === 'outdated'
-      ? 'update'
-      : dashboard.routingServiceState === 'failed'
-        ? 'repair'
-        : dashboard.routingServiceState === 'stopped'
-          ? 'start'
-          : 'install';
-    const authorization = String(dashboard.hostTun?.details.authorization ?? 'unsupported');
-    const authorizationMessages: Record<string, MessageId> = {
-      macos_administrator: 'page_service_authorization_macos',
-      polkit: 'page_service_authorization_linux',
-      uac: 'page_service_authorization_windows',
-      unsupported: 'page_service_authorization_generic'
-    };
-    const titles: Record<string, MessageId> = {
-      install: 'page_service_install_title',
-      update: 'page_service_update_title',
-      repair: 'page_service_repair_title',
-      start: 'page_routing_start_title'
-    };
-    const actions: Record<string, MessageId> = {
-      install: 'page_service_install_action',
-      update: 'page_service_update_action',
-      repair: 'page_service_repair_action',
-      start: 'page_routing_start_action'
-    };
-    dialogs.confirm({
-      eyebrow: t('page_host_routing'),
-      title: t(titles[action]),
-      message: action === 'start'
-        ? t('page_routing_start_description')
-        : `${t('page_service_install_description')} ${t(authorizationMessages[authorization] ?? authorizationMessages.unsupported)}`,
-      confirmLabel: t(actions[action]),
-      action: () => void performRoutingServiceSetup()
-    });
-  }
-
-  async function performRoutingServiceSetup() {
-    const updatedService = dashboard.routingServiceUpdateRequired;
-    let completed: OperationRecord | null = null;
-    dashboard.checking = true;
-    dashboard.setFailure('');
-    dashboard.notice = '';
-    try {
-      completed = await statusSync.waitForOperation(
-        await client.setupRoutingService(),
-        t('page_routing_setup_failed'),
-        undefined,
-        false
-      );
-    } catch (reason) {
-      dashboard.activeOperation = null;
-      dashboard.failureTitle = t('page_routing_setup_failed');
-      dashboard.setFailure(userFacingError(reason, t('page_routing_setup_failed')));
-    } finally {
-      try {
-        const refreshedPrerequisites = await statusSync.refreshRoutingState();
-        const refreshedServiceState = serviceStateFrom(refreshedPrerequisites);
-        if (dashboard.failure && updatedService && refreshedServiceState !== 'outdated') {
-          dashboard.failureTitle = t('page_route_activation_failed');
-          dashboard.setFailure(t('page_route_activation_failed'));
-        } else if (completed && refreshedServiceState !== 'running') {
-          dashboard.failureTitle = t('page_routing_setup_failed');
-          dashboard.setFailure(t('page_routing_not_active_after_setup'));
-        } else if (completed && refreshedServiceState === 'running') {
-          const restarted = Number(completed.result?.restarted_connections ?? 0);
-          dashboard.noticeTitle = updatedService ? t('page_service_updated') : t('page_routing_ready');
-          dashboard.notice = updatedService
-            ? t('page_service_updated_description')
-            : t('page_routing_ready_description');
-          if (restarted > 0) {
-            dashboard.notice = formatPlural(
-              restarted,
-              {
-                one: 'page_one_connection_restarted_notice',
-                other: 'page_connections_restarted_notice'
-              },
-              { summary: dashboard.notice }
-            );
-          }
-        }
-      } catch (reason) {
-        if (!dashboard.failure) {
-          dashboard.failureTitle = t('page_status_refresh_failed');
-          dashboard.setFailure(userFacingError(
-            reason,
-            t('page_routing_refresh_failed')
-          ), () => statusSync.refreshVpns(true));
-        }
-      }
-      dashboard.checking = false;
-    }
-  }
-
-  function stopSingBoxService() {
-    dialogs.confirm({
-      eyebrow: t('page_host_routing'),
-      title: t('page_routing_stop_title'),
-      message: t('page_routing_stop_description'),
-      confirmLabel: t('page_routing_stop_action'),
-      danger: true,
-      action: () => void performRoutingServiceStop()
-    });
-  }
-
-  async function performRoutingServiceStop() {
-    dashboard.checking = true;
-    dashboard.setFailure('');
-    try {
-      await statusSync.waitForOperation(
-        await client.stopRoutingService(),
-        t('page_routing_stop_failed')
-      );
-    } catch (reason) {
-      dashboard.activeOperation = null;
-      dashboard.failureTitle = t('page_routing_stop_failed');
-      dashboard.setFailure(userFacingError(reason, t('page_routing_stop_failed')));
-    } finally {
-      try {
-        dashboard.prerequisites = await client.prerequisites();
-      } catch {
-        // Preserve the operation error; the next explicit check can retry diagnostics.
-      }
-      dashboard.checking = false;
-    }
-  }
-
-  function uninstallSingBoxService() {
-    dialogs.confirm({
-      eyebrow: t('removal_eyebrow'),
-      title: t('page_service_remove_title'),
-      message: t('page_service_remove_description'),
-      confirmLabel: t('page_service_remove_action'),
-      danger: true,
-      action: () => void performRoutingServiceUninstall()
-    });
-  }
-
-  async function performRoutingServiceUninstall() {
-    dashboard.checking = true;
-    dashboard.setFailure('');
-    try {
-      await statusSync.waitForOperation(
-        await client.uninstallRoutingService(),
-        t('page_service_remove_failed')
-      );
-    } catch (reason) {
-      dashboard.activeOperation = null;
-      dashboard.failureTitle = t('page_service_remove_failed');
-      dashboard.setFailure(userFacingError(reason, t('page_service_remove_failed')));
-    } finally {
-      try {
-        dashboard.prerequisites = await client.prerequisites();
-      } catch {
-        // Preserve the operation error; the next explicit check can retry diagnostics.
-      }
-      dashboard.checking = false;
-    }
-  }
-
-  async function routeSaved() {
-    const selectedId = dialogs.selectedVpn?.id;
-    [dashboard.vpns, dashboard.routeApplyStatus, dashboard.prerequisites] = await Promise.all([
-      client.vpns(),
-      client.routeApplyStatus(),
-      client.prerequisites()
-    ]);
-    dialogs.selectedVpn = dashboard.vpns.find((vpn) => vpn.id === selectedId) ?? null;
-  }
-
-  function applyRoutesFromOverlapDialog() {
-    dialogs.routeOverlapDialogOpen = false;
-    applyRoutes(!dashboard.hasPendingRoutes);
-  }
-
   async function vpnCreated(_name: string) {
     await load();
   }
@@ -683,7 +405,7 @@
       {windowControls}
       {loadingPreferences}
       bind:applicationMenuOpen
-      onapplyroutes={(force) => void applyRoutes(force)}
+      onapplyroutes={(force) => void routing.applyRoutes(force)}
       onopensettings={openApplicationSettings}
       onwindowaction={controlDesktopWindow}
     />
@@ -791,10 +513,10 @@
               provider={dashboard.hostTun}
               busy={dashboard.checking || dashboard.connectionActionsBusy}
               checking={dashboard.checking}
-              oncheck={check}
-              onsetup={setupSingBoxService}
-              onstop={stopSingBoxService}
-              onuninstall={uninstallSingBoxService}
+              oncheck={() => void routing.check()}
+              onsetup={() => routing.setupSingBoxService()}
+              onstop={() => routing.stopSingBoxService()}
+              onuninstall={() => routing.uninstallSingBoxService()}
               onlogs={() => (dialogs.showServiceLogs = true)}
               onoverlaps={() => (dialogs.routeOverlapDialogOpen = true)}
             />
@@ -814,11 +536,11 @@
   {savingPreferences}
   {settingsFailure}
   handlers={{
-    applyReviewedRoutes: (force, review) => void performRouteApply(force, review),
-    routingRevisionRestored,
-    routeSaved,
-    applyRoutesFromOverlaps: applyRoutesFromOverlapDialog,
-    diagnosticAction: handleDiagnosticAction,
+    applyReviewedRoutes: (force, review) => void routing.performRouteApply(force, review),
+    routingRevisionRestored: () => void routing.routingRevisionRestored(),
+    routeSaved: () => routing.routeSaved(),
+    applyRoutesFromOverlaps: () => routing.applyRoutesFromOverlaps(),
+    diagnosticAction: (action, result) => routing.diagnosticAction(action, result),
     removeVpn: (vpn, confirmationText) => void connections.removeVpn(vpn, confirmationText),
     saveOrganization: (vpn, favorite, group) => void organization.saveOrganization(vpn, favorite, group),
     renameGroup: (group, replacement) => void organization.renameGroup(group, replacement),

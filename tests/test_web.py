@@ -221,14 +221,17 @@ class IntegratedWebServerTestCase(unittest.TestCase):
     def test_routing_setup_reconciles_status_before_showing_success(self):
         root = Path(__file__).resolve().parent.parent
         page = (root / "web/src/routes/+page.svelte").read_text(encoding="utf-8")
-        setup = page[
-            page.index("async function performRoutingServiceSetup()") :
-            page.index("function stopSingBoxService()")
+        routing = (
+            root / "web/src/lib/dashboard/routingController.ts"
+        ).read_text(encoding="utf-8")
+        setup = routing[
+            routing.index("private async performRoutingServiceSetup()") :
+            routing.index("stopSingBoxService() {")
         ]
 
         self.assertIn("undefined,\n        false", setup)
         self.assertLess(
-            setup.index("await statusSync.refreshRoutingState()"),
+            setup.index("await this.statusSync.refreshRoutingState()"),
             setup.index("noticeTitle = updatedService"),
         )
         self.assertIn("completed && refreshedServiceState === 'running'", setup)
