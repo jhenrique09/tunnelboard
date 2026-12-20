@@ -13,9 +13,10 @@ const repositoryRoot = join(dirname(fileURLToPath(import.meta.url)), '..', '..',
 const backendRoot = join(repositoryRoot, 'tunnelboard');
 
 /**
- * Every action the backend records in routing history. The favorite service and
- * guided resource setup actions are fixed by favorite_services.py and
- * resource_setup.py; the scan below fails when a new one appears without wording.
+ * Every action the backend records in routing history. The favorite service,
+ * guided resource setup and route sync actions are fixed by favorite_services.py,
+ * resource_setup.py and route_sync.py; the scan below fails when a new one appears
+ * without wording.
  */
 const BACKEND_ACTIONS = [
   'baseline_created',
@@ -35,7 +36,12 @@ const BACKEND_ACTIONS = [
   'service_updated',
   'services_reordered',
   'service_removed',
-  'legacy_services_converted'
+  'legacy_services_converted',
+  'routes_synchronized_from_vpn',
+  'routes_synchronized_from_vpn_automatically',
+  'route_origins_cleared',
+  'route_origin_kept',
+  'route_origin_managed'
 ];
 
 function catalogue(locale: string): Record<string, string> {
@@ -48,13 +54,15 @@ function scannedBackendActions(): Set<string> {
     /\baction="([a-z_]+)"/g,
     /\.action\("([a-z_]+)"\)/g,
     /baseline_action: str = "([a-z_]+)"/g,
-    /CONFIGURATION_CHANGED = "([a-z_]+)"/g
+    /CONFIGURATION_CHANGED = "([a-z_]+)"/g,
+    /^ACTION_[A-Z_]+ = "([a-z_]+)"/gm
   ];
   for (const name of readdirSync(backendRoot).filter((item) => item.endsWith('.py'))) {
     const source = readFileSync(join(backendRoot, name), 'utf8');
     for (const pattern of patterns) {
       for (const match of source.matchAll(pattern)) {
-        if (match[1] !== 'store_true') actions.add(match[1]);
+        // argparse actions share the `action="..."` spelling.
+        if (match[1] !== 'store_true' && match[1] !== 'append') actions.add(match[1]);
       }
     }
   }
@@ -78,7 +86,8 @@ describe('routing history wording', () => {
     const scanned = scannedBackendActions();
     for (const action of scanned) expect(BACKEND_ACTIONS).toContain(action);
     for (const action of ['first_resource_configured', 'service_added', 'service_updated',
-      'services_reordered', 'service_removed', 'legacy_services_converted']) {
+      'services_reordered', 'service_removed', 'legacy_services_converted',
+      'routes_synchronized_from_vpn', 'route_origins_cleared', 'route_origin_managed']) {
       expect(scanned).toContain(action);
     }
   });
