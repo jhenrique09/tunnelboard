@@ -1461,3 +1461,26 @@ class AutostartOwnJobTestCase(unittest.TestCase):
             manager.disable()
 
             self.assertIsNone(manager.launchctl_runner.arguments)
+
+
+class TrayAutostartPreferenceTestCase(unittest.TestCase):
+    def test_toggle_goes_through_the_saved_preference(self):
+        requested = []
+        direct = []
+        autostart = SimpleNamespace(
+            enabled=lambda: False,
+            enable=lambda: direct.append("enable"),
+            disable=lambda: direct.append("disable"),
+        )
+        tray = DesktopTrayController(
+            on_open=lambda: None,
+            on_quit=lambda: None,
+            lifecycle=SimpleNamespace(),
+            autostart=autostart,
+            autostart_setter=requested.append,
+        )
+
+        tray._toggle_autostart()
+
+        self.assertEqual(requested, [True])
+        self.assertEqual(direct, [])

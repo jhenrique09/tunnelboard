@@ -765,6 +765,7 @@ class DesktopApplication:
             autostart=autostart,
             paths=self.paths,
             quit_scheduler=self.desktop_scheduler,
+            autostart_setter=self._set_start_at_login,
             locale_preference=(
                 str(self.application.application_preferences().get("locale", "system"))
                 if self.application is not None
@@ -776,6 +777,18 @@ class DesktopApplication:
             loading=self._tray_connection_loading or self._tray_operation_loading,
         )
         self._refresh_tray_presentation()
+
+    def _set_start_at_login(self, enabled: bool) -> None:
+        """Apply the tray toggle through the saved application preferences."""
+        application = self.application
+        if application is None:
+            raise TunnelBoardError("the desktop application is not ready")
+        preferences = application.application_preferences()
+        application.update_application_preferences(
+            show_in_tray=preferences["show_in_tray"] is True,
+            start_at_login=enabled,
+            locale=str(preferences.get("locale", "system")),
+        )
 
     def _preferences_changed(self, preferences: dict[str, object]) -> None:
         show_in_tray = preferences["show_in_tray"] is True

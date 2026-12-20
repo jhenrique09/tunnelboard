@@ -1116,9 +1116,13 @@ class TrayPresentationController:
         action_notification_factory=MacOSActionNotificationCenter,
         exit_delay: float = EXIT_ANIMATION_MINIMUM_SECONDS,
         locale_preference: str = "system",
+        autostart_setter: Callable[[bool], None] | None = None,
     ) -> None:
         self.lifecycle_adapter = lifecycle_adapter
         self.autostart = autostart
+        # The desktop routes the toggle through its saved preferences; writing
+        # the entry directly would be reverted by the next startup reconcile.
+        self.autostart_setter = autostart_setter
         self.paths = paths
         self.browser_opener = browser_opener
         self.action_notification_factory = action_notification_factory
@@ -1389,12 +1393,18 @@ class TrayPresentationController:
 
     def toggle_autostart(self, *_args: Any) -> None:
         try:
-            if self.autostart.enabled():
-                self.autostart.disable()
-                body = self.text("notification.autostart_disabled")
-            else:
+            enable = not self.autostart.enabled()
+            if self.autostart_setter is not None:
+                self.autostart_setter(enable)
+            elif enable:
                 self.autostart.enable()
-                body = self.text("notification.autostart_enabled")
+            else:
+                self.autostart.disable()
+            body = self.text(
+                "notification.autostart_enabled"
+                if enable
+                else "notification.autostart_disabled"
+            )
             self.notify(self.text("app.name"), body)
         except (OSError, TunnelBoardError) as error:
             self.notify(self.text("notification.autostart_failed.title"), str(error))
@@ -1496,6 +1506,7 @@ class DesktopTrayController:
         exit_delay: float = EXIT_ANIMATION_MINIMUM_SECONDS,
         quit_scheduler: Callable[[Callable[[], None]], None] | None = None,
         locale_preference: str = "system",
+        autostart_setter: Callable[[bool], None] | None = None,
     ) -> None:
         scheduler = quit_scheduler or (lambda callback: callback())
         self.lifecycle_adapter = DesktopTrayLifecycleAdapter(
@@ -1515,6 +1526,7 @@ class DesktopTrayController:
             browser_opener=browser_opener,
             exit_delay=exit_delay,
             locale_preference=locale_preference,
+            autostart_setter=autostart_setter,
         )
 
     @property

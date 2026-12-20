@@ -919,6 +919,33 @@ class DesktopApplicationTestCase(unittest.TestCase):
 
         self.assertEqual(tray.stopped, 1)
 
+    def test_tray_start_at_login_toggle_updates_the_saved_preference(self):
+        application, _webview = self.application()
+        application.run()
+        updates = []
+        domain = FakeDomain(
+            None,
+            paths=self.paths,
+            notification_sink=None,
+            status_sink=None,
+            activity_sink=None,
+            preference_sink=None,
+        )
+        domain.application_preferences = lambda: {
+            "show_in_tray": True, "start_at_login": False, "locale": "pt-BR"
+        }
+        domain.update_application_preferences = lambda **options: updates.append(options)
+        application.application = domain
+        application.tray = None
+        application._create_tray()
+
+        application.tray.options["autostart_setter"](True)
+
+        self.assertEqual(
+            updates,
+            [{"show_in_tray": True, "start_at_login": True, "locale": "pt-BR"}],
+        )
+
     def test_preference_callback_schedules_every_appkit_tray_change(self):
         callbacks = []
         application, _webview = self.application()
