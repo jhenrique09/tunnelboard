@@ -56,11 +56,15 @@ function Get-PolicyState {
     return 'available'
 }
 
-function Assert-ServiceIdentity {
+function Assert-ServiceIdentity([bool]$allowAdministrator) {
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
-    if ($null -eq $identity.User -or $identity.User.Value -ne 'S-1-5-18') {
-        throw 'TUNNELBOARD_DNS_SERVICE_IDENTITY_INVALID'
+    if ($null -ne $identity.User -and $identity.User.Value -eq 'S-1-5-18') {
+        return
     }
+    if ($allowAdministrator -and ([Security.Principal.WindowsPrincipal]$identity).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+        return
+    }
+    throw 'TUNNELBOARD_DNS_SERVICE_IDENTITY_INVALID'
 }
 
 function Get-RequestedDomains {
@@ -170,7 +174,7 @@ try {
         'probe' {
         }
         'clear' {
-            Assert-ServiceIdentity
+            Assert-ServiceIdentity ([bool]$request.uninstall)
             $operation = 'remove_rules'
             Remove-OwnedRules
             $operation = 'reset_interface'
@@ -182,7 +186,7 @@ try {
             Clear-DnsClientCache -ErrorAction Stop
         }
         'apply' {
-            Assert-ServiceIdentity
+            Assert-ServiceIdentity $false
             if (@(Get-RequestedDomains).Count -gt 0 -and $policyState -ne 'available') {
                 throw 'TUNNELBOARD_NRPT_POLICY_BLOCKED'
             }
@@ -267,6 +271,9 @@ type windowsDNSRequest struct {
 	InterfaceName   string   `json:"interface_name,omitempty"`
 	ResolverAddress string   `json:"resolver_address,omitempty"`
 	Domains         []string `json:"domains"`
+	// Uninstall lets an elevated administrator, not only the service, remove
+	// owned rules while the routing service is being removed.
+	Uninstall bool `json:"uninstall,omitempty"`
 }
 
 type windowsDNSResult struct {
@@ -484,6 +491,32 @@ func (resolver *windowsResolver) Clear() error {
 	resolver.resetLocked()
 	return nil
 }
+
+// ClearStale removes owned NRPT rules and the tunnel DNS server that an earlier
+// daemon may have left after an unclean exit. The in-memory dirty flag cannot
+// know about them, so the service runs this once when it starts.
+func (resolver *windowsResolver) ClearStale(previous serviceconfig.Metadata) error {
+	resolver.mutex.Lock()
+	defer resolver.mutex.Unlock()
+	_, err := resolver.runner.Run(windowsDNSRequest{
+		Action:          "clear",
+		InterfaceName:   previous.InterfaceName,
+		ResolverAddress: previous.ResolverAddress,
+	})
+	if err != nil {
+		return err
+	}
+	resolver.resetLocked()
+	return nil
+}
+
+// clearForUninstall removes every owned NRPT rule whether or not the service
+// still runs, as the elevated uninstaller.
+func clearForUninstall(runner windowsDNSRunner) error {
+	_, err := runner.Run(windowsDNSRequest{Action: "clear", Uninstall: true})
+	return err
+}
+
 func (resolver *windowsResolver) resetLocked() {
 	resolver.active = false
 	resolver.dirty = false
@@ -700,6 +733,12 @@ func uninstallService(owner string, enforceOwner bool) error {
 	}
 	_, _ = requestEndpoint(layout.Endpoint, protocol.Request{Action: "stop"})
 	_ = windowsCommand(`C:\Windows\System32\sc.exe`, "stop", install.WindowsService)
+	// The stop request clears the resolver only when the service still runs.
+	// Remove owned NRPT rules regardless, so none outlives the service; a
+	// failure is reported but never blocks the uninstall.
+	if err := clearForUninstall(powershellDNSRunner{}); err != nil {
+		fmt.Fprintln(os.Stderr, "Warning: TunnelBoard NRPT rules could not be removed:", err)
+	}
 	if err := windowsChecked(`C:\Windows\System32\sc.exe`, "delete", install.WindowsService); err != nil {
 		return err
 	}

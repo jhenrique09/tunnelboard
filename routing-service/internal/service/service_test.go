@@ -738,3 +738,29 @@ func TestStatusAnswersWhileAnApplyIsRunning(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+type staleResolver struct {
+	fakeResolver
+	stale []serviceconfig.Metadata
+}
+
+func (resolver *staleResolver) ClearStale(previous serviceconfig.Metadata) error {
+	resolver.stale = append(resolver.stale, previous)
+	return nil
+}
+
+func TestInitializeClearsResolverStateLeftByAnUncleanExit(t *testing.T) {
+	directory := t.TempDir()
+	paths := Paths{Config: filepath.Join(directory, "config.json"), State: filepath.Join(directory, "state.json")}
+	if err := state.Write(paths.State, state.RoutingState{Enabled: true, ResolverAddress: "172.19.0.2", InterfaceName: "tunnelboard0", ResolverDomains: []string{"internal.example.org"}}); err != nil {
+		t.Fatal(err)
+	}
+	resolver := &staleResolver{}
+	engine := New(paths, supervisor.New(&shutdownRunner{child: &shutdownChild{}}, paths.Config, directory, filepath.Join(directory, "log"), time.Second), resolver, "owner")
+	if err := engine.Initialize(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(resolver.stale) != 1 || resolver.stale[0].InterfaceName != "tunnelboard0" || resolver.stale[0].ResolverAddress != "172.19.0.2" {
+		t.Fatalf("stale resolver state was not cleared from the persisted intent: %#v", resolver.stale)
+	}
+}

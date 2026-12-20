@@ -50,6 +50,13 @@ type Resolver interface {
 	Ready(serviceconfig.Metadata) bool
 }
 
+// StaleResolver is implemented by resolvers whose Clear only undoes state this
+// daemon applied. ClearStale also removes what an earlier daemon left after an
+// unclean exit, from the persisted routing state, and runs once at start.
+type StaleResolver interface {
+	ClearStale(previous serviceconfig.Metadata) error
+}
+
 type ResolverError struct {
 	Code        string
 	Message     string
@@ -130,7 +137,15 @@ func (engine *Engine) Initialize(_ context.Context) error {
 		return err
 	}
 	engine.current = current
-	resolverError := engine.resolver.Clear()
+	var resolverError error
+	if stale, ok := engine.resolver.(StaleResolver); ok {
+		resolverError = stale.ClearStale(serviceconfig.Metadata{
+			ResolverDomains: current.ResolverDomains, ResolverAddress: current.ResolverAddress,
+			Controller: current.Controller, InterfaceName: current.InterfaceName,
+		})
+	} else {
+		resolverError = engine.resolver.Clear()
+	}
 	if !current.Enabled {
 		return resolverError
 	}
