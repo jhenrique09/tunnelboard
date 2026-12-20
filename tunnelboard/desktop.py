@@ -369,9 +369,12 @@ class DesktopApplication:
     def _text(self, code: str) -> str:
         preference = "system"
         if self.application is not None:
-            preference = str(
-                self.application.application_preferences().get("locale", "system")
-            )
+            try:
+                preference = str(
+                    self.application.application_preferences().get("locale", "system")
+                )
+            except Exception:
+                preference = "system"
         return localize(message(code), effective_locale(preference))
 
     def run(self) -> int:
@@ -572,28 +575,48 @@ class DesktopApplication:
             self._tray_start_scheduled = False
         return True
 
+    @staticmethod
+    def _startup_step(step: Callable[[], None]) -> None:
+        """Run one startup step so its failure cannot skip the following ones."""
+        try:
+            step()
+        except Exception:
+            traceback.print_exc()
+
     def _started(self) -> None:
-        if self.application is None:
+        application = self.application
+        if application is None:
             return
         try:
-            self.application.reconcile_autostart_at_startup()
+            application.reconcile_autostart_at_startup()
         except Exception:
             traceback.print_exc()
             self._notify(
                 self._text("notification.autostart_repair.title"),
                 self._text("notification.autostart_repair.body"),
             )
-        preferences = self.application.application_preferences()
-        if preferences["show_in_tray"]:
-            self._create_tray()
-            if self.window is not None and self.window.events.loaded.is_set():
-                self._schedule_tray_start()
-        self.routing_start_runner(self._reconcile_host_routing_at_startup)
-        self.instance.watch(self.open_window)
-        self.monitor = DesktopMonitor(self.application)
-        self.monitor.start()
+        self._startup_step(self._start_tray_from_preferences)
+        self._startup_step(
+            lambda: self.routing_start_runner(self._reconcile_host_routing_at_startup)
+        )
+        self._startup_step(lambda: self.instance.watch(self.open_window))
+
+        def start_monitor() -> None:
+            self.monitor = DesktopMonitor(application)
+            self.monitor.start()
+
+        self._startup_step(start_monitor)
         if not self.tray_only or self.tray is None:
             self.open_window()
+
+    def _start_tray_from_preferences(self) -> None:
+        if self.application is None:
+            return
+        if not self.application.application_preferences()["show_in_tray"]:
+            return
+        self._create_tray()
+        if self.window is not None and self.window.events.loaded.is_set():
+            self._schedule_tray_start()
 
     def _reconcile_host_routing_at_startup(self) -> None:
         application = self.application
@@ -843,7 +866,13 @@ class DesktopApplication:
                 ),
             )
             if self.application is not None and self.config_path.is_file():
-                settings = load_settings(self.config_path)
+                try:
+                    settings = load_settings(self.config_path)
+                except (OSError, TunnelBoardError) as error:
+                    # An invalid clients.json must not break the tray or startup;
+                    # the menu keeps its last connections until the file is valid.
+                    print(f"Tray connections unavailable: {error}", file=sys.stderr)
+                    return
                 menu_items = []
                 for client in settings.clients:
                     state = self._tray_states.get(client.name)

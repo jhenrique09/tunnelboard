@@ -946,6 +946,39 @@ class DesktopApplicationTestCase(unittest.TestCase):
             [{"show_in_tray": True, "start_at_login": True, "locale": "pt-BR"}],
         )
 
+    def test_an_invalid_configuration_does_not_abort_desktop_startup(self):
+        self.paths.config.write_text("{not json", encoding="utf-8")
+        application, webview = self.application()
+        trays = []
+        application.tray_factory = lambda **options: trays.append(FakeTray(**options)) or trays[-1]
+        output = io.StringIO()
+
+        with redirect_stderr(output):
+            self.assertEqual(application.run(), 0)
+
+        self.assertEqual(FakeDomain.routing_reconciliations, 1)
+        self.assertIsNotNone(application.instance.watched)
+        self.assertGreater(webview.window.shown, 0)
+        self.assertEqual(trays[0].started, 1)
+        self.assertIn("Tray connections unavailable", output.getvalue())
+
+    def test_a_failing_startup_step_does_not_skip_the_following_steps(self):
+        application, webview = self.application()
+        original = FakeDomain.application_preferences
+        FakeDomain.application_preferences = lambda _self: (_ for _ in ()).throw(
+            TunnelBoardError("preferences unreadable")
+        )
+        self.addCleanup(setattr, FakeDomain, "application_preferences", original)
+        output = io.StringIO()
+
+        with redirect_stderr(output):
+            application.run()
+
+        self.assertEqual(FakeDomain.routing_reconciliations, 1)
+        self.assertIsNotNone(application.instance.watched)
+        self.assertGreater(webview.window.shown, 0)
+        self.assertIn("preferences unreadable", output.getvalue())
+
     def test_preference_callback_schedules_every_appkit_tray_change(self):
         callbacks = []
         application, _webview = self.application()
