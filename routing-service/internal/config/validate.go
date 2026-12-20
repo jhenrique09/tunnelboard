@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/netip"
@@ -224,7 +225,69 @@ func stringList(value any, field string) ([]string, error) {
 	return result, nil
 }
 
+// rejectDuplicateKeys walks every object of the document and refuses a name that
+// appears twice. Validate decodes into Go maps, where the last duplicate wins,
+// while sing-box executes the same raw bytes with its own decoder; a duplicate
+// could therefore carry options that were never validated.
+func rejectDuplicateKeys(raw []byte) error {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	var walk func() error
+	walk = func() error {
+		token, err := decoder.Token()
+		if err != nil {
+			return err
+		}
+		delimiter, ok := token.(json.Delim)
+		if !ok {
+			return nil
+		}
+		switch delimiter {
+		case '{':
+			seen := map[string]bool{}
+			for decoder.More() {
+				nameToken, err := decoder.Token()
+				if err != nil {
+					return err
+				}
+				name, ok := nameToken.(string)
+				if !ok {
+					return errors.New("object member name is not a string")
+				}
+				// sing-box matches option names without regard to case, so a
+				// case variant is the same member.
+				folded := strings.ToLower(name)
+				if seen[folded] {
+					return errDuplicateKey
+				}
+				seen[folded] = true
+				if err := walk(); err != nil {
+					return err
+				}
+			}
+		case '[':
+			for decoder.More() {
+				if err := walk(); err != nil {
+					return err
+				}
+			}
+		}
+		// The closing delimiter of the object or array.
+		_, err = decoder.Token()
+		return err
+	}
+	return walk()
+}
+
+var errDuplicateKey = errors.New("duplicate object member")
+
 func Validate(raw []byte) (Metadata, error) {
+	if err := rejectDuplicateKeys(raw); err != nil {
+		if errors.Is(err, errDuplicateKey) {
+			return Metadata{}, invalid("sing-box configuration contains a duplicate field")
+		}
+		return Metadata{}, invalid("sing-box configuration is not valid JSON")
+	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.UseNumber()
 	var decoded any

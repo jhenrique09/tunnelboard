@@ -5,6 +5,7 @@ package config
 
 import (
 	"encoding/json"
+	"errors"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -228,5 +229,20 @@ func TestValidationWithoutSelectorsHasNoPage(t *testing.T) {
 	metadata, err := Validate(raw)
 	if err != nil || metadata.UnavailablePage != "" || metadata.Selectors != nil {
 		t.Fatalf("unexpected metadata: %#v, %v", metadata, err)
+	}
+}
+
+func TestDuplicateMembersAreRejectedAtEveryDepth(t *testing.T) {
+	for _, document := range []string{
+		`{"log": {}, "log": {}}`,
+		`{"a": {"b": [{"c": 1, "C": 2}]}}`,
+		`[{"x": [1, {"y": 1, "y": 2}]}]`,
+	} {
+		if err := rejectDuplicateKeys([]byte(document)); !errors.Is(err, errDuplicateKey) {
+			t.Fatalf("duplicate accepted in %s: %v", document, err)
+		}
+	}
+	if err := rejectDuplicateKeys([]byte(`{"a": {"b": 1}, "c": [{"b": 1}, {"b": 2}], "d": "b"}`)); err != nil {
+		t.Fatalf("distinct members rejected: %v", err)
 	}
 }
