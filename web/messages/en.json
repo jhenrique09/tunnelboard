@@ -1016,5 +1016,8 @@
   "resource_setup_outcome_reachable": "The resource is reachable through the host path.",
   "resource_setup_outcome_degraded": "The host path worked, but its route could not be confirmed completely.",
   "resource_setup_outcome_unreachable": "The resource is not reachable. Review the diagnostic stages below.",
-  "resource_setup_outcome_inconclusive": "The test was inconclusive. Review the diagnostic stages below."
+  "resource_setup_outcome_inconclusive": "The test was inconclusive. Review the diagnostic stages below.",
+  "error_route_sync_stale": "The VPN networks or your routes changed while you were reviewing. The review was reloaded.",
+  "error_route_sync_rejected": "This change cannot be saved: only networks offered by the VPN and routes from the VPN can change here. Routes added by you are never changed.",
+  "error_route_sync_not_running": "Start the connection to check its VPN networks."
 }

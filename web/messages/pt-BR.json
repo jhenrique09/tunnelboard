@@ -1016,5 +1016,8 @@
   "resource_setup_outcome_reachable": "O recurso está acessível pelo caminho do host.",
   "resource_setup_outcome_degraded": "O caminho do host funcionou, mas a rota não pôde ser confirmada completamente.",
   "resource_setup_outcome_unreachable": "O recurso não está acessível. Revise as etapas do diagnóstico abaixo.",
-  "resource_setup_outcome_inconclusive": "O teste foi inconclusivo. Revise as etapas do diagnóstico abaixo."
+  "resource_setup_outcome_inconclusive": "O teste foi inconclusivo. Revise as etapas do diagnóstico abaixo.",
+  "error_route_sync_stale": "As redes da VPN ou suas rotas mudaram enquanto você revisava. A revisão foi recarregada.",
+  "error_route_sync_rejected": "Esta alteração não pode ser salva: aqui só mudam redes oferecidas pela VPN e rotas da VPN. Rotas adicionadas por você nunca são alteradas.",
+  "error_route_sync_not_running": "Inicie a conexão para verificar as redes da VPN."
 }

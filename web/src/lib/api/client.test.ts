@@ -435,6 +435,113 @@ describe('TunnelBoardClient', () => {
   });
 });
 
+describe('VPN route synchronization', () => {
+  const fingerprint = 'a'.repeat(64);
+
+  async function exercise(client: TunnelBoardClient) {
+    await client.routeSyncStatus('customer a');
+    await client.routeSyncReview('customer a');
+    await client.routeSyncCheck('customer a');
+    await client.routeSyncSave('customer a', {
+      expected_fingerprint: fingerprint,
+      expected_revision: 'revision-7',
+      add: ['10.20.0.0/16'],
+      remove: ['10.30.0.0/16'],
+      ignore: ['10.40.0.0/16']
+    });
+    await client.routeSyncMarkReviewed('customer a', fingerprint);
+    await client.routeSyncSettings('customer a', 'notify');
+    await client.routeSyncRestoreIgnored('customer a', ['10.40.0.0/16']);
+    await client.routeSyncRestoreIgnored('customer a', null);
+    await client.setRouteOrigin('customer a', '10.20.0.0/16', 'manual', 'revision-7');
+    await client.clearRouteOrigins('revision-7');
+    await client.clearRouteOrigins();
+    await client.takeUiActions();
+  }
+
+  it('maps every operation to its HTTP path, method, and body', async () => {
+    const transport = new RecordingTransport();
+    await exercise(new TunnelBoardClient(transport));
+    const calls = transport.calls.map(({ path, init }) => ({
+      path,
+      method: init?.method ?? 'GET',
+      body: init?.body === undefined ? undefined : JSON.parse(String(init.body))
+    }));
+
+    expect(calls).toEqual([
+      { path: '/api/v1/vpns/customer%20a/route-sync', method: 'GET', body: undefined },
+      { path: '/api/v1/vpns/customer%20a/route-sync/review', method: 'GET', body: undefined },
+      { path: '/api/v1/vpns/customer%20a/route-sync/check', method: 'POST', body: undefined },
+      {
+        path: '/api/v1/vpns/customer%20a/route-sync/save',
+        method: 'POST',
+        body: {
+          expected_fingerprint: fingerprint,
+          expected_revision: 'revision-7',
+          add: ['10.20.0.0/16'],
+          remove: ['10.30.0.0/16'],
+          ignore: ['10.40.0.0/16']
+        }
+      },
+      { path: '/api/v1/vpns/customer%20a/route-sync/mark-reviewed', method: 'POST', body: { expected_fingerprint: fingerprint } },
+      { path: '/api/v1/vpns/customer%20a/route-sync/settings', method: 'PUT', body: { mode: 'notify' } },
+      { path: '/api/v1/vpns/customer%20a/route-sync/ignored/restore', method: 'POST', body: { networks: ['10.40.0.0/16'] } },
+      { path: '/api/v1/vpns/customer%20a/route-sync/ignored/restore', method: 'POST', body: { networks: null } },
+      {
+        path: '/api/v1/vpns/customer%20a/routes/origin',
+        method: 'POST',
+        body: { value: '10.20.0.0/16', origin: 'manual', expected_revision: 'revision-7' }
+      },
+      { path: '/api/v1/routes/origins/clear', method: 'POST', body: { expected_revision: 'revision-7' } },
+      { path: '/api/v1/routes/origins/clear', method: 'POST', body: { expected_revision: null } },
+      { path: '/api/v1/ui-actions/take', method: 'POST', body: undefined }
+    ]);
+  });
+
+  it('sends the desktop bridge the operation name and a client-addressed payload', async () => {
+    const requests: Array<{ operation: OperationName; payload?: OperationPayload }> = [];
+    const transport: ApplicationTransport = {
+      readClipboardText: async () => '',
+      saveFile: async () => true,
+      request: async <T>(operation: OperationName, payload?: OperationPayload) => {
+        requests.push({ operation, payload });
+        return { items: [{ kind: 'route_review', connection: 'customer-a' }] } as T;
+      }
+    };
+    const client = new TunnelBoardClient(transport);
+    await exercise(client);
+
+    expect(requests).toEqual([
+      { operation: 'route_sync_status', payload: { client: 'customer a' } },
+      { operation: 'route_sync_review', payload: { client: 'customer a' } },
+      { operation: 'route_sync_check', payload: { client: 'customer a' } },
+      {
+        operation: 'route_sync_save',
+        payload: {
+          client: 'customer a',
+          expected_fingerprint: fingerprint,
+          expected_revision: 'revision-7',
+          add: ['10.20.0.0/16'],
+          remove: ['10.30.0.0/16'],
+          ignore: ['10.40.0.0/16']
+        }
+      },
+      { operation: 'route_sync_mark_reviewed', payload: { client: 'customer a', expected_fingerprint: fingerprint } },
+      { operation: 'route_sync_settings', payload: { client: 'customer a', mode: 'notify' } },
+      { operation: 'route_sync_restore_ignored', payload: { client: 'customer a', networks: ['10.40.0.0/16'] } },
+      { operation: 'route_sync_restore_ignored', payload: { client: 'customer a', networks: null } },
+      {
+        operation: 'route_origin_set',
+        payload: { client: 'customer a', value: '10.20.0.0/16', origin: 'manual', expected_revision: 'revision-7' }
+      },
+      { operation: 'route_origin_clear_all', payload: { expected_revision: 'revision-7' } },
+      { operation: 'route_origin_clear_all', payload: { expected_revision: null } },
+      { operation: 'take_ui_actions', payload: {} }
+    ]);
+    await expect(client.takeUiActions()).resolves.toEqual([{ kind: 'route_review', connection: 'customer-a' }]);
+  });
+});
+
 describe('driver and sign-in endpoints', () => {
   it('reads the driver catalogue as items', async () => {
     const transport = new RecordingTransport();

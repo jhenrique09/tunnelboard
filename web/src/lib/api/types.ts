@@ -208,10 +208,127 @@ export interface ContainerRuntimeStatus {
   ready: boolean;
 }
 
+/** Who owns a route: the operator, or synchronization with the VPN's offered networks. */
+export type RouteOrigin = 'vpn' | 'manual';
+
 export interface RouteValue {
   kind: RouteKind;
   value: string;
   alias?: string;
+  /** Absent in older responses, which means manual. */
+  origin?: RouteOrigin;
+}
+
+export type RouteSyncStatus =
+  | 'unavailable'
+  | 'settling'
+  | 'first_sync'
+  | 'changes_available'
+  | 'in_sync'
+  | 'full_tunnel';
+
+export type RouteSyncMode = 'off' | 'notify' | 'sync_automatically';
+
+export type RouteSyncRowType =
+  | 'withdrawn'
+  | 'new'
+  | 'new_conflict'
+  | 'vpn_current'
+  | 'covered_by_manual'
+  | 'manual_unoffered'
+  | 'ignored';
+
+export type RouteSyncCounts = Partial<Record<RouteSyncRowType | 'declined', number>>;
+
+/** The aggregate state of one connection's offered networks; counts only, no values. */
+export interface RouteSyncSummary {
+  status: RouteSyncStatus;
+  severity: 'info' | 'warning';
+  mode: RouteSyncMode;
+  live: boolean;
+  image_supported: boolean;
+  checked_at: string | null;
+  reviewed_at: string | null;
+  changing: boolean;
+  full_tunnel: boolean;
+  empty_offer: boolean;
+  truncated: boolean;
+  offer_count: number;
+  new_count: number;
+  withdrawn_count: number;
+  counts: RouteSyncCounts;
+  connected_to_ready_seconds: number | null;
+  largest_offer: number;
+}
+
+export interface RouteSyncRow {
+  network: string;
+  type: RouteSyncRowType;
+  /** The default selection the host proposes. */
+  selected: boolean;
+  conflict: { owner: string; existing: string } | null;
+  host_overlap: string | null;
+  declined: boolean;
+  /** An exact manual match that the VPN may manage on request. */
+  manageable: boolean;
+  covered_by: string | null;
+}
+
+export interface RouteSyncOffer {
+  observed_at: string | null;
+  live: boolean;
+  full_tunnel: boolean;
+  truncated: boolean;
+  count: number;
+  covered: string[];
+  pool_count: number;
+  infrastructure_count: number;
+}
+
+export interface RouteSyncReview {
+  connection: string;
+  available: boolean;
+  summary: RouteSyncSummary;
+  /** In impact order. */
+  rows: RouteSyncRow[];
+  manual_routes: RouteValue[];
+  manual_count?: number;
+  vpn_count?: number;
+  proposed?: { add: number; remove: number };
+  expected_fingerprint: string | null;
+  expected_revision: string | null;
+  offer: RouteSyncOffer | null;
+  ignored: string[];
+}
+
+export interface RouteSyncSaveRequest {
+  expected_fingerprint: string;
+  expected_revision: string;
+  add: string[];
+  remove: string[];
+  ignore: string[];
+}
+
+export interface RouteSyncSaveResult {
+  added: number;
+  removed: number;
+  ignored: number;
+  declined: number;
+  activation_needed: boolean;
+  review: RouteSyncReview;
+  pending_apply: boolean;
+}
+
+export interface UiAction {
+  kind: 'route_review';
+  connection: string;
+}
+
+export interface RouteOriginChange {
+  connection: string;
+  route: RouteValue;
+  before: RouteOrigin;
+  after: RouteOrigin;
 }
 
 export interface RouteApplyStatus {
@@ -273,6 +390,8 @@ export interface RouteChangeSet {
   transfers: Array<{ route: RouteValue; from_connection: string; to_connection: string }>;
   internal_dns_changes: Array<{ connection: string; before: string | null; after: string | null }>;
   service_changes: Array<{ connection: string; before: unknown[]; after: unknown[] }>;
+  /** Absent before route origins existed. */
+  origin_changes?: RouteOriginChange[];
 }
 
 export interface RouteChangeReview {
@@ -362,6 +481,8 @@ export interface VpnSummary {
   updated_at: string;
   routes: RouteValue[];
   routes_pending_apply: boolean;
+  /** Offered-network synchronization; null or absent when nothing is known yet. */
+  route_sync?: RouteSyncSummary | null;
   favorite: boolean;
   group: string | null;
   services: FavoriteService[];

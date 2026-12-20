@@ -50,6 +50,22 @@ describe('localized presentation helpers', () => {
     );
   });
 
+  it('explains route synchronization refusals in both locales', () => {
+    browserGlobals();
+
+    applyLocale('pt-BR');
+    expect(formatMessage('error.route_sync_stale')).toContain('mudaram enquanto você revisava');
+    expect(formatMessage('error.route_sync_not_running')).toContain('Inicie a conexão');
+    expect(formatMessage('error.route_sync_rejected')).toContain('nunca são alteradas');
+
+    applyLocale('en');
+    expect(formatMessage('error.route_sync_stale')).toBe(
+      'The VPN networks or your routes changed while you were reviewing. The review was reloaded.'
+    );
+    expect(formatMessage('error.route_sync_not_running')).toContain('Start the connection');
+    expect(formatMessage('error.route_sync_rejected')).toContain('never changed');
+  });
+
   it('switches messages immediately and preserves named interpolation', () => {
     browserGlobals();
 

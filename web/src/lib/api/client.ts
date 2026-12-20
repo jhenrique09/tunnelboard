@@ -32,8 +32,15 @@ import type {
   ResourceTestResult,
   RoutingHistoryPage,
   RoutingRevisionDiff,
+  RouteOrigin,
+  RouteSyncMode,
+  RouteSyncReview,
+  RouteSyncSaveRequest,
+  RouteSyncSaveResult,
+  RouteSyncSummary,
   RouteValue,
   SystemInfo,
+  UiAction,
   VpnSnapshot,
   VpnStatusEvent,
   VpnSummary
@@ -516,11 +523,74 @@ export class TunnelBoardClient {
     });
   }
 
+  /** `ignored` is true when a VPN route was deleted, so the VPN no longer suggests it. */
   removeRoute(client: string, route: RouteValue) {
-    return this.request<{ route: RouteValue; pending_apply: boolean }>('remove_route', {
+    return this.request<{ route: RouteValue; pending_apply: boolean; ignored?: boolean }>('remove_route', {
       client,
       kind: route.kind,
       value: route.value
     });
+  }
+
+  routeSyncStatus(client: string): Promise<RouteSyncSummary> {
+    return this.request('route_sync_status', { client });
+  }
+
+  routeSyncReview(client: string): Promise<RouteSyncReview> {
+    return this.request('route_sync_review', { client });
+  }
+
+  /** The explicit "Check now"; refused while the connection is not running. */
+  routeSyncCheck(client: string): Promise<RouteSyncReview> {
+    return this.request('route_sync_check', { client });
+  }
+
+  routeSyncSave(client: string, request: RouteSyncSaveRequest): Promise<RouteSyncSaveResult> {
+    return this.request('route_sync_save', {
+      client,
+      expected_fingerprint: request.expected_fingerprint,
+      expected_revision: request.expected_revision,
+      add: request.add,
+      remove: request.remove,
+      ignore: request.ignore
+    });
+  }
+
+  routeSyncMarkReviewed(client: string, expectedFingerprint: string): Promise<RouteSyncReview> {
+    return this.request('route_sync_mark_reviewed', { client, expected_fingerprint: expectedFingerprint });
+  }
+
+  routeSyncSettings(client: string, mode: RouteSyncMode): Promise<RouteSyncSummary> {
+    return this.request('route_sync_settings', { client, mode });
+  }
+
+  /** Allow ignored networks to be suggested again; null restores every one. */
+  routeSyncRestoreIgnored(client: string, networks: string[] | null): Promise<RouteSyncReview> {
+    return this.request('route_sync_restore_ignored', { client, networks });
+  }
+
+  /** "Keep this route" (manual) or "Let the VPN manage it" (vpn); changes origin only. */
+  setRouteOrigin(
+    client: string,
+    value: string,
+    origin: RouteOrigin,
+    expectedRevision: string
+  ): Promise<RouteSyncReview> {
+    return this.request('route_origin_set', {
+      client,
+      value,
+      origin,
+      expected_revision: expectedRevision
+    });
+  }
+
+  /** Make every route manual in one revision; needs no activation. */
+  clearRouteOrigins(expectedRevision: string | null = null): Promise<{ cleared: number }> {
+    return this.request('route_origin_clear_all', { expected_revision: expectedRevision });
+  }
+
+  /** In-application navigation a notification asked for, consumed once. */
+  async takeUiActions(): Promise<UiAction[]> {
+    return (await this.request<{ items: UiAction[] }>('take_ui_actions')).items;
   }
 }

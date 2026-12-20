@@ -76,6 +76,30 @@ describe('PyWebViewTransport', () => {
     });
   });
 
+  it('invokes route synchronization with the client payload unchanged', async () => {
+    const invoke = vi.fn(async () => envelope({ connection: 'customer-a', available: false }));
+    const api = { invoke } as unknown as DesktopBootstrap['api'];
+    const transport = new PyWebViewTransport({ token: 'session-token', api });
+
+    await transport.request('route_sync_check', { client: 'customer-a' });
+    await transport.request('route_origin_clear_all', { expected_revision: null });
+
+    expect(invoke).toHaveBeenNthCalledWith(1, 'session-token', expect.any(String), 'route_sync_check', { client: 'customer-a' });
+    expect(invoke).toHaveBeenNthCalledWith(2, 'session-token', expect.any(String), 'route_origin_clear_all', { expected_revision: null });
+  });
+
+  it('converts a stale route review into the same ApiError used by HTTP', async () => {
+    const api = {
+      invoke: async () => ({ ok: false, correlation_id: 'request_12345678', error: { status: 409, code: 'error.route_sync_stale' } })
+    } as unknown as DesktopBootstrap['api'];
+    const transport = new PyWebViewTransport({ token: 'session-token', api });
+
+    await expect(transport.request('route_sync_save', { client: 'customer-a' })).rejects.toMatchObject({
+      status: 409,
+      body: { code: 'error.route_sync_stale' }
+    });
+  });
+
   it('converts bridge failures to the same ApiError used by HTTP', async () => {
     const api = {
       invoke: async () => ({

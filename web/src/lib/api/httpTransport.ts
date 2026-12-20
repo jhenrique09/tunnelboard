@@ -126,6 +126,28 @@ export function httpRequest(
     case 'unavailable_page': return { path: '/api/v1/unavailable-page' };
     case 'install_unavailable_page_certificate': return { path: '/api/v1/unavailable-page/certificate', init: { method: 'POST' } };
     case 'remove_unavailable_page_certificate': return { path: '/api/v1/unavailable-page/certificate', init: { method: 'DELETE' } };
+    case 'route_sync_status': return { path: `/api/v1/vpns/${client}/route-sync` };
+    case 'route_sync_review': return { path: `/api/v1/vpns/${client}/route-sync/review` };
+    case 'route_sync_check': return { path: `/api/v1/vpns/${client}/route-sync/check`, init: { method: 'POST' } };
+    case 'route_sync_save': return {
+      path: `/api/v1/vpns/${client}/route-sync/save`,
+      init: json('POST', {
+        expected_fingerprint: payload.expected_fingerprint,
+        expected_revision: payload.expected_revision,
+        add: payload.add ?? [],
+        remove: payload.remove ?? [],
+        ignore: payload.ignore ?? []
+      })
+    };
+    case 'route_sync_mark_reviewed': return { path: `/api/v1/vpns/${client}/route-sync/mark-reviewed`, init: json('POST', { expected_fingerprint: payload.expected_fingerprint }) };
+    case 'route_sync_settings': return { path: `/api/v1/vpns/${client}/route-sync/settings`, init: json('PUT', { mode: payload.mode }) };
+    case 'route_sync_restore_ignored': return { path: `/api/v1/vpns/${client}/route-sync/ignored/restore`, init: json('POST', { networks: payload.networks ?? null }) };
+    case 'route_origin_set': return {
+      path: `/api/v1/vpns/${client}/routes/origin`,
+      init: json('POST', { value: payload.value, origin: payload.origin, expected_revision: payload.expected_revision })
+    };
+    case 'route_origin_clear_all': return { path: '/api/v1/routes/origins/clear', init: json('POST', { expected_revision: payload.expected_revision ?? null }) };
+    case 'take_ui_actions': return { path: '/api/v1/ui-actions/take', init: { method: 'POST' } };
   }
 }
 

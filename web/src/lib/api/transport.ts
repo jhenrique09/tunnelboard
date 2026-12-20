@@ -69,7 +69,17 @@ export type OperationName =
   | 'prepare_uninstall'
   | 'unavailable_page'
   | 'install_unavailable_page_certificate'
-  | 'remove_unavailable_page_certificate';
+  | 'remove_unavailable_page_certificate'
+  | 'route_sync_status'
+  | 'route_sync_review'
+  | 'route_sync_check'
+  | 'route_sync_save'
+  | 'route_sync_mark_reviewed'
+  | 'route_sync_settings'
+  | 'route_sync_restore_ignored'
+  | 'route_origin_set'
+  | 'route_origin_clear_all'
+  | 'take_ui_actions';
 
 export type OperationPayload = Record<string, unknown>;
 
