@@ -1232,6 +1232,30 @@ class TunnelBoardApplicationTestCase(unittest.TestCase):
         self.assertTrue(result["user_data_preserved"])
         self.assertTrue(result["routing_service_removed"])
 
+        for failure in (
+            subprocess.TimeoutExpired(["security"], 120),
+            ValueError("not a certificate"),
+        ):
+            with self.subTest(failure=type(failure).__name__):
+                def refuse(_settings, failure=failure):
+                    raise failure
+
+                application.unavailable_trust = SimpleNamespace(supported=True, remove=refuse)
+                with (
+                    patch.object(
+                        application,
+                        "_submit_operation",
+                        return_value=SimpleNamespace(to_dict=lambda: {"id": "prepare-2"}),
+                    ) as submit,
+                    patch(
+                        "tunnelboard.uninstall_cleanup.cleanup_managed_runtime",
+                        return_value=SimpleNamespace(to_dict=lambda: {}),
+                    ),
+                ):
+                    application.prepare_uninstall()
+                    result = submit.call_args.args[1](lambda *_args: None)
+                self.assertTrue(result["routing_service_removed"])
+
     def test_startup_waits_silently_for_an_unavailable_container_runtime(self):
         provider = SimpleNamespace(
             inspect=lambda: SimpleNamespace(state="ready"),

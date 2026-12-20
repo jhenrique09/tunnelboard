@@ -2355,7 +2355,14 @@ class TunnelBoardApplication:
                         # The trust lives in the user's keychain, which the
                         # service uninstaller cannot reach.
                         self.unavailable_trust.remove(settings)
-                    except (TunnelBoardError, OSError):
+                    except (
+                        TunnelBoardError,
+                        OSError,
+                        subprocess.SubprocessError,
+                        ValueError,
+                    ):
+                        # A keychain prompt left open past its timeout, or a
+                        # malformed certificate, must not abort the uninstall.
                         pass
                 self.host_tun_provider_factory(settings).uninstall()
             return {
