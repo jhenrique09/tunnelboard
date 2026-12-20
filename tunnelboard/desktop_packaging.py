@@ -715,6 +715,11 @@ def native_package_manifest(
 def sbom_document(version: str) -> dict[str, object]:
     components = []
     for name in DESKTOP_COMPONENTS:
+        if name == "tunnelboard":
+            # The installed distribution keeps the placeholder from
+            # pyproject.toml; the release version is the one being built.
+            components.append({"type": "library", "name": name, "version": version})
+            continue
         try:
             component_version = importlib.metadata.version(name)
         except importlib.metadata.PackageNotFoundError:
@@ -1016,11 +1021,12 @@ def _verify_archive_artifact(
         expected_sing_box_name,
         "routing-service.manifest.json",
     }
+    # Normalize first: a backslash inside an f-string expression needs 3.12.
+    normalized_names = [
+        name.replace("\\", "/").strip("/") for name in archive_file_names(artifact)
+    ]
     native_entries = [
-        name.replace("\\", "/").strip("/")
-        for name in archive_file_names(artifact)
-        if "/native/routing-service/"
-        in f"/{name.replace('\\', '/').strip('/')}/"
+        name for name in normalized_names if "/native/routing-service/" in f"/{name}/"
     ]
     if len(native_entries) != 3 or {Path(name).name for name in native_entries} != expected_native_names:
         raise TunnelBoardError(

@@ -304,6 +304,20 @@ Load command 9
         self.assertIn('"keyring.backends.file"', source)
         self.assertIn('"keyrings"', source)
 
+    def test_the_sbom_records_the_release_version_of_tunnelboard(self):
+        with patch(
+            "tunnelboard.desktop_packaging.importlib.metadata.version",
+            return_value="0.dev0",
+        ):
+            document = sbom_document("1.4.2")
+
+        application = next(
+            component for component in document["components"]
+            if component["name"] == "tunnelboard"
+        )
+        self.assertEqual(application["version"], "1.4.2")
+        self.assertEqual(document["metadata"]["component"]["version"], "1.4.2")
+
     def test_credential_dependencies_are_in_the_sbom_inventory(self):
         with patch(
             "tunnelboard.desktop_packaging.importlib.metadata.version",

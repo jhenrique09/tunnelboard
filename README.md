@@ -205,9 +205,8 @@ or the local database.
 
 ## Requirements
 
-- Python 3.10 or newer for the standard-library CLI, and Python 3.11 or newer for
-  the `browser`, `desktop`, and `credentials` extras, whose pinned dependencies no
-  longer support 3.10;
+- Python 3.11 or newer, both for the standard-library CLI and for the `browser`,
+  `desktop`, and `credentials` extras;
 - Docker Compose v2, Docker-compatible OrbStack, or a validated Podman setup;
 - Node.js 26 LTS and npm for frontend development (22.17 or a later 22.x release,
   and 24, also satisfy SvelteKit 3 and Vitest 5);
@@ -493,7 +492,7 @@ bounded timeout.
 
 ## CLI
 
-The source CLI uses Python 3 and the standard library only. The main commands are:
+The source CLI uses Python 3.11 or newer and the standard library only. The main commands are:
 
 ```text
 python3 tunnelboard.py gen [--skip-host-checks]
