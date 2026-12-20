@@ -829,3 +829,24 @@ func TestTheAuthorityDirectoryIsPrivateAfterCreation(t *testing.T) {
 		t.Fatalf("a pre-created authority directory kept its permissions: %v", info.Mode())
 	}
 }
+
+func TestARepeatedFailureIsLoggedOnce(t *testing.T) {
+	manager, controller, current := newManager(t)
+	var logged []string
+	manager.logf = func(format string, arguments ...any) {
+		logged = append(logged, format)
+	}
+	manager.listen = func(string, lookupFunc, leafFunc) (*Server, error) {
+		return nil, errors.New("address in use")
+	}
+	controller.failing["vpn-customer-a"] = true
+	manager.Activate(fixtureMetadata(t))
+	first := len(logged)
+	for range 10 {
+		current.advance(3 * time.Second)
+		manager.Tick()
+	}
+	if first == 0 || len(logged) != first {
+		t.Fatalf("a failure that did not change was logged %d times after %d", len(logged)-first, first)
+	}
+}

@@ -10,9 +10,10 @@ import (
 	"net"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"sync"
 	"time"
+
+	"github.com/jhenrique09/tunnelboard/routing-service/internal/logfile"
 )
 
 type Child interface {
@@ -47,20 +48,35 @@ func (runner OSRunner) Start(configPath, runtimeDirectory, logPath string) (Chil
 	if err := os.MkdirAll(runtimeDirectory, 0o700); err != nil {
 		return nil, err
 	}
-	if err := os.MkdirAll(filepath.Dir(logPath), 0o750); err != nil {
+	// sing-box writes through a pipe into a bounded log with one previous
+	// generation, so a long-running TUN at info level cannot fill the disk.
+	log, err := logfile.Open(logPath, logfile.MaxBytes)
+	if err != nil {
 		return nil, err
 	}
-	log, err := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o640)
+	reader, writer, err := os.Pipe()
 	if err != nil {
+		log.Close()
 		return nil, err
 	}
 	command := exec.Command(runner.Binary, "run", "--config", configPath, "--directory", runtimeDirectory)
 	command.Stdin = nil
-	command.Stdout = log
-	command.Stderr = log
+	command.Stdout = writer
+	command.Stderr = writer
 	child, err := startChild(command)
-	log.Close()
-	return child, err
+	// The child holds its own copy; closing ours lets the pump end at its exit.
+	writer.Close()
+	if err != nil {
+		reader.Close()
+		log.Close()
+		return nil, err
+	}
+	go func() {
+		defer log.Close()
+		defer reader.Close()
+		log.Copy(reader)
+	}()
+	return child, nil
 }
 
 func (OSRunner) TUNReady(interfaceName, address string) bool {

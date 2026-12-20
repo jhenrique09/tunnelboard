@@ -162,6 +162,7 @@ type Manager struct {
 	lastError  string
 	nextVerify time.Time
 	nextListen time.Time
+	logged     map[string]bool
 	current    atomic.Pointer[snapshot]
 }
 
@@ -197,8 +198,9 @@ func (manager *Manager) listenLocked(address string) {
 	}
 	server, err := manager.listen(address, manager.lookup, manager.authority.Leaf)
 	if err != nil {
-		manager.lastError = "the unavailable page could not listen: " + err.Error()
-		manager.logf("unavailable page: %s", manager.lastError)
+		message := "the unavailable page could not listen: " + err.Error()
+		manager.logOnceLocked(message)
+		manager.lastError = message
 		manager.nextListen = manager.now().Add(retryInterval)
 		return
 	}
@@ -484,9 +486,11 @@ func (manager *Manager) reconcile(verify, wait bool) {
 	manager.current.Store(&snapshot{entries: manager.entriesLocked(manager.desiredLocked())})
 	now := manager.now()
 	if len(failures) > 0 {
-		manager.lastError = strings.Join(failures, "; ")
+		message := strings.Join(failures, "; ")
+		// A failure repeats every retry; log it once until it changes.
+		manager.logOnceLocked(message)
+		manager.lastError = message
 		manager.nextVerify = now.Add(retryInterval)
-		manager.logf("unavailable page: %s", manager.lastError)
 		return
 	}
 	if verify {
@@ -494,7 +498,23 @@ func (manager *Manager) reconcile(verify, wait bool) {
 	}
 	if manager.server != nil || manager.metadata.UnavailablePage == "" {
 		manager.lastError = ""
+		manager.logged = nil
 	}
+}
+
+// logOnceLocked logs a failure the first time it occurs; it repeats on every
+// retry until a pass succeeds.
+func (manager *Manager) logOnceLocked(message string) {
+	if manager.logged[message] {
+		return
+	}
+	if manager.logged == nil {
+		manager.logged = map[string]bool{}
+	}
+	if len(manager.logged) < 32 {
+		manager.logged[message] = true
+	}
+	manager.logf("unavailable page: %s", message)
 }
 
 func sortedKeys(values map[string]string) []string {

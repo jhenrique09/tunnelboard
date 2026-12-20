@@ -29,6 +29,18 @@ func TestSystemdUnitHasRequiredHardening(t *testing.T) {
 	}
 }
 
+func TestSystemdUnitWritesTheServiceLogTheApplicationReads(t *testing.T) {
+	result := string(SystemdUnit("/usr/local/libexec/tunnelboard/tunnelboard-routing-service", "1000"))
+	for _, expected := range []string{
+		"StandardOutput=append:/var/log/tunnelboard/routing-service.log\n",
+		"StandardError=append:/var/log/tunnelboard/routing-service.log\n",
+	} {
+		if !strings.Contains(result, expected) {
+			t.Fatalf("unit is missing %q", expected)
+		}
+	}
+}
+
 func TestSystemdUnitLetsTheOwnerReachTheSocket(t *testing.T) {
 	result := string(SystemdUnit("/usr/local/libexec/tunnelboard/tunnelboard-routing-service", "1000"))
 	// The daemon hands the socket to the owner with chown, which needs CAP_CHOWN

@@ -6,8 +6,11 @@
 package supervisor
 
 import (
+	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -40,5 +43,30 @@ func TestUnixChildGroupOwnershipAndStop(t *testing.T) {
 	// Reaching this assertion also proves Darwin Stop did not signal our group.
 	if syscall.Getpgrp() == 0 {
 		t.Fatal("the supervisor lost its process group")
+	}
+}
+
+func TestChildOutputReachesTheBoundedLog(t *testing.T) {
+	directory := t.TempDir()
+	binary := filepath.Join(directory, "fake-sing-box")
+	if err := os.WriteFile(binary, []byte("#!/bin/sh\necho started \"$1\"\necho failure >&2\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	logPath := filepath.Join(directory, "logs", "sing-box.log")
+	child, err := OSRunner{Binary: binary}.Start(filepath.Join(directory, "config.json"), filepath.Join(directory, "runtime"), logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = child.Wait()
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		raw, _ := os.ReadFile(logPath)
+		if strings.Contains(string(raw), "started run") && strings.Contains(string(raw), "failure") {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("child output did not reach the log: %q", raw)
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }
