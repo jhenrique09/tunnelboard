@@ -22,7 +22,7 @@ default:
 
 validate:python:
   stage: validate
-  image: python:3.13-bookworm
+  image: python:3.14-bookworm
   tags:
     - saas-linux-small-amd64
   cache:
