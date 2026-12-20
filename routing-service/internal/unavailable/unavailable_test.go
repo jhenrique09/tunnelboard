@@ -695,3 +695,45 @@ func TestAMissingAuthorityIsNotReadOnEveryTick(t *testing.T) {
 		t.Fatal("a removed authority must be forgotten at once")
 	}
 }
+
+func TestCloseDoesNotWaitForAnIdleClient(t *testing.T) {
+	manager, _, _ := newManager(t)
+	manager.Activate(fixtureMetadata(t))
+	connection, err := net.DialTimeout("tcp", manager.Status().Address, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer connection.Close()
+	time.Sleep(50 * time.Millisecond)
+	started := time.Now()
+	manager.Deactivate()
+	if elapsed := time.Since(started); elapsed > time.Second {
+		t.Fatalf("an idle client delayed the stop by %v", elapsed)
+	}
+}
+
+func TestAnUnreadRequestBodyDoesNotTruncateThePage(t *testing.T) {
+	manager, _, _ := newManager(t)
+	manager.Activate(fixtureMetadata(t))
+	lease(t, manager, `{"ttl_seconds":30,"locale":"en","https":false,"parked":{"vpn-customer-a":"stopped"}}`)
+	for range 5 {
+		connection, code := connect(t, manager.Status().Address, "internal.example.org", 80)
+		if code != socksSucceeded {
+			t.Fatalf("refused: %d", code)
+		}
+		body := strings.Repeat("x", 32*1024)
+		request, _ := http.NewRequest(http.MethodPost, "http://internal.example.org/upload", strings.NewReader(body))
+		request.Header.Set("Accept", "text/html")
+		go func() { _ = request.Write(connection) }()
+		response, err := http.ReadResponse(bufio.NewReader(connection), request)
+		if err != nil {
+			connection.Close()
+			t.Fatal(err)
+		}
+		page, err := io.ReadAll(response.Body)
+		connection.Close()
+		if err != nil || int64(len(page)) != response.ContentLength || response.StatusCode != http.StatusServiceUnavailable {
+			t.Fatalf("the page was truncated: %d of %d, %v", len(page), response.ContentLength, err)
+		}
+	}
+}
