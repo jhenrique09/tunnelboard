@@ -346,6 +346,9 @@ class PangolinPlugin(TunnelPlugin):
         await self._stop_processes()
         if self._stopped:
             return
+        # A killed Olm leaves the resolver on its own, now absent, DNS proxy when
+        # the restore above had no backup to use. Bootstrap must resolve by name.
+        self.context.reset_resolver()
         self._retry_at = None
         self._failure = None
         self._last_process_error = ""

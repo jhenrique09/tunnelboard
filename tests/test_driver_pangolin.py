@@ -406,6 +406,26 @@ class RecoveryTest(unittest.IsolatedAsyncioTestCase):
         driver._bootstrap_endpoints.assert_awaited_once()
         self.assertEqual(state.message_code, "driver.pangolin.bootstrap_approving")
 
+    async def test_a_retry_resets_the_resolver_before_bootstrap(self):
+        # A killed Olm never restored the resolver that pointed at its own proxy.
+        order: list[str] = []
+        driver = plugin()
+        driver.context.reset_resolver = lambda: order.append("reset")
+        driver._session_available = True
+        driver._retry_at = 0
+
+        async def stop_processes():
+            order.append("stop")
+
+        async def bootstrap():
+            order.append("bootstrap")
+            return (Endpoint("198.51.100.20", 21820, "udp"),)
+
+        driver._stop_processes = stop_processes
+        driver._bootstrap_endpoints = bootstrap
+        await driver.observe()
+        self.assertEqual(order, ["stop", "reset", "bootstrap"])
+
     async def test_a_live_but_disconnected_client_gets_a_recovery_attempt(self):
         driver = plugin()
         driver._session_available = True

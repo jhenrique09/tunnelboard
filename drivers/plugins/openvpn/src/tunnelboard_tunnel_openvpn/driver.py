@@ -366,6 +366,9 @@ class OpenvpnPlugin(TunnelPlugin):
             self._failure = None
             self._request = self._dynamic = self._response = None
             self._challenge = None
+            # A client that died never ran its `down` hook, so the resolver can
+            # still name the pushed nameservers the new client cannot reach.
+            self.context.reset_resolver()
             await self.start()
             self.context.log("restarted OpenVPN with retained credentials")
             return True

@@ -34,6 +34,7 @@ from tunnelboard_tunnel_contract import (
 
 from .agent import DriverAgent
 from .control import ControlError, request
+from .dns_hook import reset_resolver
 from .registry import RegistryError, resolve, sole
 
 
@@ -128,7 +129,7 @@ def read_response_fields() -> dict[str, str]:
 async def serve(config_path: Path) -> int:
     config = load_config(config_path)
     plugin_class = resolve(config.kind)
-    agent = DriverAgent(config, plugin_class)
+    agent = DriverAgent(config, plugin_class, resolver_reset=reset_resolver)
     loop = asyncio.get_running_loop()
     for number in (signal.SIGTERM, signal.SIGINT):
         with contextlib.suppress(NotImplementedError):

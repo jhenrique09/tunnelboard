@@ -64,7 +64,13 @@ from tunnelboard_tunnel_agent.socks import (  # noqa: E402
     _reply_for,
 )
 from tunnelboard_tunnel_agent import uot  # noqa: E402
-from tunnelboard_tunnel_agent.dns_hook import activate, pushed_dns, restore  # noqa: E402
+from tunnelboard_tunnel_agent.dns_hook import (  # noqa: E402
+    DEFAULT_RESOLV_CONF,
+    activate,
+    pushed_dns,
+    reset_resolver,
+    restore,
+)
 from tunnelboard_tunnel_agent.supervise import SupervisedProcess  # noqa: E402
 from tunnelboard_tunnel_contract import (  # noqa: E402
     AuthMethod,
@@ -131,7 +137,40 @@ class DnsHookTest(unittest.TestCase):
             resolv_conf.parent.rmdir()
 
             self.assertFalse(restore(resolv_conf=resolv_conf, backup=backup))
+            # The original is the only copy of Docker's resolver left. Losing it
+            # here would leave the tunnel's nameservers for the next start.
+            self.assertTrue(backup.exists())
+
+    def test_reset_writes_the_host_default_and_discards_the_backup(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            resolv_conf = root / "resolv.conf"
+            backup = root / "runtime/resolv.conf.original"
+            resolv_conf.write_text("nameserver 10.20.0.10\n", encoding="utf-8")
+            backup.parent.mkdir()
+            backup.write_text("nameserver 10.20.0.10\n", encoding="utf-8")
+
+            self.assertTrue(reset_resolver(resolv_conf=resolv_conf, backup=backup))
+
+            self.assertEqual(
+                resolv_conf.read_text(encoding="utf-8"), DEFAULT_RESOLV_CONF
+            )
             self.assertFalse(backup.exists())
+
+    def test_reset_reports_a_resolver_it_cannot_write(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            self.assertFalse(
+                reset_resolver(
+                    resolv_conf=root / "missing/resolv.conf",
+                    backup=root / "runtime/resolv.conf.original",
+                )
+            )
+
+    def test_the_default_resolver_matches_the_one_the_host_generates(self):
+        from tunnelboard.core import DEFAULT_CONTAINER_RESOLV_CONF
+
+        self.assertEqual(DEFAULT_RESOLV_CONF, DEFAULT_CONTAINER_RESOLV_CONF)
 
 
 def driver_config(**overrides) -> DriverConfig:
@@ -901,6 +940,38 @@ class DriverAgentTest(unittest.IsolatedAsyncioTestCase):
         # And the endpoint is still shut at that point.
         self.assertFalse(self.proxy.listening)
 
+    async def test_the_default_resolver_is_written_before_the_vendor_starts(self):
+        # After an unclean stop the generated resolver can still name the tunnel's
+        # nameservers, which the next start cannot reach to resolve its gateway.
+        order: list[str] = []
+        agent = self.build()
+        agent._reset_resolver = lambda: order.append("resolver") or True  # type: ignore[method-assign]
+        original_start = self.plugin.start
+
+        async def start() -> None:
+            order.append("vendor")
+            await original_start()
+
+        self.plugin.start = start  # type: ignore[method-assign]
+        await agent._startup()
+        self.assertEqual(order, ["resolver", "vendor"])
+
+    async def test_plugins_reset_the_resolver_through_their_context(self):
+        calls: list[str] = []
+        agent = self.build()
+        agent._reset_resolver = lambda: calls.append("reset") or True  # type: ignore[method-assign]
+        agent.context.reset_resolver()
+        self.assertEqual(calls, ["reset"])
+
+    async def test_a_resolver_that_cannot_be_reset_is_logged_not_fatal(self):
+        agent = self.build()
+        lines: list[str] = []
+        agent._sink = lines.append  # type: ignore[assignment]
+        agent._reset_resolver = lambda: False  # type: ignore[method-assign]
+        await agent._startup()
+        self.assertTrue(self.plugin.started)
+        self.assertTrue(any("resolver" in line for line in lines))
+
     async def test_a_vendor_can_request_narrow_pre_tunnel_dns(self):
         agent = self.build()
         agent.context.request_pre_tunnel_dns("127.0.0.11")
@@ -1590,6 +1661,26 @@ class _FakeStdin:
 
     def read(self, size: int = -1) -> str:
         return self.value[:size] if size >= 0 else self.value
+
+
+class ServeEntrypointTest(unittest.IsolatedAsyncioTestCase):
+    async def test_the_container_entrypoint_resets_the_real_resolver(self):
+        from tunnelboard_tunnel_agent import cli
+        from tunnelboard_tunnel_agent.dns_hook import reset_resolver as real_reset
+
+        agent = Mock()
+
+        async def run() -> int:
+            return 0
+
+        agent.run = run
+        with (
+            patch.object(cli, "load_config", return_value=driver_config()),
+            patch.object(cli, "resolve", return_value=FakePlugin),
+            patch.object(cli, "DriverAgent", return_value=agent) as constructor,
+        ):
+            self.assertEqual(await cli.serve(Path("driver.json")), 0)
+        self.assertIs(constructor.call_args.kwargs["resolver_reset"], real_reset)
 
 
 class PluginValidationTest(unittest.TestCase):

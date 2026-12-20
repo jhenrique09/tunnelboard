@@ -15,6 +15,15 @@ from pathlib import Path
 
 RESOLV_CONF = Path("/etc/resolv.conf")
 BACKUP = Path("/run/tunnelboard/resolv.conf.original")
+# Exactly what the host generates for this file (`DEFAULT_CONTAINER_RESOLV_CONF` in
+# the host application): the runtime's embedded resolver. The file is a writable
+# bind mount that outlives the container, while the backup above lives on tmpfs and
+# does not, so after an unclean stop this is the only known-good content.
+DEFAULT_RESOLV_CONF = (
+    "# Managed by TunnelBoard for this driver container.\n"
+    "nameserver 127.0.0.11\n"
+    "options ndots:0\n"
+)
 
 
 def pushed_dns(environment: Mapping[str, str]) -> tuple[str, ...]:
@@ -80,10 +89,30 @@ def restore(*, resolv_conf: Path = RESOLV_CONF, backup: Path = BACKUP) -> bool:
     try:
         resolv_conf.write_bytes(backup.read_bytes())
     except OSError:
+        # Keep the backup: it is the only copy of the runtime's resolver, and a
+        # later restore or reset still needs to know it was replaced.
         return False
-    finally:
-        with contextlib.suppress(OSError):
-            backup.unlink()
+    with contextlib.suppress(OSError):
+        backup.unlink()
+    return True
+
+
+def reset_resolver(
+    *, resolv_conf: Path = RESOLV_CONF, backup: Path = BACKUP
+) -> bool:
+    """Write the host's default resolver, whatever an earlier tunnel left there.
+
+    Called before a vendor client starts or is relaunched after it died. A client
+    that was killed never ran its own restore, so the file can still name tunnel
+    nameservers that are unreachable without the tunnel, and a gateway or identity
+    provider resolved by name would then fail before the tunnel exists.
+    """
+    try:
+        resolv_conf.write_text(DEFAULT_RESOLV_CONF, encoding="utf-8")
+    except OSError:
+        return False
+    with contextlib.suppress(OSError):
+        backup.unlink(missing_ok=True)
     return True
 
 

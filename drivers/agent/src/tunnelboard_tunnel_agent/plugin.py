@@ -80,6 +80,11 @@ class PluginContext:
     # A vendor that must resolve server-issued transport hostnames before its
     # tunnel exists may request narrowly scoped access to a literal DNS server.
     pre_tunnel_dns: list[str] = field(default_factory=list)
+    # Rewrites the container resolver to the host's default. A plugin calls it
+    # before it relaunches a vendor client that died, because that client never
+    # restored the resolver it changed. The agent supplies the real one; a plugin
+    # built without an agent, as in tests, gets a no-op.
+    reset_resolver: Callable[[], None] = field(default=lambda: None)
 
     def request_inbound_port(self, port: int) -> None:
         if port not in self.inbound_ports:

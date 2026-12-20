@@ -103,10 +103,17 @@ class DriverAgent:
         proxy_port: int = CONTAINER_SOCKS_PORT,
         clock=asyncio.get_running_loop,
         log_sink: Callable[[str], None] | None = None,
+        resolver_reset: Callable[[], bool] | None = None,
     ) -> None:
         self.config = config
         self._sink = log_sink or _print_line
-        self.context = PluginContext(config=config, log=self._log)
+        # The container entrypoint passes the real `dns_hook.reset_resolver`. The
+        # default does nothing, so an agent built outside a container never
+        # rewrites the resolver of the machine it runs on.
+        self._reset_resolver: Callable[[], bool] = resolver_reset or (lambda: True)
+        self.context = PluginContext(
+            config=config, log=self._log, reset_resolver=self._reset_container_resolver
+        )
         self.plugin = plugin_class(self.context)
         self.firewall = firewall or Firewall()
         self.proxy = proxy or Socks5Proxy(port=proxy_port, logger=self._log)
@@ -144,6 +151,12 @@ class DriverAgent:
         self._sink(f"[{self.config.kind}] {line}")
         self._logs.append(line)
         del self._logs[:-200]
+
+    def _reset_container_resolver(self) -> None:
+        if not self._reset_resolver():
+            # Not fatal: the vendor may still reach its gateway by address, and its
+            # own failure then says more than this would.
+            self._log("could not reset the container resolver to its default")
 
     # ------------------------------------------------------------- observation
 
@@ -282,6 +295,9 @@ class DriverAgent:
         self._log("default-deny policy installed; only approved endpoints are reachable")
 
         self._enter(TunnelState.CONNECTING, message_code="driver.state.starting")
+        # An unclean stop can leave the previous tunnel's nameservers in the
+        # resolver file, which outlives the container. Start from the default.
+        self._reset_container_resolver()
         await self.plugin.start()
 
     def _pre_tunnel_dns(self) -> tuple[str, ...]:

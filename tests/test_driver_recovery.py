@@ -40,6 +40,7 @@ from tunnelboard_tunnel_contract import (  # noqa: E402
 
 class RecoveryTest(unittest.IsolatedAsyncioTestCase):
     async def connected(self, kind, *, authentication=None, persistent_interval=5):
+        self.resets: list[str] = []
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         module = f"tunnelboard_tunnel_{kind}.driver"
         auth = authentication or (AuthMethod.OIDC if kind == "azure" else AuthMethod.PASSWORD)
@@ -52,6 +53,7 @@ class RecoveryTest(unittest.IsolatedAsyncioTestCase):
             config, {"openvpn": OpenvpnPlugin, "fortinet": FortinetPlugin, "azure": AzurePlugin}[kind],
             firewall=fixtures.RecordingFirewall(), proxy=fixtures.FakeProxy(),
             control=fixtures.FakeControl(), log_sink=lambda _line: None,
+            resolver_reset=lambda: self.resets.append(kind) or True,
         )
         driver = agent.plugin
         driver.prepare = AsyncMock()
@@ -116,7 +118,12 @@ class RecoveryTest(unittest.IsolatedAsyncioTestCase):
                 original.running = False
                 interface.return_value = None
 
+                resets_before = len(self.resets)
+                resets_at_launch: list[int] = []
+
                 async def launch(*_args, **_kwargs):
+                    # A killed client never restored the resolver it changed.
+                    resets_at_launch.append(len(self.resets) - resets_before)
                     driver._process = Mock(running=True, stop=AsyncMock())
 
                 callback = AsyncMock(side_effect=launch)
@@ -130,6 +137,7 @@ class RecoveryTest(unittest.IsolatedAsyncioTestCase):
                 driver._recovery.clock.return_value = 5
                 await agent._cycle()
                 callback.assert_awaited_once()
+                self.assertEqual(resets_at_launch, [1])
                 original.stop.assert_awaited_once()
                 self.assertIsNot(driver._process, original)
                 self.assertEqual(driver._tokens if kind == "azure" else driver._password, credentials)

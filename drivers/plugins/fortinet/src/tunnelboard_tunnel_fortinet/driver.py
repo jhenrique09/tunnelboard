@@ -699,6 +699,9 @@ class FortinetPlugin(TunnelPlugin):
             return False
         self._failure = None
         self._interface = None
+        # A stopped or killed openfortivpn may not have restored the resolver it
+        # extended with the gateway's nameservers.
+        self.context.reset_resolver()
         await self._launch(
             self._arguments(),
             username=self._username,

@@ -472,6 +472,9 @@ class AzurePlugin(TunnelPlugin):
         if self._recovery.stopped:
             return False
         self._password_requested = False
+        # A client that died never ran its `down` hook, so the resolver can still
+        # name the gateway's nameservers, unreachable without the tunnel.
+        self.context.reset_resolver()
         await self._launch()
         self.context.log("restarted the Azure tunnel with retained Entra authorization")
         return True
