@@ -31,6 +31,7 @@ if str(AGENT_SOURCE) not in sys.path:
     sys.path.insert(0, str(AGENT_SOURCE))
 
 from tunnelboard_tunnel_agent.agent import (  # noqa: E402
+    RECONNECT_TIMEOUT,
     RECOVERY_ATTEMPT_DELAY,
     STARTUP_TIMEOUT,
     DriverAgent,
@@ -1472,6 +1473,31 @@ class DriverAgentTest(unittest.IsolatedAsyncioTestCase):
         await agent._cycle()
         self.assertFalse(self.proxy.listening)
         self.assertIs(agent.observation().state, TunnelState.DEGRADED)
+
+    async def test_an_internal_probe_that_never_recovers_is_bounded(self):
+        target = await asyncio.start_server(lambda _r, w: w.close(), "127.0.0.1", 0)
+        port = target.sockets[0].getsockname()[1]
+        agent = self.build(internal_probe=("127.0.0.1", port))
+        await agent._startup()
+        self.plugin.next_state = VendorState(TunnelState.CONNECTED, "tun0")
+        await agent._cycle()
+        self.assertTrue(self.proxy.listening)
+        target.close()
+        await target.wait_closed()
+
+        self.plugin.next_state = VendorState(TunnelState.CONNECTING)
+        await agent._cycle()
+        self.plugin.next_state = VendorState(TunnelState.CONNECTED, "tun0")
+        await agent._cycle()
+        self.assertIs(agent.observation().state, TunnelState.DEGRADED)
+        self.assertFalse(agent._stopping.is_set())
+
+        agent._reconnect_started_at = agent._clock().time() - RECONNECT_TIMEOUT
+        await agent._cycle()
+        observation = agent.observation()
+        self.assertIs(observation.state, TunnelState.FAILED)
+        self.assertIs(observation.error_code, ErrorCode.TUNNEL_SETUP_FAILED)
+        self.assertFalse(self.proxy.listening)
 
     async def test_a_broken_plugin_fails_closed(self):
         agent = self.build()

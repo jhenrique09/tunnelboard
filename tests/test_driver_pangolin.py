@@ -32,6 +32,7 @@ from tunnelboard_tunnel_contract import (  # noqa: E402
 from tunnelboard_tunnel_pangolin.driver import (  # noqa: E402
     LOGIN_TIMEOUT,
     MAX_MALFORMED_STATUS_READS,
+    PEER_RESOLVE_TTL,
     PangolinPlugin,
     CertificateRejected,
     ServerUnavailable,
@@ -704,14 +705,33 @@ class StatusTest(unittest.IsolatedAsyncioTestCase):
         driver = plugin()
         status = {"peers": {"5": {"endpoint": "relay.example:21820"}}}
         resolved = (Endpoint("198.51.100.20", 21820, "udp"),)
+        clock = Mock(monotonic=Mock(return_value=100.0))
         with patch(
             "tunnelboard_tunnel_pangolin.driver._resolve_udp_endpoint",
             new=AsyncMock(side_effect=(resolved, ())),
-        ):
+        ), patch("tunnelboard_tunnel_pangolin.driver.time", clock):
             first = await driver._peer_endpoints(status)
+            clock.monotonic.return_value += PEER_RESOLVE_TTL
             second = await driver._peer_endpoints(status)
         self.assertEqual(first, resolved)
         self.assertEqual(second, resolved)
+
+    async def test_peer_names_are_resolved_once_per_ttl_not_every_cycle(self):
+        driver = plugin()
+        status = {"peers": {
+            "5": {"endpoint": "relay-a.example:21820"},
+            "6": {"endpoint": "relay-b.example:21820"},
+        }}
+        resolve = AsyncMock(return_value=(Endpoint("198.51.100.20", 21820, "udp"),))
+        clock = Mock(monotonic=Mock(return_value=100.0))
+        with patch("tunnelboard_tunnel_pangolin.driver._resolve_udp_endpoint", new=resolve), \
+                patch("tunnelboard_tunnel_pangolin.driver.time", clock):
+            for _ in range(5):
+                await driver._peer_endpoints(status)
+            self.assertEqual(resolve.await_count, 2)
+            clock.monotonic.return_value += PEER_RESOLVE_TTL
+            await driver._peer_endpoints(status)
+            self.assertEqual(resolve.await_count, 4)
 
     async def test_health_needs_registered_connected_and_a_live_interface(self):
         driver = plugin()

@@ -418,6 +418,19 @@ class DriverAgent:
                 # Reachability through the tunnel is part of health, so a failed
                 # probe keeps the endpoint closed rather than publishing a tunnel
                 # that cannot carry the traffic it was created for.
+                if self._connected_since is not None:
+                    # Before the first connection the startup deadline bounds
+                    # this; afterwards the reconnect bound does, or a tunnel that
+                    # never reaches its target would stay degraded for good.
+                    now = self._clock().time()
+                    if self._reconnect_started_at is None:
+                        self._reconnect_started_at = now
+                    elif now - self._reconnect_started_at >= RECONNECT_TIMEOUT:
+                        self._fail(
+                            ErrorCode.TUNNEL_SETUP_FAILED,
+                            "the internal target stayed unreachable through the tunnel",
+                        )
+                        return
                 self._enter(
                     TunnelState.DEGRADED,
                     error_code=ErrorCode.TUNNEL_SETUP_FAILED,

@@ -76,6 +76,9 @@ MAX_TRANSPORT_ENDPOINTS = 64
 RETRY_INITIAL_DELAY = 5.0
 RETRY_MAX_DELAY = 60.0
 TUNNEL_RECOVERY_DELAY = 15.0
+# Peer endpoints are names or literals reported on every status read. A name is
+# resolved again only after this long, not once per supervision cycle.
+PEER_RESOLVE_TTL = 60.0
 SESSION_STATUS_ERRORS = frozenset({"INVALID_USER_SESSION", "USER_ID_MISMATCH"})
 CONFIG_STATUS_ERRORS = frozenset({
     "OLM_NOT_FOUND", "CLIENT_ID_NOT_FOUND", "CLIENT_NOT_FOUND", "CLIENT_BLOCKED",
@@ -192,6 +195,7 @@ class PangolinPlugin(TunnelPlugin):
         self._bootstrap_transport_endpoints: tuple[Endpoint, ...] = ()
         self._transport_endpoints: tuple[Endpoint, ...] = ()
         self._resolved_peers: dict[str, tuple[Endpoint, ...]] = {}
+        self._peer_resolved_at: dict[str, float] = {}
         self._bootstrap_ready = False
         self._bootstrap_approval_pending = False
         self._dns_proxy: str | None = None
@@ -708,18 +712,32 @@ class PangolinPlugin(TunnelPlugin):
         if not isinstance(peers, Mapping):
             return self._transport_endpoints
         found: list[Endpoint] = []
-        current: set[str] = set()
+        current: list[str] = []
         for peer in peers.values():
             if not isinstance(peer, Mapping):
                 continue
             raw = peer.get("endpoint")
             if not isinstance(raw, str) or not raw.strip():
                 continue
-            value = raw.strip()
-            current.add(value)
-            resolved = await _resolve_udp_endpoint(value)
+            if raw.strip() not in current:
+                current.append(raw.strip())
+            if len(current) >= MAX_TRANSPORT_ENDPOINTS:
+                break
+        now = time.monotonic()
+        stale = [
+            value
+            for value in current
+            if value not in self._resolved_peers
+            or now - self._peer_resolved_at.get(value, float("-inf")) >= PEER_RESOLVE_TTL
+        ]
+        # Concurrently: each lookup is bounded, but in sequence they add up to a
+        # supervision cycle that no longer runs once a second.
+        results = await asyncio.gather(*(_resolve_udp_endpoint(value) for value in stale))
+        for value, resolved in zip(stale, results):
             if resolved:
                 self._resolved_peers[value] = resolved
+                self._peer_resolved_at[value] = now
+        for value in current:
             for endpoint in self._resolved_peers.get(value, ()):
                 if endpoint not in found:
                     found.append(endpoint)
@@ -729,6 +747,11 @@ class PangolinPlugin(TunnelPlugin):
             value: endpoints
             for value, endpoints in self._resolved_peers.items()
             if value in current
+        }
+        self._peer_resolved_at = {
+            value: moment
+            for value, moment in self._peer_resolved_at.items()
+            if value in self._resolved_peers
         }
         return tuple(found)
 
@@ -764,6 +787,7 @@ class PangolinPlugin(TunnelPlugin):
             self._bootstrap_transport_endpoints = ()
             self._transport_endpoints = ()
             self._resolved_peers.clear()
+            self._peer_resolved_at.clear()
             SOCKET_PATH.unlink(missing_ok=True)
 
 
