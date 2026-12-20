@@ -123,6 +123,7 @@ class RouteSyncLiveTest(unittest.TestCase):
                 "the desktop application is running; quit it before the live run"
             )
         self.activations = 0
+        self.saved_vpn: dict[str, list[str]] = {}
         self.report: dict[str, object] = {"connections": {}}
 
     # Small helpers -------------------------------------------------------
@@ -450,8 +451,12 @@ class RouteSyncLiveTest(unittest.TestCase):
             self.assertEqual(
                 set(self.app.route_apply.pending_clients(self.app.config_path)), pending
             )
-            for network in new:
-                self.app.route_origin_set(name, network, "vpn", self._revision())
+            # "Make all routes manual" is global: hand every route this run saved,
+            # for any connection, back to the VPN.
+            self.saved_vpn[name] = list(new)
+            for owner, networks in self.saved_vpn.items():
+                for network in networks:
+                    self.app.route_origin_set(owner, network, "vpn", self._revision())
             self.assertEqual(self._generated_digest(), digest)
             result["origin_transitions_without_pending"] = True
         else:
