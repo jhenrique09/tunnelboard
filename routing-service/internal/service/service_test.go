@@ -764,3 +764,46 @@ func TestInitializeClearsResolverStateLeftByAnUncleanExit(t *testing.T) {
 		t.Fatalf("stale resolver state was not cleared from the persisted intent: %#v", resolver.stale)
 	}
 }
+
+type countingReadyResolver struct {
+	fakeResolver
+	readyCalls  int
+	policyCalls int
+}
+
+func (resolver *countingReadyResolver) Ready(metadata serviceconfig.Metadata) bool {
+	resolver.readyCalls++
+	return resolver.fakeResolver.Ready(metadata)
+}
+
+func (resolver *countingReadyResolver) PolicyState() string {
+	resolver.policyCalls++
+	return "available"
+}
+
+func TestStatusPollsDoNotRepeatResolverChecks(t *testing.T) {
+	directory := t.TempDir()
+	raw, err := os.ReadFile(filepath.Join("..", "..", "testdata", "conformance", "accepted", "generated-linux.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolver := &countingReadyResolver{}
+	child := &shutdownChild{}
+	manager := supervisor.New(&shutdownRunner{child: child}, filepath.Join(directory, "config.json"), directory, filepath.Join(directory, "child.log"), time.Second)
+	engine := New(Paths{Config: filepath.Join(directory, "config.json"), State: filepath.Join(directory, "state.json"), UnavailablePage: filepath.Join(directory, "page")}, manager, resolver, "owner")
+	if _, err := engine.Apply(context.Background(), raw); err != nil {
+		t.Fatal(err)
+	}
+	ready, policy := resolver.readyCalls, resolver.policyCalls
+	for range 10 {
+		if status := engine.Status(); status.RoutingState != "active" {
+			t.Fatalf("unexpected status: %#v", status)
+		}
+	}
+	if resolver.readyCalls-ready > 1 || resolver.policyCalls-policy > 1 {
+		t.Fatalf("ten polls ran %d readiness and %d policy checks", resolver.readyCalls-ready, resolver.policyCalls-policy)
+	}
+	if _, err := engine.Stop(); err != nil {
+		t.Fatal(err)
+	}
+}

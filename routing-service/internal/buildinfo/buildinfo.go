@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"os"
 	"runtime"
+	"sync"
 )
 
 const ProtocolVersion = 1
@@ -31,16 +32,26 @@ type Info struct {
 	SingBoxSHA256          string `json:"sing_box_sha256"`
 }
 
-func Current() Info {
-	serviceSHA256 := ServiceSHA256
-	if serviceSHA256 == "unknown" {
-		if executable, err := os.Executable(); err == nil {
-			if contents, err := os.ReadFile(executable); err == nil {
-				digest := sha256.Sum256(contents)
-				serviceSHA256 = hex.EncodeToString(digest[:])
-			}
-		}
+// executableSHA256 hashes the running executable once; it cannot change while
+// the process runs, and every ping used to read the whole file again.
+var executableSHA256 = sync.OnceValue(func() string {
+	if ServiceSHA256 != "unknown" {
+		return ServiceSHA256
 	}
+	executable, err := os.Executable()
+	if err != nil {
+		return ServiceSHA256
+	}
+	contents, err := os.ReadFile(executable)
+	if err != nil {
+		return ServiceSHA256
+	}
+	digest := sha256.Sum256(contents)
+	return hex.EncodeToString(digest[:])
+})
+
+func Current() Info {
+	serviceSHA256 := executableSHA256()
 	return Info{
 		ServiceProtocolVersion: ProtocolVersion,
 		ServiceVersion:         ServiceVersion,

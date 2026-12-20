@@ -9,6 +9,8 @@ import (
 	"errors"
 	"strings"
 	"testing"
+
+	serviceconfig "github.com/jhenrique09/tunnelboard/routing-service/internal/config"
 )
 
 func TestRepairContinuesWhenTheJobIsNotLoaded(t *testing.T) {
@@ -38,5 +40,26 @@ func TestRepairContinuesWhenTheJobIsNotLoaded(t *testing.T) {
 				t.Fatalf("unexpected calls: %v", calls)
 			}
 		})
+	}
+}
+
+func TestOneApplyFlushesTheDNSCacheOnce(t *testing.T) {
+	flushes := 0
+	resolver := &darwinResolver{directory: t.TempDir(), flush: func() { flushes++ }}
+	if err := resolver.Clear(); err != nil || flushes != 0 {
+		t.Fatalf("clearing nothing flushed the cache %d times: %v", flushes, err)
+	}
+	metadata := serviceconfig.Metadata{ResolverDomains: []string{"internal.example.org", "example.net"}, ResolverAddress: "172.19.0.2"}
+	if err := resolver.Apply(metadata); err != nil {
+		t.Fatal(err)
+	}
+	if flushes != 1 || !resolver.Ready(metadata) {
+		t.Fatalf("one apply flushed %d times", flushes)
+	}
+	if err := resolver.Apply(serviceconfig.Metadata{}); err != nil || flushes != 2 {
+		t.Fatalf("replacing the files flushed %d times in total: %v", flushes, err)
+	}
+	if err := resolver.Apply(serviceconfig.Metadata{}); err != nil || flushes != 2 {
+		t.Fatalf("an apply that changed nothing flushed: %d %v", flushes, err)
 	}
 }

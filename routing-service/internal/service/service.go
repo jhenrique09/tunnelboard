@@ -86,11 +86,64 @@ type Engine struct {
 
 	mutex   sync.Mutex
 	current state.RoutingState
+	// readiness and policy cache the resolver checks status repeats on every
+	// poll: on Windows each one starts PowerShell, on Linux resolvectl.
+	readiness cachedReadiness
+	policy    cachedPolicy
 	// running is the metadata of the configuration sing-box runs now, so the
 	// page can be restored when a stop fails and sing-box keeps routing.
 	running     serviceconfig.Metadata
 	lastError   string
 	lastErrorAt time.Time
+}
+
+const (
+	// readinessCacheTTL bounds how stale the resolver readiness in status may be.
+	readinessCacheTTL = 5 * time.Second
+	// policyCacheTTL bounds how stale the resolver policy state may be.
+	policyCacheTTL = 30 * time.Second
+)
+
+type cachedReadiness struct {
+	key   string
+	at    time.Time
+	ready bool
+}
+
+type cachedPolicy struct {
+	at    time.Time
+	state string
+}
+
+func readinessKey(metadata serviceconfig.Metadata) string {
+	return metadata.SHA256 + "\x00" + metadata.ResolverAddress + "\x00" + metadata.InterfaceName + "\x00" + strings.Join(metadata.ResolverDomains, ",")
+}
+
+// resolverReadyLocked answers status from a short-lived cache. Apply and stop
+// invalidate it, and activation always checks the resolver directly.
+func (engine *Engine) resolverReadyLocked(metadata serviceconfig.Metadata) bool {
+	key := readinessKey(metadata)
+	now := time.Now()
+	if engine.readiness.key == key && now.Sub(engine.readiness.at) < readinessCacheTTL {
+		return engine.readiness.ready
+	}
+	ready := engine.resolver.Ready(metadata)
+	engine.readiness = cachedReadiness{key: key, at: now, ready: ready}
+	return ready
+}
+
+func (engine *Engine) resolverPolicyLocked() string {
+	now := time.Now()
+	if engine.policy.state != "" && now.Sub(engine.policy.at) < policyCacheTTL {
+		return engine.policy.state
+	}
+	engine.policy = cachedPolicy{at: now, state: engine.resolver.PolicyState()}
+	return engine.policy.state
+}
+
+func (engine *Engine) invalidateResolverCacheLocked() {
+	engine.readiness = cachedReadiness{}
+	engine.policy = cachedPolicy{}
 }
 
 type Status struct {
@@ -155,6 +208,7 @@ func (engine *Engine) Initialize(_ context.Context) error {
 }
 
 func (engine *Engine) disableSafely(category string) error {
+	engine.invalidateResolverCacheLocked()
 	engine.page.Deactivate()
 	stopError := engine.supervisor.Stop()
 	resolverError := engine.resolver.Clear()
@@ -170,6 +224,7 @@ func (engine *Engine) disableSafely(category string) error {
 // confirmed stop clears the resolver, and the listener is closed unless keep is
 // set, which Apply uses so the port stays owned until the next start.
 func (engine *Engine) stopRouting(keepListener bool) (stopError, resolverError error) {
+	engine.invalidateResolverCacheLocked()
 	engine.page.Suspend()
 	if err := engine.supervisor.Stop(); err != nil {
 		if engine.supervisor.Running() {
@@ -347,6 +402,7 @@ func (engine *Engine) Apply(ctx context.Context, raw []byte) (Status, error) {
 	}
 	engine.lastError = ""
 	engine.lastErrorAt = time.Time{}
+	engine.invalidateResolverCacheLocked()
 	return engine.statusLocked(), nil
 }
 
@@ -442,13 +498,13 @@ func (engine *Engine) statusLocked() Status {
 	controllerReady := false
 	if engine.current.Enabled {
 		metadata := serviceconfig.Metadata{SHA256: engine.current.ConfigSHA256, ResolverDomains: engine.current.ResolverDomains, ResolverAddress: engine.current.ResolverAddress, Controller: engine.current.Controller, InterfaceName: engine.current.InterfaceName}
-		resolverReady = engine.resolver.Ready(metadata)
+		resolverReady = engine.resolverReadyLocked(metadata)
 		tunReady, controllerReady = engine.supervisor.Readiness()
 	}
 	active := engine.current.Enabled && running && resolverReady && tunReady && controllerReady
 	status := Status{
 		InstallationState: "ready", DaemonState: "ready", ResolverMode: engine.resolver.Mode(),
-		ResolverPolicyState: engine.resolver.PolicyState(),
+		ResolverPolicyState: engine.resolverPolicyLocked(),
 		RoutingState:        choose(active, "active", "inactive"), SingBoxState: choose(running, "running", "stopped"),
 		ResolverState: choose(resolverReady, "ready", "inactive"), ConfigSHA256: engine.current.ConfigSHA256,
 		TUNReady: tunReady, ControllerReady: controllerReady, EndpointReady: active,
