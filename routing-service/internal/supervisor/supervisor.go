@@ -152,7 +152,11 @@ func (manager *Manager) Start(interfaceName, tunAddress, controller string) erro
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	_ = child.Stop(2 * time.Second)
+	if err := child.Stop(2 * time.Second); err != nil {
+		// Keep ownership: a child that did not stop must not be replaced by a
+		// competing one, and a later Stop retries it.
+		return fmt.Errorf("sing-box readiness timed out and the child did not stop: %w", err)
+	}
 	manager.child = nil
 	return errors.New("sing-box readiness timed out")
 }

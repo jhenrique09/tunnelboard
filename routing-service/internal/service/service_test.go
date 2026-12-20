@@ -538,3 +538,151 @@ func TestApplyActivatesTheUnavailablePageAndStopReleasesIt(t *testing.T) {
 		t.Fatal("the listener is still open after Stop")
 	}
 }
+
+type countingResolver struct {
+	fakeResolver
+	clears int
+}
+
+func (resolver *countingResolver) Clear() error {
+	resolver.clears++
+	return resolver.fakeResolver.Clear()
+}
+
+func pageEngine(t *testing.T, directory string, child *shutdownChild, resolver Resolver) (*Engine, *recordingController, []byte, int) {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("..", "..", "testdata", "conformance", "accepted", "generated-unavailable-page.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := freeLoopbackPort(t)
+	raw = []byte(strings.Replace(string(raw), `"server_port":9091`, `"server_port":`+strconv.Itoa(port), 1))
+	manager := supervisor.New(&shutdownRunner{child: child}, filepath.Join(directory, "config.json"), filepath.Join(directory, "runtime"), filepath.Join(directory, "sing-box.log"), time.Second)
+	controller := &recordingController{}
+	page := unavailable.NewManager(filepath.Join(directory, "unavailable-page"), controller)
+	engine := NewWithPage(Paths{
+		Config: filepath.Join(directory, "config.json"), State: filepath.Join(directory, "state.json"), Runtime: filepath.Join(directory, "runtime"),
+	}, manager, resolver, "owner", page)
+	return engine, controller, raw, port
+}
+
+func TestAFailedStopKeepsTheResolverAndThePage(t *testing.T) {
+	child := &shutdownChild{}
+	resolver := &countingResolver{}
+	engine, controller, raw, _ := pageEngine(t, t.TempDir(), child, resolver)
+	if _, err := engine.Apply(context.Background(), raw); err != nil {
+		t.Fatal(err)
+	}
+	lease := json.RawMessage(`{"ttl_seconds":30,"locale":"en","https":false,"parked":{"vpn-customer-b":"stopped"}}`)
+	if response := engine.Handle(context.Background(), protocol.Request{Action: "unavailable-lease", Lease: lease}); !response.OK {
+		t.Fatalf("lease rejected: %#v", response.Error)
+	}
+	controller.take()
+	child.stopError = errors.New("termination failed")
+	clears := resolver.clears
+	if _, err := engine.Stop(); err == nil {
+		t.Fatal("a failed stop was reported as success")
+	}
+	if resolver.clears != clears || !resolver.applied {
+		t.Fatal("the resolver was cleared while sing-box kept routing")
+	}
+	if state := engine.Status().UnavailablePage; state != "listening" {
+		t.Fatalf("the page was not reactivated after a failed stop: %s", state)
+	}
+	if calls := controller.take(); len(calls) == 0 || calls[0] != "vpn-customer-b=socks-customer-b" {
+		t.Fatalf("a parked selector was not returned before stopping: %#v", calls)
+	}
+	child.stopError = nil
+	if _, err := engine.Stop(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAFailedApplyStopKeepsTheResolver(t *testing.T) {
+	child := &shutdownChild{}
+	resolver := &countingResolver{}
+	engine, _, raw, _ := pageEngine(t, t.TempDir(), child, resolver)
+	if _, err := engine.Apply(context.Background(), raw); err != nil {
+		t.Fatal(err)
+	}
+	child.stopError = errors.New("termination failed")
+	clears := resolver.clears
+	if _, err := engine.Apply(context.Background(), append(append([]byte(nil), raw...), ' ')); err == nil {
+		t.Fatal("a failed stop was accepted as an update")
+	}
+	if resolver.clears != clears || !resolver.applied {
+		t.Fatal("the resolver was cleared before sing-box stopped")
+	}
+	if state := engine.Status().UnavailablePage; state != "listening" {
+		t.Fatalf("the page was not reactivated after a failed stop: %s", state)
+	}
+	child.stopError = nil
+	if _, err := engine.Stop(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAConfigurationWriteFailureRollsBack(t *testing.T) {
+	directory := t.TempDir()
+	child := &shutdownChild{}
+	engine, _, raw, _ := pageEngine(t, directory, child, &fakeResolver{})
+	if _, err := engine.Apply(context.Background(), raw); err != nil {
+		t.Fatal(err)
+	}
+	// Turn the installed configuration into a directory nothing can be renamed onto.
+	config := filepath.Join(directory, "config.json")
+	if err := os.Remove(config); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(config, "occupied"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := engine.Apply(context.Background(), append(append([]byte(nil), raw...), ' ')); err == nil {
+		t.Fatal("a configuration that could not be written was accepted")
+	}
+	persisted, err := state.Read(filepath.Join(directory, "state.json"))
+	if err != nil || persisted.Enabled || engine.Status().RoutingState != "inactive" {
+		t.Fatalf("a failed write left routing enabled: %#v %v", persisted, err)
+	}
+	if persisted.LastExitCategory != "config_write" {
+		t.Fatalf("unexpected category: %q", persisted.LastExitCategory)
+	}
+}
+
+type pageCheckingRunner struct {
+	shutdownRunner
+	page      string
+	listening bool
+}
+
+func (runner *pageCheckingRunner) Start(config, runtime, log string) (supervisor.Child, error) {
+	if connection, err := net.DialTimeout("tcp", runner.page, 200*time.Millisecond); err == nil {
+		connection.Close()
+		runner.listening = true
+	}
+	return runner.shutdownRunner.Start(config, runtime, log)
+}
+
+func TestThePageListensBeforeSingBoxStarts(t *testing.T) {
+	directory := t.TempDir()
+	child := &shutdownChild{}
+	engine, _, raw, port := pageEngine(t, directory, child, &fakeResolver{})
+	runner := &pageCheckingRunner{shutdownRunner: shutdownRunner{child: child}, page: "127.0.0.1:" + strconv.Itoa(port)}
+	engine.supervisor = supervisor.New(runner, filepath.Join(directory, "config.json"), filepath.Join(directory, "runtime"), filepath.Join(directory, "sing-box.log"), time.Second)
+	if _, err := engine.Apply(context.Background(), raw); err != nil {
+		t.Fatal(err)
+	}
+	if !runner.listening {
+		t.Fatal("sing-box started while the page port was free")
+	}
+	runner.listening = false
+	if _, err := engine.Apply(context.Background(), append(append([]byte(nil), raw...), ' ')); err != nil {
+		t.Fatal(err)
+	}
+	if !runner.listening {
+		t.Fatal("the page port was released across Apply")
+	}
+	if _, err := engine.Stop(); err != nil {
+		t.Fatal(err)
+	}
+}

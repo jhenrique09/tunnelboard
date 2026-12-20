@@ -132,3 +132,21 @@ func TestManagerKeepsOwnershipWhenStopFails(t *testing.T) {
 		t.Fatal("stop could not be retried")
 	}
 }
+
+func TestAReadinessTimeoutKeepsAChildThatDidNotStop(t *testing.T) {
+	child := &fakeChild{stopError: errors.New("termination failed")}
+	runner := &fakeRunner{child: child, valid: true, tun: true, controller: false}
+	manager := New(runner, "config", "runtime", "log", 10*time.Millisecond)
+	if err := manager.Start("tunnelboard0", "172.19.0.1", "127.0.0.1:9090"); err == nil {
+		t.Fatal("missing controller readiness was accepted")
+	}
+	if !manager.Running() || manager.PID() != child.PID() {
+		t.Fatal("a child that did not stop was forgotten after a readiness timeout")
+	}
+	child.mutex.Lock()
+	child.stopError = nil
+	child.mutex.Unlock()
+	if err := manager.Stop(); err != nil || manager.Running() {
+		t.Fatal("the kept child could not be stopped")
+	}
+}
