@@ -105,6 +105,26 @@ export function canStop(vpn: VpnSummary): boolean {
   return vpn.status !== 'untrusted' && isContainerRunning(vpn);
 }
 
+export interface GroupActionCounts {
+  start: number;
+  stop: number;
+  restart: number;
+}
+
+/**
+ * How many members each group action can act on, from the group's full membership.
+ *
+ * The host acts on every member of a group, favorite or not, whatever the status
+ * filter shows, so the counts are taken from the same set.
+ */
+export function groupActionCounts(members: readonly VpnSummary[]): GroupActionCounts {
+  return {
+    start: members.filter(canStart).length,
+    stop: members.filter(canStop).length,
+    restart: members.filter(canRestart).length
+  };
+}
+
 /**
  * Whether the connection is still being established and the attempt can be abandoned.
  *

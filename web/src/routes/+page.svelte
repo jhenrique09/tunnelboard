@@ -59,7 +59,7 @@
   } from '#lib/statusPolling.ts';
   import { openExternalUrl } from '#lib/api/pywebviewTransport.ts';
   import { userFacingError } from '#lib/userError.ts';
-  import { canRestart, canStart, canStop, credentialSaveNotices, hostRoutingGuidance, identityWarning, pendingOperatorSignIn, reconnectedVpnNames } from '#lib/vpnTypes.ts';
+  import { credentialSaveNotices, groupActionCounts, type GroupActionCounts, hostRoutingGuidance, identityWarning, pendingOperatorSignIn, reconnectedVpnNames } from '#lib/vpnTypes.ts';
   import { applyLocale, formatMessage, formatPlural, formatTime, t, type MessageId } from '#lib/i18n.ts';
   import { applyThemePreference, initializeTheme, themePreference, type ThemePreference } from '#lib/theme.ts';
   import {
@@ -275,6 +275,14 @@
   const organizedVpnGroups = $derived(
     organizedConnections(vpns, statusFilter, attentionIds, runningIds)
   );
+  // Counted from each group's full membership, which is what a group action acts on.
+  const groupCounts = $derived(
+    new Map(organizedVpnGroups.map((group) => [group.key, groupActionCounts(group.members)]))
+  );
+  const noGroupActions: GroupActionCounts = { start: 0, stop: 0, restart: 0 };
+  function countsFor(key: string): GroupActionCounts {
+    return groupCounts.get(key) ?? noGroupActions;
+  }
   const searchMatches = $derived(searchConnections(
     organizedVpnGroups.flatMap((group) => group.items).filter(
       (vpn, index, items) => items.findIndex((candidate) => candidate.id === vpn.id) === index
@@ -1775,9 +1783,6 @@
                   {:else}
                   {#each organizedVpnGroups as group (group.key)}
                     {#if group.items.length}
-                      {@const startableCount = group.items.filter(canStart).length}
-                      {@const stoppableCount = group.items.filter(canStop).length}
-                      {@const restartableCount = group.items.filter(canRestart).length}
                       <section
                         class="connection-group card-group"
                         class:favorite-group={group.key === 'favorites'}
@@ -1806,16 +1811,16 @@
                             <span class="group-name" id={`group-${group.key}`}>{group.key === 'favorites' ? t('organization_favorites') : group.key === 'ungrouped' ? t('organization_ungrouped') : group.label}</span>
                             <span class="group-count">{group.items.length}</span>
                           </button>
-                          {#if group.key.startsWith('group:') && (startableCount || stoppableCount || restartableCount)}
+                          {#if group.key.startsWith('group:') && (countsFor(group.key).start || countsFor(group.key).stop || countsFor(group.key).restart)}
                             <span class="group-actions" role="group" aria-label={t('organization_group_actions', { group: group.label })}>
-                              {#if startableCount}
-                                <button class="start" aria-label={t('organization_group_start_available', { group: group.label, count: startableCount })} title={t('organization_group_start_available', { group: group.label, count: startableCount })} disabled={!containerRuntimeReady || connectionActionsBusy} onclick={() => runGroupAction(group.label, 'start')}><Play size={13} /><span>{t('card_start')}</span><small>{startableCount}</small></button>
+                              {#if countsFor(group.key).start}
+                                <button class="start" aria-label={t('organization_group_start_available', { group: group.label, count: countsFor(group.key).start })} title={t('organization_group_start_available', { group: group.label, count: countsFor(group.key).start })} disabled={!containerRuntimeReady || connectionActionsBusy} onclick={() => runGroupAction(group.label, 'start')}><Play size={13} /><span>{t('card_start')}</span><small>{countsFor(group.key).start}</small></button>
                               {/if}
-                              {#if stoppableCount}
-                                <button aria-label={t('organization_group_stop_available', { group: group.label, count: stoppableCount })} title={t('organization_group_stop_available', { group: group.label, count: stoppableCount })} disabled={!containerRuntimeReady || connectionActionsBusy} onclick={() => runGroupAction(group.label, 'stop')}><Square size={12} /><span>{t('card_stop')}</span><small>{stoppableCount}</small></button>
+                              {#if countsFor(group.key).stop}
+                                <button aria-label={t('organization_group_stop_available', { group: group.label, count: countsFor(group.key).stop })} title={t('organization_group_stop_available', { group: group.label, count: countsFor(group.key).stop })} disabled={!containerRuntimeReady || connectionActionsBusy} onclick={() => runGroupAction(group.label, 'stop')}><Square size={12} /><span>{t('card_stop')}</span><small>{countsFor(group.key).stop}</small></button>
                               {/if}
-                              {#if restartableCount}
-                                <button aria-label={t('organization_group_restart_available', { group: group.label, count: restartableCount })} title={t('organization_group_restart_available', { group: group.label, count: restartableCount })} disabled={!containerRuntimeReady || connectionActionsBusy} onclick={() => runGroupAction(group.label, 'restart')}><RotateCw size={13} /><span>{t('card_restart')}</span><small>{restartableCount}</small></button>
+                              {#if countsFor(group.key).restart}
+                                <button aria-label={t('organization_group_restart_available', { group: group.label, count: countsFor(group.key).restart })} title={t('organization_group_restart_available', { group: group.label, count: countsFor(group.key).restart })} disabled={!containerRuntimeReady || connectionActionsBusy} onclick={() => runGroupAction(group.label, 'restart')}><RotateCw size={13} /><span>{t('card_restart')}</span><small>{countsFor(group.key).restart}</small></button>
                               {/if}
                             </span>
                           {/if}
