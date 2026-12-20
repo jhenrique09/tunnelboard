@@ -21,7 +21,15 @@ class DesktopCiTestCase(unittest.TestCase):
             re.findall(r"^  ([a-z-]+):$", jobs, re.MULTILINE),
             ["validate", "routing-service-windows"],
         )
-        self.assertNotIn("    if:", jobs)
+        # A same-repository pull request reuses its push run; forks run their own.
+        self.assertEqual(
+            re.findall(r"^    if: (.+)$", jobs, re.MULTILINE),
+            [
+                "github.event_name != 'pull_request' || "
+                "github.event.pull_request.head.repo.full_name != github.repository"
+            ]
+            * 2,
+        )
         for command in (
             "python -m unittest discover -s tests -v",
             "python -m py_compile tunnelboard.py",
@@ -58,10 +66,18 @@ class DesktopCiTestCase(unittest.TestCase):
             with self.subTest(workflow=name):
                 self.assertIn("for goos in linux windows darwin; do", validate)
                 self.assertIn('GOOS="$goos" go vet ./...', validate)
+                self.assertIn("cache: pip", validate)
         source = (ROOT / ".github/workflows/desktop-ci.yml").read_text(encoding="utf-8")
         windows = source.split("  routing-service-windows:\n", 1)[1]
         self.assertIn("runs-on: windows-2025", windows)
         self.assertIn("run: go test ./...", windows)
+
+    def test_manual_build_jobs_carry_no_redundant_conditions(self):
+        for name in ("desktop-build.yml", "desktop-release.yml"):
+            source = (ROOT / ".github/workflows" / name).read_text(encoding="utf-8")
+            with self.subTest(workflow=name):
+                self.assertNotIn("github.event_name == 'workflow_dispatch'", source)
+                self.assertNotIn("needs: [prepare, validate, driver-images]", source)
 
     def test_release_keeps_driver_and_package_builds_behind_validation(self):
         source = (ROOT / ".github/workflows/desktop-release.yml").read_text(encoding="utf-8")
