@@ -94,6 +94,34 @@ class OperationTestCase(unittest.TestCase):
             self.assertEqual(failed.error_code, "error.invalid_request")
             self.assertNotIn("private-value", str(failed.to_dict()))
 
+    def test_failure_messages_come_from_the_cause_and_unexpected_errors_are_internal(self):
+        from tunnelboard.credentials import CredentialStoreError, CredentialStoreReadiness
+
+        with tempfile.TemporaryDirectory() as temporary:
+            store = OperationStore(Path(temporary) / "operations.sqlite3")
+            executor = OperationExecutor(store, max_workers=1)
+
+            def wrapped(_update):
+                try:
+                    raise CredentialStoreError(CredentialStoreReadiness.LOCKED_OR_DENIED, "get")
+                except CredentialStoreError as cause:
+                    raise TunnelBoardError("could not read the credential") from cause
+
+            def unexpected(_update):
+                raise KeyError("bug")
+
+            try:
+                with redirect_stderr(io.StringIO()):
+                    for work, expected in (
+                        (wrapped, "error.credential_store.locked_or_denied"),
+                        (unexpected, "error.internal"),
+                    ):
+                        record = store.create("start")
+                        executor._run(record.id, record.kind, work)
+                        self.assertEqual(store.get(record.id).error_code, expected)
+            finally:
+                executor.shutdown()
+
     def test_an_operation_a_departed_process_left_running_is_failed(self):
         # A record is advanced by a thread in the process that owns it, so one still
         # marked running when a process starts is not slow: it is orphaned, and the

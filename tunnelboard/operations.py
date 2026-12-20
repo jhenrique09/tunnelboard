@@ -16,7 +16,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Callable
 
-from .errors import TunnelBoardError
+from .errors import TunnelBoardError, operator_message_of
 from .diagnostic_logging import report_exception
 from .localization import Message, message
 
@@ -299,11 +299,12 @@ class OperationExecutor:
                 challenge=None,
             )
         except Exception as error:
-            operator_error = (
-                error.operator_message
+            # An unexpected exception is not the operator's request being
+            # invalid; a wrapped cause keeps its own message.
+            operator_error = operator_message_of(error) or message(
+                "error.invalid_request"
                 if isinstance(error, TunnelBoardError)
-                and error.operator_message is not None
-                else message("error.invalid_request")
+                else "error.internal"
             )
             self.store.update(
                 operation_id,

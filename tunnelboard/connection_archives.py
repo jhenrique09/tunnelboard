@@ -90,6 +90,8 @@ def encrypt_password(key: bytes, name: str, password: str) -> dict[str, str]:
 
 
 def decrypt_password(key_text: str, name: str, encrypted: Mapping[str, str]) -> str:
+    # Missing encryption support is not a wrong key.
+    aes = _aesgcm()
     try:
         key = _b64decode(key_text, "secret_key")
         if len(key) != 32 or encrypted.get("algorithm") != "AES-256-GCM":
@@ -99,7 +101,6 @@ def decrypt_password(key_text: str, name: str, encrypted: Mapping[str, str]) -> 
         if len(nonce) != 12 or len(ciphertext) < 16:
             raise InvalidArchiveKeyError()
         associated = f"{ARCHIVE_SCHEMA}:{ARCHIVE_VERSION}:{name}".encode("utf-8")
-        aes = _aesgcm()
         cipher = aes.new(key, aes.MODE_GCM, nonce=nonce, mac_len=16)
         cipher.update(associated)
         return cipher.decrypt_and_verify(ciphertext[:-16], ciphertext[-16:]).decode(

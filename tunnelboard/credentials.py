@@ -22,6 +22,7 @@ from enum import Enum
 from typing import Protocol
 
 from .errors import TunnelBoardError
+from .localization import Message
 
 
 SERVICE_NAME = "app.tunnelboard.credentials"
@@ -66,7 +67,10 @@ class CredentialStoreError(TunnelBoardError):
         self.outcome = outcome
         self.operation = operation
         self.reference_hint = _reference_hint(reference)
-        super().__init__(f"credential store {outcome.value} during {operation}")
+        super().__init__(
+            f"credential store {outcome.value} during {operation}",
+            operator_message=Message(f"error.credential_store.{outcome.value}", {}),
+        )
 
     def __repr__(self) -> str:
         return (

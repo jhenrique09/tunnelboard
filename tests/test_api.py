@@ -4,6 +4,7 @@
 import asyncio
 import io
 import json
+from contextlib import redirect_stderr
 import tempfile
 import threading
 import time
@@ -19,6 +20,7 @@ from starlette.websockets import WebSocketDisconnect
 from tunnelboard.api import create_app
 from tunnelboard.clients import ClientFileStore, ClientService
 from tunnelboard.credentials import MemoryCredentialStore
+from tunnelboard.errors import TunnelBoardError
 from tunnelboard.containers import ContainerObservation
 from tunnelboard.operations import OperationExecutor, OperationStore
 from tunnelboard.prerequisites import CheckResult, PrerequisiteReport
@@ -1476,6 +1478,51 @@ class FakeDiagnosticService:
     def open_shell(self, _settings, _client):
         self.process = FakeShellProcess()
         return self.process
+
+
+class ErrorMappingTestCase(unittest.TestCase):
+    def test_errors_keep_their_cause_and_unexpected_ones_answer_json(self):
+        from tunnelboard.credentials import CredentialStoreError, CredentialStoreReadiness
+
+        failures = {}
+
+        class Domain:
+            abandoned_operations = 0
+
+            def start_background_services(self):
+                pass
+
+            def application_preferences(self):
+                raise failures["next"]
+
+        with tempfile.TemporaryDirectory() as temporary:
+            config = Path(temporary) / "clients.json"
+            config.write_text(json.dumps(configuration()), encoding="utf-8")
+            app = create_app(config, static_directory=None, csrf_token="t", application=Domain())
+            with TestClient(
+                app, base_url="http://127.0.0.1:8844", raise_server_exceptions=False
+            ) as client, redirect_stderr(io.StringIO()):
+                try:
+                    raise CredentialStoreError(CredentialStoreReadiness.LOCKED_OR_DENIED, "get")
+                except CredentialStoreError as cause:
+                    try:
+                        raise TunnelBoardError("could not read preferences") from cause
+                    except TunnelBoardError as wrapped:
+                        failures["next"] = wrapped
+                response = client.get("/api/v1/preferences")
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(response.json()["code"], "error.credential_store.locked_or_denied")
+
+                failures["next"] = CredentialStoreError(
+                    CredentialStoreReadiness.SERVICE_UNAVAILABLE, "get"
+                )
+                response = client.get("/api/v1/preferences")
+                self.assertEqual(response.status_code, 503)
+
+                failures["next"] = KeyError("bug")
+                response = client.get("/api/v1/preferences")
+                self.assertEqual(response.status_code, 500)
+                self.assertEqual(response.json(), {"code": "error.internal", "arguments": {}})
 
 
 class BlockingFacadeTestCase(unittest.IsolatedAsyncioTestCase):

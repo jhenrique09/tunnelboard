@@ -25,6 +25,8 @@ from .application_models import CreateVpnInput, FavoriteServiceInput, FirstResou
 from .clients import MAX_BUNDLE_BYTES, MAX_PROFILE_BYTES, MAX_SUPPORT_FILES
 from .containers import DEFAULT_LOG_TAIL, MAX_LOG_TAIL, ContainerService
 from .core import DEFAULT_CONFIG
+from .credentials import CredentialStoreError, CredentialStoreReadiness
+from .diagnostic_logging import report_exception
 from .diagnostics import ContainerDiagnosticService
 from .destination_diagnostics import DestinationDiagnosticService
 from .errors import (
@@ -32,6 +34,7 @@ from .errors import (
     RouteConflictError,
     RouteReviewStaleError,
     TunnelBoardError,
+    operator_message_of,
 )
 from .monitoring import VpnStateStore
 from .operations import OperationExecutor
@@ -387,12 +390,27 @@ def create_app(
 
     @app.exception_handler(TunnelBoardError)
     async def vpn_hub_error_handler(_request: Request, error: TunnelBoardError):
-        operator_message = error.operator_message
+        operator_message = operator_message_of(error)
+        if isinstance(error, CredentialStoreError) and error.outcome in {
+            CredentialStoreReadiness.SERVICE_UNAVAILABLE,
+            CredentialStoreReadiness.LOCKED_OR_DENIED,
+            CredentialStoreReadiness.DEPENDENCY_MISSING,
+        }:
+            # The request was valid; the vault could not serve it right now.
+            status_code = 503
+        else:
+            status_code = 400
         return _error(
-            400,
+            status_code,
             operator_message.code if operator_message else "error.invalid_request",
             dict(operator_message.arguments) if operator_message else None,
         )
+
+    @app.exception_handler(Exception)
+    async def unexpected_error_handler(_request: Request, error: Exception):
+        # A JSON body the interface can localize, never a traceback.
+        report_exception(error, context="unexpected API error")
+        return _error(500, "error.internal")
 
     @app.exception_handler(RequestValidationError)
     async def validation_error_handler(_request: Request, error: RequestValidationError):
