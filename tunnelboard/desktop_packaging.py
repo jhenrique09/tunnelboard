@@ -1247,8 +1247,18 @@ def embedded_native_catalogue(bundle: Path) -> tuple[Path, dict[str, object]]:
     return catalogues[0], document
 
 
-def refresh_embedded_native_hashes(bundle: Path, target: DesktopTarget) -> dict[str, object]:
-    """Refresh catalogue metadata after native signing changes executable bytes."""
+def refresh_embedded_native_hashes(
+    bundle: Path,
+    target: DesktopTarget,
+    *,
+    authenticode_verified: bool = False,
+) -> dict[str, object]:
+    """Refresh catalogue metadata after native signing changes executable bytes.
+
+    ``authenticode: verified`` makes the Windows installer require a valid
+    signature on the staged service, so it is recorded only after ``signtool
+    verify`` accepted it; an unsigned build drops the field.
+    """
     catalogue_path, catalogue = embedded_native_catalogue(bundle)
     service_name = "tunnelboard-routing-service.exe" if target.system == "Windows" else "tunnelboard-routing-service"
     sing_box_name = "sing-box.exe" if target.system == "Windows" else "sing-box"
@@ -1261,8 +1271,11 @@ def refresh_embedded_native_hashes(bundle: Path, target: DesktopTarget) -> dict[
             raise TunnelBoardError("the embedded routing-service catalogue is invalid")
         entry["size"] = matches[0].stat().st_size
         entry["sha256"] = file_sha256(matches[0])
-        if key == "routing_service" and target.system == "Windows":
-            entry["authenticode"] = "verified"
+        if key == "routing_service":
+            if target.system == "Windows" and authenticode_verified:
+                entry["authenticode"] = "verified"
+            else:
+                entry.pop("authenticode", None)
     write_json(catalogue_path, catalogue)
 
     for build_info_path in bundle.rglob("build-info.json"):
@@ -1376,7 +1389,8 @@ def sign_bundle(
         )
         run_checked([signtool, "verify", "/pa", str(candidate)], cwd=root)
         if index == 0:
-            refresh_embedded_native_hashes(bundle, target)
+            # The service was signed and its signature verified just above.
+            refresh_embedded_native_hashes(bundle, target, authenticode_verified=True)
     return True
 
 

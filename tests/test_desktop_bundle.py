@@ -1096,3 +1096,34 @@ class DesktopBundleTestCase(unittest.TestCase):
                 self.target,
                 signed=True,
             )
+
+
+class EmbeddedNativeHashTestCase(unittest.TestCase):
+    def bundle(self, root):
+        from tunnelboard.desktop_packaging import write_json
+
+        native = root / "TunnelBoard/_internal/native/routing-service"
+        native.mkdir(parents=True)
+        (native / "tunnelboard-routing-service.exe").write_bytes(b"service")
+        (native / "sing-box.exe").write_bytes(b"sing-box")
+        write_json(
+            native / "routing-service.manifest.json",
+            {"routing_service": {"authenticode": "verified"}, "sing_box": {}},
+        )
+        return root / "TunnelBoard", native / "routing-service.manifest.json"
+
+    def test_unsigned_windows_build_does_not_claim_a_verified_signature(self):
+        from tunnelboard.desktop_packaging import refresh_embedded_native_hashes
+
+        target = DesktopTarget.detect(system="Windows", machine="x86_64")
+        with tempfile.TemporaryDirectory() as temporary:
+            bundle, manifest = self.bundle(Path(temporary))
+
+            refresh_embedded_native_hashes(bundle, target)
+            unsigned = json.loads(manifest.read_text(encoding="utf-8"))
+            refresh_embedded_native_hashes(bundle, target, authenticode_verified=True)
+            signed = json.loads(manifest.read_text(encoding="utf-8"))
+
+        self.assertNotIn("authenticode", unsigned["routing_service"])
+        self.assertEqual(unsigned["routing_service"]["size"], len(b"service"))
+        self.assertEqual(signed["routing_service"]["authenticode"], "verified")
