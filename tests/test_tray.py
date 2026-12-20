@@ -1484,3 +1484,27 @@ class TrayAutostartPreferenceTestCase(unittest.TestCase):
 
         self.assertEqual(requested, [True])
         self.assertEqual(direct, [])
+
+
+class LoginLogRotationTestCase(unittest.TestCase):
+    def test_an_oversized_login_log_keeps_one_previous_generation(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            manager = AutostartManager(
+                root / "clients.json",
+                port=8844,
+                system="Darwin",
+                home=root / "home",
+                python_executable=root / ".venv/bin/python",
+                project_root=root,
+                launchctl_runner=FakeLaunchctl(),
+            )
+            log = manager.login_log_path
+            log.parent.mkdir(parents=True)
+            log.write_bytes(b"x" * 20)
+
+            self.assertFalse(manager.rotate_login_log(max_bytes=100))
+            self.assertTrue(manager.rotate_login_log(max_bytes=10))
+
+            self.assertFalse(log.exists())
+            self.assertEqual(log.with_name("tray.log.1").read_bytes(), b"x" * 20)

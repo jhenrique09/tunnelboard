@@ -32,6 +32,9 @@ from .runtime import RuntimeUnavailableError
 
 AUTOSTART_MARKER = "TunnelBoardManaged"
 AUTOSTART_LABEL = "app.tunnelboard.tray"
+# launchd appends the login job's output to tray.log for ever; the startup
+# reconcile keeps one previous generation once the file passes this size.
+MAX_LOGIN_LOG_BYTES = 5 * 1024 * 1024
 MACOS_LOGIN_PATH = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 EXIT_ANIMATION_INTERVAL_SECONDS = 0.24
 EXIT_ANIMATION_MINIMUM_SECONDS = 2.0
@@ -293,9 +296,30 @@ class AutostartManager:
             str(self.config_path),
         ]
 
+    @property
+    def login_log_path(self) -> Path:
+        return self.home / "Library/Logs/TunnelBoard/tray.log"
+
+    def rotate_login_log(self, max_bytes: int = MAX_LOGIN_LOG_BYTES) -> bool:
+        """Move an oversized macOS login log aside, keeping one generation.
+
+        A running job keeps appending to the moved file until it exits, so the
+        log stays bounded to about two sessions.
+        """
+        if self.system != "Darwin":
+            return False
+        path = self.login_log_path
+        try:
+            if path.is_symlink() or not path.is_file() or path.stat().st_size <= max_bytes:
+                return False
+            os.replace(path, path.with_name(f"{path.name}.1"))
+        except OSError:
+            return False
+        return True
+
     def _content(self) -> bytes:
         if self.system == "Darwin":
-            log_path = self.home / "Library/Logs/TunnelBoard/tray.log"
+            log_path = self.login_log_path
             document = {
                 "Label": AUTOSTART_LABEL,
                 "ProgramArguments": self.arguments,
@@ -423,6 +447,7 @@ class AutostartManager:
         )
 
     def reconcile(self) -> bool:
+        self.rotate_login_log()
         path = self.path
         if not path.exists() and not path.is_symlink():
             self.enable()
