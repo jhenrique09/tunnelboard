@@ -37,6 +37,23 @@ from tunnelboard.routing_service import (
 
 
 @unittest.skipUnless(shutil.which("go"), "Go is required for generator/service conformance")
+class ServiceVersionTestCase(unittest.TestCase):
+    def test_the_go_service_reports_the_versions_the_host_expects(self):
+        # The installer refuses staged resources whose catalogue version differs
+        # from the one compiled into the service, so the two must move together.
+        from tunnelboard import routing_service
+
+        source = (
+            Path(__file__).resolve().parent.parent
+            / "routing-service/internal/buildinfo/buildinfo.go"
+        ).read_text(encoding="utf-8")
+        self.assertIn(f'const ServiceVersion = "{routing_service.SERVICE_VERSION}"', source)
+        self.assertRegex(
+            source,
+            rf"ProtocolVersion\s*=\s*{routing_service.SERVICE_PROTOCOL_VERSION}\b",
+        )
+
+
 class GeneratedRoutingConfigurationTestCase(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
