@@ -10,12 +10,15 @@ from pathlib import Path
 from unittest.mock import patch
 
 from tunnelboard.driver_bundles import build_driver_bundles, driver_source_hashes
-from tunnelboard.drivers import DRIVERS_BY_KIND
+from tunnelboard.drivers import DRIVERS_BY_KIND, BaseImage
+from tunnelboard.embedded_images import parse_catalogue
 from tunnelboard.errors import TunnelBoardError
 from tunnelboard.runtime import RuntimeAdapter
 
 
 IMAGE_ID = "sha256:" + "a" * 64
+BASE_ID = "sha256:" + "c" * 64
+BASE = BaseImage("tunnelboard/base:1", BASE_ID, ("sha256:" + "1" * 64,))
 
 
 class DriverBundlesTestCase(unittest.TestCase):
@@ -65,10 +68,14 @@ class DriverBundlesTestCase(unittest.TestCase):
                 commit="b" * 40,
             )
 
-    def test_build_exports_without_registry_and_writes_a_verified_manifest(self):
-        self.prepare_sources()
-        driver = DRIVERS_BY_KIND["openvpn"]
+    def build(self, runtime=None, kinds=("openvpn",)):
+        for kind in kinds:
+            if kind == kinds[0]:
+                self.prepare_sources(kind)
+            else:
+                self.prepare_plugin(kind)
         commands = []
+        built = []
 
         def runner(arguments):
             command = list(arguments)
@@ -76,32 +83,90 @@ class DriverBundlesTestCase(unittest.TestCase):
             if "save" in command:
                 archive = Path(command[command.index("--output") + 1])
                 archive.write_bytes(b"docker archive")
-                return subprocess.CompletedProcess(command, 0, "", "")
             return subprocess.CompletedProcess(command, 0, "", "")
 
-        with patch("tunnelboard.driver_bundles.DRIVERS", (driver,)), patch(
-            "tunnelboard.driver_bundles.build_local_image", return_value=IMAGE_ID
+        def build_local_image(driver, *_arguments, base=None, **_options):
+            built.append((driver.kind, base))
+            return f"sha256:{len(built):x}" + "a" * 63
+
+        def identity(_runtime, _runner, reference):
+            kind = reference.split("/", 1)[1].split(":", 1)[0]
+            index = [item[0] for item in built].index(kind) + 1
+            return f"sha256:{index:x}" + "a" * 63, "linux/arm64"
+
+        drivers = tuple(DRIVERS_BY_KIND[kind] for kind in kinds)
+        with patch("tunnelboard.driver_bundles.DRIVERS", drivers), patch(
+            "tunnelboard.driver_bundles.build_base_image", return_value=BASE
+        ) as base, patch(
+            "tunnelboard.driver_bundles.build_local_image", side_effect=build_local_image
         ), patch(
-            "tunnelboard.driver_bundles.runtime_image_identity",
-            return_value=(IMAGE_ID, "linux/arm64"),
+            "tunnelboard.driver_bundles.runtime_image_identity", side_effect=identity
         ):
             manifest_path = build_driver_bundles(
                 root=self.root,
                 output_directory=self.output,
                 release_version="1.0",
                 host_target="macos-arm64",
-                runtime=self.runtime,
+                runtime=runtime or self.runtime,
                 runner=runner,
                 commit="b" * 40,
             )
+        return manifest_path, commands, built, base
+
+    def prepare_plugin(self, kind):
+        for relative in (f"drivers/plugins/{kind}/src", f"drivers/images/{kind}"):
+            directory = self.root / relative
+            directory.mkdir(parents=True)
+            (directory / "source.txt").write_text(relative, encoding="utf-8")
+
+    def test_build_exports_without_registry_and_writes_a_verified_manifest(self):
+        manifest_path, commands, _built, _base = self.build()
 
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-        archive = self.output / manifest["images"][0]["archive_name"]
+        archive = self.output / manifest["archive"]["name"]
         with gzip.open(archive, "rb") as stream:
             self.assertEqual(stream.read(), b"docker archive")
         flattened = [item for command in commands for item in command]
         self.assertIn("save", flattened)
         self.assertNotIn("pull", flattened)
         self.assertNotIn("push", flattened)
+        self.assertEqual(manifest["schema_version"], 2)
         self.assertEqual(manifest["host_target"], "macos-arm64")
+        self.assertEqual(manifest["base_image_id"], BASE_ID)
         self.assertEqual(manifest["images"][0]["image_platform"], "linux/arm64")
+        self.assertNotIn("archive_name", manifest["images"][0])
+        self.assertEqual(parse_catalogue(manifest)["openvpn"].archive_name, archive.name)
+
+    def test_every_image_shares_one_archive_written_by_one_save(self):
+        kinds = ("openvpn", "fortinet", "pangolin", "azure")
+        manifest_path, commands, built, base = self.build(kinds=kinds)
+
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        saves = [command for command in commands if "save" in command]
+        self.assertEqual(len(saves), 1)
+        self.assertEqual(
+            saves[0][-len(kinds):],
+            [f"tunnelboard/{kind}:1" for kind in kinds],
+        )
+        # One base build for the whole release, handed to every driver build.
+        base.assert_called_once()
+        self.assertEqual([item[1] for item in built], [BASE] * len(kinds))
+        self.assertEqual(
+            sorted(path.name for path in self.output.iterdir()),
+            sorted([manifest["archive"]["name"], "driver-images.manifest.json"]),
+        )
+        self.assertEqual(
+            {entry.archive_sha256 for entry in parse_catalogue(manifest).values()},
+            {manifest["archive"]["sha256"]},
+        )
+
+    def test_podman_writes_a_multi_image_docker_archive(self):
+        podman = RuntimeAdapter("podman", "/opt/podman", "podman")
+        _manifest, commands, _built, _base = self.build(
+            runtime=podman, kinds=("openvpn", "fortinet")
+        )
+
+        save = next(command for command in commands if "save" in command)
+        self.assertIn("--multi-image-archive", save)
+        self.assertEqual(save[save.index("--format") + 1], "docker-archive")
+        self.assertEqual(save[-2:], ["tunnelboard/openvpn:1", "tunnelboard/fortinet:1"])

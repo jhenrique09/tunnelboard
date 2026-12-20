@@ -96,6 +96,15 @@ is a cache hit with the same content ID, while a changed one makes every driver 
 on the previous base stale until it is rebuilt. See each image's README for what it
 contains and what it needs from the container runtime.
 
+A packaged desktop release carries every driver image in one multi-image archive
+(`docker image save` of all references, or Podman's `--multi-image-archive` with
+`docker-archive`), so the base layers are stored once. Its embedded catalogue
+(schema version 2) lists each image's reference, platform and expected content ID
+and one shared archive record with its size and SHA-256. The archive is imported
+only by the explicit start or creation action that needs a driver image, it imports
+all images at once, and every image ID is verified after the load before any of them
+is recorded as trusted.
+
 After an interactive challenge has been presented, any later failure exits cleanly
 instead of activating Compose's restart policy. The authorized material exists only
 in the process or tmpfs, so replaying the container would discard it and open a new

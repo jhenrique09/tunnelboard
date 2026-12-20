@@ -214,11 +214,23 @@ class RuntimeAdapter:
             reference,
         ]
 
-    def image_save_command(self, reference: str, archive: Path) -> list[str]:
+    def image_save_command(
+        self, references: Sequence[str], archive: Path
+    ) -> list[str]:
+        """Export several images into one archive whose shared layers appear once.
+
+        Docker writes every named image into one archive by default. Podman needs
+        `--multi-image-archive`, which it supports only for `docker-archive`;
+        without it, additional names would be read as extra tags of the first.
+        """
+        if isinstance(references, str):
+            references = [references]
+        if not references:
+            raise TunnelBoardError("an image archive needs at least one image")
         command = [self.executable, "image", "save"]
         if self.kind == "podman":
-            command.extend(["--format", "docker-archive"])
-        command.extend(["--output", str(archive), reference])
+            command.extend(["--multi-image-archive", "--format", "docker-archive"])
+        command.extend(["--output", str(archive), *references])
         return command
 
     def image_remove_command(self, reference: str) -> list[str]:

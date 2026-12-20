@@ -15,6 +15,7 @@ from tunnelboard.build import ensure_image, image_trust
 from tunnelboard.drivers import DRIVERS_BY_KIND
 from tunnelboard.embedded_images import (
     import_embedded_image,
+    import_embedded_images,
     parse_catalogue,
     verify_archive,
 )
@@ -25,6 +26,7 @@ from tunnelboard_tunnel_contract import CONTRACT_VERSION
 
 
 IMAGE_ID = "sha256:" + "a" * 64
+FORTINET_ID = "sha256:" + "b" * 64
 
 
 class EmbeddedImagesTestCase(unittest.TestCase):
@@ -40,26 +42,27 @@ class EmbeddedImagesTestCase(unittest.TestCase):
             self.data,
         )
         self.archive_content = b"verified docker archive"
-        self.archive = self.paths.driver_images / "openvpn.tar.gz"
+        self.archive = self.paths.driver_images / "tunnelboard-images-linux-arm64.tar.gz"
         self.archive.write_bytes(self.archive_content)
         self.catalogue = {
-            "schema_version": 1,
+            "schema_version": 2,
             "release_version": "1.2.3",
             "source_commit": "b" * 40,
             "host_target": "macos-arm64",
+            "archive": {
+                "name": self.archive.name,
+                "size": len(self.archive_content),
+                "sha256": hashlib.sha256(self.archive_content).hexdigest(),
+            },
             "images": [
                 {
-                    "kind": "openvpn",
+                    "kind": kind,
                     "contract_version": CONTRACT_VERSION,
                     "image_platform": "linux/arm64",
-                    "reference": f"tunnelboard/openvpn:{CONTRACT_VERSION}",
-                    "archive_name": self.archive.name,
-                    "archive_size": len(self.archive_content),
-                    "archive_sha256": hashlib.sha256(
-                        self.archive_content
-                    ).hexdigest(),
-                    "image_id": IMAGE_ID,
+                    "reference": f"tunnelboard/{kind}:{CONTRACT_VERSION}",
+                    "image_id": image_id,
                 }
+                for kind, image_id in (("openvpn", IMAGE_ID), ("fortinet", FORTINET_ID))
             ],
         }
         self.paths.driver_images_manifest.write_text(
@@ -71,22 +74,23 @@ class EmbeddedImagesTestCase(unittest.TestCase):
     def tearDown(self):
         self.temporary.cleanup()
 
-    def runner(self, *, image_id=IMAGE_ID, image_platform="linux/arm64"):
+    def runner(self, *, image_id=IMAGE_ID, image_platform="linux/arm64", fortinet_id=FORTINET_ID):
         commands = []
 
         def run(arguments):
             commands.append(list(arguments))
             if "load" in arguments:
                 return subprocess.CompletedProcess(arguments, 0, "Loaded image", "")
+            selected = fortinet_id if "fortinet" in arguments[-1] else image_id
             if "{{.Id}}" in arguments:
-                return subprocess.CompletedProcess(arguments, 0, image_id + "\n", "")
+                return subprocess.CompletedProcess(arguments, 0, selected + "\n", "")
             operating_system, architecture = image_platform.split("/", 1)
             return subprocess.CompletedProcess(
                 arguments,
                 0,
                 json.dumps(
                     {
-                        "id": image_id,
+                        "id": selected,
                         "os": operating_system,
                         "architecture": architecture,
                     }
@@ -117,6 +121,67 @@ class EmbeddedImagesTestCase(unittest.TestCase):
         record = self.store.entry("openvpn")
         self.assertEqual(record["origin"], "bundled_release")
         self.assertEqual(record["release_version"], "1.2.3")
+
+    def test_one_load_imports_and_verifies_every_image_in_the_archive(self):
+        commands, runner = self.runner()
+
+        entries = import_embedded_images(
+            self.paths,
+            self.runtime,
+            runner,
+            self.store,
+            catalogue=self.catalogue,
+        )
+
+        self.assertEqual(sorted(entries), ["fortinet", "openvpn"])
+        self.assertEqual(sum("load" in command for command in commands), 1)
+        inspected = [command[-1] for command in commands if "inspect" in command]
+        self.assertEqual(
+            sorted(inspected),
+            [f"tunnelboard/fortinet:{CONTRACT_VERSION}", f"tunnelboard/openvpn:{CONTRACT_VERSION}"],
+        )
+        self.assertEqual(self.store.entry("fortinet")["image_id"], FORTINET_ID)
+        self.assertEqual(
+            self.store.entry("fortinet")["archive_sha256"],
+            self.catalogue["archive"]["sha256"],
+        )
+
+    def test_one_mismatched_image_records_none_of_them(self):
+        _commands, runner = self.runner(fortinet_id="sha256:" + "c" * 64)
+
+        with self.assertRaisesRegex(TunnelBoardError, "loaded fortinet image ID"):
+            import_embedded_image(
+                "openvpn",
+                self.paths,
+                self.runtime,
+                runner,
+                self.store,
+                catalogue=self.catalogue,
+            )
+
+        self.assertIsNone(self.store.entry("openvpn"))
+        self.assertIsNone(self.store.entry("fortinet"))
+
+    def test_an_image_the_release_does_not_carry_is_refused_before_loading(self):
+        commands, runner = self.runner()
+
+        with self.assertRaisesRegex(TunnelBoardError, "does not contain the pangolin"):
+            import_embedded_image(
+                "pangolin",
+                self.paths,
+                self.runtime,
+                runner,
+                self.store,
+                catalogue=self.catalogue,
+            )
+
+        self.assertEqual(commands, [])
+
+    def test_a_first_generation_catalogue_is_refused(self):
+        legacy = json.loads(json.dumps(self.catalogue))
+        legacy["schema_version"] = 1
+        with self.assertRaisesRegex(TunnelBoardError, "schema"):
+            parse_catalogue(legacy)
 
     def test_explicit_bundled_start_imports_instead_of_building_or_pulling(self):
         commands, runner = self.runner()
@@ -256,13 +321,23 @@ class EmbeddedImagesTestCase(unittest.TestCase):
 
     def test_catalogue_rejects_traversal_and_host_image_mismatch(self):
         for field, value in (
-            ("archive_name", "../openvpn.tar.gz"),
             ("image_platform", "linux/amd64"),
             ("reference", "registry.example.com/openvpn:latest"),
+            ("image_id", FORTINET_ID),
         ):
             with self.subTest(field=field):
                 changed = json.loads(json.dumps(self.catalogue))
                 changed["images"][0][field] = value
+                with self.assertRaises(TunnelBoardError):
+                    parse_catalogue(changed)
+        for field, value in (
+            ("name", "../openvpn.tar.gz"),
+            ("size", 0),
+            ("sha256", "not-a-digest"),
+        ):
+            with self.subTest(archive_field=field):
+                changed = json.loads(json.dumps(self.catalogue))
+                changed["archive"][field] = value
                 with self.assertRaises(TunnelBoardError):
                     parse_catalogue(changed)
 

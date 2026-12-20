@@ -21,7 +21,8 @@ All commands must be run from the repository root unless stated otherwise.
   Podman installation;
 - Linux container support with `NET_ADMIN` and `/dev/net/tun` for real VPN use;
 - a few GiB of free disk space if you intend to build driver images locally, which
-  is the checkout workflow; packaged desktop releases carry verified image archives.
+  is the checkout workflow; packaged desktop releases carry one verified multi-image
+  archive.
 - Go 1.24 when building a desktop artifact or the native routing service;
 - Windows desktop: the Microsoft Edge WebView2 Evergreen Runtime;
 - Linux desktop: GTK 3, WebKitGTK 4.1, an Ayatana AppIndicator implementation, a
@@ -378,7 +379,7 @@ npm --prefix web ci
 
 On Windows, replace `.venv/bin/python` with
 `.venv\Scripts\python.exe`. The command builds the Svelte SPA, produces or consumes
-all four driver image archives for the native architecture, generates the immutable
+one multi-image driver archive for the native architecture, generates the immutable
 Python catalogue, compiles TunnelBoard Routing Service v1, downloads only the official
 build-time sing-box release asset after verifying its published checksum, freezes the
 onedir application, runs its safe diagnostic, packages it, and verifies the final

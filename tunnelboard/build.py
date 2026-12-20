@@ -151,6 +151,8 @@ def ensure_image(
             )
         from .embedded_images import import_embedded_image
 
+        # The release carries every image in one archive, so this explicit action
+        # imports and verifies all of them, not only the one it needs.
         runtime = settings_runtime(settings)
         import_embedded_image(
             driver.kind,

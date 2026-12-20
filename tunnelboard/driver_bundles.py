@@ -1,7 +1,13 @@
 # SPDX-FileCopyrightText: 2026 José Henrique
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""Build deterministic, locally transferred driver image release archives."""
+"""Build the deterministic, locally transferred driver image release archive.
+
+Every image a release needs is written into one multi-image archive. The images
+share the base layers, and an archive stores each layer once, so the release
+carries the distribution, the interpreter and the agent a single time instead of
+once per driver.
+"""
 
 from __future__ import annotations
 
@@ -21,10 +27,17 @@ from .drivers import (
     BASE_IMAGE,
     DRIVERS,
     DriverDescriptor,
+    build_base_image,
     build_local_image,
     local_image_reference,
 )
-from .embedded_images import TARGET_IMAGE_PLATFORMS, parse_catalogue, runtime_image_identity
+from .embedded_images import (
+    CATALOGUE_SCHEMA_VERSION,
+    TARGET_IMAGE_PLATFORMS,
+    archive_name_for,
+    parse_catalogue,
+    runtime_image_identity,
+)
 from .errors import TunnelBoardError
 from .runtime import RuntimeAdapter, resolve_runtime
 
@@ -143,6 +156,8 @@ def build_driver_bundles(
         dir=destination.parent,
     ) as temporary:
         staging = Path(temporary)
+        # Built once, before any driver, and verified by content ID for each of them.
+        base = build_base_image(selected_runtime, runner, platform=image_platform)
         images = []
         for driver in DRIVERS:
             reference = local_image_reference(driver.kind)
@@ -151,6 +166,7 @@ def build_driver_bundles(
                 selected_runtime,
                 runner,
                 platform=image_platform,
+                base=base,
             )
             inspected_id, inspected_platform = runtime_image_identity(
                 selected_runtime,
@@ -161,34 +177,42 @@ def build_driver_bundles(
                 raise TunnelBoardError(
                     f"built {driver.kind} image identity or platform is inconsistent"
                 )
-            raw_archive = staging / f"{driver.kind}.tar"
-            saved = runner(selected_runtime.image_save_command(reference, raw_archive))
-            if saved.returncode != 0 or not raw_archive.is_file():
-                message = (saved.stderr or saved.stdout or "image save failed").strip()
-                raise TunnelBoardError(message)
-            archive_name = f"{driver.kind}-{image_platform.replace('/', '-')}.tar.gz"
-            archive = staging / archive_name
-            _gzip(raw_archive, archive)
-            raw_archive.unlink()
             images.append(
                 {
                     "kind": driver.kind,
                     "contract_version": driver.contract_version,
                     "image_platform": image_platform,
                     "reference": reference,
-                    "archive_name": archive_name,
-                    "archive_size": archive.stat().st_size,
-                    "archive_sha256": file_sha256(archive),
                     "image_id": image_id,
                     "source_hashes": driver_source_hashes(root, driver),
                 }
             )
+        # One save for every image, so layers they share are stored once.
+        raw_archive = staging / "driver-images.tar"
+        saved = runner(
+            selected_runtime.image_save_command(
+                [image["reference"] for image in images], raw_archive
+            )
+        )
+        if saved.returncode != 0 or not raw_archive.is_file():
+            message = (saved.stderr or saved.stdout or "image save failed").strip()
+            raise TunnelBoardError(message)
+        archive_name = archive_name_for(image_platform)
+        archive = staging / archive_name
+        _gzip(raw_archive, archive)
+        raw_archive.unlink()
         manifest = {
-            "schema_version": 1,
+            "schema_version": CATALOGUE_SCHEMA_VERSION,
             "release_version": release_version,
             "source_commit": selected_commit,
             "host_target": host_target,
             "built_at": datetime.now(UTC).isoformat(),
+            "base_image_id": base.image_id,
+            "archive": {
+                "name": archive_name,
+                "size": archive.stat().st_size,
+                "sha256": file_sha256(archive),
+            },
             "images": images,
         }
         # The runtime parser validates the security-critical subset before this

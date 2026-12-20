@@ -52,3 +52,7 @@ fetch somebody else's image. The host therefore fails closed:
 empty by default, which tracks the Dockerfile default and picks up security fixes on
 every rebuild. Set it only when a specific build has to be reproduced exactly. Driver
 locks no longer carry a `BASE_REF`.
+
+The packaged desktop release does not ship this image on its own. Its layers travel
+once inside the single multi-image archive, shared by every driver image that uses
+them.
