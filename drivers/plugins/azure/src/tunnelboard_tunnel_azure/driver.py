@@ -43,6 +43,7 @@ from tunnelboard_tunnel_agent.callback import (
 from tunnelboard_tunnel_agent.interfaces import find_interface
 from tunnelboard_tunnel_agent.management import (
     AUTH_REALM,
+    MULTILINE_PASSWORD_VERSION,
     ManagementClient,
     ManagementError,
     certificate_verification_failed,
@@ -85,6 +86,10 @@ TUN_PREFIXES = ("tun",)
 GENERATED_PROFILE = f"{RUNTIME_DIRECTORY}/azure.ovpn"
 RUNTIME_TMP = f"{RUNTIME_DIRECTORY}/tmp"
 MANAGEMENT_SOCKET = f"{RUNTIME_DIRECTORY}/management.sock"
+# The image's OpenVPN holds a password in USER_PASS_LEN bytes, 8192 with OpenP2S's
+# long-credentials patch, including the terminating NUL. A longer token would be
+# truncated silently and rejected by the gateway for no visible reason.
+MAX_PASSWORD_BYTES = 8191
 SIGN_IN_EXPIRY = 180
 REDIRECT_BODY = SUCCESS_CALLBACK_BODY
 REDIRECT_FAILED = callback_body("failed")
@@ -367,7 +372,7 @@ class AzurePlugin(TunnelPlugin):
             logger=self.context.log,
         )
         try:
-            await self._management.start()
+            await self._management.start(client_version=MULTILINE_PASSWORD_VERSION)
             await self._management.release_hold()
         except ManagementError as error:
             raise ValueError(str(error)) from error
@@ -399,7 +404,16 @@ class AzurePlugin(TunnelPlugin):
         if management is None:  # pragma: no cover - it asked us, so it exists
             raise ManagementError("the management interface is gone")
         self._password_requested = False
-        await management.answer(
+        if len(self._tokens.access_token.encode("utf-8")) > MAX_PASSWORD_BYTES:
+            self._failure = (
+                ErrorCode.TUNNEL_SETUP_FAILED,
+                f"the Entra access token is longer than the {MAX_PASSWORD_BYTES} "
+                "bytes OpenVPN accepts",
+            )
+            return
+        # The token is far longer than one management parameter, so it goes in the
+        # multi-line base64 form, exactly as OpenP2S delivers it.
+        await management.answer_multiline(
             AUTH_REALM, self._tokens.username, self._tokens.access_token
         )
 

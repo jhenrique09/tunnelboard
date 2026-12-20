@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import shutil
+import tempfile
 import json
 import sys
 import unittest
@@ -32,7 +34,11 @@ from tunnelboard_tunnel_agent.plugin import PluginContext  # noqa: E402
 from tunnelboard_tunnel_agent.callback import SUCCESS_CALLBACK_BODY  # noqa: E402
 from tunnelboard_tunnel_azure import entra, profile as profiles  # noqa: E402
 from tunnelboard_tunnel_azure.driver import SIGN_IN_EXPIRY, AzurePlugin  # noqa: E402
-from tunnelboard_tunnel_agent.management import ManagementClient, quote  # noqa: E402
+from tunnelboard_tunnel_agent.management import (  # noqa: E402
+    MULTILINE_PASSWORD_VERSION,
+    ManagementClient,
+    quote,
+)
 from tunnelboard_tunnel_contract import (  # noqa: E402
     AuthMethod,
     ChallengeResponse,
@@ -674,8 +680,88 @@ class DriverTest(unittest.IsolatedAsyncioTestCase):
         await driver._answer_password("Need 'Private Key' password")
         self.assertEqual(sent, [])
         await driver._answer_password("Need 'Auth' username/password")
-        self.assertEqual(len(sent), 2)
-        self.assertIn("ana@example.com", sent[0])
+        self.assertEqual(
+            sent,
+            [
+                'username "Auth" "ana@example.com"',
+                'password "Auth"',
+                base64.b64encode(b"token").decode("ascii"),
+                "END",
+            ],
+        )
+
+    async def test_management_declares_the_multi_line_version_first(self):
+        # OpenVPN accepts the multi-line password only from a version 5 client.
+        directory = tempfile.mkdtemp(prefix="tbm-", dir="/tmp")
+        socket_path = f"{directory}/m.sock"
+        received: list[str] = []
+        both = asyncio.Event()
+
+        async def handle(reader, writer):
+            for _ in range(2):
+                received.append((await reader.readline()).decode("utf-8").strip())
+            both.set()
+            writer.close()
+
+        server = await asyncio.start_unix_server(handle, socket_path)
+        try:
+            client = ManagementClient(socket_path, on_password=lambda _notice: _done())
+            await client.start(client_version=MULTILINE_PASSWORD_VERSION)
+            await asyncio.wait_for(both.wait(), 5)
+            await client.stop()
+        finally:
+            server.close()
+            await server.wait_closed()
+            shutil.rmtree(directory, ignore_errors=True)
+
+        self.assertEqual(received, ["version 5", "state on"])
+
+    async def test_a_long_token_travels_as_multi_line_base64(self):
+        # A real access token is several kilobytes, far past the 256 bytes one
+        # management parameter may hold. It must arrive whole, in lines OpenVPN
+        # accepts, and never inside a quoted parameter.
+        driver = plugin()
+        sent: list[str] = []
+        token = "eyJ" + "a" * 6000
+        driver._tokens = entra.Tokens(
+            access_token=token,
+            refresh_token="refresh",
+            expires_at=driver._clock() + 3600.0,
+            username="ana@example.com",
+        )
+        driver._management = ManagementClient(
+            "/run/tunnelboard/management.sock", on_password=driver._answer_password
+        )
+        driver._management.send = lambda command: sent.append(command) or _done()
+
+        await driver._answer_password("Need 'Auth' username/password")
+
+        self.assertEqual(sent[1], 'password "Auth"')
+        self.assertEqual(sent[-1], "END")
+        lines = sent[2:-1]
+        self.assertTrue(all(0 < len(line) <= 768 for line in lines))
+        self.assertEqual(base64.b64decode("".join(lines)).decode("utf-8"), token)
+        self.assertFalse(any(token in command for command in sent))
+
+    async def test_a_token_openvpn_would_truncate_is_refused(self):
+        driver = plugin()
+        sent: list[str] = []
+        driver._tokens = entra.Tokens(
+            access_token="a" * 8192,
+            refresh_token="refresh",
+            expires_at=driver._clock() + 3600.0,
+            username="ana@example.com",
+        )
+        driver._management = ManagementClient(
+            "/run/tunnelboard/management.sock", on_password=driver._answer_password
+        )
+        driver._management.send = lambda command: sent.append(command) or _done()
+
+        await driver._answer_password("Need 'Auth' username/password")
+
+        self.assertEqual(sent, [])
+        self.assertIsNotNone(driver._failure)
+        self.assertIn("8191 bytes", driver._failure[1])
 
     async def test_an_answer_for_another_challenge_is_refused(self):
         driver = plugin()

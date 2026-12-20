@@ -44,6 +44,14 @@ PRIVATE_KEY_REALM = "Private Key"
 
 PasswordHandler = Callable[[str], Awaitable[None]]
 
+# The single-line `password` command limits a parameter to 256 bytes, which an Entra
+# access token far exceeds. A client that declares management version 5 may instead
+# send `password "<realm>"` alone, then the password in base64 over several lines,
+# then `END` (OpenVPN 2.7.2 and newer). The lines stay well inside OpenVPN's
+# 1024-byte command line.
+MULTILINE_PASSWORD_VERSION = 5
+BASE64_LINE_LENGTH = 768
+
 
 def certificate_verification_failed(line: str) -> bool:
     """Recognize explicit certificate rejection, excluding transient TLS timeouts."""
@@ -196,8 +204,17 @@ class ManagementClient:
     def connected(self) -> bool:
         return self.state == "CONNECTED"
 
-    async def start(self, deadline: float = CONNECT_TIMEOUT) -> None:
-        """Attach once the client is listening, which is not immediate."""
+    async def start(
+        self,
+        deadline: float = CONNECT_TIMEOUT,
+        *,
+        client_version: int | None = None,
+    ) -> None:
+        """Attach once the client is listening, which is not immediate.
+
+        `client_version` declares the management protocol version this client
+        speaks; `MULTILINE_PASSWORD_VERSION` enables `answer_multiline`.
+        """
         loop = asyncio.get_running_loop()
         limit = loop.time() + deadline
         last: OSError | None = None
@@ -215,6 +232,8 @@ class ManagementClient:
                 f"the tunnel client never opened its management interface: {last}"
             )
         self._pump = asyncio.create_task(self._read_loop())
+        if client_version is not None:
+            await self.send(f"version {int(client_version)}")
         # State notifications are opt-in, and they are the reason this exists.
         await self.send("state on")
 
@@ -234,6 +253,28 @@ class ManagementClient:
             if username is not None:
                 await self.send(f"username {quoted_realm} {quoted_username}")
             await self.send(f"password {quoted_realm} {quoted_password}")
+        finally:
+            del username, password
+
+    async def answer_multiline(
+        self, realm: str, username: str | None, password: str
+    ) -> None:
+        """Deliver a credential too long for one management parameter.
+
+        The username stays on one quoted line. The password goes in the multi-line
+        base64 form, which needs no quoting and cannot end the command early. It
+        requires `start(client_version=MULTILINE_PASSWORD_VERSION)`.
+        """
+        try:
+            quoted_realm = quote(realm)
+            quoted_username = quote(username) if username is not None else None
+            encoded = base64.b64encode(password.encode("utf-8")).decode("ascii")
+            if quoted_username is not None:
+                await self.send(f"username {quoted_realm} {quoted_username}")
+            await self.send(f"password {quoted_realm}")
+            for offset in range(0, len(encoded), BASE64_LINE_LENGTH):
+                await self.send(encoded[offset : offset + BASE64_LINE_LENGTH])
+            await self.send("END")
         finally:
             del username, password
 

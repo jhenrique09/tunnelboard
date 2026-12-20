@@ -24,7 +24,7 @@
     "linux/arm64"
   ],
   "build_args": {
-    "OPENVPN_VERSION": "2.7.6",
+    "OPENVPN_VERSION": "",
     "OPENVPN_SHA256": ""
   }
 }

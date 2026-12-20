@@ -87,7 +87,7 @@ release from verified source, as described in `images/openvpn/`.
 | `openvpn` | OpenVPN 2.7.10 built from source, over the client's own management interface | password, certificate, otp | `images/openvpn/` |
 | `fortinet` | `openfortivpn` 1.24.2 built from source, with `pppd` | password, otp, saml | `images/fortinet/` |
 | `pangolin` | Official Pangolin CLI 0.24.3, release assets verified by SHA-256 | device | `images/pangolin/` |
-| `azure` | Released OpenVPN 2.7.6 with Entra credential buffers patched | oidc | `images/azure/` |
+| `azure` | Released OpenVPN 2.7.8 with OpenP2S's Entra credential patches | oidc | `images/azure/` |
 
 Every image carries the agent's own SOCKS5 server and kill switch, so there is one
 container per connection and no proxy sidecar. Two predecessors were removed rather

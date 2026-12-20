@@ -1,7 +1,8 @@
 # `azure` driver image
 
 Azure point-to-site with Microsoft Entra ID authentication, on released OpenVPN
-source with three patches. **No Microsoft code is involved**, and that is the point.
+2.7.8 source with OpenP2S's two patches. **No Microsoft code is involved**, and that
+is the point.
 
 ## Why not Microsoft's own client
 
@@ -25,35 +26,34 @@ runs, with no patched client and no token lifecycle at all.
 
 ## The patches, and why the build checks them
 
+OpenVPN is built the way OpenP2S, an open-source client for the same gateways, builds
+it: the OpenVPN release OpenP2S pins, and OpenP2S's patches for it, copied byte for
+byte and checked by SHA-256 before they are applied (`patches/README.md`). OpenP2S
+measures each release against a live gateway, so its patches replace the three this
+image used to carry.
+
 | Patch | What it changes |
 | --- | --- |
-| `0001-tls-channel-buf-size.patch` | `TLS_CHANNEL_BUF_SIZE` 2048 → 8192 |
-| `0002-user-pass-len.patch` | `USER_PASS_LEN` 4096 unconditionally, instead of only when the build enables PKCS#11 |
-| `0003-management-command-len.patch` | Management parameter 256 → 4096 and command line 1024 → 8192 |
+| `0001-long-credentials.patch` | `USER_PASS_LEN` 128 → 8192 and `TLS_CHANNEL_BUF_SIZE` 2048 → 16384 |
+| `0002-experimental-azure-compat.patch` | Adds `--experimental-azure-compat`, inert unless a configuration names it; this driver never does |
 
-The Entra access token is about 1790 characters and rides in OpenVPN's Key Method 2
-payload, which is serialised into a `TLS_CHANNEL_BUF_SIZE` buffer. At 2048 it
-overflows. Measured against the live gateway with only the password length varying:
-1536 characters pass, 1790 fail. The gateway accepts the larger payload happily —
-Microsoft's own client sends exactly that.
+The Entra access token rides in OpenVPN's Key Method 2 payload as the password,
+which is serialised into a `TLS_CHANNEL_BUF_SIZE` buffer and stored in a
+`USER_PASS_LEN` field. Stock sizes truncate or overflow it, and the gateway resets
+the session. The driver refuses a token longer than 8191 bytes instead of letting
+OpenVPN truncate it.
 
-The management interface has two limits before that payload is built. It parses a
-credential with the regular 256-byte option parameter buffer, then receives the
-whole command through a 1024-byte accumulator. A long token is first rejected as a
-parameter and, after the accumulator wraps, its tail can be mistaken for a second
-command. The third patch makes the parameter match `USER_PASS_LEN` and gives the
-complete quoted command an 8192-byte line. The management endpoint remains a private
-Unix socket under `/run/tunnelboard`; no TCP management port is opened.
+The management interface limits a single-line parameter to 256 bytes. Rather than
+patching that, the agent declares management version 5 and sends the token in
+OpenVPN 2.7.2's multi-line form: `password "Auth"`, the token in base64 over lines of
+at most 768 characters, then `END`. That needs no quoting, so no token can end the
+command early. The management endpoint remains a private Unix socket under
+`/run/tunnelboard`; no TCP management port is opened.
 
-The build fails if a patch stops applying, and then greps for the constant. That is
-not belt and braces: a silently skipped patch produces a binary that fails at connect
-time as either a local management error or a **gateway TCP reset with no local
-error**, which is also what a wrong cipher and a rejected token look like. Explicit
-checks in the Dockerfile keep every required constant tied to the reviewed patches.
-
-`release/2.7` upstream still carries `TLS_CHANNEL_BUF_SIZE 2048`, so the fix is not
-upstream in the newest series either. It is worth proposing: any token-based
-authentication meets the same 2 KB ceiling.
+The build fails if a patch checksum differs or a patch stops applying without fuzz,
+and then greps for the constants. That is not belt and braces: a silently skipped
+patch produces a binary that fails at connect time as a **gateway TCP reset with no
+local error**, which is also what a wrong cipher and a rejected token look like.
 
 ## What it needs from the container runtime
 
@@ -82,7 +82,7 @@ offline-built plugin wheel, a Unix management socket under `/run/tunnelboard`, t
 agent-owned healthcheck, and no compiler, package cache, HTTP framework or database in
 the final stage. Its builder stage also starts FROM the base, so the patched client
 is compiled against exactly the OpenSSL the runtime stage loads. The intentional
-differences are the locally compiled OpenVPN binary, its two reviewed patches, and
+differences are the locally compiled OpenVPN binary, OpenP2S's two patches, and
 the Azure plugin that owns Entra authentication.
 
 ## Building

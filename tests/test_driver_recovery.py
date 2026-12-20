@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import ssl
 import sys
 import tempfile
@@ -285,7 +286,8 @@ class RecoveryTest(unittest.IsolatedAsyncioTestCase):
         driver._entra.refresh.return_value = Tokens("new-access", "new-refresh", 7605, "operator@example.com")
         await agent._cycle()
         self.assertEqual(driver._tokens.refresh_token, "new-refresh")
-        self.assertIn('password "Auth" "new-access"', [call.args[0] for call in driver._management.send.call_args_list])
+        sent = [call.args[0] for call in driver._management.send.call_args_list]
+        self.assertEqual(sent[-3:], ['password "Auth"', base64.b64encode(b"new-access").decode("ascii"), "END"])
         self.assertFalse(driver._password_requested)
 
     async def test_azure_refresh_rejection_or_certificate_failure_closes_socks_immediately(self):

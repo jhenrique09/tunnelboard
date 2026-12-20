@@ -7,12 +7,12 @@
 #
 # It builds as-is and tracks security updates from the base suite. Build arguments
 # can be overridden from `digests.lock` when a particular build has to be reproduced
-# exactly. OpenVPN itself stays on the released version below until its three patches
-# are reviewed against a newer release; its source is verified by checksum and by the
-# release signature, like every other OpenVPN build here.
+# exactly. OpenVPN is built the way OpenP2S builds it: the release OpenP2S pins,
+# verified by checksum and release signature like every other OpenVPN build here,
+# plus OpenP2S's two patches, verified by checksum (see `patches/README.md`).
 #
 # Nothing here is Microsoft's. The gateway speaks stock OpenVPN with the Entra
-# access token as the password, so this builds released OpenVPN source with three
+# access token as the password, so this builds released OpenVPN source with two
 # patches and drives it from the agent. Microsoft's own Linux client is retired on
 # 31 August 2026; this has no such date, and can be rebuilt and audited by anyone.
 
@@ -24,14 +24,13 @@ ARG TUNNELBOARD_BASE=tunnelboard/base:1
 # --------------------------------------------------------------------- builder
 FROM ${TUNNELBOARD_BASE} AS builder
 
-# 2.7 is the current release series and the patches are generated against it.
-# 2.6.12 also builds and also needs the patch; keep it in mind for diagnosis, since
-# 2.6 announces the buffer overflow out loud and 2.7 hits the same wall in silence.
-ARG OPENVPN_VERSION=2.7.6
-# The SHA-256 of that release tarball. The shared recipe checks it together with the
-# release signature, so overriding the version in `digests.lock` requires overriding
-# the checksum with it.
-ARG OPENVPN_SHA256=10e24a9385f23cc38cc5cf448f3ca0769f939bc4cbecc4f4647d7e006e52db74
+# The release OpenP2S v0.3.0 pins, which its patches are measured against. The
+# agent's multi-line base64 password needs 2.7.2 or newer.
+ARG OPENVPN_VERSION=2.7.8
+# The SHA-256 of that release tarball, as in OpenP2S's manifest. The shared recipe
+# checks it together with the release signature, so overriding the version in
+# `digests.lock` requires overriding the checksum with it.
+ARG OPENVPN_SHA256=c070d1d2440b5a6fca6c2c68645c98cd492116ac36ef4f0946177115532c8e36
 ENV DEBIAN_FRONTEND=noninteractive PIP_NO_INDEX=1 PIP_DISABLE_PIP_VERSION_CHECK=1
 
 RUN apt-get update \
@@ -49,19 +48,24 @@ RUN sh /src/openvpn-source/openvpn-source.sh fetch \
       "${OPENVPN_VERSION}" "${OPENVPN_SHA256}" "/src/openvpn-${OPENVPN_VERSION}"
 
 COPY images/azure/patches/ /src/patches/
-# The build fails if a patch stops applying, and then verifies the constant landed.
-# A silently skipped patch does not fail here: it fails at connect time, as a gateway
-# reset that is indistinguishable from a rejected token. That is a very long way from
-# the cause, so it is worth two lines to make it impossible.
+# The patches must be exactly OpenP2S's, the build fails if one stops applying
+# without fuzz, and then it verifies the constants landed. A silently skipped patch
+# does not fail here: it fails at connect time, as a gateway reset that is
+# indistinguishable from a rejected token. That is a very long way from the cause,
+# so it is worth a few lines to make it impossible.
 RUN set -eu; \
-    cd "openvpn-${OPENVPN_VERSION}"; \
+    cd /src/patches; \
+    printf '%s  %s\n' \
+      a0a934656b95c9f5d1b6ee0900a1f0e925cadf005d37064f83d639ddeb5279a4 0001-long-credentials.patch \
+      8ecbbe3e2e720924b68324cf6ee0e759a19c115c4c67d27ef9d47222d2864c80 0002-experimental-azure-compat.patch \
+      | sha256sum --check --strict; \
+    cd "/src/openvpn-${OPENVPN_VERSION}"; \
     for patch in /src/patches/*.patch; do \
-      echo "applying ${patch}"; patch -p1 --forward < "${patch}"; \
+      echo "applying ${patch}"; patch -p1 --forward --fuzz=0 < "${patch}"; \
     done; \
-    grep -q "TLS_CHANNEL_BUF_SIZE 8192" src/openvpn/common.h; \
-    grep -q "#define USER_PASS_LEN 4096" src/openvpn/misc.h; \
-    grep -q "#define OPTION_PARM_SIZE 4096" src/openvpn/options.h; \
-    grep -q "command_line_new(8192)" src/openvpn/manage.c; \
+    grep -q "#define TLS_CHANNEL_BUF_SIZE 16384" src/openvpn/common.h; \
+    grep -q "#define USER_PASS_LEN 8192" src/openvpn/misc.h; \
+    grep -q "experimental-azure-compat" src/openvpn/options.c; \
     ./configure --prefix=/opt/openvpn-azure --disable-lz4; \
     make -j"$(nproc)"; \
     make install
@@ -109,7 +113,7 @@ ENV PATH="/opt/openvpn-azure/sbin:${PATH}"
 RUN set -eu; \
     { \
       echo "openvpn=$(openvpn --version | head -n 1)"; \
-      echo "openvpn_patched=tls-channel-buf-size,user-pass-len,management-command-len"; \
+      echo "openvpn_patched=openp2s-long-credentials,openp2s-experimental-azure-compat"; \
       echo "plugin=$(python3 -c "import importlib.metadata as m; print(m.version('tunnelboard-tunnel-azure'))")"; \
       cat /tunnelboard/base-metadata; \
     } > /tunnelboard/build-metadata

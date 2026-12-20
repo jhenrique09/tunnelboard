@@ -10,6 +10,7 @@ application out of a privileged container.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import tomllib
@@ -473,36 +474,49 @@ class DependencyDirectionTest(unittest.TestCase):
         key = (recipe_dir / "openvpn-security-key.asc").read_text(encoding="utf-8")
         self.assertTrue(key.startswith("-----BEGIN PGP PUBLIC KEY BLOCK-----"))
 
-    def test_azure_image_enlarges_every_entra_credential_buffer(self):
+    def test_azure_image_builds_openvpn_with_the_verified_openp2s_patches(self):
         image = ROOT / "drivers/images/azure"
-        patches = "\n".join(
-            path.read_text(encoding="utf-8")
+        patches = {
+            path.name: hashlib.sha256(path.read_bytes()).hexdigest()
             for path in sorted((image / "patches").glob("*.patch"))
+        }
+        # Byte for byte OpenP2S v0.3.0's patches, as listed in its manifest.
+        self.assertEqual(
+            patches,
+            {
+                "0001-long-credentials.patch": "a0a934656b95c9f5d1b6ee0900a1f0e925cadf005d37064f83d639ddeb5279a4",
+                "0002-experimental-azure-compat.patch": "8ecbbe3e2e720924b68324cf6ee0e759a19c115c4c67d27ef9d47222d2864c80",
+            },
         )
-        for requirement in (
-            "+#define TLS_CHANNEL_BUF_SIZE 8192",
-            "-#ifdef ENABLE_PKCS11\n #define USER_PASS_LEN 4096",
-            "+#define OPTION_PARM_SIZE 4096",
-            "+        man->connection.in = command_line_new(8192);",
-        ):
-            with self.subTest(requirement=requirement):
-                self.assertIn(requirement, patches)
+        source = (image / "patches/0001-long-credentials.patch").read_text(encoding="utf-8")
+        self.assertIn("+#define TLS_CHANNEL_BUF_SIZE 16384", source)
+        self.assertIn("+#define USER_PASS_LEN 8192", source)
 
         dockerfile = (image / "Dockerfile").read_text(encoding="utf-8")
         # The patched source is the same signed release the generic image verifies.
         builder = dockerfile.split(" AS runtime", 1)[0]
-        self.assertRegex(builder, r"\nARG OPENVPN_SHA256=[0-9a-f]{64}\n")
+        self.assertIn("\nARG OPENVPN_VERSION=2.7.8\n", builder)
+        self.assertIn(
+            "\nARG OPENVPN_SHA256=c070d1d2440b5a6fca6c2c68645c98cd492116ac36ef4f0946177115532c8e36\n",
+            builder,
+        )
         self.assertIn("COPY images/base/openvpn-source/ /src/openvpn-source/", builder)
         self.assertIn('openvpn-source.sh fetch \\\n      "${OPENVPN_VERSION}" "${OPENVPN_SHA256}"', builder)
         self.assertNotIn("if [ -n", builder)
+        for name, digest in patches.items():
+            with self.subTest(patch=name):
+                self.assertIn(f"{digest} {name}", builder)
         for verification in (
-            'grep -q "TLS_CHANNEL_BUF_SIZE 8192"',
-            'grep -q "#define USER_PASS_LEN 4096"',
-            'grep -q "#define OPTION_PARM_SIZE 4096"',
-            'grep -q "command_line_new(8192)"',
+            "sha256sum --check --strict",
+            "patch -p1 --forward --fuzz=0",
+            'grep -q "#define TLS_CHANNEL_BUF_SIZE 16384"',
+            'grep -q "#define USER_PASS_LEN 8192"',
         ):
             with self.subTest(verification=verification):
-                self.assertIn(verification, dockerfile)
+                self.assertIn(verification, builder)
+        lock = json.loads((image / "digests.lock").read_text(encoding="utf-8"))
+        self.assertEqual(lock["build_args"]["OPENVPN_VERSION"], "")
+        self.assertEqual(lock["build_args"]["OPENVPN_SHA256"], "")
 
     def test_fortinet_image_extends_and_verifies_the_saml_callback_window(self):
         image = ROOT / "drivers/images/fortinet"
