@@ -18,18 +18,15 @@ from tunnelboard.errors import TunnelBoardError
 from tunnelboard.runtime import RuntimeUnavailableError
 from tunnelboard.tray import (
     AutostartManager,
-    BrowserTrayLifecycleAdapter,
     DesktopTrayLifecycleAdapter,
     DesktopTrayController,
     LifecycleController,
     MacOSActionNotificationCenter,
     notification_content_icon_path,
-    TrayApplication,
     TrayExitAnimation,
     TrayPresentationController,
     TrayConnectionMenuItem,
     application_icon_path,
-    configure_macos_accessory_application,
     configure_macos_application,
     desktop_exec,
     install_macos_termination_handler,
@@ -664,7 +661,7 @@ class DesktopTrayControllerTestCase(unittest.TestCase):
         self.assertEqual(output.getvalue(), "")
 
 
-class TrayApplicationTestCase(unittest.TestCase):
+class TrayIntegrationTestCase(unittest.TestCase):
     def test_explicit_macos_quit_is_allowed_and_reported_to_the_application(self):
         quit_requests = []
         reopen_requests = []
@@ -848,19 +845,20 @@ class TrayApplicationTestCase(unittest.TestCase):
 
     def test_authentication_notification_uses_its_direct_browser_action(self):
         delivered = []
-        server = SimpleNamespace(should_exit=False, force_exit=False)
-        application = TrayApplication(
-            Path("clients.json"),
-            server_factory=lambda *_args, **_kwargs: server,
+        tray = DesktopTrayController(
+            on_open=lambda: None,
+            on_quit=lambda: None,
+            lifecycle=SimpleNamespace(),
+            autostart=SimpleNamespace(enabled=lambda: False),
         )
-        application.action_notifications = SimpleNamespace(
+        tray.action_notifications = SimpleNamespace(
             notify=lambda title, message, url: delivered.append((title, message, url))
         )
 
-        application._notify(
+        tray.notify(
+            "customer-a · OpenVPN",
             "Authentication required",
-            title="customer-a · OpenVPN",
-            action_url="https://login.example/authorize",
+            "https://login.example/authorize",
         )
 
         self.assertEqual(
@@ -906,8 +904,8 @@ class TrayApplicationTestCase(unittest.TestCase):
             NSApplicationActivationPolicyAccessory="accessory",
         )
 
-        selected = configure_macos_accessory_application(
-            system="Darwin", appkit=appkit
+        selected = configure_macos_application(
+            accessory=True, system="Darwin", appkit=appkit
         )
 
         self.assertIs(selected, application)
@@ -978,7 +976,7 @@ class TrayApplicationTestCase(unittest.TestCase):
         self.assertEqual(applied, ["reviewed-icon"])
 
     def test_non_macos_does_not_create_an_appkit_application(self):
-        self.assertIsNone(configure_macos_accessory_application(system="Linux"))
+        self.assertIsNone(configure_macos_application(accessory=True, system="Linux"))
 
     def test_macos_application_is_passed_to_the_pystray_backend(self):
         selected_application = object()
@@ -1014,33 +1012,23 @@ class TrayApplicationTestCase(unittest.TestCase):
             MenuItem=menu_item,
             Icon=Icon,
         )
-        server = SimpleNamespace(
-            started=True,
-            should_exit=False,
-            force_exit=False,
-            run=lambda: None,
+        tray = DesktopTrayController(
+            on_open=lambda: None,
+            on_quit=lambda: None,
+            lifecycle=SimpleNamespace(),
+            autostart=SimpleNamespace(enabled=lambda: False),
+            locale_preference="en",
         )
-        application = TrayApplication(
-            Path("clients.json"),
-            server_factory=lambda *_args, **_kwargs: server,
-            action_notification_factory=lambda *_args, **_kwargs: SimpleNamespace(),
-        )
-        application.presentation.locale_preference = "en"
 
-        with patch(
-            "tunnelboard.tray.configure_macos_accessory_application",
-            return_value=selected_application,
-        ), patch("tunnelboard.tray.load_tray_backend", return_value=backend), patch(
+        with patch("tunnelboard.tray.load_tray_backend", return_value=backend), patch(
             "tunnelboard.tray.tray_icon",
             return_value=Image.new("RGBA", (64, 64), (255, 255, 255, 255)),
         ):
-            application.run()
+            tray.presentation.create(macos_application=selected_application)
 
         self.assertIs(captured["darwin_nsapplication"], selected_application)
-        self.assertIsInstance(application.presentation, TrayPresentationController)
-        self.assertIsInstance(
-            application.lifecycle_adapter, BrowserTrayLifecycleAdapter
-        )
+        self.assertIsInstance(tray.presentation, TrayPresentationController)
+        self.assertIsInstance(tray.lifecycle_adapter, DesktopTrayLifecycleAdapter)
         self.assertIn("Open TunnelBoard", captured["labels"])
         self.assertIn("Stop all connections and quit", captured["labels"])
         self.assertNotIn("Stop", captured["labels"])
@@ -1213,50 +1201,71 @@ class TrayApplicationTestCase(unittest.TestCase):
         self.assertEqual(original.tobytes(), original_bytes)
         self.assertTrue(all(frame.getpixel((32, 10))[3] > 0 for frame in frames))
 
-    def test_stop_all_connections_and_exit_cleans_network_before_quitting(self):
-        server = SimpleNamespace(should_exit=False, force_exit=False)
-        icon = SimpleNamespace(stopped=False)
-        icon.stop = lambda: setattr(icon, "stopped", True)
-        cleaned = []
-        controller = SimpleNamespace(
-            stop_all=lambda: cleaned.append(True) or "Network stopped",
-        )
-        application = TrayApplication(
-            Path("clients.json"),
-            controller=controller,
-            server_factory=lambda *_args, **_kwargs: server,
+    class FakeLifecycleAdapter:
+        """The lifecycle protocol TrayPresentationController drives."""
+
+        def __init__(self, stop_all, resolve_cleanup_failure=lambda _message: "force_exit"):
+            self.stop_all = stop_all
+            self.resolve_cleanup_failure = resolve_cleanup_failure
+            self.quitted = False
+
+        def open(self):
+            pass
+
+        def exit_started(self):
+            pass
+
+        @staticmethod
+        def schedule(callback):
+            callback()
+
+        @staticmethod
+        def run_exit(callback):
+            callback()
+
+        def quit(self):
+            self.quitted = True
+
+    def presentation_for(self, adapter):
+        return TrayPresentationController(
+            lifecycle_adapter=adapter,
+            autostart=SimpleNamespace(enabled=lambda: False),
+            action_notification_factory=lambda *_args, **_kwargs: SimpleNamespace(),
             exit_delay=0,
         )
 
-        application.stop_all_connections_and_exit(icon)
-
-        self.assertEqual(cleaned, [True])
-        self.assertTrue(server.should_exit)
-        self.assertTrue(icon.stopped)
-
-    def test_browser_quit_stops_only_the_legacy_presentation(self):
-        server = SimpleNamespace(should_exit=False, force_exit=False)
-        icon = SimpleNamespace(stopped=False)
-        icon.stop = lambda: setattr(icon, "stopped", True)
-        lifecycle = SimpleNamespace(
-            stop_all=lambda: self.fail("plain quit must not clean up the network")
-        )
-        application = TrayApplication(
-            Path("clients.json"),
-            controller=lifecycle,
-            server_factory=lambda *_args, **_kwargs: server,
-            exit_delay=0,
-        )
-
-        application.presentation.quit(icon)
-
-        self.assertTrue(server.should_exit)
-        self.assertTrue(icon.stopped)
-
-    def test_cleanup_dialog_can_retry_until_shutdown_succeeds(self):
-        server = SimpleNamespace(should_exit=False, force_exit=False)
+    @staticmethod
+    def stoppable_icon():
         icon = SimpleNamespace(stopped=False, HAS_NOTIFICATION=False)
         icon.stop = lambda: setattr(icon, "stopped", True)
+        return icon
+
+    def test_stop_all_connections_and_exit_cleans_network_before_quitting(self):
+        icon = self.stoppable_icon()
+        cleaned = []
+        adapter = self.FakeLifecycleAdapter(
+            lambda: cleaned.append(True) or "Network stopped"
+        )
+
+        self.presentation_for(adapter).stop_all_connections_and_quit(icon)
+
+        self.assertEqual(cleaned, [True])
+        self.assertTrue(adapter.quitted)
+        self.assertTrue(icon.stopped)
+
+    def test_plain_quit_does_not_clean_up_the_network(self):
+        icon = self.stoppable_icon()
+        adapter = self.FakeLifecycleAdapter(
+            lambda: self.fail("plain quit must not clean up the network")
+        )
+
+        self.presentation_for(adapter).quit(icon)
+
+        self.assertTrue(adapter.quitted)
+        self.assertTrue(icon.stopped)
+
+    def test_cleanup_failure_can_retry_until_shutdown_succeeds(self):
+        icon = self.stoppable_icon()
         attempts = []
 
         def stop_all():
@@ -1265,75 +1274,39 @@ class TrayApplicationTestCase(unittest.TestCase):
                 raise TunnelBoardError("network cleanup failed")
             return "Network stopped"
 
-        application = TrayApplication(
-            Path("clients.json"),
-            controller=SimpleNamespace(stop_all=stop_all),
-            server_factory=lambda *_args, **_kwargs: server,
-            cleanup_failure_dialog=lambda message: (
-                self.assertEqual(message, "network cleanup failed") or "retry"
-            ),
-            exit_delay=0,
+        adapter = self.FakeLifecycleAdapter(
+            stop_all,
+            lambda message: self.assertEqual(message, "network cleanup failed") or "retry",
         )
 
-        application.stop_all_connections_and_exit(icon)
+        self.presentation_for(adapter).stop_all_connections_and_quit(icon)
 
         self.assertEqual(attempts, [True, True])
-        self.assertTrue(server.should_exit)
+        self.assertTrue(adapter.quitted)
         self.assertTrue(icon.stopped)
 
-    def test_cleanup_dialog_can_force_exit_after_failure(self):
-        server = SimpleNamespace(should_exit=False, force_exit=False)
-        icon = SimpleNamespace(stopped=False, HAS_NOTIFICATION=False)
-        icon.stop = lambda: setattr(icon, "stopped", True)
-        application = TrayApplication(
-            Path("clients.json"),
-            controller=SimpleNamespace(
-                stop_all=lambda: (_ for _ in ()).throw(
-                    TunnelBoardError("network cleanup failed")
-                )
-            ),
-            server_factory=lambda *_args, **_kwargs: server,
-            cleanup_failure_dialog=lambda _message: "force_exit",
-            exit_delay=0,
+    def test_cleanup_failure_can_force_exit(self):
+        icon = self.stoppable_icon()
+        adapter = self.FakeLifecycleAdapter(
+            lambda: (_ for _ in ()).throw(TunnelBoardError("network cleanup failed"))
         )
 
-        application.stop_all_connections_and_exit(icon)
+        self.presentation_for(adapter).stop_all_connections_and_quit(icon)
 
-        self.assertTrue(server.should_exit)
+        self.assertTrue(adapter.quitted)
         self.assertTrue(icon.stopped)
 
-    def test_closing_cleanup_dialog_keeps_the_application_running(self):
-        server = SimpleNamespace(should_exit=False, force_exit=False)
-        icon = SimpleNamespace(stopped=False, HAS_NOTIFICATION=False)
-        icon.stop = lambda: setattr(icon, "stopped", True)
-        application = TrayApplication(
-            Path("clients.json"),
-            controller=SimpleNamespace(
-                stop_all=lambda: (_ for _ in ()).throw(TunnelBoardError("failed"))
-            ),
-            server_factory=lambda *_args, **_kwargs: server,
-            cleanup_failure_dialog=lambda _message: "cancel",
+    def test_a_cancelled_cleanup_keeps_the_application_running(self):
+        icon = self.stoppable_icon()
+        adapter = self.FakeLifecycleAdapter(
+            lambda: (_ for _ in ()).throw(TunnelBoardError("failed")),
+            lambda _message: "cancel",
         )
 
-        application.stop_all_connections_and_exit(icon)
+        self.presentation_for(adapter).stop_all_connections_and_quit(icon)
 
-        self.assertFalse(server.should_exit)
+        self.assertFalse(adapter.quitted)
         self.assertFalse(icon.stopped)
-
-    def test_open_web_ui_uses_the_loopback_url(self):
-        opened = []
-        server = SimpleNamespace(should_exit=False, force_exit=False)
-        application = TrayApplication(
-            Path("clients.json"),
-            port=9000,
-            server_factory=lambda *_args, **_kwargs: server,
-            browser_opener=opened.append,
-        )
-
-        application.open_web_ui()
-
-        self.assertEqual(opened, ["http://127.0.0.1:9000/"])
-
 
 if __name__ == "__main__":
     unittest.main()

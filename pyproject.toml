@@ -109,7 +109,6 @@ packaging = [
 
 [project.scripts]
 tunnelboard-web = "tunnelboard.web:main"
-tunnelboard-tray = "tunnelboard.tray:main"
 tunnelboard-desktop = "tunnelboard.desktop:main"
 
 [tool.setuptools]

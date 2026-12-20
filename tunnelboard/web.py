@@ -37,9 +37,6 @@ def create_server(
     *,
     port: int = 8844,
     static_directory: Path = DEFAULT_STATIC_DIRECTORY,
-    notification_sink=None,
-    status_sink=None,
-    activity_sink=None,
 ) -> uvicorn.Server:
     if not 1 <= port <= 65535:
         raise TunnelBoardError("port must be between 1 and 65535")
@@ -48,9 +45,6 @@ def create_server(
         create_app(
             config_path,
             static_directory=compiled,
-            notification_sink=notification_sink,
-            status_sink=status_sink,
-            activity_sink=activity_sink,
             monitor_connections=True,
         ),
         host="127.0.0.1",
