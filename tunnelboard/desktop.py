@@ -390,6 +390,9 @@ class DesktopApplication:
         self._tray_states: dict[str, object] = {}
         self._window_maximized = False
         self._window_geometry: tuple[int, int, int, int] | None = None
+        # Serializes toggle_maximize: two bridge calls could otherwise both read
+        # the same state and record the maximized frame as the restore geometry.
+        self._window_lock = threading.Lock()
         self._approved_origin: tuple[str, str, int | None] | None = None
         self._macos_termination_delegate: Any | None = None
 
@@ -530,10 +533,10 @@ class DesktopApplication:
                 pass
             self._dock_hidden = False
         try:
+            # Keep the maximized state and its restore geometry: the window is
+            # not resizable, so only toggle_maximize can bring it back.
             self.window.show()
             self.window.restore()
-            self._window_maximized = False
-            self._window_geometry = None
         except Exception:
             pass
 
@@ -545,28 +548,33 @@ class DesktopApplication:
         if action == "minimize":
             window.minimize()
         elif action == "toggle_maximize":
-            if self._window_maximized:
-                window.restore()
-                if self._window_geometry is not None:
-                    x, y, width, height = self._window_geometry
-                    window.resize(width, height)
-                    window.move(x, y)
-                self._window_maximized = False
-                self._window_geometry = None
-            else:
-                self._window_geometry = (
-                    window.x,
-                    window.y,
-                    window.width,
-                    window.height,
-                )
-                maximize_desktop_window(window, scheduler=self.desktop_scheduler)
-                self._window_maximized = True
+            with self._window_lock:
+                return self._toggle_maximize(window)
         elif action == "close":
             self.desktop_scheduler(self._close_window)
         else:
             raise TunnelBoardError("desktop window action is invalid")
         return {"action": action, "maximized": self._window_maximized}
+
+    def _toggle_maximize(self, window: Any) -> dict[str, object]:
+        if self._window_maximized:
+            window.restore()
+            if self._window_geometry is not None:
+                x, y, width, height = self._window_geometry
+                window.resize(width, height)
+                window.move(x, y)
+            self._window_maximized = False
+            self._window_geometry = None
+        else:
+            self._window_geometry = (
+                window.x,
+                window.y,
+                window.width,
+                window.height,
+            )
+            maximize_desktop_window(window, scheduler=self.desktop_scheduler)
+            self._window_maximized = True
+        return {"action": "toggle_maximize", "maximized": self._window_maximized}
 
     def _close_window(self) -> None:
         if self.window is None:

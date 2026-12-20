@@ -1042,6 +1042,21 @@ class DesktopApplicationTestCase(unittest.TestCase):
             )
         )
 
+    def test_hide_and_show_keep_the_maximized_state_and_restore_geometry(self):
+        application, _webview = self.application()
+        application.window = FakeWindow(application.url)
+        application.tray = FakeTray()
+        application._tray_visible = True
+
+        self.assertTrue(application._control_window("toggle_maximize")["maximized"])
+        application._close_window()
+        application.open_window()
+        restored = application._control_window("toggle_maximize")
+
+        self.assertFalse(restored["maximized"])
+        self.assertEqual(application.window.resized, [(1280, 820)])
+        self.assertEqual(application.window.moved, [(120, 80)])
+
     def test_preference_callback_schedules_every_appkit_tray_change(self):
         callbacks = []
         application, _webview = self.application()
