@@ -61,7 +61,7 @@ class DevelopmentAppDataTestCase(unittest.TestCase):
                 actual = create_app_data_development_app()
 
             self.assertIs(actual, expected)
-            create.assert_called_once_with(paths.config)
+            create.assert_called_once_with(paths.config, monitor_connections=True)
 
     def test_desktop_mode_refuses_to_initialize_missing_platform_configuration(self):
         with tempfile.TemporaryDirectory() as temporary:

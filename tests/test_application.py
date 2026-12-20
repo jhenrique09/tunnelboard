@@ -1107,6 +1107,10 @@ class TunnelBoardApplicationTestCase(unittest.TestCase):
             application.wait_for_status_change(0, timeout=0.001),
             {"revision": 1},
         )
+        # A revision from an earlier process answers at once rather than timing out.
+        started = time.monotonic()
+        self.assertEqual(application.wait_for_status_change(57, timeout=5), {"revision": 1})
+        self.assertLess(time.monotonic() - started, 1)
 
     def test_startup_clears_routes_only_when_no_container_is_running(self):
         class Containers:

@@ -175,11 +175,20 @@ class VpnStateStore:
         now = datetime.now(UTC).isoformat()
         connected = observation.status == "connected"
         was_connected = previous is not None and previous.status == "connected"
+        # A restart inside the container raises its restart count; a recreate
+        # starts a new container with its own start time and a count back at zero.
         reconnected_between_observations = bool(
             connected
             and was_connected
             and previous is not None
-            and observation.restart_count > previous.restart_count
+            and (
+                observation.restart_count > previous.restart_count
+                or (
+                    previous.container_started_at is not None
+                    and observation.container_started_at is not None
+                    and observation.container_started_at != previous.container_started_at
+                )
+            )
         )
         connected_since = (
             previous.connected_since

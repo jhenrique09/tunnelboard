@@ -295,7 +295,14 @@ def create_app(
     activity_sink=None,
     preference_service: PreferenceService | None = None,
     host_tun_provider_factory=None,
+    monitor_connections: bool = False,
 ) -> FastAPI:
+    """Build the local API.
+
+    ``monitor_connections`` polls connections even without a notification or
+    status sink: the browser server has neither, and without the poll the status
+    long-poll never advanced and the unavailable-page lease was never published.
+    """
     token = csrf_token or secrets.token_urlsafe(32)
     owns_application = application is None
     options = {
@@ -324,7 +331,11 @@ def create_app(
         domain.start_background_services()
         if domain.abandoned_operations:
             print(f"{domain.abandoned_operations} operation(s) left running by a previous process were marked as interrupted")
-        monitor = asyncio.create_task(domain.monitor_connections()) if notification_sink is not None or status_sink is not None else None
+        monitor = (
+            asyncio.create_task(domain.monitor_connections())
+            if monitor_connections or notification_sink is not None or status_sink is not None
+            else None
+        )
         try:
             yield
         finally:
@@ -839,4 +850,4 @@ def create_app_data_development_app() -> FastAPI:
         raise TunnelBoardError(
             f"platform AppData configuration not found: {paths.config}"
         )
-    return create_app(paths.config)
+    return create_app(paths.config, monitor_connections=True)

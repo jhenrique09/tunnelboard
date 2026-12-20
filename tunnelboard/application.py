@@ -1011,8 +1011,11 @@ class TunnelBoardApplication:
         if after < 0 or timeout <= 0 or timeout > 30:
             raise TunnelBoardError("status event request is invalid")
         with self._status_condition:
+            # A revision ahead of ours was read from an earlier process, whose
+            # counter this one restarted: answer at once so the caller resyncs
+            # instead of waiting out every poll.
             self._status_condition.wait_for(
-                lambda: self._status_revision > after or self._shutdown,
+                lambda: self._status_revision != after or self._shutdown,
                 timeout=timeout,
             )
             return {"revision": self._status_revision}
@@ -2461,6 +2464,9 @@ class TunnelBoardApplication:
             result["routing_revision_id"] = reviewed_revision
             return result
 
+        # Every apply regenerates, installs and verifies in full, so a forced
+        # reapply does the same work; `force` only names the operation the
+        # interface shows ("reapply all" rather than "apply changes").
         kind = "reapply_all_routes" if force else "apply_routes"
         return {
             "operation": self._submit_claimed_operation(

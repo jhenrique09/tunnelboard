@@ -1525,6 +1525,37 @@ class ErrorMappingTestCase(unittest.TestCase):
                 self.assertEqual(response.json(), {"code": "error.internal", "arguments": {}})
 
 
+class ConnectionMonitorTestCase(unittest.TestCase):
+    def test_the_browser_server_monitors_connections_without_sinks(self):
+        monitored = threading.Event()
+
+        class Domain:
+            abandoned_operations = 0
+
+            def start_background_services(self):
+                pass
+
+            async def monitor_connections(self):
+                monitored.set()
+                await asyncio.Event().wait()
+
+        with tempfile.TemporaryDirectory() as temporary:
+            config = Path(temporary) / "clients.json"
+            config.write_text(json.dumps(configuration()), encoding="utf-8")
+            for enabled in (False, True):
+                monitored.clear()
+                app = create_app(
+                    config,
+                    static_directory=None,
+                    csrf_token="t",
+                    application=Domain(),
+                    monitor_connections=enabled,
+                )
+                with TestClient(app, base_url="http://127.0.0.1:8844"):
+                    time.sleep(0.05)
+                self.assertEqual(monitored.is_set(), enabled)
+
+
 class BlockingFacadeTestCase(unittest.IsolatedAsyncioTestCase):
     async def test_create_and_shell_never_run_the_facade_on_the_event_loop(self):
         on_loop = {}

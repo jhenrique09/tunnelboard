@@ -79,6 +79,18 @@ class VpnStateStoreTestCase(unittest.TestCase):
             self.assertEqual(duplicate.connected_since, current.connected_since)
             self.assertIsNone(repeated)
 
+    def test_a_container_recreated_between_observations_resets_uptime(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            store = VpnStateStore(Path(temporary) / "state.sqlite3")
+            old = ContainerObservation("connected", "healthy", True, "2026-12-20T10:00:00Z", 2)
+            new = ContainerObservation("connected", "healthy", True, "2026-12-20T10:05:00Z", 0)
+
+            first, _initial = store.observe_with_transition("customer-a", old)
+            current, transition = store.observe_with_transition("customer-a", new)
+
+            self.assertEqual(transition.kind, "reconnected")
+            self.assertNotEqual(current.connected_since, first.connected_since)
+
     def test_a_stopped_connection_starts_normally_instead_of_reconnecting(self):
         with tempfile.TemporaryDirectory() as temporary:
             store = VpnStateStore(Path(temporary) / "state.sqlite3")

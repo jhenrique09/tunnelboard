@@ -51,6 +51,7 @@ def create_server(
             notification_sink=notification_sink,
             status_sink=status_sink,
             activity_sink=activity_sink,
+            monitor_connections=True,
         ),
         host="127.0.0.1",
         port=port,
