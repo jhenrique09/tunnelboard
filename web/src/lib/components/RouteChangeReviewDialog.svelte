@@ -5,6 +5,7 @@
   import { RotateCcwClock, X } from '@lucide/svelte';
   import type { RouteChangeReview, RouteValue } from '#lib/api/types.ts';
   import { t } from '#lib/i18n.ts';
+  import { dialogFocus } from '#lib/dialogFocus.ts';
 
   let { review, force, busy = false, onclose, onconfirm, onhistory }: {
     review: RouteChangeReview;
@@ -26,7 +27,7 @@
 <svelte:window onkeydown={(event) => event.key === 'Escape' && !busy && onclose()} />
 
 <div class="scrim" role="presentation">
-  <div class="dialog route-review" role="dialog" aria-modal="true" aria-labelledby="route-review-title">
+  <div class="dialog route-review" role="dialog" {@attach dialogFocus} aria-modal="true" aria-labelledby="route-review-title">
     <header>
       <div><p class="eyebrow">{t('route_review_eyebrow')}</p><h2 id="route-review-title">{force ? t('route_review_reapply_title') : t('route_review_title')}</h2></div>
       <button class="icon-button" aria-label={t('confirmation_close')} disabled={busy} onclick={onclose}><X size={16} /></button>

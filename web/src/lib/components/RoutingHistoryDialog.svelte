@@ -8,6 +8,7 @@
   import type { RoutingHistoryRevision, RoutingRevisionDiff } from '#lib/api/types.ts';
   import { t } from '#lib/i18n.ts';
   import { userFacingError } from '#lib/userError.ts';
+  import { dialogFocus } from '#lib/dialogFocus.ts';
 
   let { client, onclose, onrestored }: {
     client: TunnelBoardClient;
@@ -58,7 +59,7 @@
 <svelte:window onkeydown={(event) => event.key === 'Escape' && !busy && onclose()} />
 
 <div class="scrim" role="presentation">
-  <div class="dialog history-dialog" role="dialog" aria-modal="true" aria-labelledby="route-history-title">
+  <div class="dialog history-dialog" role="dialog" {@attach dialogFocus} aria-modal="true" aria-labelledby="route-history-title">
     <header><div><h2 id="route-history-title">{t('route_history_title')}</h2><p>{t('route_history_description')}</p></div><button class="icon-button" aria-label={t('confirmation_close')} disabled={busy} onclick={onclose}><X size={16} /></button></header>
     <div class="body">
       {#if failure && (!selectedId || selected)}<p class="failure" role="alert">{failure}</p>{/if}

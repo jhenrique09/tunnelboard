@@ -935,6 +935,11 @@ class TunnelBoardApplication:
         *,
         runtime: str = "auto",
     ) -> dict[str, object]:
+        # An explicit check means the operator expects the dashboard to notice a
+        # runtime change now, not when the observation path's cache expires.
+        invalidate = getattr(self.containers, "invalidate_runtime_cache", None)
+        if callable(invalidate):
+            invalidate()
         return self.prerequisite_checker(
             self.config_path,
             runtime_preference=runtime,

@@ -103,6 +103,28 @@ class TunnelBoardApplicationTestCase(unittest.TestCase):
         self.assertTrue(removed.wait(5))
         self.assertEqual(containers.calls, [(self.config.resolve(), None)])
 
+    def test_an_explicit_runtime_check_drops_the_observation_runtime_cache(self):
+        class Containers:
+            invalidations = 0
+
+            def invalidate_runtime_cache(self):
+                Containers.invalidations += 1
+
+        def checker(_config_path, **_options):
+            return PrerequisiteReport("Darwin", "arm64", ())
+
+        application = TunnelBoardApplication(
+            self.config,
+            operation_executor=self.executor,
+            container_service=Containers(),
+            prerequisite_checker=checker,
+        )
+
+        application.prerequisites()
+        self.assertEqual(Containers.invalidations, 0)
+        application.check_prerequisites(runtime="docker")
+        self.assertEqual(Containers.invalidations, 1)
+
     def test_leftover_cleanup_never_fails_startup(self):
         class Containers:
             def remove_diagnostic_containers(self, _settings, client=None):

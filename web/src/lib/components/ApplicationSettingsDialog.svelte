@@ -7,6 +7,7 @@
   import type { ApplicationPreferences } from '#lib/api/types.ts';
   import { t } from '#lib/i18n.ts';
   import type { ThemePreference } from '#lib/theme.ts';
+  import { dialogFocus } from '#lib/dialogFocus.ts';
 
   let {
     preferences,
@@ -37,7 +38,7 @@
 <svelte:window onkeydown={(event) => event.key === 'Escape' && !busy && !blocked && onclose()} />
 
 <div class="scrim" role="presentation" inert={blocked} aria-hidden={blocked}>
-  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+  <div class="dialog" role="dialog" {@attach dialogFocus} aria-modal="true" aria-labelledby="settings-title">
     <header>
       <div>
         <h2 id="settings-title">{t('settings_title')}</h2>

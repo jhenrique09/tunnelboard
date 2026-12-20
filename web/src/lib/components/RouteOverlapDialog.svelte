@@ -5,6 +5,7 @@
   import { Pencil, Route, TriangleAlert, X } from '@lucide/svelte';
   import type { VpnRouteOverlap, VpnSummary } from '#lib/api/types.ts';
   import { formatNumber, t } from '#lib/i18n.ts';
+  import { dialogFocus } from '#lib/dialogFocus.ts';
 
   let {
     overlaps,
@@ -38,7 +39,7 @@
 </script>
 
 <div class="scrim" role="presentation">
-  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="route-overlap-title">
+  <div class="dialog" role="dialog" {@attach dialogFocus} aria-modal="true" aria-labelledby="route-overlap-title">
     <header>
       <div class="title-block">
         <div class="title-icon" aria-hidden="true"><TriangleAlert size={18} /></div>

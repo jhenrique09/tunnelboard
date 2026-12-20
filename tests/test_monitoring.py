@@ -2,8 +2,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 import tempfile
+import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from tunnelboard.containers import ContainerObservation
 from tunnelboard.monitoring import VpnStateStore
@@ -132,6 +134,64 @@ class VpnStateStoreTestCase(unittest.TestCase):
             _state, transition = store.observe_with_transition("alpha", stopped)
 
             self.assertEqual(transition.kind, "stopped")
+
+
+class UnchangedObservationTestCase(unittest.TestCase):
+    def test_an_unchanged_stopped_observation_is_not_written_or_counted(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            store = VpnStateStore(Path(temporary) / "state.sqlite3")
+            stopped = ContainerObservation("stopped", None, False, None, 0)
+
+            first = store.observe("customer-a", stopped)
+            stored = store.get("customer-a")
+            time.sleep(0.002)
+            with patch.object(store, "_write", wraps=store._write) as write:
+                repeated = [store.observe("customer-a", stopped) for _ in range(7)]
+
+            write.assert_not_called()
+            self.assertEqual(first.consecutive_failures, 0)
+            self.assertEqual({state.consecutive_failures for state in repeated}, {0})
+            # The stored row keeps the time of the last change; each observation
+            # still reports when it was made.
+            self.assertEqual(store.get("customer-a").updated_at, stored.updated_at)
+            self.assertGreater(repeated[-1].updated_at, stored.updated_at)
+
+    def test_a_changed_observation_is_written(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            store = VpnStateStore(Path(temporary) / "state.sqlite3")
+            store.observe("customer-a", ContainerObservation("stopped", None, False, None, 0))
+
+            store.observe("customer-a", ContainerObservation("failed", None, False, None, 0))
+
+            self.assertEqual(store.get("customer-a").status, "failed")
+            self.assertEqual(store.get("customer-a").consecutive_failures, 1)
+
+    def test_only_failures_count_and_transitional_states_keep_the_count(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            store = VpnStateStore(Path(temporary) / "state.sqlite3")
+            sequence = [
+                ("failed", 1),
+                ("degraded", 2),
+                ("connecting", 2),
+                ("auth_required", 2),
+                ("untrusted", 2),
+                ("unknown", 3),
+                ("connected", 0),
+                ("failed", 1),
+                ("stopped", 0),
+            ]
+            for status, expected in sequence:
+                with self.subTest(status=status):
+                    state = store.observe(
+                        "customer-a",
+                        ContainerObservation(
+                            status, None, status == "connected", None, 0
+                        ),
+                    )
+                    self.assertEqual(state.consecutive_failures, expected)
+                    self.assertEqual(
+                        store.get("customer-a").consecutive_failures, expected
+                    )
 
 
 if __name__ == "__main__":

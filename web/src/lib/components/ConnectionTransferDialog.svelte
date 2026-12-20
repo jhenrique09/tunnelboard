@@ -8,6 +8,7 @@
   import type { ConnectionArchiveInspection, OperationRecord, VpnSummary } from '#lib/api/types.ts';
   import { t } from '#lib/i18n.ts';
   import { userFacingError } from '#lib/userError.ts';
+  import { dialogFocus } from '#lib/dialogFocus.ts';
 
   let {
     mode,
@@ -140,7 +141,7 @@
 <svelte:window onkeydown={(event) => event.key === 'Escape' && !busy && close()} />
 
 <div class="scrim" role="presentation">
-  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="transfer-title">
+  <div class="dialog" role="dialog" {@attach dialogFocus} aria-modal="true" aria-labelledby="transfer-title">
     <header>
       <div>
         <p class="eyebrow">{t('transfer_eyebrow')}</p>

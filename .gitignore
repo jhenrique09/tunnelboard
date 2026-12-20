@@ -40,6 +40,8 @@ credentials.*
 web/node_modules/
 web/.svelte-kit/
 web/build/
+# Paraglide's compile cache: machine-specific absolute paths, regenerated on build.
+web/project.inlang/cache/
 __pycache__/
 *.py[cod]
 .DS_Store

@@ -19,6 +19,7 @@
     profileAccept
   } from '#lib/vpnTypes.ts';
   import { formatList, formatNumber, t } from '#lib/i18n.ts';
+  import { dialogFocus } from '#lib/dialogFocus.ts';
 
   let {
     vpn,
@@ -171,7 +172,7 @@
 />
 
 <div class="scrim" role="presentation">
-  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+  <div class="dialog" role="dialog" {@attach dialogFocus} aria-modal="true" aria-labelledby="settings-title">
     <header>
       <div>
         <h2 id="settings-title">{t('connection_settings_title', { name: vpn.name })}</h2>

@@ -18,7 +18,7 @@ from tunnelboard.containers import (
 from tunnelboard.core import load_settings
 from tunnelboard.errors import TunnelBoardError
 from tunnelboard.images import record_store
-from tunnelboard.runtime import RuntimeAdapter
+from tunnelboard.runtime import RuntimeAdapter, RuntimeFailure, RuntimeUnavailableError
 from tunnelboard.tunnel import DriverStatus
 from tunnelboard_tunnel_contract import ErrorCode, Observation, TunnelState
 
@@ -697,6 +697,289 @@ class ContainerServiceTestCase(unittest.TestCase):
             self.assertEqual(
                 service.inspect(settings, client).identity, "foreign_project"
             )
+
+    def make_batch_settings(self, temporary, names=("alpha", "beta", "gamma")):
+        settings, _client = self.make_settings(temporary)
+        root = Path(temporary)
+        payload = json.loads(settings.source.read_text(encoding="utf-8"))
+        template = payload["clients"][0]
+        payload["clients"] = []
+        for offset, name in enumerate(names, start=1):
+            source = root / "clients" / name
+            source.mkdir(parents=True, exist_ok=True)
+            (source / f"{name}.ovpn").write_text(
+                "client\nremote 192.0.2.10 1194\n", encoding="utf-8"
+            )
+            payload["clients"].append(
+                {**template, "name": name, "index": offset, "config": f"{name}.ovpn"}
+            )
+        settings.source.write_text(json.dumps(payload), encoding="utf-8")
+        record_trusted_image(root, "openvpn")
+        return load_settings(settings.source)
+
+    @staticmethod
+    def batch_line(name, state, *, image=TRUSTED_IMAGE, restart_count=0, slash=True):
+        return json.dumps(
+            {
+                "name": ("/" if slash else "") + f"tunnelboard-{name}",
+                "state": state,
+                "image": image,
+                "labels": {"com.docker.compose.project": f"tunnelboard-{name}"},
+                "restart_count": restart_count,
+            }
+        )
+
+    def test_every_connection_is_observed_with_one_batched_inspection(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            settings = self.make_batch_settings(temporary)
+            output = "\n".join(
+                [
+                    self.batch_line("alpha", {"Status": "exited", "Running": False, "ExitCode": 0}),
+                    self.batch_line("gamma", {"Status": "exited", "Running": False, "ExitCode": 1}),
+                ]
+            )
+            runner = RecordingRunner(
+                [
+                    subprocess.CompletedProcess(
+                        [], 1, output + "\n", "Error response from daemon: No such container: tunnelboard-beta\n"
+                    )
+                ]
+            )
+            runtime = RuntimeAdapter("docker", "docker", "docker-engine")
+            service = ContainerService(runner, lambda _preference: runtime)
+
+            _availability, observations = service.inspect_all_with_runtime(settings)
+
+            self.assertEqual(len(runner.calls), 1)
+            self.assertEqual(
+                runner.calls[0][:4], ["docker", "inspect", "--type", "container"]
+            )
+            self.assertEqual(
+                runner.calls[0][-3:],
+                ["tunnelboard-alpha", "tunnelboard-beta", "tunnelboard-gamma"],
+            )
+            self.assertEqual(observations["alpha"].status, "stopped")
+            self.assertEqual(observations["alpha"].identity, "ours")
+            self.assertEqual(observations["beta"].status, "stopped")
+            self.assertEqual(observations["beta"].identity, "missing")
+            self.assertEqual(observations["gamma"].status, "failed")
+
+    def test_a_batched_result_is_keyed_by_reported_name_not_output_order(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            settings = self.make_batch_settings(temporary)
+            output = "\n".join(
+                [
+                    self.batch_line(
+                        "gamma",
+                        {"Status": "running", "Running": True, "Health": {"Status": "healthy"}},
+                        restart_count=4,
+                    ),
+                    self.batch_line("beta", {"Status": "exited", "Running": False, "ExitCode": 1}),
+                    self.batch_line("alpha", {"Status": "exited", "Running": False, "ExitCode": 0}),
+                ]
+            )
+            runner = RecordingRunner([subprocess.CompletedProcess([], 0, output, "")])
+            runtime = RuntimeAdapter("docker", "docker", "docker-engine")
+            service = ContainerService(runner, lambda _preference: runtime)
+            service.tunnels.status = lambda _settings, _client: DriverStatus(None)
+
+            with patch("tunnelboard.containers.socks5_reachable", return_value=True):
+                _availability, observations = service.inspect_all_with_runtime(settings)
+
+            self.assertEqual(observations["alpha"].status, "stopped")
+            self.assertEqual(observations["beta"].status, "failed")
+            self.assertEqual(observations["gamma"].status, "connected")
+            # The batch carried the restart count: no second call for a running one.
+            self.assertEqual(observations["gamma"].restart_count, 4)
+            self.assertEqual(len(runner.calls), 1)
+
+    def test_an_untrusted_container_in_a_batch_is_reported_on_its_own(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            settings = self.make_batch_settings(temporary)
+            output = "\n".join(
+                [
+                    self.batch_line(
+                        "alpha",
+                        {"Status": "running", "Running": True},
+                        image="sha256:" + "b" * 64,
+                    ),
+                    self.batch_line("beta", {"Status": "exited", "Running": False, "ExitCode": 0}),
+                    self.batch_line("gamma", {"Status": "exited", "Running": False, "ExitCode": 0}),
+                ]
+            )
+            runner = RecordingRunner([subprocess.CompletedProcess([], 0, output, "")])
+            runtime = RuntimeAdapter("docker", "docker", "docker-engine")
+            service = ContainerService(runner, lambda _preference: runtime)
+
+            _availability, observations = service.inspect_all_with_runtime(settings)
+
+            self.assertEqual(observations["alpha"].status, "untrusted")
+            self.assertEqual(observations["alpha"].identity, "foreign_image")
+            self.assertTrue(observations["alpha"].container_running)
+            self.assertEqual(observations["beta"].identity, "ours")
+            self.assertEqual(observations["gamma"].identity, "ours")
+
+    def test_a_name_reported_twice_or_not_requested_is_not_trusted(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            settings = self.make_batch_settings(temporary)
+            stopped = {"Status": "exited", "Running": False, "ExitCode": 0}
+            output = "\n".join(
+                [
+                    self.batch_line("alpha", stopped),
+                    self.batch_line("alpha", stopped),
+                    self.batch_line("delta", stopped),
+                    "not json",
+                    self.batch_line("beta", stopped),
+                ]
+            )
+            runner = RecordingRunner([subprocess.CompletedProcess([], 0, output, "")])
+            runtime = RuntimeAdapter("docker", "docker", "docker-engine")
+            service = ContainerService(runner, lambda _preference: runtime)
+
+            _availability, observations = service.inspect_all_with_runtime(settings)
+
+            self.assertEqual(set(observations), {"alpha", "beta", "gamma"})
+            self.assertEqual(observations["alpha"].status, "unknown")
+            self.assertEqual(observations["beta"].identity, "ours")
+            self.assertEqual(observations["gamma"].identity, "missing")
+
+    def counting_service(self, runner, now):
+        resolved = []
+        runtime = RuntimeAdapter("docker", "docker", "docker-engine")
+
+        def resolver(preference):
+            resolved.append(preference)
+            return runtime
+
+        return ContainerService(runner, resolver, clock=lambda: now[0]), resolved
+
+    def test_the_observation_path_reuses_its_runtime_until_the_cache_expires(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            settings = self.make_batch_settings(temporary)
+            now = [100.0]
+            service, resolved = self.counting_service(RecordingRunner(), now)
+
+            service.inspect_all_with_runtime(settings)
+            now[0] += 9.9
+            availability, _observations = service.inspect_all_with_runtime(settings)
+            self.assertTrue(availability.ready)
+            self.assertEqual(len(resolved), 1)
+
+            now[0] += 0.1
+            service.inspect_all_with_runtime(settings)
+            self.assertEqual(len(resolved), 2)
+
+    def test_a_failed_batch_drops_the_cached_runtime(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            settings = self.make_batch_settings(temporary)
+            now = [100.0]
+            runner = RecordingRunner(
+                [
+                    subprocess.CompletedProcess([], 0, "", ""),
+                    subprocess.CompletedProcess(
+                        [], 1, "", "Cannot connect to the Docker daemon.\n"
+                    ),
+                ]
+            )
+            service, resolved = self.counting_service(runner, now)
+
+            service.inspect_all_with_runtime(settings)
+            service.inspect_all_with_runtime(settings)
+            self.assertEqual(len(resolved), 1)
+            service.inspect_all_with_runtime(settings)
+            self.assertEqual(len(resolved), 2)
+
+    def test_missing_names_alone_keep_the_cached_runtime(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            settings = self.make_batch_settings(temporary)
+            now = [100.0]
+            missing = subprocess.CompletedProcess(
+                [], 1, "", "Error response from daemon: No such container: tunnelboard-alpha\n"
+            )
+            service, resolved = self.counting_service(RecordingRunner([missing, missing]), now)
+
+            service.inspect_all_with_runtime(settings)
+            service.inspect_all_with_runtime(settings)
+
+            self.assertEqual(len(resolved), 1)
+
+    def test_an_unavailable_runtime_is_detected_again_on_every_observation(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            settings = self.make_batch_settings(temporary)
+            resolved = []
+
+            def resolver(preference):
+                resolved.append(preference)
+                raise RuntimeUnavailableError(
+                    [RuntimeFailure("docker", "stopped", "daemon not running", "docker")]
+                )
+
+            service = ContainerService(RecordingRunner(), resolver, clock=lambda: 100.0)
+
+            first, _observations = service.inspect_all_with_runtime(settings)
+            service.inspect_all_with_runtime(settings)
+
+            self.assertEqual(first.state, "stopped")
+            self.assertEqual(len(resolved), 2)
+
+    def test_lifecycle_identity_and_diagnostics_paths_never_read_the_cache(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            settings = self.make_batch_settings(temporary)
+            client = settings.clients[0]
+            now = [100.0]
+            runner = RecordingRunner()
+            service, resolved = self.counting_service(runner, now)
+            operations = {
+                "start": lambda: service.start(settings, client),
+                "stop": lambda: service.stop(settings, client),
+                "restart": lambda: service.restart(settings, client),
+                "remove": lambda: service.remove(settings, client),
+                "stop_named": lambda: service.stop_named(settings, client),
+                "stop_named_many": lambda: service.stop_named_many(settings, (client,)),
+                "runtime_availability": lambda: service.runtime_availability(settings),
+            }
+            for name, operation in operations.items():
+                with self.subTest(operation=name):
+                    service.inspect_all_with_runtime(settings)
+                    before = len(resolved)
+                    service.inspect_all_with_runtime(settings)
+                    self.assertEqual(len(resolved), before)
+
+                    operation()
+                    self.assertGreater(len(resolved), before)
+                    # The operation also dropped the cache: the next observation
+                    # detects the runtime again instead of trusting the old answer.
+                    after_operation = len(resolved)
+                    service.inspect_all_with_runtime(settings)
+                    self.assertEqual(len(resolved), after_operation + 1)
+
+            service.inspect_all_with_runtime(settings)
+            before = len(resolved)
+            service.identify(settings, client, RuntimeAdapter("docker", "docker", "docker-engine"))
+            with self.assertRaises(TunnelBoardError):
+                service.diagnostic_command(settings, client, ["true"])
+            self.assertGreater(len(resolved), before)
+
+    def test_an_invalidation_during_detection_is_not_overwritten(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            settings = self.make_batch_settings(temporary)
+            runtime = RuntimeAdapter("docker", "docker", "docker-engine")
+            resolved = []
+            service = None
+
+            def resolver(preference):
+                resolved.append(preference)
+                if len(resolved) == 1:
+                    # A lifecycle operation starts while this detection runs.
+                    service.invalidate_runtime_cache()
+                return runtime
+
+            service = ContainerService(RecordingRunner(), resolver, clock=lambda: 100.0)
+
+            service.inspect_all_with_runtime(settings)
+            service.inspect_all_with_runtime(settings)
+
+            self.assertEqual(len(resolved), 2)
 
     def test_an_image_that_was_never_built_here_is_never_trusted(self):
         with tempfile.TemporaryDirectory() as temporary:

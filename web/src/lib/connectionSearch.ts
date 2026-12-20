@@ -66,31 +66,51 @@ export function searchConnections(vpns: VpnSummary[], query: string): SearchMatc
 
 export type StatusFilter = 'all' | 'attention' | 'active' | 'idle';
 
+export interface ConnectionSection {
+  key: string;
+  label: string;
+  /** The rows the status filter leaves visible. */
+  items: VpnSummary[];
+  /** Every connection in the section, independent of the status filter. */
+  members: VpnSummary[];
+  favorite: boolean;
+}
+
+/**
+ * Favorites first, then working groups in alphabetical order, then ungrouped.
+ *
+ * Favorites are a pinned view, not a move: a favorite is also listed in its group
+ * (or under ungrouped), so every group shows its full membership. `members` stays
+ * complete under a status filter, which is what group counts and group actions use;
+ * only `items` is filtered.
+ */
 export function organizedConnections(
   vpns: VpnSummary[],
   filter: StatusFilter,
   attention: ReadonlySet<string>,
   active: ReadonlySet<string>
-): Array<{ key: string; label: string; items: VpnSummary[]; favorite: boolean }> {
-  const visible = vpns.filter((vpn) =>
+): ConnectionSection[] {
+  const matches = (vpn: VpnSummary) =>
     filter === 'all' ||
     (filter === 'attention' && attention.has(vpn.id)) ||
     (filter === 'active' && active.has(vpn.id)) ||
-    (filter === 'idle' && !attention.has(vpn.id) && !active.has(vpn.id))
-  );
+    (filter === 'idle' && !attention.has(vpn.id) && !active.has(vpn.id));
+  const section = (key: string, label: string, members: VpnSummary[], favorite = false): ConnectionSection => ({
+    key, label, items: members.filter(matches), members, favorite
+  });
   const groups = new Map<string, VpnSummary[]>();
-  for (const vpn of visible.filter((item) => item.group && !item.favorite)) {
+  for (const vpn of vpns.filter((item) => item.group)) {
     const name = vpn.group as string;
     const canonical = [...groups.keys()].find((key) => key.localeCompare(name, undefined, { sensitivity: 'base' }) === 0) ?? name;
     groups.set(canonical, [...(groups.get(canonical) ?? []), vpn]);
   }
-  const result: Array<{ key: string; label: string; items: VpnSummary[]; favorite: boolean }> = [];
-  const favorites = visible.filter((vpn) => vpn.favorite);
-  if (favorites.length) result.push({ key: 'favorites', label: 'Favorites', items: favorites, favorite: true });
+  const result: ConnectionSection[] = [];
+  const favorites = vpns.filter((vpn) => vpn.favorite);
+  if (favorites.length) result.push(section('favorites', 'Favorites', favorites, true));
   for (const name of [...groups.keys()].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }))) {
-    result.push({ key: `group:${encodeURIComponent(normalized(name))}`, label: name, items: groups.get(name) ?? [], favorite: false });
+    result.push(section(`group:${encodeURIComponent(normalized(name))}`, name, groups.get(name) ?? []));
   }
-  const ungrouped = visible.filter((vpn) => !vpn.group && !vpn.favorite);
-  if (ungrouped.length) result.push({ key: 'ungrouped', label: 'Ungrouped', items: ungrouped, favorite: false });
+  const ungrouped = vpns.filter((vpn) => !vpn.group);
+  if (ungrouped.length) result.push(section('ungrouped', 'Ungrouped', ungrouped));
   return result;
 }

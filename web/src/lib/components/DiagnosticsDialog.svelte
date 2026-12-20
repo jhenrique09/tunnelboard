@@ -27,6 +27,7 @@
     outcomeMessages,
     showsDiagnosticEvidence
   } from '#lib/guidedDiagnostics.ts';
+  import { dialogFocus } from '#lib/dialogFocus.ts';
 
   let { vpn, client, open, initialDestination = '', initialPort = null, onclose, onaction }: {
     vpn: VpnSummary;
@@ -276,7 +277,7 @@
 }} />
 
 <div class="scrim" class:hidden={!open} role="presentation">
-  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="diagnostics-title">
+  <div class="dialog" role="dialog" {@attach dialogFocus} aria-modal="true" aria-labelledby="diagnostics-title">
     <header>
       <div><p class="eyebrow">{view === 'guided' ? t('diagnostics_guided') : t('diagnostics_eyebrow')}</p><h2 id="diagnostics-title">{t('diagnostics_title', { name: vpn.name })}</h2></div>
       <button class="icon-button" aria-label={t('diagnostics_close')} onclick={close}><X size={16} /></button>

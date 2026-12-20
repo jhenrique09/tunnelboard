@@ -96,13 +96,13 @@ class IntegratedWebServerTestCase(unittest.TestCase):
         self.assertNotIn("window.confirm", combined)
         self.assertNotIn('class="scrim" role="presentation" onclick=', combined)
         self.assertIn("ConfirmationDialog", combined)
+        bar = (web_source / "lib/components/WorkspaceBar.svelte").read_text(encoding="utf-8")
         self.assertIn(
             "<span class=\"menu-label\"><RefreshCw size={15} /> {t('page_reapply_action')}</span>",
-            (web_source / "routes/+page.svelte").read_text(encoding="utf-8"),
+            bar,
         )
-        page = (web_source / "routes/+page.svelte").read_text(encoding="utf-8")
-        self.assertIn("t('page_routing_setup_action')", page)
-        self.assertIn("activeTab = 'troubleshooting'", page)
+        self.assertIn("t('page_routing_setup_action')", bar)
+        self.assertIn("activeTab = 'troubleshooting'", bar)
 
     def test_connection_archive_key_flow_prevents_duplicate_exports_and_supports_paste(self):
         root = Path(__file__).resolve().parent.parent
@@ -157,20 +157,27 @@ class IntegratedWebServerTestCase(unittest.TestCase):
         self.assertIn("{#if showStoredCredentials}", settings)
         self.assertNotIn("<footer>", card)
         self.assertIn("t('card_settings_for', { name: vpn.name })", card)
-        self.assertLess(card.index("t('card_view_logs')"), card.index("t('card_delete_container')"))
-        self.assertLess(card.index("t('card_debug')"), card.index("t('card_delete_container')"))
-        self.assertIn("!canRestart(vpn)", card)
+        commands = (
+            root / "web/src/lib/connectionCommands.ts"
+        ).read_text(encoding="utf-8")
+        self.assertIn("connectionCommands(vpn,", card)
+        self.assertLess(commands.index("t('card_view_logs')"), commands.index("t('card_delete_container')"))
+        self.assertLess(commands.index("t('card_debug')"), commands.index("t('card_delete_container')"))
+        self.assertIn("canRestart(vpn)", commands)
+        self.assertNotIn("card_manage_routes", commands)
         self.assertIn('class="route-action"', card)
         self.assertIn("aria-label={t('card_manage_routes')}", card)
         self.assertIn("<Play size={14} />", card)
         self.assertIn("<Square size={13} />", card)
-        menu = card[card.index('<div class="menu" role="menu">'):]
+        menu = card[card.index('<Menu bind:this={menu} class="settings-menu"'):]
         self.assertNotIn("t('card_manage_routes')", menu)
         self.assertNotIn("critical-actions", card)
         self.assertNotIn("Leak protection", card)
         self.assertNotIn("Tunnel <b", card)
-        page = (root / "web/src/routes/+page.svelte").read_text(encoding="utf-8")
-        self.assertIn(":has(:global(.settings-menu[open]))", page)
+        workspace = (
+            root / "web/src/lib/components/ConnectionsWorkspace.svelte"
+        ).read_text(encoding="utf-8")
+        self.assertIn(":has(:global(.settings-menu.open))", workspace)
 
     def test_clicking_outside_a_connection_card_clears_its_details(self):
         root = Path(__file__).resolve().parent.parent
@@ -194,13 +201,17 @@ class IntegratedWebServerTestCase(unittest.TestCase):
             root / "web/src/lib/components/PrerequisitePanel.svelte"
         ).read_text(encoding="utf-8")
 
-        self.assertNotIn("<aside>", page)
-        self.assertNotIn("Private routing workspace", page)
-        self.assertNotIn("Local only", page)
-        self.assertIn('class="brand"', page)
-        self.assertIn('role="tablist"', page)
-        self.assertIn("t('page_troubleshooting')", page)
-        self.assertIn("attentionCount", page)
+        bar = (root / "web/src/lib/components/WorkspaceBar.svelte").read_text(
+            encoding="utf-8"
+        )
+
+        self.assertNotIn("<aside>", page + bar)
+        self.assertNotIn("Private routing workspace", page + bar)
+        self.assertNotIn("Local only", page + bar)
+        self.assertIn('class="brand"', bar)
+        self.assertIn('role="tablist"', bar)
+        self.assertIn("t('page_troubleshooting')", bar)
+        self.assertIn("attentionCount", bar)
         self.assertIn("t('prerequisite_routing_service')", checks)
         for hidden in (
             "'platform'",
@@ -215,19 +226,22 @@ class IntegratedWebServerTestCase(unittest.TestCase):
     def test_routing_setup_reconciles_status_before_showing_success(self):
         root = Path(__file__).resolve().parent.parent
         page = (root / "web/src/routes/+page.svelte").read_text(encoding="utf-8")
-        setup = page[
-            page.index("async function performRoutingServiceSetup()") :
-            page.index("function stopSingBoxService()")
+        routing = (
+            root / "web/src/lib/dashboard/routingController.ts"
+        ).read_text(encoding="utf-8")
+        setup = routing[
+            routing.index("private async performRoutingServiceSetup()") :
+            routing.index("stopSingBoxService() {")
         ]
 
         self.assertIn("undefined,\n        false", setup)
         self.assertLess(
-            setup.index("await refreshRoutingState()"),
+            setup.index("await this.statusSync.refreshRoutingState()"),
             setup.index("noticeTitle = updatedService"),
         )
         self.assertIn("completed && refreshedServiceState === 'running'", setup)
         self.assertIn(
-            "{#if activeTab === 'connections'}\n        {#if containerRuntime",
+            "{#if dashboard.activeTab === 'connections'}\n        {#if dashboard.containerRuntime",
             page,
         )
 
@@ -241,10 +255,14 @@ class IntegratedWebServerTestCase(unittest.TestCase):
             root / "web/src/lib/components/RouteOverlapDialog.svelte"
         ).read_text(encoding="utf-8")
 
-        self.assertNotIn("page_review_changes", page)
-        self.assertIn("t('page_apply_route_changes')", page)
-        self.assertIn('class="button top-route-action"', page)
-        self.assertNotIn('class="review-routes"', page)
+        bar = (root / "web/src/lib/components/WorkspaceBar.svelte").read_text(
+            encoding="utf-8"
+        )
+
+        self.assertNotIn("page_review_changes", page + bar)
+        self.assertIn("t('page_apply_route_changes')", bar)
+        self.assertIn('class="button top-route-action"', bar)
+        self.assertNotIn('class="review-routes"', page + bar)
         self.assertNotIn("lastVisibleVpnId", page)
         self.assertNotIn("Owned routes", page)
         self.assertIn("t('page_connections')", checks)
@@ -263,28 +281,36 @@ class IntegratedWebServerTestCase(unittest.TestCase):
             root / "web/src/lib/components/ApplicationSettingsDialog.svelte"
         ).read_text(encoding="utf-8")
 
-        self.assertIn('class="application-menu"', page)
-        self.assertIn("t('about_title')", page)
+        bar = (root / "web/src/lib/components/WorkspaceBar.svelte").read_text(
+            encoding="utf-8"
+        )
+
+        self.assertIn('class="application-menu"', bar)
+        self.assertIn("t('about_title')", bar)
         about = (root / "web/src/lib/components/AboutDialog.svelte").read_text(
             encoding="utf-8"
         )
         self.assertIn("about_build_channel", about)
         self.assertIn("about_source_commit", about)
         self.assertIn("about_build_target", about)
-        self.assertIn("t('page_check_updates')", page)
-        self.assertNotIn("t('page_coming_soon')", page)
+        self.assertIn("t('page_check_updates')", bar)
+        self.assertNotIn("t('page_coming_soon')", bar)
         self.assertIn("t('settings_tray_label')", settings)
         self.assertIn("t('settings_login_label')", settings)
-        self.assertIn("client.updateApplicationPreferences", page)
-        self.assertIn("onclick={openApplicationSettings}", page)
-        self.assertNotIn("disabled={!preferences}", page)
+        application_settings = (
+            root / "web/src/lib/dashboard/applicationSettings.svelte.ts"
+        ).read_text(encoding="utf-8")
+        self.assertIn("client.updateApplicationPreferences", application_settings)
+        self.assertIn("onclick={onopensettings}", bar)
+        self.assertIn("onopensettings={() => void settings.open()}", page)
+        self.assertNotIn("disabled={!preferences}", bar)
         self.assertIn("class:empty-workspace", page)
         self.assertIn("vpns.length === 0", page)
-        removal = page[
-            page.index("async function removeVpn"):
-            page.index("async function configurationSaved")
-        ]
-        self.assertIn("prerequisites = await client.prerequisites()", removal)
+        connections = (
+            root / "web/src/lib/dashboard/connectionController.ts"
+        ).read_text(encoding="utf-8")
+        removal = connections[connections.index("async removeVpn("):]
+        self.assertIn("prerequisites = await this.client.prerequisites()", removal)
 
     def test_operator_status_hides_transport_implementation_details(self):
         root = Path(__file__).resolve().parent.parent
@@ -333,7 +359,9 @@ class IntegratedWebServerTestCase(unittest.TestCase):
         dialog = (
             root / "web/src/lib/components/GatewayCertificateDialog.svelte"
         ).read_text(encoding="utf-8")
-        page = (root / "web/src/routes/+page.svelte").read_text(encoding="utf-8")
+        host = (root / "web/src/lib/components/DialogHost.svelte").read_text(
+            encoding="utf-8"
+        )
 
         self.assertIn("t('certificate_title')", dialog)
         self.assertIn("t('certificate_trust')", dialog)
@@ -342,8 +370,8 @@ class IntegratedWebServerTestCase(unittest.TestCase):
         self.assertIn("grid-template-columns: 1rem minmax(0, 1fr)", dialog)
         self.assertIn("min-height: 1rem", dialog)
         self.assertIn("confirmGatewayCertificate", dialog)
-        self.assertIn("GatewayCertificateDialog", page)
-        self.assertNotIn("suggestedFingerprint", page)
+        self.assertIn("GatewayCertificateDialog", host)
+        self.assertNotIn("suggestedFingerprint", host)
 
     def test_gateway_certificate_pin_is_internal_and_preserved_by_connection_edits(self):
         root = Path(__file__).resolve().parent.parent

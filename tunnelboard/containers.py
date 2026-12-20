@@ -57,6 +57,8 @@ DEFAULT_LOG_TAIL = 500
 MAX_LOG_TAIL = 2000
 MAX_LOG_CHARACTERS = 512 * 1024
 SOCKS_PROBE_CACHE_TTL = 10.0
+# How long a status observation may reuse the runtime it resolved (decision I4).
+RUNTIME_CACHE_TTL = SOCKS_PROBE_CACHE_TTL
 # How many consecutive inspections may fail before a container is called gone. One
 # failure can be a busy daemon; several in a row is an absent container.
 MISSING_TOLERANCE = 3
@@ -185,12 +187,7 @@ class ContainerObservation:
         }
 
 
-def parse_inspection(stdout: str) -> tuple[dict, str | None, object]:
-    """Split the composite inspect output into state, image identity and labels."""
-    try:
-        document = json.loads(stdout)
-    except json.JSONDecodeError:
-        return {}, None, None
+def _split_inspection(document: object) -> tuple[dict, str | None, object]:
     if not isinstance(document, dict):
         return {}, None, None
     state = document.get("state")
@@ -200,6 +197,87 @@ def parse_inspection(stdout: str) -> tuple[dict, str | None, object]:
         image if isinstance(image, str) and image else None,
         document.get("labels"),
     )
+
+
+def parse_inspection(stdout: str) -> tuple[dict, str | None, object]:
+    """Split the composite inspect output into state, image identity and labels."""
+    try:
+        document = json.loads(stdout)
+    except json.JSONDecodeError:
+        return {}, None, None
+    return _split_inspection(document)
+
+
+# How Docker ("No such container: name") and Podman ("no such container" or "no
+# such object") report a name that is not there. Any other stderr line means the
+# batch itself failed rather than some names being absent.
+MISSING_CONTAINER_RE = re.compile(r"no such (?:container|object)", re.IGNORECASE)
+
+
+@dataclass(frozen=True)
+class InspectedContainer:
+    state: dict
+    image: str | None
+    labels: object
+    restart_count: int | None
+
+
+@dataclass(frozen=True)
+class BatchInspection:
+    """What one batched inspection says, keyed by the name the runtime reported.
+
+    A requested name with no entry is a missing container. A name reported twice
+    maps to None: the output cannot say which line describes the container.
+    `failed` is set when the runtime reported something other than missing names.
+    """
+
+    containers: dict[str, InspectedContainer | None]
+    failed: bool
+
+
+def parse_batch_inspection(
+    result: subprocess.CompletedProcess[str], requested: Sequence[str]
+) -> BatchInspection:
+    """Read one JSON line per container and key it by the reported name."""
+    wanted = set(requested)
+    containers: dict[str, InspectedContainer | None] = {}
+    for line in (result.stdout or "").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            document = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(document, dict):
+            continue
+        reported = document.get("name")
+        if not isinstance(reported, str):
+            continue
+        # Docker reports a container name with a leading slash; Podman does not.
+        name = reported[1:] if reported.startswith("/") else reported
+        if name not in wanted:
+            continue
+        if name in containers:
+            containers[name] = None
+            continue
+        state, image, labels = _split_inspection(document)
+        restart_count = document.get("restart_count")
+        containers[name] = InspectedContainer(
+            state,
+            image,
+            labels,
+            restart_count
+            if isinstance(restart_count, int) and not isinstance(restart_count, bool)
+            else None,
+        )
+    failed = False
+    if result.returncode != 0:
+        errors = [line.strip() for line in (result.stderr or "").splitlines() if line.strip()]
+        failed = not errors or any(
+            MISSING_CONTAINER_RE.search(error) is None for error in errors
+        )
+    return BatchInspection(containers, failed)
 
 
 def run_command(
@@ -250,14 +328,71 @@ class ContainerService:
         )
         self._socks_probe_cache: dict[tuple[str, int], tuple[float, bool]] = {}
         self._socks_probe_lock = threading.Lock()
+        # (preference, resolved at, availability, runtime) for the observation path.
+        self._runtime_cache: (
+            tuple[str, float, RuntimeAvailability, RuntimeAdapter] | None
+        ) = None
+        self._runtime_cache_generation = 0
+        self._runtime_cache_lock = threading.Lock()
 
     def _invalidate_socks_probe(self, client: Client) -> None:
         with self._socks_probe_lock:
             self._socks_probe_cache.pop(("127.0.0.1", client.socks_port), None)
 
-    def runtime_availability(self, settings: Settings) -> RuntimeAvailability:
-        """Inspect the configured runtime without acting on any container."""
+    def invalidate_runtime_cache(self) -> None:
+        """Forget the runtime the observation path resolved last.
 
+        Called on a failed runtime command, on an explicit runtime check, and before
+        every lifecycle operation, so the next observation detects it again.
+        """
+        with self._runtime_cache_lock:
+            self._runtime_cache = None
+            self._runtime_cache_generation += 1
+
+    def _observation_runtime(
+        self, settings: Settings
+    ) -> tuple[RuntimeAvailability, RuntimeAdapter | None]:
+        """The runtime for one status observation, reused for a bounded time.
+
+        Only `inspect_all_with_runtime` reads this. Starting, stopping, removing,
+        identifying, image trust and diagnostics resolve the runtime themselves, so
+        a cached answer can delay what the dashboard shows but never decides what
+        happens to a container. Only a ready runtime is kept: one that is stopped or
+        missing is detected again on every observation, so it is noticed as soon as
+        it starts.
+        """
+        preference = settings.container_runtime
+        with self._runtime_cache_lock:
+            cached = self._runtime_cache
+            if (
+                cached is not None
+                and cached[0] == preference
+                and self.clock() - cached[1] < RUNTIME_CACHE_TTL
+            ):
+                return cached[2], cached[3]
+            generation = self._runtime_cache_generation
+        availability, runtime = inspect_runtime_availability(
+            preference, self.runtime_resolver
+        )
+        with self._runtime_cache_lock:
+            # A lifecycle operation that began while this detection ran wins: its
+            # invalidation must not be overwritten by an answer from before it.
+            if generation == self._runtime_cache_generation:
+                self._runtime_cache = (
+                    (preference, self.clock(), availability, runtime)
+                    if runtime is not None
+                    else None
+                )
+        return availability, runtime
+
+    def runtime_availability(self, settings: Settings) -> RuntimeAvailability:
+        """Inspect the configured runtime without acting on any container.
+
+        This is the check made before a container action and on an explicit
+        "check again", so it also drops the observation path's cached runtime.
+        """
+
+        self.invalidate_runtime_cache()
         availability, _runtime = inspect_runtime_availability(
             settings.container_runtime, self.runtime_resolver
         )
@@ -301,17 +436,20 @@ class ContainerService:
             raise TunnelBoardError(trust.reason or "the driver image could not be verified")
 
     def start(self, settings: Settings, client: Client) -> None:
+        self.invalidate_runtime_cache()
         self._invalidate_socks_probe(client)
         self._require_trusted_image(settings, client)
         self.profile_preparer(settings, client)
         self._compose_action(settings, client, ["up", "--detach", "--remove-orphans"])
 
     def stop(self, settings: Settings, client: Client) -> None:
+        self.invalidate_runtime_cache()
         self._invalidate_socks_probe(client)
         self.remove_diagnostic_containers(settings, client)
         self._compose_action(settings, client, ["stop"])
 
     def restart(self, settings: Settings, client: Client) -> None:
+        self.invalidate_runtime_cache()
         self._invalidate_socks_probe(client)
         self._require_trusted_image(settings, client)
         self.profile_preparer(settings, client)
@@ -468,6 +606,7 @@ class ContainerService:
         operations retain their stricter image and Compose-project identity checks.
         """
 
+        self.invalidate_runtime_cache()
         self._invalidate_socks_probe(client)
         self.remove_diagnostic_containers(settings, client)
         runtime = self.runtime_resolver(settings.container_runtime)
@@ -484,6 +623,7 @@ class ContainerService:
         selected = tuple(clients)
         if not selected:
             return
+        self.invalidate_runtime_cache()
         for client in selected:
             self._invalidate_socks_probe(client)
             self.remove_diagnostic_containers(settings, client)
@@ -675,6 +815,7 @@ class ContainerService:
         Ordinary recreation preserves reviewed vendor state. ``purge_state`` is
         reserved for deleting the VPN registration itself.
         """
+        self.invalidate_runtime_cache()
         self._invalidate_socks_probe(client)
         self.remove_diagnostic_containers(settings, client)
         runtime = self.runtime_resolver(settings.container_runtime)
@@ -749,10 +890,32 @@ class ContainerService:
         name = f"tunnelboard-{client.name}"
         result = self.runner(runtime.inspect_command(name))
         if result.returncode != 0:
-            return ContainerObservation(
-                "stopped", None, False, None, 0, driver=client.driver, identity="missing"
-            )
+            return self._missing_observation(client)
         state, image_id, labels = parse_inspection(result.stdout)
+        return self._observe(settings, client, runtime, state, image_id, labels)
+
+    @staticmethod
+    def _missing_observation(client: Client) -> ContainerObservation:
+        return ContainerObservation(
+            "stopped", None, False, None, 0, driver=client.driver, identity="missing"
+        )
+
+    def _observe(
+        self,
+        settings: Settings,
+        client: Client,
+        runtime: RuntimeAdapter,
+        state: dict,
+        image_id: str | None,
+        labels: object,
+        restart_count: int | None = None,
+    ) -> ContainerObservation:
+        """Turn one container's inspection into an observation.
+
+        `restart_count` is the count the inspection already carried, if any; a
+        single inspection does not carry it and asks for it separately.
+        """
+        name = f"tunnelboard-{client.name}"
         if not state:
             return ContainerObservation(
                 "unknown", None, False, None, 0, "runtime returned invalid state",
@@ -799,8 +962,9 @@ class ContainerService:
             status = "failed"
         else:
             status = "stopped"
-        restart_count = 0
-        if running:
+        if not running:
+            restart_count = 0
+        elif restart_count is None:
             restart_result = self.runner(
                 runtime.restart_count_command(f"tunnelboard-{client.name}")
             )
@@ -870,9 +1034,7 @@ class ContainerService:
     ) -> tuple[RuntimeAvailability, dict[str, ContainerObservation]]:
         """Inspect every connection and report runtime availability once per poll."""
 
-        availability, runtime = inspect_runtime_availability(
-            settings.container_runtime, self.runtime_resolver
-        )
+        availability, runtime = self._observation_runtime(settings)
         if runtime is None:
             return availability, {
                 client.name: ContainerObservation(
@@ -886,7 +1048,43 @@ class ContainerService:
                 )
                 for client in settings.clients
             }
-        return availability, {
-            client.name: self.inspect(settings, client, runtime)
-            for client in settings.clients
-        }
+        return availability, self._inspect_batch(settings, runtime)
+
+    def _inspect_batch(
+        self, settings: Settings, runtime: RuntimeAdapter
+    ) -> dict[str, ContainerObservation]:
+        """Observe every configured container with one runtime call.
+
+        Each result is matched to its connection by the name the runtime reported,
+        and the identity of each container is checked on its own, exactly as a
+        single inspection checks it.
+        """
+        if not settings.clients:
+            return {}
+        names = {f"tunnelboard-{client.name}": client for client in settings.clients}
+        result = self.runner(runtime.inspect_many_command(tuple(names)))
+        batch = parse_batch_inspection(result, tuple(names))
+        if batch.failed:
+            self.invalidate_runtime_cache()
+        observations: dict[str, ContainerObservation] = {}
+        for name, client in names.items():
+            if name not in batch.containers:
+                observations[client.name] = self._missing_observation(client)
+                continue
+            inspected = batch.containers[name]
+            if inspected is None:
+                observations[client.name] = ContainerObservation(
+                    "unknown", None, False, None, 0, "runtime returned invalid state",
+                    driver=client.driver,
+                )
+                continue
+            observations[client.name] = self._observe(
+                settings,
+                client,
+                runtime,
+                inspected.state,
+                inspected.image,
+                inspected.labels,
+                inspected.restart_count,
+            )
+        return observations

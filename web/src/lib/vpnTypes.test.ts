@@ -3,6 +3,7 @@
 
 import { describe, expect, it } from 'vitest';
 
+import { organizedConnections } from './connectionSearch';
 import type {
   AuthChallenge,
   AuthMethod,
@@ -25,6 +26,7 @@ import {
   connectionSetupStatus,
   credentialLookupWarning,
   formatCountdown,
+  groupActionCounts,
   identityWarning,
   isBrowserSignIn,
   isContainerRunning,
@@ -530,5 +532,60 @@ describe('canRemoveContainer', () => {
 
   it('does not offer to delete a container TunnelBoard never created', () => {
     expect(canRemoveContainer(vpn('foreign_project'))).toBe(false);
+  });
+});
+
+describe('group action counts', () => {
+  const member = (
+    name: string,
+    status: VpnStatus,
+    container_running: boolean,
+    favorite = false
+  ) => ({
+    id: name, name, status, container_running, favorite, group: 'Support',
+    container_identity: 'ours'
+  }) as VpnSummary;
+
+  it('counts a favorite member like any other member of its group', () => {
+    const members = [member('one', 'connected', true, true), member('two', 'stopped', false)];
+    const support = organizedConnections(members, 'all', new Set(), new Set())
+      .find((section) => section.key === 'group:support');
+    expect(groupActionCounts(support?.members ?? [])).toEqual({ start: 1, stop: 1, restart: 1 });
+  });
+
+  it('counts a group whose members are all favorites', () => {
+    const members = [member('one', 'stopped', false, true), member('two', 'stopped', false, true)];
+    const support = organizedConnections(members, 'all', new Set(), new Set())
+      .find((section) => section.key === 'group:support');
+    expect(groupActionCounts(support?.members ?? [])).toEqual({ start: 2, stop: 0, restart: 0 });
+  });
+
+  it('gives the same counts under every status filter', () => {
+    const members = [
+      member('failing', 'failed', false),
+      member('running', 'connected', true, true),
+      member('idle', 'stopped', false)
+    ];
+    const attention = new Set(['failing']);
+    const active = new Set(['running']);
+    for (const filter of ['all', 'attention', 'active', 'idle'] as const) {
+      const support = organizedConnections(members, filter, attention, active)
+        .find((section) => section.key === 'group:support');
+      expect(groupActionCounts(support?.members ?? [])).toEqual({ start: 2, stop: 1, restart: 1 });
+    }
+  });
+
+  it('uses the row predicates, including for containers TunnelBoard did not start', () => {
+    const members = [
+      { ...member('previous-image', 'untrusted', true), container_identity: 'foreign_image' },
+      { ...member('other-project', 'untrusted', true), container_identity: 'foreign_project' },
+      member('idle', 'stopped', false)
+    ] as VpnSummary[];
+    expect(groupActionCounts(members)).toEqual({
+      start: members.filter(canStart).length,
+      stop: members.filter(canStop).length,
+      restart: members.filter(canRestart).length
+    });
+    expect(groupActionCounts(members)).toEqual({ start: 1, stop: 0, restart: 1 });
   });
 });

@@ -292,5 +292,111 @@ class DiagnosticRunCommandTestCase(unittest.TestCase):
             ["podman", "rm", "--force", "a", "b"],
         )
 
+
+class BatchInspectionTestCase(unittest.TestCase):
+    """How each runtime reports a batch that mixes existing and missing names.
+
+    Docker 29.8.2 was observed directly: it prints one line per container it found
+    with the name prefixed by a slash, writes one "No such container" line per
+    missing name on stderr, and exits 1. Podman's `inspect` prints the containers
+    it found, writes the other missing names on stderr, and returns the first
+    missing-name error, which the CLI turns into exit status 125; its names carry
+    no slash. Both runtimes therefore return partial results, so neither needs the
+    per-container fallback.
+    """
+
+    NAMES = ("tunnelboard-alpha", "tunnelboard-beta")
+
+    @staticmethod
+    def line(name):
+        return json.dumps(
+            {
+                "name": name,
+                "state": {"Status": "exited", "Running": False},
+                "image": "sha256:" + "a" * 64,
+                "labels": {"com.docker.compose.project": "tunnelboard-alpha"},
+                "restart_count": 2,
+            }
+        )
+
+    def test_both_runtimes_inspect_several_containers_by_type_in_one_call(self):
+        for kind in ("docker", "podman"):
+            with self.subTest(kind=kind):
+                command = RuntimeAdapter(kind, kind, kind).inspect_many_command(self.NAMES)
+                self.assertEqual(command[:4], [kind, "inspect", "--type", "container"])
+                self.assertIn("{{json .Name}}", command[5])
+                self.assertIn("{{json .RestartCount}}", command[5])
+                self.assertEqual(command[6:], list(self.NAMES))
+
+    def test_an_empty_batch_is_refused(self):
+        with self.assertRaises(TunnelBoardError):
+            RuntimeAdapter("docker", "docker", "docker").inspect_many_command([])
+
+    def test_docker_reports_found_containers_and_missing_names_with_exit_one(self):
+        from tunnelboard.containers import parse_batch_inspection
+
+        result = response(
+            [],
+            self.line("/tunnelboard-alpha") + "\n",
+            returncode=1,
+            stderr="Error response from daemon: No such container: tunnelboard-beta\n",
+        )
+
+        batch = parse_batch_inspection(result, self.NAMES)
+
+        self.assertFalse(batch.failed)
+        self.assertEqual(set(batch.containers), {"tunnelboard-alpha"})
+        self.assertEqual(batch.containers["tunnelboard-alpha"].restart_count, 2)
+
+    def test_docker_reports_an_all_missing_batch_as_missing_not_failed(self):
+        from tunnelboard.containers import parse_batch_inspection
+
+        result = response(
+            [],
+            "\n",
+            returncode=1,
+            stderr=(
+                "Error response from daemon: No such container: tunnelboard-alpha\n"
+                "Error response from daemon: No such container: tunnelboard-beta\n"
+            ),
+        )
+
+        batch = parse_batch_inspection(result, self.NAMES)
+
+        self.assertFalse(batch.failed)
+        self.assertEqual(batch.containers, {})
+
+    def test_podman_reports_found_containers_and_missing_names_with_exit_125(self):
+        from tunnelboard.containers import parse_batch_inspection
+
+        for stderr in (
+            "Error: no such container tunnelboard-beta\n",
+            'Error: no such object: "tunnelboard-beta"\n',
+        ):
+            with self.subTest(stderr=stderr):
+                result = response(
+                    [], self.line("tunnelboard-alpha") + "\n", returncode=125, stderr=stderr
+                )
+
+                batch = parse_batch_inspection(result, self.NAMES)
+
+                self.assertFalse(batch.failed)
+                self.assertEqual(set(batch.containers), {"tunnelboard-alpha"})
+
+    def test_a_runtime_failure_is_not_mistaken_for_missing_names(self):
+        from tunnelboard.containers import parse_batch_inspection
+
+        for stderr in (
+            "Cannot connect to the Docker daemon at unix:///var/run/docker.sock.\n",
+            "",
+        ):
+            with self.subTest(stderr=stderr):
+                batch = parse_batch_inspection(
+                    response([], "", returncode=1, stderr=stderr), self.NAMES
+                )
+                self.assertTrue(batch.failed)
+                self.assertEqual(batch.containers, {})
+
+
 if __name__ == "__main__":
     unittest.main()
