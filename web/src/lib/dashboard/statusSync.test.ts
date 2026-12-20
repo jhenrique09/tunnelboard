@@ -60,16 +60,28 @@ describe('dashboard status refresh', () => {
     const status = new StatusSync(state, client, { sleep: noSleep });
 
     const first = status.refreshVpns();
-    await status.refreshVpns();
-    await status.refreshVpns();
+    const second = status.refreshVpns();
+    const third = status.refreshVpns(true);
     expect(client.vpnSnapshot).toHaveBeenCalledTimes(1);
     release();
-    await first;
+    await Promise.all([first, second, third]);
+    // The troubleshooting request made while the first pass ran is not dropped.
+    expect(client.prerequisites).toHaveBeenCalledTimes(1);
 
     expect(client.vpnSnapshot).toHaveBeenCalledTimes(2);
     expect(state.organizationRevision).toBe('revision-1');
     expect(state.containerRuntimeReady).toBe(true);
     expect(state.refreshingVpns).toBe(false);
+  });
+
+  it('does not let an older snapshot replace a newer one', async () => {
+    const state = new DashboardState();
+    const older = state.beginSnapshot();
+    const newer = state.beginSnapshot();
+
+    expect(state.applySnapshot(newer, { ...snapshot, organization_revision: 'revision-2' })).toBe(true);
+    expect(state.applySnapshot(older, snapshot)).toBe(false);
+    expect(state.organizationRevision).toBe('revision-2');
   });
 
   it('does nothing while refresh is suspended', async () => {

@@ -143,6 +143,7 @@
         rememberedWindowControls = nextSystemInfo.window_controls;
         window.__TUNNELBOARD_WINDOW_PLATFORM__ = nextSystemInfo.window_controls.platform;
       }
+      const sequence = dashboard.beginSnapshot();
       const [nextPrerequisites, vpnSnapshot, nextDrivers, nextHostTun, nextRouteStatus] = await Promise.all([
         client.prerequisites(),
         client.vpnSnapshot(),
@@ -151,9 +152,7 @@
         client.routeApplyStatus()
       ]);
       dashboard.prerequisites = nextPrerequisites;
-      dashboard.vpns = vpnSnapshot.items;
-      dashboard.organizationRevision = vpnSnapshot.organization_revision;
-      dashboard.containerRuntime = vpnSnapshot.runtime;
+      dashboard.applySnapshot(sequence, vpnSnapshot);
       dashboard.drivers = nextDrivers;
       dashboard.hostTun = nextHostTun;
       dashboard.routeApplyStatus = nextRouteStatus;

@@ -49,10 +49,8 @@ export class RoutingController {
     this.dashboard.setFailure('');
     try {
       this.dashboard.prerequisites = await this.client.checkPrerequisites();
-      const vpnSnapshot = await this.client.vpnSnapshot();
-      this.dashboard.vpns = vpnSnapshot.items;
-      this.dashboard.organizationRevision = vpnSnapshot.organization_revision;
-      this.dashboard.containerRuntime = vpnSnapshot.runtime;
+      const sequence = this.dashboard.beginSnapshot();
+      this.dashboard.applySnapshot(sequence, await this.client.vpnSnapshot());
     } catch (reason) {
       this.dashboard.failureTitle = t('page_system_check_failed');
       this.dashboard.setFailure(userFacingError(reason, t('page_health_refresh_failed')), () => this.check());
@@ -299,14 +297,16 @@ export class RoutingController {
     }
   }
 
+  /**
+   * Shows a saved route. The save already succeeded, so a failed refresh is reported
+   * as a refresh failure by the status sync instead of failing the save.
+   */
   async routeSaved() {
     const selectedId = this.dialogs.selectedVpn?.id;
-    [this.dashboard.vpns, this.dashboard.routeApplyStatus, this.dashboard.prerequisites] = await Promise.all([
-      this.client.vpns(),
-      this.client.routeApplyStatus(),
-      this.client.prerequisites()
-    ]);
-    this.dialogs.selectedVpn = this.dashboard.vpns.find((vpn) => vpn.id === selectedId) ?? null;
+    await this.statusSync.refreshVpns(true);
+    if (this.dialogs.selectedVpn?.id === selectedId) {
+      this.dialogs.selectedVpn = this.dashboard.vpns.find((vpn) => vpn.id === selectedId) ?? null;
+    }
   }
 
   applyRoutesFromOverlaps() {

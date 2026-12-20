@@ -48,6 +48,8 @@ export interface StatusPollingEnvironment {
 export class StatusSync {
   // Plain, not reactive: only whether one more refresh pass is owed.
   private refreshRequested = false;
+  private troubleshootingRequested = false;
+  private refreshInFlight: Promise<void> | null = null;
   private readonly sleep: (milliseconds: number) => Promise<void>;
 
   constructor(
@@ -58,19 +60,36 @@ export class StatusSync {
     this.sleep = options.sleep ?? ((milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds)));
   }
 
-  async refreshVpns(refreshTroubleshooting = false) {
+  /**
+   * Refreshes connections, routing and host status. A call made while a refresh is
+   * running asks for one more pass and resolves when that pass is done; a request
+   * to refresh the troubleshooting checks is carried into it, never dropped.
+   */
+  refreshVpns(refreshTroubleshooting = false): Promise<void> {
     const state = this.state;
-    if (state.statusRefreshSuspended) return;
-    if (state.refreshingVpns) {
+    if (state.statusRefreshSuspended) return Promise.resolve();
+    this.troubleshootingRequested ||= refreshTroubleshooting;
+    if (this.refreshInFlight) {
       this.refreshRequested = true;
-      return;
+      return this.refreshInFlight;
     }
+    this.refreshInFlight = this.runRefresh().finally(() => {
+      this.refreshInFlight = null;
+    });
+    return this.refreshInFlight;
+  }
+
+  private async runRefresh() {
+    const state = this.state;
     state.refreshingVpns = true;
     try {
       do {
         this.refreshRequested = false;
+        const refreshTroubleshooting = this.troubleshootingRequested;
+        this.troubleshootingRequested = false;
         const previousRuntimeState = state.containerRuntime?.state ?? null;
         const previousVpns = state.vpns;
+        const sequence = state.beginSnapshot();
         const [vpnSnapshot, nextRouteStatus, nextHostTun] = await Promise.all([
           this.client.vpnSnapshot(),
           this.client.routeApplyStatus(),
@@ -79,9 +98,10 @@ export class StatusSync {
         // Reconcile progress before showing the status snapshot. A connection
         // event can arrive before the next scheduled operation poll.
         await this.refreshOperationProgress();
-        state.vpns = vpnSnapshot.items;
-        state.organizationRevision = vpnSnapshot.organization_revision;
-        state.containerRuntime = vpnSnapshot.runtime;
+        if (!state.applySnapshot(sequence, vpnSnapshot)) {
+          this.troubleshootingRequested ||= refreshTroubleshooting;
+          continue;
+        }
         state.routeApplyStatus = nextRouteStatus;
         const latestServiceState = nextHostTun.state === 'ready' ? 'running'
           : nextHostTun.state === 'missing' ? 'not_configured' : nextHostTun.state;
@@ -100,7 +120,6 @@ export class StatusSync {
         ) {
           state.prerequisites = await this.client.prerequisites();
         }
-        refreshTroubleshooting = false;
       } while (this.refreshRequested);
     } catch (reason) {
       if (!state.statusRefreshSuspended) {
@@ -114,6 +133,7 @@ export class StatusSync {
 
   async refreshRoutingState(): Promise<PrerequisiteReport> {
     const state = this.state;
+    const sequence = state.beginSnapshot();
     const [nextPrerequisites, vpnSnapshot, nextHostTun, nextRouteStatus] = await Promise.all([
       this.client.prerequisites(),
       this.client.vpnSnapshot(),
@@ -121,9 +141,7 @@ export class StatusSync {
       this.client.routeApplyStatus()
     ]);
     state.prerequisites = nextPrerequisites;
-    state.vpns = vpnSnapshot.items;
-    state.organizationRevision = vpnSnapshot.organization_revision;
-    state.containerRuntime = vpnSnapshot.runtime;
+    state.applySnapshot(sequence, vpnSnapshot);
     state.hostTun = nextHostTun;
     state.routeApplyStatus = nextRouteStatus;
     return nextPrerequisites;

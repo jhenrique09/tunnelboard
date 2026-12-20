@@ -12,6 +12,7 @@ import type {
   RouteApplyStatus,
   SystemInfo,
   VpnRouteOverlap,
+  VpnSnapshot,
   VpnSummary
 } from '#lib/api/types.ts';
 import { t } from '#lib/i18n.ts';
@@ -177,6 +178,26 @@ export class DashboardState {
       0
     )
   );
+
+  // Plain counters: snapshot requests can finish out of order, and a slow, older
+  // response must not replace the connections a newer one already showed.
+  private snapshotsRequested = 0;
+  private snapshotApplied = 0;
+
+  /** Numbers a connection snapshot request; call it before sending the request. */
+  beginSnapshot(): number {
+    return ++this.snapshotsRequested;
+  }
+
+  /** Shows a snapshot unless one requested after it is already on screen. */
+  applySnapshot(sequence: number, snapshot: VpnSnapshot): boolean {
+    if (sequence < this.snapshotApplied) return false;
+    this.snapshotApplied = sequence;
+    this.vpns = snapshot.items;
+    this.organizationRevision = snapshot.organization_revision;
+    this.containerRuntime = snapshot.runtime;
+    return true;
+  }
 
   setFailure(message: string, retry: (() => Promise<void>) | null = null) {
     // A failed operation must not inherit the recovery action of an earlier read.
